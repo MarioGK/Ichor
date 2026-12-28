@@ -3,7 +3,7 @@
  *
  * Uses only public production entry points present on both the starting and candidate revisions
  * (`store`, `quests.tick`, `cleanup`, `engine/land`, `groups.groupOf`, `servers.byAgent`,
- * `threads`, `schedules`, `thread-eligibility`), an isolated temporary `ICHOR_HOME`, and
+ * `threads.collectStoreThreads`, `schedules`), an isolated temporary `ICHOR_HOME`, and
  * deterministic T3 worker fixtures — no live servers, SSH, real T3 CLI, or paid model calls.
  *
  * Usage:
@@ -239,9 +239,11 @@ try {
   const { groupOf } = await import("../../src/groups.ts")
   const { byAgent } = await import("../../src/servers.ts")
   const { cleanupTiming } = await import("../../src/cleanup.ts")
-  const { clearThreads, MIN_AGE_MS } = await import("../../src/threads.ts")
+  const { clearThreads, collectStoreThreads, MIN_AGE_MS } = await import("../../src/threads.ts")
   const { ensureDefaults, setSchedule, takeBack } = await import("../../src/schedules.ts")
-  const { eligibility } = await import("../../src/thread-eligibility.ts")
+  // Preserve engine-only fields while checking fixture literals against their full types.
+  const saveTask = (task: KeptTask) => store.save("task", task)
+  const saveQuest = (quest: Kept) => store.save("quest", quest)
 
   const origWaits = [...cleanupTiming.waits]
   let seq = 0
@@ -272,7 +274,6 @@ try {
     ])
     const threadById = new Map<string, FakeThread>()
     const settleEvents: { threadId: string; server: AllServerId; groupId?: string; atPerf: number; atWall: number }[] = []
-    const worktreeDoneByQuest = new Map<number, number>()
     const gitDropDoneByQuest = new Map<number, number>()
     const failChangedDuringFetch = new Map<string, number>()
     let duplicateSettles = 0
@@ -463,7 +464,6 @@ try {
                 lines.push(`@removed ${t.branch}\t${t.worktreePath}`)
               }
             }
-            worktreeDoneByQuest.set(qn, performance.now())
           }
           lines.push("@done")
           return { ok: true, out: `${lines.join("\n")}\n`, err: "" }
@@ -502,7 +502,6 @@ try {
       threadsByServer,
       threadById,
       settleEvents,
-      worktreeDoneByQuest,
       gitDropDoneByQuest,
       failChangedDuringFetch,
       get duplicateSettles() { return duplicateSettles },
@@ -908,7 +907,7 @@ try {
 
       // Add one blocked waiting task (no thread) so `working()` keeps the quest in `working` without starting agents.
       const holdTid = `${qid}-hold`
-      store.save("task", {
+      saveTask({
         id: holdTid,
         quest: qid,
         n: 99,
@@ -930,18 +929,24 @@ try {
     const sched = store.get("schedule", "threads")
     if (sched) store.save("schedule", { ...sched, keep: keepIds })
 
-    // Measure eligibility() directly on both phases before engine startup tick.
-    const ev = eligibility({
+    // Keep the entire store in view for cross-quest conflicts. Older public
+    // indexes ignore the lifecycle argument and may have no completion map.
+    const docs = {
       projects: [project],
-      quests: questIds.map(id => store.get("quest", id) as Kept),
-      tasks: taskIds.map(id => store.get("task", id) as KeptTask),
+      quests: store.all("quest"),
+      tasks: store.all("task"),
       routines: store.all("routine"),
-    })
+    }
     let eligibilityReviewCount = 0
     let eligibilityWorkingCount = 0
-    for (const threadId of ev.completions.keys()) {
-      if (threadId.includes("-rev-")) eligibilityReviewCount++
-      else if (threadId.includes("-wrk-")) eligibilityWorkingCount++
+    for (const questId of questIds) {
+      const snapshot = collectStoreThreads(docs, { questId })
+      for (const [threadId, proof] of snapshot.completions ?? []) {
+        if (snapshot.claims.get(threadId)?.quest !== questId || snapshot.blocked.has(threadId) ||
+            snapshot.activeRunIds.has(threadId) || !eligibleIds.has(threadId) || !proof.receipt) continue
+        if (threadId.includes("-rev-")) eligibilityReviewCount++
+        else if (threadId.includes("-wrk-")) eligibilityWorkingCount++
+      }
     }
 
     // Sanity check exact Husk observed fixture counts.
@@ -1115,7 +1120,7 @@ try {
     const t0Perf = performance.now()
     const t0Wall = Date.now()
     // Rapid working -> judging transition before dispatch!
-    store.save("quest", {
+    saveQuest({
       ...qInitial,
       state: "judging",
       commit: qCommit,
@@ -1201,10 +1206,10 @@ try {
     const run1: Run = { server: "w1", thread: thr1, link: `t3://bench/${thr1}`, model: MODEL, branch: branch1, started: now - 60_000 }
     const run2: Run = { server: "w2", thread: thr2, link: `t3://bench/${thr2}`, model: MODEL, branch: branch2, started: now - 60_000 }
 
-    store.save("task", {
+    saveTask({
       id: t1Id, quest: qid, n: 1, title: "Finish first", brief: "Finishes now", role: "builder", after: [], state: "running", tries: 1, run: run1,
     } satisfies KeptTask)
-    store.save("task", {
+    saveTask({
       id: t2Id, quest: qid, n: 2, title: "Keep running", brief: "Stays active", role: "builder", after: [], state: "running", tries: 1, run: run2,
     } satisfies KeptTask)
 
@@ -1231,7 +1236,7 @@ try {
     // Trigger: Task 1 finishes cleanly with saved commit and proof.
     fake1.status = "completed"
     fake1.updatedAt = new Date(t0Wall).toISOString()
-    store.save("task", {
+    saveTask({
       id: t1Id, quest: qid, n: 1, title: "Finish first", brief: "Finishes now", role: "builder", after: [],
       state: "done", tries: 1, commit: commit1, proved: commit1, summary: "Done and saved.",
       run: { ...run1, ended: t0Wall },
@@ -1336,7 +1341,7 @@ try {
         server: sid, thread: threadId, link: `t3://bench/${threadId}`, model: MODEL, branch,
         started: now - 4 * 60_000, ...(isRunning ? {} : { ended: now - 10_000 }),
       }
-      store.save("task", {
+      saveTask({
         id: tid, quest: qid, n, title: `Sibling ${n}`, brief: "Mixed sibling fixture", role: "builder", after: [],
         state: isRunning ? "running" : "done", tries: 1, run,
         ...(isRunning ? {} : { commit, proved: commit, summary: "Done." }),
@@ -1529,7 +1534,7 @@ try {
     const recordPersistedMs = persistedByQuest.size === questCount
       ? round2(Math.max(...persistedByQuest.values()) - t0Perf)
       : null
-    const gitTimes = questNums.map(qn => harness.gitDropDoneByQuest.get(qn) ?? harness.worktreeDoneByQuest.get(qn)).filter((v): v is number => typeof v === "number")
+    const gitTimes = questNums.map(qn => harness.gitDropDoneByQuest.get(qn)).filter((v): v is number => typeof v === "number")
     const gitCompletedMs = gitTimes.length === questCount ? round2(Math.max(...gitTimes) - t0Perf) : null
 
     const metrics = computeCommonMetrics({
@@ -1708,18 +1713,27 @@ try {
     store.save("quest", q)
 
     let persistedAtPerf: number | null = null
+    let retryWaitMs: number | null = null
     const unlisten = store.listen(change => {
-      if (change.kind === "quest" && "doc" in change && change.doc.id === qid && change.doc.cleaned && change.doc.cleanup && persistedAtPerf === null) {
-        persistedAtPerf = performance.now()
+      if (change.kind !== "quest" || !("doc" in change) || change.doc.id !== qid) return
+      const { cleanup, cleaned } = change.doc
+      if (!cleanup) return
+      if (cleanup.tries === 1 && cleanup.next !== undefined && retryWaitMs === null &&
+          cleanup.left.some(l => l.server === "w1" && l.why.includes("Worktrees changed during fetch"))) {
+        retryWaitMs = cleanup.next - cleanup.at
       }
+      if (cleaned && persistedAtPerf === null) persistedAtPerf = performance.now()
     })
 
     harness.install()
-    const windowMs = 1_200
+    // Same wall-clock budget on both revisions, including the full two-second retry.
+    const windowMs = 4_000
     const t0Perf = performance.now()
     const t0Wall = Date.now()
+    const gitDone = () => harness.threadById.get(threadId)?.worktreeExists === false &&
+      harness.gitDropDoneByQuest.has(qn)
     try {
-      await observeUntil(windowMs, () => store.get("quest", qid)?.cleaned === true)
+      await observeUntil(windowMs, () => persistedAtPerf !== null && gitDone())
     } finally {
       unlisten()
       await drainBusy()
@@ -1727,10 +1741,9 @@ try {
     }
 
     const finalQ = store.get("quest", qid)
-    const retryWaitMs = finalQ?.cleanup?.next ? Math.max(0, finalQ.cleanup.next - finalQ.cleanup.at) : 0
     const cleanupAtDeltaMs = finalQ?.cleanup?.at !== undefined ? round2(finalQ.cleanup.at - t0Wall) : null
     const recordPersistedMs = persistedAtPerf !== null ? round2(persistedAtPerf - t0Perf) : null
-    const gitPerf = harness.gitDropDoneByQuest.get(qn)
+    const gitPerf = gitDone() ? harness.gitDropDoneByQuest.get(qn) : undefined
     const gitCompletedMs = gitPerf !== undefined ? round2(gitPerf - t0Perf) : null
 
     const metrics = computeCommonMetrics({
@@ -1789,7 +1802,7 @@ try {
 
     q.threads = [threadId]
     store.save("quest", q)
-    store.save("task", {
+    saveTask({
       id: tid, quest: qid, n: 1, title: "Taken back task", brief: "Completed task", role: "builder", after: [],
       state: "done", tries: 1, commit, proved: commit, summary: "Saved on origin.",
       run: {
@@ -1798,7 +1811,7 @@ try {
       },
     } satisfies KeptTask)
     const holdTid = `${qid}-hold`
-    store.save("task", {
+    saveTask({
       id: holdTid, quest: qid, n: 99, title: "Hold open", brief: "Keeps quest in working", role: "builder", after: [999],
       state: "waiting", tries: 0,
     } satisfies Task)
@@ -2076,10 +2089,8 @@ try {
   // 3. Husk backlog + restart recovery (exposes old review-phase & immediate-open-quest gaps).
   const husk = byId.get("husk-backlog-restart")!
   for (const r of husk.runs) {
-    assert.ok(
-      (r.eligibilityReviewCount ?? 0) >= 59,
-      `husk-backlog-restart rep ${r.rep}: eligibility() must recognize review-phase completions (saw ${r.eligibilityReviewCount ?? 0}, expected >= 59)`,
-    )
+    assert.equal(r.eligibilityReviewCount, 59, `husk-backlog-restart rep ${r.rep}: expected 59 immediate review completions`)
+    assert.equal(r.eligibilityWorkingCount, 16, `husk-backlog-restart rep ${r.rep}: expected 16 immediate working completions`)
     assert.equal(
       r.settledEligible,
       75,
@@ -2154,12 +2165,19 @@ try {
       `unavailable-then-returning-worker rep ${r.rep}: returning worker threads must settle promptly after blocker clearance (settled=${r.settledEligible}/2, retry_wait_ms=${r.simulatedRetryWaitMs})`,
     )
     assert.equal(r.visibleGroupsRemaining, 0, `unavailable-then-returning-worker rep ${r.rep}: group must disappear after w3 returns`)
+    assert.notEqual(r.gitCompletedMs, null, `unavailable-then-returning-worker rep ${r.rep}: final Git completion must be observed`)
     assert.notEqual(r.recordPersistedMs, null, `unavailable-then-returning-worker rep ${r.rep}: cleaned record must persist after recovery`)
   }
 
   // 9. Q109 transient "Worktrees changed during fetch" retry (must recover promptly, not wait 600s).
   const q109 = byId.get("q109-changed-worktree-retry")!
   for (const r of q109.runs) {
+    assert.ok(r.firstConfirmedSettleMs !== null && r.firstConfirmedSettleMs <= 1_200,
+      `q109 rep ${r.rep}: settlement must still meet the original 1200ms window`)
+    assert.equal(r.simulatedRetryWaitMs, 2_000, `q109 rep ${r.rep}: first changed-worktree retry delay`)
+    assert.equal(r.worktreesRemoved, 1, `q109 rep ${r.rep}: the failed worktree must be removed exactly once`)
+    assert.ok(r.gitCompletedMs !== null && r.gitCompletedMs >= 2_000 && r.gitCompletedMs <= r.observationWindowMs,
+      `q109 rep ${r.rep}: expected Git completion after the retry within ${r.observationWindowMs}ms`)
     assert.equal(r.settledEligible, 1, `q109-changed-worktree-retry rep ${r.rep}: quest thread must settle`)
     assert.notEqual(
       r.recordPersistedMs,

@@ -170,11 +170,12 @@ await pass()
 assert.equal(item.settled, false)
 const old = run("prior", "ichor/q1-judge-flash-2")
 row(old.thread, "[Q1][ANGEL R1] Earlier", old.branch!)
-save("quest", { ...q, state: "push?", threads: [old.thread], agents: [
+const priorReview: Kept = { ...q, state: "push?", threads: [old.thread], agents: [
   { ...old, role: "judge", state: "done", round: 1 },
   { ...q.leader!, role: "leader", state: "done" },
   { ...q.judge!, role: "judge", state: "running", round: 2 },
-] })
+] }
+save("quest", priorReview)
 await pass()
 assert.equal(calls.at(-1), "settle prior")
 assert(!calls.some(x => / (angel|leader|personal)$/.test(x)))
