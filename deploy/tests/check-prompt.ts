@@ -91,6 +91,19 @@ for (const [label, text] of [["leader", leaderPrompt], ["replan", replanPrompt]]
   need(text.includes('{"waits":[N]}') && /origin\/ichor\/qN/.test(text), `${label} prompt must allow answering {"waits":[N]} for files only in another open quest`)
 }
 
+// A planned assertion can be wrong even when the requested work is complete.
+const nullableCheck = "jq -e '.opensAt and .closesAt' settings.json"
+const draft = prompts.party(project, quest, { ...builderTask, prove: [{ run: nullableCheck }] },
+  { base: "origin/ichor/q22", branch: "ichor/q22-1", files: "", before: ["Hours disabled. Both times are null."] })
+need(draft.includes(nullableCheck) && !draft.includes("If a plan command is wrong, answer done:false"),
+  "An invalid planned check alone must not discard a completed builder branch")
+need(draft.includes("keep the original check") && draft.includes("additional proof") && draft.includes("done:false for unfinished work"),
+  "Builders must preserve the original proof and still report unfinished work")
+for (const text of [leaderPrompt, replanPrompt]) {
+  need(text.includes("disabled settings") && text.includes("null") && text.includes("temporary directories"),
+    "Checks must reflect actual settings and create their own temporary directories")
+}
+
 // Judge prompt: allows files that had to follow and shows task notes beside Done means.
 const notedTask: Task = {
   ...builderTask,

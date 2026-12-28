@@ -10,7 +10,7 @@ import { onlyEarlierWorkers } from "./prior-worker.ts"
 import { mcpEndpointScript } from "./t3-mcp.ts"
 import { forGods, worker } from "./server-role.ts"
 import { isApprovalRequest } from "./pending.ts"
-import { groupLine } from "./groups.ts"
+import { firstMessage } from "./agent-search.ts"
 import { providerScript, providerSignal, type ProviderSignal } from "./provider-signal.ts"
 import * as hear from "./hear.ts"
 import { pollRental } from "./rent-status.ts"
@@ -1280,7 +1280,7 @@ export async function start(s: Server, p: Project, x: { exactRoutine?: boolean; 
   if (routine && !supportedRoutineModel(x.model)) throw new WorkerStartRefused("Unsupported routine model.")
   if (routine && (review || x.questId !== undefined || x.sound || s.rented || (!forGods(s) && !allowed(p, s))))
     throw new WorkerStartRefused("This routine needs an approved own server and a separate text thread.")
-  const message = groupLine(p, x.title) + tellShape(x.message, p)
+  const message = firstMessage(p, x.title, x.message)
   fits(message)
   const claim = routine ? JSON.stringify([p.id, x.branch]) : undefined
   if (claim) {
@@ -1483,7 +1483,7 @@ export async function start(s: Server, p: Project, x: { exactRoutine?: boolean; 
         if (after === undefined) throw new WorkerStartUnknown()
         check()
         const body = x.sound!.buildFallback ? await x.sound!.buildFallback() : (x.sound!.fallbackMessage ?? x.message)
-        fallback = groupLine(p, x.title) + tellShape(body, p)
+        fallback = firstMessage(p, x.title, body)
         check()
         x.sound!.onFallback?.("Could not send sound; sent words instead")
       }
@@ -1548,7 +1548,7 @@ export async function start(s: Server, p: Project, x: { exactRoutine?: boolean; 
               x.sound!.onFallback?.("Could not send sound; sent words instead")
               // Only an explicit missing-project refusal permits another CLI start.
               // Keep the built words and delivery record across registration.
-              fallback = groupLine(p, x.title) + tellShape(fbBody, p)
+              fallback = firstMessage(p, x.title, fbBody)
               if (review && x.guard && !x.guard()) throw new SendCancelled()
               const cliRes = await cliStart(fallback)
               if ("thread" in cliRes) return cliRes
