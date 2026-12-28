@@ -81,13 +81,14 @@ export async function cleanRepair(s: Server, p: Project, q: Quest, proof: Repair
   const after = await inspect(s, fresh, proof, q.n)
   if (after === null) return deferred
   if (!after || after.identity !== before.identity || !valid(after)) return held
-  // A settlement or an uncertain mutation always spends the attempt.
+  // An uncertain mutation spends the attempt. A confirmed settlement has
+  // its own receipt, so folder contention can defer without settling twice.
   if (!after.row.settled) {
     const item = { server: s.id, thread, title: hide(after.row.title).slice(0, 120) }
     if (!(await settleQuestThread(item, () => valid(after, item))).ok) return held
   }
   if (!valid(after)) return held
   const removed = await clean(after.path, () => valid(after))
-  if (removed === undefined && after.row.settled) return deferred
+  if (removed === undefined) return deferred
   return removed ? { kind: "cleared", path: after.path } : held
 }

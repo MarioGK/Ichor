@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Kept, KeptTask } from "../../src/engine/kept.ts"
+import type { Ran } from "../../src/servers.ts"
 import type { AgentRun, LeftOver } from "../../src/types.ts"
 
 const home = mkdtempSync(join(tmpdir(), "ichor-repairs-"))
@@ -12,6 +13,7 @@ Object.assign(process.env, { HOME: home, ICHOR_HOME: home, T3CODE_HOME: home + "
 delete process.env.TS_KEY_FILE
 const { all, get, save, saveQuiet, show } = await import("../../src/store.ts")
 const { byAgent } = await import("../../src/servers.ts")
+const { recoverRepairs } = await import("../../src/cleanup.ts")
 const { dispatchEnd } = await import("../../src/quests.ts")
 const { watchCleanup } = await import("../../src/engine/cleanup-wake.ts")
 const at = Date.now() - 10_000, stamp = new Date(at).toISOString()
@@ -68,6 +70,7 @@ function seed(n: number, pairs: number[][], cleaned = true) {
 const events: string[] = [], settlements: string[] = [], folders: string[] = [], unexpected: string[] = []
 const ok = (out = "") => ({ ok: true, out, err: "" })
 let unavailable = false, locked = ""
+let folderReply: Ran | undefined
 let child = "", foreign = "", race = "", changed = "", dirty = ""
 byAgent.run = async (s, script, env, _, __, recheck) => {
   if (s.id !== husk.id) unexpected.push(s.id)
@@ -98,6 +101,7 @@ byAgent.run = async (s, script, env, _, __, recheck) => {
   } else if (env.REPAIR_BRANCH) {
     recheck?.()
     folders.push(env.REPAIR_BRANCH)
+    if (folderReply) return folderReply
   } else {
     unexpected.push("unscoped cleanup")
     return { ok: false, out: "", err: "unexpected command" }
@@ -248,3 +252,34 @@ assert.equal(record(141).tries, 7)
 assert.equal(tries(141), 3)
 assert.deepEqual(unexpected, [])
 console.log("Dirty checkout remained protected across restarts and worker return", probes())
+
+// The first race follows a confirmed settlement. The next inventory sees
+// the receipt's settled thread, but the exact checkout is still in use.
+const folderQuest = seed(144, [[2, 13]])
+const target = rows.get("thread-144-2")!
+const inspectFolder = () => recoverRepairs(get("quest", folderQuest.id)!, new Set([target.threadId]))
+const changedList = { ok: false, out: "", err: "Worktrees changed during fetch\n" }
+for (const reply of [changedList, ok(`@retry worktree changed or is in use\t${target.worktreePath}\n@done\n`)]) {
+  folderReply = reply
+  const outcome = await inspectFolder()
+  console.log("Folder contention", folderReply.err || folderReply.out, outcome, tries(144))
+  assert.equal(outcome, "deferred")
+  assert.equal(tries(144), 0)
+  assert(target.settled && existsSync(target.worktreePath))
+}
+folderReply = { ...changedList, lost: true }
+assert.equal(await inspectFolder(), "held")
+assert.equal(tries(144), 1)
+folderReply = ok(`@retry origin history changed\t${target.worktreePath}-other\n@done\n`)
+assert.equal(await inspectFolder(), "held")
+assert.equal(tries(144), 2)
+folderReply = undefined
+stop = watchCleanup([get("quest", folderQuest.id)!], dispatchEnd)
+await until(() => record(144).left.length === 1, "Restart stranded the settled checkout")
+stop()
+assert.deepEqual(record(144).left, [unrelated])
+assert(!existsSync(target.worktreePath))
+assert.equal(settlements.filter(id => id === target.threadId).length, 1)
+assert.equal(folders.filter(branch => branch === target.branch).length, 5)
+assert.deepEqual(unexpected, [])
+console.log("Lost and wrong-path replies charged, restart cleared the folder after one settlement", record(144))
