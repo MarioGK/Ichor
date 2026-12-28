@@ -37,16 +37,6 @@ mock.module("../../src/web/effects/sound.ts", () => ({
     return { endAt: 1, stop(fade: boolean) { if (fade) stopped++ } }
   },
 }))
-const { localImpact: buildLocal } = await import("../../src/web/effects/impact-local.ts")
-const landings: Destination[] = []
-mock.module("../../src/web/effects/impact-local.ts", () => ({
-  localImpact(d: MomentDetail, target: Destination) {
-    const local = buildLocal(d, target)
-    assert.ok(local)
-    landings.push(target)
-    return { ...local, cleanup() { cleaned++; local.cleanup() } }
-  },
-}))
 const impact = await import("../../src/web/effects/impact.ts")
 mock.module("../../src/web/effects/impact.ts", () => ({
   ...impact, startImpact(next: ImpactScene, _root: HTMLElement, onCue: typeof cue) {
@@ -86,7 +76,6 @@ Object.assign(globalThis, {
   }),
 })
 const { destination } = await import("../../src/web/effects/impact-route.ts")
-const { playReplay, engineStatus } = await import("../../src/web/effects/stage.ts")
 const base = { questId: "q", project: "p" }
 const done: MomentDetail = { ...base, name: "vein", taskN: 2, impact: { fromPct: 42, toPct: 56, done: 2, total: 3 } }
 const review: MomentDetail = { ...base, name: "judge" }
@@ -95,7 +84,7 @@ assert.equal(destination({ ...base, name: "stuck" }), undefined)
 assert.equal(destination({ ...base, name: "asks", decision: "plan" }), undefined)
 assert.equal(destination({ ...done, project: "other" }), null)
 assert.equal(destination({ ...done, questId: "other" }), null)
-assert.equal(destination(done)?.endpoint, detail.endpoint)
+assert.equal(destination(done)?.endpoint, detail.endpoint, "completed part targets the open quest progress bar")
 assert.equal(destination({ ...done, name: "task" })?.endpoint, detail.endpoint)
 route = "w/other/quest/q"
 assert.equal(destination(done), null)
@@ -114,6 +103,19 @@ board.endpoint.area = 0
 assert.equal(destination(review)?.card, duplicate.row)
 duplicate.endpoint.area = 0
 assert.equal(destination(review), null)
+
+// The baseline has the router but no local renderer. Exercise routing before loading the stage.
+const { localImpact: buildLocal } = await import("../../src/web/effects/impact-local.ts")
+const landings: Destination[] = []
+mock.module("../../src/web/effects/impact-local.ts", () => ({
+  localImpact(d: MomentDetail, target: Destination) {
+    const local = buildLocal(d, target)
+    assert.ok(local)
+    landings.push(target)
+    return { ...local, cleanup() { cleaned++; local.cleanup() } }
+  },
+}))
+const { playReplay, engineStatus } = await import("../../src/web/effects/stage.ts")
 assert.ok(playReplay(review))
 assert.deepEqual(notices, ["judge"])
 assert.equal(hosts, 0)
