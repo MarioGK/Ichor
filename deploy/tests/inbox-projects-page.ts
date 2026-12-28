@@ -227,9 +227,6 @@ async function matrix(engine: "chromium" | "webkit", browser?: WebKitBrowser) {
           await raw.setCookie("ichor", cookie.slice("ichor=".length).split(";")[0]!, app.url)
           await raw.setViewport(width, height, "dark", false, mobile)
           await raw.navigate(app.url + "/#inbox")
-          // WebKit's navigate restores fixedLayout: true. Reapply the desktop viewport
-          // after load so the page keeps full height at 1440 instead of zero-height app layout.
-          if (!mobile) await raw.setViewport(width, height, "dark", false, mobile)
           await journey({
             ...raw,
             async reload() {

@@ -132,6 +132,7 @@ async function exercise(page: PageHandle, width: number, height: number, serve: 
     await shot("entry")
     if (!before) {
       assert.ok(chunks.size && requests.size, "Network observation was not installed")
+      assert.ok(await page.eval('document.querySelector(".gchat .chat").clientHeight > 0'), tag + " visible conversation")
       assert.ok(await page.eval(`(() => { const el = ${select(chat)}, r = el.getBoundingClientRect()
         return r.top >= 0 && r.bottom <= innerHeight && el === document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)
           && parseFloat(getComputedStyle(el).fontSize) >= 16 })()`), tag + " composer")
