@@ -359,7 +359,7 @@ export function evaluateCaseAssertions(m: CaseMeasurement, spec: BenchmarkCase):
     if (s.activeBarSliverBelow || s.activeBarGapToScrollEdgePx > 6) {
       fail("sticky-sliver-below", `active sticky bar does not meet lower scroll edge (gap=${s.activeBarGapToScrollEdgePx}px, sliverBelow=${s.activeBarSliverBelow})`)
     }
-    if (s.middleChoiceHitsSend) fail("sticky-middle-unintended-send", "middle choice hit point or keyboard-focused choice was intercepted by the action bar / Send button")
+    if (s.middleChoiceHitsSend) fail("sticky-middle-unintended-send", "middle choice hit the action bar or the focused choice did not own its center hit point")
     if (!s.reachableFromTop) fail("sticky-reach-top", "Send action was not reachable from top tap without auto-centering")
     if (!s.reachableFromBottom) fail("sticky-reach-bottom", "Send action was not reachable from bottom tap without auto-centering")
     if (s.obscuresChoices) fail("sticky-obscures-choices", "action bar obscured a choice button")
@@ -626,6 +626,21 @@ type RawSample = {
   inertHtmlSafe: boolean
   swatchesRendered: number
   tabOrderNatural: boolean
+}
+
+function questionExpr(id: string, scope = ""): string {
+  return `document.querySelector(${json(`${scope}.gask[data-state=open][data-question=${json(id)}]`)})`
+}
+
+function inboxExpr(messageId: string): string {
+  return questionExpr("god:" + messageId, ".ib-list .ib-item ")
+}
+
+// A matching question alone doesn't prove the intended grid. Even an unrelated
+// decision without a QuestionCard prevents the Inbox :only-child layout.
+async function waitForInbox(page: PageHandle, label: string, ...roots: string[]) {
+  await page.waitFor(`document.querySelectorAll('.ib-list > .ib-item').length === ${roots.length} &&
+    ${roots.map(root => `!!(${root})?.querySelector('[data-question-options]')`).join(" && ")}`, label, 15_000)
 }
 
 function optionBtnExpr(rootExpr: string, label: string): string {
@@ -975,17 +990,15 @@ async function measureCase(
           }
         }
         // Also verify keyboard focus on a middle choice does not leave its center under the action bar
-        if (!middleChoiceHitsSend && choices.length >= 3) {
+        if (choices.length >= 3) {
           const midChoice = choices[Math.floor(choices.length / 2)];
           midChoice.focus();
           const cr = midChoice.getBoundingClientRect();
           const cy = cr.top + cr.height / 2;
           const cx = cr.left + cr.width / 2;
-          if (cy > 1 && cy < lowerEdge - 1 && cx > 1 && cx < innerWidth - 1) {
-            const h = document.elementFromPoint(cx, cy);
-            if (h && (h === bar || bar.contains(h) || h === send || send.contains(h))) {
-              middleChoiceHitsSend = true;
-            }
+          const hit = document.elementFromPoint(cx, cy);
+          if (document.activeElement !== midChoice || !hit || !midChoice.contains(hit)) {
+            middleChoiceHitsSend = true;
           }
         }
 
@@ -1071,7 +1084,7 @@ async function measureCase(
           const root = ${rootExpr};
           const ta = root.querySelector('textarea');
           const bar = root.querySelector(${json(actionSel)});
-          if (!ta) return { released: true, taVisible: true, note: 'no textarea' };
+          if (!ta || document.activeElement !== ta) return { released: false, taVisible: false, note: 'missing or unfocused textarea' };
           const tr = ta.getBoundingClientRect();
           const taVisible = tr.width > 0 && tr.height > 0 && tr.top >= -1 && tr.bottom <= 421;
           if (!bar || getComputedStyle(bar).display === 'none') {
@@ -1088,6 +1101,14 @@ async function measureCase(
         textareaVisibleWithKeyboard = kbState.taVisible
         details.push(`simulated-keyboard(420px): ${kbState.note}`)
         await page.setFakeVisualViewport(null)
+        // An expanded custom reply hides Send. Restore the choice controls
+        // before clearing the picks and exercising the actual chat delivery.
+        await page.eval(`(() => {
+          const root = ${rootExpr};
+          root.querySelector('textarea')?.blur();
+          const custom = root.querySelector('details.gask-custom');
+          if (custom) custom.open = false;
+        })()`)
         await waitSettled(page)
       }
 
@@ -1313,6 +1334,32 @@ async function runEngine(
           }
         }
 
+        // Exercise the protected control alongside an ordinary selection, then
+        // remove both fixtures before any solo or split measurements.
+        {
+          const spec = byId.get("inbox-samples-9")!
+          const id = "bench-permission-neighbor"
+          app.ts.seed("message", makeGodMessage(id, spec, Date.now()))
+          await page.setViewport(360, 780, "dark", false, true)
+          await open("#inbox")
+          const approval = questionExpr("permission", '.ib-item[data-quest="example"] ')
+          const ordinary = inboxExpr(id)
+          await page.waitFor(`!!(${approval}) && !!(${ordinary})?.querySelector('[data-question-options]')`, "approval and ordinary question")
+          const first = optionBtnExpr(ordinary, spec.labels[0]!)
+          await tapElement(page, first)
+          assert.ok(await page.eval(`(() => {
+            const card = ${approval}
+            return (${first}).getAttribute('aria-pressed') === 'true' &&
+              card?.dataset.kind === 'approval' &&
+              [...card.querySelectorAll('button')].some(b => b.textContent.includes('Try again') && b.getClientRects().length) &&
+              !card.querySelector('textarea,[aria-pressed],.gask-choice,[data-question-options],[data-question-actions]')
+          })()`), "permission must retain its dedicated controls after a neighboring selection")
+          const perm = app.ts.get<Quest>("quest", "example")?.questions?.find(q => q.id === "permission")
+          assert.equal(perm?.state, "open", "neighboring selection changed the protected approval")
+          app.ts.remove("quest", "example")
+          clearBenchMessages()
+        }
+
         const measureInboxSingle = async (width: number, height: number, panel: string, caseIds: string[], opts: { simulatedZoom?: boolean } = {}) => {
           await page.setViewport(width, height, "dark", false, width < 600)
           for (const id of caseIds) {
@@ -1325,8 +1372,8 @@ async function runEngine(
               await page.eval(`document.documentElement.style.fontSize = '125%'`)
               await waitSettled(page)
             }
-            const rootExpr = `document.querySelector('.gask[data-state=open]')`
-            await page.waitFor(`!!(${rootExpr}) && !!(${rootExpr}).querySelector('[data-question-options]')`, `${panel}/${id}`, 15_000)
+            const rootExpr = inboxExpr(msgId)
+            await waitForInbox(page, `${panel}/${id}`, rootExpr)
             const m = await measureCase(page, rootExpr, spec, {
               width,
               height,
@@ -1374,17 +1421,17 @@ async function runEngine(
           app.ts.seed("message", makeGodMessage("bench-multi-2", s2, Date.now() - 1000))
           await page.setViewport(360, 740, "dark", false, true)
           await open("#inbox")
-          const card0 = `document.querySelectorAll('.gask[data-state=open]')[0]`
-          const card1 = `document.querySelectorAll('.gask[data-state=open]')[1]`
-          await page.waitFor(`document.querySelectorAll('.gask[data-state=open]').length >= 2`, "inbox-multi-360", 15_000)
-          const m = await measureCase(page, card0, s1, {
+          const gallery = inboxExpr("bench-multi-1")
+          const comparison = inboxExpr("bench-multi-2")
+          await waitForInbox(page, "inbox-multi-360", gallery, comparison)
+          const m = await measureCase(page, gallery, s1, {
             width: 360,
             height: 740,
             panel: "inbox-multi",
             shotPath: shotPath(360, "inbox-multi", "inbox-samples-9"),
             captureMode,
             testStickyAndKeyboard: true,
-            nextCardExpr: card1,
+            nextCardExpr: comparison,
           })
           measurements.push(m)
           failures.push(...evaluateCaseAssertions(m, s1))
@@ -1399,7 +1446,7 @@ async function runEngine(
           app.ts.seed("message", makeGodMessage(msgId, spec, Date.now()))
           await page.setViewport(360, 740, "dark", false, true)
           await open("#w/lantern/chat")
-          const rootExpr = `document.querySelector('.gchat .gask[data-state=open]')`
+          const rootExpr = questionExpr("god:" + msgId, ".gchat ")
           await page.waitFor(`!!(${rootExpr}) && !!(${rootExpr}).querySelector('[data-question-options]')`, "chat-360", 15_000)
           const m = await measureCase(page, rootExpr, spec, {
             width: 360,
@@ -1470,8 +1517,10 @@ async function runEngine(
           app.ts.seed("message", makeGodMessage("bench-split-2", s2, Date.now() - 1000))
           await page.setViewport(1440, 900, "dark", false, false)
           await open("#inbox")
-          await page.waitFor(`document.querySelectorAll('.gask[data-state=open]').length >= 2`, "inbox-split-1440", 15_000)
-          const m1 = await measureCase(page, `document.querySelectorAll('.gask[data-state=open]')[0]`, s1, {
+          const gallery = inboxExpr("bench-split-1")
+          const comparison = inboxExpr("bench-split-2")
+          await waitForInbox(page, "inbox-split-1440", gallery, comparison)
+          const m1 = await measureCase(page, gallery, s1, {
             width: 1440,
             height: 900,
             panel: "inbox-split",
@@ -1479,7 +1528,7 @@ async function runEngine(
             captureMode,
             testSelectionJump: true,
           })
-          const m2 = await measureCase(page, `document.querySelectorAll('.gask[data-state=open]')[1]`, s2, {
+          const m2 = await measureCase(page, comparison, s2, {
             width: 1440,
             height: 900,
             panel: "inbox-split",
@@ -1499,7 +1548,7 @@ async function runEngine(
           app.ts.seed("message", makeGodMessage("bench-chat-1440", spec, Date.now()))
           await page.setViewport(1440, 900, "dark", false, false)
           await open("#w/lantern/chat")
-          const chatRoot = `document.querySelector('.gchat .gask[data-state=open]')`
+          const chatRoot = questionExpr("god:bench-chat-1440", ".gchat ")
           await page.waitFor(`!!(${chatRoot}) && !!(${chatRoot}).querySelector('[data-question-options]')`, "chat-split-1440", 15_000)
           const mChat = await measureCase(page, chatRoot, spec, {
             width: 1440,
@@ -1516,7 +1565,7 @@ async function runEngine(
           // Quest surface
           app.ts.seed("quest", makeQuestWithCase("bench-quest", "bench-q1", spec, Date.now()))
           await open("#w/lantern/quest/bench-quest")
-          const questRoot = `document.querySelector('.gask[data-state=open]')`
+          const questRoot = questionExpr("bench-q1")
           await page.waitFor(`!!(${questRoot}) && !!(${questRoot}).querySelector('[data-question-options]')`, "quest-1440", 15_000)
           const mQuest = await measureCase(page, questRoot, spec, {
             width: 1440,
@@ -1531,13 +1580,14 @@ async function runEngine(
           clearBenchQuests()
 
           // Plan first surface
-          const planReq = "Bench plan nine Inbox layouts"
-          app.ts.seedPrivate("planning", "bench-plan-1", makePlanDraft("bench-plan-1", planReq, spec, Date.now()))
+          const planId = "bench-plan-1"
+          const planReq = `Bench plan nine Inbox layouts (${planId})`
+          app.ts.seedPrivate("planning", planId, makePlanDraft(planId, planReq, spec, Date.now()))
           await open("#w/lantern/chat")
           await tapElement(page, `document.querySelector('.gchat [data-plan-open=lantern]')`)
           await tapElement(page, `document.querySelector('.brainstorm details summary')`)
           await tapElement(page, `[...document.querySelectorAll('.brainstorm button')].find(b=>b.textContent.includes(${json(planReq)}) && b.getClientRects().length)`)
-          const planRoot = `document.querySelector('.brainstorm')`
+          const planRoot = `[...document.querySelectorAll('.brain-reading > p')].find(p => p.textContent === ${json(planReq)})?.closest('.brainstorm')`
           await page.waitFor(`!!(${planRoot}) && !!(${planRoot}).querySelector('[data-question-options]')`, "plan-1440", 15_000)
           const mPlan = await measureCase(page, planRoot, spec, {
             width: 1440,
@@ -1558,8 +1608,10 @@ async function runEngine(
           app.ts.seed("message", makeGodMessage("bench-resize", spec, Date.now()))
           await page.setViewport(1440, 900, "dark", false, false)
           await open("#inbox")
-          const rootExpr = `document.querySelector('.gask[data-state=open]')`
-          await page.waitFor(`!!(${rootExpr}) && !!(${rootExpr}).querySelector('[data-question-options]')`, "live-resize", 15_000)
+          const rootExpr = inboxExpr("bench-resize")
+          await waitForInbox(page, "live-resize", rootExpr)
+          const picked = optionBtnExpr(rootExpr, spec.labels[0]!)
+          await tapElement(page, picked)
           const resizePlan: [number, number, boolean][] = [
             [1440, 900, false],
             [768, 1024, false],
@@ -1571,6 +1623,13 @@ async function runEngine(
             await page.setViewport(w, h, "dark", false, mobile)
             await waitSettled(page)
             const s = await page.eval<RawSample>(buildSampleExpr(rootExpr, spec))
+            if (s.selectedCount !== 1 || !await page.eval(`(${picked}).getAttribute('aria-pressed') === 'true'`)) {
+              failures.push({
+                scope: `${engine}/live-resize/${w}px`,
+                rule: "resize-selection",
+                detail: `expected only ${spec.labels[0]} to stay selected at ${w}x${h}`,
+              })
+            }
             const step: LiveResizeStep = {
               width: w,
               height: h,
@@ -1599,13 +1658,9 @@ async function runEngine(
           clearBenchMessages()
         }
 
-        // Verify zero tracker hits and protected approval card untouched
+        // Verify zero tracker hits across all fixtures
         if (trackerHits > 0) {
           failures.push({ scope: `${engine}/safety`, rule: "tracker-hits", detail: `observed ${trackerHits} unexpected tracker requests` })
-        }
-        const perm = app.ts.get<Quest>("quest", "example")?.questions?.find(q => q.id === "permission")
-        if (perm?.state !== "open") {
-          failures.push({ scope: `${engine}/safety`, rule: "protected-approval", detail: `approval card state changed to ${String(perm?.state)}` })
         }
       } finally {
         await page.close()
