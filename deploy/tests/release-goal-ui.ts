@@ -24,7 +24,7 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import type { GoalView } from "../../src/release-metrics.ts"
+import { approvedMetrics, type GoalView } from "../../src/release-metrics.ts"
 import { QuestPageView, synthQuestAgents } from "../../src/web/game/quest.tsx"
 import {
   formatGoalDate,
@@ -35,7 +35,6 @@ import {
   ReleaseGoalView,
   verdictMeta,
   type GoalVerdict,
-  type NormalizedGoal,
   type ReleaseGoalViewState,
 } from "../../src/web/game/release-goal.tsx"
 import { findChromium, serveModule, withPage } from "../page-kit.ts"
@@ -48,31 +47,25 @@ const OUT_FROM = Date.UTC(2026, 11, 21)
 const OUT_TO = Date.UTC(2026, 11, 28)
 const DUE_AT = OUT_TO
 
-const SAMPLE_OPTIONS = [
-  { id: "checkout-errors", label: "Checkout errors" },
-  { id: "abandoned-uploads", label: "Abandoned uploads" },
-  { id: "api-p95-ms", label: "API p95 latency" },
-]
+const SAMPLE_OPTIONS = approvedMetrics.map(({ id, label }) => ({ id, label }))
+const WAITING = { metric: "working-ms", verdict: "waiting" } satisfies GoalView
+const SCHEDULED = {
+  metric: "working-ms", verdict: "scheduled", deliveredAt: BASE_TO, dueAt: DUE_AT,
+  baseline: { from: BASE_FROM, to: BASE_TO, value: 180, n: 420 },
+} satisfies GoalView
 
-function makeGoal(over: Partial<GoalView> = {}): GoalView {
+function resultGoal(verdict: GoalVerdict): GoalView {
+  const missing = verdict === "missing"
   return {
-    metric: "checkout-errors",
-    label: "Checkout errors",
-    unit: "%",
-    direction: "lower",
-    state: "done",
-    dueAt: DUE_AT,
-    evaluatedAt: DUE_AT + 60_000,
-    minSamples: 50,
-    baseline: { from: BASE_FROM, to: BASE_TO, value: 4.8, count: 420 },
-    outcome: { from: OUT_FROM, to: OUT_TO, value: 2.1, count: 465 },
-    verdict: "improved",
-    ...over,
+    ...SCHEDULED,
+    verdict,
+    baseline: { ...SCHEDULED.baseline, value: missing ? null : 180, n: missing ? 0 : 420 },
+    outcome: {
+      from: OUT_FROM, to: OUT_TO,
+      value: missing ? null : verdict === "worse" ? 220 : verdict === "inconclusive" ? 179 : 140,
+      n: missing ? 0 : verdict === "low-sample" ? 6 : 465,
+    },
   }
-}
-
-function makeNormalized(over: Partial<GoalView> = {}): NormalizedGoal {
-  return readGoalView(makeGoal(over))
 }
 
 function renderView(state: ReleaseGoalViewState, connected = true): string {
@@ -100,12 +93,14 @@ const CAUSAL_PHRASES = /\b(?:caused by|because of this release|proves? (?:that )
 
 // 1. PURE HELPERS
 {
-  const mapped = readGoalView(makeGoal({
-    baseline: { from: BASE_FROM, to: BASE_TO, value: 180, count: 20, unit: "ms" },
-    outcome: { from: OUT_FROM, to: OUT_TO, value: 140, count: 24 },
-    unit: "ms",
-  }))
-  assert.equal(mapped.metric, "checkout-errors")
+  const mapped = readGoalView(resultGoal("improved"))
+  assert.equal(mapped.metric, "working-ms")
+  assert.equal(mapped.label, "Shorter working time for comparable delivered quests")
+  assert.equal(mapped.baseline?.count, 420)
+  assert.equal(mapped.outcome?.count, 465)
+  assert.equal(mapped.state, "done")
+  assert.equal(mapped.minSamples, 7)
+  assert.equal(readGoalView({ ...resultGoal("improved"), metric: "unknown" }).outcome, null)
   assert.equal(mapped.baseline?.unit, "ms")
   assert.equal(mapped.outcome?.unit, "ms")
   assert.equal(mapped.verdict, "improved")
@@ -156,20 +151,19 @@ const CAUSAL_PHRASES = /\b(?:caused by|because of this release|proves? (?:that )
   assert.match(errHtml, /Retry/)
 
   const attachHtml = renderView(base)
-  assert.match(attachHtml, /Checkout errors/)
-  assert.match(attachHtml, /Abandoned uploads/)
-  assert.match(attachHtml, /API p95 latency/)
+  assert.match(attachHtml, /Shorter working time for comparable delivered quests/)
+  assert.doesNotMatch(attachHtml, /Abandoned uploads/)
   assert.match(attachHtml, /Attach goal/)
   assert.doesNotMatch(attachHtml, /data-tone="you"/)
   assert.doesNotMatch(attachHtml, /\bjudge\b/i)
 
   const refusedHtml = renderView({
     ...base,
-    draftMetric: "abandoned-uploads",
+    draftMetric: "working-ms",
     submitError: "Metric is no longer approved.",
   })
   assert.match(refusedHtml, /Metric is no longer approved\./)
-  assert.match(refusedHtml, /<option[^>]*value="abandoned-uploads"[^>]*selected=""/)
+  assert.match(refusedHtml, /<option[^>]*value="working-ms"[^>]*selected=""/)
 
   const emptyCatalogHtml = renderView({ ...base, options: [] })
   assert.match(emptyCatalogHtml, /No approved metrics are available/)
@@ -177,31 +171,28 @@ const CAUSAL_PHRASES = /\b(?:caused by|because of this release|proves? (?:that )
 
   const waitingHtml = renderView({
     ...base,
-    goal: makeNormalized({ state: "waiting", dueAt: undefined, evaluatedAt: undefined, verdict: undefined, baseline: null, outcome: null }),
+    goal: readGoalView(WAITING),
   })
   assert.match(waitingHtml, /Waiting for delivery/)
   assert.match(waitingHtml, /data-state="waiting"/)
 
   const scheduledHtml = renderView({
     ...base,
-    goal: makeNormalized({ state: "scheduled", evaluatedAt: undefined, verdict: undefined, outcome: null }),
+    goal: readGoalView(SCHEDULED),
   })
   assert.match(scheduledHtml, /28 Dec 2026 UTC/)
   assert.match(scheduledHtml, /Before release/)
-  assert.match(scheduledHtml, /4\.8%/)
+  assert.match(scheduledHtml, /180 ms/)
   assert.match(scheduledHtml, /420 samples/)
 
   for (const verdict of ALL_VERDICTS) {
     const html = renderView({
       ...base,
-      goal: makeNormalized({
-        state: verdict === "unavailable" ? "unavailable" : "done",
-        verdict,
-        baseline: verdict === "missing" ? { from: BASE_FROM, to: BASE_TO, value: null, count: 0 } : { from: BASE_FROM, to: BASE_TO, value: 4.8, count: verdict === "low-sample" ? 8 : 420 },
-        outcome: verdict === "missing" ? { from: OUT_FROM, to: OUT_TO, value: null, count: 0 } : { from: OUT_FROM, to: OUT_TO, value: verdict === "worse" ? 7.2 : 2.1, count: verdict === "low-sample" ? 6 : 465 },
-        reason: verdict === "unavailable" ? "Telemetry source is disconnected." : undefined,
-      }),
+      goal: readGoalView(resultGoal(verdict)),
     })
+    if (verdict === "low-sample") assert.match(html, /At least 7 samples/)
+    if (verdict === "improved") assert.match(html, /140 ms/)
+    if (verdict === "missing") assert.match(html, /No value/)
     assert.match(html, new RegExp(`data-verdict="${verdict}"`))
     assert.doesNotMatch(html, /data-tone="you"/, `Verdict ${verdict} rendered gold tone`)
     assert.doesNotMatch(html, /\bjudge\b/i, `Verdict ${verdict} leaked Judge wording`)
@@ -212,10 +203,10 @@ const CAUSAL_PHRASES = /\b(?:caused by|because of this release|proves? (?:that )
 
   const longLabelHtml = renderView({
     ...base,
-    goal: makeNormalized({
+    goal: {
+      ...readGoalView(resultGoal("inconclusive")),
       label: "Checkout_abandonment_rate_after_payment_verification_retry_flow_with_very_long_unbroken_identifier",
-      verdict: "inconclusive",
-    }),
+    },
   })
   assert.match(longLabelHtml, /Checkout_abandonment_rate_after_payment_verification_retry_flow/)
 
@@ -287,15 +278,7 @@ const styleEl = document.createElement("style")
 styleEl.textContent = tokensCss + "\\n" + kitCss + "\\nbody { margin: 0; background: var(--ground); color: var(--text); font-family: var(--font-body); } .rg-harness { padding: var(--space-3); display: grid; gap: var(--space-3); max-width: 760px; margin: 0 auto; }"
 document.head.appendChild(styleEl)
 
-const OPTIONS = [
-  { id: "checkout-errors", label: "Checkout errors" },
-  { id: "abandoned-uploads", label: "Abandoned uploads" },
-  { id: "api-p95-ms", label: "API p95 latency" },
-]
-const BASE_FROM = ${BASE_FROM}
-const BASE_TO = ${BASE_TO}
-const OUT_FROM = ${OUT_FROM}
-const OUT_TO = ${OUT_TO}
+const OPTIONS = ${JSON.stringify(SAMPLE_OPTIONS)}
 const DUE_AT = ${DUE_AT}
 
 const fixtures: { id: string; title: string; state: ReleaseGoalViewState }[] = [
@@ -312,14 +295,14 @@ const fixtures: { id: string; title: string; state: ReleaseGoalViewState }[] = [
   {
     id: "refused",
     title: "Refused (selection kept)",
-    state: { status: "ready", options: OPTIONS, goal: null, canAttach: true, draftMetric: "abandoned-uploads", submitting: false, submitError: "Metric is no longer approved." },
+    state: { status: "ready", options: OPTIONS, goal: null, canAttach: true, draftMetric: "working-ms", submitting: false, submitError: "Metric is no longer approved." },
   },
   {
     id: "waiting",
     title: "Waiting for delivery",
     state: {
       status: "ready", options: OPTIONS, canAttach: true, draftMetric: "", submitting: false,
-      goal: readGoalView({ metric: "checkout-errors", label: "Checkout errors", unit: "%", direction: "lower", state: "waiting", baseline: null, outcome: null }),
+      goal: readGoalView(${JSON.stringify(WAITING)}),
     },
   },
   {
@@ -327,32 +310,19 @@ const fixtures: { id: string; title: string; state: ReleaseGoalViewState }[] = [
     title: "Scheduled",
     state: {
       status: "ready", options: OPTIONS, canAttach: true, draftMetric: "", submitting: false,
-      goal: readGoalView({ metric: "checkout-errors", label: "Checkout errors", unit: "%", direction: "lower", state: "scheduled", dueAt: DUE_AT, baseline: { from: BASE_FROM, to: BASE_TO, value: 4.8, count: 420 }, outcome: null }),
+      goal: readGoalView(${JSON.stringify(SCHEDULED)}),
     },
   },
-  ...(["improved", "worse", "missing", "low-sample", "inconclusive", "unavailable"] as const).map(verdict => ({
-    id: verdict,
-    title: verdict,
+  ...${JSON.stringify(ALL_VERDICTS.map(resultGoal))}.map(goal => ({
+    id: goal.verdict,
+    title: goal.verdict,
     state: {
       status: "ready" as const,
       options: OPTIONS,
       canAttach: true,
       draftMetric: "",
       submitting: false,
-      goal: readGoalView({
-        metric: "checkout-errors",
-        label: "Checkout errors",
-        unit: "%",
-        direction: "lower",
-        state: verdict === "unavailable" ? "unavailable" : "done",
-        dueAt: DUE_AT,
-        evaluatedAt: DUE_AT + 60_000,
-        minSamples: 50,
-        baseline: verdict === "missing" ? { from: BASE_FROM, to: BASE_TO, value: null, count: 0 } : { from: BASE_FROM, to: BASE_TO, value: 4.8, count: verdict === "low-sample" ? 8 : 420 },
-        outcome: verdict === "missing" ? { from: OUT_FROM, to: OUT_TO, value: null, count: 0 } : { from: OUT_FROM, to: OUT_TO, value: verdict === "worse" ? 7.2 : verdict === "inconclusive" ? 4.7 : 2.1, count: verdict === "low-sample" ? 6 : 465 },
-        verdict,
-        reason: verdict === "unavailable" ? "Telemetry source is disconnected." : undefined,
-      }),
+      goal: readGoalView(goal),
     },
   })),
   {
@@ -360,17 +330,10 @@ const fixtures: { id: string; title: string; state: ReleaseGoalViewState }[] = [
     title: "Long label",
     state: {
       status: "ready", options: OPTIONS, canAttach: true, draftMetric: "", submitting: false,
-      goal: readGoalView({
-        metric: "long-metric",
+      goal: {
+        ...readGoalView(${JSON.stringify(resultGoal("inconclusive"))}),
         label: "Checkout_abandonment_rate_after_payment_verification_retry_flow_with_very_long_unbroken_identifier",
-        unit: "%",
-        state: "done",
-        dueAt: DUE_AT,
-        evaluatedAt: DUE_AT + 60_000,
-        baseline: { from: BASE_FROM, to: BASE_TO, value: 12.34, count: 1280 },
-        outcome: { from: OUT_FROM, to: OUT_TO, value: 11.9, count: 1340 },
-        verdict: "inconclusive",
-      }),
+      },
     },
   },
 ]
@@ -388,7 +351,7 @@ function App() {
     questState: "working",
     deliveredAt: undefined as number | undefined,
     connected: true,
-    now: undefined as number | undefined,
+    now: DUE_AT - 1,
   })
   ;(window as unknown as { __setRGProps: typeof setLiveProps }).__setRGProps = setLiveProps
 
@@ -426,14 +389,13 @@ createRoot(document.getElementById("app")!).render(<App />)
   let getCount = 0
   let postCount = 0
   let lastPostedMetric = ""
-  let releaseSlowGet: (() => void) | undefined
+  const slowGet = Promise.withResolvers<void>()
 
   const server = await serveModule({
     entry,
     title: "ReleaseGoal UI test",
     async fetch(req, url) {
       if (!url.pathname.startsWith("/release-goal/")) return undefined
-      const qid = decodeURIComponent(url.pathname.slice("/release-goal/".length))
       if (req.method === "GET") {
         getCount += 1
         const n = getCount
@@ -442,18 +404,18 @@ createRoot(document.getElementById("app")!).render(<App />)
         if (scenario === "revoke-404") return new Response(JSON.stringify({ error: "Not found" }), { status: 404, headers: { "content-type": "application/json" } })
 
         if (scenario === "stale" && n === 1) {
-          await new Promise<void>(resolve => { releaseSlowGet = resolve })
+          await slowGet.promise
           return Response.json({
             options: SAMPLE_OPTIONS,
             canAttach: false,
-            goal: makeGoal({ label: "SECRET USER A GOAL", verdict: "worse" }),
+            goal: resultGoal("worse"),
           })
         }
         if (scenario === "stale" && n >= 2) {
           return Response.json({
             options: SAMPLE_OPTIONS,
             canAttach: false,
-            goal: makeGoal({ label: "USER B GOAL", verdict: "improved" }),
+            goal: resultGoal("improved"),
           })
         }
 
@@ -462,13 +424,13 @@ createRoot(document.getElementById("app")!).render(<App />)
             return Response.json({
               options: SAMPLE_OPTIONS,
               canAttach: false,
-              goal: makeGoal({ state: "scheduled", evaluatedAt: undefined, verdict: undefined, outcome: null }),
+              goal: SCHEDULED,
             })
           }
           return Response.json({
             options: SAMPLE_OPTIONS,
             canAttach: false,
-            goal: makeGoal({ state: "done", verdict: "improved" }),
+            goal: resultGoal("improved"),
           })
         }
 
@@ -492,17 +454,8 @@ createRoot(document.getElementById("app")!).render(<App />)
         await Bun.sleep(150)
         return Response.json({
           options: SAMPLE_OPTIONS,
-          canAttach: true,
-          goal: makeGoal({
-            metric: lastPostedMetric,
-            label: `${qid}: ${lastPostedMetric}`,
-            state: "waiting",
-            dueAt: undefined,
-            evaluatedAt: undefined,
-            verdict: undefined,
-            baseline: null,
-            outcome: null,
-          }),
+          canAttach: false,
+          goal: { ...WAITING, metric: lastPostedMetric },
         })
       }
       return undefined
@@ -519,7 +472,7 @@ createRoot(document.getElementById("app")!).render(<App />)
       await page.waitFor(`!!document.querySelector('select[name="metric"]')`, { timeout: 5_000, label: "attach select visible" })
       await page.eval(`(() => {
         const sel = document.querySelector('select[name="metric"]')
-        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(sel, 'abandoned-uploads')
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(sel, 'working-ms')
         sel.dispatchEvent(new Event('change', { bubbles: true }))
       })()`)
       await page.eval(`(() => {
@@ -529,7 +482,7 @@ createRoot(document.getElementById("app")!).render(<App />)
       })()`)
       await page.waitFor(`document.querySelector('[data-release-goal]')?.getAttribute('data-state') === 'waiting'`, { timeout: 5_000, label: "attached waiting state" })
       assert.equal(postCount, 1, "Rapid double-submit must send only one POST")
-      assert.equal(lastPostedMetric, "abandoned-uploads")
+      assert.equal(lastPostedMetric, "working-ms")
 
       // B. Selection preservation after POST refusal
       scenario = "refuse"
@@ -539,28 +492,27 @@ createRoot(document.getElementById("app")!).render(<App />)
       await page.waitFor(`!!document.querySelector('select[name="metric"]')`, { timeout: 5_000, label: "refuse select visible" })
       await page.eval(`(() => {
         const sel = document.querySelector('select[name="metric"]')
-        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(sel, 'api-p95-ms')
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(sel, 'working-ms')
         sel.dispatchEvent(new Event('change', { bubbles: true }))
       })()`)
       await page.eval(`document.querySelector('.rg-form button[type="submit"]').click()`)
       await page.waitFor(`document.body.textContent.includes('Metric is no longer approved.')`, { timeout: 5_000, label: "refusal error shown" })
       const keptValue = await page.eval<string>(`document.querySelector('select[name="metric"]').value`)
-      assert.equal(keptValue, "api-p95-ms", "Unsaved selection must survive POST refusal")
+      assert.equal(keptValue, "working-ms", "Unsaved selection must survive POST refusal")
 
       // C. Stale-response discarding across identity switch
       scenario = "stale"
       getCount = 0
-      releaseSlowGet = undefined
       await page.goto(`${server.url}/?mode=live`)
       await page.waitFor(`!!document.querySelector('[data-release-goal][data-status="loading"]')`, { timeout: 5_000, label: "slow GET #1 started" })
       await Bun.sleep(50)
       await page.eval(`window.__setRGProps(p => ({ ...p, userId: "u-b", sessionKey: 2 }))`)
-      await page.waitFor(`document.body.textContent.includes('USER B GOAL')`, { timeout: 5_000, label: "user B goal shown" })
-      releaseSlowGet?.()
+      await page.waitFor(`document.body.textContent.includes('140 ms')`, { timeout: 5_000, label: "user B goal shown" })
+      slowGet.resolve()
       await Bun.sleep(150)
       const bodyAfterStale = await page.eval<string>(`document.body.textContent || ''`)
-      assert.ok(!bodyAfterStale.includes("SECRET USER A GOAL"), "Stale response from user A must be discarded")
-      assert.ok(bodyAfterStale.includes("USER B GOAL"), "Current user B goal must remain visible")
+      assert.ok(!bodyAfterStale.includes("220 ms"), "Stale response from user A must be discarded")
+      assert.ok(bodyAfterStale.includes("140 ms"), "Current user B goal must remain visible")
 
       // D. Access revocation cleanup on 403, 401, 404, and !canRead
       for (const code of ["revoke-403", "revoke-401", "revoke-404"] as const) {
@@ -582,6 +534,7 @@ createRoot(document.getElementById("app")!).render(<App />)
       getCount = 0
       await page.goto(`${server.url}/?mode=live`)
       await page.waitFor(`document.querySelector('[data-release-goal]')?.getAttribute('data-state') === 'scheduled'`, { timeout: 5_000, label: "scheduled shown" })
+      assert.equal(getCount, 1, "No revalidation before the due time")
       await page.eval(`window.__setRGProps(p => ({ ...p, now: ${DUE_AT} }))`)
       await page.waitFor(`document.querySelector('[data-release-goal]')?.getAttribute('data-verdict') === 'improved'`, { timeout: 5_000, label: "revalidated to improved at due time" })
       await Bun.sleep(200)

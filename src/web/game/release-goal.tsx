@@ -4,7 +4,7 @@
  * Uses only component-local React state (never shared store or persistent storage).
  */
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
-import type { GoalView } from "../../release-metrics.ts"
+import { approvedMetrics, type GoalView } from "../../release-metrics.ts"
 import { injectStyleOnce } from "../style-once.ts"
 import { Button, Field, Glyph, Plate, Skeleton, Tag } from "./kit.tsx"
 import type { Tone } from "./types.ts"
@@ -120,51 +120,27 @@ const UTC_DAY_MONTH = new Intl.DateTimeFormat("en-GB", {
   timeZone: "UTC",
 })
 
-/**
- * Single typed adapter for Task 1's `GoalView` from `src/release-metrics.ts`.
- * Assumed `GoalView` shape:
- * {
- *   metric: string
- *   label: string
- *   unit: string
- *   direction?: "lower" | "higher"
- *   state: "waiting" | "scheduled" | "done" | "unavailable"
- *   dueAt?: number
- *   evaluatedAt?: number
- *   minSamples?: number
- *   baseline?: { from: number; to: number; value: number | null; count: number; unit?: string } | null
- *   outcome?: { from: number; to: number; value: number | null; count: number; unit?: string } | null
- *   verdict?: "improved" | "worse" | "missing" | "low-sample" | "inconclusive" | "unavailable"
- *   reason?: string
- * }
- */
 export function readGoalView(goal: GoalView): NormalizedGoal {
-  const unit = goal.unit
-  const readWindow = (
-    w: GoalView["baseline"] | GoalView["outcome"],
-  ): NormalizedWindow | null => {
-    if (!w) return null
-    return {
-      from: w.from,
-      to: w.to,
-      value: w.value,
-      count: w.count,
-      unit: w.unit ?? unit,
-    }
+  const metric = approvedMetrics.find(m => m.id === goal.metric)
+  if (!metric) {
+    return { metric: goal.metric, label: "Unknown metric", unit: "", state: "unavailable",
+      baseline: null, outcome: null, verdict: "unavailable" }
   }
+  const readWindow = (w: GoalView["baseline"]): NormalizedWindow | null =>
+    w ? { from: w.from, to: w.to, value: w.value, count: w.n, unit: metric.unit } : null
+  const { verdict } = goal
+  const pending = verdict === "waiting" || verdict === "scheduled"
   return {
     metric: goal.metric,
-    label: goal.label,
-    unit,
-    direction: goal.direction,
-    state: goal.state,
+    label: metric.label,
+    unit: metric.unit,
+    direction: metric.direction,
+    state: pending || verdict === "unavailable" ? verdict : "done",
     dueAt: goal.dueAt,
-    evaluatedAt: goal.evaluatedAt,
-    minSamples: goal.minSamples,
+    minSamples: metric.minimum,
     baseline: readWindow(goal.baseline),
     outcome: readWindow(goal.outcome),
-    verdict: goal.verdict,
-    reason: goal.reason,
+    verdict: pending ? undefined : verdict,
   }
 }
 
