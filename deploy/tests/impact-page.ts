@@ -335,12 +335,23 @@ async function interruptions(page: Page) {
     check(await page.eval(anyway?'starts[0].index==="3"':'!!document.querySelector("#effect[data-still]")&&!peak'),"motion override "+anyway)
   })
   for (const strength of ["none","strong"]) await run("sound "+strength,6,async live=>{
-    await page.eval(`setting("${strength}",true)`)
+    // Exercise playback with a ready device. A cold audio process can take
+    // longer than the 140 ms stale-cue deadline under load. effect-history.ts
+    // separately checks suspended, failed and late resumes.
+    await page.eval(`
+      window.AudioContext = class extends AudioContext {
+        constructor(...args) { super(...args); window.deviceAudio=this }
+      }
+      setting("${strength}",true)
+    `)
     await page.press("ArrowLeft")
+    await page.waitFor("statusNow().audio.created",{label:"gesture unlocked audio "+strength})
+    await page.eval("void deviceAudio.resume()")
+    await page.waitFor('statusNow().audio.state==="running"',{label:"audio ready "+strength})
     await page.eval("editor.setSelectionRange(5,7); __ichorEffects.resetStats()")
     change(live,6)
     await page.waitFor("statusNow().audio.played>0",{label:"opt-in sound "+strength})
-    await page.waitFor("idle()")
+    await page.waitFor('idle() && statusNow().audio.state==="suspended"',{label:"audio cleanup "+strength})
     check(await page.eval(`statusNow().audio.played===1 && starts.length===${strength==="none"?0:1}`),"sound gate "+strength)
     await page.eval(`setting("${strength}",true,false,0)`)
     live.change("task","t42-3",{state:"done"})
