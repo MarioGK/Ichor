@@ -65,6 +65,10 @@ window.fetch = async function(input, opts) {
 }
 window.q = s => document.querySelector(s)
 window.visible = s => !!q(s)?.getClientRects().length
+// CDP can acknowledge emulation before the app's change listener cancels motion.
+const motionQuery = matchMedia("(prefers-reduced-motion: reduce)")
+window.deliveredReduce = motionQuery.matches
+motionQuery.addEventListener("change", e => { window.deliveredReduce = e.matches })
 window.prefs = (strength,anyway=false,sound=false) => {
   const newValue = JSON.stringify({strength,anyway,sound,offered:true})
   localStorage.setItem("effects",newValue)
@@ -298,6 +302,7 @@ async function exercise(page: Page, width: number, live: Awaited<ReturnType<type
     ["strong",true,false,false],["strong",true,true,true],
   ] as const) {
     await media(reduce)
+    await wait(`window.deliveredReduce === ${reduce}`)
     await evaluate(`prefs("${mode}",${override})`)
     const name = override ? "override" : reduce ? "reduced" : mode
     const row = await step(name,filter("run"),deck,moves?1:0,{selected:pressed("run")})
@@ -309,6 +314,7 @@ async function exercise(page: Page, width: number, live: Awaited<ReturnType<type
     await step(name+"-back",filter("all"),deck,moves?-1:0,{selected:pressed("all"),quiet:true})
   }
   await media(false)
+  await wait("window.deliveredReduce === false")
   await evaluate('prefs("strong")')
   // An aria change alone does not prove the animation has started. Interrupt
   // the first content animation as soon as the browser resolves its ready task.
