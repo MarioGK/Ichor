@@ -1,13 +1,18 @@
 /** Regression & screenshot checks for the dark retry preview dialog across 360, 390, and 1440 px. */
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
-import { formatRetryCost, parseRetryPreview, type RetryPreview } from "../../src/web/game/retry-preview.tsx"
+import type { RetryPreview } from "../../src/web/game/retry-preview.tsx"
 import { findChromium, serveModule, withPage, type Page } from "../page-kit.ts"
 
-// 1. Pure contract & cost-formatting checks (always run, even without Chromium).
-{
+// The before checkout has the real Help form but no preview module. Exercise its first send too.
+const REPO = resolve(import.meta.dir, "../..")
+const previewPath = resolve(REPO, "src/web/game/retry-preview.tsx")
+const hasPreview = existsSync(previewPath)
+
+if (hasPreview) {
+  const { formatRetryCost, parseRetryPreview } = await import("../../src/web/game/retry-preview.tsx")
   const parsed = parseRetryPreview(JSON.stringify({
     kept: ["Schema migration"],
     repeat: ["Verify login flow"],
@@ -63,11 +68,11 @@ import { findChromium, serveModule, withPage, type Page } from "../page-kit.ts"
 
 const chromium = findChromium()
 if (!chromium) {
+  assert.ok(hasPreview, "Try again requires a preview before confirmation")
   console.log("Retry preview UI test skipped (Chromium unavailable).")
   process.exit(0)
 }
 
-const REPO = resolve(import.meta.dir, "../..")
 const SHOTS = process.env.SHOTS
 
 const LONG_MIXED_UNKNOWN: RetryPreview = {
@@ -117,7 +122,7 @@ import React from "react"
 import { createRoot } from "react-dom/client"
 import { HelpAnswer } from ${JSON.stringify(resolve(REPO, "src/web/game/help-answer.tsx"))}
 import { InboxDecision } from ${JSON.stringify(resolve(REPO, "src/web/game/inbox-decision.tsx"))}
-import { RetryPreviewHost } from ${JSON.stringify(resolve(REPO, "src/web/game/retry-preview.tsx"))}
+${hasPreview ? `import { RetryPreviewHost } from ${JSON.stringify(previewPath)}` : ""}
 import { TipAnnouncer, ToastStack } from ${JSON.stringify(resolve(REPO, "src/web/game/kit.tsx"))}
 import { order, useLiveSlice } from ${JSON.stringify(resolve(REPO, "src/web/live.ts"))}
 import { reviewed } from ${JSON.stringify(resolve(REPO, "src/quest-confirmation.ts"))}
@@ -193,7 +198,7 @@ function App() {
           />
         </section>
       )}
-      <RetryPreviewHost />
+      ${hasPreview ? "<RetryPreviewHost />" : ""}
       <TipAnnouncer />
       <ToastStack />
     </main>
@@ -305,10 +310,11 @@ try {
     // Trigger HelpAnswer Try again (asksFirst because draft is non-empty -> two clicks).
     await triggerHelpRetry()
 
-    await page.waitFor(`window.__ws.sent.some(m => m.order === 'quest.retryPreview')`, { label: "preview requested" })
+    await page.waitFor(`window.__ws.sent.some(m => m.order === 'quest.retryPreview' || m.order === 'quest')`, { label: "first retry request" })
     const initialSent = await getSent(page)
     assert.equal(initialSent.filter(m => m.order === "quest").length, 0, "No quest order may be sent before preview confirmation")
-    const req1 = initialSent.find(m => m.order === "quest.retryPreview")!
+    const req1 = initialSent.find(m => m.order === "quest.retryPreview")
+    assert.ok(req1, "Try again must request a preview before confirmation")
     assert.equal(req1.id, "help-q")
     assert.equal(req1.what, "again")
 
