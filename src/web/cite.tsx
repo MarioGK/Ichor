@@ -992,6 +992,8 @@ export function CiteLayer() {
       if (!["Tab", "Enter", "Escape", "q", "Q"].includes(key)) return
       const target = e.target instanceof Element ? e.target : null
       if (target?.closest(EDITABLE_SELECTOR)) return
+      // Let the focused quest update collapse or dismiss before Cite clears a passage.
+      if (key === "Escape" && target?.closest("[data-god-caption]")) return
       const mode = currentMode()
       const fresh = readValidSelection(mode) ?? externalSel
       const onFloat = document.activeElement === floatRef.current

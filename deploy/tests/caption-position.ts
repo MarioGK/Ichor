@@ -409,12 +409,21 @@ async function runWidth(driver: Driver, width: number, extended: boolean) {
       if (SHOTS_DIR && CAPTURE === "after") await driver.shot(shotPath(width, driver.engine, "folded"))
       await verifyHitTests(driver, `${tag} folded`, true)
 
-      // Keyboard toggle and Escape collapse on extended run.
+      // Cite captures Escape at window level when a message is selected.
       if (extended) {
-        await driver.focusAndKey("[data-god-caption-toggle]", "Enter")
-        await driver.waitFor('document.querySelector("[data-effect-caption]")?.getAttribute("data-god-caption") === "details"', `${tag} keyboard expand`)
-        await driver.focusAndKey("[data-god-caption-toggle]", "Escape")
-        await driver.waitFor('document.querySelector("[data-god-caption=folded]")?.getAnimations().every(a => a.playState === "finished")', `${tag} escape collapse`)
+        const toggle = "[data-god-caption-toggle]"
+        for (const selection of ["Lantern", ""]) {
+          const context = `${tag} ${selection ? "with" : "without"} selection`
+          if (!selection) await driver.eval("getSelection().removeAllRanges()")
+          await driver.focusAndKey(toggle, "Enter")
+          await driver.waitFor('!!document.querySelector("[data-god-caption=details]")', `${context} keyboard expand`)
+          assert.equal(await driver.eval("getSelection().toString()"), selection, `${context}: selection before Escape`)
+          assert.ok(await driver.eval('document.activeElement.matches("[data-god-caption-toggle]")'), `${context}: focus lost on Enter`)
+          await driver.focusAndKey(toggle, "Escape")
+          await driver.waitFor('document.querySelector("[data-god-caption=folded]")?.getAnimations().every(a => a.playState === "finished")', `${context} escape collapse`)
+          assert.equal(await driver.eval("getSelection().toString()"), selection, `${context}: selection after Escape`)
+          assert.ok(await driver.eval('document.activeElement.matches("[data-god-caption-toggle]")'), `${context}: focus lost on Escape`)
+        }
       }
 
       // Dismiss while folded.

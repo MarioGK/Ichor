@@ -211,6 +211,7 @@ export function GodCaptionView({ projectId, workspace }: { projectId: string; wo
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (!active || e.key !== "Escape") return
+    e.preventDefault()
     e.stopPropagation()
     if (active.expanded) {
       expandGodCaption(active.id, false)
