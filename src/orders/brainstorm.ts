@@ -2,6 +2,7 @@ import type { Orders } from "../orders.ts"
 import { id, list, msgId, opt, parse, text, vInt, vOne } from "../asked.ts"
 import type { PlanRequest } from "../plan-draft.ts"
 import { planning } from "../planning.ts"
+import { questTemplate } from "../quest-template.ts"
 
 function request(x: Record<string, unknown>): PlanRequest {
   const action = parse(vOne(["resume", "list", "get", "send", "reviewed", "start", "retry"]), x.action)
@@ -20,7 +21,9 @@ function request(x: Record<string, unknown>): PlanRequest {
 export const orders = {
   async brainstorm(x, me) {
     const ticket = id(x.ticket)
-    const output = JSON.stringify(await planning(request(x), me))
+    const output = JSON.stringify(x.action === "template"
+      ? questTemplate(me, id(x.project), id(x.quest))
+      : await planning(request(x), me))
     return { brainstorm: { ticket, output } }
   },
 } satisfies Orders
