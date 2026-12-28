@@ -89,17 +89,6 @@ export function GodCaptionView({ projectId, workspace }: { projectId: string; wo
   const leader = useLeader(active?.leaderId)
   const hero = leader && leader.project === projectId ? leader : undefined
 
-  // Announce each distinct caption id exactly once (ticks, fold, expand never re-announce).
-  const [announced, setAnnounced] = useState<{ id: number; text: string } | null>(null)
-  useEffect(() => {
-    if (!active) {
-      setAnnounced(prev => (prev ? null : prev))
-      return
-    }
-    const text = active.text ? `${active.state}: ${active.text}` : active.state
-    setAnnounced(prev => (prev?.id === active.id ? prev : { id: active.id, text }))
-  }, [active?.id, active?.state, active?.text])
-
   // The queue publishes phase changes, not animation frames. Resume from its
   // foreground time on each change, without a second timer driving the fold.
   useLayoutEffect(() => {
@@ -222,9 +211,7 @@ export function GodCaptionView({ projectId, workspace }: { projectId: string; wo
 
   return (
     <>
-      <div className="god-cap-sr" role="status" aria-live="polite" aria-atomic="true">
-        {announced?.text ?? ""}
-      </div>
+      {/* The shared caption log announces the full text once, independently of folds. */}
       <div ref={slotRef} className="god-cap-slot">
         {active && (
           <div
@@ -246,6 +233,7 @@ export function GodCaptionView({ projectId, workspace }: { projectId: string; wo
               data-god-caption-toggle=""
               aria-expanded={active.expanded}
               aria-controls={detailsId}
+              aria-describedby={active.expanded && active.text ? `${detailsId}-text` : undefined}
               aria-label={toggleLabel}
               onMouseDown={keepComposerFocus}
               onClick={e => {
@@ -275,7 +263,7 @@ export function GodCaptionView({ projectId, workspace }: { projectId: string; wo
                 {mode === "details" && (
                   <>
                     <span className="god-cap-title">{active.title}</span>
-                    {active.text && <span className="god-cap-text" data-effect-text="">{active.text}</span>}
+                    {active.text && <span id={`${detailsId}-text`} className="god-cap-text" data-effect-text="">{active.text}</span>}
                   </>
                 )}
               </span>
