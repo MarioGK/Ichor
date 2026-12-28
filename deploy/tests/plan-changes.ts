@@ -1,7 +1,10 @@
 /** Deterministic fixtures for review-to-review plan comparisons. */
 import assert from "node:assert/strict"
 import type { PlanBrief, PlanDraft, PlanReply, PlanTurn } from "../../src/plan-draft.ts"
-import { planChanges } from "../../src/web/game/plan-changes.ts"
+
+assert.ok(await Bun.file(new URL("../../src/web/game/plan-changes.ts", import.meta.url)).exists(),
+  "Plan reviews need a comparison with the last opened review")
+const { planChanges } = await import("../../src/web/game/plan-changes.ts")
 
 function brief(project: string, title: string, goal: string, proof: string, after: number[] = [], reviewOnly = false): PlanBrief {
   return { project, title, goal, proof, after, ...(reviewOnly ? { reviewOnly: true } : {}) }
