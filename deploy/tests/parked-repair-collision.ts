@@ -72,7 +72,7 @@ if (!phase) {
         env: { ...gitEnv, ...db.env, ICHOR_HOME: home, ICHOR_TEST: "1" } })
       assert.equal(await proc.exited, code, name)
     }
-    const read = () => store.get<KeptTask>("task", "q-11")!
+    const read = (db = store) => db.get<KeptTask>("task", "q-11")!
     const author = () => store.get<KeptTask>("task", "q-3")!
     const quest = () => store.get<Kept>("quest", "q")!
     await child("seed")
@@ -81,6 +81,7 @@ if (!phase) {
     await child("queue")
     assert.equal(read().workerStart, undefined, "Proven unsent parked repair remains waiting on the historical Husk worker")
     assert.deepEqual(read().collisionRetry?.original, original.workerStart)
+    assert.equal(read().collisionRetry?.count, 1)
     assert.equal(read().branchRetry, 1)
     assert.equal(read().workerRepairs?.count, 1)
     assert.deepEqual(read().parked, parked)
@@ -109,6 +110,7 @@ if (!phase) {
     await child("visible")
     await child("adopted")
     assert.equal(read().run?.thread, "fresh")
+    assert.notEqual(read().run?.thread, old)
     assert.equal(read().run?.from, "delta")
     assert.equal(read().run?.branch, submitted.branch)
     assert.equal(read().tries, 1)
@@ -117,15 +119,70 @@ if (!phase) {
     assert.equal(read().collisionRetry, undefined)
     assert.equal(read().brief, original.brief)
     assert.equal(read().why, original.why)
+    assert.equal(read().done_means, original.done_means)
+    assert.deepEqual(read().files, original.files)
+    assert.equal(read().tested, original.tested)
+    assert.equal(read().wordsAt, original.wordsAt)
     assert.deepEqual(quest().threads, [delta, "fresh"])
     assert.equal(quest().events?.filter(e => e.n === 11 && e.what === "begun").length, 1)
+    assert.deepEqual(quest().proofs, initialQuest.proofs)
     assert.deepEqual(quest().proofs, proof)
     assert.deepEqual(author(), completed)
     assert.deepEqual(evidence(), before)
     assert.deepEqual(readFileSync(projection), history)
     assert.deepEqual(readFileSync(deltaProjection), sourceHistory)
     assert.equal(readFileSync(sends, "utf8"), submitted.branch + "\n")
-    console.log("Parked repair: 0 unsafe sends, 1 fresh send, 1 adoption, 1 recovery, 1 try. Proof, Delta work, Husk thread, refs and reflog unchanged.")
+
+    writeFileSync(sends, "")
+    const limitStore = fakeTs()
+    try {
+      limitStore.seed("quest", initialQuest)
+      limitStore.seed("task", completed)
+      limitStore.seed("task", { ...original, workerRepairs: { key: original.workerStart!.key, count: 2 } })
+      await child("limit", 0, limitStore)
+      assert.equal(read(limitStore).workerStart, undefined)
+      assert.equal(read(limitStore).workerRepairs?.count, 3)
+      assert.equal(read(limitStore).collisionRetry?.count, 3)
+      assert.equal(read(limitStore).tries, 0)
+      assert.equal(readFileSync(sends, "utf8"), "")
+      await child("limit-check", 0, limitStore)
+      await child("limit-restart", 42, limitStore)
+      assert.equal(read(limitStore).workerStart?.phase, "submit")
+      assert.equal(read(limitStore).workerStart?.branch, submitted.branch)
+      assert.equal(read(limitStore).workerRepairs?.count, 3)
+      assert.equal(read(limitStore).collisionRetry?.count, 3)
+      assert.equal(read(limitStore).tries, 0)
+      assert.equal(readFileSync(sends, "utf8"), submitted.branch + "\n")
+      await child("invisible", 0, limitStore)
+      await child("visible", 0, limitStore)
+      await child("adopted", 0, limitStore)
+      assert.equal(read(limitStore).run?.thread, "fresh")
+      assert.equal(read(limitStore).tries, 1)
+      assert.equal(read(limitStore).providerRecovery?.attempts, 3)
+      assert.equal(readFileSync(sends, "utf8"), submitted.branch + "\n")
+    } finally { await limitStore.close() }
+    writeFileSync(sends, "")
+    const exhaustStore = fakeTs()
+    try {
+      exhaustStore.seed("quest", initialQuest)
+      exhaustStore.seed("task", completed)
+      for (const workerRepairs of [
+        { key: original.workerStart!.key, count: 3 },
+        { key: original.workerStart!.key, count: 1, pickup: { why: "Pending", retryAt: Date.now() + 600000 } },
+      ]) {
+        exhaustStore.seed("task", { ...original, workerRepairs })
+        const exhausted = read(exhaustStore)
+        for (let i = 0; i < 2; i++) {
+          await child("exhaust", 0, exhaustStore)
+          assert.deepEqual(read(exhaustStore), exhausted)
+          assert.equal(readFileSync(sends, "utf8"), "")
+        }
+      }
+    } finally { await exhaustStore.close() }
+    assert.deepEqual(readFileSync(projection), history)
+    assert.deepEqual(readFileSync(deltaProjection), sourceHistory)
+    assert.deepEqual(evidence(), before)
+    console.log("Parked repair: 0 unsafe sends. First and final attempts each sent once and adopted once. Proof, Delta work, Husk thread, refs and reflog unchanged.")
   } finally {
     await store.close()
     rmSync(home, { recursive: true, force: true })
@@ -135,7 +192,7 @@ if (!phase) {
 
 delete process.env.TS_KEY_FILE
 await import("../../src/quests.ts")
-const { get, save, openStore, confirmWrite } = await import("../../src/store.ts")
+const { get, save, remove, openStore, confirmWrite } = await import("../../src/store.ts")
 const { byAgent } = await import("../../src/servers.ts")
 const { taskStep } = await import("../../src/engine/part.ts")
 const { attemptKey, recoverWorker } = await import("../../src/engine/worker-start.ts")
@@ -206,12 +263,8 @@ cat <<'JSON'
     CREATE TABLE projection_projects(project_id,workspace_root,deleted_at,archived_at);
     CREATE TABLE ${T}threads(project_id,thread_id,title,created_at,updated_at,deleted_at,archived_at,payload_json);
     CREATE TABLE orchestration_v2_thread_launch_workflows(thread_id,project_id,title,branch,worktree_path,status);
-    CREATE TABLE ${T}runs(thread_id,status,run_id,ordinal,requested_at,completed_at,payload_json);
-    CREATE TABLE ${T}run_attempts(thread_id,run_id,attempt_ordinal,status,payload_json);
     CREATE TABLE ${T}runtime_requests(thread_id,kind,status,payload_json);
-    CREATE TABLE ${T}provider_threads(thread_id,status,payload_json);
     CREATE TABLE ${T}messages(thread_id,message_id,run_id,role,streaming,created_at,updated_at,payload_json);
-    CREATE TABLE ${T}turn_items(thread_id,run_id,ordinal,status,payload_json);
     CREATE TABLE ${T}thread_item_counts(thread_id,item_count);
     CREATE TABLE orchestration_v2_effect_outbox(thread_id,status,effect_type,payload_json);
     CREATE TABLE pending_settle_scripts(thread_id,settled_at);
@@ -228,8 +281,7 @@ cat <<'JSON'
     db.run(`INSERT INTO ${T}threads VALUES (?,?,?,?,?,NULL,NULL,?)`,
       [projectId, threadId, title, createdAt, updatedAt, JSON.stringify(payload)])
     db.run(`INSERT INTO ${T}thread_item_counts VALUES (?,?)`, [threadId, itemCount])
-    for (let i = 1; i <= itemCount; i++)
-      db.run(`INSERT INTO ${T}turn_items VALUES (?,?,?,'completed','{}')`, [threadId, row.latestRunId, i])
+
     for (const msg of messages.slice(0, threadId === old ? 3 : 2)) {
       const copy = threadId === old ? msg : { ...msg, id: threadId + msg.id, threadId, runId: null, createdAt, updatedAt }
       db.run(`INSERT INTO ${T}messages VALUES (?,?,?,?,0,?,?,?)`,
@@ -237,10 +289,12 @@ cat <<'JSON'
     }
   }
   const requested = "2026-12-26T05:41:06.164Z", ended = "2026-12-26T05:42:03.342Z"
-  db.run(`INSERT INTO ${T}runs VALUES (?,'completed',?,1,?,?,?)`, [old, latestRunId, requested, ended,
-    JSON.stringify({ id: latestRunId, threadId: old, ordinal: 1, status: "completed", requestedAt: requested, completedAt: ended })])
-  db.run(`INSERT INTO ${T}run_attempts VALUES (?,?,1,'completed','{}')`, [old, latestRunId])
-  db.run(`INSERT INTO ${T}provider_threads VALUES (?,'idle',?)`, [old, JSON.stringify({ status: "idle", pendingBackgroundTasks: [] })])
+  seedActivity(db, old, latestRunId, requested, ended)
+  assert.deepEqual(db.query(`SELECT thread_id, status, json_extract(payload_json,'$.appThreadId'),
+    json_extract(payload_json,'$.status'), json_type(payload_json,'$.pendingBackgroundTasks')
+    FROM ${T}provider_threads`).values(), [[old, "idle", old, "idle", null]])
+  for (const h of hidden) for (let i = 1; i <= h.itemCount; i++)
+    db.run(`INSERT INTO ${T}turn_items(thread_id,ordinal,status) VALUES (?,?,'completed')`, [h.threadId, i])
   for (let i = 0; i < 2; i++) db.run("INSERT INTO orchestration_v2_effect_outbox VALUES (?,'succeeded','turn','{}')", [old])
   db.close()
 
@@ -260,9 +314,16 @@ cat <<'JSON'
   author.close()
 }
 
+function mutateProjection(sql: string) {
+  const db = new Database(projection)
+  try { db.exec(sql) } finally { db.close() }
+}
+const activeChild = `INSERT INTO ${T}subagents VALUES ('${old}','provider',NULL,'running')`
+const explicitEmpty = `UPDATE ${T}provider_threads SET payload_json=json_set(payload_json,'$.pendingBackgroundTasks',json('[]'))`
+
 const fresh = { threadId: "fresh", projectId, title: x.title, branch: target, status: "running",
   link: "fresh-link", settled: false, activeRunId: "new-run", updatedAt: new Date().toISOString() }
-let change = {}, lateClaim = false, allowLaunch = false, answer = messages[2]!.text
+let change = {}, lateClaim = false, lateActivity = false, allowLaunch = false, answer = messages[2]!.text
 const observations = new Set<string>()
 const ok = (v: unknown) => ({ ok: true, out: JSON.stringify(v), err: "" })
 byAgent.run = async (server, script, env, input) => {
@@ -275,7 +336,7 @@ byAgent.run = async (server, script, env, input) => {
     assert.ok(allowLaunch, "Transport before the verified dispatch")
     for (const stage of ["before", "submit"]) for (const host of ["husk", "delta"])
       assert.ok(observations.has(stage + host), "Missing " + host + " evidence at " + stage)
-    assert.equal(phase, "launch")
+    assert.ok(phase === "launch" || phase === "limit-restart")
     assert.equal(server.id, "husk")
     assert.equal(env.BRANCH, target)
     assert.notEqual(env.BRANCH, branch)
@@ -304,6 +365,10 @@ byAgent.run = async (server, script, env, input) => {
       appendFileSync(sends, "unexpected publishing pickup\n")
       throw Error("The verified plain base must not run publishing pickup")
     }
+    if (lateActivity && script.includes("@history") && read().workerStart?.phase === "submit") {
+      lateActivity = false
+      mutateProjection(activeChild)
+    }
     const author = server.id === "delta"
     const result = Bun.spawnSync(["bash", "-c", script.replaceAll("$HOME/ichor/", "$ICHOR_HOME/ichor/")],
       { cwd: author ? deltaRoot : root, env: { ...gitEnv, ...env, PATH: t3 + "/runtime/versions/fixture:" + process.env.PATH,
@@ -317,7 +382,7 @@ byAgent.run = async (server, script, env, input) => {
       lateClaim = false
       save("quest", { ...q, threads: [delta, old] } as Kept)
     }
-    if (result.exitCode && phase === "queue")
+    if (result.exitCode && (phase === "queue" || phase === "limit" || allowLaunch))
       console.error("Fixture probe", result.exitCode, result.stdout.toString(), result.stderr.toString())
     return { ok: result.exitCode === 0, out: result.stdout.toString(), err: result.stderr.toString() }
   }
@@ -330,19 +395,32 @@ if (phase === "seed") {
   save("task", owner)
   save("task", { ...task, workerStart: x } as KeptTask)
   await flush()
-} else if (phase === "queue") {
-  assert.deepEqual(read().workerStart, x)
-  await step()
+} else if (phase === "queue" || phase === "limit") {
+  const pending = read()
+  assert.deepEqual(pending.workerStart, x)
+  // Race an outstanding recovery read with the normal dispatcher on the same intent.
+  await Promise.all([recoverWorker(p, q, pending.workerStart!, pending), step()])
   await flush()
 } else if (phase === "blocked") {
+  const { historicalCollision } = await import("../../src/engine/historical-collision.ts")
+  const pristine = readFileSync(projection)
   const blocked = async (patch: Partial<KeptTask> = {}) => {
-    const pending = save("task", { ...task, workerStart: x, ...patch } as KeptTask) as KeptTask
-    await recoverWorker(p, q, pending.workerStart!, pending)
-    assert.deepEqual(read().workerStart, pending.workerStart)
+    const pendingTask = save("task", { ...task, workerStart: x, ...patch } as KeptTask) as KeptTask
+    await recoverWorker(p, q, pendingTask.workerStart!, pendingTask)
+    assert.deepEqual(read(), pendingTask)
     assert.equal(read().collisionRetry, undefined)
     assert.equal(read().tries, 0)
     assert.equal(readFileSync(sends, "utf8"), "")
   }
+  const pendingBase = save("task", { ...task, workerStart: x } as KeptTask) as KeptTask
+  const baseProof = await historicalCollision(s, p, q, pendingBase, x, () => true)
+  assert.match(baseProof ?? "", /^[a-f0-9]{64}$/, "the actual omitted-key idle provider shape must pass the probe")
+  mutateProjection(explicitEmpty)
+  try {
+    const emptyProof = await historicalCollision(s, p, q, pendingBase, x, () => true)
+    assert.match(emptyProof ?? "", /^[a-f0-9]{64}$/, "explicit empty pendingBackgroundTasks remains compatible")
+    assert.notEqual(emptyProof, baseProof, "raw provider evidence stays bound to the fingerprint")
+  } finally { writeFileSync(projection, pristine) }
   await blocked({ workerStart: { ...x, phase: "submit", lookupReceipt: undefined } })
   await blocked({ workerStart: { ...x, lookupReceipt: "invalid" } })
   const published = { ...x, base: "origin/" + branch + "-parked" }
@@ -360,15 +438,41 @@ if (phase === "seed") {
   await blocked()
   save("task", owner)
   for (change of [{ activeRunId: "live" }, { pendingRequestCount: 1 }, { runCount: 2 }, { settled: false }]) await blocked()
+  change = {}
+
+  for (const sql of [
+    `DROP TABLE ${T}subagents`,
+    `DELETE FROM ${T}provider_sessions`,
+    `UPDATE ${T}metadata SET last_sequence=1 WHERE projection_name='thread-projections'`,
+    `INSERT INTO ${T}provider_session_bindings VALUES ('session','${old}')`,
+    activeChild,
+    `UPDATE ${T}turn_items SET payload_json=json_set(payload_json,'$.status','running') WHERE ordinal=1 AND thread_id='${old}'`,
+    `UPDATE ${T}threads SET payload_json=json_set(payload_json,'$.pullRequests',json('[{"watch":{}}]')) WHERE thread_id='${old}'`,
+    `UPDATE ${T}provider_threads SET status='active'`,
+    `UPDATE ${T}provider_threads SET payload_json=json_remove(payload_json,'$.appThreadId')`,
+    `UPDATE ${T}provider_threads SET payload_json=json_set(payload_json,'$.pendingBackgroundTasks',null)`,
+    `UPDATE ${T}provider_threads SET payload_json=json_set(payload_json,'$.pendingBackgroundTasks',json('[{"kind":"monitor","taskId":"watch","awaited":false}]'))`,
+  ]) {
+    mutateProjection(sql)
+    const changed = readFileSync(projection)
+    try {
+      await blocked()
+      assert.deepEqual(readFileSync(projection), changed, sql)
+    } catch (cause) { throw new Error(sql, { cause }) }
+    finally { writeFileSync(projection, pristine) }
+  }
   await flush()
 } else if (phase === "launch") {
   const queued = read()
+  const pristine = readFileSync(projection)
   const held = async () => {
     await step()
     assert.equal(readFileSync(sends, "utf8"), "")
     assert.equal(read().workerStart, undefined)
     assert.equal(read().tries, 0)
     assert.deepEqual(read().collisionRetry, queued.collisionRetry)
+    assert.deepEqual(read().workerRepairs, queued.workerRepairs)
+    assert.deepEqual(read().parked, queued.parked)
   }
   save("quest", { ...q, threads: [delta, old] } as Kept)
   await held()
@@ -385,14 +489,65 @@ if (phase === "seed") {
   mkdirSync(shown.worktreePath)
   await held()
   rmSync(shown.worktreePath, { recursive: true })
+  change = { pendingRequestCount: 1 }
+  await held()
+  change = {}
+  save("task", { ...task, id: "q-12", n: 12, workerStart: x } as KeptTask)
+  await held()
+  remove("task", "q-12")
+  git("push", "-q", "origin", "HEAD:refs/heads/" + target)
+  await held()
+  git("push", "-q", "origin", ":refs/heads/" + target)
+  git("branch", target)
+  await held()
+  git("branch", "-D", target)
+  try {
+    mutateProjection(explicitEmpty)
+    await held()
+  } finally { writeFileSync(projection, pristine) }
   lateClaim = true
   await held()
   assert.equal(lateClaim, false, "Ownership must be checked again after the durable submit")
   save("quest", q)
+  try {
+    lateActivity = true
+    await held()
+    assert.equal(lateActivity, false, "Background activity must be checked again before transport")
+  } finally { writeFileSync(projection, pristine) }
   await flush()
   allowLaunch = true
-  await Promise.all([step(), step()])
-  throw Error("Verified parked repair did not reach ordinary transport")
+  const settled = await Promise.all([step(), step()])
+  const latest = read()
+  throw Error("Verified parked repair did not reach ordinary transport: " + JSON.stringify({
+    workerStart: latest.workerStart, collisionRetry: latest.collisionRetry, workerRepairs: latest.workerRepairs,
+    tries: latest.tries, modelWhy: latest.modelWhy, sends: readFileSync(sends, "utf8"), settled }))
+} else if (phase === "limit-check") {
+  const { pickupHold } = await import("../../src/engine/parked-pickup.ts")
+  const { queueCollision } = await import("../../src/engine/collision-retry.ts")
+  const saved = read()
+  assert.equal(saved.workerStart, undefined)
+  assert.equal(saved.workerRepairs?.count, 3)
+  assert.equal(saved.collisionRetry?.count, 3)
+  assert.equal(saved.tries, 0)
+  assert.equal(await queueCollision(p, q, saved, saved.collisionRetry!.original, () => true), false)
+  assert.equal(pickupHold(q, saved), undefined, "the final permitted attempt remains usable once")
+  assert.ok(pickupHold(q, { ...saved, providerRecovery: { attempts: 1, phase: "waiting", token: "t", why: "", thread: delta, started: 1 } } as KeptTask),
+    "a prior provider recovery keeps the shared three-attempt limit")
+  assert.equal(read().workerRepairs?.count, 3)
+  assert.equal(read().collisionRetry?.count, 3)
+  assert.equal(readFileSync(sends, "utf8"), "")
+} else if (phase === "limit-restart") {
+  assert.equal(read().workerStart, undefined)
+  assert.equal(read().collisionRetry?.count, 3)
+  allowLaunch = true
+  await step()
+  await flush()
+  throw Error("The final permitted attempt did not reach ordinary transport after restart")
+} else if (phase === "exhaust") {
+  const pendingTask = read()
+  await recoverWorker(p, q, pendingTask.workerStart!, pendingTask)
+  assert.deepEqual(read(), pendingTask)
+  assert.equal(readFileSync(sends, "utf8"), "")
 } else if (phase === "adopted") {
   assert.equal(read().state, "running")
   assert.deepEqual(q.threads, [delta, "fresh"])
@@ -402,3 +557,55 @@ if (phase === "seed") {
   await flush()
 }
 process.exit(0)
+
+// Ichor copies this test alone onto the baseline. Keep its activity fixture
+// in sync with historical-collision.ts without importing the newer test.
+function seedItem(db: Database, threadId: string, runId: string, ordinal: number, completedAt: string) {
+  const id = "item-" + ordinal, type = ordinal === 1 ? "command_execution" : "assistant_message"
+  db.run(`INSERT INTO ${T}turn_items VALUES (?,?,?,?,'completed',?,'root','provider','turn',?)`,
+    [id, threadId, runId, ordinal, type, JSON.stringify({ id, threadId, runId, ordinal, status: "completed", type,
+      nodeId: "root", providerThreadId: "provider", providerTurnId: "turn", completedAt })])
+}
+
+function seedActivity(db: Database, threadId: string, runId: string, requestedAt: string, completedAt: string) {
+  const P = T
+  db.exec(`CREATE TABLE orchestration_events(sequence);
+    INSERT INTO orchestration_events VALUES (2);
+    CREATE TABLE ${P}metadata(projection_name,schema_version,last_sequence);
+    INSERT INTO ${P}metadata VALUES ('thread-projections',2,2),('event-log-pruned-through',2,1);
+    ALTER TABLE ${P}threads ADD COLUMN active_provider_thread_id;
+    ALTER TABLE ${P}threads ADD COLUMN provider_instance_id;
+    CREATE TABLE ${P}runs(thread_id,status,run_id,ordinal,requested_at,completed_at,provider_thread_id,provider_instance_id,payload_json);
+    CREATE TABLE ${P}run_attempts(thread_id,run_id,attempt_ordinal,status,attempt_id,root_node_id,provider_thread_id,provider_instance_id,payload_json);
+    CREATE TABLE ${P}turn_items(turn_item_id,thread_id,run_id,ordinal,status,type,node_id,provider_thread_id,provider_turn_id,payload_json);
+    CREATE TABLE ${P}provider_threads(provider_thread_id,thread_id,provider_instance_id,driver,provider_session_id,owner_node_id,status,updated_at,first_run_ordinal,last_run_ordinal,payload_json);
+    CREATE TABLE ${P}provider_sessions(provider_session_id,thread_id,driver,provider_instance_id,status,payload_json);
+    CREATE TABLE ${P}provider_session_bindings(provider_session_id,thread_id);
+    CREATE TABLE ${P}subagents(thread_id,provider_thread_id,child_thread_id,status);
+    CREATE TABLE ${P}nodes(thread_id,node_id,run_id,provider_thread_id,provider_turn_id,status,payload_json);
+    CREATE TABLE ${P}provider_turns(thread_id,provider_turn_id,provider_thread_id,node_id,run_attempt_id,status,payload_json);
+    CREATE TABLE provider_session_runtime(thread_id);
+    CREATE TABLE projection_thread_sessions(thread_id);`)
+  db.run(`UPDATE ${P}threads SET active_provider_thread_id='provider',provider_instance_id='codex',
+    payload_json=json_set(payload_json,'$.activeProviderThreadId','provider','$.providerInstanceId','codex',
+      '$.pullRequests',json('[]')) WHERE thread_id=?`, [threadId])
+  const provider = { id: "provider", appThreadId: threadId, providerInstanceId: "codex", driver: "codex",
+    providerSessionId: "session", ownerNodeId: null, status: "idle", updatedAt: completedAt, firstRunOrdinal: 1, lastRunOrdinal: 1 }
+  db.run(`INSERT INTO ${P}provider_threads VALUES ('provider',?,'codex','codex','session',NULL,'idle',?,1,1,?)`,
+    [threadId, completedAt, JSON.stringify(provider)])
+  // A shared ready session can remain attached to other workers on Husk.
+  db.run(`INSERT INTO ${P}provider_sessions VALUES ('session','foreign','codex','codex','ready',?)`,
+    [JSON.stringify({ id: "session", driver: "codex", providerInstanceId: "codex", status: "ready",
+      capabilities: { sessions: { supportsMultipleProviderThreadsPerSession: true } } })])
+  db.exec(`INSERT INTO ${P}provider_session_bindings VALUES ('session','foreign')`)
+  const common = { rootNodeId: "root", providerInstanceId: "codex", providerThreadId: "provider", status: "completed" }
+  db.run(`INSERT INTO ${P}runs VALUES (?,'completed',?,1,?,?,'provider','codex',?)`, [threadId, runId, requestedAt, completedAt,
+    JSON.stringify({ ...common, id: runId, threadId, activeAttemptId: "attempt", ordinal: 1, requestedAt, completedAt })])
+  db.run(`INSERT INTO ${P}run_attempts VALUES (?,?,1,'completed','attempt','root','provider','codex',?)`,
+    [threadId, runId, JSON.stringify({ ...common, id: "attempt", runId, attemptOrdinal: 1 })])
+  db.run(`INSERT INTO ${P}nodes VALUES (?,'root',?,NULL,NULL,'completed',?)`,
+    [threadId, runId, JSON.stringify({ id: "root", threadId, runId, status: "completed", providerThreadId: "provider", providerTurnId: null })])
+  db.run(`INSERT INTO ${P}provider_turns VALUES (?,'turn','provider','root','attempt','completed',?)`, [threadId,
+    JSON.stringify({ id: "turn", providerThreadId: "provider", nodeId: "root", runAttemptId: "attempt", status: "completed" })])
+  for (let i = 1; i <= 16; i++) seedItem(db, threadId, runId, i, completedAt)
+}
