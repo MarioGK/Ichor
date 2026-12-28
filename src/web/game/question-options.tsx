@@ -1,12 +1,13 @@
 /**
  * Adaptive choice renderer for ordinary questions (src/web/game/question-options.tsx).
- * Picks compact list, formatted or colour preview gallery, or aligned pros/cons comparison
+ * Picks compact list, visual/formatted/colour preview gallery, or aligned pros/cons comparison
  * via questionLayout(options) while preserving plain accessible labels, 44px targets,
- * keyboard focus rings, pressed state, and exact label delivery on pick.
+ * keyboard focus rings, pressed state, fullscreen image inspection, and exact label delivery on pick.
  */
-import { questionLayout, type QuestionOption } from "../../question-options.ts"
+import { questionLayout, validOptionImage, type QuestionOption } from "../../question-options.ts"
 import { injectStyleOnce } from "../style-once.ts"
 import { Icon } from "../icons.tsx"
+import { openPicture } from "../picture-open.ts"
 import { QuestionContent } from "./question-content.tsx"
 import css from "./question-options.css" with { type: "text" }
 
@@ -256,6 +257,61 @@ export function QuestionOptions({ options, multi, selected, recommended, disable
                     </div>
                   ))}
                 </div>
+              </div>
+            )
+          })}
+        </div>
+      </div>
+    )
+  }
+
+  const imageGallery = layout === "gallery" && options.every(o => validOptionImage(o.image))
+  if (imageGallery) {
+    return (
+      <div {...rootAttrs} data-visual="image">
+        <div className="gqopt-gallery gqopt-media-gallery">
+          {options.map((option, index) => {
+            const isSelected = selected.includes(option.label)
+            const isRecommended = recommended !== undefined && option.label === recommended
+            const src = `/media/${encodeURIComponent(option.image!)}`
+            return (
+              <div
+                key={optionKey(option.label, index, counts)}
+                className="gqopt-card"
+                data-option={option.label}
+                data-selected={isSelected || undefined}
+                data-recommended={isRecommended || undefined}
+              >
+                <button
+                  type="button"
+                  className="gqopt-preview"
+                  aria-label={`Inspect ${option.label}`}
+                  onClick={() => openPicture({ src, name: option.label, caption: option.detail })}
+                >
+                  <img className="gqopt-img" src={src} alt={option.label} loading="lazy" />
+                  <span className="gqopt-zoom-tag" aria-hidden="true">
+                    <Icon name="picture" size={13} />
+                    <span>Inspect</span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="gqopt-btn"
+                  aria-pressed={isSelected}
+                  data-kind={isSelected || isRecommended ? "you" : "quiet"}
+                  data-option-btn={option.label}
+                  data-selected={isSelected || undefined}
+                  data-recommended={isRecommended || undefined}
+                  disabled={disabled}
+                  onClick={() => handlePick(option.label)}
+                >
+                  <OptionFace
+                    label={option.label}
+                    detail={option.detail}
+                    isSelected={isSelected}
+                    isRecommended={isRecommended}
+                  />
+                </button>
               </div>
             )
           })}

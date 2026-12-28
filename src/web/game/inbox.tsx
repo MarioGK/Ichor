@@ -79,7 +79,7 @@ export function InboxImpact({ quests, defaultOpen = false }: InboxImpactProps) {
 }
 
 type Props = {
-  live: Pick<State, "me" | "state" | "wrong" | "quest" | "message" | "project">
+  live: Pick<State, "me" | "state" | "wrong" | "quest" | "message" | "project"> & Partial<Pick<State, "media">>
   priorityProjects?: State["project"]
   tasks?: Task[]
   impactQueue?: ReturnType<typeof inboxProjects>
@@ -100,6 +100,7 @@ export function Inbox({ focus }: { focus?: string }) {
     quest: s.quest,
     message: s.message,
     project: s.project,
+    media: s.media,
     user: s.user,
     settings: s.settings,
   }))
@@ -353,7 +354,7 @@ function OwnerInbox(props: Props & {
       const m = source.messages.get(n.message)
       if (!m || (n.project && m.project !== n.project) || (!isOwner(live.me) && (m.project !== n.project || m.ownerOnly))) return null
       return <GodQuestionView note={m} connected={connected} person={live.me?.id}
-        projects={queue.accessible} quests={queue.accessibleQuests}
+        projects={queue.accessible} quests={queue.accessibleQuests} media={live.media}
         pending={replies.get(m.id)?.target.project === m.project ? replies.get(m.id) : undefined} since={since} reply={reply} />
     }
     const quest = n.quest ? quests.get(n.quest) : undefined

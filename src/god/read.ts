@@ -20,6 +20,7 @@ import * as t3 from "../t3.ts"
 import type { FollowUp, PendingFollow, Project, Run, RunTurn } from "../types.ts"
 import { checkpoint, numbered, ordinary, reconcile, replyParts } from "./coverage-recovery.ts"
 import { applyStep } from "./apply.ts"
+import { hasGodVisuals, resolveGodVisuals } from "./visuals.ts"
 import { addLeaving, drainLeaving, markSoundFailed, miss, settleNotes } from "./notes.ts"
 import { formatNotes } from "./prompt.ts"
 import { cloneTurn, flushTurnNotices, formatTurnDone, readHasCutSkill, saveNoteGuards } from "./saves.ts"
@@ -505,7 +506,17 @@ async function reading(p: Kept) {
     return
   }
 
-  const res = applyStep(now, notes, a, run, true)
+  const visuals = hasGodVisuals(a)
+    ? await resolveGodVisuals(now, run, a, { private: privateTurn(notes) })
+    : undefined
+  if (visuals) {
+    if (changed()) { addLeaving(p.id, run); return }
+    const latest = project(now.id)
+    const latestRun = latest && runOf(latest, theirs)
+    if (!latest || latest.archived || latestRun?.thread !== run.thread || latestRun.started !== run.started) return
+  }
+
+  const res = applyStep(now, notes, a, run, true, undefined, visuals)
   if (res.follow) {
     // Store the turn and pending follow-up synchronously with the applied actions before anything is awaited.
     const pending: PendingFollow = {

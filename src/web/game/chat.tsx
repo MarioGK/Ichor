@@ -184,7 +184,7 @@ export const Message = memo(function Message({
   const linkedQuest = notice
     ? (notice.quest ? noticeQuest : (quest && quest.project === m.project ? quest : undefined))
     : quest
-  const adaptiveAsk = !!(m.options?.length || m.multi || (m.answers?.length ?? 0) > 2)
+  const adaptiveAsk = !!(m.answers?.length || m.options?.length || m.multi)
   const scopedAsk = isAsk && !guest && needsAnswer && !m.question && !notice && !m.suggest &&
     projects.some(p => p.id === m.project && !p.archived && (p.projectOwner || adaptiveAsk))
   const ownerAsk = isAsk && !agentQuestion && !m.to && !needsAnswer && users.find(u => u.id === meId)?.role === "guest"
@@ -301,7 +301,7 @@ export const Message = memo(function Message({
                 onAnswerQuestion ? onAnswerQuestion(quest.id, questionId, text) : order("answer", { quest: quest.id, question: questionId, text })
               }
             />
-          ) : scopedAsk ? <GodQuestion note={m} connected={connected ?? false} /> : m.suggest ? (
+          ) : scopedAsk ? <GodQuestion note={m} connected={connected ?? false} onMark={onMark} /> : m.suggest ? (
             <SuggestionCard m={m} />
           ) : m.text ? (
             <>
@@ -359,7 +359,7 @@ export const Message = memo(function Message({
               )}
             </>
           ) : null}
-          {m.media?.map(id => <Attachment key={id} id={id} media={media.find(x => x.id === id)} messageText={m.text} onMark={onMark} />)}
+          {!scopedAsk && m.media?.map(id => <Attachment key={id} id={id} media={media.find(x => x.id === id)} messageText={m.text} onMark={onMark} />)}
         </div>
       )}
       {!!m.went?.length && <WentLine went={m.went} />}

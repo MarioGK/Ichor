@@ -8,6 +8,7 @@ import { improve, refinementStage } from "../same.ts"
 import { all, get, save } from "../store.ts"
 import type { Project, Quest, Run, RunTurn } from "../types.ts"
 import { close, freshAt, tag, type Answer, type Note } from "./shared.ts"
+import { attachOptionImages, type GodVisuals } from "./visuals.ts"
 
 // Only the owner's own words can supply work. Never expand "it" from a
 // quotation, a previous suggestion, a citation or the model's proposed goal.
@@ -25,7 +26,7 @@ export function questChatRefinement(text: string, q: Quest) {
 const present = (x: unknown) => Array.isArray(x) ? x.length > 0 : !!x
 
 // No general command interpreter runs on this path, even on malformed turns.
-export function applyQuestChat(p: Project, notes: Note[], a: Answer, run: Run, turn: RunTurn) {
+export function applyQuestChat(p: Project, notes: Note[], a: Answer, run: Run, turn: RunTurn, visuals?: GodVisuals) {
   const result = (left: Note[]) => ({ left, turn, nextNotes: left, newlySaved: false, unhandled: left.length > 0 })
   const retry = () => result(notes.filter(n => get("message", n.id)?.note === "open"))
   const workspace = get("project", p.id)
@@ -42,12 +43,14 @@ export function applyQuestChat(p: Project, notes: Note[], a: Answer, run: Run, t
   const previous = all("message").find(r => r.project === p.id && r.from === "god" && r.ownerOnly
     && r.questChat === m.questChat && r.id.startsWith(prefix) && /^\d+$/.test(r.id.slice(prefix.length)))
   const id = prefix + turn.started
-  const finish = (text: string, asks = false, target?: Quest, offered?: Answer) => {
-    const choices = offered ? godChoices(text, offered) : {}
+  const finish = (text: string, asks = false, target?: Quest, offered?: Answer, attachVisuals = false) => {
+    const withVisuals = attachVisuals && offered && visuals?.optionImages.size ? attachOptionImages(offered, visuals.optionImages) : offered
+    const choices = withVisuals ? godChoices(text, withVisuals) : {}
     const suggestion = asks && offered && !choices.answers ? writtenAsk(text, a) : undefined
+    const media = attachVisuals && visuals?.mediaIds.length ? visuals.mediaIds : undefined
     if (!previous && !get("message", id)) save("message", {
       id, project: p.id, from: "god", questChat: m.questChat, ownerOnly: true,
-      text, asks, ...choices, ...(suggestion && { suggestion }),
+      text, ...(media && { media }), asks, ...choices, ...(suggestion && { suggestion }),
       turn: run.started, at: Math.max(Date.now(), m.at),
     })
     close(m, target ? target.id === selected?.id ? "steer" : "quest" : "answer", target)
@@ -105,5 +108,5 @@ export function applyQuestChat(p: Project, notes: Note[], a: Answer, run: Run, t
     return finish("Nothing changed. What exact refinement, if any, do you want me to apply to this quest now?", true)
   }
   if (!reply || !bound || kind !== "answer") return retry()
-  return finish(reply, a.asks === true, undefined, a.asks === true ? a : undefined)
+  return finish(reply, a.asks === true, undefined, a.asks === true ? a : undefined, true)
 }

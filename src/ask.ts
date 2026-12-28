@@ -7,7 +7,7 @@ import { acceptedAnswerActions, commitCanonicalOwnerAnswer, ownerActionFor, vali
 import { asksForSecret, secretQuestion, settingsParts, SECRET_CHOICES, SECRET_NOTICE } from "./ask-risk.ts"
 import { currentQuestion, questionCard, uniqueQuestion } from "./question-target.ts"
 import { normalizeOptions } from "./question-options.ts"
-import { restrictedMetadata, safeSuggestion, unsafeQuestionText } from "./answer-suggestion.ts"
+import { protectedQuestionText, restrictedMetadata, safeSuggestion } from "./answer-suggestion.ts"
 import { cancelQuestionRepair, escalated, prepareRepairRecord, unsentRepair } from "./engine/repair-questions.ts"
 import { isApprovalRequest } from "./pending.ts"
 import { hide, looksSecret } from "./secret.ts"
@@ -162,12 +162,12 @@ function finalizeParsedAsk(
   // Classification covers all envelopes and siblings before adding any presentation data.
   if (!restrictedMetadata(raw)) {
     const ordinary = said === "other" && parsed.some(p => Array.isArray(p.evidence))
-      && !parts.some(p => unsafeQuestionText(p.text) || p.choices.some(unsafeQuestionText))
+      && !parts.some(p => protectedQuestionText(p.text) || p.choices.some(protectedQuestionText))
     if (ordinary) parsed.forEach(({ evidence }, i) => {
       if (!Array.isArray(evidence)) return
       const part = parts[i]!
       const options = normalizeOptions(evidence, part.choices)
-      if (options.some(o => o.preview || o.sample || o.detail || o.pros || o.cons)) part.options = options
+      if (options.some(o => o.preview || o.sample || o.image || o.detail || o.pros || o.cons)) part.options = options
     })
     const context = { kind: "asked", about: said, parts }
     parsed.forEach(({ candidate }, i) => {

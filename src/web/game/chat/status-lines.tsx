@@ -363,6 +363,17 @@ export type WorkingProps = {
   now?: number
 }
 
+function workingStage(p: Project, run: Run): string {
+  const follow = run.turn?.follow?.kind
+  if (follow === "read") return "reading workspace files…"
+  if (follow === "near") return "checking existing quests…"
+  if (follow === "save-refused" || follow === "answer-only") return "updating reply…"
+  if (run.turn?.toolAsks) return "formatting options…"
+  const noteCount = p.reading?.length ?? 0
+  if (noteCount > 1) return `${noteCount} notes · working…`
+  return "working…"
+}
+
 export const Working = memo(function Working({
   thinking,
   typing = [],
@@ -377,7 +388,7 @@ export const Working = memo(function Working({
   return (
     <div className="gchat-working-list">
       {thinking.map(({ project: p, run }) => {
-        const noteCount = p.reading?.length ?? 0
+        const stage = workingStage(p, run)
         const modelText = !guest && run.model ? shortModel(run.model) : undefined
         const internalHref = !guest && inside
           ? safeInternalAgentHref(agentHref ? agentHref(run) : (run.started ? godTurnHref(p.id, run.started) : undefined))
@@ -389,8 +400,7 @@ export const Working = memo(function Working({
               <i /><i /><i />
             </span>
             <span className="gchat-working-text">
-              God
-              {noteCount > 0 ? ` · ${noteCount} ${noteCount === 1 ? "note" : "notes"}` : " · working"}
+              God · {stage}
               {devMeta && <span className="gchat-working-meta">{devMeta}</span>}
             </span>
             {internalHref && (

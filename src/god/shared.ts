@@ -66,6 +66,8 @@ export type Answer = {
   answers?: unknown
   options?: unknown
   multi?: unknown
+  images?: unknown
+  shots?: unknown
   notes?: unknown
   coverage?: {
     items: Array<{ key: string; note: string; quote: string; media?: string; group?: string; delivery?: string; approval?: string }>

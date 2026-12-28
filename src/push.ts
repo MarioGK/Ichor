@@ -9,7 +9,7 @@ import { quietPair, quietRevision, repeatedKeys } from "./admin-device-protocol.
 import { privateRevision, privateTable } from "./private-store.ts"
 import { orders as questOrders } from "./orders/quest.ts"
 import { observeWatches, watchAlert, watchTag, type WatchRef } from "./quest-watch-push.ts"
-import { quickAnswers } from "./quick-answer.ts"
+import { MAX_PUSH_ANSWER_LABEL, quickAnswers } from "./quick-answer.ts"
 import { belongs, godsOf } from "./access.ts"
 import { seen } from "./member.ts"
 import { can } from "./rights.ts"
@@ -378,7 +378,7 @@ function singleProjectOf(projects: readonly (string | undefined)[]): string | un
 function buttonsFor(need: Need): NeedAnswer[] {
   if (need.kind !== "question") return need.answers.slice(0, 2)
   if (need.multi) return []
-  const labels = quickAnswers(need.answers.map(a => a.text))
+  const labels = quickAnswers(need.answers.map(a => a.text), MAX_PUSH_ANSWER_LABEL)
   return need.answers.filter(a => a.do === "say" && a.label === a.text && !/[<>\[\]`*\p{Cf}]|:\/\//u.test(a.label) && labels.includes(a.label)).slice(0, 2)
 }
 
@@ -940,7 +940,7 @@ export function answer(me: Me, x: { endpoint: string; key: string; action: strin
     const question = need.message && get("message", need.message)
     if (!question || question.project !== p.id || question.from !== "god" || !question.asks ||
         question.multi || !Array.isArray(question.answers) || !question.answers.includes(chosen.text) ||
-        !quickAnswers(question.answers).includes(chosen.text)) return { ok: false, url: need.url }
+        !quickAnswers(question.answers, MAX_PUSH_ANSWER_LABEL).includes(chosen.text)) return { ok: false, url: need.url }
     const msgId = sha(`push-answer:${need.key}`).slice(0, 24)
     if (get("message", msgId)) return { ok: false, url: need.url }
     wish(p, { id: msgId, text: chosen.text, by: me.id, re: resolveReply(me, { message: question.id }, p.id) })

@@ -32,7 +32,8 @@ try {
     deepStrictEqual(saved.answers, expected.length ? expected : undefined, reply.slice(-100))
   }
 
-  check("Which logo?", ["Use the blue version of the logo with a longer label", "Owl", "Lantern"], ["Owl", "Lantern"])
+  check("Which logo?", ["Use the blue version of the logo with a longer label that goes well past the hundred-character choice label limit", "Owl", "Lantern"], ["Owl", "Lantern"])
+  check("Which UI option?", ["Use the blue version of the logo with a longer label", "Owl", "Lantern"], ["Use the blue version of the logo with a longer label", "Owl", "Lantern"])
   check("Which language should I use?", ["English", "Portuguese"], ["English", "Portuguese"])
   check("When should I schedule the meeting?", ["Today", "Tomorrow"], ["Today", "Tomorrow"])
   check("Should I use tabs or spaces?", ["Tabs", "Spaces"], ["Tabs", "Spaces"])

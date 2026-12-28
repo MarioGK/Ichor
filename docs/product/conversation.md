@@ -99,9 +99,11 @@ See [fresh input](../../src/god/prompt.ts), [resumed input](../../src/god/start.
 
 ### Asking for choices
 
-Ask in your own words, for example “Give me seven names for the garden” or “Compare eight ways to water it.” You can request any count from 3–9, including seven and eight. Shorter questions and existing longer lists still work. In God chat, Inbox, quests and Plan first, Ichor picks a compact list for everyday alternatives, a gallery for visual previews or a comparison for meaningful trade-offs. There’s no layout to choose.
+Ask in your own words, for example “Give me seven names for the garden” or “Compare eight ways to water it.” You can request any count from 3–9, including seven and eight. Shorter questions (including 2-choice God questions) and existing longer lists still work, and choice labels up to 100 characters appear inline in God chat, Inbox, quests and Plan first. Ichor picks a compact list for everyday alternatives, a gallery for visual previews (colour swatches, formatted samples or rendered PNG mockups) or a comparison for meaningful trade-offs. There’s no layout to choose.
 
-Ordinary questions can use Markdown and safe HTML for emphasis and structure. Scripts, remote tracking resources and fake controls are blocked. The plain answer labels identify what you send, even with formatted descriptions or previews. If preview details are incomplete, the choices can fall back to a list.
+When you ask the God to render a mockup or give you an image, [God visuals](../../src/god/visuals.ts) can attach verified PNG/JPEG/WebP files from the God’s server or render inline HTML mockups offline into local PNG images served from Ichor’s media store. Reply images appear inside the question card in both God chat and Inbox, and visual options show a separate **Inspect** preview button so you can zoom fullscreen without submitting an answer.
+
+Ordinary questions can use Markdown and safe HTML for emphasis and structure. Scripts, remote tracking resources and fake controls are blocked. The plain answer labels identify what you send, even with formatted descriptions or previews. If preview details are incomplete, the choices can fall back to a list. While the God prepares a reply or options, the live working row shows its current stage (such as reading workspace files or formatting options).
 
 Ichor fits the choices to the available panel, their number and their length. Short choices and examples can share a row even on a phone. Short pros and cons sit side by side when they fit. Long labels wrap and code can take a full row. Resizing keeps the reading and tab order.
 
@@ -111,7 +113,7 @@ You can leave God chat after sending several choices. When your reply appears in
 
 See [choice rendering](../../src/web/game/question-options.tsx), [responsive styles](../../src/web/game/question-options.css), [action positioning](../../src/web/game/question-actions.ts), [answer actions](../../src/web/game/question.tsx), [layout checks](../../deploy/tests/adaptive-layout.ts) and [reply delivery](../../deploy/tests/adaptive-page.ts).
 
-See [choice parsing](../../src/quick-answer.ts), [God questions](../../src/web/game/god-question.tsx), [reply checks](../../deploy/tests/god-question-view.ts), [guide checks](../../deploy/tests/adaptive-docs.ts) and the [private beta exercise](planning.md#private-beta-exercise).
+See [choice parsing](../../src/quick-answer.ts), [God visuals](../../src/god/visuals.ts), [God questions](../../src/web/game/god-question.tsx), [reply checks](../../deploy/tests/god-question-view.ts), [visual option checks](../../deploy/tests/god-options-visuals.ts), [guide checks](../../deploy/tests/adaptive-docs.ts) and the [private beta exercise](planning.md#private-beta-exercise).
 
 ### Who answered a God’s question
 
