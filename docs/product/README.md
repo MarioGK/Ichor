@@ -18,6 +18,7 @@ A workspace brings together a project, the people who can use it and its God. Ch
 | Choose models or understand a limit | [Models and quota](models.md) |
 | Schedule work, maintain memory or edit instructions | [Routines, files and skills](automation.md) |
 | Run, inspect, pause or deploy Ichor | [Operations](operations.md) |
+| Find a control by intent, compare choices or check exclusions | [Control index](capabilities.md) |
 | Look up a route, setting, permission, order or stored type | [Generated reference](reference.md) |
 
 ## Decide when to ask

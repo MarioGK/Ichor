@@ -4,6 +4,7 @@ import { interruptLegacyCheck, legacyUnclaimed, lookupReceipt, originOf } from "
 import { openQuestionForThread, unsentAnswerForThread, wordsTotal } from "../ask.ts"
 import { unsentCorrectionForThread } from "../answer-delivery.ts"
 import { sending } from "../thread-sending.ts"
+import { validateSiblingStart } from "./borrowed-run.ts"
 import { pickupAllowed, pickupHold, repairPickup, workerRepairs } from "./parked-pickup.ts"
 import { sleepingCopy } from "../worker-backup.ts"
 import { reconcileWriter, repairReceipt } from "./worker-ownership.ts"
@@ -163,10 +164,12 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
         if (!guard() || !await repairPickup(p, quest()!, t!, record.branch))
           throw new t3.SendCancelled("The saved repair or pickup branch changed before submission.")
       }
+      if (t?.parked?.siblingMerge && !await validateSiblingStart(p, quest()!, t, record).catch(() => false))
+        throw new t3.SendCancelled("The saved repair or its completed siblings changed.")
       if (t?.parked?.verifyTerminal) {
-        const revision = await terminalRevision(p, t, true)
-        if (!revision || !record.branch.endsWith(revision)) throw new t3.SendCancelled(previousWorkerWait.wait)
-      }
+      const revision = await terminalRevision(p, t, true)
+      if (!revision || !record.branch.endsWith(revision)) throw new t3.SendCancelled(previousWorkerWait.wait)
+    }
       if (!owns() || !guard()) throw new t3.SendCancelled("The worker assignment changed.")
       submitted = true
     }

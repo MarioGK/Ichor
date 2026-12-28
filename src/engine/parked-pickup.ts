@@ -102,7 +102,9 @@ export async function preparePickup(p: Project, q: Kept, t: KeptTask, branch: st
       (old.verifyTerminal && (!revision || !r)) || (r && (r.thread !== old.thread || !r.ended ||
         (old.branch && old.branch !== r.branch) || (old.from && old.from !== r.server)))) return previousWorkerWait
 
-  let expected = sleep ?? ""
+  // A detached offer still needs the exact save at submission. Require
+  // PICKUP to keep it alongside the publication until the quest finishes.
+  let expected = old.siblingMerge?.copy.commit ?? sleep ?? ""
   if (r && !old.snapshot && !expected) {
     if (!server || !readableWorker(server, p) || !server.load?.online) return previousWorkerWait
     // Legacy records lack the terminal flag and sometimes the original host.
