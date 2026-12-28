@@ -127,6 +127,9 @@ export type Kept = Quest & {
 export type KeptRun = Run & { seen?: string }
 export type KeptTask = Task & Preference & {
   failedRepair?: import("../failed-repair-backup.ts").FailedRepair
+  /** Token of a detached offer cancelled by a guard before transport. Only
+   * the adjacent historical submit and clear versions prove cancellation. */
+  siblingCancelled?: string
   workerRepairs?: { key: string; count: number; scoutQueuedAt?: number; pickup?: { retryAt: number; why: string } }
   providerRecovery?: {
     attempts: number

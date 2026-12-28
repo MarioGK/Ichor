@@ -1,4 +1,6 @@
 /** The server: the page, signing in, the live socket with what the page may ask for, files, and the API for agents and the CLI. */
+import { openAdmin } from "./admin/transport.ts"
+import { startAdminRecovery } from "./admin/journal.ts"
 import { allOrders } from "./orders.ts"
 import { readFileSync } from "node:fs"
 import type { Server as Listener, ServerWebSocket } from "bun"
@@ -8,6 +10,7 @@ import { about as aboutIchor, noteVersion } from "./about.ts"
 import { allow } from "./allow.ts"
 import { defaultAngelModels } from "./angel-model.ts"
 import * as add from "./add.ts"
+import { openAdminSocket, closeAdminSocket } from "./admin/origin.ts"
 import { runWithOwnerApi, runWithOwnerSocket, type OwnerActionKind, type OwnerTarget } from "./owner-action.ts"
 import { forOwnerApi } from "./owner-view.ts"
 import { answerQuestion } from "./ask.ts"
@@ -250,7 +253,7 @@ function ownerSocketTarget(order: OwnerActionKind, rest: Record<string, unknown>
 
 // --- HTTP middleware and routes ---
 
-type PageSocket = { kind: "page"; me: Me; since?: string | null; mark?: () => string; off?: () => void }
+type PageSocket = { kind: "page"; admin?: ReturnType<typeof openAdmin>; me: Me; since?: string | null; mark?: () => string; off?: () => void }
 type Socket = PageSocket | agents.AgentSocketData
 type ParamReq<K extends string = never> = Request & { params?: Record<K, string> }
 type Ctx<K extends string = never> = { r: ParamReq<K>; url: URL; s: Listener<Socket>; peer: string; ip: string; reads: boolean; params: Record<K, string> }
@@ -523,6 +526,7 @@ const server = Bun.serve<Socket>({
     open(ws) {
       if (ws.data.kind === "agent") return agents.onOpen(ws as ServerWebSocket<agents.AgentSocketData>)
       const { me } = ws.data
+      openAdminSocket(ws, me)
       // Very small ones only grow when they are packed.
       const send = (t: string) => { ws.send(t, t.length > 300) }
       const joined = shared.connect(me, send, () => ws.close(4001, "Sign in again."), ws.data.since)
@@ -535,8 +539,9 @@ const server = Bun.serve<Socket>({
       ws.send(JSON.stringify({ hello: version, me: { ...user, role: roleOf(me) }, ...joined.start, mark: joined.mark(), store, ...(home && { home }), ...(skillsWaiting !== undefined && { skillsWaiting }), speech: speech() }), true)
       joined.greet()
       if (automationPaused) return
+      const admin = ws.data.admin = openAdmin(ws, me, () => ready && !stopping && ws.readyState === 1)
       const deaf = hearGods(me, send), blind = hearQuota(me, send), own = hearOwn(me, send)
-      ws.data.off = () => { deaf(); blind(); own(); joined.off() }
+      ws.data.off = () => { admin.close(); deaf(); blind(); own(); joined.off() }
     },
     async message(ws, data) {
       if (ws.data.kind === "agent") return agents.onMessage(ws as ServerWebSocket<agents.AgentSocketData>, data)
@@ -551,6 +556,11 @@ const server = Bun.serve<Socket>({
       let sayId: string | undefined, ack: string | undefined
       try {
         const x = JSON.parse(String(data))
+        if (x && Object.hasOwn(x, "admin")) {
+          if (typeof data === "string" && Object.keys(x).length === 1)
+            await ws.data.admin?.receive(x.admin, Buffer.byteLength(data))
+          return
+        }
         if (x?.type === "repair-answer") return repairAnswerFrame(ws, me.session, x.key)
         const { order, ack: asked, ...rest } = x ?? {}
         // Who sends an order with an `ack` hears whether it was done. A change in the settings says "Saved" only then.
@@ -578,12 +588,13 @@ const server = Bun.serve<Socket>({
       } catch (e) {
         const retry = e instanceof Retry
         const plain = retry || (e instanceof Error && e.constructor === Error)
-        if (!plain) console.error(e)
+        if (!plain && !(e instanceof SyntaxError)) console.error(e)
         ws.send(JSON.stringify({ ...(ack && { ack, again: retry }), wrong: plain ? e.message : "That did not work.", ...(sayId && { id: sayId, ...(retry && { again: true }) }) }))
       }
     },
     close(ws) {
       if (ws.data.kind === "agent") return agents.onClose(ws as ServerWebSocket<agents.AgentSocketData>)
+      closeAdminSocket(ws)
       ws.data.off?.()
       push.unlook(ws)
     },
@@ -677,6 +688,7 @@ if (!automationPaused) {
       else if (part.trim()) console.error(`ICHOR_SERVERS: "${part}" is no server.`)
     }
   }
+  await startAdminRecovery()
 }
 ready = true
 if (process.env.ICHOR_RELEASES && !process.env.ICHOR_EMPTY)
