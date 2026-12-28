@@ -186,7 +186,7 @@ Three to-do notes were added to `NOTES` in `deploy/notes.ts` (all checks written
 The proactive wording in `src/prompts.ts` is **unmeasured**. The scripted [conversation regression](../deploy/tests/todo-conversation.ts) exercises prompt assembly and answer application. It cannot measure model decisions.
 
 ```text
-- todo: "todo":[{"id":"","text":"","note":"","when":"now|YYYY-MM-DD HH:MM|after N|with N","do":"done|drop|keep","why":""}] Track unfinished requests, promises and follow-ups. Cite note tag. Omit id to add, reuse to revise. Done needs proof.
+- todo: "todo":[{"id":"","text":"","note":"","when":"now|YYYY-MM-DD HH:MM|after N|with N","do":"done|drop|keep|top|reopen","why":""}] Track open requests, promises and tasks. Cite note tag. Omit id to add, reuse to revise. Done needs proof.
 ```
 
 Throughout the historical measurements below, “final” means the Quest 27 wording from `62d54d17`, also used by the Quest 49 runs. No score transfers to the current line.

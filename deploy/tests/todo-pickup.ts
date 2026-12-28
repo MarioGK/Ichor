@@ -14,7 +14,7 @@ try {
   const { post } = await import("../../src/quests.ts")
   const { ownerOnlyMessage } = await import("../../src/member-privacy.ts")
   const { applyGodTodos, buildTodoState, clearHeardTodoNews, OLD_MS, setOwnerTodo, todoClock, todosDue, todoWakeId } =
-    await import("../../src/todos.ts")
+    await import("../legacy-todos.ts")
   let now = Date.UTC(2026, 11, 26, 12)
   todoClock.now = () => now
   const p = save("project", {

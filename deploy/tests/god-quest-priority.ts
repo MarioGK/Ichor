@@ -31,7 +31,7 @@ if (!process.env.PRIORITY_PHASE) {
   const { ownerWish } = await import("../owner-fixture.ts")
   const { ended } = await import("../../src/hear.ts")
   const { WAIT_PLACE } = await import("../../src/status.ts")
-  const { setOwnerTodo, todosDue } = await import("../../src/todos.ts")
+  const { setOwnerTodo, todosDue } = await import("../legacy-todos.ts")
   const run: Run = { server: "local", thread: "test", link: "", model: "a/b", started: Date.now() }
   const models = { god: "a/b", leader: "a/b", party: "a/b", judge: "a/b", helper: "a/b" }
   const project = { id: "alpha", name: "Alpha", branch: "main", url: "https://example.invalid/a", servers: [], models, push: "ask", rule: "any" } as const

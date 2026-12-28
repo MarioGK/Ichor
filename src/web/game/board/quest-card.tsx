@@ -6,6 +6,7 @@ import { reviewed } from "../../../quest-confirmation.ts"
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { sortsThroughGod } from "../../../additions.ts"
 import { noticeOf, releaseMove } from "../../../notice.ts"
+import { isMultiRepoQuest } from "../../../repos.ts"
 import type { ModelNames } from "../../../model-words.ts"
 import { can } from "../../../rights.ts"
 import { hide } from "../../../secret.ts"
@@ -31,6 +32,7 @@ import { GoLiveCard } from "../golive.tsx"
 import { Button, FirstMark, Meter, Tag, useSlowClock, type Move, type Tone } from "../kit.tsx"
 import { HelpAnswer, hasHelpAnswer } from "../help-answer.tsx"
 import { QuestionCard } from "../question.tsx"
+import { questRepoEntries } from "../repo-ui.ts"
 import { BeingArt, beingStateForQuest, QuestArt } from "./art.tsx"
 import {
   CardActionRow,
@@ -217,6 +219,10 @@ export const QuestCardView = memo(function QuestCardView({
   ) ? q.help!.state : undefined
 
   const etaQuest = questEta?.short && questEta.shortPresentation ? questEta.shortPresentation.quest : undefined
+  const touchedRepos = useMemo(
+    () => (owner && !q.may && project && isMultiRepoQuest(project, tasks, q) ? questRepoEntries(project, q, tasks) : []),
+    [owner, q, project, tasks],
+  )
 
   const rowSummary = (
     <>
@@ -225,6 +231,17 @@ export const QuestCardView = memo(function QuestCardView({
         {isFirst && <FirstMark />}
         <span className="gb-row-title">{q.title}</span>
       </div>
+
+      {touchedRepos.length > 0 && (
+        <div className="gb-row-repos" aria-label="Repositories">
+          {touchedRepos.map(entry => (
+            <span key={entry.repo.id} className="gb-row-repo">
+              <Icon name="repo" size={11} />
+              <span>{entry.repo.name}</span>
+            </span>
+          ))}
+        </div>
+      )}
 
       {rowKind === "run" && !helpView ? (
         <RunningPartySummary
@@ -497,7 +514,7 @@ export const QuestCardView = memo(function QuestCardView({
             </div>
           )}
 
-          {owner && <CardDetails q={q} tasks={tasks} />}
+          {owner && <CardDetails q={q} tasks={tasks} project={project} />}
         </div>
       )}
     </article>

@@ -2,7 +2,7 @@
  * SSR and pure unit checks for the God's To-do tab and chat lines:
  * - order of open to-dos, schedule labels, quest/message links, due marking and reasons
  * - tab badge number shown only when something is due, in blood red (never gold)
- * - folded Done section (closed by default, newest first, 7-day window, Done/Dropped reason, Put back)
+ * - folded Done section (closed by default, newest first, 7-day window, Done/Dropped reason, read-only)
  * - full list (20 open), empty list, archived read-only workspace, quiet sentence near form
  * - zero trace for guests and rooms (routes, resolveView, TodoListView, buildChatStream, TodoWakeLine)
  * - chat lines: compact To-do summary line expands to sentences + link, never breaks bubble grouping or
@@ -235,9 +235,8 @@ const quests: Quest[] = [q11, q12, q13]
   need(hasText(html, "Closes with quest 13"), "with quest formatted plainly")
   need(html.includes('href="#w/p1/quest/q-11"'), "quest link present")
   need(html.includes('href="#w/p1/chat/m-orig-1"'), "source message link present")
-  need(html.includes('aria-label="Mark done: First item sends schedules"'), "one-tap tick button has accessible label")
-  need(html.includes('aria-label="More actions for First item sends schedules"'), "secondary actions behind quiet More control")
-  need(hasText(html, "The God hears of your changes the next time it reads."), "quiet sentence near form present")
+  need(!/<(?:input|button|form|select|textarea)\b/.test(html), "open and ended entries are read only")
+  need(hasText(html, "Ask in chat to make changes."), "the owner can ask the God to make changes")
 
   // Folded Done section
   need(html.includes('<details class="todo-done">') && !html.includes('<details class="todo-done" open'), "Done section starts folded")
@@ -246,7 +245,7 @@ const quests: Quest[] = [q11, q12, q13]
   need(dNew > 0 && dOld > dNew, "Done section lists newest ended first")
   need(!html.includes("Ended eight days ago"), "Done section hides items older than a week")
   need(hasText(html, "Dropped by the owner"), "dropped reason shown")
-  need(hasText(html, "Put back"), "Put back button present in Done")
+  need(!hasText(html, "Put back"), "no direct reopen in Done")
 
   // Stale references from another workspace cannot direct the owner to its matching quest number.
   const foreign = { ...q11, id: "elsewhere-11", project: "elsewhere", title: "Other workspace report" }
@@ -260,7 +259,7 @@ const quests: Quest[] = [q11, q12, q13]
   }))
   need(!crossed.includes(foreign.title) && !crossed.includes(foreign.id), "stale schedule and due links must not open a quest from another workspace")
   need(crossed.includes("Quest unavailable") && !/quest 11|is live/i.test(crossed), "a foreign quest cannot supply a number or delivery reason")
-  need(crossed.includes('data-todo="td-1"') && crossed.includes("More actions"), "the owner can still edit the broken schedule")
+  need(crossed.includes('data-todo="td-1"') && crossed.includes("Ask in chat"), "the owner can ask the God to repair the broken schedule")
 
   // Empty list
   const emptyHtml = renderToStaticMarkup(createElement(TodoListView, { project, todos: [], quests, now: NOW }))
