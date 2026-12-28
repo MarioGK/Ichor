@@ -59,14 +59,14 @@ function reason(e: Happened, before: AsOfResult, q: Quest): string | undefined {
   if (e.cause === "limit") return "Takes longer: a model reached its limit"
 }
 
-export function detectLonger(
+export function delayEvidence(
   q: Quest, tasks: Task[], forecast: Forecast, est: FullEstimate, now: number, issued: number,
-): string | undefined {
+): { longer: string; reasonAt?: number; reasonBound?: "middleMin" | "upperMin" } | undefined {
   // Measure the current dependency's contribution with the same queue and clock on both sides.
   if (est.waitsForMs !== undefined && est.waitsForQuestN !== undefined) {
     const own = estimateWithBehind({ ...q, anyway: true }, tasks, forecast, now, est.way)
     if (!own.blockedUnknown && qualifies(own.middleMs, own.middleMs + est.waitsForMs)
-      && qualifies(own.middleMs, est.middleMs)) return "Takes longer: it waits for another quest"
+      && qualifies(own.middleMs, est.middleMs)) return { longer: "Takes longer: it waits for another quest" }
     return
   }
 
@@ -89,5 +89,11 @@ export function detectLonger(
   const a = estimate(before)
   const b = estimate(after)
   const key = a.atMostOnly || b.atMostOnly ? "highMs" : "middleMs"
-  if (qualifies(a[key], b[key]) && est[key] + Math.max(0, now - at) > a[key]) return label
+  if (qualifies(a[key], b[key]) && est[key] + Math.max(0, now - at) > a[key]) {
+    return { longer: label, reasonAt: at, reasonBound: key === "highMs" ? "upperMin" : "middleMin" }
+  }
+}
+
+export function detectLonger(...args: Parameters<typeof delayEvidence>): string | undefined {
+  return delayEvidence(...args)?.longer
 }
