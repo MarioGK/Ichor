@@ -10,6 +10,8 @@ import { SkillInventory, type GatewayProps } from "./game/skill-inventory.tsx"
 import { matchesTask, shelf, status } from "./game/skill-shelf.ts"
 import { Icon } from "./icons.tsx"
 import { onSkills, order, useLiveSlice, type SkillText, type State } from "./live.ts"
+import { Unfinished, useUnfinished } from "./settings/unfinished.tsx"
+import { settingsReturn } from "./settings/origin.ts"
 import skillsCss from "./skills.css" with { type: "text" }
 import { clock, day, go, short } from "./ui.tsx"
 
@@ -124,7 +126,7 @@ function SkillDots({ row, servers }: { row: SkillRow; servers: SkillsView["serve
 }
 
 function SkillTextPreview({ doc, changed }: { doc: SkillText; changed: boolean }) {
-  const [showFull, setShowFull] = useState(false)
+  const [showFull, setShowFull] = useUnfinished(`full:${doc.name}:${doc.hash}`, false)
   const hasDiff = changed && doc.files.some(f => f.was !== undefined && !f.binary)
 
   return (
@@ -175,7 +177,7 @@ function TakeControl({
   onClose: () => void
   onConfirm: (server: string, hash: string) => void
 }) {
-  const [picked, setPicked] = useState(sources[0])
+  const [picked, setPicked] = useUnfinished(`copy:${row.name}`, sources[0])
   const active = sources.find(s => s.server === picked?.server && s.hash === picked.hash)
   if (open && !active) return <div className="sk-take">
     <p role="status">The selected copy changed or went offline. Choose a copy again.</p>
@@ -476,13 +478,15 @@ export function SkillComparison({ grouped, view, offline, layout: layoutProp, ta
 
 export function SkillsContent(props: SkillsContentProps) {
   const { view, filter = "", offline, loading, looking, onLook, onBack, takeNotice } = props
+  const back = !onBack && settingsReturn("skills")
   const query = useDeferredValue(filter)
   const grouped = useMemo(() => groupSkills(view?.skills ?? [], query, view?.servers), [view, query])
   const serverErrors = (view?.servers ?? []).filter(s => !s.online && s.why && !quietStates.has(s.why))
 
   return <SkillInventory {...props} filter={filter} query={query} grouped={grouped}
     view={view ?? { state: "off", skills: [], servers: [] }}
-    onBack={() => onBack ? onBack() : go("menu")} onLeave={() => props.onCloseTake?.()}
+    backLabel={onBack ? "Back" : back ? "Back to Settings" : "Back to the menu"}
+    onBack={() => onBack ? onBack() : go(settingsReturn("skills") ?? "menu")} onLeave={() => props.onCloseTake?.()}
     detail={row => view && <SkillDetail {...props} key={row.name} row={row} view={view} />}
     alerts={<>
       {offline && <div className="sk-banner sk-banner-offline" role="status">No connection to Ichor right now. Showing what was last loaded.</div>}
@@ -519,21 +523,27 @@ export function SkillsContent(props: SkillsContentProps) {
 
 // --- Live stateful SkillsPage ---
 
-export function SkillsPage({ live: propLive, onBack }: { live?: State; onBack?: () => void } = {}) {
-  const liveStore = useLiveSlice(s => ({ me: s.me, state: s.state, hellos: s.hellos, wrong: s.wrong }))
+type SkillsPageProps = { live?: State; onBack?: () => void }
+
+export function SkillsPage(props: SkillsPageProps = {}) {
+  return <Unfinished><Skills {...props} /></Unfinished>
+}
+
+function Skills({ live: propLive, onBack }: SkillsPageProps) {
+  const liveStore = useLiveSlice(s => ({ me: s.me, state: s.state, hellos: s.hellos, wrong: s.wrong, project: s.project }))
   const live = propLive ?? liveStore
   const owner = isOwner(live.me)
 
   const [view, setView] = useState<SkillsView | undefined>(undefined)
   const [loading, setLoading] = useState(true)
   const [looking, setLooking] = useState(false)
-  const [filter, setFilter] = useState("")
+  const [filter, setFilter] = useUnfinished("query", "")
   const [gateway, setGateway] = useState<GatewayProps["gateway"]>()
   const [checking, setChecking] = useState(false)
   const [texts, setTexts] = useState<Record<string, SkillText | null | undefined>>({})
   const [textLoading, setTextLoading] = useState<string | undefined>(undefined)
   const [acceptBusy, setAcceptBusy] = useState<string | undefined>(undefined)
-  const [takeOpen, setTakeOpen] = useState<string | undefined>(undefined)
+  const [takeOpen, setTakeOpen] = useUnfinished<string | undefined>("take", undefined)
   const [takeBusy, setTakeBusy] = useState<string | undefined>(undefined)
   const takeBusyRef = useRef<string | undefined>(undefined)
   takeBusyRef.current = takeBusy

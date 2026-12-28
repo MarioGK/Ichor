@@ -7,6 +7,7 @@ import type { Project, Quest, Task } from "../types.ts"
 import { addIsOpen, clearWaitingProject, isWaitingProject, openAdd, subscribeOpen } from "./add-state.ts"
 import { BackgroundLive } from "./answer-view.ts"
 import { chooseWorkspace, escapeTarget, resolveView, showsChat } from "./workspace-view.ts"
+import { settingsReturn } from "./settings/origin.ts"
 import { markChatSeen } from "./chat-seen.ts"
 import { CiteGoneBanner, CiteLayer, registerCiteHandler, type CiteTarget } from "./cite.tsx"
 import { Feast } from "./effects.tsx"
@@ -359,7 +360,8 @@ function App() {
         else if (questOpen && place && (place.kind === "agents" || place.kind === "changes" || place.kind === "proof")) {
           go(questHref(place.scope, place.questId).slice(1))
         } else {
-          const dest = escapeTarget(route, questOpen, backTo)
+          const start = route.at === "skills" || route.at === "schedules" ? settingsReturn(route.at) : undefined
+          const dest = start ?? escapeTarget(route, questOpen, backTo)
           if (dest !== undefined) go(dest)
         }
       }

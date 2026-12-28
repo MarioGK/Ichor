@@ -37,7 +37,7 @@ try {
   // Check the router before loading the readers, which didn't exist on the original revision.
   const origin = browser.state?.ichorSettings as { workspace?: string } | undefined
   assert.equal(origin?.workspace, "lantern", "Settings must retain the launching workspace through the menu")
-  const { folderWorkspace, settingsReturn, settingsWorkspace } = await import("../../src/web/settings/origin.ts")
+  const { folderWorkspace, scheduleWorkspace, settingsReturn, settingsWorkspace } = await import("../../src/web/settings/origin.ts")
   assert.equal(settingsWorkspace(), "lantern")
   const hit = "settings/folder/home"
   go(hit)
@@ -91,6 +91,55 @@ try {
     assert.equal(settingsWorkspace(), undefined)
     arrive(destination)
     assert.equal(settingsReturn(destination), undefined)
+  }
+  for (const destination of ["skills", "schedules"] as const) {
+    const global = `settings/${destination}/open`
+    const workspace = "w/lantern/setup/routines/schedules"
+    arrive("w/harbor/chat")
+    go("menu")
+    go(global)
+    go(destination)
+    const viaMenu = structuredClone(browser.state)
+    assert.equal(settingsReturn(destination), global)
+    assert.equal(settingsWorkspace(), "harbor")
+    assert.equal(scheduleWorkspace(), destination === "schedules" ? "harbor" : undefined)
+
+    arrive(workspace)
+    go(destination)
+    const viaWorkspace = structuredClone(browser.state)
+    assert.equal(settingsReturn(destination), workspace)
+    assert.equal(settingsWorkspace(), project.id)
+    go("inbox")
+    go(destination)
+    assert.equal(settingsReturn(destination), undefined)
+    assert.equal(scheduleWorkspace(), undefined)
+    for (const entry of [viaMenu, viaWorkspace]) {
+      arrive(destination, entry)
+      assert.equal(settingsReturn(destination), entry === viaMenu ? global : workspace)
+      const id = entry === viaMenu ? harbor.id : project.id
+      assert.equal(settingsWorkspace(), id)
+      signIn({ ...owner, id: "two" })
+      assert.equal(settingsReturn(destination), undefined)
+      assert.equal(scheduleWorkspace(), undefined)
+      signIn(owner, projects.filter(p => p.id !== id))
+      assert.equal(settingsReturn(destination), undefined)
+      assert.equal(settingsWorkspace(), undefined)
+      assert.equal(scheduleWorkspace(), destination === "schedules" ? id : undefined, "Missing workspace must constrain a new routine")
+      signIn(owner, projects.map(p => p.id === id ? { ...p, archived: 1 } : p))
+      assert.equal(settingsReturn(destination), undefined)
+      assert.equal(scheduleWorkspace(), destination === "schedules" ? id : undefined)
+      signIn()
+      assert.equal(settingsReturn(destination), entry === viaMenu ? global : workspace)
+    }
+    for (const back of ["inbox", "w/harbor/setup/routines", "settings/a/b/c", 42]) {
+      arrive(destination, { ichorSettings: { account: owner.id, workspace: project.id, destination, back } })
+      assert.equal(settingsReturn(destination), undefined, "Ignore stale or malformed return addresses")
+      assert.equal(scheduleWorkspace(), undefined)
+    }
+    arrive(destination)
+    assert.equal(settingsWorkspace(), undefined)
+    assert.equal(settingsReturn(destination), undefined)
+    assert.equal(scheduleWorkspace(), undefined)
   }
   arrive("folder/local")
   assert.equal(folderWorkspace(), undefined)
