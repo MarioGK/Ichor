@@ -117,6 +117,7 @@ export type Conn = {
   install: string
   version: string
   updating: boolean
+  retryUpdateAt?: number
   lastRecv: number
   lastPing: number
   outbound: Map<string, OutboundCmd>
