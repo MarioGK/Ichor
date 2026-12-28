@@ -124,6 +124,7 @@ The [read-only registry](../../src/capabilities/registry.ts) supports [inspectio
 - [Take back a shared commit](#order.home.takeBack) · global
 - [Refresh shared library](#order.home.refresh) · global
 - [Review skills](#order.skills.list) · global
+- [Check the T3 MCP gateway](#order.skills.gateway) · global — Check MCP, MCP ready, MCP issue, Check gateway
 - [Check servers for skills](#order.skills.look) · global
 - [Compare skill instructions](#order.skills.text) · global
 - [Accept a reviewed skill](#order.skills.accept) · global
@@ -1141,6 +1142,15 @@ Optional Git address for shared instructions, skills and plans.
 - **Effect** Inspect private library and server copies in Skills.
 - **Risk** protected · **Reversibility** none · **Policy eligible** no
 - **Sources** `order.skills.list`
+
+<a id="order.skills.gateway"></a>
+### Check the T3 MCP gateway
+
+- **Where** `#skills` · global · global owner
+- **Choices** No fixed list
+- **Effect** Open Skills to check project and model access on online workers without waking others. Results stay in the Skills view.
+- **Risk** read · **Reversibility** none · **Policy eligible** no
+- **Sources** `order.skills.gateway`
 
 <a id="order.skills.look"></a>
 ### Check servers for skills
