@@ -37,7 +37,7 @@ import { buildOnBlockers, buildsOnWhy, holdBehind } from "./builds-on.ts"
 import { attemptKey, recoverWorker, workerSlot } from "./worker-start.ts"
 import { wakeQuest } from "../quests.ts"
 
-function planBlockers(q: Kept) {
+export function planBlockers(q: Kept) {
   if (q.anyway) {
     const first = restOf(q)
     return first ? [first] : []
