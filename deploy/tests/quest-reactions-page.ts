@@ -128,10 +128,29 @@ const observe = String.raw`
   window.notice=id=>findVisible('[data-effect-caption][data-quest="'+id+'"]')
   window.overlays=()=>[...document.querySelectorAll(".quest-reaction-overlay")]
   window.scenes=()=>[...document.querySelectorAll(".effect-scene")]
-  window.snapshot=id=>{
-    const c=card(id),n=notice(id),state=n?.querySelector("[data-effect-state]")
+  window.boardRow=id=>findVisible('.gb-panel .gb-row[data-quest="'+id+'"]')
+  // The review scan crosses masked controls. Measure the remaining paint on
+  // the board row itself, even when another pane also shows this quest.
+  window.reviewInk=id=>{
+    const row=boardRow(id)
+    const scene=scenes().find(e=>e.dataset.questId===id&&e.dataset.impact==="3")
+    const canvas=scene?.querySelector("canvas.impact-overlay")
+    const b=box(row)
+    if(!b||row.dataset.state!=="judging"||!box(canvas))return 0
+    const r=canvas.getBoundingClientRect(),sx=canvas.width/r.width,sy=canvas.height/r.height
+    const x=Math.max(b.x,r.left),y=Math.max(b.y,r.top)
+    const w=Math.floor((Math.min(b.x+b.w,r.right)-x)*sx),h=Math.floor((Math.min(b.y+b.h,r.bottom)-y)*sy)
+    if(w<1||h<1)return 0
+    const pixels=canvas.getContext("2d").getImageData((x-r.left)*sx,(y-r.top)*sy,w,h).data
+    let ink=0
+    for(let i=3;i<pixels.length;i+=4)if(pixels[i]>60)ink++
+    return ink
+  }
+  window.snapshot=(id,boardReview)=>{
+    const c=boardReview?boardRow(id):card(id),n=notice(id),state=n?.querySelector("[data-effect-state]")
     const all=findVisible('.gb-ftab[data-group="all"] .gb-ftab-n')
-    return {at:performance.now(),surface:c?.className,group:c?.dataset.group,state:c?.dataset.state,
+    return {reviewInk:boardReview?reviewInk(id):undefined,
+      at:performance.now(),surface:c?.className,group:c?.dataset.group,state:c?.dataset.state,
       ready:__ichorEffects.stageReady,focused:document.hasFocus(),hidden:document.hidden,
       countMoving:!!all?.getAnimations({subtree:true}).length,label:state?.textContent,readable:box(state),
       reaction:c?.dataset.reaction,noticeReaction:n?.dataset.reaction,still:(c||n)?.dataset.reactionStill,
@@ -209,7 +228,7 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
     check(await page.eval("!starts.length && !notices.length && !stats().played.length"), "history played on load")
   }
   const board = () => open("/harbor/board", ".gb-ftab")
-  const frame = (id: string) => page.eval<Frame>(`snapshot("${id}")`)
+  const frame = (id: string, boardReview = false) => page.eval<Frame>(`snapshot("${id}",${boardReview})`)
   const shot = async (phase: string) => {
     const { data } = await page.cdp("Page.captureScreenshot", { format: "png", captureBeyondViewport: false })
     writeFileSync(join(dir, log.step + "-" + phase + ".png"), Buffer.from(data, "base64"))
@@ -232,7 +251,8 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
   }
   const contact = (id: string, scene = impacts.delivery!) => wait(`scenes().some(e=>e.dataset.questId==="${id}" &&
     e.dataset.name==="${scene.moment}" && e.dataset.impact==="${scene.index}" &&
-    Number(e.dataset.progress)>=${scene.contact} && box(e.querySelector("canvas.impact-overlay")))`)
+    Number(e.dataset.progress)>=${scene.contact} && box(e.querySelector("canvas.impact-overlay")) &&
+    ("${scene.index}"!=="3" || reviewInk("${id}")>40))`)
     .catch(() => check(false, "no visible Impact " + scene.index + " contact for " + id))
   async function capture(name: string, x: Write, label: string, offscreen = false) {
     log.step = width + "-" + name
@@ -243,7 +263,8 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
       await page.eval(`document.querySelector('${meter}')?.scrollIntoView({block:"nearest"})`)
       await wait(`!!findVisible('${meter}')`)
     }
-    const pre = await frame(x.id)
+    const boardReview = name === "board-review"
+    const pre = await frame(x.id, boardReview)
     const before = await shot("before")
     const id = await send(x)
     const baseline = mode === "before" && name !== "delivery"
@@ -254,7 +275,7 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
     const early = x.create ? await frame(id) : undefined
     const counter = x.create ? await shot("counter") : undefined
     if (baseline || !scene) await Bun.sleep(x.create ? 285 : 225)
-    const hit = await frame(id)
+    const hit = await frame(id, boardReview)
     const during = await shot("during")
     if (name === "chat-return") {
       check(await page.eval('document.activeElement===editor && editor.value==="Keep this draft" && editor.selectionStart===5 && editor.selectionEnd===9'), "lost chat draft, focus or selection")
@@ -266,7 +287,7 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
       `diff(${JSON.stringify([a,b])},${JSON.stringify(hit.targets)})`)
     const changed = await changes(before, during), transient = await changes(during, after)
     const counterPixels = counter ? (await changes(counter, after)).count : undefined
-    const end = await frame(id)
+    const end = await frame(id, boardReview)
     const trace = await page.eval(`({feed,starts,notices,played:stats().played})`)
 
     check(hit.readable && (!label || hit.label === label), "missing readable " + label + " state, saw " + hit.label)
