@@ -5,7 +5,7 @@
  * - Isolated startup: real `src/main.ts` with empty `ICHOR_HOME`, `ICHOR_EMPTY=1`, no `ICHOR_DEV`
  *   (real production bundle + CSP).
  * - Supports `--capture=before` and `--capture=after` for paired screenshots at 360, 390 and 1440 px
- *   in Chromium and WebKit (when installed), with clear missing-browser diagnostics.
+ *   in Chromium and WebKit. Paired captures require both browsers.
  * - Optional `--shots <dir>` overrides `$HOME/ichor/shots/skill-draft`.
  * - Optional `--require-browser` exits non-zero when Chromium is unavailable.
  */
@@ -183,6 +183,10 @@ if (!isBefore) {
 const chromeBin = findChromium()
 const webkitInfo = findWebKit()
 
+if (captureArg) {
+  need(chromeBin, "Paired captures require Chromium")
+  need(webkitInfo.bin, `Paired captures require WebKit: ${webkitInfo.why}`)
+}
 if (!chromeBin) {
   console.log("Chromium not installed; skipping Chromium checks in deploy/tests/skill-draft-page.ts.")
 }
@@ -270,7 +274,8 @@ function buildMockInitScript() {
       project: [PROJECT],
       server: [{ id: "gamma", ssh: "gamma.invalid", on: true, agent: { joined: NOW - 86_400_000, connected: true, seen: NOW - 5_000, only: true } }],
       user: [OWNER, MEMBER, GUEST],
-      settings: [{ id: "main", home: "git@example.invalid:owner/ichor-home.git" }],
+      // A settings document would require the full rent configuration for owner alerts.
+      settings: [],
       quest: [DELIVERED_QUEST, ACTIVE_QUEST],
       task: TASKS,
       leader: [],
@@ -309,9 +314,9 @@ function buildMockInitScript() {
           const role = ROLE();
           const me = role === "guest" ? ${JSON.stringify(GUEST)} : role === "member" ? ${JSON.stringify(MEMBER)} : ${JSON.stringify(OWNER)};
           const docs = role === "guest"
-            ? { ...BASE_DOCS, project: [PROJECT], quest: [DELIVERED_QUEST], task: TASKS, user: [me], settings: [], server: [] }
+            ? { ...BASE_DOCS, quest: BASE_DOCS.quest.slice(0, 1), user: [me], settings: [], server: [] }
             : role === "member"
-              ? { ...BASE_DOCS, user: [me], quest: [MEMBER_SCOPED_QUEST] }
+              ? { ...BASE_DOCS, user: [me], quest: [${JSON.stringify(MEMBER_SCOPED_QUEST)}], task: [] }
               : BASE_DOCS;
           window.__helloRole = role;
           if (this.onmessage) this.onmessage({ data: JSON.stringify({
@@ -423,6 +428,8 @@ try {
   await started(`${baseUrl}/health`, app.exited)
   const key = readFileSync(join(ichorHome, "key"), "utf8").trim()
   const mockInitScript = buildMockInitScript()
+  const questPath = (role: "owner" | "member") =>
+    `/?mockRole=${role}#w/${PROJECT.id}/quest/${role === "member" ? MEMBER_SCOPED_QUEST.id : DELIVERED_QUEST.id}`
 
   // --- Chromium run ---
   if (chromeBin) {
@@ -510,7 +517,8 @@ try {
           try { if (await evalPage<boolean>(`Boolean(${expr})`)) return } catch {}
           await Bun.sleep(30)
         }
-        throw new Error(`Timed out waiting for: ${label}`)
+        const errors = await evalPage(`[...(window.__pageErrors || []), ...(window.__cspErrors || [])]`).catch(() => [])
+        throw new Error(`Timed out waiting for: ${label}${errors.length ? " — " + errors.join(", ") : ""}`)
       }
       const setViewport = async (w: number, h: number, mobile: boolean) => {
         await cdp("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: mobile ? 2 : 1, mobile })
@@ -537,9 +545,10 @@ try {
       await waitFor(`document.querySelector(".app")`, "app shell loaded")
 
       // Delivered quest page as owner.
-      await cdp("Page.navigate", { url: `${baseUrl}/?mockRole=owner#w/${PROJECT.id}/q/${DELIVERED_QUEST.id}` })
+      await cdp("Page.navigate", { url: baseUrl + questPath("owner") })
       await waitFor(`document.querySelector(".gq-page-live")`, "delivered quest loaded")
 
+      assert.equal(await evalPage(`!!document.querySelector("[data-make-skill]")`), !isBefore, "Owner Make skill visibility")
       for (const [w, h, mobile] of WIDTHS) {
         await setViewport(w, h, mobile)
         await shot(`quest-${w}.png`)
@@ -548,7 +557,7 @@ try {
       if (!isBefore) {
         // Hidden for non-owner (member / guest).
         await evalPage(`sessionStorage.setItem("__mockRole", "member")`)
-        await cdp("Page.navigate", { url: `${baseUrl}/?mockRole=member#w/${PROJECT.id}/q/${MEMBER_SCOPED_QUEST.id}` })
+        await cdp("Page.navigate", { url: baseUrl + questPath("member") })
         await waitFor(`window.__helloRole === "member" && document.querySelector(".gq-page-live")`, "member delivered quest")
         need(!(await evalPage<boolean>(`Boolean(document.querySelector("[data-make-skill]"))`)), "Member must not see Make skill button")
         await setViewport(390, 844, true)
@@ -556,7 +565,7 @@ try {
 
         // Switch back to owner and open Make skill editor.
         await evalPage(`sessionStorage.setItem("__mockRole", "owner"); sessionStorage.removeItem("__serverDraft"); sessionStorage.setItem("__draftMode", "normal");`)
-        await cdp("Page.navigate", { url: `${baseUrl}/?mockRole=owner#w/${PROJECT.id}/q/${DELIVERED_QUEST.id}` })
+        await cdp("Page.navigate", { url: baseUrl + questPath("owner") })
         await waitFor(`window.__helloRole === "owner" && document.querySelector("[data-make-skill]")`, "owner Make skill visible")
 
         // No skills.draft request before opening the editor (lazy load).
@@ -604,9 +613,9 @@ try {
         await shot("recovery-390.png")
 
         // Reload recovers unsaved text.
-        await evalPage(`window.__setDraftMode("normal")`)
-        await cdp("Page.navigate", { url: `${baseUrl}/?mockRole=owner#w/${PROJECT.id}/q/${DELIVERED_QUEST.id}` })
-        await waitFor(`document.querySelector("[data-make-skill]")`, "reloaded delivered quest")
+        await evalPage(`window.__setDraftMode("normal"); window.__leaving = true`)
+        await cdp("Page.reload")
+        await waitFor(`!window.__leaving && document.querySelector("[data-make-skill]")`, "reloaded delivered quest")
         await evalPage(`document.querySelector("[data-make-skill]").click()`)
         await waitFor(`document.querySelector('textarea[name="skill-text"]')?.value.includes("Edited locally before saving.")`, "unsaved text recovered after reload")
 
@@ -659,6 +668,7 @@ try {
         await waitFor(`document.querySelector("[data-skill-draft][data-status=draft]")`, "returned to draft status after check")
         await evalPage(`([...document.querySelectorAll(".sd-footer button")].find(b => b.textContent?.includes("Accept and share"))).click()`)
         await waitFor(`document.querySelector("[data-skill-draft][data-status=accepted]") && document.body.innerText.includes("Accepted & shared")`, "explicit accept confirmed")
+        await setViewport(1440, 900, false)
         await shot("accepted-1440.png")
 
         const errs = await evalPage<{ page: string[]; csp: string[] }>(`({ page: window.__pageErrors, csp: window.__cspErrors })`)
@@ -680,29 +690,54 @@ try {
     const { WebKitBrowser } = await import("../phone.ts")
     const { PhoneLifecycle } = await import("../phone-lifecycle.ts")
     const life = new PhoneLifecycle()
+    // WebKit's page handle has no pre-navigation script hook. Load the same
+    // fixture before the production module as a same-origin script under CSP.
+    const fixture = Bun.serve({
+      hostname: "127.0.0.1", port: 0,
+      async fetch(req) {
+        const { pathname, search } = new URL(req.url)
+        if (pathname === "/fixture.js") return new Response(mockInitScript, { headers: { "content-type": "text/javascript" } })
+        const response = await fetch(baseUrl + pathname + search)
+        if (pathname !== "/") return response
+        const headers = new Headers(response.headers)
+        headers.delete("content-length")
+        headers.delete("content-encoding")
+        const html = (await response.text()).replace(/<script\b/i, '<script src="/fixture.js"></script>$&')
+        return new Response(html, { headers })
+      },
+    })
     try {
       const wk = await WebKitBrowser.launch(webkitInfo.bin, life)
       for (const [w, h, mobile] of WIDTHS) {
         const page = await wk.newPage()
         try {
-          await page.setCookie("ichor", "", baseUrl)
           await page.setViewport(w, h, "dark", false, mobile)
-          await page.navigate(`${baseUrl}/open/${encodeURIComponent(key)}`)
-          await page.waitFor(`document.querySelector(".app")`, "WebKit app loaded")
-          if (page.picture) {
-            const buf = await page.picture()
-            const out = join(shotsDir, `${prefix}webkit-${w}.png`)
-            writeFileSync(out, buf)
+          await page.navigate(`http://127.0.0.1:${fixture.port}${questPath("owner")}`)
+          await page.waitFor(`document.querySelector(".gq-page-live")`, "WebKit delivered quest")
+          const picture = page.picture
+          need(picture, "WebKit screenshot unavailable")
+          const capture = async (scene: string) => {
+            const out = join(shotsDir, `${prefix}webkit-${scene}-${w}.png`)
+            writeFileSync(out, await picture())
             savedShots.push(out)
           }
+          await capture("quest")
+          assert.equal(await page.eval(`!!document.querySelector("[data-make-skill]")`), !isBefore)
+          if (!isBefore) {
+            await page.eval(`document.querySelector("[data-make-skill]").click()`)
+            await page.waitFor(`document.querySelector("[data-skill-draft][data-status=draft]")`, "WebKit draft opened")
+            assert.equal(await page.eval(`document.querySelector("[data-skill-preview]").textContent`), INITIAL_DRAFT_TEXT)
+            assert.deepEqual(await page.eval(`(${MEASURE_EXPR})(${mobile})`), { overflows: [], smallTargets: [], smallFields: [], unreachable: [] })
+            await capture("editor")
+          }
+          assert.deepEqual(await page.takeErrors(), [])
         } finally {
           await page.close()
         }
       }
       console.log(`WebKit capture completed (${captureArg ?? "default"}).`)
-    } catch (err) {
-      console.log(`WebKit check could not complete: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
+      fixture.stop(true)
       await life.dispose()
     }
   }
