@@ -426,8 +426,14 @@ async function exercise(page: Page, width: number, live: Awaited<ReturnType<type
   await step("settings",".mn-rail [data-nav=settings]",phone?".st-side":".st-main",phone?1:-1)
   await step("notifications",'.st-tab[href$="/notifications"]',".st-main[data-tab=notifications]",1)
   if (phone) await step("settings-list",".st-back",".st-side",-1)
-  if (!(await evaluate(`visible('.st-tab[href$="/look"]')`))) await click(".st-more summary")
-  await step("look-and-sound",'.st-tab[href$="/look"]',".st-main[data-tab=look]",1)
+  // Layout queries can return rectangles for links inside a closed disclosure.
+  const more = ".st-group[data-open] .st-more"
+  const look = more + '[open] .st-tab[href$="/look"]'
+  if (await evaluate(`!q(${js(more)}).open`)) await click(more+" > summary")
+  await wait(`visible(${js(look)})`)
+  await evaluate(`q(${js(look)}).scrollIntoView({block:"center",behavior:"instant"})`)
+  await frames()
+  await step("look-and-sound",look,".st-main[data-tab=look]",1)
   await step("effects",'.st-main a[href$="/effects"]',".fx-page",1,{body:".fx-page"})
   await step("effects-back",()=>evaluate("history.back()"),".st-main[data-tab=look]",-1)
   if (phone) await step("look-list",".st-back",".st-side",-1)
