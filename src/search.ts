@@ -1,16 +1,18 @@
-/** Fast in-memory search over a workspace's messages, quests, tasks, results, tavern and memory. */
+/** Fast in-memory search over a workspace's messages, quests, tasks, results, tavern, memory and decisions. */
 import type { Me } from "./auth.ts"
 import { overAt } from "./clock.ts"
 import { matchesQuest, readFilters } from "./search-filters.ts"
+import { journal, restrictedReply, type Decision } from "./decision-journal.ts"
 import { seen } from "./member.ts"
 import { scrubEngineText } from "./owner-view.ts"
 import { partOf } from "./shared.ts"
 import { all, get } from "./store.ts"
 import type { Docs, Kind, Leader, Media, Message, Project, Quest, Task, Tavern, User } from "./types.ts"
 
-export type HitKind = "message" | "quest" | "task" | "result" | "tavern" | "memory"
+export type HitKind = "message" | "quest" | "task" | "result" | "tavern" | "memory" | "decision"
 export type Hit = {
   kind: HitKind
+  decision?: Decision
   id: string
   project: string
   quest?: string
@@ -28,7 +30,7 @@ const BUCKET_TRIM = 256
 const SNIPPET_LEN = 160
 const NON_ASCII = /[^\x00-\x7f]/
 const DIACRITICS = /\p{Diacritic}/gu
-const KINDS: readonly HitKind[] = ["quest", "task", "result", "message", "tavern", "memory"]
+const KINDS: readonly HitKind[] = ["quest", "task", "result", "message", "tavern", "memory", "decision"]
 
 /** Case- and accent-folded text for substring matching. */
 export function fold(s: string): string {
@@ -128,6 +130,7 @@ const normLeader = (l: Leader) => {
 
 type Candidate = {
   kind: HitKind
+  decision?: Decision
   id: string
   project: string
   quest?: string
@@ -288,13 +291,15 @@ export function search(me: Me, x: { project?: string; text: string; filters?: un
 
   const highlightTerms = exactQuestNum !== undefined ? terms : otherTerms.length ? otherTerms : terms
 
-  const buckets: Record<HitKind, Candidate[]> = { quest: [], task: [], result: [], message: [], tavern: [], memory: [] }
+  const buckets: Record<HitKind, Candidate[]> = { quest: [], task: [], result: [], message: [], tavern: [], memory: [], decision: [] }
 
   const s = me.owner ? undefined : seen(me)
   /** All documents of a kind that this one may see, and only as they may see them. */
   const see = <K extends Kind>(kind: K): Docs[K][] => s ? all(kind).flatMap(d => (partOf(s, kind, d) as Docs[K] | undefined) ?? []) : all(kind)
   if (!s || s.gods.size) {
     const scopeProject = x.project
+    const replies: Message[] = []
+    const parts: Task[] = []
     const questInScope = new Map<string, Quest>()
 
     const seeMedia = (id: string): Media | undefined => {
@@ -307,6 +312,13 @@ export function search(me: Me, x: { project?: string; text: string; filters?: un
     for (const m of filters ? [] : see("message")) {
       if (m.wake || m.todos || (s && (m.todo || m.todoOnly))) continue
       if (scopeProject && m.project !== scopeProject) continue
+      if (m.from === "you" && m.re?.message) {
+        const ask = get("message", m.re.message)
+        if (ask?.asks || ask?.question) {
+          if (restrictedReply(m, ask)) continue
+          if (ask.asks && !ask.question) replies.push(m)
+        }
+      }
       const baseText = shownMessageText(m)
       let rawText = baseText
       let hay = normMessage(m)
@@ -382,6 +394,7 @@ export function search(me: Me, x: { project?: string; text: string; filters?: un
     for (const t of see("task")) {
       const q = questInScope.get(t.quest)
       if (!q) continue
+      if (q.questions?.length) parts.push(t)
       const nt = normTask(t)
       const tr = titleRank(nt.title, nt.combined, terms)
       const at = t.run?.ended ?? t.run?.started ?? q.at
@@ -412,6 +425,14 @@ export function search(me: Me, x: { project?: string; text: string; filters?: un
         })
       }
     }
+
+    journal(s, questInScope, parts, replies, entry => {
+      const title = fold(entry.title)
+      const combined = title + "\n" + fold(entry.raw)
+      const rank = tokenQuestNum !== undefined && entry.n === tokenQuestNum && hasAll(combined, otherTerms)
+        ? 3.5 : titleRank(title, combined, terms)
+      if (rank) push(buckets.decision, { ...entry, rank })
+    })
 
     // 4. Tavern & Memory
     let leaderNames: Map<string, string> | undefined
@@ -486,7 +507,7 @@ export function search(me: Me, x: { project?: string; text: string; filters?: un
   for (const k of KINDS) buckets[k].sort(cmp)
 
   const chosen: Candidate[] = []
-  const pos: Record<HitKind, number> = { quest: 0, task: 0, result: 0, message: 0, tavern: 0, memory: 0 }
+  const pos: Record<HitKind, number> = { quest: 0, task: 0, result: 0, message: 0, tavern: 0, memory: 0, decision: 0 }
 
   // Exact quest number matches always come first.
   while (pos.quest < buckets.quest.length && buckets.quest[pos.quest]!.rank >= 4 && chosen.length < LIMIT) {
@@ -513,6 +534,7 @@ export function search(me: Me, x: { project?: string; text: string; filters?: un
     const { text, marks } = snippet(c.raw, highlightTerms)
     return {
       kind: c.kind,
+      ...(c.decision && { decision: c.decision }),
       id: c.id,
       project: c.project,
       ...(c.quest !== undefined && { quest: c.quest }),
