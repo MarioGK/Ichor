@@ -14,6 +14,7 @@ import { type Event, writeQuest } from "./record.ts"
 import { settle, halt, over } from "./threads.ts"
 import { taskWaits } from "./waits.ts"
 import { claim, addRepairTask, leftRepair } from "./orders.ts"
+import { repairAttempt } from "../repair-evidence.ts"
 import { dependencyResume } from "./failed-repair.ts"
 import { keptParked } from "./lane.ts"
 import { clearLaunchBackoff } from "./launch-backoff.ts"
@@ -42,7 +43,9 @@ export function resetTaskForRetry(task: KeptTask, opts: ResetTaskOpts = {}): Kep
     ? save("task", { ...t, state: step.state, stepFails: undefined } as KeptTask) as KeptTask
     : t
   const { interrupted, parked } = step
-  if (t.run && !interrupted) void settle(t.run)
+  // The terminal capture owns settlement and its storage barrier. A concurrent
+  // dependency reset must not bypass that barrier or settle the turn again.
+  if (t.run && !interrupted && !t.repairEvidence && !t.failedRepair) void settle(t.run)
   if (t.check) void (t.check.ended ? settle(t.check) : halt(t.check))
   taskWaits.delete(t.id)
   const repairText = opts.repairText?.trim() || ""
@@ -54,6 +57,7 @@ export function resetTaskForRetry(task: KeptTask, opts: ResetTaskOpts = {}): Kep
   if (q) clearLaunchBackoff(attemptKey(q, t))
   const saved = save("task", {
     ...t,
+    repairEvidence: t.run?.ended && t.repairEvidence?.attempt === repairAttempt(t, t.run) ? t.repairEvidence : undefined,
     ...(resume && { failedRepair: { ...t.failedRepair!, resume } }),
     brief: nextBrief,
     ...(opts.model && { limitAlternative: opts.model }),

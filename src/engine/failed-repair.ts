@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
 import { cleanRepair, digest, receiptSeal, rentalIdentity, type FailedRepair } from "../failed-repair-backup.ts"
+import { repairAttempt } from "../repair-evidence.ts"
 import { gitRead } from "../git.ts"
 import { sameGitObjectFormat } from "../git-object-format.ts"
 import { parkedRef } from "../park.ts"
@@ -76,7 +77,8 @@ function identity(p: Project, q: Kept, t: KeptTask, r: Run, owner: KeptTask, tur
 
 // Called only on the parsed done:false path, before settlement. Retain no text,
 // checkout path, URL or rental credentials in the task.
-export async function captureFailedRepair(p: Project, q: Kept, t: KeptTask, r: Run, text: string, why: string) {
+export async function captureFailedRepair(p: Project, q: Kept, t: KeptTask, r: Run, text: string, why: string,
+  pin?: (field: "writer" | "copy", hash: string) => Promise<KeptTask | undefined>, updatedAt?: string) {
   const s = get("server", r.server), owner = original(q, t, r)
   if (t.state !== "running" || !t.run || t.run.ended || t.run.thread !== r.thread || t.run.started !== r.started ||
       t.run.branch !== r.branch || t.run.model !== r.model || t.run.server !== r.server || t.run.seen !== r.seen ||
@@ -101,6 +103,7 @@ export async function captureFailedRepair(p: Project, q: Kept, t: KeptTask, r: R
   const d = await writerDetails(s, r.thread), th = d?.thread, last = d?.messages?.at(-1)
   const runId = th?.latestRunId ?? last?.runId
   if (!th || th.status !== "completed" || th.runCount !== count || th.activeRunId !== null ||
+      (pin && th.updatedAt !== updatedAt) ||
       typeof runId !== "string" || !runId.endsWith(`:ordinal:${count}`) ||
       (turns && (runId !== turnId(r, count) || th.latestRunId !== runId || d?.messages?.length !== 1)) ||
       !last || last.runId !== runId || last.role !== "assistant" || last.text !== text ||
@@ -112,11 +115,23 @@ export async function captureFailedRepair(p: Project, q: Kept, t: KeptTask, r: R
         .some(x => x != null && (!Array.isArray(x) || x.length)) ||
       !(Date.parse(th.updatedAt) >= r.started && Date.parse(th.updatedAt) <= r.ended)) return
   if (!current()) return
+  if (pin) {
+    const saved = await pin("writer", digest([th, d?.latestRun, d?.messages]))
+    if (!saved) return
+    t = saved
+    if (!current()) return
+  }
   const copy = await cleanRepair(s, p, r, author, owner.run.ended, runId, turns)
   if (!current() || !copy || copy.checkout !== createHash("sha256").update(th.worktreePath).digest("hex")) return
   if (turns) {
     // cleanRepair independently reads the terminal answer for the checkout
     // probe. Refuse a changed writer view on either side of that read.
+    if (pin) {
+      const saved = await pin("copy", digest(copy))
+      if (!saved) return
+      t = saved
+      if (!current()) return
+    }
     const after = await writerDetails(s, r.thread)
     if (!current() || !after || digest([after.thread, after.latestRun, after.messages]) !==
         digest([th, d?.latestRun, d?.messages])) return
@@ -156,6 +171,12 @@ echo @verified`
 
 export async function inspectFailedRepair(p: Project, q: Kept, t: KeptTask): Promise<Inspection> {
   const r = t.run, f = t.failedRepair, park = t.parked
+  const evidence = t.repairEvidence
+  if (evidence && r?.ended && t.role === "repair") {
+    if (evidence.attempt !== repairAttempt(t, r) || (f && (evidence.rental !== f.rental || evidence.seal !== f.seal)))
+      return blocked("The repair evidence belongs to a different attempt or rental.")
+    if (evidence.reason) return blocked(evidence.reason)
+  }
   if (!f && (t.role !== "repair" || !t.together || !r || park?.unsentRepair || !park || t.workerStart ||
       (!r.seenCount && !q.events?.some(e => e.what === "again" && e.n === t.n && e.cause === "fault")) ||
       !/^a37-[a-f0-9]{6}$/.test(r.server) || get("server", r.server))) return { state: "other" }

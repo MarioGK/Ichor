@@ -129,6 +129,7 @@ export type Kept = Quest & {
 export type KeptRun = Run & { repairTurns?: import("./repair-turns.ts").RepairTurn[] }
 export type KeptTask = Task & Preference & {
   run?: KeptRun
+  repairEvidence?: import("./repair-capture.ts").CaptureReservation
   failedRepair?: import("../failed-repair-backup.ts").FailedRepair
   /** Token of a detached offer cancelled by a guard before transport. Only
    * the adjacent historical submit and clear versions prove cancellation. */
