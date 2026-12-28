@@ -103,7 +103,7 @@ export type AgentReply = { agentCode?: AgentCode; agents?: AgentJoinEntry[] }
 type Part = { kind: Kind; id: string; set: Record<string, unknown>; drop?: string[] }
 /** With `more` only what this page missed, else everything. */
 type Hello = { hello: string; more?: true; gone?: { kind: Kind; id: string }[]; mark?: string; me?: User; docs: Partial<All>; store?: Store; home?: HomeStatus; skillsWaiting?: number; speech?: boolean }
-type Incoming = { brainstorm: { ticket: string; output: string } } | { rentConsole: { ticket: string; output: string } } | { retryPreview: { ticket: string; output: string } } | Hello | Change | FolderReply | SkillsReply | AgentReply | { got: string } | { ack: string; watch?: WatchView; wrong?: string; again?: boolean; output?: string } | { wrong: string; id?: string; again?: boolean } | { here: Here & { project: string } } | { older: Message[] } | { found: Found } | { store: Store } | { role: User["role"] } | { saying: Piece } | { quota: OwnerLine } | { left: MemberQuota } | { own: OwnUse } | { mark: string } | Part
+type Incoming = { brainstorm: { ticket: string; output: string } } | { skillDraft: { ticket: string; output: string } } | { rentConsole: { ticket: string; output: string } } | { retryPreview: { ticket: string; output: string } } | Hello | Change | FolderReply | SkillsReply | AgentReply | { got: string } | { ack: string; watch?: WatchView; wrong?: string; again?: boolean; output?: string } | { wrong: string; id?: string; again?: boolean } | { here: Here & { project: string } } | { older: Message[] } | { found: Found } | { store: Store } | { role: User["role"] } | { saying: Piece } | { quota: OwnerLine } | { left: MemberQuota } | { own: OwnUse } | { mark: string } | Part
 
 const kinds: Record<Kind, true> = { server: true, project: true, message: true, quest: true, task: true, leader: true, tavern: true, user: true, room: true, media: true, routine: true, habit: true, schedule: true, todo: true, settings: true }
 const names = Object.keys(kinds) as Kind[]
@@ -422,6 +422,8 @@ function take(m: Incoming, ready?: () => void) {
     answers.get(m.rentConsole.ticket)?.({ ok: true, output: m.rentConsole.output })
   } else if ("brainstorm" in m) {
     answers.get(m.brainstorm.ticket)?.({ ok: true, output: m.brainstorm.output })
+  } else if ("skillDraft" in m) {
+    answers.get(m.skillDraft.ticket)?.({ ok: true, output: m.skillDraft.output })
   } else if ("retryPreview" in m) {
     answers.get(m.retryPreview.ticket)?.({ ok: true, output: m.retryPreview.output })
   } else if ("ack" in m) {
@@ -640,7 +642,7 @@ function sendChange(name: string, x: object = {}, ms = 8_000): Promise<Answer> {
     const end = (a: Answer) => { clearTimeout(late); answers.delete(ack); done(a) }
     const late = setTimeout(() => end({ ok: false, why: "Ichor does not answer.", offline: true }), ms)
     answers.set(ack, end)
-    socket.send(JSON.stringify({ ...clean(name, x), ...((name === "rent.console" || name === "brainstorm" || name === "quest.retryPreview") && { ticket: ack }), order: name, ack }))
+    socket.send(JSON.stringify({ ...clean(name, x), ...((name === "rent.console" || name === "brainstorm" || name === "quest.retryPreview" || name === "skills.draft") && { ticket: ack }), order: name, ack }))
   })
 }
 

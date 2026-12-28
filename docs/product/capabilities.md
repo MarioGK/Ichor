@@ -127,6 +127,7 @@ The [read-only registry](../../src/capabilities/registry.ts) supports [inspectio
 - [Check the T3 MCP gateway](#order.skills.gateway) · global — Check MCP, MCP ready, MCP issue, Check gateway
 - [Check servers for skills](#order.skills.look) · global
 - [Compare skill instructions](#order.skills.text) · global
+- [Make a skill from a delivered quest](#order.skills.draft) · quest
 - [Accept a reviewed skill](#order.skills.accept) · global
 - [Take a server’s copy of a skill](#order.skills.take) · global
 - [Schedules](#setting.god.routines.schedules) · workspace — Routines and care, habit, schedule, cron, repeat, every, day, recurring, tidy, improve, nightly, clean, undo, care
@@ -1199,6 +1200,15 @@ Optional Git address for shared instructions, skills and plans.
 - **Effect** Review proposed and previously accepted files privately before trusting a change.
 - **Risk** protected · **Reversibility** none · **Policy eligible** no
 - **Sources** `order.skills.text`, `order.skills.text:name`
+
+<a id="order.skills.draft"></a>
+### Make a skill from a delivered quest
+
+- **Where** `#w/{project}/quest/{quest}` · quest · global owner
+- **Choices** No fixed list
+- **Effect** Save edits privately. Only Accept and share publishes the reviewed revision to workers.
+- **Risk** protected · **Reversibility** none · **Policy eligible** no
+- **Sources** `order.skills.draft`, `order.skills.draft:action`, `order.skills.draft:source`, `order.skills.draft:revision`, `order.skills.draft:name`, `order.skills.draft:text`, `control.quest.makeSkill`
 
 <a id="order.skills.accept"></a>
 ### Accept a reviewed skill
