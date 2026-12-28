@@ -6,12 +6,13 @@ import { registry } from "../capabilities/registry.ts"
 import type { Context } from "../capabilities/types.ts"
 import { confirmPrivate, createPrivateOnce, privateRevision, privateTable } from "../private-store.ts"
 import { confirmWrite, documentRevision, newId } from "../store.ts"
+import { parseRequest } from "./input.ts"
 import { writtenRevision } from "../write-revision.ts"
 import type { Kind } from "../types.ts"
 
 export type AdminTarget = { kind: Kind; id: string } | { ns: string; id: string }
 export type AdminPhase = "prepared" | "applying" | "verified" | "conflicted" | "uncertain" | "reversed"
-type Value = string | number | boolean | null
+type Value = string | number | boolean | null | readonly Value[] | { readonly [key: string]: Value }
 export type AdminIntent = {
   requestId: string
   /** Canonical typed request digest supplied by the executor. */
@@ -26,8 +27,8 @@ export type AdminIntent = {
     target?: string
     resource: AdminTarget
     revision: number
-    before?: Value
-    after?: Value
+    before?: unknown
+    after?: unknown
     reversible?: boolean
   }[]
 }
@@ -100,7 +101,18 @@ export function listAdmin(c: Context) {
   return rows.all().filter(row => permitted(c, row)).sort((a, b) => b.at - a.at).map(record)
 }
 
-// Free text, arbitrary objects and provider data have no representation in a receipt.
+// Only retain a workspace proposal that passes both the bounded, secret-free
+// request parser and its own field validator. Never persist an observation.
+function workspaceValue(c: Context, item: AdminIntent["items"][number], value: unknown): Value | undefined {
+  const { id, target } = item
+  const entry = registry.find(e => e.id === id)
+  if (entry?.adapter.intent.kind !== "workspace" || !item.reversible) return
+  try {
+    const x = parseRequest({ requestId: "receipt", changes: [{ id, ...(target && { target }), value }] }).changes[0]!
+    if (entry.adapter.validate(c, x).ok) return x.value as Value
+  } catch { /* Unrepresentable values cannot authorize Undo. */ }
+}
+
 function safe(id: string, value: unknown): Value | undefined {
   if (value === null || typeof value === "boolean" || typeof value === "number" && Number.isFinite(value)) return value
   if (typeof value === "string" && registry.find(e => e.id === id)?.choices.some(choice => choice.value === value)) return value
@@ -115,7 +127,9 @@ export async function beginAdmin(c: Context, input: AdminIntent): Promise<AdminR
     const entry = registry.find(e => e.id === item.id)
     if (!entry || !authorized(c, entry, item.target, "change") ||
         !Number.isSafeInteger(item.revision) || item.revision < 0) throw unavailable()
-    const before = safe(item.id, item.before), after = safe(item.id, item.after)
+    const retain = (value: unknown) => entry.adapter.intent.kind === "workspace" && item.reversible
+      ? workspaceValue(c, item, value) : safe(item.id, value)
+    const before = retain(item.before), after = retain(item.after)
     return { id: item.id, target: item.target ?? (entry.scope === "quest" ? c.quest?.id : undefined),
       resource: resourceKey(item.resource), revision: item.revision, before, after,
       inverse: item.reversible && after !== undefined ? before : undefined }
@@ -138,8 +152,8 @@ function inverseMatches(row: Intent, i: number) {
   const original = rows.get(row.undoOf), item = row.items[i]!
   if (!original || original.actor !== row.actor || original.workspace !== row.workspace) return false
   const old = record(original).items[i]
-  return old?.phase === "verified" && old.inverse !== undefined && old.inverse === item.after &&
-    old.after === item.before && old.resource === item.resource && old.id === item.id &&
+  return old?.phase === "verified" && old.inverse !== undefined && isDeepStrictEqual(old.inverse, item.after) &&
+    isDeepStrictEqual(old.after, item.before) && old.resource === item.resource && old.id === item.id &&
     old.target === item.target && old.result?.revision === item.revision
 }
 

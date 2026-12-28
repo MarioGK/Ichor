@@ -30,15 +30,13 @@ async function setup(f: AdminFixture) {
   const { loadModelCache } = await import("../src/catalog.ts")
   await Bun.write(home + "/models.json", JSON.stringify(workspaceCatalog()))
   loadModelCache()
-  const { resolveAdmin, bindAdminPage } = await import("../src/admin/binding.ts")
-  const { confirmAdmin } = await import("../src/admin/execute.ts")
+  const { resolveAdmin } = await import("../src/admin/binding.ts")
   const { workspaceWriters } = await import("../src/admin/workspace.ts")
   const { context } = await import("../src/capabilities/access.ts")
   const c = resolveAdmin(f.binding)
   assert.ok(c.project && c.me.owner)
   const project = c.project.id
-  const page = bindAdminPage(f.socket, f.owner, project, () => true)
-  const confirm = (id: string) => confirmAdmin(page, id)
+  const { confirm } = f
   const p = () => get("project", project)!
   const edit = (fields: Partial<Project>) => save("project", { ...p(), ...fields })
   save("server", { id: "beta-gods", on: true, only: "gods", ssh: null })
