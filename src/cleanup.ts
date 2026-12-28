@@ -1,4 +1,7 @@
 /** Late thread settling and safe worktree removal after a quest ends (and once for older quests). */
+import { inspectHost, settleMember, sweepFolders } from "./cleanup-capacity.ts"
+import { withQuestThread } from "./thread-pending.ts"
+import { hasLiveDescendant, liveSnapshot, poolLimit } from "./threads.ts"
 import { retainedWork } from "./worker-backup.ts"
 import { threadGitSafety } from "./thread-safety.ts"
 import { hide } from "./secret.ts"
@@ -27,11 +30,11 @@ export function due(q: Quest, now = Date.now()): boolean {
 const sanitize = (text: string, max = 300) => hide(text.slice(0, max * 2)).replace(/\s+/g, " ").trim().slice(0, max)
 const safePath = (text: string) => hide(text.slice(0, 1_000)).replace(/[\r\n\t]+/g, " ").trim().slice(0, 500)
 
-function stillOver(id: string, state: Quest["state"], ended?: number): Quest | undefined {
-  const cur = get("quest", id)
+function stillOver(q: Quest): Quest | undefined {
+  const cur = get("quest", q.id)
   if (!cur || (cur.state !== "delivered" && cur.state !== "stopped")) return undefined
-  if (cur.state !== state || cur.ended !== ended) return undefined
-  if (get("project", cur.project)?.archived) return undefined
+  if (cur.state !== q.state || cur.ended !== q.ended || cur.outcomeId !== q.outcomeId || cur.project !== q.project || cur.n !== q.n) return undefined
+  if (cur.undo?.state === "taking" || cur.undo?.state === "bringing" || get("project", cur.project)?.archived) return undefined
   return cur
 }
 
@@ -369,97 +372,119 @@ function parseLine(line: string, prefix: string): { head: string; path: string }
 
 /** A deleted quest has no public record on which to save cleanup progress. */
 export async function sweepQuestServers(p: Project, n: number, valid: () => boolean) {
-  const own = all("server").filter(s => s.on && !s.rented).sort((a, b) => a.id.localeCompare(b.id))
-  const left: LeftOver[] = []
-  const quest = all("quest").find(q => q.project === p.id && q.n === n)
-  const held = quest && retainedWork(quest)
-  const visitedHosts = new Set<string>()
-  let hasRetryable = false
-
-  for (const s of own) {
-    if (!valid()) return
-    if (s.load && !s.load.online) {
-      left.push({ kind: "server", server: s.id, why: sanitize(s.load.error || "server does not answer") })
-      hasRetryable = true
-      continue
-    }
-    const hostKey = s.ssh ?? "@local"
-    if (visitedHosts.has(hostKey)) continue
-
-    const threads = await t3.listThreads(s, p)
-    if (!valid()) return
-    if (!threads) {
-      left.push({ kind: "server", server: s.id, why: "server did not list its threads" })
-      hasRetryable = true
-      continue
-    }
-    visitedHosts.add(hostKey)
-
-    const prefix = `[Q${n}]`
-    const unsettled = threads.filter(t => t.title.startsWith(prefix) && !t.settled)
-    const unsettledBranches = [...held?.branches ?? []]
-    let unknownBranch = false
-
-    for (const t of unsettled) {
-      if (!valid()) return
-      if (held?.threads.has(t.threadId) || held?.titles.has(t.title)) continue
-      const res = await t3.settle({ server: s.id, thread: t.threadId })
-      if (!res.ok) {
-        hasRetryable = true
-        left.push({
-          kind: "thread",
-          server: s.id,
-          thread: t.threadId,
-          ...(t.title ? { title: sanitize(t.title, 120) } : {}),
-          ...(t.link ? { link: t.link } : {}),
-          why: sanitize(res.why || "could not be settled"),
-        })
-        const branch = await t3.threadBranch(s, t.threadId)
-        if (branch === undefined) unknownBranch = true
-        else if (typeof branch === "string" && branch) unsettledBranches.push(branch)
-      }
-    }
-
-    if (!valid()) return
-    if (unknownBranch) continue
-
-    const r = await run(
-      s,
-      WORKTREE_SCRIPT,
-      { ID: p.id, QN: String(n), UNSETTLED: unsettledBranches.join("\n"), EXACT_BRANCH: "" },
-      "",
-      180_000,
-    ).catch((e): Ran => ({ ok: false, out: "", err: String(e) }))
-    if (!valid()) return
-
-    if (!r.ok || r.lost || !/(?:^|\n)@done$/.test(r.out.trimEnd())) {
-      hasRetryable = true
-      left.push({ kind: "server", server: s.id, why: sanitize(r.err || "could not clean worktrees") })
-      continue
-    }
-
-    for (const line of r.out.split("\n")) {
-      const rem = parseLine(line, "@removed ")
-      if (rem) {
-        console.log(`Quest ${n} cleanup (${s.id}): removed ${rem.path} (${rem.head})`)
-        continue
-      }
-      const kept = parseLine(line, "@kept ")
-      if (kept) {
-        console.log(`Quest ${n} cleanup (${s.id}): kept ${kept.path}: ${kept.head}`)
-        left.push({ kind: "worktree", server: s.id, path: safePath(kept.path), why: sanitize(kept.head), final: true })
-        continue
-      }
-      const retry = parseLine(line, "@retry ")
-      if (retry) {
-        console.log(`Quest ${n} cleanup (${s.id}): kept ${retry.path}: ${retry.head}`)
-        hasRetryable = true
-        left.push({ kind: "worktree", server: s.id, path: safePath(retry.path), why: sanitize(retry.head), final: false })
-      }
-    }
+  const hosts = new Map<string, Server[]>()
+  for (const s of all("server").filter(s => s.on && !s.rented).sort((a, b) => a.id.localeCompare(b.id))) {
+    const key = s.ssh ?? "@local"
+    const aliases = hosts.get(key) ?? []
+    aliases.push(s)
+    hosts.set(key, aliases)
   }
+  const quest = all("quest").find(q => q.project === p.id && q.n === n)
+  const held = () => quest && retainedWork(get("quest", quest.id) ?? quest)
+  const prefix = `[Q${n}]`
+  const results = await Promise.all([...hosts].map(async ([host, aliases]) => {
+    const left: LeftOver[] = []
+    const online = (s: Server) => {
+      const cur = get("server", s.id)
+      return cur?.on && !cur.rented && (cur.ssh ?? "@local") === host && cur.load?.online !== false
+    }
+    const listed = await inspectHost(async () => {
+      for (const s of aliases) {
+        if (!valid()) return
+        if (!online(s)) continue
+        const list = await t3.listThreads(s, p).catch(() => undefined)
+        if (list && online(s)) return { s, list }
+      }
+    })
+    if (!valid()) return left
+    if (!listed) {
+      const s = aliases[0]!
+      left.push({ kind: "server", server: s.id, why: sanitize(s.load?.error || (online(s) ? "server did not list its threads" : "server does not answer")) })
+      return left
+    }
+    const { s, list } = listed
+    const current = () => valid() && online(s)
+    if (list.some(t => !t || typeof t.title !== "string" || !t.threadId)) {
+      left.push({ kind: "server", server: s.id, why: "incomplete thread list" })
+      return left
+    }
+    const candidates = list.filter(t => t.title.startsWith(prefix) && !t.settled)
+    const failures = await poolLimit(candidates, 3, t => settleMember(async () => {
+      if (!current()) return
+      const id = t.threadId
+      const retained = held()
+      if (retained?.threads.has(id) || retained?.titles.has(t.title)) return
+      const res = await withQuestThread(s.id, id, async (): Promise<t3.Settled> => {
+        if (!current()) return { ok: false }
+        // A concurrent open-quest pass or Take back may have won the guard.
+        const before = liveSnapshot().claims.get(id)
+        const info = await t3.threadInfo(s, id, true)
+        if (!info.ok) return { ok: info.gone }
+        const shown = info.thread
+        if (shown.threadId !== id || (shown.title !== undefined && shown.title !== t.title) ||
+            (shown.projectId && t.projectId && shown.projectId !== t.projectId) ||
+            (before?.branch && shown.branch !== before.branch) ||
+            (!before && !shown.branch?.startsWith(`ichor/q${n}-`)) ||
+            shown.activeRunId != null || busyThread(shown))
+          return { ok: false, why: "thread identity or activity changed" }
+        if (shown.settled) return { ok: true }
+        const snap = liveSnapshot()
+        const claim = snap.claims.get(id)
+        const hold = held()
+        if (!current() || JSON.stringify(before) !== JSON.stringify(claim) || busyThread(t) ||
+            hasLiveDescendant(id, list, snap, Date.now(), { questId: quest?.id ?? "" }) ||
+            list.some(other => other !== t && other.threadId === id) ||
+            hold?.threads.has(id) || hold?.titles.has(t.title) ||
+            snap.pendingTitles.get(p.id)?.has(t.title) || snap.blocked.has(id) || snap.activeRunIds.has(id) ||
+            get("schedule", "threads")?.keep?.includes(id) ||
+            all("routine").some(r => r.lifecyclePending?.some(item => item.thread === id)) ||
+            (claim?.branch && snap.activeBranchesByProject.get(p.id)?.has(claim.branch)) ||
+            (claim && (!quest || claim.project !== p.id || claim.quest !== quest.id ||
+              (claim.server && !aliases.some(a => a.id === claim.server)))))
+          return { ok: false, why: "thread is active or protected" }
+        return t3.settle({ server: s.id, thread: id })
+      }).catch(e => ({ ok: false, why: String(e) }))
+      if (!current() || res.ok) return
+      const branch = await t3.threadBranch(s, id).catch(() => undefined)
+      const item: LeftOver = { kind: "thread", server: s.id, thread: id, title: sanitize(t.title, 120),
+        ...(t.link ? { link: t.link } : {}), why: sanitize(res.why || "could not be settled") }
+      return { item, branch }
+    }))
+    if (!valid()) return left
+    const unsettled: string[] = []
+    let unknown = false
+    for (const failure of failures) if (failure) {
+      left.push(failure.item)
+      if (failure.branch === undefined) unknown = true
+      else if (failure.branch) unsettled.push(failure.branch)
+    }
+    if (unknown) return left
+    const result = await sweepFolders(async () => {
+      if (!current()) return
+      const snap = liveSnapshot()
+      if (snap.unknownActiveBranchProjects.has(p.id)) return
+      return runWorktreeCleanup(s, p.id, { mode: "quest", questN: n,
+        unsettled: [...held()?.branches ?? [], ...snap.activeBranchesByProject.get(p.id) ?? [], ...unsettled] })
+    })
+    if (!valid()) return left
+    if (!result?.ok) left.push({ kind: "server", server: s.id, why: result?.err || "server changed during cleanup" })
+    else {
+      for (const rem of result.removed) console.log(`Quest ${n} cleanup (${s.id}): removed ${rem.path} (${rem.branch})`)
+      for (const kept of result.kept) {
+        console.log(`Quest ${n} cleanup (${s.id}): kept ${kept.path}: ${kept.why}`)
+        left.push({ kind: "worktree", server: s.id, ...kept })
+      }
+    }
+    return left
+  }))
+  if (!valid()) return
+  const left = results.flat()
+  return { left, hasRetryable: left.some(x => x.kind !== "worktree" || !x.final) }
+}
 
-  return { hasRetryable, left }
+function busyThread(t: t3.Listed | Extract<t3.ThreadInfo, { ok: true }>["thread"]) {
+  return !t3.endedWorker(t) || t3.pendingTurn(t) || t.pinned || t.snoozed ||
+    ("activeRunId" in t && t.activeRunId != null)
 }
 
 /**
@@ -467,7 +492,7 @@ export async function sweepQuestServers(p: Project, n: number, valid: () => bool
  * With `once: true`, runs the first pass for an older already-cleaned quest and hands retryable left-overs to finish().
  */
 export async function cleanQuest(q: Quest, opts: { once?: boolean; after?: () => Promise<void> } = {}): Promise<void> {
-  const start = stillOver(q.id, q.state, q.ended)
+  const start = stillOver(q)
   if (!start) return
   const p = get("project", start.project)
   if (!p || p.archived) return
@@ -477,10 +502,14 @@ export async function cleanQuest(q: Quest, opts: { once?: boolean; after?: () =>
     if (start.cleaned || !due(start)) return
   }
 
-  const result = await sweepQuestServers(p, start.n, () => !!stillOver(start.id, start.state, start.ended))
+  const valid = () => {
+    const project = get("project", p.id)
+    return !!stillOver(start) && project?.url === p.url && project.branch === p.branch
+  }
+  const result = await sweepQuestServers(p, start.n, valid)
   if (!result) return
   const { hasRetryable, left } = result
-  const latest = stillOver(start.id, start.state, start.ended)
+  const latest = stillOver(start)
   if (!latest) return
   const keptLeft = left.slice(0, 100)
   const now = Date.now()
@@ -498,13 +527,17 @@ export async function cleanQuest(q: Quest, opts: { once?: boolean; after?: () =>
 
   if (latest.cleaned) return
   const tries = (latest.cleanup?.tries ?? 0) + 1
-  const waitMs = hasRetryable ? cleanupTiming.waits[tries - 1] : undefined
+  const normal = hasRetryable ? cleanupTiming.waits[tries - 1] : undefined
+  const transient = left.some(x => x.kind === "thread" || (x.kind === "server" &&
+    (x.why.includes("Worktrees changed during fetch") || x.why === "server did not list its threads" ||
+      x.why === "server changed during cleanup")))
+  const waitMs = normal !== undefined && tries <= 3 && transient ? Math.min(normal, 2_000 * tries) : normal
   if (waitMs === undefined && opts.after) {
-    if (!stillOver(start.id, start.state, start.ended)) return
+    if (!stillOver(start)) return
     await opts.after()
   }
-  const done = stillOver(start.id, start.state, start.ended)
-  if (!done || done.cleaned) return
+  const done = stillOver(start)
+  if (!done || done.cleaned || !valid()) return
   const cleanup: Cleanup = waitMs !== undefined
     ? { tries, at: now, next: now + waitMs, left: keptLeft }
     : { tries, at: now, left: keptLeft }
