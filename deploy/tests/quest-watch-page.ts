@@ -646,14 +646,17 @@ async function runGuestSuite() {
     await withPage(async page => {
       await page.setViewport(VIEWPORTS[1])
       await page.goto(`${live.url}/#w/atlas/quest/q121`)
-      await waitQuest(page, "q121")
+      await page.waitFor('document.querySelector(".gt-subtitle")?.textContent === "No God yet"', {
+        label: "guest denied access to the workspace quest",
+      })
       await Bun.sleep(250)
-      const leaks = await page.eval<{ watch: boolean; deadline: boolean; eta: boolean }>(`({
+      const leaks = await page.eval<{ quest: boolean; watch: boolean; deadline: boolean; eta: boolean }>(`({
+        quest: !!document.querySelector('.gq-page, [data-quest="q121"]'),
         watch: !!document.querySelector('.gq-watch-btn'),
         deadline: !!document.querySelector('.gq-deadline'),
         eta: !!document.querySelector('.eta-line'),
       })`)
-      assert.deepEqual(leaks, { watch: false, deadline: false, eta: false }, "guest must see neither watch, deadline, nor EtaLine")
+      assert.deepEqual(leaks, { quest: false, watch: false, deadline: false, eta: false }, "guest must not see the quest, Watch, deadline or ETA")
       assert.equal(live.watchOrders.length, 0, "guest must send zero quest.watch orders")
     })
   } finally {
