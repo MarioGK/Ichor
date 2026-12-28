@@ -1,6 +1,7 @@
 import type { FullThreadEntry as Entry } from "../../full-thread.ts"
 import { plain } from "../../blocks.ts"
 import { snippet } from "../../reply.ts"
+import { Icon } from "../icons.tsx"
 import { Button } from "./kit.tsx"
 
 function excerpt(text: string, max = 90) {
@@ -96,7 +97,8 @@ export function Activity({ entries, disconnected }: { entries: Entry[]; disconne
   const next = pending ?? (last?.role === "assistant" && last.text.match(/^Next(?: step)?[,:. ]+(.+)$/im)?.[1])
   return (
     <details className="thread-activity" data-thread-live="" data-thread-disconnected={disconnected || undefined}>
-      <summary>
+      <summary className="fold-sum">
+        <Icon name="down" size={14} />
         <strong>{disconnected ? "Reconnecting…" : "Live activity"}</strong>
         <span>{now}</span>
       </summary>

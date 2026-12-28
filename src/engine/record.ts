@@ -27,6 +27,7 @@ export function happened(q: Quest | undefined, ...added: Event[]): Happened[] {
     if (e.server) out.server = e.server
     if (e.model) out.model = e.model
     if (e.cause) out.cause = e.cause
+    if (e.repairSource) out.repairSource = e.repairSource
     if (e.step) out.step = e.step
     if (e.from) out.from = e.from
     if (e.direct) out.direct = true
