@@ -96,7 +96,7 @@ export function PartyOrderControl({
   const statusText = saving ? "Saving…" : saved ? "Saved" : ""
 
   return (
-    <div className="ms-party-order" data-party-order={value}>
+    <div className="ms-party-order" data-party-order={owner ? value : undefined}>
       <div className="ms-party-order-head">
         <b>Party order</b>
         {owner && (
@@ -136,7 +136,7 @@ export function PartyOrderControl({
         </div>
       ) : (
         <p className="ms-party-readonly">
-          <b>Saved mode:</b> {OPTION_LABEL[value]}
+          Only the global owner can see or change the saved mode.
         </p>
       )}
 

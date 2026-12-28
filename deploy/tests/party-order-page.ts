@@ -243,24 +243,28 @@ try {
       console.log(`${width}px: default, failure recovery, retry, reload, keyboard/touch, and layout passed`)
     }
 
-    // Member isolation: no interactive radiogroup/inputs for partyOrder.
+    // Member projects omit partyOrder. Never present the owner's default as a saved value.
     await page.setViewport({ width: 390, height: 844, mobile: true, touch: true })
     await enter("mem", "w/party390/setup/models")
     const memberState = await page.eval<{
       hasRadiogroup: boolean
       hasInputs: boolean
+      mode: string | null
       text: string
     }>(`(() => {
       const box = document.querySelector('[data-setting="party"] .ms-party-order')
       return {
         hasRadiogroup: !!box?.querySelector('[role="radiogroup"]'),
         hasInputs: !!box?.querySelector('input, button'),
+        mode: box?.getAttribute('data-party-order') ?? null,
         text: box?.innerText ?? "",
       }
     })()`)
     assert.equal(memberState.hasRadiogroup, false, "Member must not see Party order radiogroup")
     assert.equal(memberState.hasInputs, false, "Member must not see interactive Party order controls")
-    assert.match(memberState.text, /Saved mode:\s*Configured order/)
+    assert.equal(memberState.mode, null)
+    assert.doesNotMatch(memberState.text, /Saved mode:/i)
+    assert.match(memberState.text, /Only the global owner can see or change the saved mode/)
     await noHorizontalOverflow("member 390px")
     console.log("member isolation passed")
   })
