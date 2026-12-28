@@ -150,6 +150,10 @@ export const reviewed: Record<string, readonly string[]> = {
     "sheetFooter/Button.onClick:onClick={() => openExisting(existingHit.id)}",
     "sheetFooter/Button.onClick:onClick={handleClose}",
   ],
+  "web/admin-device.ts": [
+    "handleAdminDevice/saveDevice:{ ...before, [field]: input.value }",
+    "handleAdminDevice/savePrefs:{ ...before, [field]: input.value }",
+  ],
   "web/agent.tsx": [
     "AgentList/Button.onClick:onClick={() => setRetryTick(n => n + 1)} type=\"button\"",
     "AgentList/MissionControl.:",

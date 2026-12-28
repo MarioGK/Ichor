@@ -55,9 +55,16 @@ function observed(o: Observed): Observed {
 function projection(c: Context, changes: readonly Change[]) {
   const p = preview(c, changes)
   requireAdmin(!p.blocked.length && p.items.length === changes.length)
-  // Some moves can predict admission but not the later engine state.
-  requireAdmin(p.ok || p.unknown.length && p.unknown.every(i =>
-    controls.get(i.id)?.adapter.intent.kind === "move" && i.before.freshness === "fresh") && !p.effects.length)
+  requireAdmin(p.ok || p.unknown.length && p.unknown.every(i => {
+    // Some moves can predict admission but not the later engine state.
+    if (controls.get(i.id)?.adapter.intent.kind === "move") return i.before.freshness === "fresh"
+    // A verified saved preference can change even when its effective
+    // playback or motion depends on the page. Preserve that uncertainty.
+    const field = preferenceField(i.id)
+    return changes.length === 1 && field && deviceValue(field, i.before.current) &&
+      deviceValue(field, i.after.current) && i.after.current === changes[0]!.value &&
+      i.before.current !== i.after.current
+  }) && !p.effects.length)
   const state = (o: { current?: unknown; effective?: unknown; freshness: string; unknown?: string }) =>
     [o.current, o.effective, o.freshness, o.unknown]
   const fingerprint = sha(JSON.stringify([
