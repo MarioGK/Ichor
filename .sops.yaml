@@ -1,0 +1,13 @@
+# SOPS + age creation rules for Ichor operator secrets.
+#
+# Operator decrypts with Mario's personal SSH key (~/.ssh/id_ed25519),
+# which sops uses by default, plus the recovery age key.
+
+keys:
+  - &operator ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOLlHkVh2nzxDQVESaubf/9inUch8Xg55xK/tjW4v/To
+  - &recovery age16u7kkxr24cdwcz5te4hzkg8vq4kcudplu55wcclgek64ke7emgwss66ghw
+
+creation_rules:
+  - path_regex: ^secrets/
+    key_groups:
+      - age: [*operator, *recovery]
