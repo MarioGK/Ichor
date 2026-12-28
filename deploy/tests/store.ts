@@ -173,8 +173,19 @@ const server = Bun.serve({
       }))
       return Response.json({ items, nextCursor: null, hasMore: false })
     }
-    // Single document DELETE
+    // Single document operations
     const dMatch = /^\/databases\/main\/collections\/([^/]+)\/documents\/([^/]+)$/.exec(p)
+    if (dMatch && (req.method === "GET" || req.method === "PUT")) {
+      const name = decodeURIComponent(dMatch[1]!), id = decodeURIComponent(dMatch[2]!)
+      const updatedAt = "2026-12-26T00:00:00Z"
+      if (req.method === "PUT") {
+        need(url.searchParams.get("expectedUpdatedAt") === updatedAt, "missing version check")
+        col(name).set(id, await req.json() as Record<string, unknown>)
+      }
+      const data = col(name).get(id)
+      return data ? Response.json({ id, collection: name, data, updatedAt })
+        : Response.json({ error: { code: "not_found", message: "missing" } }, { status: 404 })
+    }
     if (req.method === "DELETE" && dMatch) {
       const name = decodeURIComponent(dMatch[1]!), id = decodeURIComponent(dMatch[2]!)
       const existed = col(name).delete(id)

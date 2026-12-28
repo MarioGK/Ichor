@@ -3,16 +3,13 @@ import { sameGitObjectFormat } from "./git-object-format.ts"
 import type { Wait } from "./models.ts"
 import { independentTypecheck } from "./proving.ts"
 import { takeAgain } from "./shop.ts"
-import { ichorRepo, repoKey } from "./suggest.ts"
+import { needsIchorTypecheck } from "./ichor-repo.ts"
+export { needsIchorTypecheck }
 import type { Project, Proof, ProofRun, Server } from "./types.ts"
 
 export const ICHOR_TSC_ID = "ichor-tsc"
 const command = "bun x tsc --noEmit"
 export { sameGitObjectFormat }
-
-export function needsIchorTypecheck(p: Project): boolean {
-  return !!repoKey(p.url) && repoKey(p.url) === repoKey(ichorRepo())
-}
 
 // Resolve extends, files, include and exclude with the installed compiler. A successful
 // invocation with a narrowed root program cannot establish full coverage.
@@ -92,20 +89,31 @@ export async function runIchorTypecheck(p: Project, on: Server, commit: string, 
   // same rental can keep valid test results from ever reaching the Party.
   const retry = takeAgain(p)
   if (!retry) return wait
-  try { return await compile(p, retry.server, commit, tree) ?? wait }
+  try { return await compile(p, retry.server, commit, tree, true) ?? wait }
   finally { retry.leave() }
 }
 
-async function compile(p: Project, on: Server, commit: string, tree: string): Promise<Proof | undefined> {
+async function compile(p: Project, on: Server, commit: string, tree: string, beside = false): Promise<Proof | undefined> {
+  const started = Date.now()
+  // Never put the worker response, environment or repository address in logs.
+  const missing = (reason: string) => {
+    console.warn("Incomplete TypeScript proof", on.id, commit.slice(0, 12), beside ? "retry" : "primary", reason, Date.now() - started, "ms")
+    return undefined
+  }
   try {
-    const result = await independentTypecheck(p, on, commit, tree, command, coverage)
-    if (!("run" in result) || !fresh(result.run, commit, tree) || result.run.server !== on.id) return
+    const result = await independentTypecheck(p, on, commit, tree, command, coverage, beside)
+    if ("wait" in result) return missing(result.executionTimeout ? "execution timeout"
+      : result.cause === "git" || result.cause === "owner" ? "repository unavailable"
+      : result.wait.includes("checkout") || result.wait.includes("commit and tree") ? "checkout mismatch"
+      : result.wait.includes("fresh TypeScript") ? "incomplete response" : "worker unavailable")
+    if (!("run" in result)) return missing("checkout failed")
+    if (!fresh(result.run, commit, tree) || result.run.server !== on.id) return missing("invalid receipt")
     const now = result.run
     const diagnostic = result.failure
-    if (now.code === 0 ? !!diagnostic : !diagnostic || (now.code !== 1 && now.code !== 2)) return
+    if (now.code === 0 ? !!diagnostic : !diagnostic || (now.code !== 1 && now.code !== 2)) return missing("invalid compiler exit")
     if (now.code === 0) now.key = receipt(now)
     return { id: ICHOR_TSC_ID, what: { run: command }, now, state: diagnostic ? "bad" : "ok", ...(diagnostic && { why: diagnostic }) }
   } catch {
-    return
+    return missing("worker exception")
   }
 }

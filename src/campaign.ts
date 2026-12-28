@@ -86,7 +86,13 @@ export function isAutomatedQuest(q: Partial<Pick<Quest, "title" | "part" | "faul
   return makesNone({ title: q.title ?? "", part: q.part }) || Boolean(q.fault) || isRestTitle(q.title)
 }
 
-export const singleQuest = (text: string) => /\b(?:one (?:single )?quest|single quest|uma (?:unica |única )?quest|do not split|don['’]t split|não divida)\b/i.test(text)
+export function singleQuest(text: string): boolean {
+  const request = oneLine(text)
+  // Require a unit after “per” or “por”. “Per our agreement” and “por enquanto” still mean one quest.
+  return /\b(?:do not split|don['’]t split|n[ãa]o divida)\b/i.test(request)
+    || /\b(?:one (?:single )?|single )quest\b(?! (?:for each|per (?:topic|item|feature|task|outcome))\b)/i.test(request)
+    || /\buma (?:[uú]nica )?quest\b(?! (?:para cada|por (?:tema|t[oó]pico|item|recurso|tarefa))\b)/i.test(request)
+}
 
 /** Count the current quest as the first part and reuse any parts saved before a restart. */
 export function splitLimit(id: string, siblings: readonly Pick<Quest, "part">[]): number {

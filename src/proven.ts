@@ -1,4 +1,5 @@
 /** Pure proof summaries and rows for the page, chat and God. No Bun, node or store imports. */
+import { verdict } from "./proof-evidence.ts"
 import { proveKey } from "./proof-scope.ts"
 import { hide } from "./secret.ts"
 import type { Proof, Quest, Task } from "./types.ts"
@@ -26,7 +27,7 @@ export function clip(text: string, max: number): string {
 
 export function failedProof(p: Proof) {
   return p.state === "bad" || (p.state === "ok" && (
-    (p.now && (!!p.now.error || p.now.late || p.now.code !== (p.what.exit ?? 0))) ||
+    (p.now && verdict(p.what, p.now, p.before).state === "bad") ||
     (p.status !== undefined && (p.status < 200 || p.status >= 300))
   ))
 }
@@ -82,8 +83,8 @@ function taskRow(t: Task, small: boolean): Row {
   }
 
   if (prove.length) {
-    const recorded = new Set(proofs.map(p => proveKey(p.what)))
-    if (prove.some(w => !recorded.has(proveKey(w)))) {
+    // A run on the candidate alone has the same command key as a comparison.
+    if (prove.some(w => !proofs.some(p => proveKey(p.what) === proveKey(w) && (!w.before || p.what.before)))) {
       return { key, what, state: "not", proofs, why: "A planned check has no result." }
     }
   }

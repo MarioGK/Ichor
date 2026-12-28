@@ -36,15 +36,13 @@ function latestMessages(messages: readonly Message[], match: (m: Message) => boo
   return { lastMessage, lastWroteAt }
 }
 
-/** Summarises urgent quests, running work, and latest messages for one workspace. */
-export function projectSummary(p: Project, state: OrderState): SpaceSummary {
-  const quests = p.archived ? [] : state.quest.filter(q => q.project === p.id && !isArchivedQuest(q))
-  const readingCount = p.archived
-    ? 0
-    : [p.god, p.memberGod].filter(run => run && !run.ended).length
+const readingCount = (p: Project) => p.archived ? 0 :
+  Number(!!p.god && !p.god.ended) + Number(!!p.memberGod && !p.memberGod.ended)
+
+function orderCounts(state: OrderState) {
   const guest = state.me?.role === "guest"
   const owner = isOwner(state.me)
-  const pc = counts({
+  return counts({
     projects: state.project,
     quests: state.quest,
     tasks: [],
@@ -53,11 +51,18 @@ export function projectSummary(p: Project, state: OrderState): SpaceSummary {
     guest,
     owner,
     ...(!guest && !owner && state.me?.id ? { member: state.me.id } : {}),
-  }).forProject(p.id)
+  })
+}
+
+/** Summarises urgent quests, running work, and latest messages for one workspace. */
+export function projectSummary(p: Project, state: OrderState): SpaceSummary {
+  const quests = p.archived ? [] : state.quest.filter(q => q.project === p.id && !isArchivedQuest(q))
+  const reading = readingCount(p)
+  const pc = orderCounts(state).forProject(p.id)
   const ask = pc.needsYou
-  const work = pc.running + readingCount
+  const work = pc.running + reading
   const { lastMessage, lastWroteAt } = latestMessages(state.message, m => m.project === p.id)
-  return { ask, work, reading: readingCount > 0, quests, lastMessage, lastAt: lastMessage?.at ?? 0, lastWroteAt }
+  return { ask, work, reading: reading > 0, quests, lastMessage, lastAt: lastMessage?.at ?? 0, lastWroteAt }
 }
 
 const rankOf = (ask: number, work: number) => (ask > 0 ? 0 : work > 0 ? 1 : 2)
@@ -79,11 +84,17 @@ function compareEntries(
  */
 export function orderProjects(state: OrderState): Project[] {
   if (state.me?.role === "guest") return []
+  // Sorting only needs the latest timestamp, not every workspace’s full history.
+  const activity = new Map<string, number>()
+  for (const m of state.message) {
+    if (m.project && !m.todos && m.at > (activity.get(m.project) ?? -Infinity)) activity.set(m.project, m.at)
+  }
+  const totals = orderCounts(state)
   const rows = state.project
     .filter(p => !p.archived)
     .map(p => {
-      const s = projectSummary(p, state)
-      return { item: p, rank: rankOf(s.ask, s.work), lastAt: s.lastAt, name: p.name, id: p.id }
+      const s = totals.forProject(p.id)
+      return { item: p, rank: rankOf(s.needsYou, s.running + readingCount(p)), lastAt: activity.get(p.id) ?? 0, name: p.name, id: p.id }
     })
   rows.sort(compareEntries)
   return rows.map(x => x.item)
@@ -270,7 +281,7 @@ export function useRailOrder(live: State, route: Route): {
     }
   }, [])
 
-  const freshProjects = useMemo(() => orderProjects(live), [live.project, live.quest, live.message, live.me])
+  const freshProjects = useMemo(() => orderProjects(live), [live.project, live.quest, live.message, live.me, live.user])
 
   const freshProjectIds = freshProjects.map(p => p.id)
 

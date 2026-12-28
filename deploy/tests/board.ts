@@ -10,11 +10,12 @@
  * - Done combines delivered and stopped newest-first, opens when chosen points inside it, and keeps Show older
  * - chat StateLine uses say() for latest, stored first line for older, and preserves two-line delivery messages
  */
+import assert from "node:assert/strict"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { eta, line, say, usual } from "../../src/status.ts"
-import type { Message, Project, Quest } from "../../src/types.ts"
-import { QuestsView, splitDoneQuests } from "../../src/web/game/board.tsx"
+import type { Message, Project, Quest, User } from "../../src/types.ts"
+import { buildChainGroups, QuestsView, splitDoneQuests } from "../../src/web/game/board.tsx"
 import { StateLine } from "../../src/web/game/chat.tsx"
 import { QuestCardView } from "../../src/web/quest.tsx"
 import { byKey, leaders, NOW, project, quests, tasks, titleOf } from "../made-up.ts"
@@ -261,16 +262,55 @@ for (const [key, leader, suffix] of [
 ] as const) {
   const q = byKey[key]!
   const qTasks = tasks.filter(t => t.quest === q.id)
-  const board = (guest: boolean) => renderToStaticMarkup(createElement(QuestsView, {
-    quests: [q], tasks: qTasks, leaders, project, notes: [], chosen: "", guest, now: NOW,
+  const board = (role: User["role"], roster = leaders) => renderToStaticMarkup(createElement(QuestsView, {
+    quests: [q], tasks: qTasks, leaders: roster, project, notes: [], chosen: "", guest: role === "guest", now: NOW,
+    me: { id: role, name: role, email: "", at: NOW, role },
   }))
   const full = say(q, qTasks, { now: NOW }).now
   need(full === `The Angel is trying the whole quest${suffix}.`, `${key}: unexpected full status: ${full}`)
-  const ownerRow = board(false)
+  const ownerRow = board("owner")
   need(hasText(ownerRow, `${leader} + Angel · Trial in progress`), `${key}: missing compact trial status`)
-  const guestRow = board(true)
+  need(ownerRow.includes('aria-label="Workspace specialties"'), `${key}: missing owner specialties`)
+  need(board("member").includes('aria-label="Workspace specialties"'), `${key}: missing member specialties`)
+  const guestRow = board("guest")
   need(hasText(guestRow, say(q, qTasks, { guest: true, now: NOW }).now), `${key}: missing guest status`)
   need(!guestRow.includes("Trial in progress") && !guestRow.includes(leader), `${key}: guest saw owner party details`)
+  need(!guestRow.includes('aria-label="Workspace specialties"'), `${key}: guest saw workspace specialties`)
+  need(q.hero && !board("guest", []).includes(q.hero), `${key}: guest saw a Leader ID before the roster loaded`)
+}
+
+// Two workspaces can share a blocker number.
+{
+  function quest(workspace: string, n: number): Quest {
+    return {
+      id: `${workspace}-${n}`, project: workspace, n, title: `${workspace} quest ${n}`,
+      goal: "Check the queue", state: "working", at: NOW, round: 1,
+      behind: n === 1 ? undefined : [1],
+    }
+  }
+
+  const blocker = quest(project.id, 1)
+  const foreign = quest("other", 1)
+  const waiting = [quest(project.id, 2), quest(project.id, 3)]
+  const local = [blocker, ...waiting]
+  for (const allQuests of [[foreign, ...local], [...local, foreign]]) {
+    const html = renderToStaticMarkup(createElement(QuestsView, {
+      project, quests: local, allQuests, tasks: [], notes: [], chosen: "", now: NOW,
+    }))
+    assert.ok(html.includes(`href="#w/${project.id}/quest/${blocker.id}">${blocker.title}</a>`), "The chain must link to the local blocker")
+    assert.ok(!html.includes(foreign.title), "The chain showed another workspace's quest")
+  }
+
+  const [missing] = buildChainGroups(waiting, [foreign, ...waiting])
+  assert.ok(missing?.kind === "chain" && !missing.blockerQuest, "An unavailable blocker must stay unlinked")
+
+  const both = [...waiting, quest("other", 2), quest("other", 3)]
+  const groups = buildChainGroups(both, [blocker, foreign, ...both])
+  assert.equal(new Set(groups.map(g => g.key)).size, 2)
+  for (const group of groups) {
+    assert.ok(group.kind === "chain" && group.quests.every(q => q.project === group.blockerQuest?.project))
+  }
+  console.log("Board links stay in their workspace in either order, including missing and mixed blockers")
 }
 
 // 3. Board grouping: exact order, Done folded with count, chosen in Done opens fold, Show older, guest & empty board.

@@ -1,4 +1,4 @@
-/* Blood Atlas. Tones set the seam, surface, lettering and narrow status bar. */
+/* Tones set the seam, surface, lettering and narrow status bar. */
 [data-tone="calm"], [data-tone="wait"] {
   --gk-accent: var(--silver);
   --gk-accent-text: var(--text-2);

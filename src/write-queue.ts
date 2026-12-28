@@ -26,6 +26,7 @@ type Slot = {
 type Failure = Pick<SdkError, "kind" | "status" | "retryable" | "outcomeUnknown" | "retryAfterSeconds" | "cause">
 type Remote = { data: Record<string, unknown>; updatedAt: string } | null
 export type Storage = {
+  version?(key: string, base: number): string | undefined
   read(row: Write): Promise<{ value: Remote } | { error: Failure }>
   send(rows: Write[], guard?: string | null): Promise<Failure | undefined>
 }
@@ -62,7 +63,14 @@ function failureClass(error: Failure) {
 }
 
 export function terraStorage(db: DatabaseClient): Storage {
+  // Reuse only a receipt for the exact local base. The server still checks
+  // the version atomically, and recovery always reads the current document.
+  const versions = new Map<string, { rev: number; at: string }>()
   return {
+    version(key, base) {
+      const v = versions.get(key)
+      return v?.rev === base ? v.at : undefined
+    },
     async read(row) {
       const r = await db.collection(row.collection).get(row.id, freshRead)
       if (!r.ok) return missing(r.error) ? { value: null } : { error: r.error }
@@ -73,24 +81,29 @@ export function terraStorage(db: DatabaseClient): Storage {
       const first = rows[0]!
       const collection = db.collection(first.collection)
       if (first.json === null) {
-        const r = await collection.delete(first.id, { ...request, expectedUpdatedAt: guard ?? undefined })
+        if (!guard) return conflict
+        versions.delete(first.key)
+        const r = await collection.delete(first.id, { ...request, expectedUpdatedAt: guard })
         if (!r.ok) return missing(r.error) ? undefined : r.error
         return r.data.deleted && r.data.id === first.id ? undefined : unknown
       }
       if (typeof guard === "string") {
         const r = await collection.upsert(first.id, JSON.parse(first.json), { ...request, expectedUpdatedAt: guard })
         if (!r.ok) return r.error
-        return r.data.id === first.id && matches(first, r.data) ? undefined : unknown
+        if (r.data.id !== first.id || !matches(first, r.data)) return unknown
+        if (r.data.updatedAt) {
+          if (versions.size >= 2048) versions.delete(versions.keys().next().value!)
+          versions.set(first.key, { rev: first.rev, at: r.data.updatedAt })
+        }
+        return undefined
       }
       const r = await db.transaction(tx => {
         for (const row of rows) {
-          const data = JSON.parse(row.json!)
-          if (guard === null) tx.create(row.collection, data, { id: row.id })
-          else tx.upsert(row.collection, row.id, data)
+          tx.create(row.collection, JSON.parse(row.json!), { id: row.id })
         }
       }, { ...request, returnDocuments: false })
       if (!r.ok) return r.error
-      return confirmed(r.data, rows, guard === null ? "Create" : "Upsert") ? undefined : unknown
+      return confirmed(r.data, rows, "Create") ? undefined : unknown
     },
   }
 }
@@ -160,10 +173,10 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
       const retry = !!(first.failures || first.split)
       if (first.busy || due(first) > now || (retry ? recovering : fresh) >= 2) continue
       const batch = [first]
-      if (!first.failures && first.current.json !== null) {
+      if (!first.failures && first.base === undefined && first.current.json !== null) {
         let size = Buffer.byteLength(first.current.json)
         for (const slot of slots.values()) {
-          if (slot === first || slot.busy || slot.failures || slot.split !== first.split || slot.current.json === null || slot.due > now) continue
+          if (slot === first || slot.busy || slot.failures || slot.base !== undefined || slot.split !== first.split || slot.current.json === null || slot.due > now) continue
           size += Buffer.byteLength(slot.current.json)
           if (size >= 1_000_000 || batch.length === 200) break
           batch.push(slot)
@@ -208,13 +221,16 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
 
   async function run(batch: Slot[]) {
     const rows = batch.map(slot => slot.current)
-    const slot = batch[0]!, row = rows[0]!
-    let guard: string | null | undefined
-    if (slot.failures) {
+    const slot = batch[0]!
+    // A lost response may precede the original commit. Guard the first
+    // mutation too, so a late request cannot undo a replacement or delete.
+    let guard = slot.base === undefined ? null : io!.version?.(slot.current.key, slot.base)
+    if (slot.failures || guard === undefined || slot.current.json === null && guard === null) {
       slot.changed = false
       const early = time.now() < slot.due
       slot.verifyAt = undefined
-      const result = await io!.read(row).catch(() => ({ error: unknown }))
+      const requested = rows[0]!
+      const result = await io!.read(requested).catch(() => ({ error: unknown }))
       if ("error" in result) {
         defer(slot, result.error)
         if ((result.error.status ?? 500) >= 500 || result.error.status === 429) {
@@ -224,7 +240,14 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
         }
         return
       }
-      if (slot.current !== row || slot.changed) { slot.due = Math.max(slot.due, time.now() + 15); return }
+      // A recovery read checks the remote document, so local edits can
+      // share it. Recheck deletes and any overlapping remote change.
+      const row = slot.current
+      if (slot.changed || (row !== requested && (row.json === null || requested.json === null))) {
+        slot.due = Math.max(slot.due, time.now() + 15)
+        return
+      }
+      rows[0] = row
       const remote = result.value
       if (matches(row, remote)) return acknowledged(slot, row)
       // A read before the retry deadline can only confirm. If the original
@@ -246,6 +269,7 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
         return defer(slot, conflict)
       }
       if (predecessor) slot.base = remote ? slot.uncertain!.rev : undefined
+      if (remote && !remote.updatedAt) return defer(slot, unknown)
       guard = remote?.updatedAt ?? null
     }
 
