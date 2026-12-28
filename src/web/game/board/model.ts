@@ -8,6 +8,8 @@ import {
   eta,
   say,
   steps,
+  type EtaPresentation,
+  type QuestEta,
   type QuestStep,
   type Status,
   type StatusGroup,
@@ -22,7 +24,7 @@ import type {
   Server,
   Task,
 } from "../../../types.ts"
-import { counts, needsLabel, type AgentEntry } from "../../counts.ts"
+import { counts, type AgentEntry } from "../../counts.ts"
 import { over } from "../../ui.tsx"
 import { questGlance, type EtaModel, passedFirstTry } from "../glance.ts"
 import {
@@ -308,13 +310,47 @@ export type TelemetryItem = {
   tone?: Tone
 }
 
+export type BoardForecast = {
+  short: string
+  middle: number
+  target: EtaPresentation["target"]
+  quest: Quest
+}
+
+const SHORT_ETA_RE = /^(?:about|at most) (?:(?:[1-9]|[1-5]\d) min|[1-9]\d* h(?: (?:[1-9]|[1-5]\d))?)$/
+
+function formatEtaMinutes(mins: number): string {
+  if (mins < 60) return `${mins} min`
+  const h = Math.floor(mins / 60)
+  const rem = mins % 60
+  return rem ? `${h} h ${rem}` : `${h} h`
+}
+
+function validBoardForecast(q: Quest, est: QuestEta | undefined): BoardForecast | undefined {
+  if (!est || est.known !== true) return undefined
+  if (!Number.isFinite(est.middle) || est.middle <= 0) return undefined
+  if (typeof est.short !== "string") return undefined
+  const short = est.short.trim()
+  if (!short || short !== est.short) return undefined
+  const pres = est.shortPresentation
+  if (!pres || pres.quest !== q.id || pres.start !== "shown") return undefined
+  if (pres.target !== "live" && pres.target !== "done") return undefined
+  const atMost = est.atMostOnly === true
+  const mins = atMost ? pres.upperMin : pres.middleMin
+  if (typeof mins !== "number" || !Number.isFinite(mins) || mins <= 0 || !Number.isInteger(mins)) return undefined
+  if (atMost && pres.middleMin !== undefined) return undefined
+  if (!atMost && pres.upperMin !== undefined) return undefined
+  if (short !== `${atMost ? "at most" : "about"} ${formatEtaMinutes(mins)}`) return undefined
+  return { short, middle: est.middle, target: pres.target, quest: q }
+}
+
 export type BoardTelemetry = {
   items: TelemetryItem[]
   activeAgents: number
   todayLiveCount: number
   firstTryPct?: number
   medianMs?: number
-  nextLive?: { short: string; middle: number; quest: Quest }
+  nextLive?: BoardForecast
   issues: {
     stuck: number
     failedNotes: number
@@ -436,13 +472,14 @@ export function computeBoardTelemetry({
     ? `Median time from wish to live across ${durations.length} delivered quests.`
     : "Not enough delivered quests to measure usual time."
 
-  let nextLive: { short: string; middle: number; quest: Quest } | undefined
+  let nextLive: BoardForecast | undefined
   for (const q of runningList) {
     const qTasks = tasksByQuest.get(q.id) ?? []
-    const est = eta(q, qTasks, usualMap, { now, live: !!project?.live })
-    if (!est?.known || !est.short) continue
-    if (!nextLive || est.middle < nextLive.middle) {
-      nextLive = { short: est.short, middle: est.middle, quest: q }
+    const est = eta(q, qTasks, usualMap, { now, live: !!project?.live, archived: !!project?.archived })
+    const forecast = validBoardForecast(q, est)
+    if (!forecast) continue
+    if (!nextLive || forecast.middle < nextLive.middle) {
+      nextLive = forecast
     }
   }
 
@@ -480,36 +517,24 @@ export function computeBoardTelemetry({
 }
 
 export function buildSummarySentence({
-  youCount,
-  runCount,
-  waitCount,
-  todayCount,
   nextLive,
   guest,
 }: {
-  youCount: number
-  runCount: number
-  waitCount: number
+  youCount?: number
+  runCount?: number
+  waitCount?: number
   chains?: readonly WaitChainGroup[]
-  todayCount: number
-  nextLive?: { short: string; middle: number; quest: Quest }
+  todayCount?: number
+  nextLive?: BoardForecast
   guest?: boolean
   openSuggestions?: number
   limitWaits?: number
 }): string {
-  const parts: string[] = []
-  if (youCount > 0) {
-    parts.push(guest ? `${youCount} for the owner` : needsLabel(youCount))
-  }
-  if (runCount > 0) parts.push(`${runCount} running`)
-  if (waitCount > 0) parts.push(`${waitCount} waiting`)
-  if (!guest && nextLive && runCount > 0) {
-    parts.push(`next live in ${nextLive.short}`)
-  } else if (parts.length < 3 && todayCount > 0) {
-    parts.push(`${todayCount} live today`)
-  }
-  if (!parts.length) return "All quiet on this board."
-  if (!guest && !youCount) parts.push("nothing for you to do")
-  const joined = parts.join(", ")
-  return `${joined[0]!.toUpperCase()}${joined.slice(1)}.`
+  if (guest || !nextLive) return ""
+  if (!Number.isFinite(nextLive.middle) || nextLive.middle <= 0) return ""
+  if (nextLive.target !== "live" && nextLive.target !== "done") return ""
+  if (typeof nextLive.short !== "string") return ""
+  const short = nextLive.short.trim()
+  if (short !== nextLive.short || !SHORT_ETA_RE.test(short)) return ""
+  return `Next ${nextLive.target === "done" ? "done" : "live"} in ${short}.`
 }
