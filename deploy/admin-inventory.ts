@@ -21,6 +21,7 @@ setting.god.models.sets consequential workspace undo control.models.balanced con
 setting.god.models.voiceDelivery consequential workspace undo control.voiceDelivery.mode control.voiceDelivery.model order.project:voiceDelivery setting.god.models.voiceDelivery
 setting.god.general.name consequential workspace undo order.project:name setting.god.general.name
 setting.god.general.url consequential workspace undo order.project:url setting.god.general.url
+setting.god.general.repos consequential workspace undo order.project:repos setting.god.general.repos
 setting.god.general.branch consequential workspace undo order.project:branch setting.god.general.branch
 setting.god.live.push protected protected-ui manual order.project:push setting.god.live.push
 setting.god.live.site consequential workspace undo order.project:live setting.god.live.site
@@ -123,7 +124,7 @@ order.habit.gone protected protected-ui none order.habit.gone order.habit.gone:i
 order.schedule.run protected protected-ui none order.schedule.run order.schedule.run:id order.schedule.run:project
 order.routine.undo protected protected-ui none order.routine.undo order.routine.undo:id
 order.suggestion protected protected-ui none order.suggestion order.suggestion:id order.suggestion:what
-order.todo consequential work manual control.priorities.todo control.todo.when order.todo order.todo:id order.todo:project order.todo:state order.todo:text order.todo:top order.todo:when
+order.todo read inspect none order.todo
 setting.ichor.you.enter low device manual setting.ichor.you.enter
 setting.ichor.you.godCaptionStyle protected protected-ui none order.god.captionStyle setting.ichor.you.godCaptionStyle
 setting.ichor.you.account read inspect none setting.ichor.you.account
@@ -283,12 +284,6 @@ control.home.save.remove protected-ui
 control.habit.create protected-ui
 control.habit.text protected-ui
 control.habit.tidyOnly protected-ui
-control.todo.add protected-ui
-control.todo.edit protected-ui
-control.todo.done protected-ui
-control.todo.dropped protected-ui
-control.todo.open protected-ui
-control.todo.top protected-ui
 order.look internal
 order.push.look internal
 order.words protected-ui

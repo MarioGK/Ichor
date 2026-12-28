@@ -11,7 +11,7 @@ process.env.ICHOR_DEV = "1"
 try {
   const { apply } = await import("../../src/god.ts")
   const { all, get, save, savePeople } = await import("../../src/store.ts")
-  const { setOwnerTodo, todosDue } = await import("../../src/todos.ts")
+  const { setOwnerTodo, todosDue } = await import("../legacy-todos.ts")
   const { applyStep } = await import("../../src/god/apply.ts")
   const { docsFor, view } = await import("../../src/shared.ts")
   const { post } = await import("../../src/quests.ts")

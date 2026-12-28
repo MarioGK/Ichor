@@ -101,13 +101,14 @@ try {
   // A restart can supersede a review before the old turn has stopped.
   for (const mode of ["denied", "unknown", "running", "ended", "idle", "other", "queued"]) {
     const calls: string[] = []
+    const runId = `current-${mode}`
     byAgent.run = async (_, script, _env, input) => {
       if (script.includes("thread show")) {
-        const idle = mode === "idle" || mode === "ended" && calls.includes("interrupt:current")
+        const idle = mode === "idle" || mode === "ended" && calls.includes(`interrupt:${runId}`)
         const status = idle || mode === "queued" ? "completed" : "running"
         calls.push("show")
         return { ok: true, err: "", out: JSON.stringify({ thread: { ...thread, status,
-          threadId: mode === "other" ? "other" : run.thread, activeRunId: status === "running" ? "current" : null,
+          threadId: mode === "other" ? "other" : run.thread, activeRunId: status === "running" ? runId : null,
           queuedMessageCount: mode === "queued" ? 1 : 0 } }) }
       }
       if (script.includes("t3_thread_interrupt")) {
@@ -123,8 +124,8 @@ try {
     console.log("Retiring review", mode, calls.join(" -> "))
     assert.deepEqual(calls, mode === "idle" ? ["show", "settle"] :
       mode === "other" || mode === "queued" ? ["show"] :
-      mode === "ended" ? ["show", "interrupt:current", "show", "settle"] :
-      mode === "running" ? ["show", "interrupt:current", "show"] : ["show", "interrupt:current"])
+      mode === "ended" ? ["show", `interrupt:${runId}`, "show", "settle"] :
+      mode === "running" ? ["show", `interrupt:${runId}`, "show"] : ["show", `interrupt:${runId}`])
   }
   for (const activeRunId of [null, "running", undefined]) {
     const failed = await read({ thread: { ...thread, activeRunId }, error })

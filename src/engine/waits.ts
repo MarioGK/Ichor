@@ -9,9 +9,9 @@ import { classifyWait, nextQuestWait } from "../waits.ts"
 import { type Kept, type KeptTask, tasksOf, fresh } from "./kept.ts"
 import { type Event, writeQuest, move, times } from "./record.ts"
 import { short, about } from "./say.ts"
-import { checking } from "./worker-start.ts"
+import { attemptKey, checking } from "./worker-start.ts"
 import { previousWorkerWait, queuedWait } from "./worker-terminal.ts"
-import { decisionFor } from "./threads.ts"
+import { decisionFor, isDispatching } from "./threads.ts"
 
 export const MEASURING = "The servers are being measured."
 
@@ -23,12 +23,21 @@ export const sameWait = (q: Quest, w: Wait) => q.why === w.wait && sameWants(q.w
 
 const launchCheck = (server: string) => checking(/^[\w.-]+$/.test(server) ? server : "the original server")
 
+function hasDispatchingStart(q: Kept) {
+  if (q.state === "planning") return !!q.workerStart && !q.leader && !stepIsHeld(q, "leader") && isDispatching(attemptKey(q))
+  if (q.state === "working") return (tasksOf(q) as KeptTask[]).some(t =>
+    t.state === "waiting" && !!t.workerStart && isDispatching(attemptKey(q, t)))
+  return false
+}
+
 /** A saved launch belongs to its original worker. Only fresh tasks need a model decision. */
 export function currentWait(p: Project, q: Kept): Wait | undefined {
   if ((!q.anyway && q.behind?.length) || q.resuming) return
   if (q.state === "planning") {
     const start = q.workerStart
-    if (start && !q.leader && !stepIsHeld(q, "leader")) return launchCheck(start.server)
+    if (start && !q.leader && !stepIsHeld(q, "leader")) {
+      return isDispatching(attemptKey(q)) ? undefined : launchCheck(start.server)
+    }
     return
   }
   if (q.state !== "working") return
@@ -55,7 +64,7 @@ export function currentWait(p: Project, q: Kept): Wait | undefined {
         continue
       }
       if (t.workerStart) {
-        pending ??= launchCheck(t.workerStart.server)
+        if (!isDispatching(attemptKey(q, t))) pending ??= launchCheck(t.workerStart.server)
         continue
       }
       if (t.parked?.verifyTerminal && w?.wait === previousWorkerWait.wait) {
@@ -128,6 +137,10 @@ export function updateQuestWait(p: Project, q: Quest, ...events: Event[]) {
   const still = currentWait(p, nq)
   const cur = openWait(nq)
   if (!still) {
+    if (nq.wait?.key === "worker:checking" && hasDispatchingStart(nq)) {
+      if (events.length) writeQuest(nq, {}, ...events)
+      return
+    }
     const close: Event[] = cur.open ? [{ what: "on" }] : []
     const allEv = [...close, ...events]
     if (nq.why || nq.wants || nq.wait || allEv.length) writeQuest(nq, { why: undefined }, ...allEv)
