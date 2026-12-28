@@ -285,10 +285,10 @@ console.log(findChrome() ? "\\n@ready" : "\\n@nochrome")
 
 const BROWSER_PROGRAM = `
 import * as dns from "node:dns/promises"
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync } from "node:fs"
 import { isIP } from "node:net"
 import { homedir, tmpdir, userInfo } from "node:os"
-import { basename, join } from "node:path"
+import { basename, join, resolve } from "node:path"
 
 ${FIND_CHROME_FN}
 
@@ -426,10 +426,26 @@ function plainNetError(errText) {
 
 const norm = s => String(s || "").replace(/\\s+/g, " ").trim().toLowerCase()
 
-const profileDir = mkdtempSync(join(tmpdir(), "ichor-tryout-"))
+function startupDirectory() {
+  try {
+    const profileDir = mkdtempSync(join(tmpdir(), "ichor-tryout-"))
+    return profileDir
+  } catch {
+    console.log("\\n@tryout " + JSON.stringify({ error: "Browser startup failed (profile-create)." }))
+    process.exit(0)
+  }
+}
+const profileDir = startupDirectory()
+let aliasDir
+function removeAlias() {
+  if (aliasDir) {
+    try { rmSync(aliasDir, { recursive: true, force: true }); aliasDir = undefined } catch {}
+  }
+}
 let chromeProc = null
 let ws = null
 let cleaned = false
+let cleaning
 
 function raceTimeout(promise, ms) {
   let timer
@@ -439,9 +455,13 @@ function raceTimeout(promise, ms) {
   ]).finally(() => clearTimeout(timer))
 }
 
-async function cleanup() {
-  if (cleaned) return
+function cleanup() {
+  if (cleaned) return cleaning
   cleaned = true
+  return cleaning = stopBrowser()
+}
+
+async function stopBrowser() {
   try { ws?.close() } catch {}
   ws = null
   const p = chromeProc
@@ -450,12 +470,14 @@ async function cleanup() {
     try { if (p.pid) process.kill(-p.pid, "SIGTERM") } catch {}
     try { p.kill("SIGTERM") } catch {}
     try { await raceTimeout(p.exited, 1_500) } catch {}
+    // A launcher may exit before a TERM-resistant member of its detached group.
+    try { if (p.pid) process.kill(-p.pid, "SIGKILL") } catch {}
     if (p.exitCode === null) {
-      try { if (p.pid) process.kill(-p.pid, "SIGKILL") } catch {}
       try { p.kill("SIGKILL") } catch {}
       try { await raceTimeout(p.exited, 500) } catch {}
     }
   }
+  removeAlias()
   try { rmSync(profileDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }) } catch {}
 }
 
@@ -464,6 +486,7 @@ function syncCleanup() {
     try { if (chromeProc.pid) process.kill(-chromeProc.pid, "SIGKILL") } catch {}
     try { chromeProc.kill("SIGKILL") } catch {}
   }
+  removeAlias()
   try { rmSync(profileDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }) } catch {}
 }
 
@@ -489,7 +512,21 @@ try {
     "--mute-audio",
     \`--user-data-dir=\${profileDir}\`,
   ]
-  chromeProc = Bun.spawn(args, { stdout: "pipe", stderr: "pipe", detached: true })
+  // Full Chromium binds its singleton socket under TMPDIR. Keep the actual
+  // data in the worker sandbox and shorten only the browser's spelling of it.
+  const temp = tmpdir()
+  const socket = join(temp, ".org.chromium.Chromium.scoped_dir.XXXXXX", "SingletonSocket")
+  if (!isHeadlessShell && Buffer.byteLength(socket) >= (process.platform === "darwin" ? 104 : 108)) {
+    try {
+      aliasDir = mkdtempSync("/var/tmp/ichor-cdp-")
+      const alias = join(aliasDir, "t")
+      symlinkSync(resolve(temp), alias)
+      process.env.TMPDIR = alias
+      if (process.env.XDG_RUNTIME_DIR === temp) process.env.XDG_RUNTIME_DIR = alias
+    } catch { throw new Error("Browser startup failed (profile-create).") }
+  }
+  try { chromeProc = Bun.spawn(args, { stdout: "pipe", stderr: "pipe", detached: true }) }
+  catch { throw new Error("Browser startup failed (spawn).") }
   // Drain stdout in background so the pipe buffer never blocks Chromium.
   ;(async () => {
     try { const r = chromeProc.stdout.getReader(); while (!(await r.read()).done) {} } catch {}
@@ -513,6 +550,7 @@ try {
             while (!(await reader.read()).done) {}
             return
           }
+          buf = buf.slice(-2048)
         }
         clearTimeout(timer)
         reject(new Error("The browser stopped before it was ready."))
