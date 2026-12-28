@@ -215,6 +215,7 @@ The [read-only registry](../../src/capabilities/registry.ts) supports [inspectio
 - [Answer a question](#order.answer) · quest — answer
 - [Send a wish](#order.say) · workspace — say
 - [Load older messages](#order.older) · workspace — older
+- [Load older quests](#order.quests.older) · workspace — quests older
 - [Search Ichor](#order.search) · global — search
 - [Open a decision result](#control.search.decision) · global — search decision
 - [Open a decision’s source conversation](#control.search.source) · global — search source
@@ -1897,6 +1898,15 @@ Rank this project in your private Inbox across devices.
 - **Effect** Read earlier visible messages in this conversation.
 - **Risk** read · **Reversibility** none · **Policy eligible** no
 - **Sources** `order.older`
+
+<a id="order.quests.older"></a>
+### Load older quests
+
+- **Where** `#w/:workspace/chat` · workspace · member
+- **Choices** No fixed list
+- **Effect** Load earlier finished quests and their tasks on demand.
+- **Risk** read · **Reversibility** none · **Policy eligible** no
+- **Sources** `order.quests.older`
 
 <a id="order.search"></a>
 ### Search Ichor

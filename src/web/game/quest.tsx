@@ -30,6 +30,7 @@ import { fetchQuestSummary, getQuestSummary } from "../changes/cache-store.ts"
 import { CiteGoneBanner, type CiteOpenRequest, type CiteTarget } from "../cite.tsx"
 import { useKeptText } from "../kept-text.ts"
 import {
+  loadQuestById,
   order,
   useAllTasks,
   useConnectionState,
@@ -98,7 +99,7 @@ export function QuestPageView({
   q, questId, tasks, quests: allQuests, allTasks, messages, servers, hero, project, leaders, users, media, notes, me,
   usualMap, titleOf, laterQuest, locked, guest, glance: providedGlance, backTo, backLabel, backShort, target,
   jumpSeq = 0, now: overrideNow, connected = true, reconnectKey = 0, wrong, tell, onAnswer, onBack, onRestore, onGo,
-  openProofKeys, proofOutputs, agents, loadAgents, changedFiles, questChanges, taskCounts, changesLoad, changesInitial,
+  openProofKeys, proofOutputs, agents, loadAgents, changedFiles, questChanges, taskCounts, changesLoad, changesInitial, loadingQuest,
 }: QuestPageViewProps) {
   const clockNow = useClock(overrideNow ?? (q && over(q) ? (q.ended ?? q.at) : undefined))
   const etaNow = useSlowClock(overrideNow ?? (q && over(q) ? (q.ended ?? q.at) : undefined))
@@ -258,8 +259,12 @@ export function QuestPageView({
             </div>
             <div className="gq-missing-wrap">
               {goneCite && <CiteGoneBanner cite={goneCite} onClose={() => setGoneCite(undefined)} />}
-              <Empty title="This quest is gone" text="It is not here any more. It may have been removed or belongs to another workspace."
-                icon={<img src={mark} alt="" width={40} height={40} />} action={<Button kind="main" onClick={goBack}>{backLabel}</Button>} />
+              {loadingQuest ? (
+                <Empty title="Loading quest…" text="Fetching this older quest from Ichor." icon={<img src={mark} alt="" width={40} height={40} />} />
+              ) : (
+                <Empty title="This quest is gone" text="It is not here any more. It may have been removed or belongs to another workspace."
+                  icon={<img src={mark} alt="" width={40} height={40} />} action={<Button kind="main" onClick={goBack}>{backLabel}</Button>} />
+              )}
             </div>
           </div>
         </div>
@@ -498,6 +503,18 @@ export function QuestPage({ project, questId, target, backTo, backLabel, backSho
   const wrong = useLiveStore(s => s.wrong)
   const me = useLiveStore(s => (guest ? undefined : s.me))
   const q = useLiveStore(s => s.quest.find(x => x.id === questId && x.project === project?.id))
+  const [loadingQuest, setLoadingQuest] = useState(false)
+  const fetchedQuestRef = useRef("")
+  useEffect(() => {
+    if (q || connState !== "open" || !questId) { setLoadingQuest(false); return }
+    const key = `${project?.id ?? ""}:${questId}:${hellos}`
+    if (fetchedQuestRef.current === key) return
+    fetchedQuestRef.current = key
+    let alive = true
+    setLoadingQuest(true)
+    void loadQuestById(questId, project?.id).finally(() => { if (alive) setLoadingQuest(false) })
+    return () => { alive = false }
+  }, [q, connState, questId, project?.id, hellos])
   const locked = useProjectArchived(q?.project)
   const hero = useLeader(q?.hero)
   const fallbackProject = useProject(project ? undefined : q?.project)
@@ -542,7 +559,7 @@ export function QuestPage({ project, questId, target, backTo, backLabel, backSho
       hero={hero} project={questProject} leaders={leaders} users={users} media={media} notes={qNotes} me={me} usualMap={usualMap}
       titleOf={titleOf} laterQuest={laterQuest} locked={locked} guest={guest} backTo={backTo} backLabel={backLabel} backShort={backShort}
       target={target} jumpSeq={jumpSeq} connected={connState === "open"} reconnectKey={hellos} wrong={wrong} tell={tell} onAnswer={handleAnswer} onGo={go}
-      changedFiles={needsFilesForPlace ? summaryInfo?.files : undefined} questChanges={summaryInfo?.count} />
+      changedFiles={needsFilesForPlace ? summaryInfo?.files : undefined} questChanges={summaryInfo?.count} loadingQuest={loadingQuest} />
     <style>{questCss}</style>
     <style>{attributionCss}</style>
     <style>{deadlineCss}</style>

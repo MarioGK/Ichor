@@ -303,8 +303,11 @@ export function OlderDoneSection({
   effectiveDoneOpen,
   visibleOlderDone,
   hiddenOlderDone,
+  moreOnServer = 0,
+  loadingMore = false,
   onToggle,
   onShowAll,
+  onLoadMore,
   rowNode,
 }: {
   olderDone: readonly Quest[]
@@ -312,11 +315,15 @@ export function OlderDoneSection({
   effectiveDoneOpen: boolean
   visibleOlderDone: readonly Quest[]
   hiddenOlderDone: number
+  moreOnServer?: number
+  loadingMore?: boolean
   onToggle: (next: boolean, el: HTMLElement) => void
   onShowAll: () => void
+  onLoadMore?: () => void
   rowNode: (q: Quest) => ReactNode
 }) {
-  if (!olderDone.length) return null
+  if (!olderDone.length && moreOnServer <= 0) return null
+  const totalCount = olderDone.length + moreOnServer
   return (
     <section className="gb-section" aria-label="Done">
       <button
@@ -329,7 +336,7 @@ export function OlderDoneSection({
         <span className="gb-done-left">
           <Glyph name="check" size={14} />
           <span>{hasTodayWins ? "Older done" : "Done"}</span>
-          <span className="gb-ftab-n done-count">{olderDone.length}</span>
+          <span className="gb-ftab-n done-count">{totalCount}</span>
         </span>
         <Glyph name="down" size={14} className="gb-done-chev" />
       </button>
@@ -339,6 +346,11 @@ export function OlderDoneSection({
           {hiddenOlderDone > 0 && (
             <Button kind="quiet" size="sm" className="show-older" onClick={onShowAll}>
               Show {hiddenOlderDone} older
+            </Button>
+          )}
+          {hiddenOlderDone === 0 && moreOnServer > 0 && onLoadMore && (
+            <Button kind="quiet" size="sm" className="show-older" disabled={loadingMore} onClick={onLoadMore}>
+              {loadingMore ? "Loading older…" : `Load older quests (${moreOnServer} more)`}
             </Button>
           )}
         </div>

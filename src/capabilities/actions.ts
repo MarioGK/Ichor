@@ -307,6 +307,8 @@ export const entries: Entry[] = [
     scope: "workspace", audience: "member", sources: [order("say")] }),
   action({ key: "older", title: "Load older messages", description: "Read earlier visible messages in this conversation.",
     scope: "workspace", audience: "member", sources: [order("older")], read: true }),
+  action({ key: "quests.older", title: "Load older quests", description: "Load earlier finished quests and their tasks on demand.",
+    scope: "workspace", audience: "member", sources: [order("quests.older")], read: true }),
   action({ key: "search", title: "Search Ichor", description: "Find visible messages, quests and notes by text. Filter quests by requester, state, local dates or screenshots. Remove filters, reset the query or switch between filters and literal words.",
     scope: "global", audience: "all", read: true,
     sources: [order("search"), control("search.requester"), control("search.state"), control("search.dates"), control("search.screenshots"),

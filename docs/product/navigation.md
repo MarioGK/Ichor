@@ -35,6 +35,8 @@ The filter buttons show the workspace totals once. Choose **All**, **Needs you**
 
 Only the owner sees the [next expected delivery](../../src/web/game/board/model.ts) above the filters when running work has a current forecast. **Live** estimates when a change will go live and **Done** estimates when work will finish. Without a valid forecast the line disappears. An issue alert can still appear there. See the [board filter checks](../../deploy/tests/game-board.ts) and [forecast checks](../../deploy/tests/eta-compact-seen.ts).
 
+To keep opening fast, Ichor [loads open quests and recent finished quests first](../../src/quest-window.ts) and omits auto-generated proof text rows from the initial feed. Older finished quests (with their tasks, notes and attachments) load on demand through [the older-quests order](../../src/orders/quests-older.ts) when you tap **Load older quests** / **Load older relics** in Quests, Trophies or History, or when you open a direct link to an older quest. See [the lazy-loading checks](../../deploy/tests/store-lazy-window.ts).
+
 ## List warnings and server availability
 
 On **Quests**, the owner sees **Work is waiting for server capacity** only when the scheduler confirms that a visible quest in this workspace is waiting for capacity. High load or an offline server alone won’t trigger it. The warning clears when the wait ends. The separate issue alert still counts stuck quests, quests at a model limit and unanswered notes. Tap it to filter to **Needs you**.

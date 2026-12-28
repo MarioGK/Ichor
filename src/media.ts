@@ -3,7 +3,7 @@ import { mkdirSync } from "node:fs"
 import { open, rename, rm } from "node:fs/promises"
 import { kindOfFile } from "./file-kind.ts"
 import { MOST } from "./limits.ts"
-import { get, home, newId, remove, save, terrascale } from "./store.ts"
+import { ensureMedia, get, home, newId, remove, save, terrascale } from "./store.ts"
 import type { Media } from "./types.ts"
 import { deferVoiceSTT, type VoiceMedia } from "./voice-intent.ts"
 import { recordingWords } from "./voice-results.ts"
@@ -236,7 +236,7 @@ export async function serve(m: Media, asked: string | null, download = false): P
 
 /** A stored file with its bytes, for what Ichor passes on to agents. */
 export async function read(id: string): Promise<{ doc: Media; bytes: Uint8Array } | undefined> {
-  const doc = get("media", id)
+  const doc = await ensureMedia(id)
   const body = doc && await bytes(doc)
   return body === undefined ? undefined : { doc: doc!, bytes: new Uint8Array(await new Response(body).arrayBuffer()) }
 }
