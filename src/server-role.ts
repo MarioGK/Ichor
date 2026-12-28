@@ -1,4 +1,4 @@
-import type { Server } from "./types.ts"
+import type { Project, Server } from "./types.ts"
 
 /** Beta runs Ichor. Only its dedicated T3 container accepts God conversations and Angel reviews. */
 export const GOD_HOME = "beta-gods"
@@ -15,3 +15,6 @@ export function worker(s: Server) {
   const ssh = (s.ssh ?? "").replace(/\.(?:local\.?)?(?=(:\d+)?$)/i, "")
   return !betaAddress.test(ssh)
 }
+
+export const LEAST_DISK_GB = 8
+export const allowed = (p: Pick<Project, "id" | "rule" | "servers">, s: Server) => worker(s) && (!s.rented || s.rented.project === p.id) && (p.rule === "any" || p.servers.includes(s.id) === (p.rule === "only"))
