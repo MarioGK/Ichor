@@ -68,16 +68,22 @@ try {
   timing.slots = undefined
   const { compilerFits, COMPILER_GB } = await import("../../src/compiler-capacity.ts")
   const { compilerHeadroom, reserve } = await import("../../src/servers.ts")
-  assert.equal(compilerFits(COMPILER_GB, 4, 0, []), true)
-  assert.equal(compilerFits(COMPILER_GB - 0.01, 4, 0, []), false)
-  assert.equal(compilerFits(2.5, 4.1, 1, []), false)
-  assert.equal(compilerFits(2.5, 4.1, 1, [6.1]), true)
-  assert.equal(compilerFits(2.5, 4.1, 1, [4.1]), false)
-  assert.equal(compilerFits(4, 6, 2, [8, 8]), false, "one measured drop cannot pay twice")
+  const peak = 2_853_988 / 1024 ** 2
+  assert.ok(COMPILER_GB >= peak + 0.25)
+  assert.equal(compilerFits(2.4, 4, 0, []), false)
+  assert.equal(compilerFits(2.99, 4.59, 0, []), false)
+  assert.equal(compilerFits(3, 4.6, 0, []), true)
+  assert.equal(compilerFits(5.99, 9.99, 1, []), false)
+  assert.equal(compilerFits(6, 10, 1, []), true)
+  assert.equal(compilerFits(3.3, 7.3, 1, [10]), true)
+  assert.equal(compilerFits(3.3, 7.3, 1, [7.3]), false)
+  assert.equal(compilerFits(3.2, 7.2, 1, [11]), false, "keep the growth margin even after a larger drop")
+  assert.equal(compilerFits(5, 9, 2, [11, 11]), false, "one measured drop cannot pay twice")
 
   const load = { ...on.load!, cores: 4, totalGb: 8, load1: 2.4, freeGb: 4, at: Date.now() }
   const report = (freeGb: number, at = Date.now()) => show("server", { ...on, load: { ...load, freeGb, at } })
-  const limited = report(4)
+  assert.equal(compilerHeadroom(report(4)), 2.4)
+  const limited = report(5)
   assert.equal(compilerHeadroom({ ...limited, load: { ...load, diskGb: 1 } }), undefined)
   assert.equal(compilerHeadroom({ ...limited, load: undefined }), undefined)
   const unreserve = reserve(on.id)
@@ -104,11 +110,12 @@ try {
   await Bun.sleep(20)
   assert.equal(queued.get(on.id), 4)
   assert.deepEqual(starts, [])
-  report(3)
+  report(4)
   const ordinary = await prove(p, { on, commit: "e".repeat(40), wants: [{ run: "ordinary" }] })
   assert("proofs" in ordinary && ordinary.proofs[0]?.state === "ok")
   assert.deepEqual(starts, ["ordinary"])
-  report(4)
+  assert.equal(queued.get(on.id), 4)
+  report(4.6)
   await Bun.sleep(2200)
   assert.deepEqual(starts, ["ordinary", "a"])
   assert.equal(queued.get(on.id), 3)
@@ -126,32 +133,32 @@ try {
   assert(!queued.has(on.id))
   timing.shopWaitMs = waitMs
 
-  // Two ordinary commands and three compilers fill five base slots. Both
-  // polls have a spare core, but only the fourth compiler fits in 9.4 GB.
+  // Three ordinary commands and two compilers fill five base slots. Both
+  // polls have a spare core, but only the third compiler fits in 9.4 GB.
   const rental = save("server", { id: "rental", ssh: null, on: true,
     rented: { project: p.id, instance: "test", made: 1, state: "awake" },
     load: { ...load, at: Date.now(), cores: 7, load1: 0, totalGb: 13, freeGb: 12 } })
   starts.length = 0
   gate = Promise.withResolvers<void>()
-  const held = prove(p, { on: rental, commit: "9".repeat(40), wants: [{ run: "held-1" }, { run: "held-2" }] })
+  const held = prove(p, { on: rental, commit: "9".repeat(40), wants: [{ run: "held-1" }, { run: "held-2" }, { run: "held-3" }] })
   await Bun.sleep(20)
-  assert.deepEqual(starts, ["held-1", "held-2"])
+  assert.deepEqual(starts, ["held-1", "held-2", "held-3"])
   starts.length = 0
-  const extra = ["1", "2", "3", "4", "5"].map(label => check(label, rental))
+  const extra = ["1", "2", "3", "4"].map(label => check(label, rental))
   await Bun.sleep(20)
-  assert.deepEqual(starts, ["1", "2", "3"])
+  assert.deepEqual(starts, ["1", "2"])
   await Bun.sleep(4300)
-  assert.deepEqual(starts, ["1", "2", "3", "4"])
+  assert.deepEqual(starts, ["1", "2", "3"])
   assert.equal(queued.get(rental.id), 1)
   report(5)
-  const other = check("6")
+  const other = check("5")
   await Bun.sleep(20)
-  assert.deepEqual(starts, ["1", "2", "3", "4", "6"])
+  assert.deepEqual(starts, ["1", "2", "3", "5"])
   gate.resolve()
   const receipts = await Promise.all([...extra, other])
   const finished = await held
   assert("proofs" in finished && finished.proofs.every(pr => pr.state === "ok"))
-  assert.deepEqual(starts, ["1", "2", "3", "4", "6", "5"])
+  assert.deepEqual(starts, ["1", "2", "3", "5", "4"])
   receipts.forEach((r, i) => assert("now" in r && validIchorTypecheck([r], String(i + 1).repeat(40), tree)))
   assert.equal(queued.size, 0)
   console.log("Extra slot, independent worker and final queued receipt", starts)

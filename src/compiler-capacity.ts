@@ -1,7 +1,7 @@
-/** A full check of b11890178 already used 2 GB partway through. That is a
- * lower bound. Keep another 256 MiB for later growth and helper processes. */
-const OBSERVED_GB = 2
-export const COMPILER_GB = OBSERVED_GB + 0.25
+/** Full cold check of be485977d with a 4096 MiB heap, Linux peak RSS in KiB.
+ * Round up to 3 GiB to keep at least 256 MiB for growth and helpers. */
+const OBSERVED_GB = 2_853_988 / 1024 ** 2
+export const COMPILER_GB = 3
 
 /** Charge every live check, including starts on the same report. Settled
  * reports can already include compiler memory. Credit only the aggregate

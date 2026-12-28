@@ -16,7 +16,7 @@ Object.assign(process.env, { ICHOR_HOME: home, ICHOR_REPO: home, ICHOR_TEST: "1"
 delete process.env.TS_KEY
 delete process.env.TS_KEY_FILE
 
-const COMPILER_LOWER_BOUND_GB = 2.0
+const COLD_PEAK_GB = 2_853_988 / 1024 ** 2
 const REPEATS_PER_PROFILE = 3
 const INCIDENT_PROFILES = [5, 4, 3] as const
 
@@ -231,7 +231,7 @@ try {
       const validReceipts = results.filter((res, i): res is Proof =>
         "now" in res && validIchorTypecheck([res], candidates[i]!.commit, candidates[i]!.tree),
       ).length
-      const modeledDemandGb = Number((peakUnderPressure * COMPILER_LOWER_BOUND_GB).toFixed(2))
+      const modeledDemandGb = Number((peakUnderPressure * COLD_PEAK_GB).toFixed(2))
       const reserveBreachGb = Number(Math.max(0, modeledDemandGb - headroomGb).toFixed(2))
       const fifoMatch = startOrder.length === 6 && startOrder.every((idx, pos) => idx === prepOrder[pos])
       const simCompletionsPer100ms = Number(((validReceipts / elapsedMs) * 100).toFixed(2))
@@ -276,6 +276,7 @@ try {
   console.log("=== Incident Attribution & Limits ===")
   console.log("Beta Dec 28 17:43 UTC observation: 6 workshop jobs on a37-226949 (4 cores, 8 GB RAM); b1189017871a primary incomplete response 200598 ms, then primary execution timeout 107068 ms after deployment.")
   console.log("Isolated local compile: b11890178 exited 0 in 145.5s and already used 2 GB partway through (partial lower bound only).")
+  console.log("Cold check be485977d exited 0 in 140.55s, peak RSS 2853988 KiB. Demand model uses this full-run peak.")
   console.log("Scheduler fixture scope: reproduces simultaneous admission of 6 concurrent runIchorTypecheck calls vs bounded memory admission. Simulated throughput is fixture-only and establishes neither OOM nor a live speedup.")
 
   console.log("=== Dec 28 a37-226949 Profile Summary (3 repeats per freeGb, 6 concurrent runIchorTypecheck) ===")
@@ -308,12 +309,12 @@ try {
         r.peakUnderPressure <= 1 && r.peakOverall <= 1,
         `freeGb=${freeGb} repeat=${r.repeat}: peak active compiler executions was ${r.peakUnderPressure} (overall ${r.peakOverall}), expected <= 1 for 8 GB worker`,
       )
-      if (freeGb >= 4) {
-        assert.equal(
-          r.reserveBreachGb,
-          0,
-          `freeGb=${freeGb} repeat=${r.repeat}: modeled demand ${r.modeledDemandGb}GB breached ${r.headroomGb}GB headroom by ${r.reserveBreachGb}GB`,
-        )
+      assert.equal(r.reserveBreachGb, 0, `freeGb=${freeGb}: modeled compiler demand exceeded headroom`)
+      if (freeGb < 5) {
+        assert.equal(r.peakUnderPressure, 0, `freeGb=${freeGb}: ${r.headroomGb} GiB cannot cover the cold peak`)
+        assert.equal(r.peakQueue, 6)
+        assert.equal(r.recoveredFromZero, true)
+        assert.equal(r.peakOverall, 1, "fresh 5 GiB reading must resume one compiler at a time")
       }
       if (freeGb === 5) {
         assert.equal(r.peakUnderPressure, 1, `freeGb=5 repeat=${r.repeat}: 3.4GB headroom must admit 1 compiler immediately`)
@@ -477,7 +478,7 @@ try {
 
   // 6. Saturated base slots through the real 2-second extra-slot tick (lookForRoom / roomForMore)
   {
-    const current = setLoad(worker, makeLoad(4, 8, 4, 1.0, Date.now(), 32))
+    const current = setLoad(worker, makeLoad(5, 8, 4, 1.0, Date.now(), 32))
     const batchCommit = hex40("extra-slot-ord-commit")
     const batchTree = hex40("extra-slot-ord-tree")
     const c1 = { commit: hex40("extra-slot-c1"), tree: hex40("extra-slot-t1") }
@@ -525,7 +526,7 @@ try {
       8_000,
       "saturated base slots extra-slot tick",
     )
-    assert.equal(peakDuringExtraTick, 1, `real extra-slot tick must not admit a second compiler at freeGb=4 (peak=${peakDuringExtraTick})`)
+    assert.equal(peakDuringExtraTick, 1, `real extra-slot tick must not admit a second compiler at freeGb=5 (peak=${peakDuringExtraTick})`)
     assert.ok("now" in r1 && validIchorTypecheck([r1], c1.commit, c1.tree))
     assert.ok("now" in r2 && validIchorTypecheck([r2], c2.commit, c2.tree))
     assert.ok("proofs" in batchRes && batchRes.proofs.every(pr => pr.state === "ok"))
@@ -589,16 +590,16 @@ try {
 
   // 8. Outstanding agent charges (reserve() deducts AGENT_GB per pending agent)
   {
-    // freeGb=6.6, totalGb=8 -> raw headroom = 5.0 GB (fits 2 compilers without agent charges).
-    // 4 pending agent reservations charge 4 * 0.6 = 2.4 GB -> remaining headroom = 2.6 GB (fits only 1 compiler).
-    const current = setLoad(worker, makeLoad(6.6, 8, 4, 1.0, Date.now(), 32))
+    // A large rental can run two compilers at 6 GiB headroom. Four pending
+    // agents leave 3.6 GiB, without the small-rental cap masking the charge.
+    const current = makeRental("agent-charge-worker", makeLoad(10, 32, 8, 1.0))
     const holds = [reserve(current.id), reserve(current.id), reserve(current.id), reserve(current.id)]
     const releaseHolds = () => { while (holds.length) holds.pop()!() }
     activeReleasers.add(releaseHolds)
     try {
       assert.equal(crowd(current.id).memoryPending, 4, "four pending agent reservations must be counted")
       const effectiveHeadroom = memoryHeadroom(current.load!) - 4 * AGENT_GB
-      assert.ok(effectiveHeadroom > 2.0 && effectiveHeadroom < 4.0, "effective headroom must allow 1 compiler, not 2")
+      assert.ok(effectiveHeadroom >= 3 && effectiveHeadroom < 6, "effective headroom must allow 1 compiler, not 2")
 
       const cands = [0, 1].map(i => ({ commit: hex40(`agent-charge-c${i}`), tree: hex40(`agent-charge-t${i}`) }))
       const trees = new Map(cands.map(c => [c.commit, c.tree]))
@@ -626,8 +627,9 @@ try {
     } finally {
       releaseHolds()
       activeReleasers.delete(releaseHolds)
+      remove("server", current.id)
     }
-    assert.equal(crowd(worker.id).memoryPending, 0)
+    assert.equal(crowd(current.id).memoryPending, 0)
   }
 
   // 9. Capacity release after rejection, execution timeout and incomplete reply
