@@ -110,6 +110,16 @@ for (const [topic, re] of [
 }
 
 const models = read("docs/product/models.md")
+requireLinks("Party order", models, [
+  "src/web/model-settings.tsx", "src/main.ts", "src/task-routing.ts", "src/flash-work.ts", "src/models.ts",
+  "deploy/tests/quest-task-routing.ts", "deploy/tests/model-capacity.ts", "deploy/tests/models-page.ts",
+])
+for (const term of [
+  "Settings → Models → Party", "**Auto**", "**Configured order**",
+  "GET /api/party-order?project=", "POST /api/party-order?project=",
+  '{"partyOrder":"auto"}', '{"partyOrder":"configured"}',
+]) need(models.includes(term), "Models and quota must explain " + term)
+
 const media = read("docs/product/media.md")
 const both = `${models}\n${media}`
 

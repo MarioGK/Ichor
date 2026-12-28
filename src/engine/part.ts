@@ -26,6 +26,7 @@ import { limitModelOf } from "../small.ts"
 import { isFlash, splitModel } from "../model-list.ts"
 import { flashImageFailure } from "../flash-image-failure.ts"
 import { label } from "../model-words.ts"
+import { exactPartyServer } from "../party-order-route.ts"
 import { chosenFields, supportsTask } from "../task-dispatch.ts"
 import { reviewProblem } from "../review-only.ts"
 import { type Kept, type KeptRun, type KeptTask, message, taskBranch, clean, list, tasksOf, branchOf, fresh, unchanged } from "./kept.ts"
@@ -102,9 +103,11 @@ export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string,
   }
   const r = t.run
   const s = r && serverOf(r)
-  const reach = !!s?.load?.online && (!s.rented || s.rented.state === "awake"), stays = reach && s.on && takes(p, s) && r?.model === model && supportsTask(s, model)
+  const configured = !t.merge && p.partyOrder === "configured"
+  const supports = configured ? exactPartyServer : supportsTask
+  const reach = !!s?.load?.online && (!s.rented || s.rented.state === "awake"), stays = reach && s.on && takes(p, s) && r?.model === model && supports(s, model)
   // Between two turns nothing is lost, so this is the moment to leave a server that is short of room or far too busy.
-  const away = stays ? leaves(p, t, q.id, sv => supportsTask(sv, model)) : undefined
+  const away = stays ? leaves(p, t, q.id, sv => supports(sv, model)) : undefined
   let said: string | undefined
   if (r && reach && (!stays || away)) {
     said = (await t3.look(r).catch(() => undefined))?.text
@@ -123,7 +126,7 @@ export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string,
         const task = taskForQuest(q.id, t.id) as KeptTask | undefined
         const next = project && now && task && decisionFor(project, now, task)
         if (!project || project.archived || !task?.retryRun || now?.state !== "working" || !next || "wait" in next
-          || next.model !== model || !server?.on || !takes(project, server) || !supportsTask(server, model))
+          || next.model !== model || !server?.on || !takes(project, server) || (!t.merge && (project.partyOrder === "configured") !== configured) || !supports(server, model))
           throw new Error("The task needs a new routing decision.")
         const curQ = fresh(q) ?? q
         had = wordsTotal(curQ)
@@ -139,10 +142,16 @@ export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string,
           : prompts.redo(t.why ?? "The check did not pass.", r.branch ?? branch, addedWords?.length ? addedWords : undefined, media, byIchor)
         const payload = await voiceTurn(r, curQ.project, addedWords.length ? addedMedia(curQ, previous) : undefined, formatRedo, !!t.soundFailed)
         return taskForQuest(q.id, t.id) ? payload : ""
-      }, keepSendBack(q.id, t.id, r.thread, () => had, saved => { sent = saved }), {
+      }, keepSendBack(q.id, t.id, r.thread, () => had, saved => { sent = saved }, configured ? chosenFields(t) : undefined), {
         source: { questId: q.id, taskId: t.id, kind: "repair" },
         guard: () => {
           const now = fresh(q), task = taskForQuest(q.id, t.id) as KeptTask | undefined
+          const project = get("project", p.id), server = serverOf(r)
+          if (!t.merge && (p.partyOrder === "configured" || project?.partyOrder === "configured")) {
+            if (!project || !now || !task || !server || project.partyOrder !== p.partyOrder || !takes(project, server) || !supports(server, model)) return false
+            const next = decisionFor(project, now, task)
+            if ("wait" in next || next.model !== model || !("modelWhy" in next) || next.modelWhy !== t.modelWhy) return false
+          }
           return now?.state === "working" && !!task?.retryRun && unchanged(task.run, r) && task.run?.model === r.model
             && task.run.server === r.server && task.run.branch === r.branch && serverOf(r)?.on === true
             && now.project === p.id && !!get("project", p.id) && !get("project", p.id)?.archived

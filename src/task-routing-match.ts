@@ -7,7 +7,7 @@ export type EligibilityEnv = {
   canRun: (server: Server, model: string) => boolean
 }
 
-function freshServerCatalog(read: ServerCatalog | undefined, now: number): boolean {
+export function freshServerCatalog(read: ServerCatalog | undefined, now: number): boolean {
   if (!read || !read.ok) return false
   const goodAt = typeof read.goodAt === "number" && Number.isFinite(read.goodAt)
     ? read.goodAt

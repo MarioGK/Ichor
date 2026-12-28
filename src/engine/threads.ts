@@ -37,6 +37,7 @@ import * as t3 from "../t3.ts"
 import type { Project, Quest, Run, Server, Task, Tier, Went } from "../types.ts"
 import { limitModelOf, withEffort } from "../small.ts"
 import { splitModel } from "../model-list.ts"
+import { exactPartyServer } from "../party-order-route.ts"
 import { supportsTask } from "../task-dispatch.ts"
 import { routeAngel, routeTask } from "../task-routing.ts"
 import { scoutsOnly } from "../review-only.ts"
@@ -447,7 +448,12 @@ async function placeAgent(p: Project, tier: Tier, quest: string | undefined, x: 
     if (x.task) {
       const task = get("task", x.task.id) as KeptTask | undefined
       if (now?.project !== p.id || !task || !eligibleBuilder(now, task)) return { wait: "The task changed." }
-      return decisionFor(project, now, task)
+      const choice = decisionFor(project, now, task)
+      if (!task.merge && !("wait" in choice) && x.fields &&
+          (project.partyOrder === "configured" || p.partyOrder === "configured") &&
+          ("modelWhy" in choice ? choice.modelWhy : undefined) !== x.fields.modelWhy)
+        return { wait: "The Party selection changed. Choosing again." }
+      return choice
     }
     if (tier === "party") return { wait: "The task is missing." }
     if (tier === "judge") {
@@ -457,7 +463,8 @@ async function placeAgent(p: Project, tier: Tier, quest: string | undefined, x: 
     }
     return pickFor(project, tier, now, x.model, now ? now.instead : x.instead, x.fit, x.avoid, skip)
   }
-  const supports = x.task || tier === "judge" ? supportsTask : canRun
+  const supports = tier === "party" && p.partyOrder === "configured" ? exactPartyServer
+    : x.task || tier === "judge" ? supportsTask : canRun
   // Merge repairs use the Leader model on workers.
   if (tier !== "judge" || x.task) {
     if (!q || q.project !== p.id) return { wait: "The quest is missing." }

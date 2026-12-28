@@ -104,6 +104,8 @@ export type Project = {
   models: Record<Tier, string>
   /** Full provider route without thinking level. Missing means Automatic. */
   voiceDelivery?: Record<string, "transcript" | "audio">
+  /** Missing means automatic Party selection. */
+  partyOrder?: "auto" | "configured"
   /** Which other models a tier may use, in order. */
   allowed?: Partial<Record<Tier, string[]>>
   /** The owner's own words about which model does what. */
