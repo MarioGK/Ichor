@@ -1,3 +1,4 @@
+import { acceptAdminTurn } from "../admin/intake.ts"
 import { arrived, receipt, uncertainTurns } from "../voice-receipt.ts"
 import { firstMessage } from "../agent-search.ts"
 import { tellShape } from "../shapes.ts"
@@ -421,6 +422,7 @@ export async function starting(p: Kept, snapshot: Project) {
         godSendRetry.delete(retryKey)
         saveNotesWent(p, notes, turnWent)
         setTurn(p, theirs, { ...r, told: nextTold, heardNews: nextHeardNews, heardMissed: nextHeardMissed, turn: carriedTurn, ...(turnWent.length ? { went: [...turnWent] } : {}) }, ids, carriedTurn ? { lane, turn: carriedTurn } : undefined)
+        if (!carriedTurn) acceptAdminTurn(p.id, theirs, notes, ids)
         rememberRoutineModel(r)
       }, { god: true })
       if (leftRun) { godSendRetry.delete(retryKey); addLeaving(p.id, leftRun); return }
@@ -577,6 +579,7 @@ export async function starting(p: Kept, snapshot: Project) {
     const turnWent = brought?.went ?? []
     saveNotesWent(now, notes, turnWent)
     setTurn(p, theirs, { ...run, told: built.told, heardNews: built.heardNews, heardMissed: built.heardMissed, turn: carriedTurn, ...(turnWent.length ? { went: [...turnWent] } : {}) }, ids, carriedTurn ? { lane, turn: carriedTurn } : undefined)
+    if (!carriedTurn) acceptAdminTurn(p.id, theirs, notes, ids)
     rememberRoutineModel(run)
     if (old && old.thread !== run.thread && (old.branch?.startsWith("ichor/god-routine-") || (pin === undefined && (!sameAudience || old.server !== run.server)))) {
       void t3.settle(old).catch(() => {})

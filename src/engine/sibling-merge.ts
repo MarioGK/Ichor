@@ -39,7 +39,8 @@ done
 [ "\${remaining[$tip]}" = yes ]
 printf '%s\\n' "$before"`
 
-export async function exactSiblingMerge(p: Project, q: Kept, t: KeptTask, siblings: KeptTask[], tip: string, pickup?: string) {
+export async function exactSiblingMerge(p: Project, q: Kept, t: KeptTask, siblings: KeptTask[], tip: string, pickup?: string,
+  recheck?: () => Promise<boolean>) {
   const B = branchOf(q), r = t.run!, source = t.sleepCopy!.commit
   const commits = siblings.map(x => x.commit!)
   if (!sameGitObjectFormat(tip, source, q.commit, ...commits) || siblings.length < 2) return false
@@ -53,6 +54,7 @@ export async function exactSiblingMerge(p: Project, q: Kept, t: KeptTask, siblin
   const matches = (result: Awaited<ReturnType<typeof gitRead>>) =>
     result.ready && result.ok && result.out.trim().split("\n").sort().join("\n") === expected.sort().join("\n")
   if (!matches(await gitRead(p, verify, env, { need: [source, q.commit!, tip, ...commits] }))) return false
+  if (recheck && !await recheck()) return false
   // A fetch or a long merge can outlive a remote change.
   return matches(await gitRead(p, inspect + "\ninspect", env))
 }

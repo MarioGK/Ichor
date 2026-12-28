@@ -1,3 +1,4 @@
+import { adminConnected, adminDisconnected, receiveAdmin } from "./admin-socket.ts"
 import { watchRepairAnswer } from "./repair-presence.ts"
 
 /** A WebSocket upgrade alone says nothing about whether the workspace is current. */
@@ -54,6 +55,7 @@ export function connect(hooks: Hooks) {
 
   function retire() {
     const old = current
+    if (old) adminDisconnected(old)
     current = undefined
     stopPresence?.()
     stopPresence = undefined
@@ -91,6 +93,7 @@ export function connect(hooks: Hooks) {
       clearTimeout(ping)
       ping = undefined
       try {
+        if (receiveAdmin(socket, e.data)) return
         hooks.receive(e.data, () => {
           clearTimeout(deadline)
           deadline = undefined
@@ -98,6 +101,7 @@ export function connect(hooks: Hooks) {
           outage = undefined
           probe?.abort()
           probe = undefined
+          adminConnected(socket)
           hooks.ready(socket)
           stopPresence?.()
           stopPresence = watchRepairAnswer(socket)

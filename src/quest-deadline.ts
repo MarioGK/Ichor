@@ -89,6 +89,10 @@ export function validateDeadline(value: unknown, now: number): Deadline | string
   return resolved === at ? { at, zone } : "Check the local time and time zone."
 }
 
+export function deadlineInput({ at, zone }: Deadline): string {
+  return new Date(calendar(zone)(at)).toISOString().slice(0, 16)
+}
+
 export function formatDeadline({ at, zone }: Deadline): string {
   const local = new Date(calendar(zone)(at))
   return `${weekdays[local.getUTCDay()]}, ${local.toISOString().slice(0, 16).replace("T", " ")} ${zone}`

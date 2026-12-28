@@ -1,8 +1,8 @@
 /** Read-only workspace controls. The server supplies scope, never a project ID from a proposal. */
-import { flag, match, model, no } from "../asked.ts"
+import { flag, list, match, model, no, tiers } from "../asked.ts"
 import { projectRole } from "../access.ts"
 import { staging } from "../engine/plan-release.ts"
-import { changedStars, modelList } from "../catalog.ts"
+import { changedStars, inheritedStars, modelList } from "../catalog.ts"
 import { capacityUntil } from "../model-capacity.ts"
 import { angelRoute, CATALOG_FRESH_MS, MODEL_KEY_RE, modelChoices, modelRouteAllowed, splitModel, type ModelList } from "../model-list.ts"
 import { changes, sets, TIERS } from "../model-sets.ts"
@@ -195,7 +195,7 @@ export function workspaceOverlay(c: Context, x: Change): Context {
 function draft(c: Context, fields: Record<string, unknown>): Context {
   const p = c.project!
   return { ...c, project: projectChange(p, { id: p.id, ...fields }, {
-    id: p.id, now: c.now, projects: [p], servers: all("server"), catalog: () => catalog(c),
+    id: p.id, now: c.now, projects: [p], preserveReviewer: true, servers: all("server"), catalog: () => catalog(c),
   }) }
 }
 
@@ -250,6 +250,23 @@ for (const tier of TIERS) {
   })
 }
 
+/** A preset has no saved name. Its inverse can only describe individual
+ * model choices, with the same permissions and validators as the picker. */
+export function presetFields(p: Pick<Project, "models">, value: unknown, catalog: ModelList) {
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    const patch = value as Record<string, unknown>
+    if (patch.restore !== true || Object.keys(patch).some(k => !["restore", "models", "allowed"].includes(k))) no("Invalid model choices.")
+    const models = tiers(patch.models, model)
+    const allowed = tiers(patch.allowed, v => list(v, 20, model))
+    if (!Object.keys(models).length && !Object.keys(allowed).length) no("No model choices.")
+    return { models, allowed }
+  }
+  const set = sets(modelChoices(catalog.models)).find(s => s.id === value) ?? no("Unknown preset.")
+  if (set.id === "saving" && !set.models.judge) no("Saving needs Flash on beta.")
+  const models = Object.fromEntries(changes(p.models, set).filter(d => !d.same && d.to).map(d => [d.tier, d.to]))
+  return { models, allowed: set.allowed }
+}
+
 define({
   setting: ["god", "models", "sets"], sources: ["balanced", "best", "saving"].map(id => control("models." + id)),
   choices: options("balanced", "best", "saving"),
@@ -258,11 +275,7 @@ define({
     return known(p.models, { models: p.models, allowed: p.allowed ?? {} }, "Presets save individual choices. No preset name is stored.")
   },
   edit(c, x) {
-    const list = catalog(c)
-    const set = sets(modelChoices(list.models)).find(s => s.id === x.value) ?? no("Unknown preset.")
-    if (set.id === "saving" && !set.models.judge) no("Saving needs Flash on beta.")
-    const models = Object.fromEntries(changes(c.project!.models, set).filter(d => !d.same && d.to).map(d => [d.tier, d.to]))
-    return draft(c, { models, allowed: set.allowed })
+    return draft(c, presetFields(c.project!, x.value, catalog(c)))
   },
 })
 define({
@@ -396,9 +409,14 @@ define({
   edit(c, x) {
     if (!get("settings", "main")) no("Settings are not ready.")
     const value = x.value as Record<string, unknown>
-    if (!value || typeof value !== "object" || Object.keys(value).some(k => k !== "on" && k !== "model")) no("Invalid favorite.")
+    if (!value || typeof value !== "object" || Object.keys(value).some(k => k !== "on" && k !== "model" && k !== "inherit" && k !== "position")) no("Invalid favorite.")
     const key = match(value.model, MODEL_KEY_RE, "Invalid model route.")
-    return { ...c, snapshot: { ...c.snapshot, draftStars: changedStars(favorites(c), key, flag(value.on)) } }
+    if (value.inherit !== undefined && value.inherit !== true) no("Invalid favorite.")
+    const position = value.position
+    if (position !== undefined && (value.inherit || typeof position !== "number")) return no("Invalid favorite position.")
+    const base = favorites(c), on = flag(value.on)
+    const draftStars = value.inherit ? inheritedStars(base, key, on) : changedStars(base, key, on, position)
+    return { ...c, snapshot: { ...c.snapshot, draftStars } }
   },
 })
 define({
