@@ -102,3 +102,16 @@ assert.equal(compareGoal(metric, win.baseline, {
 }), "unavailable")
 console.log("Seven days, verified deliveries only", win.baseline.sample, win.outcome.sample, win.verdict)
 console.log("Boundaries, pauses, access, missing, zero, low samples, worsening and uncertainty passed")
+
+// A saved comparison can outlive approval for its metric.
+const { readGoalView } = await import("../../src/web/game/release-goal.tsx")
+const saved = { metric, verdict: win.verdict, baseline: win.baseline.sample, outcome: win.outcome.sample }
+const visible = readGoalView(saved, approvedMetrics)
+assert.equal(visible.verdict, "improved")
+assert.deepEqual(visible.baseline, { ...saved.baseline, unit: "ms" })
+assert.deepEqual(visible.outcome, { ...saved.outcome, unit: "ms" })
+const withdrawn = readGoalView(saved, [])
+assert.equal(withdrawn.verdict, "unavailable", "A withdrawn metric must no longer show improvement")
+assert.equal(withdrawn.baseline, undefined)
+assert.equal(withdrawn.outcome, undefined)
+console.log("After metric approval was withdrawn", withdrawn.verdict, "with both samples hidden")
