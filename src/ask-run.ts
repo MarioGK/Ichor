@@ -279,6 +279,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
           ...t,
           state: "running",
           run: nextRun,
+          repairEvidence: undefined,
           retryRun: undefined,
           retryProof: undefined,
           retryMerge: undefined,
