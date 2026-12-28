@@ -26,7 +26,7 @@ import { atLimit, modelFailure, limitHit, noServer, pick, recordModelError, reco
 import * as prompts from "../prompts.ts"
 import { leftBehind } from "../behind.ts"
 import { whyHere } from "../spread.ts"
-import { forGods } from "../server-role.ts"
+import { angelHost } from "../server-role.ts"
 import { claimWorker, run, takes, type Ran } from "../servers.ts"
 import { refuseProvider } from "../project-providers.ts"
 import { eligibleBuilder, queueBuilder } from "./builder-dispatch.ts"
@@ -508,17 +508,21 @@ async function placeAgent(p: Project, tier: Tier, quest: string | undefined, x: 
     if (waiting && skip.has(m.model)) return waiting
     const runModel = x.effort ? withEffort(m.model, x.effort) : m.model
     if (x.reviewGuard && !isFlash(runModel)) return { wait: "Waiting for a Flash Angel." }
-    const seat = await angelPlace(p, quest, runModel)
-    if ("wait" in seat) {
-      if (get("project", p.id)?.archived) return seat
-      waiting ??= seat
-    } else {
+    const exclude = new Set<string>()
+    for (;;) {
+      const seat = await angelPlace(p, quest, runModel, exclude)
+      if ("wait" in seat) {
+        if (get("project", p.id)?.archived) return seat
+        waiting ??= seat
+        break
+      }
       try {
         return await launch(p, tier, quest, x, m.model, runModel, seat.server, seat.release, () => decide(skip, true), supports)
       } catch (e) {
         if (!(e instanceof ProjectRefusal)) throw e
         refuseProvider(seat.server, p, runModel)
-        waiting ??= { wait: "The Angel is waiting for provider access on beta.", cause: "room" }
+        exclude.add(seat.server.id)
+        waiting ??= { wait: `The Angel is waiting for provider access on ${seat.server.id === "beta-gods" ? "beta" : seat.server.id}.`, cause: "room" }
       }
     }
     skip.add(m.model)
@@ -567,7 +571,7 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
       brought?.validate()
       const current = decide(), server = get("server", s.id)
       return !("wait" in current) && current.model === pickedModel && !!server?.on
-        && (slot ? slot.eligible(s, runModel) : forGods(server)) && supports(server, runModel)
+        && (slot ? slot.eligible(s, runModel) : angelHost(p, server)) && supports(server, runModel)
     }
     const submission = slot?.submission({
       server: s.id, title: x.title, branch, base, model: runModel, had: x.had ?? 0, fields: x.fields, ...metadata(),
@@ -662,7 +666,7 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
       const blamed = blames(s.id, p.id, quest, message(e))
       if (refused) throw e
       if (blamed) {
-        const wait = tier === "judge" && !x.task ? "The Angel could not start on beta. I will try again." : `${s.id} could not start it. It goes to another server.`
+        const wait = tier === "judge" && !x.task ? `The Angel could not start on ${s.id === "beta-gods" ? "beta" : s.id}. I will try again.` : `${s.id} could not start it. It goes to another server.`
         return { wait, cause: "room" }
       }
       throw e

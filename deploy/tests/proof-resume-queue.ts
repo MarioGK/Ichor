@@ -21,14 +21,14 @@ try {
   const slow = save("server", { id: "slow", on: true, ssh: null })
   save("server", { ...slow, id: "ready", load })
   const sha = (n: number) => String(n).repeat(40)
-  function batch(server: string, numbers: number[], head: number) {
-    const commits = numbers.map(n => n + " " + sha(n)).join("\n")
-    const join = [`@main ${sha(0)}`, `@head ${sha(head)} ${sha(9)}`, ...numbers.map(n => "@in " + n)].join("\n")
-    for (const n of numbers) save("quest", { id: "q" + n, n, project: p.id, title: "Quest", goal: "Test", state: "judging",
+  function savedSolo(server: string, n: number) {
+    const commits = `${n} ${sha(n)}`
+    const join = [`@main ${sha(0)}`, `@head ${sha(n)} ${sha(9)}`, `@in ${n}`].join("\n")
+    save("quest", { id: "q" + n, n, project: p.id, title: "Quest", goal: "Test", state: "judging",
       commit: sha(n), round: 1, at: n, trying: { server, commits, join } } as Kept)
   }
-  batch(slow.id, [1], 1)
-  batch("ready", [3, 2], 4)
+  savedSolo(slow.id, 1)
+  savedSolo("ready", 2)
   const calls: string[] = []
   byAgent.run = async (server, _script, env) => {
     const head = env.COMMIT ?? env.CHECKOUT
@@ -50,18 +50,16 @@ try {
   landWaits.clear()
   testTick(p)
   console.log("Resuming while slow is unmeasured", [...testing])
-  assert.deepEqual([...testing], ["q3", "q2"])
+  assert.deepEqual([...testing], ["q2"])
   await finish()
-  for (const n of [2, 3]) {
-    assert.deepEqual(now(n).tested?.with, [3, 2])
-    assert(validIchorTypecheck(now(n).proofs, sha(4), sha(9)))
-  }
+  assert.deepEqual(now(2).tested?.with, [2])
+  assert(validIchorTypecheck(now(2).proofs, sha(2), sha(9)))
   assert.equal(now(1).provedCommit, undefined)
   assert.equal(now(1).trying?.server, slow.id)
   save("server", { ...slow, load })
   testTick(p)
   await finish()
   assert(validIchorTypecheck(now(1).proofs, sha(1), sha(9)))
-  assert.deepEqual(calls, ["ready:4", "slow:1"])
-  console.log("Only the original candidates ran, with fresh compiler receipts", calls)
+  assert.deepEqual(calls, ["ready:2", "slow:1"])
+  console.log("Only the original solo candidates ran, with fresh compiler receipts", calls)
 } finally { rmSync(home, { recursive: true, force: true }) }

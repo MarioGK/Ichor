@@ -8,7 +8,7 @@ import { flashImageDiagnostic, type ErrorActivity } from "./flash-image-failure.
 import { reviewBranch } from "./angel-review.ts"
 import { onlyEarlierWorkers } from "./prior-worker.ts"
 import { mcpEndpointScript } from "./t3-mcp.ts"
-import { forGods, worker } from "./server-role.ts"
+import { angelHost, forGods, isAngelServer, worker } from "./server-role.ts"
 import { isApprovalRequest } from "./pending.ts"
 import { firstMessage } from "./agent-search.ts"
 import { providerScript, providerSignal, type ProviderSignal } from "./provider-signal.ts"
@@ -1343,7 +1343,8 @@ export async function start(s: Server, p: Project, x: { onLaunch?: (message: Sen
   const target = repoTarget(p, x.repo)
   const review = /^\[Q\d+\]\[ANGEL R\d+\]/.test(x.title)
   const flashReview = review && isFlash(x.model)
-  if ((x.title.startsWith("[GOD] ") || review) ? !forGods(s) : !worker(s)) throw new Error(`This thread cannot run on ${s.id}.`)
+  const god = x.title.startsWith("[GOD] ")
+  if (god ? !forGods(s) : review ? !angelHost(p, s) : !worker(s)) throw new Error(`This thread cannot run on ${s.id}.`)
   const routine = x.exactRoutine === true
   if (routine && !supportedRoutineModel(x.model)) throw new WorkerStartRefused("Unsupported routine model.")
   if (routine && (review || x.questId !== undefined || x.sound || s.rented || (!forGods(s) && !allowed(p, s))))
@@ -1357,7 +1358,7 @@ export async function start(s: Server, p: Project, x: { onLaunch?: (message: Sen
   }
   const free = reserve(s.id, x.questId), begun = await wave(s.id)
   try {
-    const guarded = routine || worker(s) && !!(x.guard || x.beforeSubmit)
+    const guarded = routine || (worker(s) && !review && !!(x.guard || x.beforeSubmit))
     const check = () => { if (guarded && x.guard && !x.guard()) throw new SendCancelled() }
     check()
     try { await ready(s, p, false, guarded ? 1 : 3) }
@@ -1927,7 +1928,7 @@ async function sendTurn(r: Run, text: string, sOrOpts?: Server | SendOpts, extra
   const opts = sOrOpts && !("id" in sOrOpts) ? sOrOpts : extra && !("attachments" in extra) ? extra : undefined
   const sound = extra && "attachments" in extra ? extra : undefined
   const review = reviewBranch(r.branch)
-  if (text !== STOP && ((opts?.god || review) ? !forGods(s) : !worker(s))) {
+  if (text !== STOP && (opts?.god ? !forGods(s) : review ? !isAngelServer(s) || s.id !== r.server : !worker(s))) {
     throw new Error(`This conversation cannot continue on ${s.id}.`)
   }
   const plain = text
