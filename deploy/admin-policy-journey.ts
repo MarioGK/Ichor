@@ -306,6 +306,29 @@ async function say(page: Page, text: string) {
   await page.waitFor("document.querySelector('form.say textarea')?.value === ''")
 }
 
+async function undo(page: Page, f: Fixture, operationId: string) {
+  await tap(page, `${verified}[data-admin-receipt="${operationId}"] button`, "Undo")
+  await page.waitFor(`!!document.querySelector('${review}') || [...document.querySelectorAll('button')].some(b => b.innerText.trim() === 'Confirm Undo')`)
+  if (!await page.eval(`!!document.querySelector('${review}')`)) await tap(page, "button", "Confirm Undo")
+  await tap(page, review + " button", "Confirm")
+  try {
+    await page.waitFor(`!document.querySelector('${review}')`)
+    const reversals = f.ts.privateRows<{ undoOf?: string; operationId: string }>("admin_intent").filter(r => r.undoOf === operationId)
+    assert.equal(reversals.length, 1, "Expected one intent reversing the selected receipt")
+    const restored = reversals[0]!.operationId
+    assert.notEqual(restored, operationId)
+    await page.waitFor(`!document.querySelector('${review}') && !!document.querySelector('${verified}[data-admin-receipt="${restored}"]')`)
+  } catch (error) {
+    console.error("Undo", await page.eval(`({
+      clicked: window.journeyConfirmed, review: !!document.querySelector('${review}'),
+      error: !!document.querySelector('.gadm-error'),
+      statuses: [...document.querySelectorAll('[data-admin-receipt]')].map(el => el.dataset.adminStatus)
+    })`), "intents", f.ts.privateRows("admin_intent").length,
+      "receipts", f.ts.privateRows<{ phase: string }>("admin_receipt").map(r => r.phase))
+    throw error
+  }
+}
+
 async function interactive(page: Page, f: Fixture) {
   const chat = f.url + "/lagoon/chat"
   const selected = (value: string) => page.waitFor(`[...document.querySelectorAll('.st-choice')].some(group =>
@@ -338,11 +361,7 @@ async function interactive(page: Page, f: Fixture) {
   await selected("ask")
   await page.goto(chat)
   await open(page, verified)
-  await tap(page, verified + " button", "Undo")
-  await page.waitFor(`!!document.querySelector('${review}') || [...document.querySelectorAll('button')].some(b => b.innerText.trim() === 'Confirm Undo')`)
-  if (!await page.eval(`!!document.querySelector('${review}')`)) await tap(page, "button", "Confirm Undo")
-  await tap(page, review + " button", "Confirm")
-  await page.waitFor(`!document.querySelector('${review}') && !!document.querySelector('${verified}:not([data-admin-receipt="${id}"])')`)
+  await undo(page, f, id)
   await unobstructed(page)
   await page.goto(f.url + "/lagoon/settings/models/fallback")
   await page.reload()
@@ -510,15 +529,8 @@ async function autonomous(f: Fixture, effect: Effect) {
     const competing = await request(page, { kind: "undo", operationId }, "result", true)
     assert.ok(competing.kind === "result" && competing.result.status === "confirmation" && competing.result.previewId)
     await open(page, verified + '[data-admin-receipt="' + operationId + '"]')
-    await tap(page, '[data-admin-receipt="' + operationId + '"] button', "Undo")
-    await page.waitFor(`!!document.querySelector('${review}') || [...document.querySelectorAll('button')].some(b => b.innerText.trim() === 'Confirm Undo')`)
-    if (!await page.eval(`!!document.querySelector('${review}')`)) await tap(page, "button", "Confirm Undo")
-    await tap(page, review + " button", "Confirm")
-    await page.waitFor(`!document.querySelector('${review}')`)
+    await undo(page, f, operationId)
     await f.step()
-    const restored = f.ts.privateRows<{ undoOf?: string; operationId: string }>("admin_intent").find(r => r.undoOf === operationId)
-    assert.ok(restored)
-    await page.waitFor(`!!document.querySelector('${verified}[data-admin-receipt="${restored.operationId}"]')`)
     assert.deepEqual(f.saved(), before)
     const stale = await request(page, { kind: "confirm", previewId: competing.result.previewId }, "result")
     assert.ok(stale.kind === "result" && stale.result.status === "blocked")

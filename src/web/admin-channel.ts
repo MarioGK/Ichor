@@ -16,7 +16,7 @@ import {
 import { sendAdminFrame, watchAdminFrames, type AdminCommand } from "./admin-socket.ts"
 
 const views = new Set<{ project: string; read(): AdminSnapshot }>()
-const waiting = new Map<string, { project: string; finish(result: AdminSendResult): void }>()
+const waiting = new Map<string, { project: string; confirmId?: string; finish(result: AdminSendResult): void }>()
 const lost = { ok: false, why: "Check your private history before retrying." } as const
 
 function mapItemStatus(status: AdminResult["items"][number]["status"]): AdminItem["status"] {
@@ -188,12 +188,18 @@ export const subscribeAdmin: AdminSubscribe = (listener, scope) => {
       const r = event.result
       const next = confirmation(r, actor, project)
       const item = receipt(r, actor, project)
+      // A verified receipt carries only the operation ID.
+      // Retire that exact confirmation with its receipt, before history refreshes.
+      const confirmed = finish && r.status === "verified" ? pending?.confirmId : undefined
       state = { ...state, authorized: true, connected: true, actorId: actor, workspaceId: project,
-        confirmations: [...next, ...state.confirmations.filter(c => c.id !== r.previewId)],
+        confirmations: [...next, ...state.confirmations.filter(c => c.id !== r.previewId && c.id !== confirmed)],
         history: next.length ? state.history : [item, ...state.history.filter(h => h.id !== item.id)] }
-      finish?.(r.status === "verified" || r.status === "cancelled" ? { ok: true }
+      // Undo can return a review first. Keep it in place until the owner
+      // decides, without racing Confirm against a redundant history request.
+      finish?.(next.length ? { ok: true, status: "pending_confirmation", message: "Review the change before confirming." }
+        : r.status === "verified" || r.status === "cancelled" ? { ok: true }
         : { ok: false, why: r.reason || lost.why })
-      if (finish) refresh()
+      if (finish && !next.length) refresh()
     } else finish?.(lost)
     listener(state)
   })
@@ -225,7 +231,7 @@ export const sendAdmin: AdminSend = async action => {
       waiting.delete(requestId)
       resolve(result)
     }
-    waiting.set(requestId, { project, finish })
+    waiting.set(requestId, { project, finish, confirmId: command.kind === "confirm" ? command.previewId : undefined })
     if (!sendAdminFrame(command)) finish(lost)
   })
 }
