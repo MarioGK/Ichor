@@ -30,8 +30,9 @@ function ownerMessage(m: Docs["message"]) {
 }
 /** Only the signed-in account gets its own Inbox preferences. Shared feeds have no viewer. */
 function personalView(user: Docs["user"], viewer?: string): Docs["user"] {
-  if (user.id === viewer || user.inboxPriority === undefined) return user
-  const { inboxPriority, ...rest } = user
+  if (user.inboxSnoozes === undefined && (user.id === viewer || user.inboxPriority === undefined)) return user
+  const { inboxPriority, inboxSnoozes, ...rest } = user
+  if (user.id === viewer && inboxPriority !== undefined) return { ...rest, inboxPriority }
   return rest
 }
 

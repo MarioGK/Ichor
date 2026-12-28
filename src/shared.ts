@@ -15,6 +15,7 @@ import { wish } from "./god.ts"
 import { affectedQuests } from "./attribution-feed.ts"
 import { questAttribution } from "./quest-attribution.ts"
 import { changedQuest, mark, missed, told, toldOwner, unchangedOwnerQuest } from "./feed.ts"
+import { personalSnoozes } from "./inbox-snooze-store.ts"
 import { read as readMedia } from "./media.ts"
 import { forOwner } from "./owner-view.ts"
 import { inside, member, roleOf, seen, type Seen } from "./member.ts"
@@ -39,7 +40,7 @@ const REACH_BEFORE = 20
 export function partOf(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undefined {
   if (kind === "user" && doc.id === s.me.id) {
     const { id, name, email, role, at, seen, feast, looked } = doc as Docs["user"]
-    return { id, name, email, role, at, seen, ...(feast !== undefined && { feast }), ...(looked !== undefined && { looked }) } as Docs["user"]
+    return { id, name, email, role, at, seen, ...personalSnoozes({ id, owner: false }, doc as User), ...(feast !== undefined && { feast }), ...(looked !== undefined && { looked }) } as Docs["user"]
   }
   return member(s, kind, doc)
 }
@@ -58,7 +59,8 @@ export function view<K extends Kind>(me: Me, kind: K, doc: Docs[K]): Docs[K] | u
   // What Ichor tells the God about a stuck quest never leaves the server, not even for the owner.
   if (kind === "message" && (doc as Message).wake) return
   if (!me.owner) return partOf(seen(me), kind, doc) as Docs[K] | undefined
-  if (kind === "message" || kind === "user") return forOwner(kind, doc, me.id)
+  if (kind === "user") return ownerDoc(kind, doc, me.id)
+  if (kind === "message") return forOwner(kind, doc, me.id)
   return kind === "quest" ? ownerQuest(doc as Quest) as Docs[K] : doc
 }
 
@@ -81,6 +83,9 @@ function ownerQuest(q: Quest): Quest {
 }
 
 function ownerDoc<K extends Kind>(kind: K, doc: Docs[K], viewer?: string): Docs[K] {
+  if (kind === "user" && viewer === doc.id) {
+    return { ...forOwner(kind, doc, viewer), ...personalSnoozes({ id: viewer, owner: true }, doc as User) }
+  }
   return previewDoc(kind, kind === "quest" ? ownerQuest(doc as Quest) as Docs[K] : forOwner(kind, doc, viewer))
 }
 
@@ -197,6 +202,9 @@ function memberFeed(me: Me, send: (text: string) => void, parts: boolean) {
         if (role !== roleOf(me)) send(JSON.stringify({ role: role = roleOf(me) }))
       } else if ("gone" in c) { gone(c.kind, c.gone); if (c.kind === "message" || c.kind === "quest") for (const q of all("quest")) if (s.gods.has(q.project)) look(s, "quest", q.id, q) }
       else look(s, c.kind, c.doc.id, c.doc)
+      const user = get("user", me.id)
+      if (user?.inboxSnoozes?.length && (c.kind === "quest" || c.kind === "message" || c.kind === "project" || c.kind === "user"))
+        look(s, "user", me.id, user)
       // A card's visibility and safe text depend on the current quest, even if its message did not change.
       if (c.kind === "quest" && s.owned?.size) {
         const id = "gone" in c ? c.gone : c.doc.id
@@ -215,22 +223,41 @@ export function connect(me: Me, send: (text: string) => void, close: () => void,
   // A page of an older version says no `since`, and gets whole documents.
   const parts = typeof since === "string"
   const feed = me.owner ? undefined : memberFeed(me, send, parts)
+  const docs = visibleDocs(me)
+  const user = docs.user.find(u => u.id === me.id)
+  let reminders = JSON.stringify(user?.inboxSnoozes)
   const peer: Peer = { me, send, close, see(c, text) {
     if (feed) return feed.see(c)
     // The shared owner delta never contains personal fields. Send the account its own full document.
-    const personal = c.kind === "user" && "doc" in c && c.doc.id === me.id && c.doc.inboxPriority !== undefined
-    if (parts && !personal) return send(text())
-    send(JSON.stringify("gone" in c ? c : { kind: c.kind, doc: ownerDoc(c.kind, c.doc, me.id) }))
+    const own = c.kind === "user" && "doc" in c && c.doc.id === me.id
+    if (own && (c.doc.inboxPriority !== undefined || c.doc.inboxSnoozes !== undefined)) {
+      const doc = ownerDoc("user", c.doc, me.id)
+      reminders = JSON.stringify(doc.inboxSnoozes)
+      return send(JSON.stringify({ kind: "user", doc }))
+    }
+    send(parts ? text() : JSON.stringify("gone" in c ? c : { kind: c.kind, doc: ownerDoc(c.kind, c.doc, me.id) }))
+    if (c.kind === "quest" || c.kind === "message" || c.kind === "project" || c.kind === "user") {
+      const account = get("user", me.id)
+      if (!account?.inboxSnoozes?.length) return
+      const doc = ownerDoc("user", account, me.id)
+      const next = JSON.stringify(doc.inboxSnoozes)
+      if (next !== reminders) send(JSON.stringify({ kind: "user", doc }))
+      reminders = next
+    }
   } }
   // A pending message resolved while offline is no longer in newest(). Include its change in the delta.
-  const docs = visibleDocs(me), sees = () => feed?.sees() ?? JSON.stringify(["owner", me.id, answerRevision()])
+  const sees = () => feed?.sees() ?? JSON.stringify(["owner", me.id, answerRevision()])
   feed?.scan(docs.message)
   const less = missed(since, sees(), docs, me.owner)
+  // A reply or expiry while disconnected can invalidate reminders without a user write.
+  if (less && user?.inboxSnoozes !== undefined && !less.docs.user?.some(u => u.id === me.id))
+    (less.docs.user ??= []).push(user)
   if (feed || !less) docs.message = newest(docs.message, me.owner, me.owner ? undefined : seen(me).owned)
   feed?.remember(docs, less?.docs.message)
   peers.add(peer)
   const tellAll = () => { for (const p of all("project")) if (belongs(me, p.id)) here(p.id) }
   return {
+    user,
     start: less ? { ...less, more: true } : { docs },
     /** Up to where this page has heard everything. */
     mark: () => mark(sees()),
