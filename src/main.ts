@@ -20,6 +20,7 @@ import { isPage, wayBack } from "./address.ts"
 import * as agents from "./agents.ts"
 import { maintainMachineAgents } from "./agents/machine-auto.ts"
 import { agentsLoop, agentsRoute, startAgents, stopAgents } from "./agents.ts"
+import { releaseGoalRoute } from "./release-goal-route.ts"
 import { bearer, callback, caller, checkOwner, https, live, login, logout, openKey, origin, session, sorry, tooMany, type Me } from "./auth.ts"
 import { serviceWorkerSource } from "./recovery-style.ts"
 import { repairAnswerFrame, repairAnswerHeartbeat } from "./repair-presence.ts"
@@ -441,6 +442,10 @@ const server = Bun.serve<Socket>({
       const f = shared.maySeeLogo(me, params.project, params.id)
       return f ? serveLogo(f, r.method === "HEAD") : missing()
     }))),
+    "/release-goal/:id": {
+      GET: route(readyOnly(withOptOrigin(withSession(notStopping<"id">(({ r, params }, me) => releaseGoalRoute(r, params.id, me, () => stopping)))))),
+      POST: route(readyOnly(withOrigin(withSession(notStopping<"id">(({ r, params }, me) => releaseGoalRoute(r, params.id, me, () => stopping)))))),
+    },
     "/models": readRoute(readyOnly(withOptOrigin(withSession((_, me) => {
       const models = modelsFor(me)
       return models ? Response.json(models) : wrong(403, "Only the owner can do that.")
