@@ -1,6 +1,6 @@
 /** A private conversation. Only the explicit Start control can release reviewed briefs. */
-import { useEffect, useLayoutEffect, useRef, useState } from "react"
-import { phases, type PlanDraft, type PlanRequest } from "../../plan-draft.ts"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { phases, type PlanDraft, type PlanReply, type PlanRequest } from "../../plan-draft.ts"
 import type { User } from "../../types.ts"
 import { clearPlannedWish, copyPlanInput, usePlanInput } from "../composer.tsx"
 import { Dictation, notifySent } from "../dictation.tsx"
@@ -11,13 +11,19 @@ import { Tray } from "../tray.tsx"
 import { Icon, short } from "../ui.tsx"
 import { useVoice } from "../voice/take.ts"
 import { BeingArt } from "./art.tsx"
-import { AnswerHistory, PlanQuestion, PlanReview, ProjectPicker } from "./brainstorm-parts.tsx"
+import { AnswerHistory, PlanQuestion, PlanReview, ProjectPicker, type PlanComparison } from "./brainstorm-parts.tsx"
 import { Button, Field, Sheet, Tag } from "./kit.tsx"
+import { planChanges } from "./plan-changes.ts"
 import css from "./brainstorm.css" with { type: "text" }
 
 type Props = { me: User; project?: string; close: () => void }
-type Request = Exclude<PlanRequest, { action: "list" }>
+type Request = Exclude<PlanRequest, { action: "list" | "reviewed" }>
+type AckFailure = { key: string; id: string; version: number; message: string; stale: boolean }
 const problem = (error: unknown) => error instanceof Error ? error.message : "Reopen the draft and try again."
+const isStaleError = (message: string) => /draft changed|reviewed plan changed|release rules changed|evidence changed/i.test(message)
+const replySig = (reply?: PlanReply) => reply
+  ? JSON.stringify([reply.phase, reply.text, reply.question ?? "", reply.proof ?? "", reply.briefs ?? [], reply.choices ?? [], reply.sources ?? []])
+  : ""
 
 function remembered(key: string) {
   try { return localStorage.getItem(key) } catch { return null }
@@ -44,9 +50,19 @@ export function Brainstorm({ me, project, close }: Props) {
   const [beforeEdit, setBeforeEdit] = useState<string[]>()
   const editing = !!beforeEdit
   const [error, setError] = useState("")
+  const [stalePlan, setStalePlan] = useState(false)
+  const [ackError, setAckError] = useState<AckFailure>()
   const [pending, setPending] = useState(false)
   const [savedOpen, setSavedOpen] = useState(false)
+  const [pageVisible, setPageVisible] = useState(() => typeof document === "undefined" || document.visibilityState !== "hidden")
   const lock = useRef(false)
+  const mounted = useRef(true)
+  const planRef = useRef<PlanDraft | undefined>(plan)
+  planRef.current = plan
+  const ackInFlight = useRef(false)
+  const ackAttempted = useRef(new Set<string>())
+  const ackDone = useRef(new Set<string>())
+  const lockedDiff = useRef<{ key: string; value: PlanComparison | undefined } | undefined>(undefined)
   const top = useRef<HTMLDivElement>(null)
   const area = useRef<HTMLTextAreaElement>(null)
   const picker = useRef<HTMLInputElement>(null)
@@ -55,6 +71,7 @@ export function Brainstorm({ me, project, close }: Props) {
   const take = useVoice(field, me.id)
   const recording = !!take && take.state !== "failed" && take.state !== "done"
   const latest = plan?.turns.at(-1)
+  const latestIndex = plan ? plan.turns.length - 1 : -1
   const current = latest?.reply
   const started = !!plan?.quests?.length
   const invalid = !selected.length || selected.some(id => !names.has(id))
@@ -64,9 +81,36 @@ export function Brainstorm({ me, project, close }: Props) {
   const busy = pending || waiting
   const writing = !!draft.text.trim() || !!draft.files.length || recording
   const active = !started && !plan?.starting
+  const reviewSig = useMemo(() => (reviewing ? replySig(current) : ""), [reviewing, current])
+  const roundSig = useMemo(() => replySig(current), [current])
+  const roundKey = plan ? `${plan.id}:${latestIndex}:${roundSig}` : ""
+  const reviewKey = plan && reviewing && !started ? `${me.id}:${plan.id}:${latestIndex}:${reviewSig}` : ""
+  const liveComparison = useMemo<PlanComparison | undefined>(
+    () => (plan && reviewing && !started ? planChanges(plan) : undefined),
+    [plan, reviewing, started],
+  )
+  if (reviewKey && lockedDiff.current?.key !== reviewKey) {
+    lockedDiff.current = { key: reviewKey, value: liveComparison }
+  } else if (reviewKey && !lockedDiff.current?.value && liveComparison) {
+    lockedDiff.current = { key: reviewKey, value: liveComparison }
+  } else if (!reviewKey) {
+    lockedDiff.current = undefined
+  }
+  const comparison = reviewKey ? (lockedDiff.current?.value ?? liveComparison) : undefined
+  const canAckReview = !!plan && !started && !plan.starting && !plan.busy && !editing && !changed && reviewing && connected && pageVisible && !stalePlan
   const title = selected.length > 1 || (!plan && !project) ? "Grand God" : (names.get(selected[0] ?? "") ?? "God") + " · Plan first"
   const recentHere = recent.filter(d => d.id !== plan?.id && (!project || d.projects.includes(project)))
   const resume = !plan && recent.find(d => d.id === newId)
+
+  useEffect(() => {
+    mounted.current = true
+    const onVisibility = () => setPageVisible(document.visibilityState !== "hidden")
+    document.addEventListener("visibilitychange", onVisibility)
+    return () => {
+      mounted.current = false
+      document.removeEventListener("visibilitychange", onVisibility)
+    }
+  }, [])
 
   useLayoutEffect(() => {
     remember(origin, newId)
@@ -80,55 +124,125 @@ export function Brainstorm({ me, project, close }: Props) {
   useLayoutEffect(() => {
     const body = top.current?.closest(".gk-sheet-body")
     if (body && !body.contains(document.activeElement)) body.scrollTop = 0
-  }, [plan?.id, plan?.version, current, started, editing])
+  }, [roundKey, started, editing])
 
   useEffect(() => {
     let gone = false
     if (connected) void planRequest({ action: "list" }).then(plans => {
-      if (!gone) setRecent(plans)
-    }, reason => { if (!gone) setError(problem(reason)) })
+      if (!gone && mounted.current && useLiveStore.getState().me?.id === me.id) setRecent(plans)
+    }, reason => {
+      if (!gone && mounted.current && useLiveStore.getState().me?.id === me.id) setError(problem(reason))
+    })
     return () => { gone = true }
-  }, [connected, hello])
+  }, [connected, hello, me.id])
 
-  function receive(next: PlanDraft) {
+  function receive(next: PlanDraft, opts?: { preserveChoices?: boolean }) {
+    const samePlan = planRef.current?.id === next.id
     setPlan(next)
-    setSelected(next.projects)
-    setBeforeEdit(undefined)
+    if (!opts?.preserveChoices || !samePlan) {
+      setSelected(next.projects)
+      setBeforeEdit(undefined)
+    }
     setSavedOpen(false)
     setError("")
+    setStalePlan(false)
+    setAckError(undefined)
   }
+
+  const acknowledge = useCallback(async (id: string, version: number, key: string, sig: string) => {
+    if (ackInFlight.current || ackDone.current.has(key)) return
+    const reqUser = me.id
+    ackInFlight.current = true
+    ackAttempted.current.add(key)
+    setAckError(prev => (prev?.key === key ? undefined : prev))
+    try {
+      const updated = await planRequest({ action: "reviewed", id, version })
+      if (!mounted.current || useLiveStore.getState().me?.id !== reqUser) return
+      const activePlan = planRef.current
+      if (!activePlan || activePlan.id !== id || activePlan.version !== version) return
+      const sameReview = updated.id === id && !updated.quests?.length && !updated.starting
+        && updated.turns.length === activePlan.turns.length
+        && replySig(updated.turns.at(-1)?.reply) === sig
+      if (!sameReview) {
+        setStalePlan(true)
+        setError("This draft changed. Reopen it to review the latest version.")
+        return
+      }
+      ackDone.current.add(key)
+      setPlan(prev => (prev && prev.id === id && prev.version === version ? { ...prev, ...updated } : prev))
+    } catch (reason) {
+      if (!mounted.current || useLiveStore.getState().me?.id !== reqUser) return
+      const activePlan = planRef.current
+      if (!activePlan || activePlan.id !== id || activePlan.version !== version) return
+      const message = problem(reason)
+      const stale = isStaleError(message)
+      setAckError({ key, id, version, message, stale })
+      if (stale) {
+        setStalePlan(true)
+        setError(message)
+      }
+    } finally {
+      ackInFlight.current = false
+    }
+  }, [me.id])
+
+  useEffect(() => {
+    if (!canAckReview || !plan || !reviewKey) return
+    if (ackAttempted.current.has(reviewKey) || ackDone.current.has(reviewKey)) return
+    void acknowledge(plan.id, plan.version, reviewKey, reviewSig)
+  }, [canAckReview, plan, reviewKey, reviewSig, acknowledge])
 
   useEffect(() => {
     if (!connected || !plan || !waiting) return
     let gone = false
     let timer: ReturnType<typeof setTimeout>
+    const reqUser = me.id
+    const reqId = plan.id
+    const reqVersion = plan.version
     const check = async () => {
       try {
-        const found = await planRequest({ action: "get", id: plan.id })
-        if (!gone) { receive(found); return }
+        const found = await planRequest({ action: "get", id: reqId })
+        if (gone || !mounted.current || useLiveStore.getState().me?.id !== reqUser) return
+        const activePlan = planRef.current
+        if (!activePlan || activePlan.id !== reqId || activePlan.version !== reqVersion) return
+        receive(found)
+        return
       } catch (reason) {
-        if (!gone) { setError(problem(reason)); timer = setTimeout(check, 3000) }
+        if (gone || !mounted.current || useLiveStore.getState().me?.id !== reqUser) return
+        const activePlan = planRef.current
+        if (!activePlan || activePlan.id !== reqId || activePlan.version !== reqVersion) return
+        setError(problem(reason))
+        timer = setTimeout(check, 3000)
       }
     }
     timer = setTimeout(check, 3000)
     return () => { gone = true; clearTimeout(timer) }
-  }, [connected, plan, hello, waiting])
+  }, [connected, plan, hello, waiting, me.id])
 
   async function request(action: Request) {
     if (lock.current) return
     lock.current = true
     setPending(true)
     setError("")
+    const reqUser = me.id
+    const reqPlanId = planRef.current?.id
+    const preserveChoices = action.action === "get" && (changed || editing)
     try {
       const found = await planRequest(action).catch(async reason => {
         // The server may have saved the first turn before the connection failed.
         // Read that exact id before offering to send again.
-        if (action.action !== "send" || plan) throw reason
+        if (action.action !== "send" || planRef.current) throw reason
         return planRequest({ action: "get", id: action.id }).catch(() => { throw reason })
       })
-      if (useLiveStore.getState().me?.id !== me.id) return
+      if (!mounted.current || useLiveStore.getState().me?.id !== reqUser) return
+      const activePlan = planRef.current
+      if (action.action !== "get" && activePlan) {
+        if (activePlan.id !== action.id || activePlan.version !== action.version) return
+      } else if (action.action === "get" && activePlan && activePlan.id !== reqPlanId) {
+        return
+      }
       const first = found.turns[0]
-      const initial = !plan && found.id === newId
+      const initial = !activePlan && found.id === newId
       if (initial) {
         if (project && first) clearPlannedWish(project, first.text, first.media ?? [])
         if (remembered(origin) === newId) remember(origin)
@@ -140,12 +254,20 @@ export function Brainstorm({ me, project, close }: Props) {
         notifySent(field, draft.text)
         draft.clear()
       }
-      receive(found)
+      if (action.action === "get" && found.id === reqPlanId) {
+        ackAttempted.current.delete(`${reqUser}:${found.id}:${found.turns.length - 1}:${replySig(found.turns.at(-1)?.reply)}`)
+      }
+      receive(found, { preserveChoices })
     } catch (reason) {
-      setError(problem(reason))
+      if (!mounted.current || useLiveStore.getState().me?.id !== reqUser) return
+      const activePlan = planRef.current
+      if (action.action !== "get" && activePlan && (activePlan.id !== action.id || activePlan.version !== action.version)) return
+      const message = problem(reason)
+      if (isStaleError(message)) setStalePlan(true)
+      setError(message)
     } finally {
       lock.current = false
-      setPending(false)
+      if (mounted.current) setPending(false)
     }
   }
 
@@ -159,6 +281,7 @@ export function Brainstorm({ me, project, close }: Props) {
   }
 
   const canStart = plan && !started && !changed && !editing && !waiting && reviewing
+  const activeAckError = canAckReview && ackError && ackError.key === reviewKey && !ackError.stale ? ackError : undefined
   const count = current?.briefs?.length ?? 0
   const phase = current?.phase
   const inputLabel = plan ? "Your reply" : "Your wish"
@@ -168,7 +291,8 @@ export function Brainstorm({ me, project, close }: Props) {
     onClose={close}
     footer={canStart && <div className="brain-start">
       {writing && <small>Send or clear your reply before starting.</small>}
-      <Button kind="you" full icon={<Icon name="play" />} loading={pending} disabled={writing || !connected || invalid || !plan.scopeKey}
+      {stalePlan && !writing && <small>Reopen the latest review before starting.</small>}
+      <Button kind="you" full icon={<Icon name="play" />} loading={pending} disabled={writing || !connected || invalid || !plan.scopeKey || stalePlan}
         onClick={() => void request({ action: "start", id: plan.id, version: plan.version, scopeKey: plan.scopeKey })}>
         {plan.starting ? "Retry Start" : "Start " + count + (count === 1 ? " quest" : " quests")}
       </Button>
@@ -176,8 +300,20 @@ export function Brainstorm({ me, project, close }: Props) {
     <style>{css}</style>
     <div className="brainstorm" ref={top} onMouseDown={e => e.stopPropagation()}>
       {!connected && <p role="status">Offline. Your words stay here until you reconnect.</p>}
-      {error && <div className="brain-notice" role="alert">{error}
-        {plan && !plan.busy && <Button disabled={pending || !connected} onClick={() => void request({ action: "get", id: plan.id })}>Refresh draft</Button>}
+      {error && <div className="brain-notice" role="alert">
+        <span>{error}</span>
+        {plan && !plan.busy && <Button disabled={pending || !connected}
+          data-plan-refresh={stalePlan ? "stale" : "refresh"}
+          onClick={() => void request({ action: "get", id: plan.id })}>
+          {stalePlan ? "Reopen latest review" : "Refresh draft"}
+        </Button>}
+      </div>}
+      {!stalePlan && activeAckError && <div className="brain-notice" role="status" data-plan-ack-error>
+        <span>Couldn’t save that you viewed this review. Your comparison stays here.</span>
+        <Button disabled={pending || !connected} icon={<Icon name="retry" />}
+          onClick={() => void acknowledge(activeAckError.id, activeAckError.version, activeAckError.key, reviewSig)}>
+          Retry saving review
+        </Button>
       </div>}
       {!plan && <div className="brain-intro">
         {!project && <BeingArt being="empress" level={20} theme="dark" size={48} />}
@@ -218,10 +354,10 @@ export function Brainstorm({ me, project, close }: Props) {
         {plan.error && <div className="brain-notice" role="alert">{plan.error}
           {!current && <Button disabled={busy || !connected} onClick={() => void request({ action: "retry", id: plan.id, version: plan.version })}>Try again</Button>}
         </div>}
-        {current && !plan.busy && <div className="brain-round" key={plan.version} aria-live="polite">
+        {current && !plan.busy && <div className="brain-round" key={roundKey} aria-live="polite">
           {!started && <div className="brain-stage"><Tag tone={reviewing ? "done" : "you"} shape="none">{phase && phase[0]!.toUpperCase() + phase.slice(1)}</Tag>
             <small>Phase {phase && phases.indexOf(phase) + 1} of {phases.length}</small></div>}
-          {reviewing ? <PlanReview draft={plan} reply={current} projects={projects} close={close} /> :
+          {reviewing ? <PlanReview draft={plan} reply={current} projects={projects} close={close} comparison={comparison} /> :
             <PlanQuestion reply={current} choose={label => send(label)} disabled={pending || writing || !connected || invalid} />}
         </div>}
       </>}
@@ -258,8 +394,9 @@ export function Brainstorm({ me, project, close }: Props) {
           </Button>
         </div>} />
       </div>}
-      {plan && <AnswerHistory turns={plan.turns} revise={reviewing && active && !editing && !changed && !busy && !writing
-        ? text => { draft.write(text); area.current?.focus() } : undefined} />}
+      {plan && <AnswerHistory turns={plan.turns} projects={projects} comparison={comparison} started={started}
+        revise={reviewing && active && !editing && !changed && !busy && !writing
+          ? text => { draft.write(text); area.current?.focus() } : undefined} />}
       {plan && !started && <Button full onClick={close}>Save for later</Button>}
     </div>
   </Sheet>
