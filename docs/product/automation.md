@@ -6,7 +6,15 @@ Review [routine controls](capabilities.md#work) before scheduling work. A routin
 
 ## Schedule a wish
 
-Open **Schedules** as the owner or follow **Routines and care** from a workspace. Select **New routine** to open the dialog. Choose the God, enter the recurring wish, set local time and time zone, then check the next run. For example, schedule “Tell me which quests have waited overnight” for the start of your day. The wish reaches that God through the usual conversation path.
+Open **Schedules** as the owner or follow **Routines and care** from a workspace. Select **New routine** to open the dialog. Choose the God, enter the recurring wish, set local time and time zone, then check **Next three runs**. For example, schedule “Tell me which quests have waited overnight” for the start of your day. The wish reaches that God through the usual conversation path.
+
+For a saved wish choose **Edit**, or use **Change time** on a built-in. As you change the days, time, interval, window or time zone, the [preview](../../src/web/game/run-preview.tsx) shows three proposed local dates and times with their UTC offsets in the selected zone. A paused routine stays paused. Previewing sends no wish and starts no care work.
+
+- Unselected days are left out. An interval starts at the beginning of its daily window and repeats through the end of that window. Even when the clocks change, interval runs must be at least 15 elapsed minutes apart.
+- When clocks jump forward, a missing time moves to the first available minute. In New York on March 8, 2026, 02:30 becomes 03:00. When clocks go back, only the first occurrence of a repeated time counts.
+- If a zone skips an entire date, the missing time moves to the start of the next local day. In Pacific/Apia, December 30, 2011 moved to midnight on December 31. That day's ordinary run can still follow.
+
+If the preview disappears, correct the highlighted time, days or zone (for example, `America/New_York`). A live refresh keeps your draft. Close and reopen **New routine** on the same page to continue it. **Cancel** on an existing routine discards the edits. Reopen it to see the saved settings. Only **Add routine**, **Save routine** or **Save time** applies the draft. See the [scheduler](../../src/when.ts), [transition checks](../../deploy/tests/run-preview.ts) and [browser checks](../../deploy/tests/run-preview-page.ts).
 
 Check the last run, next run and skipped or waiting reason before using **Run now**. Turning off a routine prevents future dispatch. Review **Take back** for earlier work. A scheduled occurrence has a stable message ID so a restart can recognize a sent wish. The catch-up window is one hour. Check for skipped occurrences after longer interruptions.
 
