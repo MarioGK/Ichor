@@ -1,3 +1,4 @@
+import { adminCandidate } from "./admin-discovery.ts"
 import { localReference } from "../conversation-target.ts"
 import { citePreview } from "../cite.ts"
 import { isOwnerNote } from "../decide.ts"
@@ -102,8 +103,10 @@ export const guest = (m: Message) => !!m.by && get("user", m.by)?.role === "gues
 export const otherGodNote = (m: Note) => !!(m.by && project(m.by)) || !!m.back
 // Replays use the restriction saved at dispatch, even if the routine was edited.
 export const isGodTidy = (m: Message) => !!m.habit && m.tidyOnly === true
-/** Notes of members, of the owner, of another God, of a routine and wake notes get turns of their own, and never share one. */
-export const noteLane = (m: Note) => m.routineModel !== undefined || isGodTidy(m) ? `habit:${m.id}` : m.questChat ? `quest-chat:${m.questChat}:${m.id}` : m.wake ? `wake:${m.id}` : m.todo ? `todo:${m.id}` : guest(m) ? "member" : otherGodNote(m) ? "god" : m.habit ? `habit:${m.id}` : m.ownerOnly ? "owner-private" : isOwnerNote(m) ? "owner" : "member"
+export const isAdminNote = (m: Note) =>
+  !m.habit && !m.todo && !m.wake && !m.other && !m.questChat && !m.about && !m.hops && !m.back && !otherGodNote(m) && adminCandidate(m.text)
+/** Notes of members, of the owner, of another God, of a routine, admin candidates and wake notes get turns of their own, and never share one. */
+export const noteLane = (m: Note) => m.routineModel !== undefined || isGodTidy(m) ? `habit:${m.id}` : m.questChat ? `quest-chat:${m.questChat}:${m.id}` : m.wake ? `wake:${m.id}` : m.todo ? `todo:${m.id}` : m.habit ? `habit:${m.id}` : otherGodNote(m) ? "god" : isAdminNote(m) ? `admin:${m.id}` : guest(m) ? "member" : m.ownerOnly ? "owner-private" : isOwnerNote(m) ? "owner" : "member"
 export const privateNote = (m: Note) => !!m.ownerOnly || ownerOnlyMessage(m)
 export const privateTurn = (notes: readonly Note[]) => notes.some(privateNote)
 export const missedId = (m: Note) => (m.retrySeq ?? 0) > 0 ? `missed-${m.id}-${m.retrySeq}` : `missed-${m.id}`
