@@ -216,6 +216,7 @@ export type KeptTask = Task & Preference & {
     kind: TaskRecoveryHoldKind
     reason: string
     verifiedTip?: string
+    run?: KeptTask["run"]
     parked?: KeptTask["parked"]
     workerRepairs?: KeptTask["workerRepairs"]
     siblingCancelled?: string

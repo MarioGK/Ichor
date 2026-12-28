@@ -7,7 +7,7 @@ import type { Project, Quest } from "../types.ts"
 import { highestTask, type Kept, type KeptTask } from "./kept.ts"
 import { keptParked } from "./lane.ts"
 import { isLaunchEscalated } from "./launch-backoff.ts"
-import { hasOwnerRecoveryHold, taskRecoveryHold } from "./recovery-retry.ts"
+import { hasOwnerRecoveryHold, isRetiredUnreceiptedRun, taskRecoveryHold } from "./recovery-retry.ts"
 import { attemptKey } from "./worker-start.ts"
 
 export const retryVoiceFirst = (q: Kept) => q.state === "stuck" && !!q.voiceHold
@@ -104,6 +104,9 @@ export function retryPreview(p: Project, q: Kept, tasks: KeptTask[], shown: Ques
         if (hold.kind === "siblingMerge") {
           kept.push(name + " · saved commit receipt")
           repeat.push(name + " · verify saved commit is on quest branch, archive recovery receipt, and start fresh")
+        } else if (isRetiredUnreceiptedRun(t)) {
+          if (t.parked?.branch || t.run?.branch) kept.push(name + " · saved branch")
+          repeat.push(name + " · verify quest branch preserves completed work, archive retired-worker record, and retry on a fresh worker")
         } else {
           if (t.parked || t.failedRepair) kept.push(name + " · saved edits")
           repeat.push(name + " · archive recovery record and retry from saved work")
@@ -157,7 +160,7 @@ export function retryPreview(p: Project, q: Kept, tasks: KeptTask[], shown: Ques
       t.workerRepairs, t.branchRetry, t.run?.started, t.run?.branch, t.run?.server, t.check?.started,
       t.providerRecovery, t.run?.thread, t.run?.ended, t.check?.thread, t.check?.ended,
       t.collisionRetry, t.sleepCopy, t.siblingCancelled, t.failedRepair, t.retainedRental, t.together,
-      t.recoveryHistory?.length, isLaunchEscalated(attemptKey(q, t))]),
+      t.recoveryHistory?.length, isLaunchEscalated(attemptKey(q, t)), isRetiredUnreceiptedRun(t)]),
   ])).digest("hex")
   return { ...result, confirmation }
 }

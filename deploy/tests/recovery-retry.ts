@@ -45,7 +45,8 @@ try {
     recordLaunchCancel,
   } = await import("../../src/engine/launch-backoff.ts")
   const { taskRecoveryHold, ownerRecoveryTasks, recoverHeldTasks } = await import("../../src/engine/recovery-retry.ts")
-  const { currentWait } = await import("../../src/engine/waits.ts")
+  const { taskStep } = await import("../../src/engine/part.ts")
+  const { currentWait, taskWaits } = await import("../../src/engine/waits.ts")
   const { launchBackoffState } = await import("../../src/engine/launch-backoff.ts")
   const { orders: questOrders } = await import("../../src/orders/quest.ts")
   const { forOwner } = await import("../../src/owner-view.ts")
@@ -795,6 +796,182 @@ try {
   }
 
   wakeSpy.mockRestore()
+
+  // =========================================================================
+  // (b7) Unreceipted failed repair on a retired rental (Q103 Task 11 loop)
+  // =========================================================================
+  {
+    const retiredWhy = "Missing the exact failed turn and final clean checkout receipt. Keep the refs and request a read-only ownership review."
+
+    // Build real branches for Q310 in the bare origin repo:
+    // - builder branch ichor/q310-4-36gpu with Task 4's commit + Task 11's pushed repair commit
+    // - quest branch ichor/q310 initially at qBaseCommit (missing Task 4's commit for negative test)
+    gitCmd(workPath, "checkout", "-b", "ichor/q310-4-36gpu", qBaseCommit)
+    writeFileSync(join(workPath, "q310-t4.txt"), "task 4 work\n")
+    gitCmd(workPath, "add", "q310-t4.txt")
+    gitCmd(workPath, "commit", "-m", "q310 task 4")
+    const q310BuilderCommit = gitCmd(workPath, "rev-parse", "HEAD")
+
+    writeFileSync(join(workPath, "q310-t11.txt"), "task 11 repair work\n")
+    gitCmd(workPath, "add", "q310-t11.txt")
+    gitCmd(workPath, "commit", "-m", "q310 task 11 partial repair")
+    const q310RepairCommit = gitCmd(workPath, "rev-parse", "HEAD")
+    gitCmd(workPath, "push", "origin", "ichor/q310-4-36gpu")
+
+    gitCmd(workPath, "checkout", "-b", "ichor/q310", qBaseCommit)
+    gitCmd(workPath, "push", "origin", "ichor/q310")
+    gitCmd(projectClone, "fetch", "origin")
+
+    const q310 = save("quest", {
+      id: "q310", n: 310, project: p.id, title: "Snooze questions until a time", goal: "Keep Snooze working",
+      state: "working", round: 2, starts: 4, at: made, began: made, commit: qBaseCommit,
+      events: [
+        { at: made, what: "posted" },
+        { at: made + 1, what: "began" },
+        { at: made + 20, what: "again", n: 11, server: "a37-f83e83", model, cause: "fault", why: "Missing dependency" },
+      ],
+    } as Kept) as Kept
+    const q310Task4 = save("task", {
+      id: "q310-4", n: 4, role: "builder", state: "done", quest: q310.id, tries: 1,
+      title: "Original builder", brief: "Build", after: [],
+      commit: q310BuilderCommit, proved: q310BuilderCommit,
+      run: {
+        server: "a37-f83e83", thread: "mcp:q310-t4", link: "", model,
+        branch: "ichor/q310-4-36gpu", started: made + 5, ended: made + 10,
+      },
+    } as KeptTask) as KeptTask
+    const q310Task11 = save("task", {
+      id: "q310-11", n: 11, role: "repair", state: "waiting", quest: q310.id, tries: 0,
+      title: "Repair failing proof", brief: "Repair failing proof", after: [],
+      together: true, tested: true,
+      run: {
+        server: "a37-f83e83", thread: "mcp:q310-t4", link: "", model,
+        branch: "ichor/q310-4-36gpu", started: made + 15, ended: made + 20, seen: "eh32", seenCount: 2,
+      },
+      parked: { thread: "mcp:q310-t4", branch: "ichor/q310-4-36gpu" },
+      providerRecovery: {
+        attempts: 0,
+        phase: "blocked",
+        why: retiredWhy,
+        server: "a37-f83e83",
+        branch: "ichor/q310-4-36gpu",
+        thread: "mcp:q310-t4",
+        started: made + 15,
+        token: "tok-q310",
+        retryAt: 1, // Expired backoff must not flicker phase to "checking" or rewrite the task.
+      },
+    } as KeptTask) as KeptTask
+
+    assert.equal(taskRecoveryHold(q310, q310Task11)?.kind, "provider")
+
+    // (1) Expired retryAt on an owner-held providerRecovery must NOT re-enter recoverProvider or mutate the task.
+    const beforePoll = get("task", q310Task11.id) as KeptTask
+    await taskStep(q310.id, q310Task11.id)
+    assert.equal(get("task", q310Task11.id), beforePoll, "expired retryAt on owner-held providerRecovery must not rewrite task")
+    assert.equal(taskWaits.get(q310Task11.id)?.owner, true)
+
+    // (2) Negative Git check: completed peer Task 4 commit is NOT yet on origin/ichor/q310 -> clean failure, zero mutation.
+    const negRetired = await recoverHeldTasks(p, q310, { by: ownerMe.id })
+    assert.equal(negRetired.ok, false)
+    if (!negRetired.ok) assert.match(negRetired.why, /not an ancestor/i)
+    assert.equal(get("task", q310Task11.id), beforePoll, "failed peer commit check must not mutate task")
+
+    // (3) Merge Task 4's commit onto origin/ichor/q310 (leaving Task 11's extra repair commit only on ichor/q310-4-36gpu).
+    gitCmd(workPath, "checkout", "ichor/q310")
+    gitCmd(workPath, "merge", "--no-ff", "-m", "merge task 4", q310BuilderCommit)
+    const q310Tip = gitCmd(workPath, "rev-parse", "HEAD")
+    gitCmd(workPath, "push", "origin", "ichor/q310")
+    gitCmd(projectClone, "fetch", "origin")
+
+    const q310RefsBefore = gitCmd(originPath, "for-each-ref", "--format=%(objectname) %(refname)")
+    const q310PreviewOut = questOrders["quest.retryPreview"]({ id: q310.id, what: "again", ticket: "tk-q310" }, ownerMe) as {
+      retryPreview: { output: string }
+    }
+    const q310Preview = JSON.parse(q310PreviewOut.retryPreview.output) as {
+      confirmation: string; kept: string[]; repeat: string[]; protected: string[]
+    }
+    assert.ok(q310Preview.kept.some(x => x.includes("Task 11")))
+    assert.ok(q310Preview.repeat.some(x => x.includes("retired-worker")))
+
+    const wakeSpy310 = spyOn(questsMod, "wakeTask").mockImplementation(() => {})
+    await questOrders.quest({ id: q310.id, what: "again", confirmation: q310Preview.confirmation }, ownerMe)
+    wakeSpy310.mockRestore()
+
+    const after310 = get("task", q310Task11.id) as KeptTask
+    assert.equal(after310.run, undefined, "retired unreceipted run must be detached")
+    assert.equal(after310.providerRecovery, undefined, "retired unreceipted providerRecovery must be cleared")
+    assert.equal(after310.together, undefined, "together flag must be cleared")
+    assert.deepEqual(after310.parked, { thread: "mcp:q310-t4", branch: "ichor/q310-4-36gpu" },
+      "remote branch exists so sanitized parked ref must be preserved for pickup")
+    assert.equal(after310.branchRetry, 1)
+    assert.equal(after310.recoveryHistory?.length, 1)
+    assert.equal(after310.recoveryHistory![0]!.verifiedTip, q310Tip)
+    assert.equal(after310.recoveryHistory![0]!.run?.server, "a37-f83e83")
+    assert.equal(after310.recoveryHistory![0]!.providerRecovery?.why, retiredWhy)
+    assert.equal(get("task", q310Task4.id), q310Task4, "completed builder Task 4 must remain untouched")
+    assert.equal(get("quest", q310.id)?.starts, 4, "q.starts must stay unchanged")
+    assert.equal(gitCmd(originPath, "for-each-ref", "--format=%(objectname) %(refname)"), q310RefsBefore,
+      "recoverHeldTasks itself must leave all remote Git refs untouched")
+    assert.equal(taskRecoveryHold(get("quest", q310.id) as Kept, after310), undefined,
+      "recovered task must no longer be held")
+
+    // (4) End-to-end taskStep after owner recovery: must NOT bounce back to retiredWhy,
+    //     and must pick up Task 11's pushed repair commit onto a new -parked branch and dispatch!
+    let launched: { base?: string; branch?: string } | undefined
+    const readySpy310 = spyOn(t3, "ready").mockImplementation(async () => {})
+    const startSpy310 = spyOn(t3, "start").mockImplementation(async (s, _p, x) => {
+      await x.beforeLookup?.()
+      await x.beforeSubmit?.()
+      launched = { base: x.base, branch: x.branch }
+      return { server: s.id, thread: "mcp:q310-fresh", link: "", model: x.model, branch: x.branch, started: Date.now() }
+    })
+    await taskStep(q310.id, q310Task11.id)
+    startSpy310.mockRestore()
+    readySpy310.mockRestore()
+
+    const running310 = get("task", q310Task11.id) as KeptTask
+    assert.equal(running310.state, "running",
+      `recovered task must dispatch instead of bouncing back (wait=${taskWaits.get(q310Task11.id)?.wait}, rec=${running310.providerRecovery?.why})`)
+    assert.equal(running310.providerRecovery, undefined)
+    assert.equal(running310.run?.thread, "mcp:q310-fresh")
+    assert.ok(launched?.base?.endsWith("-parked"), `expected pickup base ending in -parked, got ${launched?.base}`)
+    // Original branch ref must stay untouched and pickup ref must point to Task 11's pushed repair commit.
+    assert.equal(gitCmd(originPath, "rev-parse", "refs/heads/ichor/q310-4-36gpu"), q310RepairCommit)
+    assert.equal(gitCmd(originPath, "rev-parse", `refs/heads/${launched!.branch}-parked`), q310RepairCommit)
+
+    // (5) Retired unreceipted run when neither old remote branch nor parked ref exists -> clears parked so pickup does not fail.
+    gitCmd(workPath, "checkout", "-b", "ichor/q311", qBaseCommit)
+    gitCmd(workPath, "push", "origin", "ichor/q311")
+    gitCmd(projectClone, "fetch", "origin")
+
+    const q311 = save("quest", {
+      id: "q311", n: 311, project: p.id, title: "Missing old branch", goal: "Start fresh",
+      state: "working", round: 1, starts: 2, at: made, began: made, commit: qBaseCommit,
+    } as Kept) as Kept
+    const q311Task = save("task", {
+      id: "q311-5", n: 5, role: "repair", state: "waiting", quest: q311.id, tries: 0,
+      title: "Repair without remote branch", brief: "Repair", after: [], together: true,
+      run: {
+        server: "a37-dead99", thread: "mcp:q311-old", link: "", model,
+        branch: "ichor/q311-2-gone", started: made + 10, ended: made + 15, seenCount: 1,
+      },
+      parked: { thread: "mcp:q311-old", branch: "ichor/q311-2-gone", from: "a37-dead99" },
+      providerRecovery: {
+        attempts: 0, phase: "blocked", why: retiredWhy,
+        server: "a37-dead99", branch: "ichor/q311-2-gone", thread: "mcp:q311-old", started: made + 10,
+      },
+    } as KeptTask) as KeptTask
+    const wakeSpy311 = spyOn(questsMod, "wakeTask").mockImplementation(() => {})
+    const res311 = await recoverHeldTasks(p, q311, { by: ownerMe.id })
+    wakeSpy311.mockRestore()
+    assert.equal(res311.ok, true)
+    const after311 = get("task", q311Task.id) as KeptTask
+    assert.equal(after311.run, undefined)
+    assert.equal(after311.parked, undefined, "absent remote branch must clear parked so fresh worker starts cleanly from quest branch")
+    assert.equal(after311.providerRecovery, undefined)
+    assert.equal(after311.recoveryHistory?.length, 1)
+    assert.equal(after311.recoveryHistory![0]!.parked?.branch, "ichor/q311-2-gone")
+  }
 
   // =========================================================================
   // (c) Status, needs, glance & summary

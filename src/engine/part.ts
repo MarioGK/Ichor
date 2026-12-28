@@ -328,10 +328,11 @@ async function step(questId: string, id: string) {
     if (held) return wait(q, held, id)
     const cancelWait = activeLaunchBackoff(attemptKey(q, t))
     if (cancelWait) return wait(q, cancelWait, id)
-    if (t.providerRecovery?.retryAt && t.providerRecovery.retryAt > Date.now()) {
+    if (t.providerRecovery) {
       const rec = t.providerRecovery
       const isOwner = rec.phase === "blocked" && (rec.attempts >= 3 || isRecoveryReviewWait(rec.why))
-      return wait(q, isOwner ? { wait: rec.why, cause: "owner", owner: true } : rec.why, id)
+      if (isOwner) return wait(q, { wait: rec.why, cause: "owner", owner: true }, id)
+      if (rec.retryAt && rec.retryAt > Date.now()) return wait(q, rec.why, id)
     }
     if (t.parked && !pickupAllowed(q, t)) return
     let revision: string | undefined

@@ -3,6 +3,7 @@ import { unsentCorrectionForThread } from "../answer-delivery.ts"
 import { openQuestionForThread, unsentAnswerForThread } from "../ask.ts"
 import { gitRead } from "../git.ts"
 import { sameGitObjectFormat } from "../git-object-format.ts"
+import { parkedRef } from "../park.ts"
 import type { QuestDecision } from "../quest-decision.ts"
 import { isRecoveryReviewWait, type TaskRecoveryHold } from "../recovery-hold.ts"
 import { confirmWrite, get, save, taskForQuest } from "../store.ts"
@@ -89,6 +90,91 @@ export function ownerRecoveryTasks(q: Kept, tasks: KeptTask[]): KeptTask[] {
 
 export function hasOwnerRecoveryHold(q: Kept, tasks: KeptTask[]): boolean {
   return q.state === "working" && ownerRecoveryTasks(q, tasks).length > 0
+}
+
+/** True when a held task's ended run belongs to a permanently removed server with no sealed receipt to replay. */
+export function isRetiredUnreceiptedRun(t: KeptTask): boolean {
+  return !!t.run?.ended && !get("server", t.run.server) && !t.failedRepair && !t.sleepCopy && !t.parked?.siblingMerge
+}
+
+/** Verify that the quest branch preserves completed peer work and quest base before detaching a retired-worker run. */
+export async function verifyRetiredRunOnBranch(
+  p: Project,
+  q: Kept,
+  tasks: KeptTask[],
+  t: KeptTask,
+): Promise<{ ok: true; tip: string; hasRemoteWork: boolean } | { ok: false; why: string }> {
+  const questCommit = q.commit
+  if (questCommit && !commit(questCommit)) return { ok: false, why: "Quest base commit is invalid." }
+  const peerCommits: string[] = []
+  for (const peer of tasks) {
+    if (peer.id === t.id || peer.state !== "done" || !peer.commit) continue
+    const sameThread = !!t.run?.thread && peer.run?.thread === t.run.thread
+    const sameBranch = !!t.run?.branch && peer.run?.branch === t.run.branch
+    if (!sameThread && !sameBranch) continue
+    if (!commit(peer.commit)) return { ok: false, why: `Completed task ${peer.n} commit is invalid.` }
+    if (!peerCommits.includes(peer.commit)) peerCommits.push(peer.commit)
+  }
+  const B = branchOf(q)
+  const oldBranch = t.parked?.branch ?? t.run?.branch ?? ""
+  const parkThread = t.parked?.thread ?? t.run?.thread ?? ""
+  const parkRef = parkThread ? parkedRef({ thread: parkThread }) : ""
+  const script = `export GIT_NO_REPLACE_OBJECTS=1
+[ "$(git remote get-url origin)" = "$URL" ] || { echo @url; exit 0; }
+[ "$(git remote get-url --push origin)" = "$URL" ] || { echo @url; exit 0; }
+[ "$(git rev-parse --is-shallow-repository)" = false ] || { echo @shallow; exit 0; }
+refs=$(git ls-remote --refs origin "refs/heads/$B" \${OLD:+"refs/heads/$OLD"} \${PARKED:+"$PARKED"})
+line=$(printf '%s\\n' "$refs" | awk -v r="refs/heads/$B" '$2 == r')
+[ -n "$line" ] || { echo @missing; exit 0; }
+[ "$(printf '%s\\n' "$line" | wc -l | tr -d ' ')" = 1 ] || { echo @missing; exit 0; }
+tip=$(printf '%s\\n' "$line" | cut -f1)
+[ -n "$tip" ] || { echo @missing; exit 0; }
+git show -s --format=%H "$tip" >/dev/null
+if [ -n "$QUEST" ]; then
+  git merge-base --is-ancestor "$QUEST" "$tip" || { echo @quest; exit 0; }
+fi
+if [ -n "$PEERS" ]; then
+  while IFS= read -r c; do
+    [ -z "$c" ] && continue
+    git merge-base --is-ancestor "$c" "$tip" || { echo @peer; exit 0; }
+  done <<< "$PEERS"
+fi
+remote_work=0
+if [ -n "$OLD" ] && printf '%s\\n' "$refs" | awk -v r="refs/heads/$OLD" '$2 == r { found=1 } END { exit !found }'; then
+  remote_work=1
+elif [ -n "$PARKED" ] && printf '%s\\n' "$refs" | awk -v r="$PARKED" '$2 == r { found=1 } END { exit !found }'; then
+  remote_work=1
+fi
+printf '@ok %s %s\\n' "$tip" "$remote_work"`
+  const result = await gitRead(p, script, {
+    URL: p.url,
+    B,
+    QUEST: questCommit ?? "",
+    PEERS: peerCommits.join("\n"),
+    OLD: oldBranch,
+    PARKED: parkRef,
+  }, {
+    need: [...peerCommits, ...(questCommit ? [questCommit] : [])],
+    ...(t.repo && { repo: t.repo }),
+  }).catch(() => undefined)
+  if (!result || !result.ready || !result.ok || result.lost) {
+    return { ok: false, why: "Could not verify the quest branch in Git." }
+  }
+  const out = result.out.trim()
+  if (out === "@url") return { ok: false, why: "Repository origin URL does not match this workspace." }
+  if (out === "@shallow") return { ok: false, why: "Cannot verify recovery against a shallow clone." }
+  if (out === "@missing") return { ok: false, why: `Quest branch ${B} was not found on origin.` }
+  if (out === "@quest") return { ok: false, why: `Quest base commit is not an ancestor of origin/${B}.` }
+  if (out === "@peer") return { ok: false, why: `Completed builder commit is not an ancestor of origin/${B}.` }
+  if (!out.startsWith("@ok ")) return { ok: false, why: "Could not verify completed work on the quest branch." }
+  const parts = out.slice(4).trim().split(/\s+/)
+  const tip = parts[0] ?? ""
+  const remoteFlag = parts[1]
+  const refCommit = questCommit ?? peerCommits[0]
+  if (!commit(tip) || (refCommit && !sameGitObjectFormat(refCommit, tip)) || (remoteFlag !== "0" && remoteFlag !== "1")) {
+    return { ok: false, why: "Quest branch tip returned by Git is invalid." }
+  }
+  return { ok: true, tip, hasRemoteWork: remoteFlag === "1" }
 }
 
 /** Verify that the saved sibling-merge commit (and quest base commit when set) are ancestors of origin/$B. */
@@ -189,13 +275,25 @@ export async function recoverHeldTasks(
   if (recovering.has(q.id)) return { ok: false, why: "Recovery retry is already running for this quest." }
   recovering.add(q.id)
   try {
-    const snapshots = held.map(t => ({ t, hold: taskRecoveryHold(q, t)!, oldKey: attemptKey(q, t) }))
+    const snapshots = held.map(t => ({
+      t,
+      hold: taskRecoveryHold(q, t)!,
+      oldKey: attemptKey(q, t),
+      retiredUnreceipted: isRetiredUnreceiptedRun(t),
+    }))
     const verifiedTips = new Map<string, string>()
-    for (const { t, hold } of snapshots) {
-      if (hold.kind !== "siblingMerge") continue
-      const verified = await verifySiblingMergeOnBranch(p, q, t)
-      if (!verified.ok) return { ok: false, why: verified.why }
-      verifiedTips.set(t.id, verified.tip)
+    const remoteWork = new Map<string, boolean>()
+    for (const { t, hold, retiredUnreceipted } of snapshots) {
+      if (hold.kind === "siblingMerge") {
+        const verified = await verifySiblingMergeOnBranch(p, q, t)
+        if (!verified.ok) return { ok: false, why: verified.why }
+        verifiedTips.set(t.id, verified.tip)
+      } else if (retiredUnreceipted) {
+        const verified = await verifyRetiredRunOnBranch(p, q, tasks, t)
+        if (!verified.ok) return { ok: false, why: verified.why }
+        verifiedTips.set(t.id, verified.tip)
+        remoteWork.set(t.id, verified.hasRemoteWork)
+      }
     }
 
     // Recheck synchronously after async Git reads before mutating any record.
@@ -204,8 +302,9 @@ export async function recoverHeldTasks(
       return { ok: false, why: "This quest has changed. Open it again to review it." }
     }
     const tasksNow = tasksOf(q) as KeptTask[]
-    for (const { t, hold } of snapshots) {
-      if (taskForQuest(q.id, t.id) !== t || taskRecoveryHold(q, t)?.kind !== hold.kind) {
+    for (const { t, hold, retiredUnreceipted } of snapshots) {
+      if (taskForQuest(q.id, t.id) !== t || taskRecoveryHold(q, t)?.kind !== hold.kind ||
+          isRetiredUnreceiptedRun(t) !== retiredUnreceipted) {
         return { ok: false, why: "This quest has changed. Open it again to review it." }
       }
       const busyWhy = liveWorkReason(q, tasksNow, t)
@@ -213,7 +312,7 @@ export async function recoverHeldTasks(
     }
 
     const savedTasks: KeptTask[] = []
-    for (const { t, hold, oldKey } of snapshots) {
+    for (const { t, hold, oldKey, retiredUnreceipted } of snapshots) {
       const verifiedTip = verifiedTips.get(t.id)
       const entry = {
         at: Date.now(),
@@ -221,6 +320,7 @@ export async function recoverHeldTasks(
         kind: hold.kind,
         reason: hold.reason,
         ...(verifiedTip && { verifiedTip }),
+        ...(t.run && { run: t.run }),
         ...(t.parked && { parked: t.parked }),
         ...(t.workerRepairs && { workerRepairs: t.workerRepairs }),
         ...(t.siblingCancelled && { siblingCancelled: t.siblingCancelled }),
@@ -228,7 +328,17 @@ export async function recoverHeldTasks(
         ...(t.providerRecovery && { providerRecovery: t.providerRecovery }),
       }
       const siblingMerge = hold.kind === "siblingMerge"
+      const detachRetired = !siblingMerge && retiredUnreceipted
       const hasFailedRepairClaim = !!(t.providerRecovery as (KeptTask["providerRecovery"] & { failedRepair?: string }) | undefined)?.failedRepair
+      const parkedThread = t.parked?.thread ?? t.run?.thread
+      const parkedBranch = t.parked?.branch ?? t.run?.branch
+      const keptParked = detachRetired && remoteWork.get(t.id) && parkedThread
+        ? {
+            thread: parkedThread,
+            ...(parkedBranch && { branch: parkedBranch }),
+            ...(t.parked?.said && { said: t.parked.said }),
+          }
+        : undefined
       const next: KeptTask = {
         ...t,
         recoveryHistory: [...(t.recoveryHistory ?? []), entry].slice(-20),
@@ -248,17 +358,26 @@ export async function recoverHeldTasks(
               retryRun: undefined,
               providerRecovery: undefined,
             }
-          : {
-              ...(t.providerRecovery && {
-                providerRecovery: {
-                  ...t.providerRecovery,
-                  attempts: hasFailedRepairClaim ? 1 : 0,
-                  phase: "waiting" as const,
-                  why: "",
-                  retryAt: undefined,
-                },
+          : detachRetired
+            ? {
+                run: undefined,
+                parked: keptParked,
+                sleepCopy: undefined,
+                together: undefined,
+                retryRun: undefined,
+                providerRecovery: undefined,
+              }
+            : {
+                ...(t.providerRecovery && {
+                  providerRecovery: {
+                    ...t.providerRecovery,
+                    attempts: hasFailedRepairClaim ? 1 : 0,
+                    phase: "waiting" as const,
+                    why: "",
+                    retryAt: undefined,
+                  },
+                }),
               }),
-            }),
       }
       clearLaunchBackoff(oldKey)
       const saved = save("task", next) as KeptTask
