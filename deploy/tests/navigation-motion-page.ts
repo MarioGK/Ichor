@@ -80,14 +80,17 @@ const box = e => {
 }
 const effectStatus = () => window.__ichorEffects?.status()
 const describe = e => e && [e.tagName,e.className,e.dataset.nav,e.dataset.tab,e.dataset.group,e.dataset.god].filter(Boolean).join(".")
-window.begin = (hold=false,stable="",body="") => {
+window.begin = (hold=false,stable="",body="",settings=false) => {
   window.bodySelector=body
   window.runs=[]
   window.interruption=null
   window.hold=hold
   window.audioStart=effectStatus()?.audio.played || 0
   window.eventsStart=effectStatus()?.played.length || 0
-  window.fixed=[...document.querySelectorAll((innerWidth<760?".mn-phonebar":".mn-rail")+(stable?","+stable:""))]
+  // Desktop Settings and workspace setup replace the rail with their own list.
+  // Track the destination sidebar from its first frame and the app throughout.
+  window.shell=innerWidth<760?".mn-phonebar":settings?".st-side":".mn-rail"
+  window.fixed=[...document.querySelectorAll(".app,"+shell+(stable?","+stable:""))]
     .filter(e=>e.getClientRects().length).map(e=>[e,box(e)])
   window.shake=false
   window.overflow=false
@@ -95,6 +98,9 @@ window.begin = (hold=false,stable="",body="") => {
 begin()
 const check = () => {
   overflow ||= document.documentElement.scrollWidth > innerWidth+1
+  const nav=q(shell)
+  if (!nav?.getClientRects().length) shake=true
+  else if (!fixed.some(([e])=>e===nav)) fixed.push([nav,box(nav)])
   shake ||= fixed.some(([e,b])=>!e.isConnected || box(e).some((v,i)=>Math.abs(v-b[i])>1))
 }
 const animate=Element.prototype.animate
@@ -150,7 +156,7 @@ window.report=(panel,chosen)=>{
       !document.getAnimations().some(a=>a.id.startsWith("ichor-view-")) &&
       (!c || !c.e.isConnected || !(parseFloat(getComputedStyle(c.e).translate)||0)),
     audio:audio-audioStart,events:(effectStatus()?.played.length || 0)-eventsStart,shake,overflow,
-    focus:describe(document.activeElement)}
+    shell,focus:describe(document.activeElement)}
 }
 `
 
@@ -196,7 +202,8 @@ async function exercise(page: Page, width: number, live: Awaited<ReturnType<type
     direction: -1 | 0 | 1, opts: Options = {}) {
     return bounded(width + " " + action, 12000, (async () => {
       const picture = capture && !opts.interrupt && !opts.quiet
-      await evaluate(`begin(${!!picture},${js(opts.stable || "")},${js(opts.body || "")})`)
+      const settings = width>=1000 && panel.startsWith(".st-")
+      await evaluate(`begin(${!!picture},${js(opts.stable || "")},${js(opts.body || "")},${settings})`)
       if (picture) await shot(action+"-start")
       if (typeof trigger === "string") await click(trigger)
       else await trigger()
@@ -441,7 +448,8 @@ async function exercise(page: Page, width: number, live: Awaited<ReturnType<type
   await step("workspace-setup",workspace,phone?".st-side":".st-main[data-tab=general]",1,
     {ready:'location.pathname.startsWith("/lantern/settings")'})
   await step("workspace-models",'.st-tab[href$="/models"]',".st-main[data-tab=models]",1)
-  await menu("gods-from-setup")
+  if (phone) await menu("gods-from-setup")
+  else await step("setup-back",".st-back",messages,-1,{body:messages,ready:'visible(".mn-world-btn")'})
   await step("directory",".mn-world-btn",".wd-page",phone?1:-1,{body:".wd-gods"})
   await step("choose-god",".wd-god-row[data-god=harbor]",messages,1,{body:messages,ready:'visible("[data-msg=port]")'})
   await menu("gods-from-chat")
