@@ -42,7 +42,15 @@ async function tap(page: PageHandle, el: string) {
     await page.eval(`(${el}).scrollIntoView({block:'center',behavior:'instant'})`)
     await Bun.sleep(75)
     const start = await point()
+    const webkitTouch = page.engine === "webkit" && start[2]
+    if (webkitTouch) {
+      // WPE evaluates without awaiting promises. Observe paint after the
+      // chat ResizeObserver's scheduled layout before rechecking the hit.
+      await page.eval(`window.tapReady=false; requestAnimationFrame(() =>
+        requestAnimationFrame(() => { window.tapReady=true }))`)
+    }
     await Bun.sleep(75)
+    if (webkitTouch) await page.waitFor("window.tapReady", "paint after mobile scroll")
     const [x, y, mobile, clear] = await point()
     if (!clear || !start[3] || x !== start[0] || y !== start[1]) continue
     if (mobile) await page.touchTap!(x, y)
@@ -229,7 +237,14 @@ async function exercise(app: IchorApp, page: PageHandle, width: number) {
         // hello reconciliation, outbox replay and server acknowledgement.
         await page.eval(`(()=>{
           if (innerWidth < 600) {
-            (${last}).addEventListener("click", event => { window.choiceTapped=event.isTrusted }, {capture:true,once:true})
+            // Resolve the live button at dispatch, even if chat replaced the
+            // node between installing the socket probe and positioning the tap.
+            document.addEventListener("click", event => {
+              const button=event.target.closest("[data-option-btn]")
+              window.choiceTapped=event.isTrusted &&
+                button?.closest(".gask")?.dataset.question===${json("god:" + target!.id)} &&
+                button.dataset.optionBtn===${json(f.labels.at(-1))}
+            }, {capture:true,once:true})
           }
           const send=WebSocket.prototype.send
           let dropped
@@ -251,7 +266,10 @@ async function exercise(app: IchorApp, page: PageHandle, width: number) {
       }
       await tap(page, last)
       if (i === 0) {
-        if (width < 600) await page.waitFor("window.choiceTapped", "trusted tap on the last chat choice")
+        if (width < 600) {
+          await page.waitFor("window.choiceTapped !== undefined", "chat click after one touch")
+          assert.equal(await page.eval("window.choiceTapped"), true, "trusted tap on the last chat choice")
+        }
         await page.waitFor("window.interrupted", "first chat tap interrupted the outgoing reply")
         await page.waitFor("window.replayed", "same reply replayed on a new socket")
       }
