@@ -409,13 +409,16 @@ async function interruptions(page: Page) {
     // Reduced motion uses a static accent on the quest. The device override
     // restores the animated Angel scene and its own canvas.
     const painted=await page.waitFor<Frame>(anyway
-      ? 'starts[0]?.index==="3" && starts[0].quest==="q42" && progress()>.35 && frame()'
-      : `document.querySelector(".gq-page[data-quest=q42][data-reaction=review][data-reaction-still=true]") &&
-         frame(document.querySelector(".quest-reaction-overlay[data-reaction-kind=review]"))`,
+      ? 'starts[0]?.index==="3" && starts[0].quest==="q42" && progress()>.35 && document.querySelector("#effect canvas")?.width && frame()'
+      : `document.querySelector(".gq-page[data-quest=q42][data-state=judging][data-reaction=review][data-reaction-still=true]") &&
+         frame(document.querySelector("canvas.quest-reaction-overlay[data-reaction-kind=review]:not([data-reaction-notice])"))`,
       {label:anyway?"animated Angel review on q42":"still Angel review on q42"})
     check(painted.ink>0 && painted.pointer==="none","painted review with motion override "+anyway)
-    if (!anyway) check(await page.eval('!peak && !starts.length && statusNow().played.some(s=>s.questId==="q42" && s.name==="judge" && s.still)'),
-      "reduced review must stay still")
+    if (!anyway) {
+      await page.waitFor("idle()", {label:"still review cleanup"})
+      check(await page.eval('!peak && !starts.length && statusNow().played.some(s=>s.questId==="q42" && s.name==="judge" && s.still)'),
+        "reduced review must stay still")
+    }
   })
   for (const strength of ["none","strong"]) await run("sound "+strength,6,async live=>{
     // Exercise playback with a ready device. A cold audio process can take
