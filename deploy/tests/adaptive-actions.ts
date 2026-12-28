@@ -12,11 +12,6 @@ import type { Message, Quest, Question } from "../../src/types.ts"
 import { PlanQuestion } from "../../src/web/game/brainstorm-parts.tsx"
 import { GodQuestionView, replyToGod } from "../../src/web/game/god-question.tsx"
 import {
-  MIN_STICKY_OVERFLOW,
-  MIN_STICKY_VIEWPORT,
-  questionActionsMode,
-} from "../../src/web/game/question-actions.ts"
-import {
   QuestionCard,
   SECRET_CHOICES,
   SECRET_NOTICE,
@@ -54,8 +49,28 @@ const quest: Pick<Quest, "id" | "n" | "title" | "project"> = {
   project: "ichor",
 }
 
-// 1. Pure eligibility helper: tall/short, editing, keyboard, constrained height
+// 1. Ordinary single-part multi-select QuestionCard
 {
+  const html = render(createElement(QuestionCard, {
+    question: makeQuestion({ id: "q-act-multi" }),
+    quest,
+    owner: true,
+    connected: true,
+    onAnswer: () => true,
+  }))
+  assert.equal(count(html, /data-question-actions="/g), 1, "multi-select exposes one scoped action region")
+  assert.ok(html.includes('data-question-actions="flow"'), "SSR defaults action region to safe in-flow state")
+  assert.ok(html.includes('data-question-options=""'), "keeps existing data-question-options root")
+  assert.ok(html.includes('<span role="status">0 selected</span>'), "keeps live selection count")
+  assert.ok(html.includes('aria-label="Send selected answers"'), "keeps accessible Send control")
+  assert.ok(html.includes('class="gask-custom ib-context"'), "keeps custom-answer disclosure")
+}
+
+// 2. Pure eligibility helper: tall/short, editing, keyboard, constrained height
+{
+  // Check the rendered card first so the pre-feature revision fails on missing actions.
+  const { MIN_STICKY_OVERFLOW, MIN_STICKY_VIEWPORT, questionActionsMode } =
+    await import("../../src/web/game/question-actions.ts")
   const tall = {
     eligible: true,
     writing: false,
@@ -93,23 +108,6 @@ const quest: Pick<Quest, "id" | "n" | "title" | "project"> = {
     "flow",
     "unmeasured card stays in flow",
   )
-}
-
-// 2. Ordinary single-part multi-select QuestionCard
-{
-  const html = render(createElement(QuestionCard, {
-    question: makeQuestion({ id: "q-act-multi" }),
-    quest,
-    owner: true,
-    connected: true,
-    onAnswer: () => true,
-  }))
-  assert.equal(count(html, /data-question-actions="/g), 1, "multi-select exposes one scoped action region")
-  assert.ok(html.includes('data-question-actions="flow"'), "SSR defaults action region to safe in-flow state")
-  assert.ok(html.includes('data-question-options=""'), "keeps existing data-question-options root")
-  assert.ok(html.includes('<span role="status">0 selected</span>'), "keeps live selection count")
-  assert.ok(html.includes('aria-label="Send selected answers"'), "keeps accessible Send control")
-  assert.ok(html.includes('class="gask-custom ib-context"'), "keeps custom-answer disclosure")
 }
 
 // 3. Ordinary single-part single-choice QuestionCard (one-tap)
@@ -239,18 +237,17 @@ const quest: Pick<Quest, "id" | "n" | "title" | "project"> = {
     assert.ok(html.includes(TRY_AGAIN), `${kind} card keeps Try again`)
   }
 
-  for (const [label, extra] of [
-    ["guest", { owner: false }],
-    ["answered", { question: makeQuestion({ id: "q-act-ans", state: "answered", answer: "Alpha", by: "owner" }) }],
-    ["closed", { question: makeQuestion({ id: "q-act-cls", state: "closed", why: "Superseded" }) }],
+  for (const [label, owner, question] of [
+    ["guest", false, makeQuestion({ id: "q-act-guest" })],
+    ["answered", true, makeQuestion({ id: "q-act-ans", state: "answered", answer: "Alpha", by: "owner" })],
+    ["closed", true, makeQuestion({ id: "q-act-cls", state: "closed", why: "Superseded" })],
   ] as const) {
     const html = render(createElement(QuestionCard, {
-      question: makeQuestion({ id: `q-act-${label}` }),
+      question,
       quest,
-      owner: true,
+      owner,
       connected: true,
       onAnswer: () => true,
-      ...extra,
     }))
     assert.equal(count(html, /data-question-actions="/g), 0, `${label} card has no data-question-actions`)
   }
