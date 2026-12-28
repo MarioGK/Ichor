@@ -6,7 +6,15 @@ Comparing [deployment choices](capabilities.md#workspace) leaves release gates i
 
 For a [Grand Quest](planning.md), check each brief’s required proof and the integration test in the final dependent quest. Start leaves each workspace’s release policy in effect. Research-only quests return findings without a release.
 
+A [standing policy](automation.md#standing-policies) cannot approve delivery, change release gates or replace the Angel. For [administration changes](../../deploy/admin-policy-journey.ts), exercise both choices on isolated accounts. After authorized delivery, [verify the live version and health](operations.md), read Settings and compare active quest progress without creating a live policy or changing owner data.
+
 ## Build and prove
+
+For [Q137](https://ichor.mariogk.com/ichor/137), collect the following evidence on the joined revision before release.
+
+1. Regenerate the [handbook](README.md) and require a clean diff. Record commands, exit codes and redacted output for the isolated before-and-after checks, full TypeScript, startup, repository checks and phone audit.
+2. Have a separate reviewer who can see the images inspect the phone sheet and [policy screens](../../deploy/tests/policy-page.ts) in Chromium and WebKit at 360 and 390 px with touch and at 1440 px on desktop. Check [Confirm and Undo](../../deploy/tests/admin-receipt-page.ts) at receipt arrival and 350 ms after each tap with reduced motion at 360×700 and 390×700. Check visible failures, retained drafts, the title, close button and 44 px targets. Record any untried real-device checks.
+3. Give the redacted text evidence and visual findings to the independent OpenCode DeepSeek V4.1 Flash Angel for review. Keep the normal release and rollback checks.
 
 In **Quests**, open the quest and choose **Proof**. The global owner can also expand **Lv** and choose **Proof** from an [Angel review](../../src/web/game/board/reviews.ts). Each [promise row](../../src/wish-proof.ts) shows the owner’s exact words from the original wish or a later amendment alongside the evidence for that promise. Tap the row to inspect the result.
 

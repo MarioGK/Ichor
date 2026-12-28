@@ -27,6 +27,8 @@ function destination(link: string) {
 }
 
 const guidance: Record<string, string> = {
+  "setting.god.models.fallback": "Only Ask me (`ask`) can run under a [standing policy](automation.md#standing-policies).",
+  "setting.god.models.party": "A [standing policy](automation.md#standing-policies) can select only a reviewed, allowed and available Party route.",
   "control.policy.inspect": "Only the global owner can manage [standing policies](automation.md#standing-policies) in private workspace Settings.",
   "order.quest.retryPreview": "Workspace members can [preview a retry](recovery.md#preview-try-again) on a stuck quest. For a stopped quest, only the global owner or requester can retry. Confirmation in Ichor belongs to the viewer and the exact quest and task state they reviewed.",
   "order.brainstorm.reviewed": "Only the draft author can record a [Plan first comparison](planning.md#compare-reviews-before-start). The review stays out of shared chat.",

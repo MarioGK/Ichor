@@ -14,6 +14,8 @@ The server binds the signed-in person, workspace, request source, device and tur
 
 For a consequential change, check the workspace, target, old and new values and consequences. Human confirmation applies once to that exact preview and revision. If anything changes, review a fresh preview. Inspection and previews alone change nothing. For a protected step, follow the stated reason and open the original control for its required approval.
 
+Only the global owner can send a [private policy draft](../../src/admin/mcp-policy.ts) and authorize its exact terms in [Standing policies](automation.md#standing-policies). A project Owner cannot grant this authority. The service rechecks the owner and workspace at execution even after the page closes. Sign-in, keys, spending, rentals and owner data deletion stay outside policy authority. Use protected Settings or the original approval flow for those actions. Release gates still apply. See [policy access checks](../../deploy/tests/policy-management.ts).
+
 Only the requester receives personal results and private change history through an authenticated private connection. They stay out of shared chat. Results and history exclude raw orders, keys, credentials and the owner bearer token. See [how to verify or undo a change](recovery.md#verify-an-administrative-change).
 
 See [connection identity](../../src/admin/origin.ts), [control access](../../src/capabilities/access.ts), [permission checks](../../src/allow.ts), [preview checks](../../deploy/tests/capability-preview.ts) and [live role checks](../../deploy/tests/project-owner-live.ts). For an example of a write, compare the [deadline handler](../../src/orders/quest-deadline.ts) with the [role and revision checks](../../deploy/tests/quest-deadline-store.ts).

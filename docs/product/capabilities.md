@@ -282,9 +282,10 @@ The [read-only registry](../../src/capabilities/registry.ts) supports [inspectio
 ### When a model has reached its limit or is busy
 Choose when another model can take over.
 - **Where** `#w/{project}/setup/models/fallback` · workspace · member
+- **Access** Only Ask me (`ask`) can run under a [standing policy](automation.md#standing-policies).
 - **Choices** Only with a rule · Ask me · Go on with another
 - **Effect** Ask me waits for a choice or recovery. Clearing switches only for a matching rule without an explicit override. Automatic can borrow another role’s model except for Angel reviews.
-- **Risk** consequential · **Reversibility** undo · **Policy eligible** no
+- **Risk** consequential · **Reversibility** undo · **Policy eligible** yes
 - **Sources** `order.project:fallback`, `setting.god.models.fallback`
 
 <a id="setting.god.models.god"></a>
@@ -336,6 +337,7 @@ Plans a quest and leads its party.
 ### The party
 Builds and tests. It does most of the work.
 - **Where** `#w/{project}/setup/models/party` · workspace · member
+- **Access** A [standing policy](automation.md#standing-policies) can select only a reviewed, allowed and available Party route.
 - **Choices** No fixed list
 - **Effect** This one uses most of your quota.
 - **Risk** consequential · **Reversibility** undo · **Policy eligible** yes

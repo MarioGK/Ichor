@@ -15,7 +15,7 @@ On December 27, 2026, the owner chose option C for [quest 131](https://ichor.mar
 
 The campaign approves autonomous administration only within explicitly authorized scoped policies and budgets. The God may then optimize within the owner’s workspace, allowed actions, conditions and duration without a fresh request for each change. No standing policy is enabled by default. This gives no approval for spending, key operations, sign-in changes, deletion of owner data or bypassing release gates.
 
-Quest 131 delivers a [read-only registry](capabilities.md) for finding, inspecting and comparing controls. [Q134](https://ichor.mariogk.com/ichor/134) applies this approval to [authorized execution and private results](access.md#who-can-change-a-control), verification and recovery. God chat integration (Q135) and standing policy controls (Q136) are separate future work. Q134 enables neither.
+Quest 131 delivers a [read-only registry](capabilities.md) for finding, inspecting and comparing controls. [Q134](https://ichor.mariogk.com/ichor/134) applies this approval to [authorized execution and private results](access.md#who-can-change-a-control), verification and recovery. God chat integration (Q135) supports [one-off requests](conversation.md#manage-a-setting-in-god-chat). The standing policy controls (Q136) let the global owner review and authorize [Party replacement or Ask me fallback](automation.md#standing-policies). [Q137](https://ichor.mariogk.com/ichor/137) connects these terms to the background scheduler under the same approval. The campaign decision itself activates no policy.
 
 ## Verify an administrative change
 
@@ -31,6 +31,8 @@ See [device requests and replies](../../src/admin-device-protocol.ts), [manual S
 ## Interrupted administration
 
 If a change is uncertain, check the setting before making another edit. Recovery can restore a missing receipt from a confirmed write and independent read-back for that operation. It never repeats the change. After three automatic checks without proof, the result stays uncertain. Undo requires the exact verified revision, even if a later edit restored the same value.
+
+For a [standing policy](automation.md#standing-policies), open **History** and compare the attempt with **Models**. On restart, [reconciliation](../../src/policies/execute.ts) checks the journal without dispatching the change again. An unresolved reservation still consumes budget and blocks another attempt in the workspace. Restart discards continuity of observations but keeps the episode. Pause before Undo if you also want to stop future changes. Undo neither refunds the reservation nor resets the episode. See [interruption checks](../../deploy/tests/policy-write-guards.ts).
 
 See the [private journal](../../src/admin/journal.ts) and [restart checks](../../deploy/tests/admin-recovery.ts).
 

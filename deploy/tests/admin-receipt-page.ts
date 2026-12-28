@@ -496,6 +496,7 @@ async function runScenario(driver: Driver, failures: string[]) {
   await driver.waitFor(`!!document.querySelector('[data-admin-receipt="rcpt-conf-1"][data-admin-status="undone"]')`, `${prefix} undo receipt arrival`)
   const undoArrival = await inspect()
   checkClearHeader(failures, `${prefix} undo-arrival`, undoArrival, { expectStatus: "Change undone." })
+  await driver.shot(`${prefix}-undo-arrival.png`)
 
   await driver.waitFor(`performance.now() - window.__undoTapAt >= 350`, `${prefix} 350ms after Undo`)
   const undo350 = await inspect()
