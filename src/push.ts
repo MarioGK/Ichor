@@ -7,6 +7,7 @@ import { wish } from "./god.ts"
 import { inInbox, openNeeds, type Need, type NeedAnswer, type NeedKind } from "./needs.ts"
 import { privateTable } from "./private-store.ts"
 import { orders as questOrders } from "./orders/quest.ts"
+import { observeWatches, watchAlert, watchTag, type WatchRef } from "./quest-watch-push.ts"
 import { quickAnswers } from "./quick-answer.ts"
 import { belongs, godsOf } from "./access.ts"
 import { seen } from "./member.ts"
@@ -803,7 +804,8 @@ export function setPrefs(me: Me, endpoint: string, patch: Record<string, unknown
   pushDevices.set(d.id, { ...d, session: me.session, tz: zone, prefs: savePrefsJson(prefs) })
   const due = quietUntil(now, zone, prefs) ?? now
   for (const [k, r] of pushQueue.entries()) {
-    if (r.device === d.id && r.kind === "called" && r.tries === 0) pushQueue.set(k, { ...r, due })
+    if (r.device === d.id && r.kind === "watch" && !prefs.live) pushQueue.del(k)
+    else if (r.device === d.id && (r.kind === "called" || r.kind === "watch") && r.tries === 0) pushQueue.set(k, { ...r, due })
   }
   return prefs
 }
@@ -1061,6 +1063,21 @@ function onMessage(m: Message) {
   }
 }
 
+function queueWatch(ref: WatchRef, now: number) {
+  const tag = watchTag(ref)
+  for (const d of pushDevices.all()) {
+    if (d.user !== ref.user || pushQueue.has(queueKey(d.id, tag)) || pushTold.has(toldKey(d.id, tag))) continue
+    const me = live(d.session)
+    if (!me || me.id !== d.user) continue
+    const prefs = parsePrefs(d.prefs, me.owner)
+    if (!prefs.live) continue
+    // Preserve the ordinary delivery batch, including its retries and recipient checks.
+    if (ref.what === "delivered" && (pushQueue.has(queueKey(d.id, "live-" + ref.quest)) ||
+        pushTold.has(toldKey(d.id, "live:" + ref.quest)))) continue
+    putQueue(d.id, tag, JSON.stringify(ref), "watch", quietUntil(now, d.tz, prefs) ?? now, 0)
+  }
+}
+
 function onChange(c: Change) {
   rev++
   if ("gone" in c) {
@@ -1068,6 +1085,7 @@ function onChange(c: Change) {
     else if (c.kind === "message") seenMessages.delete(c.gone)
   } else if (c.kind === "quest") onQuest(c.doc)
   else if (c.kind === "message") onMessage(c.doc)
+  if (["quest", "task", "project", "user"].includes(c.kind)) observeWatches(nowFn(), queueWatch, c)
   if (["quest", "task", "message", "settings", "project", "user"].includes(c.kind)) {
     // Manual flushes supply their own clock. Still observe settlements between them.
     reconcileNeeds(pushDevices.all(), liveLoop ? nowFn() : undefined)
@@ -1151,6 +1169,7 @@ function reconcileNeeds(devices: DeviceRow[], now?: number) {
 export async function flushOnce(now = nowFn(), sender: typeof send = send) {
   const keys = await loadKeys()
   const devices = pushDevices.all()
+  observeWatches(now, queueWatch, "tick")
   const { needs, openSet, seen } = reconcileNeeds(devices, now)
   const revision = rev
   const subject = https ? origin : "mailto:ichor@example.com"
@@ -1302,12 +1321,13 @@ export async function flushOnce(now = nowFn(), sender: typeof send = send) {
     }
   }
 
-  // 3. Deliver due `called` notifications.
-  const dueCalled = pushQueue.all()
-    .filter(r => r.kind === "called" && r.due <= now)
+  // 3. Rebuild individual notifications from current, authorized documents.
+  const individual = pushQueue.all()
+    .filter(r => r.kind === "watch" || (r.kind === "called" && r.due <= now))
     .sort((a, b) => a.due - b.due)
-    .slice(0, 50)
-  for (const row of dueCalled) {
+  let remaining = 50
+  for (const row of individual) {
+    if (pushQueue.get(queueKey(row.device, row.tag)) !== row) continue
     const flightKey = `call:${row.device}:${row.tag}`
     if (inFlight.has(flightKey)) continue
     inFlight.add(flightKey)
@@ -1316,32 +1336,53 @@ export async function flushOnce(now = nowFn(), sender: typeof send = send) {
       const host = d ? pushHost(d.endpoint) : undefined
       if (!d || !host) { dropExact(row); continue }
       const me = live(d.session)
-      if (!me || me.id !== d.user || me.owner) { dropExact(row); continue }
-      let data: { ref?: string; id?: string }
-      try { data = JSON.parse(row.payload) as { ref?: string; id?: string } } catch { dropExact(row); continue }
-      const prefs = parsePrefs(d.prefs, false)
-      if (!prefs.called) { dropExact(row); continue }
+      if (!me || me.id !== d.user) { dropExact(row); continue }
+      const prefs = parsePrefs(d.prefs, me.owner)
+      let built: { payload: AlertPayload; urgency: Urgency } | undefined
+      let receipt: string, projectId: string
+      if (row.kind === "watch") {
+        let ref: WatchRef
+        try { ref = JSON.parse(row.payload) } catch { dropExact(row); continue }
+        if (!prefs.live || !ref || watchTag(ref) !== row.tag ||
+            (ref.what === "delivered" && (pushQueue.has(queueKey(d.id, "live-" + ref.quest)) ||
+              pushTold.has(toldKey(d.id, "live:" + ref.quest))))) { dropExact(row); continue }
+        const alert = watchAlert(me, ref, now, row.due > now)
+        if (!alert) { dropExact(row); continue }
+        if (alert === "pending") continue
+        receipt = row.tag
+        projectId = ref.project
+        built = { payload: { ...alert, tag: row.tag, badge: badgeOf(me), kind: "live" }, urgency: "normal" }
+      } else {
+        if (me.owner || !prefs.called) { dropExact(row); continue }
+        let data: { id?: string }
+        try { data = JSON.parse(row.payload) } catch { dropExact(row); continue }
+        const message = data?.id && get("message", data.id)
+        const project = message && get("project", message.project)
+        if (!message || !project || row.tag !== `call-${project.id}` ||
+            (!calledUsers(project, message.text).has(me.id) && answers(message, me) !== me.id)) {
+          dropExact(row)
+          continue
+        }
+        receipt = `called:${message.id}`
+        projectId = project.id
+        built = buildCalledPayload(me, message.id)
+      }
+      if (!built || pushTold.has(toldKey(d.id, receipt))) { dropExact(row); continue }
       const until = quietUntil(now, d.tz, prefs)
       if (until !== undefined) { rescheduleExact(row, until, row.tries); continue }
-      if (isVisible(d.id, now)) { dropExact(row); continue }
-      const message = data?.id && get("message", data.id)
-      const project = message && get("project", message.project)
-      if (!message || !project || row.tag !== `call-${project.id}` ||
-          (!calledUsers(project, message.text).has(me.id) && answers(message, me) !== me.id)) {
+      if (isVisible(d.id, now)) {
+        if (row.kind === "watch") putTold(d.id, receipt, now, now, "", { project: projectId })
         dropExact(row)
         continue
       }
-      const receipt = `called:${message.id}`
-      if (pushTold.has(toldKey(d.id, receipt))) { dropExact(row); continue }
-      const built = buildCalledPayload(me, message.id)
-      if (!built) { dropExact(row); continue }
+      if (remaining-- <= 0) break
       const status = await sender(
         { endpoint: d.endpoint, p256dh: d.p256dh, auth: d.auth },
         JSON.stringify(inWords(me, built.payload)),
         { keys, subject, tag: built.payload.tag, urgency: built.urgency },
       )
       if (status >= 200 && status < 300) {
-        putTold(d.id, receipt, now, now, "", { project: project.id })
+        if (pushDevices.get(d.id)?.user === d.user) putTold(d.id, receipt, now, now, "", { project: projectId })
         dropExact(row)
       } else if (status === 404 || status === 410) {
         console.error("Push:", host, status)
@@ -1408,6 +1449,7 @@ export async function start(loop = true, clock: () => number = Date.now) {
     seenMessages.clear()
     for (const q of all("quest")) questStates.set(q.id, q.state)
     for (const m of all("message")) seenMessages.add(m.id)
+    observeWatches(nowFn(), queueWatch, "start")
     unlisten = listen(onChange)
   }
   if (loop) {
