@@ -449,7 +449,7 @@
   .gask-form > .gask-actions .gk-btn { width: 100%; }
 }
 
-/* Shared by the plan in Inbox and God questions in Inbox and Atlas. */
+/* Shared by plans and God questions in Inbox. */
 .ib-context > summary::-webkit-details-marker { display: none; }
 .ib-context > summary {
   display: flex;

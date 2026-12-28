@@ -29,19 +29,15 @@ import {
   type QuestState as SigilQuestState,
   type SubjectId,
 } from "../sigil/quest.ts"
+import { extendedUiIcon } from "../sigil/icons-more.ts"
 import { relic, RELIC_SHOWCASE, type RelicSpec } from "../sigil/relics.ts"
 import {
   angel,
   angel256,
-  citadel,
   emptyScene,
-  type CitadelStage,
-  type CitadelState,
   type EmptySceneName,
 } from "../sigil/world.ts"
 import type { Doing, QuestGlance, Tone } from "../types.ts"
-
-export type CitadelHealth = CitadelState
 
 export const svgToDataUrl = svgUrl
 
@@ -86,7 +82,7 @@ export function toneToSigilState(tone?: Tone, stateText?: string): SigilQuestSta
   return "building"
 }
 
-// A title appears in chat, the board and the map. Cache only its artwork, never its live state.
+// A title appears in chat and on the board. Cache only its artwork, never its live state.
 const titleArt = new Map<string, Omit<QuestSigilSpec, "state">>()
 
 /** Picks a fitting deterministic (subject, act, ground, state) for any quest from its title/gets/id. */
@@ -209,7 +205,6 @@ export type SigilBaseRole =
   | FrameKind
   | Doing["kind"]
   | "quest"
-  | "citadel"
   | "angel"
   | "relic"
   | "empty"
@@ -238,8 +233,6 @@ export type SigilFrameViewProps = {
   }
   being?: string | number
   beingState?: BeingState
-  citadelStage?: CitadelStage
-  citadelHealth?: CitadelHealth
   judgeState?: JudgeState
   relic?: RelicSpec
   emptyKind?: EmptySceneName | "quests" | "heroes" | "trophies"
@@ -259,7 +252,6 @@ const FRAME_STROKES: Record<Tone, string> = {
  * Unified forged SVG art frame:
  * - kind="quest": pure questSigil() from src/web/game/sigil/quest.ts (state baked into frame, small & large)
  * - kind="leader"|"builder"|"checker"|"judge": pure beingSvg() from src/web/game/sigil/being.ts (state shown by eyes & light planes, NO corner red bobble)
- * - kind="citadel"|"workspace": pure citadel() from src/web/game/sigil/world.ts
  * - kind="angel": pure angel() / angel256() from src/web/game/sigil/world.ts
  * - kind="relic": pure relic() from src/web/game/sigil/world.ts
  * - kind="empty": pure emptyScene() from src/web/game/sigil/world.ts
@@ -280,8 +272,6 @@ export function SigilFrameView({
   quest,
   being,
   beingState,
-  citadelStage = 4,
-  citadelHealth,
   judgeState = "fighting",
   relic: relicProp = RELIC_SHOWCASE.pages,
   emptyKind = "no-quests",
@@ -322,11 +312,9 @@ export function SigilFrameView({
       const url = beingReady ? drawn(["being", beingCanonicalId, level ?? 1, st, wearer, theme, size], render) : svgToDataUrl(render())
       return { url, w: size, h: size, isLive: st === "won" }
     }
-    if (kind === "citadel" || kind === "workspace") {
-      const health: CitadelHealth = citadelHealth ?? (tone === "bad" ? "cracked" : "whole")
-      const w = Math.round(size * (160 / 112))
-      const svg = citadel(citadelStage, health, { tone: theme, active: active ?? tone !== "calm", size: w })
-      return { url: svgToDataUrl(svg), w, h: size, isLive: tone === "done" }
+    if (kind === "workspace") {
+      const svg = extendedUiIcon("workspace", { tone: theme, size })
+      return { url: svgToDataUrl(svg), w: size, h: size, isLive: tone === "done" }
     }
     if (kind === "angel") {
       const svg = size >= 96
@@ -350,7 +338,7 @@ export function SigilFrameView({
       return { url: svgToDataUrl(svg), w, h: size }
     }
     return null
-  }, [beingReady, wearer, spec, subjectReady, src, vacant, kind, isBeingKind, beingCanonicalId, tone, theme, size, beingState, active, level, citadelHealth, citadelStage, judgeState, relicProp, emptyKind])
+  }, [beingReady, wearer, spec, subjectReady, src, vacant, kind, isBeingKind, beingCanonicalId, tone, theme, size, beingState, active, level, judgeState, relicProp, emptyKind])
 
   const litGlow = glow ?? (art?.isLive || tone === "done")
 

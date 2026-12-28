@@ -72,7 +72,9 @@ export function writeQuest(now: Kept, change: Partial<Kept>, ...events: Event[])
   // Re-enter through the normal queue so admission, locks and owner decisions still apply.
   // A log line, load update or new wait reason alone must never start a polling loop.
   if (saved.state !== now.state || (saved.priority ?? "normal") !== (now.priority ?? "normal")
-    || events.some(e => e.what === "done")
+    // A short turn may already have finished before its thread was saved.
+    // Observe it once now, then rely on normal end notifications and polling.
+    || events.some(e => e.what === "done" || e.what === "leader" || e.what === "begun" || e.what === "judge")
     || (saved.state === "judging" && (saved.commit !== now.commit || saved.provedCommit !== now.provedCommit))) wakeEngine()
   return saved
 }
