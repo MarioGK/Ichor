@@ -1,3 +1,4 @@
+import { checkout } from "./repair-admission.ts"
 import { run } from "./servers.ts"
 import type { Server } from "./types.ts"
 
@@ -95,7 +96,10 @@ ref="refs/heads/$BRANCH"
 git check-ref-format "$ref"
 workspace
 exec 9>>"$d.lock"
-flock -n 9
+flock -n -E 42 9 || {
+  if [ "$?" = 42 ]; then echo @checkout-busy; fi
+  exit 1
+}
 snapshot() {
   local list path head refs
   workspace || return 1
@@ -137,12 +141,14 @@ echo @saved
 
 export async function checkSavedThread(
   s: Server, projectId: string, branch: string, worktreePath: string | null | undefined, commit?: string,
-): Promise<{ ok: true } | { ok: false; why: string }> {
+): Promise<{ ok: true } | { ok: false; why: string; deferred?: true }> {
   const fail = { ok: false as const, why: "Could not verify a clean work folder and saved commits on origin" }
   if (!/^[\w.-]+$/.test(projectId) || projectId === "." || projectId === ".." ||
       !/^ichor\/[\w.-]+$/.test(branch) || (commit !== undefined && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)) ||
       (worktreePath != null && (!worktreePath.startsWith("/") || /[\0\r\n\t]/.test(worktreePath)))) return fail
-  const r = await run(s, verify, { ID: projectId, BRANCH: branch, WT: worktreePath ?? "", COMMIT: commit ?? "" })
+  const r = await checkout(s, projectId, () => run(s, verify, { ID: projectId, BRANCH: branch, WT: worktreePath ?? "", COMMIT: commit ?? "" }))
     .catch(() => undefined)
+  if (!r || r.lost || r.notStarted || (!r.ok && !r.err && r.out.trim() === "@checkout-busy"))
+    return { ...fail, deferred: true }
   return r?.ok && !r.lost && r.out.trim() === "@saved" && !r.err ? { ok: true } : fail
 }

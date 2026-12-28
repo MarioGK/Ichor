@@ -352,7 +352,7 @@ export async function inspectWorkerTurn(s: Server, thread: string) {
   if ("thread" in d && d.thread.threadId === thread) return d
 }
 
-export type ThreadInfo = { ok: true; thread: ShownThread } | { ok: false; gone: boolean; why: string }
+export type ThreadInfo = { ok: true; thread: ShownThread } | { ok: false; gone: boolean; why: string; unavailable?: true }
 
 /** Fresh details of one thread via `t3 thread show`. */
 export async function threadInfo(s: Server, thread: string, strict = true): Promise<ThreadInfo> {
@@ -363,7 +363,7 @@ export async function threadInfo(s: Server, thread: string, strict = true): Prom
     }
     return { ok: true, thread: d.thread }
   }
-  if (d.lost) return { ok: false, gone: false, why: "Thread details unavailable" }
+  if (d.lost || d.notStarted) return { ok: false, gone: false, unavailable: true, why: "Thread details unavailable" }
   return { ok: false, gone: GONE.test(said(d)), why: short(d) }
 }
 
