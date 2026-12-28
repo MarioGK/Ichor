@@ -8,6 +8,10 @@ import { conns, keysTable, sendFrame, VALID_ID, type Conn } from "./machine-stat
 
 const active = new WeakMap<Conn, number>()
 
+export function researching(conn: Conn) {
+  return (active.get(conn) ?? 0) > 0
+}
+
 function permitted(conn: Conn) {
   const s = get("server", conn.server)
   return !automationPaused && conn.welcomed && !conn.updating && conns.get(conn.server) === conn
