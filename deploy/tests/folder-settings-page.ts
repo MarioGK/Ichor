@@ -261,12 +261,10 @@ async function deniedOrders(url: string, user: string, home: string) {
             && !projects.some(id => raw.includes(localText(id))), user + " received private file data")
           if (frame.me) {
             assert.equal(frame.me.id, user)
-            assert.equal(frame.me.role, user === "guest" ? "guest" : "member")
-            if (user !== "guest") {
-              const harbor = frame.docs.project.find((p: { id: string }) => p.id === "harbor")
-              assert.ok(harbor, user + " must belong to Harbor")
-              assert.equal(!!harbor.owners?.includes(user), user === "lead", "project Owner fixture")
-            }
+            assert.equal(frame.me.role, "member")
+            const harbor = frame.docs.project.find((p: { id: string }) => p.id === "harbor")
+            assert.ok(harbor, user + " must belong to Harbor")
+            assert.equal(!!harbor.owners?.includes(user), user === "lead", "project Owner fixture")
           } else if (frame.ack) {
             assert.equal(frame.ack, String(next))
             assert.equal(frame.wrong, "Only the owner can do that.", `${user} request ${next}`)
@@ -282,14 +280,29 @@ async function deniedOrders(url: string, user: string, home: string) {
 async function restricted(page: Page, width: number, url: string, user: string) {
   const { wait, fill } = controls(page, width)
   await page.cdp("Network.setCookie", { name: "ichor", value: user, url })
-  await page.goto(url + "/#settings/folder")
-  await wait(user + " restricted Settings", q(".st-side"))
   const hidden = async (where: string) => {
     assert.ok(await page.eval(`!${q([primary, tab, '.mn-rail [data-nav^="folder"]', 'a[href^="#folder"]',
       ".god-files", ".folder-column", ".folder-editor", ".folder-read"].join(","))} &&
       !/Private notes for|Shared library original|Unpublished Harbor edit|Unsaved library draft/.test(document.body.innerText +
         [...document.querySelectorAll("textarea")].map(e => e.value).join(" "))`), `${width}px ${user} private content or controls at ${where}`)
   }
+  // A signed-in account without a workspace is refused before the live socket opens.
+  if (user === "guest") {
+    const response = await fetch(url + "/live", { headers: { cookie: "ichor=" + user, origin: url } })
+    assert.equal(response.status, 403, "guest must be denied before receiving any documents or sending orders")
+    assert.equal(await response.text(), "You belong to no God of this Ichor.")
+    for (const path of ["settings/folder", "folder", "folder/local/harbor", "folder/local/cinder",
+      "folder/" + sharedPath, "folder/" + encodeURIComponent(sharedPath)]) {
+      await page.goto("about:blank")
+      await page.goto(url + "/#" + path)
+      await wait("guest denied at " + path, contains('[data-gate="nogod"] .gt-subtitle', "No God yet"))
+      assert.equal(await page.eval(`!!${q(".app, .st-side, .st-search")}`), false, "guest reached the application at " + path)
+      await hidden(path)
+    }
+    return
+  }
+  await page.goto(url + "/#settings/folder")
+  await wait(user + " restricted Settings", q(".st-side"))
   await hidden("Settings")
   await fill(".st-search input", "folder")
   await wait(user + " search completed", q(".st-hits,.st-none"))
@@ -333,6 +346,10 @@ for (const width of widths) {
   try {
     for (const user of accounts.slice(1)) {
       await run(page => restricted(page, width, isolated.url, user))
+      if (user === "guest") {
+        console.log(`${width}px guest: Settings and folder bookmarks gated, /live refused with 403 before reads or edits`)
+        continue
+      }
       await deniedOrders(isolated.url, user, isolated.home)
       console.log(`${width}px ${user}: Settings, search and direct access hidden, local and shared reads and edits refused`)
     }
