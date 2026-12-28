@@ -11,10 +11,11 @@
  * - Guest isolation (no Watch, no deadline, no EtaLine, zero quest.watch orders)
  * - Unknown ETA, long names, completed quest unwatch, unchanged next actions/history controls
  * - serveModule harness for EtaLine revision cases & QuestDeadlineRow blockerN warning
- * - Deterministic --capture=before / --capture=after screenshots at 360, 390, and 1440 px
+ * - --capture=paired (or --capture=before / --capture=after) screenshots at 360, 390, and 1440 px
  */
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { execFileSync } from "node:child_process"
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { isPage } from "../../src/address.ts"
@@ -22,12 +23,13 @@ import { god, leader, part, quest, type Docs } from "../fake-live.ts"
 import { findChromium, serveModule, withPage, type Page } from "../page-kit.ts"
 import { freePort } from "../side.ts"
 
-const capture = process.argv.find(a => a.startsWith("--capture="))?.slice(10)
-if (capture && capture !== "before" && capture !== "after") {
-  throw new Error("Use --capture=before or --capture=after")
+const mode = process.argv.find(a => a.startsWith("--capture="))?.slice(10)
+if (mode && !["before", "after", "paired"].includes(mode)) {
+  throw new Error("Use --capture=before, --capture=after or --capture=paired")
 }
 
-const SHOT_DIR = join(homedir(), "ichor", "shots", "quest-watch")
+const capture = mode === "paired" ? "after" : mode
+const SHOT_DIR = join(process.env.SHOTS || join(homedir(), "ichor", "shots"), "quest-watch")
 const VIEWPORTS = [
   { name: "360", width: 360, height: 800, scale: 2, mobile: true, touch: true },
   { name: "390", width: 390, height: 844, scale: 3, mobile: true, touch: true },
@@ -139,10 +141,10 @@ async function checkPureHelpers() {
   return epochToLocalInput
 }
 
-const chromeBin = findChromium()
+const chromeBin = findChromium() ?? Bun.which("google-chrome") ?? Bun.which("chromium") ?? undefined
 if (!chromeBin) {
   await checkPureHelpers()
-  if (process.env.ICHOR_REQUIRE_CHROME === "1") {
+  if (capture || process.env.ICHOR_REQUIRE_CHROME === "1") {
     throw new Error("quest-watch-page requires Chromium")
   }
   console.log("Pure quest-watch helper checks passed; Chromium unavailable, browser checks skipped.")
@@ -157,10 +159,10 @@ type WatchOverride = { delayMs?: number; fail?: string; result?: WatchRecord }
 
 let builtWeb: Map<string, Blob> | undefined
 
-async function startMockLive(docs: Docs, me: Docs["user"][number], initialWatch: Record<string, WatchRecord> = {}) {
+async function startMockLive(docs: Docs, me: Docs["user"][number], initialWatch: Record<string, WatchRecord> = {}, root = REPO) {
   if (!builtWeb) {
     const b = await Bun.build({
-      entrypoints: [join(REPO, "src/web/index.html")],
+      entrypoints: [join(root, "src/web/index.html")],
       splitting: true,
       minify: true,
       publicPath: "/",
@@ -354,10 +356,12 @@ function makeDocs(extraQuestFields: Record<string, unknown> = {}): Docs {
   return {
     project: [
       god("atlas", { name: LONG_PROJECT_NAME, live: "https://atlas.example.invalid" }),
+      god("archive", { name: "Archived workspace", archived: min(-5) }),
       god("fresh", { name: "Fresh Workspace" }),
     ],
     leader: [leader("sable", "atlas", { name: "Sable" })],
     quest: [
+      quest(125, "archive", "working", { title: "Archived quest history" }),
       quest(14, "atlas", "working", {
         id: "q14",
         title: "Blocker infrastructure upgrade",
@@ -420,18 +424,36 @@ function makeDocs(extraQuestFields: Record<string, unknown> = {}): Docs {
   }
 }
 
-async function runOwnerSuite() {
+async function runOwnerSuite(capture: string | undefined, root = REPO) {
   const owner = { id: "owner-1", name: "Olive Owner", email: "o@example.invalid", role: "owner", at: 1, feast: 1 }
   const live = await startMockLive(makeDocs(), owner, {
     "owner-1:q121": { watching: false, deadlineAt: null },
     "owner-1:q122": { watching: false, deadlineAt: null },
     "owner-1:q124": { watching: true, deadlineAt: min(-5) },
-  })
+  }, root)
   try {
-    await withPage(async page => {
+    await withPage({ chromeBin }, async page => {
       if (capture) mkdirSync(SHOT_DIR, { recursive: true })
       await page.setViewport(VIEWPORTS[1])
-      await page.goto(`${live.url}/#w/atlas/quest/q121`)
+      live.setOverride("q125", { fail: "There is no such quest." })
+      await page.goto(`${live.url}/#w/archive/quest/q125`)
+      await waitQuest(page, "q125")
+      await page.waitFor(`!!document.querySelector('.gq-archived button')`, { label: "archived workspace recovery" })
+      if (capture === "before" && mode === "paired") {
+        await page.waitFor(`document.querySelector('.gq-watch-notice')?.textContent?.includes('There is no such quest.')`)
+      }
+      for (const vp of VIEWPORTS) {
+        await page.setViewport(vp)
+        if (capture !== "before") await checkLayout(page, `owner-archived-${vp.name}`, vp.touch)
+        if (capture) await page.shot(join(SHOT_DIR, `${capture}-archived-${vp.name}.png`))
+      }
+      if (capture !== "before") {
+        assert.equal(live.watchOrders.length, 0, "Archived quests must send no watch or deadline orders")
+        assert.equal(await page.eval<boolean>(`!!document.querySelector('.gq-watch-btn, .gq-watch-notice, .gq-deadline-trigger')`), false)
+      }
+
+      await page.setViewport(VIEWPORTS[1])
+      await navigateHash(page, "#w/atlas/quest/q121")
       await waitQuest(page, "q121")
 
       if (capture === "before") {
@@ -456,6 +478,7 @@ async function runOwnerSuite() {
       await page.waitFor(`document.querySelector('.gq-watch-btn')?.getAttribute('aria-pressed') === 'false'`, {
         label: "initial Watch button off",
       })
+      assert.ok(!live.watchOrders.some(o => o.id === "q125"), "No delayed watch read for archived history")
       assert.ok(live.watchOrders.some(o => o.id === "q121" && !("watching" in o) && !("deadlineAt" in o)))
 
       // Check existing history/details control still present
@@ -623,7 +646,7 @@ async function runMemberSuite() {
     { "member-1:q121": { watching: false, deadlineAt: null } },
   )
   try {
-    await withPage(async page => {
+    await withPage({ chromeBin }, async page => {
       await page.setViewport(VIEWPORTS[1])
       await page.goto(`${live.url}/#w/atlas/quest/q121`)
       await waitQuest(page, "q121")
@@ -644,7 +667,7 @@ async function runGuestSuite() {
   const guest = { id: "guest-1", name: "Guest Viewer", email: "g@example.invalid", role: "guest", at: 1, feast: 1 }
   const live = await startMockLive(makeDocs(), guest)
   try {
-    await withPage(async page => {
+    await withPage({ chromeBin }, async page => {
       await page.setViewport(VIEWPORTS[1])
       await page.goto(`${live.url}/#w/atlas/quest/q121`)
       await page.waitFor('document.querySelector(".gt-subtitle")?.textContent === "No God yet"', {
@@ -757,7 +780,7 @@ createRoot(document.getElementById("app")!).render(
 
   const srv = await serveModule({ entry, title: "ETA Revision & BlockerN Harness" })
   try {
-    await withPage(async page => {
+    await withPage({ chromeBin }, async page => {
       await page.setViewport(VIEWPORTS[1])
       await page.goto(srv.url)
       await page.waitFor(`!!document.querySelector('#deadline-blocker .gq-deadline-warn')`, { label: "harness rendered" })
@@ -799,10 +822,27 @@ createRoot(document.getElementById("app")!).render(
   }
 }
 
-await runOwnerSuite()
+// Use the actual pre-repair page with the same fixture and output directory.
+if (mode === "paired") {
+  const before = "8c38e7bb1b4f5a3fb7c32ada8797e447da2c87e463900012de7678ad8cdbf643"
+  const dir = mkdtempSync(join(tmpdir(), "ichor-watch-before-"))
+  try {
+    const archive = execFileSync("git", ["archive", before, "src", "tsconfig.json", "package.json"],
+      { cwd: REPO, maxBuffer: 100 * 1024 * 1024 })
+    execFileSync("tar", ["-xf", "-", "-C", dir], { input: archive })
+    symlinkSync(join(REPO, "node_modules"), join(dir, "node_modules"), "dir")
+    await runOwnerSuite("before", dir)
+    console.log(`Captured before ${before} at 360, 390 and 1440 px in ${SHOT_DIR}`)
+  } finally {
+    builtWeb = undefined
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+await runOwnerSuite(capture)
 if (capture !== "before") {
   await runMemberSuite()
   await runGuestSuite()
   await runHarnessSuite()
+  if (capture) console.log(`Captured after at 360, 390 and 1440 px in ${SHOT_DIR}`)
 }
 console.log(capture === "before" ? "Captured before screenshots." : "quest-watch-page: all checks passed.")

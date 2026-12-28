@@ -150,7 +150,7 @@ export function QuestPageView({
   const effectiveQuestId = q?.id ?? questId
   const canAct = !guest && !locked && !!q
   const canQuestChat = !guest && !q?.may && isOwner(me)
-  const canWatch = !guest && !!q && !!me
+  const canWatch = canAct && !!me
   const canDeadline = !guest && !!q && !!me && !q.may && isOwner(me)
   const watch = useQuestWatch({
     questId: q?.id,
