@@ -92,6 +92,7 @@ export function projectChange(old: Project | undefined, x: Record<string, unknow
   if (x.live !== undefined) { const s = text(x.live, 2_000).trim(); change.live = s ? goodAddress(s) : undefined }
   // Only the named ones change, so that two people who each change another one keep both.
   if (x.allowed !== undefined) change.allowed = { ...old?.allowed, ...tiers(x.allowed, v => list(v, 20, model)) }
+  if (Object.hasOwn(x, "partyOrder")) change.partyOrder = one(x.partyOrder, ["auto", "configured"])
   if (x.routing !== undefined) change.routing = hide(text(x.routing, 2_000)).slice(0, 2_000)
   if (x.care !== undefined) change.care = flag(x.care)
   if (x.fallback !== undefined && x.fallback !== null) change.fallback = one(x.fallback, ["auto", "ask"])
@@ -107,7 +108,7 @@ export function projectChange(old: Project | undefined, x: Record<string, unknow
   if (chosen?.judge && chosen.judge !== old?.models.judge) newReviewers.push(chosen.judge)
   if (newReviewers.length) validateAngelModels(newReviewers, facts.catalog())
   if (old) {
-    const next: Project = { ...old, ...change, ...(change.name !== undefined && renamed(old, change.name, facts.projects, facts.now)), models: { ...old.models, judge: facts.preserveReviewer ? old.models.judge : old.models.judge?.trim() || FLASH_ANGEL, ...chosen }, archived: archived === undefined ? old.archived : archived ? (old.archived ?? facts.now) : undefined }
+    const next: Project = { ...old, ...change, ...(change.name !== undefined && renamed(old, change.name, facts.projects, facts.now)), models: { ...old.models, judge: facts.preserveReviewer || change.partyOrder !== undefined ? old.models.judge : old.models.judge?.trim() || FLASH_ANGEL, ...chosen }, archived: archived === undefined ? old.archived : archived ? (old.archived ?? facts.now) : undefined }
     if (x.fallback === null) delete next.fallback
     if (x.repos !== undefined && !next.repos?.length) delete next.repos
     return next

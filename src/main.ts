@@ -52,6 +52,7 @@ import { hearQuota, quotas } from "./quota-live.ts"
 import { resolveQuest } from "./quest-ref.ts"
 import { act, byHand, drainEngine, engine, haltEngine } from "./quests.ts"
 import { drainRelay, MOST as RELAY_MOST, relay } from "./relay.ts"
+import { partyOrderApi } from "./party-order-api.ts"
 import { etaSeen } from "./eta-seen.ts"
 import { readReport } from "./report-read.ts"
 import { inside, isMember, roleOf, seen } from "./member.ts"
@@ -463,6 +464,13 @@ const server = Bun.serve<Socket>({
     "/changes": route(activeOnly(withSession(({ r, url }, me) => changesRoute(r, url, me)))),
     "/changes/*": route(activeOnly(withSession(({ r, url }, me) => changesRoute(r, url, me)))),
     "/api/state": { GET: route(apiRoute((_, p) => Response.json(stateOf(p)))) },
+    "/api/party-order": {
+      GET: route(apiRoute(({ r }, p) => partyOrderApi(r, p))),
+      ...apiPost(async ({ r }, p) => {
+        const patch = await body(r)
+        return stopping ? restarting() : partyOrderApi(r, p, patch)
+      }),
+    },
     "/api/history": { GET: route(apiRoute((_, p) => {
       const qs = all("quest"), ts = all("task")
       return Response.json(p ? { project: p, history: history(qs, ts, p.id) } : all("project").map(proj => ({ project: proj, history: history(qs, ts, proj.id) })))

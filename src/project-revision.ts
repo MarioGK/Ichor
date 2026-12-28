@@ -13,7 +13,7 @@ function settings({ god, memberGod, reading, turns, godTurns, godWait, godWaitSe
 // contiguous revisions with unchanged model, placement and access choices.
 const routing = new Map<string, { base: number; latest: number }>()
 function choices(p: Project) {
-  return [p.models, p.allowed, p.fallback, p.routing, p.teach, p.rule, p.servers, p.peopleRev, p.archived]
+  return [p.models, p.partyOrder ?? "auto", p.allowed, p.fallback, p.routing, p.teach, p.rule, p.servers, p.peopleRev, p.archived]
 }
 
 export function unchangedPolicyChoices(id: string, revision: number, latest: number) {
