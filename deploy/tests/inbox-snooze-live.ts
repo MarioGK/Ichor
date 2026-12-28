@@ -88,32 +88,39 @@ async function defer(page: Profile, id: string, until: number, opened?: () => Pr
   page.mark(id + " confirmed " + new Date(until).toISOString())
 }
 async function impact(page: Profile, expected: Quest[]) {
-  page.mark("impact " + expected.length)
+  const stage = page.stage
+  page.mark(stage + " → impact count " + expected.length)
   const label = `This answer unblocks ${expected.length} quests`
   await page.waitFor(`${toggle}?.textContent.trim() === '${label}'`)
   if (await page.eval(`${toggle}.getAttribute('aria-expanded') !== 'true'`)) await page.activate(toggle, "expand impact")
   const wanted = expected.map(q => ["#w/" + shared.id + "/quest/" + q.id,
     ("#" + q.n + q.title).replace(/\s+/g, "")]).sort()
+  // where.ts lifts a link on pointerover or focus, even without a click.
+  // Only the exact numbered Lantern route is equivalent to each fixture hash.
+  const routes = expected.map(q => ["/lantern/" + q.n, "#w/" + shared.id + "/quest/" + q.id])
+  page.mark(stage + " → visible impact links " + expected.length)
   // Live updates can replace the list between a count poll and a second DOM read.
   // Keep the exact snapshot that matched on two consecutive polls.
   await page.eval("window.impactSample = null")
   await page.waitFor(`(() => {
     const control = ${toggle}
     const panel = control && document.getElementById(control.getAttribute("aria-controls"))
-    const links = [...(panel?.querySelectorAll("a") ?? [])]
+    const routes = new Map(${JSON.stringify(routes)})
+    const visible = [...(panel?.querySelectorAll("a") ?? [])]
       .filter(a => a.getClientRects().length && getComputedStyle(a).visibility === "visible")
-      .map(a => [a.hash, a.innerText.replace(/\\s+/g,"")]).sort()
+    const hrefs = visible.map(a => a.getAttribute("href"))
+    const links = visible.map((a, i) => [routes.get(hrefs[i]) ?? hrefs[i], a.innerText.replace(/\\s+/g,"")]).sort()
     const previous = window.impactSample
     const matches = control?.textContent.trim() === "${label}" && control.getAttribute("aria-expanded") === "true" &&
       JSON.stringify(links) === ${JSON.stringify(JSON.stringify(wanted))}
-    window.impactSample = { links, matches }
+    window.impactSample = { hrefs, links, matches }
     return matches && previous?.matches
   })()`)
-  const actual = await page.eval("window.impactSample.links")
-  assert.deepEqual(actual, wanted)
+  const { links, hrefs } = await page.eval<{ links: string[][]; hrefs: string[] }>("window.impactSample")
+  assert.deepEqual(links, wanted)
   assert.ok(await page.eval(`!document.querySelector('.ib-page').innerHTML.includes('${hidden.id}') &&
     !document.body.innerText.includes('${hidden.title}')`))
-  console.log(page.name, "visible links", actual)
+  console.log(page.name, "visible links", links, "hrefs", hrefs)
 }
 async function checkDraft(page: Profile) {
   await page.waitFor(`${field}?.value === '${draft}'`)
