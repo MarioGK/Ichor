@@ -33,6 +33,7 @@ import { QuestLeft, QuestNow, QuietDevLine, type DevChip } from "./pulse.tsx"
 import { StepBreakdown } from "./shared.tsx"
 import { questSummary, RELEASE_APPROVAL } from "./summary.ts"
 import { QuestSummary } from "./summary.tsx"
+import { QuestDeadlineRow, QuestWatchButton, QuestWatchNotice, type QuestWatchController } from "./watch.tsx"
 
 export function QuestActiveView({
   mainRef,
@@ -115,6 +116,7 @@ export function QuestActiveView({
   onNowSelect,
   onSelectPart,
   onTry,
+  watch,
 }: {
   mainRef: RefObject<HTMLElement | null>
   headingRef: RefObject<HTMLHeadingElement | null>
@@ -196,6 +198,7 @@ export function QuestActiveView({
   onNowSelect: (d: import("../types.ts").Doing) => void
   onSelectPart: (taskId: string) => void
   onTry: (t: TryTarget) => void
+  watch: QuestWatchController
 }) {
   const rejectPlan = canAct && q.state === "asking" && canRejectQuest(q)
   const hasPulse = !isGoLive && (glance.now.length > 0 || glance.left.length > 0)
@@ -203,7 +206,11 @@ export function QuestActiveView({
   const liveSummary = questSummary({ q, tasks, glance, status, guest, connected })
   const summary = <QuestSummary q={q} tasks={tasks} glance={glance} status={status} guest={guest} connected={connected} shown={[q.title]} variant="hud" />
   const priority = <QuestPriorityLine q={q} restricted={!!guest || q.may !== undefined} />
-  const deadline = <QuestDeadline key={q.id} q={q} me={me} guest={guest} locked={locked} connected={connected} now={clockNow} />
+  const deadline = <>
+    <QuestDeadline key={q.id} q={q} me={me} guest={guest} locked={locked} connected={connected} now={clockNow} legacyAt={watch.deadlineAt} />
+    <QuestDeadlineRow watch={watch} questEta={questEta} allQuests={allQuests} projectId={q.project} now={clockNow}
+      deadlineAt={q.deadlineRev === undefined ? watch.deadlineAt : q.deadline?.at ?? null} />
+  </>
   // Keep a failed check or an offline warning above the approval controls.
   const decisionFirst = isGoLive && narrow && connected && liveSummary.blocker === RELEASE_APPROVAL
   const answeringHelp = canAct && !guest && hasHelpAnswer(q)
@@ -241,6 +248,7 @@ export function QuestActiveView({
                 <Tag tone={effectiveTone} size="sm" pulse={effectiveTone === "run"} shape={effectiveTone === "bad" ? "repair" : effectiveTone === "you" ? "bolt" : "dot"}>
                   {angelWords(glance.state)}
                 </Tag>
+                <QuestWatchButton watch={watch} />
                 {onOpenChat && (
                   <Button kind="quiet" size="sm" className="gq-chat-entry-btn" icon={<Glyph name="chat" size={14} />} onClick={onOpenChat}>
                     Chat
@@ -248,6 +256,7 @@ export function QuestActiveView({
                 )}
               </div>
             </div>
+            <QuestWatchNotice watch={watch} />
             <div className="gq-hud-main">
               <QuestSigilArt q={q} size={46} className="face" />
               <div className="gq-hud-titles">
