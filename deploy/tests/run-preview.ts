@@ -1,7 +1,9 @@
 import assert from "node:assert/strict"
-import { previewRuns } from "../../src/run-preview.ts"
 import type { When } from "../../src/types.ts"
 import { ALL_DAYS, nextRun } from "../../src/when.ts"
+
+assert.ok(await Bun.file(new URL("../../src/run-preview.ts", import.meta.url)).exists(), "The next three routine runs have no preview")
+const { previewRuns } = await import("../../src/run-preview.ts")
 
 type Expected = [utc: string, local: string, note?: RegExp]
 
