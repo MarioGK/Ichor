@@ -123,7 +123,7 @@ git merge-base --is-ancestor "origin/$MAIN" HEAD 2>/dev/null || printf '@ahead %
   await takeShots(q, p, now)
   const after = taskForQuest(q.id, t.id) as KeptTask | undefined
   if (get("project", p.id)?.archived || !after || after.state !== "running" || after.commit !== t.commit) return
-  // Its thread stays open until the quest is over: what the shared test finds in this part goes back there.
+  // Keep its run and checkout so a shared-test repair can reopen the same thread.
   taskWaits.delete(t.id)
   save("task", { ...after, state: "done", why: undefined, shots: undefined, agentProve: undefined, retryRun: undefined, retryProof: undefined, retryMerge: undefined, parked: undefined } as KeptTask)
   updateQuestWait(p, q, { what: "done", n: after.n, server: after.run?.server })
