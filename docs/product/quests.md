@@ -201,6 +201,8 @@ The [Leader](../../src/prompts.ts) asks for plan approval when a decision is req
 
 ## Quest priority and queue order
 
+A quest in `judging` may still be waiting for the Angel on beta. An unrelated deployment [marks main as changed](../../src/engine/turn.ts) without changing queue order or priorities. After a restart, [review](../../src/engine/judging.ts) waits for fresh TypeScript evidence on the saved candidate. Valid ordinary checks stay complete. Open **Proof** to inspect the evidence. If the work, requirements or shared group changed, Ichor checks the affected work again. The Angel must still pass it, and [release checks](delivery.md#release) cover the final merge with main. See the [four-restart queue test](../../deploy/tests/queued-review-restart.ts).
+
 A project Owner can ask the God to put a new or existing quest first, or tap **This one first** on a waiting quest. The [workspace queue](../../src/project-first.ts) moves that quest and its open prerequisites into the earliest ordinary slots already assigned to that workspace. Other workspaces keep their slots. A new choice replaces the previous one in that workspace. Stopping or delivering the quest clears the choice. The global owner’s override still comes first across all workspaces.
 
 The [server](../../src/engine/project-first.ts) checks the current role when applying the request. For a new quest the [God must quote the queue instruction](../../src/god/apply-quests.ts) from the wish. Without it or without the role, the quest is created in the regular queue. See the [chat checks](../../deploy/tests/project-first.ts), [live permission checks](../../deploy/tests/rights.ts) and [queue checks](../../deploy/tests/quest-priority-dispatch.ts).
