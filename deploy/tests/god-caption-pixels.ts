@@ -59,11 +59,12 @@ for (const scale of [1, 1.5, 2]) {
 // ink inside it, then cut real glyphs on each axis at a parent boundary.
 const fits = new Function("window", "document", "visualViewport", "getComputedStyle", "el",
   "return (" + captionTextFits + ")(el)")
+const metrics = { width: 30, fontBoundingBoxAscent: 9, fontBoundingBoxDescent: 9,
+  actualBoundingBoxAscent: 5, actualBoundingBoxDescent: 5, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 30 }
 const documentStub = {
   createRange: () => ({ selectNodeContents() {}, getBoundingClientRect: () =>
     ({ left: 10, right: 40, width: 30, top: 6, bottom: 24 }) }),
-  createElement: () => ({ getContext: () => ({ measureText: () => ({ width: 30,
-    actualBoundingBoxAscent: 5, actualBoundingBoxDescent: 5, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 30 }) }) }),
+  createElement: () => ({ getContext: () => ({ measureText: () => metrics }) }),
 }
 const parent = { clientLeft: 0, clientTop: 0, clientWidth: 30, clientHeight: 10,
   getBoundingClientRect: () => ({ left: 10, top: 10 }) }
@@ -72,6 +73,14 @@ const readable = () => fits({}, documentStub, { offsetLeft: 0, offsetTop: 0, wid
   (el: unknown) => el === parent ? { overflowX: "hidden", overflowY: "hidden" } :
     { overflowX: "visible", overflowY: "visible" }, label)
 assert(readable())
+// The same ink with the em centre two pixels below the Range centre.
+Object.assign(metrics, { fontBoundingBoxAscent: 11, fontBoundingBoxDescent: 7,
+  actualBoundingBoxAscent: 7, actualBoundingBoxDescent: 3 })
+assert(readable())
+// Move just the ink across the top clip.
+metrics.actualBoundingBoxAscent = 9
+assert(!readable())
+metrics.actualBoundingBoxAscent = 7
 parent.clientHeight = 7
 assert(!readable())
 parent.clientHeight = 10

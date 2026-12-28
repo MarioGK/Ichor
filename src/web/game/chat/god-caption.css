@@ -502,7 +502,8 @@
   color: var(--accent);
 }
 
-/* Compact header status styling when folded into .gchat-head. */
+/* Keep the complete system-font line inside the status overflow clip.
+ * At 12px this leaves 18px beside the 19.2px workspace line in a 44px tap. */
 .god-cap-slot > [data-effect-caption][data-god-caption="folded"] [data-effect-state] {
   display: inline-block;
   padding: 0;
@@ -510,14 +511,14 @@
   border-radius: 0;
   background: transparent;
   color: var(--accent);
-  font: 700 var(--size-1)/1.1 var(--font-body);
+  font: 700 var(--size-1)/1.5 var(--font-body);
   letter-spacing: 0;
 }
 
 .god-cap-sep {
   flex: none;
   color: var(--accent);
-  font: 700 var(--size-1)/1.1 var(--font-body);
+  font: 700 var(--size-1)/1.5 var(--font-body);
 }
 
 /* When full folded text still cannot fit, show the state icon + quest number
@@ -543,7 +544,7 @@
 }
 
 [data-god-caption="folded"] .god-cap-num {
-  font: 700 var(--size-1)/1.1 var(--font-body);
+  font: 700 var(--size-1)/1.5 var(--font-body);
 }
 
 [data-god-caption="flag"] .god-cap-num {
