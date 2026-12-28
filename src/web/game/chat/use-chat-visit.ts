@@ -486,6 +486,7 @@ export function useChatVisit(opts: {
   }, [evaluateSeen, jumpHoldRef])
 
   return {
+    visitIdentity: visitKeys,
     unreadReady,
     unreadFailed,
     retryUnread,

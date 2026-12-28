@@ -652,6 +652,56 @@
   font-weight: 600;
 }
 
+/* Reserve real space for the unread / "To the end" controls in God chat so they
+ * never overlap message text, shift the reading anchor, or leave empty space when absent.
+ * Leave --vv-bottom out here because .gchat[data-chat-viewport] already sizes to visualViewport. */
+.gchat > .scroller:has(> .fresh-controls):not(:has(> .hold-bar)) {
+  display: flex;
+  flex-direction: column;
+}
+
+.gchat > .scroller:has(> .fresh-controls):not(:has(> .hold-bar)) > .chat {
+  position: relative;
+  inset: auto;
+  flex: 1 1 0%;
+  min-height: 0;
+}
+
+.gchat > .scroller:has(> .fresh-controls):not(:has(> .hold-bar)) > .fresh-controls {
+  position: relative;
+  left: auto;
+  bottom: auto;
+  translate: none;
+  flex: none;
+  align-self: stretch;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: var(--space-2) var(--space-3);
+  background: var(--ground);
+  border-top: 1px solid var(--seam);
+}
+
+.gchat > .scroller:has(> .fresh-controls):not(:has(> .hold-bar)) > .jump-notice {
+  bottom: calc(var(--tap) + var(--space-4));
+}
+
+/* In a short visual viewport keep the full tap target, but give the strip's
+ * vertical padding back to the stream. Long drafts scroll inside the field. */
+@media (max-width: 759px) {
+  .gchat[data-chat-viewport] > .scroller:not(:has(> .hold-bar)) > .fresh-controls {
+    padding-block: clamp(0px, var(--gchat-viewport-height) - 400px, var(--space-2));
+  }
+
+  .gchat[data-chat-viewport] .say .write textarea {
+    max-height: calc(var(--gchat-viewport-height) * 0.47);
+  }
+}
+
+@media (max-width: 759px) and (max-height: 700px) {
+  .gchat .say .write textarea { line-height: 1.25 }
+}
+
 @media (max-width: 759px), (pointer: coarse) {
   .fresh,
   .fresh-count,

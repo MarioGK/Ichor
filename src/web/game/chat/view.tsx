@@ -48,6 +48,7 @@ import { turnOf, type JumpTarget, type MessageComponentProps } from "./types.ts"
 import { useChatActions } from "./use-chat-actions.ts"
 import { useChatJump } from "./use-chat-jump.ts"
 import { useChatStreamData } from "./use-chat-stream.ts"
+import { useUnreadShortcut } from "./use-unread-shortcut.ts"
 import { useOpeningRows } from "./use-opening-rows.ts"
 import { useChatVisit } from "./use-chat-visit.ts"
 
@@ -293,15 +294,17 @@ export function ChatView({
   )
   const unreadCount = visitNew?.count ?? 0
   const firstUnread = visitNew?.first
+  const shortcut = useUnreadShortcut(visit.visitIdentity, visitNew, activeJump?.seq, scrollRef, itemRefs)
   const onJumpUnread = useMemo(() => {
+    if (shortcut.dismissed) return undefined
     if (!firstUnread) return undefined
     if (firstUnread.quest) {
       const questId = firstUnread.quest.id
-      return (viaKeyboard: boolean) => jump.jumpTo(questId, "quest", viaKeyboard)
+      return (viaKeyboard: boolean) => shortcut.start(jump.jumpTo(questId, "quest", viaKeyboard))
     }
     const msgId = firstUnread.key
-    return (viaKeyboard: boolean) => jump.jumpTo(msgId, "msg", viaKeyboard)
-  }, [firstUnread, jump])
+    return (viaKeyboard: boolean) => shortcut.start(jump.jumpTo(msgId, "msg", viaKeyboard))
+  }, [firstUnread, jump, shortcut])
 
   return (
     <main className="chatpane gchat">
@@ -323,7 +326,10 @@ export function ChatView({
         key={project!.id} scrollRef={scrollRef} innerRef={streamInnerRef} chatKey={chatKey}
         divider={latestFreshId} count={rows.length} first={rows[0]?.key} last={rows.at(-1)?.key}
         focus={activeJump && (activeJump.source !== "cite" || jump.citeVerified) ? activeJump.key : undefined}
-        focusSeq={activeJump?.seq ?? 0} onReached={jump.onReached}
+        focusSeq={activeJump?.seq ?? 0} onReached={(key, canPlace, placed) => {
+          jump.onReached(key, canPlace, placed)
+          shortcut.reached(key, canPlace)
+        }}
         messages={data.messages} hellos={slice.hellos}
         recoverMessage={to => order("older", { project: projectId, before: data.historyBefore, to })}
         visible={visit.visible} visibilitySeq={visit.visibilitySeq} placingUnread={placingUnread}
