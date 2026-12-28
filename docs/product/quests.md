@@ -68,6 +68,14 @@ The [local time resolver](../../src/quest-deadline.ts) rejects invalid dates, pa
 
 The deadline is your target. Ichor’s delivery estimate can change independently. Setting, editing or clearing the target leaves scheduling priorities, notification preferences and milestone watching unchanged.
 
+### When the forecast passes your deadline
+
+Look beside **Deadline** for **Past deadline**. Ichor compares the estimated finish with the saved instant and shows the forecast in the saved time zone. It uses the current “about” estimate before rounding it for display. Finishing exactly on target counts as on time. An upper bound alone, an estimate waiting for your decision or an unknown finish cannot establish a miss.
+
+Parallel prerequisites can run at the same time. Ichor names a quest only if removing its wait alone would bring the forecast back on time, with the same workers and queue. If two waits tie or the queue alone would make you late, you can still see the late forecast without a dependency. This comparison is separate from **Takes longer**, the first estimate and milestone watching.
+
+See the [forecast comparison](../../src/status/deadline-forecast.ts), [parallel and queue examples](../../deploy/tests/deadline-forecast.ts) and [when another warning can appear](recovery.md#when-a-deadline-warning-returns).
+
 ## Read the delivery estimate
 
 Use the **first estimate** Ichor showed you as the baseline. Compare delivery with that original deadline. A **revised estimate** answers “How much longer from here?” after a change such as a retry or a new dependency. It never resets the comparison. Q53 saves the [first numeric display](#first-and-current-estimates) through revisions. The [reliability report](operations.md#track-first-estimate-reliability) uses that saved promise even if delivery crosses an estimator release.
