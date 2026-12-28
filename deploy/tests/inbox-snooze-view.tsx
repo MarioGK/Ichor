@@ -6,7 +6,6 @@ import type { Need } from "../../src/needs.ts"
 import type { Message, Quest, Question, User } from "../../src/types.ts"
 import { InboxView, replyToGod, saveInboxProject } from "../../src/web/game/inbox.tsx"
 import { inboxProjects, selectInbox } from "../../src/web/game/inbox-projects.ts"
-import { splitSnoozes } from "../../src/web/game/inbox-snooze-state.ts"
 import { getQuestionPartDrafts, questionDraftKey, setQuestionPartDrafts } from "../../src/web/game/question.tsx"
 import { useLiveStore } from "../../src/web/live.ts"
 import { NOW, project } from "../made-up.ts"
@@ -111,9 +110,9 @@ try {
   const queue = inboxProjects(live, needs)
   for (const kind of ["questions", "decisions"]) {
     const selection = selectInbox(queue, owned.id, kind, n => n.kind === "question")
-    const split = splitSnoozes(selection.visible, live.me?.inboxSnoozes, NOW)
-    assert.deepEqual(split.active, kind === "questions" ? [god(local)] : [decision])
-    assert.deepEqual(split.snoozed, kind === "questions" ? [agent] : [])
+    const filtered = draw({ needs: selection.visible })
+    assert.deepEqual(groups(filtered), kind === "questions" ? [["binding"], ["edition"]] : [["review"]])
+    assert.equal(filtered.match(/data-snoozed=/g)?.length ?? 0, kind === "questions" ? 2 : 0)
   }
 
   const many = Array.from({ length: 67 }, (_, i) => message("m" + i, NOW + i))
