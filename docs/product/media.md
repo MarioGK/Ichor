@@ -7,7 +7,17 @@
 - **Dictation** puts speech into editable text. The unframed microphone keeps a 44-pixel touch area, including in [Teach models](../../deploy/tests/teach-page.ts). Review names and technical terms before sending. If you edit the draft or add a file after tapping **Send** while [dictation](../../src/web/dictation.tsx) finishes, [review the result and tap Send again](../../deploy/tests/dictation-place.ts). Removing a recording during final text cleanup cancels its pending send. Tap **Send** to post the remaining draft. The owner can adjust recognition in Voice settings.
 - **Voice message** keeps the recording with the message. The player uses waveform peaks. The upload uses 16 kHz mono WAV. Check the resulting message as well as the recognized words.
 - **Attach** adds up to 10 files to a draft. Each file can be up to 500 MB (524288000 bytes, inclusive). The [folder picker](../../src/web/folder.ts) still builds a ZIP of at most 50 MB. A ZIP you already have counts as a file.
-- **Share to Ichor** from the [installed app](../../src/web/sw.js) accepts text, links or up to ten files of 50 MB each. Choose the destination chat, review the unsent draft and press Send. If the handoff fails, reopen Ichor and share again or use **Attach** directly for larger files.
+- **[Share to Ichor](#share-to-ichor)** brings text, links and files from another app into a draft.
+
+## Share to Ichor
+
+Where your system offers the [installed app](../../src/web/app.webmanifest) as a share destination, choose Ichor. The [share worker](../../src/web/sw.js) accepts up to 10 files, each up to 500 MB (524288000 bytes, inclusive). Check the names and reasons under **Left out**.
+
+1. Choose a [destination chat](../../src/web/game/gate.tsx) you can access. Ichor keeps the text already there and appends the shared text and link. The [composer](../../src/web/composer.tsx) starts uploading before **Send**. Review the draft and wait for the files to finish. Only **Send** posts the message.
+2. The [handoff](../../src/web/share-pending.ts) needs temporary space in browser storage. If interrupted before choosing a chat, reopen Ichor and check for the pending share. If space ran out, check which files made it through. Use **Attach** (the clip) for missing files or free space and share them again. Check the draft first to avoid duplicates.
+3. A single maximum-size file uses the entire [500 MB reservation per person](#resume-or-cancel-a-file) while uploading. Let it finish before retrying another large file. The separate 50 MB limits for [photo processing](#pictures-and-video) and [creating a folder ZIP](../../src/web/folder.ts) still apply.
+
+See the [worker checks](../../deploy/tests/share-publish.ts), [reload checks](../../deploy/share-reload.ts) and [browser checks](../../deploy/tests/share-files.ts) for file sizes, local storage failures and confirmation.
 
 ## Resume or cancel a file
 

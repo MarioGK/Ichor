@@ -4,7 +4,8 @@ const SHARE_CACHE = "ichor-share"
 const SHARE_NAME = /^ichor-share-(\d+)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const DAY = 24 * 60 * 60 * 1000
 const MAX_FILES = 10
-const MAX_BYTES = 50 * 1024 * 1024
+// Classic worker. Keep in sync with ATTACHMENT_MAX_BYTES in src/limits.ts.
+const MAX_BYTES = 524288000
 
 addEventListener("install", event => event.waitUntil(skipWaiting()))
 
@@ -205,11 +206,11 @@ function extForMime(type) {
 }
 
 function isQuotaError(err) {
-  return err?.name === "QuotaExceededError" || /quota|storage|space|full/i.test(String(err?.message || ""))
+  return err?.name === "QuotaExceededError" || /quota|no (?:disk )?space|out of space|insufficient (?:storage|space)|(?:disk|storage) (?:is )?full/i.test(String(err?.message || ""))
 }
 
-function shareErrorRedirect(err) {
-  const code = isQuotaError(err) ? "full" : "store"
+function shareErrorRedirect(err, fallback = "store") {
+  const code = isQuotaError(err) ? "full" : fallback
   return new Response(null, { status: 303, headers: { location: `/?share_err=${code}` } })
 }
 
@@ -245,8 +246,8 @@ async function takeShare(request) {
   let form
   try {
     form = await request.formData()
-  } catch {
-    return new Response(null, { status: 303, headers: { location: "/?share_err=form" } })
+  } catch (err) {
+    return shareErrorRedirect(err, "form")
   }
   const title = typeof form.get("title") === "string" ? form.get("title") : ""
   const text = typeof form.get("text") === "string" ? form.get("text") : ""
@@ -259,7 +260,7 @@ async function takeShare(request) {
     const type = (entry.type || "").replace(/[^\x20-\x7e]/g, "").trim() || "application/octet-stream"
     const rawName = (entry.name || "").trim()
     const name = rawName || await namelessName(entry, type, counters)
-    if (entry.size > MAX_BYTES) { skipped.push({ name, why: "over 50 MB" }); continue }
+    if (entry.size > MAX_BYTES) { skipped.push({ name, why: "over 500 MB" }); continue }
     if (kept.length >= MAX_FILES) { skipped.push({ name, why: "over the 10-file limit" }); continue }
     kept.push({ file: entry, name, type })
   }
@@ -275,9 +276,14 @@ async function takeShare(request) {
   } catch (err) {
     return shareErrorRedirect(err)
   }
+  async function discard(err) {
+    try { await caches.delete(`${SHARE_CACHE}-${id}`) } catch {}
+    return shareErrorRedirect(err)
+  }
   const files = []
   let storeErr = ""
   for (let i = 0; i < kept.length; i++) {
+    if (request.signal?.aborted) return discard(request.signal.reason)
     const item = kept[i]
     const key = `/__share/file/${i}`
     try {
@@ -285,11 +291,13 @@ async function takeShare(request) {
       await cache.put(key, new Response(item.file, { headers: { "content-type": item.type } }))
       files.push({ key, name: item.name, type: item.type, size: item.file.size })
     } catch (err) {
+      if (err?.name === "AbortError") return discard(err)
       const full = isQuotaError(err)
       if (!storeErr || full) storeErr = full ? "full" : "store"
       skipped.push({ name: item.name, why: full ? "no room in browser storage" : "could not be kept" })
     }
   }
+  if (request.signal?.aborted) return discard(request.signal.reason)
   const meta = {
     id,
     at,
@@ -303,9 +311,9 @@ async function takeShare(request) {
   try {
     await cache.put("/__share/meta", new Response(JSON.stringify(meta), { headers: { "content-type": "application/json; charset=utf-8" } }))
   } catch (err) {
-    try { await caches.delete(`${SHARE_CACHE}-${id}`) } catch {}
-    return shareErrorRedirect(err)
+    return discard(err)
   }
+  if (request.signal?.aborted) return discard(request.signal.reason)
   return new Response(null, { status: 303, headers: { location: `/?share=${id}` } })
 }
 

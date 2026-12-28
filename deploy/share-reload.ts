@@ -40,7 +40,7 @@ function form(bytes: string, round: number) {
 }
 
 // Observe the document redirect before startup routing or the reader can replace the URL.
-async function submit(page: Page, origin: string, expression: string, round: number) {
+export async function submit(page: Page, origin: string, expression: string, round: number, timeout = 15_000) {
   const trace: {
     round: number; controller?: { script: string | null; state: string | null }
     post?: string; contentType?: string; status?: number; worker?: boolean; get?: string; landed?: string
@@ -64,7 +64,7 @@ async function submit(page: Page, origin: string, expression: string, round: num
   }
   listeners.add(observe)
   client.listeners.set(event, listeners)
-  const loaded = client.waitEvent("Page.loadEventFired")
+  const loaded = client.waitEvent("Page.loadEventFired", timeout)
   try {
     trace.controller = await page.eval<NonNullable<typeof trace.controller>>(expression)
     await loaded.promise
