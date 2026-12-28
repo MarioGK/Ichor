@@ -163,7 +163,7 @@ function ThreadView({ url, title, place, close, openChild, back }: Target & {
       {!timeline && !focus && page?.running && <Activity entries={entries} disconnected={disconnected} />}
       <div className="full-thread" ref={scroll} data-focus={focus || undefined} role="region" tabIndex={0} aria-label="Thread entries" aria-busy={loading}>
         {error && <div role="alert">
-          <p>Could not read the full thread from T3 Code. Close this view to return to the agent’s messages.</p>
+          <p>Could not read the full thread. Close this view to return to the agent’s messages.</p>
           <Button onClick={retry}>Try again</Button>
         </div>}
         {before !== undefined && (
