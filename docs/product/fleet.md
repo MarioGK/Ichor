@@ -67,11 +67,25 @@ For each machine separately, retain anonymized UTC records from beta before and 
 
 As the global owner, open a quest, select **Agents**, choose a run and tap **Full thread**. From God chat, tap **Open** under a reply, then **Full thread**. The ordinary God view shows one turn. Full thread shows the conversation across turns on that same thread. It keeps the owner and member threads separate.
 
-The [reader](../../src/web/game/full-thread.tsx) starts with prompts and replies in time order on the newest page. **Load earlier** adds older entries. On long pages, the arrows jump to the start of loaded messages or the latest entry. Turn on **Tool calls** to see calls where they happened, then tap one to expand its available input and result. **Refresh** gets the latest page. Close the reader to return to the agent and any unsent draft.
+The [reader](../../src/web/game/full-thread.tsx) opens the newest page in time order. **Load earlier** adds older entries. The arrows jump to the start of the loaded messages or the latest entry. **Focus** fills the available screen and hides secondary controls without changing the conversation. Use **Exit focus** to bring them back.
+
+- Active threads [check for updates](../../src/web/game/thread-history.ts) about every two seconds while visible. Follow the end to watch replies grow or scroll up to read in place. Expand **Live activity** for the latest activity, the prompt behind it and the next recorded plan step, when available. **Reconnecting** keeps the last messages on screen. **Refresh** reloads the latest page.
+- **Tool calls** starts off. Turn it on to see calls where they happened. Expand a group of similar actions, then tap a call for the available input and output. Command labels summarize common actions. Read the expanded command for exact arguments. **Open subagent** follows a verified delegation. Use the back arrow to return to its parent.
+- **Timeline** jumps to turns, errors, decisions and milestones in the loaded messages and visible calls. These labels use recorded status and wording, so they can miss or misclassify an event. Load older messages or enable calls to include more events.
+- [Formatted messages](../../src/web/game/thread-content.tsx) show headings, tables, highlighted code and links to known files in the quest’s Changes. Messages over 120,000 characters use plain text. Code over 50,000 characters or without a supported grammar stays unhighlighted.
+- Tap the copy icon for the source text of one message or call. Select a passage to replace **Export** with **Copy selection**. **Export** downloads a Markdown file with all available pages, including earlier pages you have not opened, using your current tool visibility. If a page cannot load, retry the export. A download is a private copy on your device, outside Ichor’s access controls.
 
 The [worker read](../../src/agents/full-thread.py) needs an available machine and a matching project. It does not wake a sleeping rental. Ichor hides detected secrets and leaves out private reasoning. Missing or expired details and individual entries too large for transfer (over 7.5 MB) may appear as notices. If Ichor is paused or the worker cannot supply the thread, retry or close the view to read any saved transcript. The saved copy keeps its existing size limits and does not include tool calls.
 
-Check [project isolation, redaction and long conversations](../../deploy/tests/full-thread.ts), [owner access and offline recovery](../../deploy/tests/agents.ts) and [phone and desktop interactions](../../deploy/full-thread-browser.ts).
+Verify [project isolation and long conversations](../../deploy/tests/full-thread.ts), [access and offline recovery](../../deploy/tests/agents.ts), [streaming and timeline](../../deploy/tests/thread-history.ts), [Markdown and export](../../deploy/tests/thread-content.ts) and [phone and desktop interactions](../../deploy/full-thread-browser.ts).
+
+## Following several agents
+
+As the global owner, open **Quest → Agents → Mission control**. **Activity** combines recent prompts, replies and tool summaries across that quest’s runs and their verified subagents, newest first. Tap a row to read the thread. The [feed](../../src/web/game/mission-control.tsx) checks active runs about every four seconds while visible, sampling the three most recent entries per thread. It shows up to 200 recent events. Fast bursts can skip previews. Open the thread for the full sequence.
+
+**Agent tree** shows which agent delegated each task. Tap a child to read it and close the reader to return. From an individual agent or God turn, the **Agent tree** icon in the header opens that thread’s branch. Only verified links on the same worker and in the same project appear. Ichor signals when the 128-descendant display limit is reached. If a child has no recorded messages, its available delegation prompt and result can appear instead.
+
+An unavailable worker can leave older activity visible. Refresh the panel to retry or open the saved messages for a recorded quest run. Check [ordering and removed branches](../../deploy/tests/mission-control.ts) and [opening a nested child on phone and desktop](../../deploy/mission-browser.ts).
 
 ## Thread continuity
 

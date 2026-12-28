@@ -5,6 +5,7 @@
 
 .gk-sheet-body:has(.full-thread) {
   padding: 0;
+  gap: 0;
   overflow: hidden;
   background: var(--ground);
 }
@@ -56,11 +57,10 @@
   border-left: 2px solid var(--mine-seam);
 }
 
-.full-thread .thread-text,
-.full-thread pre {
+.full-thread .thread-text {
+  white-space: pre-wrap;
   margin: var(--space-2) 0 0;
   font: var(--size-4)/1.6 var(--font-body);
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
   tab-size: 2;
 }
@@ -83,9 +83,10 @@
 
 .full-thread summary::-webkit-details-marker { display: none }
 .full-thread summary svg { flex: none }
-.full-thread details[open] summary svg { transform: rotate(180deg) }
+.full-thread details[open] > summary svg { transform: rotate(180deg) }
 
-.full-thread pre {
+.full-thread details > pre {
+  white-space: pre-wrap;
   margin: 0;
   padding: var(--space-3);
   border-top: 1px solid var(--seam);
@@ -96,4 +97,132 @@
   display: grid;
   gap: var(--space-3);
   color: var(--bad-bright);
+}
+
+
+.thread-controls, .thread-command {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-3);
+  border-bottom: 1px solid var(--seam);
+  background: var(--plate);
+  flex-wrap: wrap;
+}
+
+.thread-controls .gk-btn {
+  padding-inline: var(--space-2);
+}
+
+.thread-controls [aria-expanded="true"] {
+  background: var(--raise);
+}
+
+.thread-command {
+  font-size: var(--size-2);
+  color: var(--dim);
+}
+
+.full-thread details[data-failed] > summary {
+  color: var(--bad-bright);
+}
+
+.full-thread details > details {
+  margin-left: var(--space-3);
+  border-right: none;
+  background: var(--ground);
+}
+
+.thread-timeline, .thread-activity {
+  max-height: 35dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-bottom: 1px solid var(--seam);
+  background: var(--plate);
+}
+
+.thread-timeline {
+  padding: var(--space-2) var(--space-3);
+}
+
+.thread-timeline p, .thread-activity {
+  color: var(--text-2);
+  font-size: var(--size-3);
+}
+
+.thread-timeline h3 {
+  margin-block: var(--space-3) var(--space-1);
+}
+
+.thread-timeline .gk-btn {
+  display: flex;
+  width: 100%;
+  justify-content: start;
+  margin-top: var(--space-1);
+  text-align: left;
+}
+
+.thread-timeline .gk-btn-label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.thread-activity summary {
+  display: list-item;
+  cursor: pointer;
+  padding: var(--space-3);
+  min-height: var(--tap);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.thread-activity summary strong {
+  color: var(--blood-bright);
+  margin-right: var(--space-2);
+}
+
+.thread-activity dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-2);
+  padding: 0 var(--space-3) var(--space-3);
+}
+
+.thread-activity dt {
+  color: var(--dim);
+}
+
+.gk-sheet:has(.full-thread[data-focus]) {
+  width: 100%;
+}
+
+.gk-sheet:has(.full-thread[data-focus]) .gk-sheet-sub,
+.full-thread[data-focus] time,
+.full-thread[data-focus] article > header button,
+.full-thread[data-focus] .thread-command {
+  display: none;
+}
+
+.full-thread[data-focus] > * {
+  max-width: 72ch;
+  margin-inline: auto;
+}
+
+.full-thread[data-focus] > [data-thread-older] {
+  display: flex;
+  font-size: var(--size-4);
+}
+
+.thread-activity[open] summary span {
+  display: none;
+}
+
+.full-thread article > header {
+  flex-wrap: wrap;
+}
+
+.full-thread summary > strong {
+  min-width: 0;
 }
