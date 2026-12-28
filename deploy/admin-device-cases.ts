@@ -110,6 +110,17 @@ async function run(f: AdminFixture, field: DeviceField) {
     if (field === "volume") assert.equal(local.sound, true)
   }
 
+  if (field === "enter") {
+    const undo = { id, value: before.value }
+    await writer.apply(c, undo, { operation: crypto.randomUUID(), recheck: current })
+    const restored = await writer.read(c, undo)
+    assert.equal(writer.verify(after, restored, undo), true)
+    assert.deepEqual(JSON.parse(data.get("device")!), { enter: "send", read: "large" })
+    assert.equal(writes, 2)
+    const changed = () => ({ ...current(), me: f.member })
+    await assert.rejects(writer.apply(c, x, { operation: crypto.randomUUID(), recheck: changed }))
+    assert.equal(writes, 2)
+  }
   if (field === "read") {
     data.set("device", JSON.stringify({ read: "usual", enter: "line" }))
     const undo = { id, value: before.value }
