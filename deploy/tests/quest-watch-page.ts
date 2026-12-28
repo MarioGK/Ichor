@@ -130,6 +130,8 @@ function checkPureHelpers() {
   assert.equal(onTime, null)
 
   // Reply validation
+  assert.deepEqual(parseWatchReply({ ok: true, watch: { watching: true, deadlineAt: null } }),
+    { ok: true, state: { watching: true, deadlineAt: null } })
   assert.deepEqual(
     parseWatchReply({ ok: true, output: JSON.stringify({ watching: true, deadlineAt: 12345 }) }),
     { ok: true, state: { watching: true, deadlineAt: 12345 } },
@@ -151,7 +153,7 @@ if (!chromeBin) {
 }
 
 // ---------------------------------------------------------------------------
-// 2. Stateful mock WS live server supporting quest.watch ack+output replies
+// 2. Stateful mock WS live server supporting quest.watch acknowledgements and live deadline revisions
 // ---------------------------------------------------------------------------
 type WatchRecord = { watching: boolean; deadlineAt: number | null }
 type WatchOverride = { delayMs?: number; fail?: string; result?: WatchRecord }
@@ -210,6 +212,23 @@ async function startMockLive(docs: Docs, me: Docs["user"][number], initialWatch:
         if (String(m) === "?") return void ws.send(JSON.stringify({ mark: "m1" }))
         try {
           const o = JSON.parse(String(m)) as Record<string, unknown>
+          if (o.order === "quest.deadline") {
+            watchOrders.push(o)
+            const doc = all.quest?.find(q => q.id === o.id)
+            if (!doc || !o.ack) return
+            if (nextFail || o.expectedRev !== (doc.deadlineRev ?? 0)) {
+              ws.send(JSON.stringify({ ack: o.ack, wrong: nextFail ?? "Stale deadline" }))
+              nextFail = undefined
+              return
+            }
+            doc.deadline = o.deadline
+            doc.deadlineRev = Number(o.expectedRev) + 1
+            const deadline = o.deadline as { at: number } | null
+            watchMap.set(keyFor(doc.id), { ...readWatch(doc.id), deadlineAt: deadline?.at ?? null })
+            ws.send(JSON.stringify({ kind: "quest", doc }))
+            ws.send(JSON.stringify({ ack: o.ack }))
+            return
+          }
           if (o.order === "quest.watch") {
             watchOrders.push(o)
             const ack = typeof o.ack === "string" ? o.ack : undefined
@@ -236,7 +255,7 @@ async function startMockLive(docs: Docs, me: Docs["user"][number], initialWatch:
                   : cur.deadlineAt,
               }
               if (!ov?.result) watchMap.set(keyFor(qId), next)
-              ws.send(JSON.stringify({ ack, output: JSON.stringify(next) }))
+              ws.send(JSON.stringify({ ack, watch: next }))
             }
             if (ov?.delayMs) setTimeout(send, ov.delayMs)
             else send()
@@ -280,7 +299,7 @@ async function checkLayout(page: Page, label: string, requireTouch44: boolean) {
       .filter(el => el.getClientRects().length > 0 && parseFloat(getComputedStyle(el).fontSize) < 16)
       .map(el => el.className + ":" + getComputedStyle(el).fontSize)
     const smallTaps = ${requireTouch44 ? "true" : "false"}
-      ? [...document.querySelectorAll(".gq-watch-btn, .gq-deadline-toggle, .gq-deadline-actions .gk-btn")]
+      ? [...document.querySelectorAll(".gq-watch-btn, .gq-deadline-trigger, .gq-deadline-foot .gk-btn")]
           .filter(el => {
             const r = el.getBoundingClientRect()
             return r.width > 0 && r.height > 0 && r.height < 43.5
@@ -462,41 +481,45 @@ async function runOwnerSuite() {
       const stillWatching = await page.eval<string>(`document.querySelector('.gq-watch-btn')?.getAttribute('aria-pressed')`)
       assert.equal(stillWatching, "true", "Failed save must not fake unwatch state")
 
+      assert.equal(await page.eval<number>(`document.querySelectorAll('.gq-deadline').length`), 1)
       // Deadline editor: invalid input rejected locally without sending
-      await clickSelector(page, ".gq-deadline-toggle", "Set deadline button")
+      await clickSelector(page, ".gq-deadline-trigger", "Set deadline button")
       await page.waitFor(`!!document.querySelector('.gq-deadline-input')`, { label: "deadline input visible" })
       const beforeInvalid = live.watchOrders.length
-      await setInputValue(page, ".gq-deadline-input", "")
-      await clickSelector(page, '.gq-deadline-form button[type="submit"]', "Save invalid deadline")
-      await page.waitFor(`document.querySelector('.gq-deadline-error')?.textContent?.includes('valid local date')`, {
+      await setInputValue(page, ".gq-deadline-input", "not a date")
+      await clickSelector(page, '.gq-deadline-foot button:first-child', "Save invalid deadline")
+      await page.waitFor(`document.querySelector('.gq-deadline-field [role="alert"]') && document.querySelector('.gq-deadline-foot button:first-child')?.disabled`, {
         label: "invalid deadline validation error",
       })
       assert.equal(live.watchOrders.length, beforeInvalid, "Invalid deadline must not send an order")
 
       // Valid local deadline save & round-trip without UTC shift
-      const localTarget = new Date(2026, 11, 28, 23, 30, 0, 0)
+      const localTarget = new Date(new Date().getFullYear() + 1, 11, 28, 23, 30, 0, 0)
       const localInput = epochToLocalInput(localTarget.getTime())
       await setInputValue(page, ".gq-deadline-input", localInput)
-      await clickSelector(page, '.gq-deadline-form button[type="submit"]', "Save deadline")
-      await page.waitFor(`document.querySelector('.gq-deadline-text')?.textContent?.includes('Deadline') && !document.querySelector('.gq-deadline-input')`, {
+      await clickSelector(page, '.gq-deadline-foot button:first-child', "Save deadline")
+      await page.waitFor(`document.querySelector('.gq-deadline[data-deadline]')?.dataset.deadline === '${localTarget.getTime()}' && !document.querySelector('.gq-deadline-input')`, {
         label: "saved deadline displayed",
       })
-      const deadlineOrder = live.watchOrders.slice(beforeInvalid).find(o => "deadlineAt" in o)
+      const deadlineOrder = live.watchOrders.slice(beforeInvalid).find(o => o.order === "quest.deadline")
       assert.ok(deadlineOrder)
-      assert.equal(deadlineOrder.deadlineAt, localTarget.getTime())
+      assert.equal(deadlineOrder.expectedRev, 0)
+      assert.deepEqual(deadlineOrder.deadline, { at: localTarget.getTime(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone })
       assert.equal("watching" in deadlineOrder, false)
 
       // Edit again and assert exact local value round-trip
-      await clickSelector(page, ".gq-deadline-toggle", "Edit deadline button")
-      const roundTripVal = await page.eval<string>(`document.querySelector('.gq-deadline-input')?.value ?? ''`)
-      assert.equal(roundTripVal, localInput, "Local deadline input must round-trip without UTC shift")
+      await clickSelector(page, ".gq-deadline-trigger", "Edit deadline button")
+      await page.waitFor(`!!document.querySelector('[data-deadline-current]')`)
+      assert.equal(await page.eval<string>(`document.querySelector('.gq-deadline-input')?.value ?? ''`), localInput)
+      const roundTripVal = await page.eval<string>(`document.querySelector('[data-deadline-current]')?.textContent ?? ''`)
+      assert.ok(roundTripVal.includes(localInput.replace("T", " ")), "Local deadline must round-trip without UTC shift")
 
       // Failed deadline save keeps editor open and preserves user draft
-      const unsavedDraft = "2026-12-29T08:15"
+      const unsavedDraft = localInput.slice(0, 4) + "-12-29T08:15"
       await setInputValue(page, ".gq-deadline-input", unsavedDraft)
       live.setNextFail("Deadline save refused")
-      await clickSelector(page, '.gq-deadline-form button[type="submit"]', "Save deadline (failing)")
-      await page.waitFor(`document.querySelector('.gq-deadline-error')?.textContent?.includes('Deadline save refused')`, {
+      await clickSelector(page, '.gq-deadline-foot button:first-child', "Save deadline (failing)")
+      await page.waitFor(`document.querySelector('[data-deadline-error]')?.textContent?.includes('Deadline save refused')`, {
         label: "honest deadline error shown",
       })
       assert.equal(await page.eval<string>(`document.querySelector('.gq-deadline-input')?.value ?? ''`), unsavedDraft)
@@ -518,7 +541,7 @@ async function runOwnerSuite() {
       )
 
       // Cancel editor so we screenshot the clean saved state with late/active controls
-      await clickSelector(page, '.gq-deadline-form button[type="button"]:last-child', "Cancel deadline editor")
+      await clickSelector(page, '.gq-deadline-foot button:last-child', "Cancel deadline editor")
       await page.waitFor(`!document.querySelector('.gq-deadline-input')`, { label: "deadline editor closed" })
 
       // Check 360, 390, 1440 layout and keyboard focus + capture after screenshots

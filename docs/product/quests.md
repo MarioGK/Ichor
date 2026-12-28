@@ -64,13 +64,25 @@ Only new [milestones](../../src/quest-watch-push.ts) count. These include a plan
 
 ### Set a deadline and read a change
 
-On a quest with estimates, the global owner can set a private deadline. Enter a local date and time, such as this Friday at 4 pm. Edit the time to move the deadline or clear it to stop deadline warnings. Neither action changes whether you watch the quest. Unwatching leaves the deadline in place.
+On a quest with estimates, the global owner can set a private deadline. Enter a [local date and time](../../src/quest-deadline.ts), such as this Friday at 4 pm. Edit the time to move the deadline or clear it to stop deadline warnings. Neither action changes whether you watch the quest. Unwatching leaves the deadline in place.
 
-A [forecast](../../src/quest-deadline.ts) that crosses from on time to late warns you once. For a 4 pm deadline, a move from 3:55 to 4:07 is one slip. A further move to 4:10 is still the same slip. If the forecast returns to 3:58 and later crosses 4 pm again, that is a new slip. An unknown finish does not reset the warning. Look for the prerequisite holding up delivery when the forecast identifies one.
+A [forecast](../../src/quest-deadline-forecast.ts) that crosses from on time to late warns you once. For a 4 pm deadline, a move from 3:55 to 4:07 is one slip. A further move to 4:10 is still the same slip. If the forecast returns to 3:58 and later crosses 4 pm again, that is a new slip. An unknown finish does not reset the warning. Look for the prerequisite holding up delivery when the forecast identifies one.
 
 Compare the previous estimate with the revised estimate. For example, a move from 3:55 to 4:07 means 12 minutes later. If the history ties that delay to a retry because a server stopped answering, Ichor gives that reason. When history cannot explain the change, Ichor shows the times without guessing why. Neither a revision nor your chosen deadline replaces the [private first estimate](#first-and-current-estimates).
 
 See [saved settings](../../src/quest-watch.ts), [watch and deadline permissions](../../deploy/tests/quest-watch.ts), [estimate revisions](../../src/status/eta.ts), [deadline and retry checks](../../deploy/tests/quest-deadline.ts) and [handbook checks](../../deploy/tests/quest-watch-handbook.ts).
+
+## Set a quest deadline
+
+As the [global owner](access.md#quest-deadline-privacy), open **Deadline** beside the timing information on an active quest.
+
+1. Enter a weekday and time, such as `Friday by 4 pm` or `monday by 9:30 am`. Ichor picks the next Friday at 4 pm, including today if it’s Friday before 4 pm. At 4 pm or later on Friday, it picks the following Friday. For a specific local date and time, use `YYYY-MM-DD HH:mm` or `YYYY-MM-DDTHH:mm`.
+2. A new deadline uses your browser’s time zone. Check the weekday, full date, time and zone in the preview, for example `Friday, 2027-01-01 16:00 America/Sao_Paulo`. Choose **Save** to keep that exact instant and zone.
+3. To move the deadline, edit it in the saved zone, check the new preview and save again. Even on a device in another zone, the quest shows the original zone. Choose **Clear** to remove the deadline.
+
+The [local time resolver](../../src/quest-deadline.ts) rejects invalid dates, past times and unsupported zones. If a clock change skips that minute or makes it occur twice, choose a different, unambiguous time. See the [time checks](../../deploy/tests/quest-deadline-time.ts) and [how to recover an interrupted edit](recovery.md#recover-a-deadline-edit).
+
+The deadline is your target. Ichor’s delivery estimate can change independently. Setting, editing or clearing the target leaves scheduling priorities, notification preferences and milestone watching unchanged.
 
 ## Read the delivery estimate
 

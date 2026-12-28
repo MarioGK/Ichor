@@ -2,7 +2,7 @@
 import { sha, type Me } from "./auth.ts"
 import { ETA_STEP_MS } from "./eta.ts"
 import { privateTable } from "./private-store.ts"
-import { deadlineForecast, deadlineStep } from "./quest-deadline.ts"
+import { deadlineForecast, deadlineStep } from "./quest-deadline-forecast.ts"
 import { reconcileWatches, watchEntries, watchView } from "./quest-watch.ts"
 import { view } from "./shared.ts"
 import { all, get } from "./store.ts"

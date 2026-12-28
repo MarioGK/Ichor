@@ -4,7 +4,7 @@ import { sortsThroughGod } from "../../../additions.ts"
 import { canRejectQuest } from "../../../reject-quest.ts"
 import { hide } from "../../../secret.ts"
 import type { QuestEta, QuestStep, Status } from "../../../status.ts"
-import type { Leader, Project, Quest, Task } from "../../../types.ts"
+import type { Leader, Project, Quest, Task, User } from "../../../types.ts"
 import { CiteGoneBanner, questCiteAttr, type CiteTarget } from "../../cite.tsx"
 import { feel } from "../../effects/feel.ts"
 import { order } from "../../live.ts"
@@ -27,6 +27,7 @@ import { angelWords, normProse, type QuestTab } from "./helpers.ts"
 import { QuestJourney } from "./journey.tsx"
 import { QuestOrders } from "./orders.tsx"
 import { PartsMap } from "./parts-map.tsx"
+import { QuestDeadline } from "./deadline.tsx"
 import { QuestPriorityLine } from "./priority.tsx"
 import { QuestLeft, QuestNow, QuietDevLine, type DevChip } from "./pulse.tsx"
 import { StepBreakdown } from "./shared.tsx"
@@ -42,6 +43,7 @@ export function QuestActiveView({
   activeTab,
   tabsBar,
   q,
+  me,
   qBase,
   tasks,
   allQuests,
@@ -123,6 +125,7 @@ export function QuestActiveView({
   activeTab: QuestTab
   tabsBar: ReactNode
   q: Quest
+  me?: User
   qBase: string
   tasks: Task[]
   allQuests?: Quest[]
@@ -203,6 +206,11 @@ export function QuestActiveView({
   const liveSummary = questSummary({ q, tasks, glance, status, guest, connected })
   const summary = <QuestSummary q={q} tasks={tasks} glance={glance} status={status} guest={guest} connected={connected} shown={[q.title]} variant="hud" />
   const priority = <QuestPriorityLine q={q} restricted={!!guest || q.may !== undefined} />
+  const deadline = <>
+    <QuestDeadline key={q.id} q={q} me={me} guest={guest} locked={locked} connected={connected} now={clockNow} legacyAt={watch.deadlineAt} />
+    <QuestDeadlineRow watch={watch} questEta={questEta} allQuests={allQuests} projectId={q.project} now={clockNow}
+      deadlineAt={q.deadlineRev === undefined ? watch.deadlineAt : q.deadline?.at ?? null} />
+  </>
   // Keep a failed check or an offline warning above the approval controls.
   const decisionFirst = isGoLive && narrow && connected && liveSummary.blocker === RELEASE_APPROVAL
   const answeringHelp = canAct && !guest && hasHelpAnswer(q)
@@ -285,7 +293,7 @@ export function QuestActiveView({
               return <p className="gq-why-banner" data-tone={effectiveTone} data-first-sentence={(isFirst || isMovedUp) ? "true" : undefined} {...questCiteAttr(q, { part: "why", where: `${qBase}, status`, disabled: citeDisabled })}>{whyText}</p>
             })()}
             {questEta && (!isGoLive || questEta.known) && <EtaLine eta={questEta} large />}
-            <QuestDeadlineRow watch={watch} questEta={questEta} allQuests={allQuests} projectId={q.project} now={clockNow} />
+            {!decisionFirst && deadline}
             <QuestJourney steps={stepList} progress={glance.progress} live={!!project?.live} />
           </Plate>
 
@@ -334,7 +342,7 @@ export function QuestActiveView({
                   onMove={m => rejectPlan && m.id === "stop" ? requestRejection(q) : onMove(m)} />
               ) : null}
 
-              {decisionFirst && <>{summary}{priority}</>}
+              {decisionFirst && <>{summary}{priority}{deadline}</>}
               {pastQuestions.length > 0 && <QuestDetails label={`${pastQuestions.length} past ${pastQuestions.length === 1 ? "question" : "questions"}`}>
                 {pastQuestions.map(item => (
                   <QuestionCard key={item.id} question={item} quest={q} projectName={undefined} questHref={questSelfHref}

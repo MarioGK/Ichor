@@ -43,7 +43,7 @@ try {
   assert.equal(eta(moved, [], history, { now: now + 3 * m, previous, live: false })?.revision, undefined)
   assert.equal(eta({ ...moved, state: "push?" }, [], history, { now: now + 3 * m, previous })?.revision, undefined)
 
-  const { deadlineForecast, deadlineStep } = await import("../../src/quest-deadline.ts")
+  const { deadlineForecast, deadlineStep } = await import("../../src/quest-deadline-forecast.ts")
   assert.deepEqual(deadlineForecast(q, now), { finishAt: now + 10 * m })
   for (const behind of [[11, 12], [12, 11]]) {
     assert.deepEqual(deadlineForecast({ ...q, behind }, now), { finishAt: now + 18 * m, blockerN: 12 })

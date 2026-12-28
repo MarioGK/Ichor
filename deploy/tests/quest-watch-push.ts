@@ -15,7 +15,7 @@ delete process.env.TS_KEY_FILE
 const realNow = Date.now
 try {
   const { live, sha } = await import("../../src/auth.ts")
-  const { get, save, savePeople } = await import("../../src/store.ts")
+  const { get, save, saveDeadline, savePeople } = await import("../../src/store.ts")
   const { privateTable } = await import("../../src/private-store.ts")
   const { ORDERS } = await import("../../src/rights.ts")
   const { allow } = await import("../../src/allow.ts")
@@ -209,6 +209,22 @@ try {
   await flush(0)
   assert.equal(pending().length, 0)
   console.log("Recovery and deadline replacement suppressed stale warnings, later sends 0")
+  // The revision-protected editor supersedes the old target without opting into milestones.
+  saveDeadline(q.id, 0, { at: deadlineAt, zone: "UTC" })
+  assert.deepEqual(watchView(owner.id, q.id), { watching: false, deadlineAt })
+  assert.throws(() => saveWatch(owner, q.id, { deadlineAt: null }))
+  assert.equal(pending().length, 1)
+  saveDeadline(q.id, 1, null)
+  assert.deepEqual(watchView(owner.id, q.id), { watching: false, deadlineAt: null })
+  await flush(0)
+  assert.equal(pending().length, 0)
+  saveDeadline(q.id, 2, { at: deadlineAt, zone: "UTC" })
+  push.stop()
+  await start()
+  const [savedWarning] = await flush(1)
+  assert.equal(savedWarning!.device, "owner")
+  assert.match(savedWarning!.payload.body, /past your deadline.*Q12\b/)
+  await flush(0)
   push.stop()
 } finally {
   Date.now = realNow

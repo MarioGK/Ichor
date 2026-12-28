@@ -8,6 +8,7 @@ import { releaseMove } from "../../notice.ts"
 import agentCss from "../agent.css" with { type: "text" }
 import questCss from "./quest.css" with { type: "text" }
 import attributionCss from "./quest/attribution.css" with { type: "text" }
+import deadlineCss from "./quest/deadline.css" with { type: "text" }
 import fightCss from "./fight.css" with { type: "text" }
 import {
   useCallback,
@@ -424,7 +425,7 @@ export function QuestPageView({
   if (isLive) {
     return (
       <QuestVictoryView mainRef={mainRef} headingRef={headingRef} panelId={panelId} activeTabId={activeTabId} activeTab={activeTab}
-        tabsBar={tabsBar} q={q} qBase={qBase} tasks={tasks} allQuests={allQuests} project={project} laterQuest={laterQuest}
+        tabsBar={tabsBar} q={q} me={me} qBase={qBase} tasks={tasks} allQuests={allQuests} project={project} laterQuest={laterQuest}
         scopeName={scopeName} backLabel={backLabel} backShort={backShort} summary={q.built?.trim() || glance.gets}
         glance={glance} status={status}
         locked={locked} guest={guest} canAct={canAct} citeDisabled={citeDisabled} fightCiteOpen={fightCiteOpen} flashed={flashed}
@@ -441,7 +442,7 @@ export function QuestPageView({
 
   return (
     <QuestActiveView mainRef={mainRef} headingRef={headingRef} panelId={panelId} activeTabId={activeTabId} activeTab={activeTab}
-      tabsBar={tabsBar} q={q} qBase={qBase} tasks={tasks} allQuests={allQuests} hero={hero} project={project} laterQuest={laterQuest}
+      tabsBar={tabsBar} q={q} me={me} qBase={qBase} tasks={tasks} allQuests={allQuests} hero={hero} project={project} laterQuest={laterQuest}
       scopeName={scopeName} backLabel={backLabel} backShort={backShort} effectiveTone={effectiveTone} glance={glance} status={status}
       milestones={milestones} stepList={stepList} questEta={questEta} devChips={devChips} isFirst={isFirst} isMovedUp={isMovedUp} isGoLive={isGoLive}
       goLiveMoves={goLiveMoves} showGenericYou={showGenericYou} showFight={showFight} showStandaloneShots={showStandaloneShots}
@@ -549,6 +550,7 @@ export function QuestPage({ project, questId, target, backTo, backLabel, backSho
       changedFiles={needsFilesForPlace ? summaryInfo?.files : undefined} questChanges={summaryInfo?.count} />
     <style>{questCss}</style>
     <style>{attributionCss}</style>
+    <style>{deadlineCss}</style>
     <style>{fightCss}</style>
   </>
 }

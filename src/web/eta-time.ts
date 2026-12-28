@@ -174,9 +174,9 @@ export function deadlineWarning(
 /** Validate the {watching, deadlineAt} JSON payload returned by change('quest.watch', ...). */
 export function parseWatchReply(a: Answer): { ok: true; state: WatchState } | { ok: false; why: string } {
   if (!a.ok) return { ok: false, why: a.why || "Could not update watch status." }
-  if (typeof a.output !== "string") return { ok: false, why: "Watch reply did not include saved state." }
   try {
-    const raw = JSON.parse(a.output) as unknown
+    const raw: unknown = a.watch ?? (typeof a.output === "string" ? JSON.parse(a.output) : undefined)
+    if (raw === undefined) return { ok: false, why: "Watch reply did not include saved state." }
     if (typeof raw !== "object" || raw === null || !("watching" in raw) || !("deadlineAt" in raw)) {
       return { ok: false, why: "Watch reply was missing saved fields." }
     }
