@@ -84,6 +84,13 @@ export async function changesRoute(r: Request, url: URL, me: Me | undefined): Pr
   const p = q ? get("project", q.project) : undefined
   if (!q || !p) return notFound()
 
+  if (second === "takeback-preview" && third === undefined) {
+    if (me.trying) return notFound()
+    const { previewBack } = await import("../engine/takeback-preview.ts")
+    const preview = await previewBack(q, me.id)
+    return preview ? jsonRes(preview) : notFound()
+  }
+
   const tasks = tasksOf(q)
 
   // --- 1. GET /changes/<questId>/views ---
