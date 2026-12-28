@@ -4,6 +4,8 @@
 
 ## From home to a change
 
+[**Opening Ichor…**](../../src/web/game/gate.tsx) appears while Ichor waits for the first update. As soon as it arrives, [Ichor takes you straight to your destination](../../src/web/app.tsx). If the connection fails while you wait, Ichor [retries automatically](../../src/web/connection.ts). Tap **Try now** to retry immediately. See the [opening and recovery checks](../../deploy/tests/world.ts).
+
 The [Gods directory](../../src/web/game/world.tsx) lists the workspaces you can access. With one workspace you can go straight to its chat. With several workspaces, `/` opens the directory. Sharing to Ichor can reopen the last workspace you still have access to. The global owner can open [Grand God](planning.md) from the directory to plan across projects. See the [directory checks](../../deploy/tests/gods-directory.ts).
 
 1. Open **All Gods** and choose a God. Use search to narrow the list. Work that needs your attention comes first, followed by running work and recently used Gods. On desktop, hold Alt and use the displayed number to switch. On a phone use the menu and bottom bar. Ichor [opens the selected pane first](../../src/web/game/workspace-pane.tsx). Switching between God and Quests [keeps the draft and receives edits while chat is hidden](../../deploy/tests/phone-opening.ts). On a wide screen the [menu](../../src/web/app.tsx) keeps All Gods visible beside the navigation rail. The [Add workspace sheet](../../src/web/add.tsx) loads when opened. [Back closes it and keeps the draft](../../deploy/tests/add-page.ts).

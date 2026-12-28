@@ -21,6 +21,8 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { defaults as rentDefaults } from "../../src/elastic.ts"
 import type { Project, Quest, Server, Task } from "../../src/types.ts"
 import type { State } from "../../src/web/live.ts"
+import { svgUrl } from "../../src/web/game/art.tsx"
+import { emptyScene } from "../../src/web/game/sigil/world.ts"
 import { Gate, NewVersion, NoGod, NotFound, Notices, Welcome } from "../../src/web/game/gate.tsx"
 import { Menu, PhoneBar } from "../../src/web/game/menu.tsx"
 import { buildLocalEntries } from "../../src/web/game/search.tsx"
@@ -459,15 +461,41 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   need(guestHeroEntries.length === 0, "Guest search must never expose Leaders")
 
   // 2g. Gate, Welcome, NoGod, NotFound, NewVersion, Notices
-  const gateLocked = renderToStaticMarkup(createElement(Gate, { live: { ...live, seen: false, state: "locked" } }))
-  need(gateLocked.includes("Sign in with TerraScale") && gateLocked.includes("Say what you want. Your God gets it built, tested and live."), "Locked gate must show the sign-in button and what the God does")
+  function match(html: string, selector: string) {
+    let count = 0, text = ""
+    new HTMLRewriter().on(selector, {
+      element() { count++ },
+      text(chunk) { text += chunk.text },
+    }).transform(html)
+    return { count, text: text.trim() }
+  }
+  const gate = (state: State["state"]) => renderToStaticMarkup(createElement(Gate, { live: { ...live, seen: false, state } }))
+  const pitch = "Say what you want. Your God gets it built, tested and live."
+  const firstScene = svgUrl(emptyScene("first-start"))
+  const opening = gate("opening")
+  need(match(opening, '.gt-screen[data-gate="opening"]').count === 1 && match(opening, ".gt-opening").count === 1, "Opening needs its own screen and layout")
+  need(match(opening, '.gt-opening-art[aria-hidden="true"]').count === 1, "Opening art must be decorative")
+  need(match(opening, "h1").text === "ICHOR", "Opening must identify ICHOR")
+  const status = match(opening, '[role="status"]')
+  need(status.count === 1 && status.text === "Opening Ichor…", "Announce Opening Ichor… exactly once")
+  const copy = opening.replace(/<[^>]+>/g, "")
+  need(!copy.includes(pitch) && !opening.includes(firstScene) && !/gt-scene|gt-loader|Waking your Gods/.test(opening), "Opening must leave the pitch, welcome scene and sweeping loader behind")
+  need(!/\d\s*%/.test(copy) && !/<progress\b|role="progressbar"|aria-valuenow=|aria-(?:label|valuetext)="[^"]*\d\s*%/.test(opening), "Opening must not invent progress")
+  need(!/<(?:a|button|form|input|select|textarea)\b|role="(?:button|link)"/.test(opening), "Opening must require no action")
+
+  const gateLocked = gate("locked")
+  need(match(gateLocked, 'a[href="/auth/login"]').text === "Sign in with TerraScale" && gateLocked.includes(pitch), "Locked gate must show the sign-in link and what the God does")
   need(!gateLocked.includes("gt-pillars") && !gateLocked.includes("One-tap steer"), "Gate must not show advertising boxes")
-  const gateClosed = renderToStaticMarkup(createElement(Gate, { live: { ...live, seen: false, state: "closed" } }))
-  need(gateClosed.includes("No connection") && gateClosed.includes("Try now") && !gateClosed.includes("What still works offline"), "Without any data the gate must not promise what does not work yet")
-  const gateOpening = renderToStaticMarkup(createElement(Gate, { live: { ...live, seen: false, state: "opening" } }))
-  need(gateOpening.includes("Waking your Gods"), "Opening gate must feel like a title screen")
+  const gateNoGod = gate("nogod")
+  need(gateNoGod.includes("No God yet") && gateNoGod.includes("Ask the owner to add your email address."), "No access must explain how to join a God")
+  need(match(gateNoGod, 'form[method="post"][action="/auth/logout"] button[type="submit"]').text === "Sign out", "No access must allow signing out")
+  const gateClosed = gate("closed")
+  need(gateClosed.includes("No connection to Ichor. Trying again.") && match(gateClosed, "button").text === "Try now" && !gateClosed.includes("What still works offline"), "Before the first update, explain retries and offer Try now without promising offline data")
   const welcomeEmpty = renderToStaticMarkup(createElement(Welcome, { archived: [] }))
-  need(welcomeEmpty.includes("Wake your first God") && welcomeEmpty.includes("Add a workspace") && !welcomeEmpty.includes("<form"), "Empty welcome must guide first repository with Add a workspace button and no form")
+  need(welcomeEmpty.includes("Wake your first God") && welcomeEmpty.includes(firstScene) && match(welcomeEmpty, "button").text === "Add a workspace" && !welcomeEmpty.includes("<form"), "First start must keep its scene and Add a workspace button")
+  for (const [view, html] of Object.entries({ gateLocked, gateNoGod, gateClosed, welcomeEmpty })) {
+    need(!/gt-opening|data-gate="opening"|Opening Ichor…/.test(html), `Opening must not appear in ${view}`)
+  }
   const welcomeArch = renderToStaticMarkup(createElement(Welcome, { archived: [live.project[3]!] }))
   need(welcomeArch.includes("Legacy Docs") && welcomeArch.includes("Bring back"), "Archived welcome must list archived workspaces")
   const notFound = renderToStaticMarkup(createElement(NotFound, { kind: "quest", name: "#999" }))
