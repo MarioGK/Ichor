@@ -272,7 +272,7 @@ if (!isBefore && isHero) {
   const guestHtml = renderHeroes({ me: GUEST, guest: true })
   need(!guestHtml.includes("data-make-skill"), "Guest must NOT see Make skill on Heroes")
 
-  const archivedHtml = renderHeroes({ me: OWNER, project: { ...PROJECT, archived: true } })
+  const archivedHtml = renderHeroes({ me: OWNER, project: { ...PROJECT, archived: NOW } })
   need(!archivedHtml.includes("data-make-skill"), "Archived workspace must NOT see Make skill on Heroes")
 
   console.log("Static SSR Hero role & state visibility checks passed.")
