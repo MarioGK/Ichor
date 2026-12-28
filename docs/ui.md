@@ -54,6 +54,34 @@ In the writing box, the same dictation button stays directly to the left of Send
 - Keep event captions outside the page layout. A single floating notice clears the phone bar and composer. A simultaneous Angel return and finding share that notice. Check the header and sidebar positions before, during and after an event with `deploy/tests/caption-position.ts`.
 - Tests: `moments.ts`, `effects-page.ts`, `effects-fast.ts`, `effect-captions.ts`.
 
+#### Contextual quest effects
+
+For quest #144 the owner explicitly approved all nine Ichor Impact visuals and their optional sounds (“LOOKS AWESOME apply all of those and make sure it will work great in desktop as well”). Access, release decisions, delivery rules and stored data stay unchanged. Use [actual events](../src/web/effects/happened.ts), counts and artwork. A report never triggers Live. Only a pending release decision gets the gold route. Never invent a count or a control.
+
+The [stage](../src/web/effects/stage.ts) selects one visible instance of the quest. Measure the target and its clipping pane again on scroll and resize, including split views and wide summaries. Keep the state name legible and the impact recognizable at phone and desktop sizes. Mask text, navigation, controls, drafts and adjacent work. Preserve focus and input. If the target is offscreen or lost, keep the named notice instead of moving the burst to screen centre.
+
+| Reference frame and surface | Motion on the real component | Reference duration |
+| --- | --- | ---: |
+| 0 · [Quests](../src/web/effects/impact-board.ts) | Charge the builder badge, streak rose sparks through the completed segment, kick the row locally, count up the percentage and pop the task tally. | 1750 ms |
+| 1 · Quests | Route gold from the Needs you count to the quest’s release button and ping it. | 2050 ms |
+| 2 · Quests | Trail the actual sigil from Running to its Live today tile as rows close the gap. Land with a mint burst and winged Live. | 2400 ms |
+| 3 · [Quest detail](../src/web/effects/impact-detail.ts) | Show the Ichor Angel at the sigil, sweep silver down the summary and spread wings at Angel. | 1900 ms |
+| 4 · Quest detail | Slash crimson at Angel, recoil along the track to Build, show the known fix count and highlight the blocker. | 2300 ms |
+| 5 · Quest detail | Fill the last stage to 100%, raise a winged Live crest and burst mint at the sigil and available Try it link. | 2150 ms |
+| 6 · [God chat](../src/web/effects/impact-chat.ts) | Streak rose along the changed span of the thin quest bar and show the task tally. | 1580 ms |
+| 7 · God chat | Open the gold decision from the quest, trace its controls and ping the Inbox badge. | 2410 ms |
+| 8 · God chat | Finish the thin bar and light the quest sigil and Live label with mint wings. | 1900 ms |
+
+The [shared timing](../src/web/effects/impact.ts) follows [Look and sound](product/navigation.md#effects). None disables visuals, Calm uses light emphasis, Strong uses Arcade intensity for frequent events and larger milestone hits, and Wild adds the full pixel bursts and a 66 ms contact pause. Previous stays in the demo. Keep [sound](../src/web/effects/sound.ts) opt-in at the device’s saved loudness even with None. Sync the swipe and impact, reverse the sweep for repair and add a third ping on frames 0, 4, 5 and 7. Keep chat quieter. Cancel transient styles, drawing and pending cues when quiet or hidden. Replay missed updates in order on return at 700 ms intervals, pausing caption time away from the page. Preserve reduced motion and its device override. Catalogue previews yield to real events and never change counts.
+
+#### Comparing the nine effects
+
+Ichor runs [the browser check](../deploy/tests/impact-page.ts) after joining the tasks. In a clean disposable checkout of the quest’s pre-change base, copy only the joined test to the same path and run `bun deploy/tests/impact-page.ts --require-browser --capture=before`. In the joined checkout run `bun deploy/tests/impact-page.ts --require-browser --capture=after`. Preserve both sets of frames and manifests before temporary homes disappear. Use the same browser and data for both. Run `bun deploy/tests/impact-page.ts --require-browser` for the regression assertions.
+
+Compare charge, contact and finish for all nine on real components at touch widths 360 and 390 and desktop 1440. Include split panes, wide detail, scrolling, resize and missing targets. Check reports, automatic release, overlapping updates, drafts, focus, replay, all strengths, sound, reduced motion, override and cleanup. Run the existing effect checks above, `bun deploy/product-docs.ts --write`, `bun deploy/tests/product-docs.ts` and `bun run phone` once on the joined work.
+
+Give the independent Flash Angel the text diagnostics and frame manifest with quest, phase, target bounds, clipping, settings, sound and cleanup. An authorized reviewer who can view images must inspect the actual before and after frames and `$HOME/ichor/shots/phone-sheet.png`. Record any gap in physical iPhone Safari coverage separately from WebKit results.
+
 ## Where the pages are
 
 Since 25 December 2026 every page is in `src/web/game/`. The old files are gone. A branch that still changes one of them moves its change to the new file, in the new look, with the same feature and its test. Never bring an old file back, and never drop the feature because of the conflict.
