@@ -1,3 +1,4 @@
+import { policyCandidate } from "../god/admin-policy-intent.ts"
 import { projectRole } from "../access.ts"
 import type { Me } from "../auth.ts"
 import { validSource } from "../god/targets.ts"
@@ -25,7 +26,8 @@ const accepted = new WeakMap<Run, Request & { notes: Message[]; reading: string[
 export function captureAdminNote(socket: unknown, me: Me, note: Message, text: string) {
   if (!socket || typeof socket !== "object" || !text || note.text !== text || note.by !== me.id ||
     note.note !== "open" || note.re?.message || note.cites?.length || note.media?.length ||
-    note.questChat || note.ownerOnly || note.about || note.other || note.habit || note.wake ||
+    note.questChat || note.about || note.other || note.habit || note.wake ||
+    (note.ownerOnly && !(me.owner && note.ownerAction && policyCandidate(text))) ||
     note.todo || note.hops || note.back || get("project", me.id) || get("message", note.id) !== note) return
   // Quoted blocks and pasted forwards are context, never an instruction source.
   if (/^\s*(?:>|["“«]|---+\s*forwarded message|forwarded message:)/im.test(text)) return
