@@ -13,13 +13,14 @@ import { Any, Choice, Own, Section } from "./settings/row.tsx"
 import { items } from "./settings/tab.ts"
 import { TeachLink } from "./teach/link.tsx"
 import { Icon, useNow } from "./ui.tsx"
+import { PartyOrderControl } from "./party-order.tsx"
 import { VoiceDeliverySettings } from "./voice-delivery-settings.tsx"
 
 export const MODEL_ITEMS = items({
   sets: { name: "Ready sets", what: "Preview changes to workspace models and alternatives.", help: "Saving replaces the Angel and sets ordered alternatives. Balanced and Best keep your Angel and alternatives.", words: "preset balanced best saving quick" },
   god: { name: "The God", what: "Listens to you and makes quests of your wishes.", help: "Understanding you matters more here than speed.", words: "model ai claude gpt" },
   leader: { name: "The Leader", what: "Plans a quest and leads its party.", help: "A good plan saves many tries, so take a strong one.", words: "model ai plan" },
-  party: { name: "The party", what: "Builds and tests. It does most of the work.", help: "This one uses most of your quota.", words: "model ai builder worker" },
+  party: { name: "The party", what: "Builds and tests. It does most of the work.", help: "This one uses most of your quota.", words: "model ai builder worker auto configured order routing teach" },
   judge: { name: "The Angel", what: "Verifies the requested work before it goes live.", help: "DeepSeek Flash is the default. Choose a model available on beta for reviews.", words: "model ai check test" },
   helper: { name: "The helpers", what: "Do small jobs on the side.", help: "A quick and cheap one is enough.", words: "model ai small" },
   fallback: {
@@ -162,6 +163,16 @@ export function ModelSettings({
       return <div key={tier} className="ms-tier">
         <Any s={MODEL_ITEMS[tier]} value={p.models[tier] ?? ""} text={m => label(m, cat.models) || m} save={m => keep({ models: { [tier]: m } })}
           draw={(m, put) => <ModelPick value={m} onPick={m => { if (m) put(m) }} label={`Model of the ${name}`} tier={tier} project={p.id} first={inUse} catalog={catalog} history={history} report={report} />}>
+        {tier === "party" && (
+          <PartyOrderControl
+            projectId={p.id}
+            value={p.partyOrder ?? "auto"}
+            configuredModel={p.models.party ?? ""}
+            catalog={cat.models}
+            owner={owner}
+            save={partyOrder => keep({ partyOrder })}
+          />
+        )}
         <details className="st-fold">
           <summary className="fold-sum"><Icon name="down" size={14} />{allowed.length ? `${allowed.length} more allowed` : "No other model allowed"}</summary>
           <div className="ms-allowed">
