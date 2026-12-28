@@ -12,7 +12,7 @@ const doc = Object.assign(new EventTarget(), {
 })
 Object.assign(globalThis, {
   window: win, document: doc, addEventListener: win.addEventListener.bind(win),
-  matchMedia: () => ({ matches: false }),
+  matchMedia: () => Object.assign(new EventTarget(), { matches: false }),
 })
 let now = 0
 Object.defineProperty(performance, "now", { configurable: true, value: () => now })
