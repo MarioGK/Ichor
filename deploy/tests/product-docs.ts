@@ -123,6 +123,11 @@ for (const [page, text] of [["media.md", media], ["models.md", models], ["README
   assert.match(prose, /[Dd]irect audio[^.\n]*?50 MB per file/, page + " must preserve the separate direct audio ceiling")
 }
 
+for (const [page, text] of [["media.md", media], ["README.md", read("README.md")]] as const) {
+  assert.match(text, /Photos over 50 MB [^.\n]*may retain location metadata/i,
+    page + " must warn about location data above the photo preparation limit")
+}
+
 const voiceLinks = [
   "../../src/voice-delivery.ts",
   "../../src/types.ts",

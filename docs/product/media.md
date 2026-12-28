@@ -46,7 +46,9 @@ See [voice delivery](../../src/voice-delivery.ts), [routing](../../src/engine/th
 
 ## Pictures and video
 
-The browser prepares photos upright, removes location metadata during conversion and handles HEIC on demand. Screenshots retain detail. **Mark** on an attachment, sent image or proof image creates a separate annotated copy. The original remains available. Within processing limits, video supplies ordered frames at scene changes and spoken words for the agents.
+**Photos over 50 MB (50 MiB) may retain location metadata.** The [uploader](../../src/web/attach.ts) skips resizing, HEIC conversion and location checks above this size. If the location is private, remove it from a copy before you attach the photo. Upload starts before you press **Send**.
+
+For supported photos up to 50 MB, the browser [prepares the image](../../src/web/photo.ts) upright, removes supported location tags and handles HEIC on demand. [Screenshots retain detail](../../deploy/tests/photo.ts). **Mark** on an attachment, sent image or proof image creates a separate annotated copy. The original remains available. Within processing limits, video supplies ordered frames at scene changes and spoken words for the agents.
 
 Watch upload progress before sending. Cancel an unwanted [upload](../../src/web/upload.ts) or let it resume after a connection loss. You can still [cancel while waiting for confirmation](../../deploy/tests/upload.ts), even after the server starts replying. After a share or retry, check the target workspace and draft before repeating the action.
 
