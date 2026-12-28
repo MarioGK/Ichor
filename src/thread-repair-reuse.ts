@@ -68,5 +68,6 @@ export function completedRepairReuse(q: Kept, tasks: readonly KeptTask[], thread
   const receipt = JSON.stringify([q.project, q.id, q.n, q.state, q.ended, q.commit, thread, server, branch,
     agent.n, agent.role, agent.model, agent.started, agent.ended, agent.state,
     peers.map(t => [t.id, t.quest, t.n, t.role, t.together, t.tries, t.state, t.base, t.commit, t.proved, t.run, t.check])])
-  return { project: q.project, quest: q.id, server, thread, branch, commits, receipt }
+  const repo = first.run?.repo ?? first.repo
+  return { project: q.project, quest: q.id, server, thread, branch, ...(repo && { repo }), commits, receipt }
 }
