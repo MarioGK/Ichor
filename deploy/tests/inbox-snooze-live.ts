@@ -252,10 +252,17 @@ async function scenario(life: PhoneLifecycle, engine: Engine, bin: string, width
     await page.waitFor(`${snooze(question.id)}?.getAttribute("aria-expanded") === "true"`)
     page.mark("linked quest choices")
     const questChoice = `${card(question.id)}?.querySelector('[data-snooze-quest="${press.id}"]')`
-    await page.waitFor(`!!${questChoice} && !document.querySelector('[data-snooze-quest="${studioPress.id}"]') &&
-      !document.querySelector('[data-snooze-quest="${privatePress.id}"]')`)
-    await page.center(questChoice)
+    // Both versions render presets with the expanded panel. Capture the time-only baseline too.
+    const choices = await page.eval<{ linked: boolean; excluded: boolean }>(`({
+      linked: !!${questChoice},
+      excluded: !document.querySelector('[data-snooze-quest="${studioPress.id}"]') &&
+        !document.querySelector('[data-snooze-quest="${privatePress.id}"]')
+    })`)
+    if (!choices.linked) version = "baseline"
+    await page.center(choices.linked ? questChoice : button(question.id, "In an hour"))
     await capture(page, "quest-open")
+    assert.ok(choices.linked, "Open Snooze must offer the linked print press quest")
+    assert.ok(choices.excluded, "Snooze must exclude other workspaces")
     await page.activate(questChoice, "select linked quest target")
     await state(page, question.id, true)
     await page.waitFor(`${card(question.id)}.innerText.includes("Unresolved") &&
