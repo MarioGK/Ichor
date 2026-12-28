@@ -25,7 +25,7 @@ const WAVE = 6
 export const SHORT_MEMORY = "The servers are short of memory. It starts as soon as some is free."
 const WANTING_MS = 15_000
 
-export type Ran = { ok: boolean; out: string; err: string; lost?: boolean }
+export type Ran = { ok: boolean; out: string; err: string; lost?: boolean; notStarted?: true }
 export type AgentRunner = (server: Server, script: string, env: Record<string, string>, input: string, ms: number, recheck?: () => void) => Promise<Ran | undefined>
 /** Runs a command through a connected machine agent. Set by `agents.ts`, which needs `t3.ts` -> `servers.ts`. */
 export const byAgent: { run?: AgentRunner } = {}

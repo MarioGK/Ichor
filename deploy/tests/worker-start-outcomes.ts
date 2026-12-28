@@ -32,7 +32,7 @@ try {
   const fail = (err: string, out = "") => ({ ok: false, out, err })
   let prepare = false, visible = Infinity
   let listing: unknown = [], shown: unknown = detail, config: unknown = identity
-  let reply = fail("connection reset")
+  let reply: ReturnType<typeof fail> & { lost?: boolean; notStarted?: true } = fail("connection reset")
   const unexpected: string[] = []
   byAgent.run = async (_, script, env, input) => {
     if (script.includes("git clone")) {
@@ -100,6 +100,34 @@ try {
   reply = fail("Codex usage limit reached")
   await assert.rejects(start(s, p, x), /usage limit reached/)
   assert.equal(events.filter(e => e === "cli").length, 4)
+
+  for (const audio of [undefined, sound]) {
+    events.length = 0
+    reply = { ...fail("Connection closed before the agent started the command."), notStarted: true }
+    await assert.rejects(start(s, p, { ...x, sound: audio }), WorkerStartRefused)
+    assert.deepEqual(launches(), ["persist", audio ? "sound" : "cli"])
+    reply = { ...reply, lost: true }
+    await assert.rejects(start(s, p, { ...x, sound: audio }), WorkerStartUnknown)
+  }
+  console.log("CLI and audio launches distinguish incomplete transfers from lost replies.")
+
+  const scout = { ...x, title: "[Q89][T3][SCOUT] Research", model: "antigravity/gemini-4-neon" }
+  const uncertain = (e: unknown) => e instanceof Error && !(e instanceof WorkerStartRefused)
+  for (const diagnostic of ['provider instance "antigravity" is disabled for project isolated.',
+    "Antigravity usage limit reached.", "Model is at capacity."]) {
+    events.length = 0
+    const reason = diagnostic + " No thread was created."
+    reply = fail(reason)
+    await assert.rejects(start(s, p, scout), WorkerStartRefused)
+    reply = { ...reply, lost: true }
+    await assert.rejects(start(s, p, scout), WorkerStartUnknown)
+    for (reply of [fail(diagnostic), fail(reason + " Pending confirmation."),
+      fail(diagnostic, "No thread was created."), { ...fail(reason), ok: true }]) {
+      await assert.rejects(start(s, p, scout), uncertain)
+    }
+    assert.deepEqual(launches(), Array(6).fill(["persist", "cli"]).flat())
+  }
+  console.log("An explicit no-thread refusal survives model diagnostics. A model error alone or a lost reply stays protected.")
 
   events.length = 0
   reply = fail("", "@err upload")
