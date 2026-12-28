@@ -23,7 +23,7 @@ export type {
 
 export type ChangesLoader = {
   views: (questId: string, signal?: AbortSignal) => Promise<ChangesViews>
-  summary: (questId: string, view: string, signal?: AbortSignal) => Promise<ChangesSummary>
+  summary: (questId: string, view: string, signal?: AbortSignal, haveMark?: string) => Promise<ChangesSummary | { same: true }>
   file: (
     questId: string,
     view: string,

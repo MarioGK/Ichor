@@ -5,7 +5,7 @@
 import { answer, tapped } from "./answer.ts"
 import { metMove } from "./met.ts"
 import { POWER, prefs, reducedMotion } from "./prefs.ts"
-import { noteUserGesture, playMoveSound, soundEligible, type MoveSound } from "./sound.ts"
+import { noteUserGesture, playMoveSound, soundEligible, type MoveSound } from "./sound-lazy.ts"
 import type { MomentName, MoveFeel, Strength } from "./types.ts"
 
 const MOVE_VIBRATE: Record<MoveFeel, number | number[]> = {

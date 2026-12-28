@@ -1,5 +1,6 @@
 /** Pages that are not needed at once. Each is a file of its own, so that the first page stays light. */
 import { Component, lazy, Suspense, useEffect, useState, type ComponentType, type LazyExoticComponent, type ReactNode } from "react"
+import { shouldPrefetch } from "../net-budget.ts"
 import { Button, Skeleton } from "./kit.tsx"
 
 export type Later<P> = ComponentType<P> & { load: () => Promise<unknown> }
@@ -95,12 +96,19 @@ export function quiet<P extends object>(get: () => Promise<ComponentType<P>>): L
   return Object.assign(Part, { load })
 }
 
-/** Fetches the other pages one after the other while nothing else is to do. Not when somebody saves data. */
+/** Fetches the other pages one after the other while nothing else is to do. Skipped on constrained/mobile-unknown/hidden/save-data connections. */
 export function loadRest(pages: readonly { load: () => Promise<unknown> }[]): () => void {
-  if ((navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return () => {}
+  if (!shouldPrefetch()) return () => {}
   let stop = false
   const idle = (f: () => void) => typeof requestIdleCallback === "function" ? requestIdleCallback(f, { timeout: 2000 }) : setTimeout(f, 200)
-  const next = (i: number) => { const p = pages[i]; if (p && !stop) idle(() => { p.load().catch(() => {}).then(() => next(i + 1)) }) }
+  const next = (i: number) => {
+    const p = pages[i]
+    if (!p || stop || !shouldPrefetch()) return
+    idle(() => {
+      if (stop || !shouldPrefetch()) return
+      p.load().catch(() => {}).then(() => next(i + 1))
+    })
+  }
   const wait = setTimeout(() => next(0), 600)
   return () => { stop = true; clearTimeout(wait) }
 }

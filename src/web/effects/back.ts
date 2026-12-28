@@ -11,7 +11,7 @@ import { metMoment } from "./met.ts"
 import { questPlace, visibleBox } from "./places.ts"
 import { POWER, prefs, reducedMotion } from "./prefs.ts"
 import { offerSound } from "./say.ts"
-import { playMomentSound, soundEligible } from "./sound.ts"
+import { playMomentSound, soundEligible } from "./sound-lazy.ts"
 
 const KEY = "effects-here", AWAY = 60_000, STEP = 380, LONG = 1100, MOST = 5
 const quiet = () => document.hidden || !document.hasFocus() || reducedMotion() || POWER[prefs().strength] === 0

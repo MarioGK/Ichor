@@ -80,8 +80,10 @@ export function validIchorTypecheck(proofs: readonly Proof[] | undefined, commit
     && !!r && fresh(r, commit, tree) && r.code === 0 && r.key === receipt(r)
 }
 
-export async function runIchorTypecheck(p: Project, on: Server, commit: string, tree: string): Promise<Proof | Wait> {
-  const wait: Wait = { wait: "Waiting for complete TypeScript evidence from a worker.", cause: "room" }
+type CompilerWait = Wait & { missingCandidate?: boolean }
+
+export async function runIchorTypecheck(p: Project, on: Server, commit: string, tree: string): Promise<Proof | CompilerWait> {
+  const wait: CompilerWait = { wait: "Waiting for complete TypeScript evidence from a worker.", cause: "room" }
   if (!needsIchorTypecheck(p) || !sameGitObjectFormat(commit, tree)) return wait
   const first = await compile(p, on, commit, tree)
   if (first || !on.rented) return first ?? wait
@@ -95,7 +97,7 @@ export async function runIchorTypecheck(p: Project, on: Server, commit: string, 
 
 const SAFE_REASON = /^(?:prep-(?:timeout|killed):(?:json|install|coverage)|bad-exit:\d+|id-format|prefix|format|ms-limit|base64|size|invalid-shape|nonempty-zero|lost)$/
 
-async function compile(p: Project, on: Server, commit: string, tree: string, beside = false): Promise<Proof | undefined> {
+async function compile(p: Project, on: Server, commit: string, tree: string, beside = false): Promise<Proof | CompilerWait | undefined> {
   const started = Date.now()
   // Never put the worker response, environment or repository address in logs.
   const missing = (reason: string) => {
@@ -104,6 +106,8 @@ async function compile(p: Project, on: Server, commit: string, tree: string, bes
   }
   try {
     const result = await independentTypecheck(p, on, commit, tree, command, coverage, beside)
+    // Only a completed fetch on an owned worker can retire a saved candidate.
+    if ("wait" in result && result.missingCandidate && !on.rented) return result
     if ("wait" in result) {
       const safe = result.reason && SAFE_REASON.test(result.reason) ? result.reason : undefined
       return missing(safe

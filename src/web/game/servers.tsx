@@ -17,7 +17,7 @@ import type { Server, Settings, Task } from "../../types.ts"
 import { liveCounts, type AgentEntry } from "../counts.ts"
 import { feel } from "../effects/feel.ts"
 import { Icon } from "../icons.tsx"
-import { onAgent, order, useAllTasks, useLiveSlice, useOwn, type AgentCode, type State } from "../live.ts"
+import { onAgent, onHello, order, useAllTasks, useLiveSlice, useOwn, type AgentCode, type State } from "../live.ts"
 
 type ServersLive = Pick<State, "me" | "wrong" | "project" | "quest" | "user" | "leader" | "routine" | "server" | "habit" | "message" | "settings">
 import { clock, day, go, money, questPath, span } from "../ui.tsx"
@@ -365,6 +365,7 @@ function AgentInstallBox({
 
 export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: propNow, joins: propJoins, initialCode, onBack, onGo }: ServersProps) {
   const liveStore = useLiveSlice(s => ({
+    state: s.state,
     me: s.me,
     wrong: s.wrong,
     project: s.project,
@@ -385,6 +386,28 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
   const now = useClock(propNow)
   const tone = useArtTone()
   const nav = onGo ?? go
+
+  const connStateRef = useRef(liveStore.state)
+  connStateRef.current = liveStore.state
+
+  // Subscribe to live server & container telemetry only while this page is mounted and visible.
+  useEffect(() => {
+    if (propLive || typeof document === "undefined") return
+    const send = (on: boolean) => {
+      if (connStateRef.current === "open") order("watch.servers", { on })
+    }
+    const sync = () => send(!document.hidden)
+    sync()
+    const offHello = onHello(() => {
+      if (!document.hidden) order("watch.servers", { on: true })
+    })
+    document.addEventListener("visibilitychange", sync)
+    return () => {
+      offHello()
+      document.removeEventListener("visibilitychange", sync)
+      send(false)
+    }
+  }, [propLive])
 
   const owner = isOwner(live.me)
   const [adding, setAdding] = useState(() => !!initialCode)

@@ -14,7 +14,7 @@ import { signInHref } from "../where.ts"
 import { SvgArt } from "./art.tsx"
 import { Button, pushToast, Tag } from "./kit.tsx"
 import { uiIcon, type SigilTone } from "./sigil/icons.ts"
-import { emptyScene, type EmptySceneName } from "./sigil/world.ts"
+import type { EmptySceneName } from "./sigil/world.ts"
 import { ConnectionBar, connectionReason } from "./connection.tsx"
 import "./gate.css"
 
@@ -23,12 +23,23 @@ const TITLE_SENTENCE = "Say what you want. Your God gets it built, tested and li
 /** Ichor is always dark. */
 export const useArtTone = (): SigilTone => "dark"
 
+let worldMod: typeof import("./sigil/world.ts") | undefined
+let worldPending: Promise<typeof import("./sigil/world.ts")> | undefined
+const loadWorld = () => worldPending ??= import("./sigil/world.ts").then(m => (worldMod = m), e => { worldPending = undefined; throw e })
+
 function WelcomeScene() {
   return <SceneArt kind="first-start" tone={useArtTone()} />
 }
 
 function SceneArt({ kind, tone }: { kind: EmptySceneName; tone: SigilTone }) {
-  return <div className="gt-scene" aria-hidden="true"><SvgArt svg={emptyScene(kind, { tone })} /></div>
+  const [, setTick] = useState(0)
+  useEffect(() => {
+    if (worldMod) return
+    let alive = true
+    loadWorld().then(() => { if (alive) setTick(n => n + 1) }, () => {})
+    return () => { alive = false }
+  }, [])
+  return <div className="gt-scene" aria-hidden="true">{worldMod ? <SvgArt svg={worldMod.emptyScene(kind, { tone })} /> : null}</div>
 }
 
 const pixelSvg = (body: string) =>
