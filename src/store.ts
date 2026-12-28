@@ -41,6 +41,8 @@ const apiKey = secret("TS_KEY")
 export const terrascale = apiKey ? createClient({ url: process.env.TS_URL ?? "https://terrascale.tech", apiKey, fetch: terraFetch }) : undefined
 export const db: DatabaseClient | undefined = terrascale?.db(process.env.TS_DATABASE ?? "main")
 
+export let initialSnapshotReady = !db
+
 const storage = db ? terraStorage(db) : undefined
 const pending = writeQueue((failed, reason, count) => storageFailure("public", failed, reason, count))
 const superseded = new Map<string, number>()
@@ -382,6 +384,7 @@ export async function openStore() {
   state.ok = !failures.size
   if (storage) pending.start(storage)
   startPrivateWrites()
+  initialSnapshotReady = true
 }
 /** Waits until TerraScale has everything, for a clean end. */
 export async function settled(ms = 5_000) {
