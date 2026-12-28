@@ -478,8 +478,10 @@ if (required && !capture) {
   const original = "7f37e2c5dc08df270ff6b8ff9b1b449429d3fa5ffc779fa51f8e5727ec7f65e2"
   const dir = mkdtempSync(resolve(tmpdir(),"inbox-original-"))
   try {
-    const archive = execFileSync("git",["archive",original,"src","tsconfig.json","package.json","deploy/fake-live.ts","deploy/side.ts"],{cwd:root,maxBuffer:100*1024*1024})
+    const archive = execFileSync("git",["archive",original,"src","tsconfig.json","package.json","deploy/fake-live.ts"],{cwd:root,maxBuffer:100*1024*1024})
     execFileSync("tar",["-xf","-","-C",dir],{input:archive})
+    // Keep the original app and live fixture, but use the same browser-safe ports for both runs.
+    symlinkSync(root+"/deploy/side.ts",dir+"/deploy/side.ts","file")
     symlinkSync(root+"/node_modules",dir+"/node_modules","dir")
     const originalPage: typeof import("../fake-live.ts") = await import(dir+"/deploy/fake-live.ts")
     await suite(originalPage.fakeLive,"before",true)
