@@ -58,7 +58,7 @@ type Fixture = {
 
 function createFixture(
   root: string,
-  opts: { mode: "broken-libmanette" | "working" | "working-stubborn" },
+  opts: { mode: "broken-libmanette" | "working" | "working-stubborn" | "transient" },
 ): Fixture {
   const wrapper = join(root, "pw_run.sh")
   const miniBin = join(root, "minibrowser-wpe", "bin", "MiniBrowser")
@@ -88,6 +88,7 @@ function createFixture(
     'case " $* " in',
     '  *" --help "*) echo "pw_run.sh: unexpected --help argument" >&2; exit 3 ;;',
     "esac",
+    ...(opts.mode === "transient" ? [`[ -e ${shQuote(wrapperPidFile)} ] || { touch ${shQuote(wrapperPidFile)}; exit 75; }`] : []),
     `printf '%s\\n' "$$" > ${shQuote(wrapperPidFile)}`,
   ]
 
@@ -285,7 +286,7 @@ try {
   const shared = createFixture(join(browsers, "webkit-1234"), { mode: "working" })
   registerFixturePids(shared)
   process.env.PLAYWRIGHT_BROWSERS_PATH = browsers
-  const envWorking = createFixture(join(tmp, "env-working"), { mode: "working" })
+  const envWorking = createFixture(join(tmp, "env-working"), { mode: "transient" })
   registerFixturePids(envWorking)
   process.env.ICHOR_WEBKIT = envWorking.wrapper
   const envRes = findWebKit()
@@ -296,6 +297,7 @@ try {
   }))
   need(envRes.bin === envWorking.wrapper, `env-discovery: expected ${envWorking.wrapper}, got ${envRes.bin} (${envRes.why})`)
   assertHeadlessWrapperInvoked(envWorking, "env-discovery")
+  need(readFileSync(envWorking.wrapperLog, "utf8").trim().split("\n").length === 2, "expected one retry after transient failure")
   assertFixtureTreeDead(envWorking, "env-discovery")
 
   const fakeHome = join(tmp, "fake-home")

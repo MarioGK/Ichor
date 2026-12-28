@@ -207,11 +207,13 @@ esac
         messages: [{ role: "assistant", text: JSON.stringify(response) }] }))
       heartbeat()
       let result = await planning({ action: "send", id, version, text, projects: [a.id, b.id] }, owner) as PlanDraft
-      const deadline = Date.now() + 15_000
+      // The real interview allows four minutes for the provider after reading project evidence.
+      const deadline = Date.now() + 12_000 + 240_000
       while (result.busy && Date.now() < deadline) {
         await Bun.sleep(50)
         result = await planning({ action: "get", id }, owner) as PlanDraft
       }
+      assert.ok(!result.busy, `Planning was still busy waiting for ${response.phase}`)
       assert.equal(result.error, undefined)
       assert.equal(result.turns.at(-1)?.reply?.phase, response.phase)
       assert.match(launches.at(-1)!.message, new RegExp("Next phase: " + response.phase))

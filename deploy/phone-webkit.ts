@@ -242,7 +242,13 @@ export function findWebKit(candidates?: readonly string[]): { bin?: string; why:
   const list = resolveCandidates(candidates)
   const failures: string[] = []
   for (const bin of list) {
-    const res = probeWrapper(bin)
+    let res = probeWrapper(bin)
+    // A busy worker can lose the short-lived probe before the inspector even
+    // starts. Confirm once with a fresh helper, never retry an interrupt.
+    if (candidates === undefined && res.kind === "fail" && !LINKER_ERROR_RE.test(res.reason)) {
+      console.warn(`WebKit probe failed at ${bin}: ${res.reason}. Retrying once.`)
+      res = probeWrapper(bin)
+    }
     if (res.kind === "ok") {
       return { bin, why: `WebKit found at ${bin}` }
     }
@@ -259,6 +265,7 @@ export function findWebKit(candidates?: readonly string[]): { bin?: string; why:
   const why = failures.length
     ? `WebKit binary found but could not launch (${failures.join("; ")}). ${hint}`
     : `WebKit is not installed here. ${hint}`
+  if (candidates === undefined && process.env.ICHOR_PROOF) console.warn(why)
   return { why }
 }
 
