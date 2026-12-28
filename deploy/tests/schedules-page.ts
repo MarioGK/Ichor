@@ -1167,9 +1167,11 @@ async function modelWorkflow(browser: BrowserSession, width: number) {
     const note = { project: "ichor", habit: "previous", text: "Check yesterday's release", from: "you", by: "owner", note: "done" } as const
     put("message", { ...note, id: "legacy", at: now - 40000 } satisfies Message)
     put("message", { ...note, id: "accepted", at: now - 30000, routineUsedModel: direct } satisfies Message)
-    put("message", { ...note, id: "fallback-wish", at: now - 25000, routineRequestedModel: fallbackRoute, routineUsedModel: direct } as Message & { routineRequestedModel?: string })
-    put("message", { ...note, id: "launch-wish", at: now - 20000, routineLaunch: { server: "beta-gods", branch: "main", title: "Wish", model: high } } satisfies Message)
-    put("message", { ...note, id: "blocked", at: now - 10000, routineModel: high,
+    put("message", { ...note, id: "fallback-wish", at: now - 25000, routineRequestedModel: fallbackRoute, routineUsedModel: direct } satisfies Message)
+    // Only the request snapshot and open state reach the owner while acceptance is unknown.
+    put("message", { ...note, id: "launch-wish", at: now - 10000, note: "open", routineRequestedModel: high } satisfies Message)
+    put("message", { ...note, id: "other-workspace", project: "bryta", at: now - 5000, routineUsedModel: api } satisfies Message)
+    put("message", { ...note, id: "blocked", at: now - 20000, routineModel: high,
       became: { kind: "dropped", why: reason } } satisfies Message)
     const at = now - 30000
     put("routine", { id: "confirmed", project: "ichor", kind: "tidy", at, ended: at + 1000, state: "done",
@@ -1178,7 +1180,7 @@ async function modelWorkflow(browser: BrowserSession, width: number) {
     put("routine", { id: "fallback-care", project: "ichor", kind: "tidy", at: at + 1000, ended: at + 2000, state: "done",
       routineRequestedModel: fallbackRoute,
       run: { model: api, thread: "fallback-care", server: "worker", link: "", started: at + 1000, ended: at + 2000 },
-    } as Routine & { routineRequestedModel?: string })
+    } satisfies Routine)
     put("routine", { id: "launch-care", project: "ichor", kind: "tidy", at: at + 2000, ended: at + 2500, state: "done",
       routineLaunch: { server: "worker", branch: "main", title: "Tidy", model: high },
     } satisfies Routine)
@@ -1303,7 +1305,7 @@ async function modelWorkflow(browser: BrowserSession, width: number) {
     const facts = await evalPage(`[...(${row}).querySelectorAll(".rm-fact")].map(f => {
       const dd = f.querySelector("dd");
       const pending = dd.querySelector(".rm-pending");
-      return [f.querySelector("dt").textContent, pending ? "Pending confirmation" : (dd.querySelector("code")?.innerText ?? dd.innerText.trim())];
+      return [f.querySelector("dt").textContent, pending ? pending.firstChild.textContent.trim() : (dd.querySelector("code")?.innerText ?? dd.innerText.trim())];
     })`)
     assert.deepEqual(facts, [["Requested", requested], ["Confirmed", confirmed]], row)
   }
@@ -1392,8 +1394,10 @@ async function modelWorkflow(browser: BrowserSession, width: number) {
     need(saved.includes(missing) && saved.includes("09:15"), "Time edit lost unavailable choice: " + saved)
   }
   await expand(previous)
-  await evidence(invocation(previous), high, "Not recorded")
-  await evidence(invocation(previous, 1), high, "Pending confirmation")
+  assert.equal(await evalPage(`(${previous}).querySelectorAll(".rm-invocation").length`), 5)
+  need(await evalPage(`(${invocation(previous)}).hasAttribute("data-open") && ${button(previous, "Run now")}.disabled`), "Open wish must prevent a duplicate run")
+  await evidence(invocation(previous), high, "Pending confirmation")
+  await evidence(invocation(previous, 1), high, "Not recorded")
   await evidence(invocation(previous, 2), fallbackRoute, direct)
   await evidence(invocation(previous, 3), "Ordinary default", direct)
   await evidence(invocation(previous, 4), "Not recorded", "Not recorded")
@@ -1460,6 +1464,8 @@ async function modelWorkflow(browser: BrowserSession, width: number) {
   await evidence(record("confirmed"), "Ordinary default", api)
   await evidence(record("fallback-care"), fallbackRoute, api)
   await evidence(invocation(created), high, "Pending confirmation")
+  await expand(previous)
+  await evidence(invocation(previous), high, "Pending confirmation")
   await evidence(invocation(previous, 2), fallbackRoute, direct)
   await evidence(invocation(previous, 3), "Ordinary default", direct)
   for (const project of workspaces) {

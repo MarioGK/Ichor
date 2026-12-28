@@ -101,8 +101,13 @@ if (!phase) {
     const note = get("message", id)!
     assert.equal(note.routineUsedModel, model)
     for (const shown of [forOwner("message", note), forOwnerApi("message", note)]) {
+      assert.equal(shown.project, note.project)
+      assert.equal(shown.habit, note.habit)
+      assert.equal(shown.note, note.note)
+      assert.equal(shown.routineModel, note.routineModel)
+      assert.equal(shown.routineRequestedModel, note.routineRequestedModel)
       assert.equal(shown.routineUsedModel, model)
-      assert.equal(shown.routineLaunch, undefined)
+      assert.ok(!("routineLaunch" in shown))
     }
     const shared = member({ me: { id: "guest" }, gods: new Set(["p"]), people: new Set(["owner"]) }, "message", note)
     assert.ok(shared)
@@ -113,7 +118,6 @@ if (!phase) {
     console.log(id, "requested", note.routineRequestedModel, "confirmed", note.routineUsedModel, "launches", accepted().length)
     checkUsed(id, expected)
     assert.equal(note.routineRequestedModel, expected)
-    assert.equal(forOwnerApi("message", note).routineRequestedModel, expected)
   }
   const habit = () => all("habit")[0]!
   const step = () => godStep(current())
@@ -325,7 +329,9 @@ if (!phase) {
     assert.equal(original.model, flash)
     assert.equal(timed.routineLaunch?.branch, original.branch)
     assert.equal(timed.routineRequestedModel, flash)
-    assert.equal(timed.routineUsedModel, undefined)
+    assert.equal(timed.note, "open")
+    assert.equal(timed.routineLaunch?.submitted, true)
+    checkUsed(timed.id, undefined)
     assert.equal(timed.routineModel, undefined)
     edit({ id: habit().id, model: high })
     save("project", { ...current(), allowed: { god: [chat] }, models: { ...models, god: "codex/changed" } })
@@ -349,6 +355,7 @@ if (!phase) {
     await overlap()
     assert.equal(get("message", timed.id)?.note, "done")
     assert.equal(get("message", timed.id)?.routineLaunch, undefined)
+    evidence(timed.id, flash)
     assert.equal(accepted().length, count)
     assert.equal(new Set(accepted().map(r => r.thread)).size, count)
     assert.equal(all("message").filter(m => m.note === "open").length, 0)
