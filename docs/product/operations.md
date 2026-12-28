@@ -20,6 +20,8 @@ Run `bun install` and `bun run dev` for local development. Open `http://127.0.0.
 
 Run `bun deploy/trial.ts "wish to live benchmark with production scheduler"` or `bun deploy/trial.ts "large quest benchmark with practical plan and mixed models"`. Compare the median `creationToLiveMs` across repeated runs on each revision. The [two-builder](../../deploy/trials/wish-to-live.ts) and [mixed-model](../../deploy/trials/large-wish-to-live.ts) trials start that clock at quest creation, include queue time, proof, Angel review and push, and stop after the release and page checks. They use local Git and simulated agents and deployment. For production, compare matching workloads with a verified live receipt for the released commit. Keep approval waits in elapsed time.
 
+To reproduce interrupted verification, run `bun deploy/trial.ts "large quest benchmark with two interrupted proof attempts"`. The [trial](../../deploy/trials/large-wish-to-live.ts) simulates two connection losses and empty worker caches, with six three-second regression checks on both revisions. It verifies all edits, comparison commits, exit codes, Angel review and a matching live version. Compare this scenario separately from uninterrupted quests.
+
 ## Firecrawl on beta
 
 Run [the Firecrawl installer](../../deploy/firecrawl/up.sh) on beta with [its search worker](../../deploy/firecrawl/search.cjs) beside it. It installs pinned Firecrawl and SearXNG containers on the Apple VM bridge with the host’s autostart label. Only the search worker runs inside Firecrawl. The local SearXNG service queries external search engines. Ichor reads the resulting public pages with its usual network restrictions. No hosted Firecrawl account is needed.
