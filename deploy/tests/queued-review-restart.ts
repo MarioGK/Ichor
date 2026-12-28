@@ -150,12 +150,12 @@ if (ts) {
     assert((await files.createBucket("ichor_media")).ok)
     const bucket = files.bucket("ichor_media")
     for (const m of backing.media) {
-      const target = m.id === output
+      const target: boolean = m.id === output
       if (!(target && mode === "missing")) ts.seed("media", target && mode === "foreign" ? { ...m, project: "elsewhere" } : m)
       if (target && mode === "missing-body") continue
-      const bytes = Buffer.from(backing.bodies[m.id]!, "base64")
+      const bytes: Buffer = Buffer.from(backing.bodies[m.id]!, "base64")
       assert.equal(bytes.length, m.size)
-      const body = target && mode === "corrupt" ? Buffer.concat([bytes, Buffer.from("extra")]) : bytes
+      const body: Buffer = target && mode === "corrupt" ? Buffer.concat([bytes, Buffer.from("extra")]) : bytes
       assert((await bucket.put(m.id, body, { contentType: m.type })).ok)
     }
     ts.seed("media", { ...backing.media[0]!, id: "unrelated", name: "proof-unrelated.txt" })
