@@ -834,6 +834,7 @@ export type PageHandle = {
   eval<T = any>(expression: string): Promise<T>
   waitFor(expr: string, label: string, ms?: number): Promise<void>
   setFakeVisualViewport?(height: number | null): Promise<void>
+  syncLayoutViewport?(): Promise<void>
   screenshot?(): Promise<Buffer>
   /** A picture in WebKit, for a test that asks for it. The sheet is made from Chromium alone. */
   picture?(): Promise<Buffer>
@@ -1413,6 +1414,28 @@ export class WebKitBrowser {
       },
       eval: evalFn,
       waitFor,
+      async syncLayoutViewport() {
+        // WPE can report the requested innerHeight while 100dvh still resolves
+        // to zero. Measure the unit independently of the app and the simulated
+        // visual-only keyboard. Never resize in response to a clipped control.
+        const { width, height, mobile, theme } = self.pagePrefs.get(pageProxyId)!
+        const ready = (w: number, h: number) => `(() => {
+          if (innerWidth !== ${w} || innerHeight !== ${h}) return false;
+          const probe = document.createElement("div");
+          probe.style.cssText = "all:initial;position:fixed;visibility:hidden;width:0;height:100dvh";
+          document.body.append(probe);
+          try { return Math.round(probe.getBoundingClientRect().height) === ${h}; }
+          finally { probe.remove(); }
+        })()`
+        if (await evalFn(ready(width, height))) return
+        try {
+          await this.setViewport(width + 1, height + 1, theme, false, mobile)
+          await waitFor(ready(width + 1, height + 1), "WebKit CSS viewport reflow", 4000)
+        } finally {
+          await this.setViewport(width, height, theme, false, mobile)
+        }
+        await waitFor(ready(width, height), `WebKit ${width}x${height} CSS viewport`, 4000)
+      },
       async picture() {
         const { width, height } = self.pagePrefs.get(pageProxyId)!
         const r = await self.sendTarget<{ dataURL: string }>(pageProxyId, "Page.snapshotRect", { x: 0, y: 0, width, height, coordinateSystem: "Viewport" })
@@ -1579,6 +1602,7 @@ export async function auditPage(
   },
 ): Promise<PhoneFault[]> {
   const faults: PhoneFault[] = []
+  await page.syncLayoutViewport?.()
   const res = await page.eval<{ faults: { kind: FaultKind; detail: string }[] }>(
     buildAuditScript({
       theme: opts.theme, width: opts.width, height: opts.height, openDetails: opts.openDetails,
@@ -1811,6 +1835,7 @@ async function runRoutedMatrix(opts: {
           // after layout settles, including lazy content mounted on toggle.
           await page.eval(`window.__questLayout = null;
             for (const d of document.querySelectorAll(".gq-scroll details")) d.open = true`)
+          await page.syncLayoutViewport?.()
           await page.waitFor(`(() => {
             const pane = document.querySelector(".gq-scroll")
             if (!pane?.clientHeight) return false
