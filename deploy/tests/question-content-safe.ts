@@ -1,8 +1,23 @@
 import assert from "node:assert/strict"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { parseQuestionContent, type QuestionNode } from "../../src/question-content.ts"
-import { QuestionContent } from "../../src/web/game/question-content.tsx"
+import type { QuestionNode } from "../../src/question-content.ts"
+import { QuestionCard, type QuestionCardProps } from "../../src/web/game/question.tsx"
+
+// Exercise the same public card on both revisions before loading the new
+// renderer. The original card showed literal Markdown and escaped HTML.
+const question: QuestionCardProps["question"] = {
+  id: "formatting", state: "open", kind: "asked", about: "other",
+  parts: [{ text: "Choose **one** <em>format</em>", choices: ["Compact", "Split"] }],
+}
+const card = renderToStaticMarkup(createElement(QuestionCard, {
+  question, owner: true, connected: true, onAnswer: () => true,
+}))
+assert.ok(card.includes("Choose <strong>one</strong> <em>format</em>"),
+  "The ordinary question card must render Markdown and inline HTML as formatting")
+
+const { parseQuestionContent } = await import("../../src/question-content.ts")
+const { QuestionContent } = await import("../../src/web/game/question-content.tsx")
 
 // Check the actual React output too, including any automatic resource hints.
 function display(text: string) {
