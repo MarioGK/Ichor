@@ -4,6 +4,7 @@ import type { Entry } from "../src/capabilities/types.ts"
 import * as workspace from "../src/capabilities/workspace.ts"
 import * as fleet from "../src/capabilities/fleet.ts"
 import * as work from "../src/capabilities/work.ts"
+import * as policies from "../src/capabilities/policies.ts"
 import * as personal from "../src/capabilities/personal.ts"
 import * as actions from "../src/capabilities/actions.ts"
 import { looksSecret } from "../src/secret.ts"
@@ -12,6 +13,7 @@ const domains = [
   ["workspace", "Choose models, set limits or configure workspace delivery", workspace],
   ["fleet", "Check worker capacity or manage rentals", fleet],
   ["work", "Manage people, files, memory, skills and routines", work],
+  ["policies", "Manage standing policies", policies],
   ["personal", "Adjust personal and device preferences", personal],
   ["actions", "Navigate, chat or move a quest forward", actions],
 ] as const
@@ -25,6 +27,7 @@ function destination(link: string) {
 }
 
 const guidance: Record<string, string> = {
+  "control.policy.inspect": "Only the global owner can manage [standing policies](automation.md#standing-policies) in private workspace Settings.",
   "order.quest.retryPreview": "Workspace members can [preview a retry](recovery.md#preview-try-again) on a stuck quest. For a stopped quest, only the global owner or requester can retry. Confirmation in Ichor belongs to the viewer and the exact quest and task state they reviewed.",
   "order.brainstorm.reviewed": "Only the draft author can record a [Plan first comparison](planning.md#compare-reviews-before-start). The review stays out of shared chat.",
   "order.quest.deadline": "Only the global owner can see or change the [deadline](access.md#quest-deadline-privacy). After a conflict, [compare the saved deadline with your draft](recovery.md#recover-a-deadline-edit).",

@@ -6,12 +6,14 @@ import { tooMany, type Me } from "../auth.ts"
 import { automationPaused, get, listen } from "../store.ts"
 import type { AdminResult } from "../admin-protocol.ts"
 import { looksSecret } from "../secret.ts"
+import { dispatchPolicy } from "../policies/manage.ts"
+import type { PolicyCommand } from "../policy-protocol.ts"
 import { adminDevice } from "./origin.ts"
 import { bindAdminPage, endAdminTurn, resolveAdmin, type AdminBinding } from "./binding.ts"
 import { adminReceipt, cancelAdmin, confirmAdmin, previewAdmin, transferConfirmation, undoAdmin } from "./execute.ts"
 import { listAdmin } from "./journal.ts"
 import { handleDeviceReply } from "./device.ts"
-import { parseRequest, validId } from "./input.ts"
+import { copyAdminInput, parseRequest, validId } from "./input.ts"
 
 type Page = { send(text: string): unknown; close?(code: number): void }
 type Scope = { project: string; role: string; binding: AdminBinding }
@@ -52,7 +54,7 @@ export function deliverAdmin(binding: AdminBinding, result: AdminResult) {
 export function openAdmin(page: Page, me: Me, running: () => boolean) {
   const origin = adminDevice(page, me)
   const scopes = new Map<string, Scope>()
-  const previews = new Map<string, { scope: Scope; result: AdminResult }>()
+  const previews = new Map<string, { scope: Scope; result: AdminResult; check?: () => void }>()
   let closed = false
 
   function account() {
@@ -83,12 +85,12 @@ export function openAdmin(page: Page, me: Me, running: () => boolean) {
     return { ...result, presentation: { kind: "change", ...result.presentation,
       workspaceName: get("project", scope.project)?.name } }
   }
-  function resultFor(scope: Scope, requestId: string, raw: AdminResult) {
+  function resultFor(scope: Scope, requestId: string, raw: AdminResult, check?: () => void) {
     const result = present(scope, raw)
     if (!send(scope, { kind: "result", requestId, result })) return false
     if (result.previewId && result.expiresAt) {
       prune()
-      previews.set(result.previewId, { scope, result: structuredClone(result) })
+      previews.set(result.previewId, { scope, result: structuredClone(result), check })
     }
     return true
   }
@@ -167,19 +169,28 @@ export function openAdmin(page: Page, me: Me, running: () => boolean) {
       requestId = x.requestId
       if (x.kind === "confirm" || x.kind === "cancel") {
         if (!exact("previewId", "requestId") || !validId(x.previewId)) return
-        scope = previews.get(x.previewId)?.scope
+        const pending = previews.get(x.previewId)
+        scope = pending?.scope
         if (!scope || scope.project !== x.project || !current(scope)) return
         previews.delete(x.previewId)
         if (x.kind === "cancel") {
           resultFor(scope, requestId, cancelAdmin(scope.binding, x.previewId))
           return
         }
+        pending?.check?.()
         resultFor(scope, requestId, await confirmAdmin(scope.binding, x.previewId))
         return
       }
       scope = open(x.project)
       if (!scope || !current(scope)) return
-      if (x.kind === "history" && exact("requestId")) {
+      if (x.kind === "policy") {
+        if (!exact("requestId", "command") || !Object.hasOwn(x, "command")) return
+        const command = copyAdminInput(x.command) as PolicyCommand
+        if (command?.project !== x.project || command.requestId !== requestId) return
+        const pageScope = scope, id = requestId
+        const reply = await dispatchPolicy(scope.binding, command, (result, check) => resultFor(pageScope, id, result, check))
+        if (!send(scope, { kind: "policy", requestId, reply })) send(scope, { kind: "error", requestId })
+      } else if (x.kind === "history" && exact("requestId")) {
         prune()
         // Bound a refresh by bytes as well as count. Never truncate a preview.
         let left = 250 * 1024

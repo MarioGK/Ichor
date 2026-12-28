@@ -159,32 +159,32 @@ export function QuestFilterBar({
         </span>
         <div className="sr-filters-actions">
           {literal ? (
-            <button
-              type="button"
+            <Button
+              size="sm"
               className="sr-filter-action"
               data-search-use-filters="true"
               onClick={onUseFilters}
             >
               Back to filters
-            </button>
+            </Button>
           ) : (
-            <button
-              type="button"
+            <Button
+              size="sm"
               className="sr-filter-action"
               data-search-literal="true"
               onClick={onUseLiteral}
             >
               Search words literally
-            </button>
+            </Button>
           )}
-          <button
-            type="button"
+          <Button
+            size="sm"
             className="sr-filter-action"
             data-search-reset="true"
             onClick={onReset}
           >
             Reset
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -400,14 +400,14 @@ function FilterEditor({
           )}
           {dateError && <p id={errorId} className="sr-filter-error" role="alert">{dateError}</p>}
           <div className="sr-filter-opts">
-            <button
-              type="button"
+            <Button
+              size="sm"
               className="sr-filter-opt"
               data-filter-apply="range"
               onClick={applyDates}
             >
               Apply dates
-            </button>
+            </Button>
           </div>
         </>
       )}

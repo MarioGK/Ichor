@@ -43,8 +43,12 @@ export function copyAdminData(input: unknown, envelope = false): unknown {
   return copy(input, 0)
 }
 
+export function copyAdminInput(input: unknown): unknown {
+  return copyAdminData(input)
+}
+
 export function parseRequest(input: unknown): AdminRequest {
-  const request = copyAdminData(input) as AdminRequest
+  const request = copyAdminInput(input) as AdminRequest
   requireAdmin(request && Object.keys(request).every(k => ["requestId", "changes", "previewId"].includes(k)) &&
     validId(request.requestId) && (request.previewId === undefined || validId(request.previewId)) &&
     Array.isArray(request.changes) && request.changes.length > 0 && request.changes.length <= 32)

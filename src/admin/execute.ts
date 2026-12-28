@@ -1,5 +1,6 @@
 import { isDeepStrictEqual as equal } from "node:util"
 import { onlyChatSince } from "../project-revision.ts"
+import { policyGrant } from "../policies/execute.ts"
 import { sha } from "../auth.ts"
 import { authorized, context, explain } from "../capabilities/read.ts"
 import { preview } from "../capabilities/preview.ts"
@@ -148,6 +149,7 @@ async function prepare(binding: AdminBinding, request: AdminRequest, undoOf?: st
     const resource = resourceFor(fresh, entry, x), revision = adminRevision(resource)
     const before = observed(await writer.read(fresh, x))
     const next = current(binding, key, changes)
+    policyGrant(binding)?.check(next, x)
     const info = explain(next, x.id, x.target)
     requireAdmin(info?.canChange)
     requireAdmin(revision === adminRevision(resource))
@@ -164,7 +166,10 @@ async function prepare(binding: AdminBinding, request: AdminRequest, undoOf?: st
   }
   requireAdmin(projection(device ?? current(binding, key, changes), changes).fingerprint === fingerprint)
   const confirm = steps.some(s => s.entry.risk === "consequential")
-  const result = safe<AdminResult>({ requestId, previewId: crypto.randomUUID(), expiresAt: Math.min(Date.now() + lifetime, adminOrigin(binding).expires),
+  const origin = adminOrigin(binding)
+  const deadline = Date.now() + lifetime
+  const expiresAt = origin.source === "policy" ? deadline : Math.min(deadline, origin.expires)
+  const result = safe<AdminResult>({ requestId, previewId: crypto.randomUUID(), expiresAt,
     status: confirm ? "confirmation" : "preview", items, undo: false,
     reason: confirm ? "Confirm these exact changes. Earlier changes may remain if a later one fails." : "Ready to apply." })
   return { binding, device, request, key, steps, fingerprint, result, undoOf }
@@ -262,8 +267,14 @@ function human(binding: AdminBinding, original: AdminBinding) {
     a.c.project?.id === b.c.project?.id && a.c.device === b.c.device)
 }
 
-// Reserved for a server-issued policy grant. No grant format or issuer exists yet.
-function policyAuthorized(_binding: AdminBinding, _plan: Plan): boolean { return false }
+export async function executeReserved(binding: AdminBinding): Promise<AdminResult> {
+  const grant = policyGrant(binding)
+  requireAdmin(grant)
+  const c = resolveAdmin(binding)
+  grant.check(c, grant.change)
+  const request = parseRequest({ requestId: grant.requestId, changes: [grant.change] })
+  return run(await prepare(binding, request))
+}
 
 function sameReading(a: Observed, b: Observed) {
   return a.revision === b.revision && equal(a.value, b.value)
@@ -324,14 +335,18 @@ async function run(plan: Plan, approver?: AdminBinding): Promise<AdminResult> {
   const { binding, request, steps, key, undoOf } = plan
   const { requestId, changes } = request
   const who = plan.handedOff ?? live(binding).who
+  const grant = policyGrant(binding)
+  if (grant) requireAdmin(!approver && !undoOf && requestId === grant.requestId &&
+    steps.length === 1 && equal(changes, [grant.change]))
   const refresh = () => current(binding, key, changes, who.quest)
   const check = () => {
     if (approver) human(approver, binding)
     requireAdmin(plan.result.expiresAt! > Date.now())
     const fresh = refresh()
+    grant?.check(fresh, changes[0]!)
     return plan.device ?? fresh
   }
-  requireAdmin(approver || plan.result.status !== "confirmation" || policyAuthorized(binding, plan))
+  requireAdmin(approver || plan.result.status !== "confirmation" || grant)
   if (plan.device && plan.handedOff) {
     const step = steps[0]!
     requireAdmin(approver && steps.length === 1 && step.entry.scope === "device")
@@ -353,7 +368,7 @@ async function run(plan: Plan, approver?: AdminBinding): Promise<AdminResult> {
   }
   let record = await beginAdmin(exact(), {
     requestId, identity: digest([who, changes, undoOf]), undoOf,
-    source: who.source, turn: who.turn, origin: who.origin,
+    source: who.source, turn: who.turn, origin: who.origin, policy: grant?.policy,
     items: steps.map(s => {
       const back = inverse(s)
       const workspace = s.entry.adapter.intent.kind === "workspace" && back
@@ -361,7 +376,7 @@ async function run(plan: Plan, approver?: AdminBinding): Promise<AdminResult> {
         before: workspace ? workspace.value : scalar(back ? back.value : s.before.value),
         after: workspace ? workspaceReceipt(s.before, s.x, workspace) : scalar(s.x.value), reversible: !!back }
     }),
-  })
+  }, binding)
   const { operationId } = record
   const readings = new Map<number, Observed>()
   for (const [index, step] of steps.entries()) {
@@ -374,16 +389,25 @@ async function run(plan: Plan, approver?: AdminBinding): Promise<AdminResult> {
       else requireAdmin(projection(c, [x]).fingerprint === step.fingerprint)
       return c
     }
+    let dispatched = false
     try {
       record = await advanceAdmin(check(), operationId, index, {
         resource,
+        refused: grant ? () => !dispatched : undefined,
         ready() {
           try { recheck(); return true } catch { return false }
         },
         async apply() {
           const latest = observed(await writer.read(recheck(), x))
           requireAdmin(sameReading(before, latest))
-          await writer.apply(recheck(), x, { operation: operationId, recheck })
+          await writer.apply(recheck(), x, {
+            operation: operationId, recheck,
+            beforeSave: grant ? next => {
+              requireAdmin(!dispatched)
+              grant.check(recheck(), x, next)
+              dispatched = true
+            } : undefined,
+          })
           const c = refresh()
           requireAdmin(authorized(c, entry, x.target, "inspect"))
         },

@@ -1,6 +1,7 @@
 import { projectRole } from "../access.ts"
 import type { Me } from "../auth.ts"
-import { context } from "../capabilities/access.ts"
+import { policyGrant } from "../policies/execute.ts"
+import { context, policyContext } from "../capabilities/access.ts"
 import type { Context } from "../capabilities/types.ts"
 import { validSource } from "../god/targets.ts"
 import { get } from "../store.ts"
@@ -14,7 +15,6 @@ type GodTurn = NonNullable<ReturnType<typeof takeAdminTurn>> & { source: "god"; 
 type PageTurn = Pick<GodTurn, "me" | "project" | "role" | "revision" | "socket" | "device" | "expires" | "turn"> & {
   source: "human"; audience: "private"; quest?: undefined; running: () => boolean
 }
-// Policy provenance will need a separate issuer and live policy checks.
 // No model-supplied source, role or grant is accepted here.
 const turns = new WeakMap<AdminBinding, GodTurn | PageTurn>()
 function deny(): never { throw Error("Control unavailable.") }
@@ -45,6 +45,8 @@ export function bindAdminPage(socket: object, me: Me, project: string, running: 
 }
 
 export function adminOrigin(binding: AdminBinding) {
+  const grant = policyGrant(binding)
+  if (grant) return { source: "policy" as const, turn: grant.requestId, origin: grant.policy }
   active(binding)
   const { source, turn, device, expires } = turns.get(binding)!
   return { source, turn, expires, origin: device }
@@ -75,6 +77,8 @@ function active(binding: AdminBinding) {
 }
 
 export function resolveAdmin(binding: AdminBinding): Context {
+  const grant = policyGrant(binding)
+  if (grant) return policyContext(grant.policy)
   const { me, project, quest, audience, socket } = active(binding)
   // Previously issued contexts must also lose access when the turn ends.
   return context(me, { project, quest, audience }, socket, () => active(binding))

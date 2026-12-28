@@ -176,7 +176,7 @@ export const subscribeAdmin: AdminSubscribe = (listener, scope) => {
       refresh()
       return
     }
-    if (event.kind === "progress" || event.project !== project || event.actorId !== actor) return
+    if (event.kind === "progress" || event.kind === "policy" || event.project !== project || event.actorId !== actor) return
     const pending = waiting.get(event.requestId)
     const finish = pending?.project === project ? pending.finish : undefined
     if (event.kind === "history") {
