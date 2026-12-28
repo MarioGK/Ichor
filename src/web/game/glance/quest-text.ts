@@ -1,6 +1,7 @@
 // --- Quest text builders (plain human words, <= 90 chars per line) ---
 import { estimateEta, type EtaModel } from "../../../eta.ts"
 import { inferCause } from "../../../history.ts"
+import { isRecoveryReviewWait, recoveryTaskNumber } from "../../../recovery-hold.ts"
 import { inferStuckCause, lookingLine, needsYou, shownQuestions } from "../../../status.ts"
 import type { Quest, QuestState, StuckCause, Task } from "../../../types.ts"
 import type { Tone } from "../types.ts"
@@ -251,6 +252,23 @@ export function buildWhy(
       case "git":
         return `${lead} project storage; starts once it is free.`
       case "owner":
+        if (isRecoveryReviewWait(q.why)) {
+          const clean = oneLine(q.why!)
+          if (clean.length <= MAX_LINE && !hasCodeWords(clean) && !/\b(?:conflict|judg(?:e|ing|ed)|main|nan|undefined)\b/i.test(clean)) {
+            return clean
+          }
+          const taskN = recoveryTaskNumber(q.why)
+          const msg = age
+            ? (taskN
+              ? `Waits ${age}: task ${taskN} needs recovery review before retry.`
+              : `Waits ${age}: recovery stopped; review records before retry.`)
+            : (taskN
+              ? `Task ${taskN} needs recovery review before retry.`
+              : "Recovery stopped; review records before retry.")
+          return fitCompleteSentence(msg, MAX_LINE, false) || (taskN
+            ? `Task ${taskN} needs recovery review before retry.`
+            : "Recovery stopped; review records before retry.")
+        }
         return `${lead} your decision.`
       default:
         return age ? `Waits ${age} before the next step starts.` : "Waits before the next step starts."
@@ -338,6 +356,10 @@ export function buildStateLabel(
       return { state: "Plan ready", tone: needsYou(q) ? "you" : "wait" }
     case "working": {
       if (!opts.guest && !q.anyway && q.behind?.length) return { state: "Waiting", tone: "wait" }
+      if (!opts.guest && an.openWait.open && an.openWait.cause === "owner") {
+        const hasRecoveryHold = qTasks.length > 0 ? qTasks.some(t => !!t.recoveryHold) : isRecoveryReviewWait(q.why)
+        if (hasRecoveryHold) return !q.may ? { state: "Needs you", tone: "you" } : { state: "Waiting", tone: "wait" }
+      }
       const running: Task[] = []
       for (let i = 0; i < qTasks.length; i++) if (qTasks[i]!.state === "running") running.push(qTasks[i]!)
       if (!running.length && !opts.guest && an.openWait.open) return { state: "Waiting", tone: "wait" }

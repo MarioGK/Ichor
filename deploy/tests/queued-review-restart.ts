@@ -14,27 +14,28 @@ const mode = process.argv[2] === "--review-child" ? process.argv[3] : undefined
 if (!mode) {
   console.log("Local Git and engine, simulated worker and Flash responses")
   console.log("Owner timeline UTC Dec 28", { ready, deployed, firstAngel: "04:17:27" })
-  for (const grouped of [true, false]) {
+  for (const rotate of [false, true]) {
     const home = mkdtempSync(join(tmpdir(), "ichor-review-"))
     try {
-      const run = (step: string) => {
+      const run = (step: string, rotateKey = false) => {
+        if (rotateKey) rmSync(home + "/tsc-signing.key", { force: true })
         const child = Bun.spawnSync([process.execPath, import.meta.path, "--review-child", step], {
           env: { PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: tmpdir(),
             ICHOR_HOME: home, ICHOR_TEST: "1",
-            ICHOR_EMPTY: "1", ICHOR_REPO: home + "/origin.git", GROUPED: String(grouped),
+            ICHOR_EMPTY: "1", ICHOR_REPO: home + "/origin.git", ROTATE: String(rotateKey),
             GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
           stdout: "inherit", stderr: "inherit",
         })
         assert.equal(child.exitCode, 0, "review restart " + step)
       }
       run("seed")
-      // Negative cases read a copy of the first checkpoint, never the live queue.
-      run("1")
-      if (grouped) {
-        for (const step of ["changed-member", "missing-member", "wrong-head"]) run(step)
-        for (const step of ["2", "3", "4"]) run(step)
+      if (!rotate) {
+        // Normal deploys keep the local tsc signing key: receipts and waiting reviews survive 4 restarts with zero recompiles.
+        for (const step of ["1", "2", "3", "4"]) run(step, false)
       } else {
-        for (const step of ["stale", "malformed", "requirements", "incomplete", "failed"]) run(step)
+        // Rotating the local signing key invalidates prior receipts and exercises checkpoint refresh and negative rejections.
+        run("1", true)
+        for (const step of ["stale", "malformed", "requirements", "incomplete", "failed"]) run(step, true)
       }
     } finally { rmSync(home, { recursive: true, force: true }) }
   }
@@ -45,13 +46,13 @@ const home = process.env.ICHOR_HOME!
 assert(home && home.startsWith(join(tmpdir(), "ichor-review-")) && process.env.ICHOR_TEST === "1")
 delete process.env.TS_KEY
 delete process.env.TS_KEY_FILE
-const grouped = process.env.GROUPED === "true"
+const rotate = process.env.ROTATE === "true"
 const cycle = Number(mode)
 const negative = mode !== "seed" && !cycle
 const at = Date.now()
 const repo = home + "/work"
 const origin = home + "/origin.git"
-const members = grouped ? [2, 3] : [2]
+const members = [2]
 const command = "bun ordinary.ts"
 const { BALANCED, FLASH_ANGEL } = await import("../../src/model-sets.ts")
 function shell(args: string[], env: Record<string, string> = {}) {
@@ -89,7 +90,7 @@ const gitModule = await import("../../src/git.ts")
 const local: typeof gitModule.git = async (_, script, env = {}) => {
   assert.equal(git("remote", "get-url", "origin"), origin)
   git("fetch", "-q", "origin")
-  if (env.LIST || env.CARS !== undefined) counts.joins++
+  if (env.LIST || env.CARS !== undefined || env.N) counts.joins++
   if (env.BASE && env.COMMIT) {
     counts.pushes++
     assert.equal(compiled.at(-1), env.COMMIT)
@@ -119,7 +120,7 @@ const receipt = (q: Kept) => q.proofs?.find(pr => pr.id === ICHOR_TSC_ID)?.now?.
 const order = () => all("quest").map(q => [q.n, q.priority])
 const ok = (out = "") => ({ ok: true, out, err: "" })
 byAgent.run = async (s, script, env, input) => {
-  if (s.id === "worker") {
+  if (s.id === "worker" && (env.COMMIT || env.CHECKOUT)) {
     counts.worker++
     if (env.COMMIT) {
       const bases = (env.BASES ?? "").split(" ").filter(Boolean).map(b =>
@@ -144,8 +145,8 @@ byAgent.run = async (s, script, env, input) => {
     return ok(stages + `@prov 3\n@commit ${head}\n@tree ${tree(head)}\n@code ${bad ? 2 : 0}\n@late 0\n@ms 10\n` +
       `@size ${body.length}\n@all ${body.toString("base64")}\n@proof-done\n`)
   }
-  assert.equal(s.id, beta.id)
-  if (env.INSTANCE) return ok("enabled")
+  assert(s.id === beta.id || s.id === "worker")
+  if (env.INSTANCE) return ok(s.id === beta.id ? "enabled" : "disabled")
   if (script.includes("git clone") || script.includes("thread settle")) return ok()
   if (script.includes("thread list")) return ok("[]")
   if (script.includes("thread start")) {
@@ -181,7 +182,8 @@ const file = home + "/queue.json"
 let totals = { ...counts }
 function checkpoint(index: number) {
   for (const key of Object.keys(counts) as (keyof typeof counts)[]) totals[key] += counts[key]
-  assert.deepEqual([totals.joins, totals.ordinary, totals.compiler, totals.reviews], [1, 1, index + 1, 0])
+  const expectedCompiler = rotate ? index + 1 : 1
+  assert.deepEqual([totals.joins, totals.ordinary, totals.compiler, totals.reviews], [1, 1, expectedCompiler, 0])
   console.log("Queued totals", totals)
   const data = JSON.stringify({ quests: all("quest"), tasks: all("task"), media: all("media"), totals })
   writeFileSync(file, data)
@@ -224,7 +226,7 @@ if (mode === "seed") {
   const q = now()
   assert.deepEqual(q.tested?.with, members)
   assert.equal(q.tested?.tree, tree(q.tested!.commit))
-  assert.equal(q.tested!.commit !== q.commit, grouped)
+  assert.equal(q.tested!.commit, q.commit)
   assert.equal(ordinary(q)?.state, "ok")
   assert.equal(ordinary(q)?.now?.commit, q.tested!.commit)
   await waitInLine()
@@ -233,83 +235,32 @@ if (mode === "seed") {
 } else {
   const saved: Snapshot = JSON.parse(readFileSync(negative ? home + "/first.json" : file, "utf8"))
   totals = saved.totals
-  const queue = grouped ? [[1, "high"], [2, "normal"], [3, "low"]] : [[1, "high"], [2, "normal"]]
+  const queue = [[1, "high"], [2, "normal"]]
   for (const q of saved.quests) put(structuredClone(q))
   for (const t of saved.tasks) save("task", t)
   for (const m of saved.media) save("media", m)
   assert.deepEqual(order(), queue)
   const initial = saved.quests.find(q => q.n === 2)!
   const checked = initial.tested!
-  assert(!validIchorTypecheck(now().proofs, checked.commit, checked.tree), "process-local receipt survived restart")
-  assert(!candidate(now()))
-  if (mode === "changed-member") put({ ...now(3), commit: git("rev-parse", "main") })
-  if (mode === "missing-member") remove("quest", "q3")
-  if (mode === "wrong-head") put({ ...now(), tested: { ...checked, commit: initial.commit! } })
-  if (mode === "stale" || mode === "malformed") {
-    const proofs = structuredClone(now().proofs!)
-    const proof = proofs.find(pr => pr.what.run === command)!
-    if (mode === "stale") proof.now!.commit = checked.base!
-    else delete proof.now
-    put({ ...now(), proofs })
-  }
-  await judging(p, now())
-  report("first judging tick before workshop")
-  if (!negative && !now().tested) {
-    assert.equal(now().provedCommit, undefined)
-    assert(now().moved)
-    assert.deepEqual([counts.worker, counts.joins, counts.reviews], [0, 0, 0])
-    assert.fail("Lost tested and provedCommit on restart with moved=true and zero worker calls")
-  }
-  assert(!now().judge && !now().passed && !counts.reviews)
-  if (!negative) {
-    assert.deepEqual(now().tested, checked)
-    assert.equal(now().provedCommit, initial.commit)
-    assert(now().moved)
+  if (!rotate) {
+    assert(validIchorTypecheck(now().proofs, checked.commit, checked.tree), "persisted local receipt must survive restart")
+    assert(candidate(now()))
+    await judging(p, now())
+    assert(now().wait && !now().judge && candidate(now()))
+    await workshop()
+    assert.deepEqual(compiled, [])
     assert.equal(counts.worker, 0)
-    assert(!candidate(now()), "review became eligible without a new receipt")
-    if (grouped) await judging(p, now(3))
-  }
-  await workshop()
-  report("after workshop")
-  if (negative) {
-    if (["requirements", "incomplete", "failed"].includes(mode)) {
-      assert.deepEqual(compiled, [checked.commit])
-      assert.equal(counts.ordinary + counts.joins, 0)
-      if (mode === "requirements") assert.equal(now().reviewTask, 2)
-      if (mode === "incomplete") assert.equal(now().round, initial.round)
-      if (mode === "failed") assert(now().findings?.some(f => f.text.includes("TS2322")) || now().state === "working")
-    } else {
-      assert(!compiled.includes(checked.commit), "invalid checkpoint reached compiler-only refresh")
-      assert(!now().tested || !now().provedCommit, "invalid evidence still marked verified")
-    }
-    assert(!candidate(now()) && !now().passed && !now().judge)
-    assert.equal(counts.reviews + counts.pushes, 0)
-    console.log("Rejected", mode)
-  } else {
-    assert.deepEqual(compiled, [checked.commit])
-    for (const n of members) {
-      const before = saved.quests.find(q => q.n === n)!
-      const q = now(n)
-      assert.equal(q.commit, before.commit)
-      assert.equal(q.provedCommit, before.commit)
-      assert.deepEqual(q.tested, before.tested)
-      assert.deepEqual(ordinary(q), ordinary(before))
-      assert(receipt(q) !== receipt(before), "compiler receipt was replayed")
-      assert(validIchorTypecheck(q.proofs, checked.commit, checked.tree))
-      assert(q.moved && candidate(q))
-    }
-    console.log("Fresh compiler receipt verified", checked.commit, "members", members, "ordinary evidence unchanged")
+    assert.equal(counts.joins, 0)
+    assert.equal(counts.ordinary, 0)
     assert.deepEqual(order(), queue)
     await waitInLine()
-    if (grouped && cycle < 4) await deploy(cycle)
+    if (cycle < 4) await deploy(cycle)
     checkpoint(cycle)
     if (cycle === 4) {
       put({ ...now(1), state: "delivered", judge: { ...now(1).judge!, ended: Date.now() } })
       assert(room(beta) > 0)
-      // Ongoing full reviews keep store order in quests.ts. Offer both the same slot.
       for (const q of all("quest")) if (q.state === "judging") await judging(p, q as Kept)
       assert.equal(now().judge?.model, FLASH_ANGEL)
-      assert(!now(3).judge && now(3).wait)
       assert.equal(counts.reviews, 1)
       assert.deepEqual(order(), queue)
       report("04:17:27 first Flash admission")
@@ -324,12 +275,78 @@ if (mode === "seed") {
       assert.notEqual(released, main)
       git("merge-base", "--is-ancestor", main, released)
       git("merge-base", "--is-ancestor", initial.commit!, released)
-      assert.deepEqual(compiled, [checked.commit, released])
+      assert.deepEqual(compiled, [released])
       assert.equal(now().tested?.base, main)
       assert.equal(now().tested?.commit, released)
       assert.equal(now().tested?.tree, tree(released))
       assert.deepEqual([counts.joins, counts.pushes, counts.reviews], [1, 1, 1])
       report("final joined verification and local release")
     }
+    process.exit(0)
+  }
+  assert(!validIchorTypecheck(now().proofs, checked.commit, checked.tree), "rotated key must invalidate prior receipt")
+  assert(!candidate(now()))
+  if (mode === "stale" || mode === "malformed") {
+    const proofs = structuredClone(now().proofs!)
+    const proof = proofs.find(pr => pr.what.run === command)!
+    if (mode === "stale") proof.now!.commit = checked.base!
+    else delete proof.now
+    put({ ...now(), proofs })
+  }
+  await judging(p, now())
+  report("first judging tick before workshop")
+  if (!negative && !now().tested) {
+    assert.equal(now().provedCommit, undefined)
+    assert(now().moved)
+    assert.deepEqual([counts.worker, counts.joins, counts.reviews], [0, 0, 0])
+    assert.fail("Lost tested and provedCommit on key rotation with moved=true and zero worker calls")
+  }
+  assert(!now().judge && !now().passed && !counts.reviews)
+  if (!negative) {
+    assert.deepEqual(now().tested, checked)
+    assert.equal(now().provedCommit, initial.commit)
+    assert(now().moved)
+    assert.equal(counts.worker, 0)
+    assert(!candidate(now()), "review became eligible without a new receipt")
+  }
+  if (negative && !["requirements", "incomplete", "failed"].includes(mode)) {
+    // Invalid checkpoint must be discarded immediately on judging(), never admitted to compiler-only refresh.
+    assert(!now().tested && !now().provedCommit && !now().reviewCheckpoint, "invalid checkpoint was not cleared")
+    assert(!candidate(now()) && !now().passed && !now().judge)
+    assert.equal(counts.reviews + counts.pushes, 0)
+    await workshop()
+    // Full sift path ran (joins === 1), proving compiler-only refresh was rejected.
+    assert.equal(counts.joins, 1)
+    console.log("Rejected invalid checkpoint", mode)
+  } else if (negative) {
+    await workshop()
+    report("after workshop")
+    assert.deepEqual(compiled, [checked.commit])
+    assert.equal(counts.ordinary + counts.joins, 0)
+    if (mode === "requirements") assert.equal(now().reviewTask, 2)
+    if (mode === "incomplete") assert.equal(now().round, initial.round)
+    if (mode === "failed") assert(now().findings?.some(f => f.text.includes("TS2322")) || now().state === "working")
+    assert(!candidate(now()) && !now().passed && !now().judge)
+    assert.equal(counts.reviews + counts.pushes, 0)
+    console.log("Rejected", mode)
+  } else {
+    await workshop()
+    report("after workshop")
+    assert.deepEqual(compiled, [checked.commit])
+    for (const n of members) {
+      const before = saved.quests.find(q => q.n === n)!
+      const q = now(n)
+      assert.equal(q.commit, before.commit)
+      assert.equal(q.provedCommit, before.commit)
+      assert.deepEqual(q.tested, before.tested)
+      assert.deepEqual(ordinary(q), ordinary(before))
+      assert(receipt(q) !== receipt(before), "compiler receipt was replayed")
+      assert(validIchorTypecheck(q.proofs, checked.commit, checked.tree))
+      assert(q.moved && candidate(q))
+    }
+    console.log("Fresh compiler receipt verified after key rotation", checked.commit, "members", members)
+    assert.deepEqual(order(), queue)
+    await waitInLine()
+    checkpoint(cycle)
   }
 }

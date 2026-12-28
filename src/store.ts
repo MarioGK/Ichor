@@ -8,12 +8,13 @@ import { noteRevision } from "./write-revision.ts"
 import { mkdirSync, existsSync, readFileSync } from "node:fs"
 import { createClient, type DatabaseClient, type SdkError } from "@terrascale/sdk"
 import { startSync } from "./store-sync.ts"
-import { terraStorage, waitForWrites, writeQueue } from "./write-queue.ts"
+import { freshRead, terraStorage, waitForWrites, writeQueue } from "./write-queue.ts"
+import { isProofMedia } from "./proof-media.ts"
 import { loadPrivate, privateCollection, startPrivateWrites, PRIVATE_COLLECTION, privateWritesPending, takePrivateEvent } from "./private-store.ts"
 import { deletedQuests } from "./deleted-quests.ts"
 import { rememberQuestNumber } from "./quest-numbers.ts"
 import { collections, kinds } from "./schema.ts"
-import type { Change, Docs, Kind, Project, Quest } from "./types.ts"
+import type { Change, Docs, Kind, Media, Project, Quest } from "./types.ts"
 
 export const home = process.env.ICHOR_HOME ?? `${process.env.HOME}/.local/share/ichor`
 mkdirSync(home, { recursive: true, mode: 0o700 })
@@ -28,10 +29,21 @@ export function secret(name: string): string | undefined {
 }
 
 const MUTATION_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"])
-/** Disable Bun keep-alive socket reuse on mutations so pooled stale sockets do not trigger ECONNRESET. */
+function isEventStream(input: string, init?: RequestInit): boolean {
+  if (/\/events(?:[?#]|$)/.test(input)) return true
+  const h = init?.headers
+  if (!h) return false
+  if (h instanceof Headers) return (h.get("accept") ?? "").toLowerCase().includes("text/event-stream")
+  if (Array.isArray(h)) return h.some(([k, v]) => k.toLowerCase() === "accept" && v.toLowerCase().includes("text/event-stream"))
+  for (const [k, v] of Object.entries(h)) {
+    if (k.toLowerCase() === "accept" && String(v).toLowerCase().includes("text/event-stream")) return true
+  }
+  return false
+}
+/** Disable Bun keep-alive socket reuse on mutations and non-SSE reads so pooled stale sockets do not trigger ECONNRESET. */
 export function terraFetch(input: string, init?: RequestInit): Promise<Response> {
   const method = (init?.method ?? "GET").toUpperCase()
-  if (typeof Bun !== "undefined" && MUTATION_METHODS.has(method)) {
+  if (typeof Bun !== "undefined" && (MUTATION_METHODS.has(method) || (method === "GET" && !isEventStream(input, init)))) {
     return globalThis.fetch(input, { ...init, keepalive: false })
   }
   return globalThis.fetch(input, init)
@@ -40,6 +52,8 @@ export function terraFetch(input: string, init?: RequestInit): Promise<Response>
 const apiKey = secret("TS_KEY")
 export const terrascale = apiKey ? createClient({ url: process.env.TS_URL ?? "https://terrascale.tech", apiKey, fetch: terraFetch }) : undefined
 export const db: DatabaseClient | undefined = terrascale?.db(process.env.TS_DATABASE ?? "main")
+
+export let initialSnapshotReady = !db
 
 const storage = db ? terraStorage(db) : undefined
 const pending = writeQueue((failed, reason, count) => storageFailure("public", failed, reason, count))
@@ -274,15 +288,16 @@ function take(kind: Kind, id: string, data: Record<string, unknown>, updatedAt?:
   const key = `${kind} ${id}`, { rev, doc } = fromStorage(id, data)
   if (!Number.isSafeInteger(rev)) return
   const known = revs.get(key) ?? 0
+  const seedable = updatedAt && !(kind === "media" && isProofMedia(doc))
   if (rev <= known) {
-    if (updatedAt && rev === known && rev > 0 && !pending.has(key)) storage?.seedVersion?.(key, rev, updatedAt)
+    if (seedable && rev === known && rev > 0 && !pending.has(key)) storage?.seedVersion?.(key, rev, updatedAt)
     return
   }
   if (pending.has(key)) return pending.changed(key)
   last = Math.max(last, rev)
   revs.set(key, rev)
   tombstones.delete(key)
-  if (updatedAt) storage?.seedVersion?.(key, rev, updatedAt)
+  if (seedable) storage?.seedVersion?.(key, rev, updatedAt)
   if (deleted(kind, doc)) { write(kind, id, null); return }
   ;(maps[kind] as Map<string, unknown>).set(id, doc)
   tell({ kind, doc } as unknown as Change)
@@ -310,9 +325,30 @@ function forget(kind: Kind, id: string) {
   tell({ kind, gone: id })
 }
 
+const mediaInFlight = new Map<string, Promise<Media | undefined>>()
+/** Loads a single media document from TerraScale on demand when it was not preloaded at startup (e.g. proof-*.txt). */
+export async function ensureMedia(id: string): Promise<Media | undefined> {
+  const existing = maps.media.get(id)
+  if (existing) return existing
+  if (!db || !id || tombstones.has(`media ${id}`)) return undefined
+  const active = mediaInFlight.get(id)
+  if (active) return active
+  const p = (async () => {
+    const r = await db.collection(collections.media.name).get(id, freshRead)
+    if (!r.ok || r.data.id !== id || !r.data.data) return maps.media.get(id)
+    if (!tombstones.has(`media ${id}`)) take("media", r.data.id, r.data.data, r.data.updatedAt)
+    return maps.media.get(id)
+  })().finally(() => { mediaInFlight.delete(id) })
+  mediaInFlight.set(id, p)
+  return p
+}
+
 async function load(kind: Kind, removed: ReadonlySet<string>) {
   const unseen = new Map(maps[kind] as Map<string, Docs[Kind]>), writing = pending.keys()
-  for await (const r of db!.collection(collections[kind].name).query().limit(500).includeTotal(false).streamItems()) {
+  // Skip bulk text/plain rows (tens of thousands of proof-*.txt files) at startup; user-attached text files are fetched via loadReferencedMedia() and proof outputs on demand via ensureMedia().
+  const baseQuery = db!.collection(collections[kind].name).query()
+  const filtered = kind === "media" ? baseQuery.where({ type: { neq: "text/plain" } }) : baseQuery
+  for await (const r of filtered.limit(500).includeTotal(false).streamItems()) {
     if (!r.ok) throw new Error(`TerraScale does not give ${collections[kind].name}: ${wrong(r.error)}`)
     if (removed.has(collections[kind].name + "/" + r.data.id)) continue
     unseen.delete(r.data.id)
@@ -321,8 +357,32 @@ async function load(kind: Kind, removed: ReadonlySet<string>) {
   }
   // A newer event can have a lower clock than another writer. Compare the actual entry.
   for (const [id, doc] of unseen) {
+    if (kind === "media" && (doc as Media).type === "text/plain") continue
     const key = `${kind} ${id}`
     if (maps[kind].get(id) === doc && !writing.has(key) && !pending.has(key)) forget(kind, id)
+  }
+}
+
+/** Batch-loads any text/plain media documents directly attached to messages or quests (never proof-*.txt outputs). */
+async function loadReferencedMedia(removed: ReadonlySet<string>) {
+  const needed = new Set<string>()
+  for (const m of maps.message.values()) {
+    if (m.media) for (const id of m.media) if (!maps.media.has(id) && !removed.has("media/" + id)) needed.add(id)
+  }
+  for (const q of maps.quest.values()) {
+    if (q.media) for (const id of q.media) if (!maps.media.has(id) && !removed.has("media/" + id)) needed.add(id)
+  }
+  if (!needed.size) return
+  const ids = [...needed]
+  for (let i = 0; i < ids.length; i += 500) {
+    const chunk = ids.slice(i, i + 500)
+    const r = await db!.collection(collections.media.name).getMany(chunk)
+    if (!r.ok) throw new Error(`TerraScale does not give media: ${wrong(r.error)}`)
+    for (const item of r.data) {
+      if (!item || removed.has("media/" + item.id)) continue
+      const key = `media ${item.id}`
+      if (!pending.has(key)) take("media", item.id, item.data, item.updatedAt)
+    }
   }
 }
 
@@ -355,8 +415,12 @@ async function setup() {
 }
 
 async function snapshot(removed: ReadonlySet<string>) {
-  const results = await Promise.allSettled([...kinds.map(kind => load(kind, removed)), loadPrivate(removed)])
+  // Load private_kv before public collections so listeners fired during load() (e.g. owner_reports,
+  // deleted_quests, quest_numbers) see authoritative private rows and never enqueue colliding creates.
+  await loadPrivate(removed)
+  const results = await Promise.allSettled(kinds.map(kind => load(kind, removed)))
   for (const result of results) if (result.status === "rejected") throw result.reason
+  await loadReferencedMedia(removed)
 }
 
 /** Before anything else runs: the collections exist, and every document is here. */
@@ -375,13 +439,14 @@ export async function openStore() {
     verify(e.collection, id, () => !pending.has(key) && revs.get(key) === before,
       data => take(kind, id, data), () => forget(kind, id))
   })
-  // Private and public collections load concurrently. Finish any interrupted removal.
+  // Finish any interrupted removal once both private and public collections are loaded.
   for (const kind of ["task", "quest"] as const) {
     for (const doc of all(kind)) if (deleted(kind, doc)) remove(kind, doc.id)
   }
   state.ok = !failures.size
   if (storage) pending.start(storage)
   startPrivateWrites()
+  initialSnapshotReady = true
 }
 /** Waits until TerraScale has everything, for a clean end. */
 export async function settled(ms = 5_000) {

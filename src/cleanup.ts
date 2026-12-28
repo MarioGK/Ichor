@@ -2,9 +2,10 @@
 import { checkout, writeCleanup } from "./repair-admission.ts"
 import { cleanRepair, type Repair, type RepairOutcome } from "./repair-cleanup.ts"
 import { questSnapshot } from "./quest-thread-snapshot.ts"
-import { fastListThreads, readQuestInventory } from "./quest-thread-inventory.ts"
+import { fastListAllRepos, readQuestInventory } from "./quest-thread-inventory.ts"
+import { isMultiRepo, repoTarget } from "./repos.ts"
 import { inspectHost, settleMember, sweepFolders } from "./cleanup-capacity.ts"
-import { withQuestThread } from "./thread-pending.ts"
+import { settleQuestThread, withQuestThread } from "./thread-pending.ts"
 import { hasLiveDescendant, liveSnapshot, poolLimit } from "./threads.ts"
 import { retainedWork } from "./worker-backup.ts"
 import { threadGitSafety } from "./thread-safety.ts"
@@ -501,7 +502,7 @@ export async function sweepQuestServers(p: Project, n: number, valid: () => bool
       for (const s of aliases) {
         if (!valid()) return
         if (!online(s)) continue
-        const list = await (members.length ? readQuestInventory(s, p, "initial") : fastListThreads(s, p)).catch(() => undefined)
+        const list = await (members.length && !isMultiRepo(p) ? readQuestInventory(s, p, "initial") : fastListAllRepos(s, p)).catch(() => undefined)
         if (list && online(s)) return { s, list }
       }
     })
@@ -523,16 +524,17 @@ export async function sweepQuestServers(p: Project, n: number, valid: () => bool
       const id = proof.thread
       const worker = aliases.find(a => a.id === proof.server)
       const readyWorker = () => !!worker && repairsEnabled() && valid() && !!online(worker)
-      const inventory = worker && readyWorker() && (worker === s ? list : await readQuestInventory(worker, p, "initial"))
+      const inventory = worker && readyWorker() && (!proof.repo && worker === s ? list : await readQuestInventory(worker, p, "initial", proof.repo))
       let entered = false
+      const gitId = proof.repo ? repoTarget(p, proof.repo).id : p.id
       const outcome = worker && inventory && await withQuestThread(worker.id, id, async () => {
         if (!readyWorker() || (reserve && !(await reserve(id)))) return
         entered = true
         if (inventory.some(t => !t || typeof t.title !== "string" || !t.threadId)) return { kind: "held" } as const
         return cleanRepair(worker, p, quest, proof, inventory, snapshot, readyWorker, (path, ready) =>
-          checkout(worker, p.id, () => sweepFolders(async () => {
+          checkout(worker, gitId, () => sweepFolders(async () => {
             if (!ready()) return false
-            const result = await cleanFolders(worker, p.id, { mode: "quest", questN: n, repair: { branch: proof.branch, path } },
+            const result = await cleanFolders(worker, gitId, { mode: "quest", questN: n, repair: { branch: proof.branch, path } },
               () => { if (!ready()) throw Error("Repair evidence changed") })
             if (result.deferred) return
             return result.ok && !result.kept.length && ready()
@@ -654,6 +656,85 @@ export async function sweepQuestServers(p: Project, n: number, valid: () => bool
   return { outcomes, cleared, retained, left, hasRetryable: left.some(x => x.kind !== "worktree" || !x.final) }
 }
 
+/** Settle non-repair leftover threads recorded on an already-cleaned terminal quest (thread UI only, never removes folders). */
+export function recoverTerminalThreads(q: Quest, ids: Set<string>) {
+  return writeCleanup(q.id, async () => {
+    const start = stillOver(q)
+    const p = start && get("project", start.project)
+    const cleanup = start?.cleanup
+    if (!start || !p || !cleanup || !start.cleaned || !repairsEnabled() || start.cleanup !== q.cleanup) return
+    const snap0 = liveSnapshot()
+    const keep = new Set(get("schedule", "threads")?.keep ?? [])
+    const held0 = retainedWork(start)
+    const items = cleanup.left.filter((item): item is Extract<LeftOver, { kind: "thread" }> =>
+      item.kind === "thread" && ids.has(item.thread) && (item.repairTries ?? 0) < 3 &&
+      !snap0.repairReuses.has(item.thread) && !snap0.blocked.has(item.thread) &&
+      !snap0.activeRunIds.has(item.thread) && !keep.has(item.thread) && !held0.threads.has(item.thread))
+    if (!items.length) return
+    const valid = () => {
+      const project = get("project", p.id), now = stillOver(start)
+      return now?.cleanup === cleanup && now.cleaned === true && project?.url === p.url &&
+        project.branch === p.branch && repairsEnabled()
+    }
+    const byServer = new Map<string, typeof items>()
+    for (const item of items) {
+      const s = get("server", item.server)
+      if (!s?.on || s.rented || s.load?.online === false) continue
+      const list = byServer.get(s.id) ?? []
+      list.push(item)
+      byServer.set(s.id, list)
+    }
+    const settled = new Set<string>(), held = new Set<string>(), deferred = new Set<string>()
+    await Promise.all([...byServer].map(async ([serverId, members]) => {
+      const s = get("server", serverId)
+      if (!s || !valid()) return
+      const rows = await fastListAllRepos(s, p).catch(() => undefined)
+      if (!rows || !valid()) {
+        for (const item of members) deferred.add(`${serverId}\0${item.thread}`)
+        return
+      }
+      await poolLimit(members, 4, async item => {
+        const key = `${serverId}\0${item.thread}`
+        const row = rows.find(t => t?.threadId === item.thread)
+        if (!row || row.settled) { settled.add(key); return }
+        const outcome = await withQuestThread(serverId, item.thread, async () => {
+          if (!valid()) return "deferred" as const
+          const info = await t3.threadInfo(s, item.thread, true).catch(() => undefined)
+          if (!info) return "deferred" as const
+          if (!info.ok) return info.gone ? "settled" as const : info.unavailable ? "deferred" as const : "held" as const
+          const shown = info.thread
+          if (shown.settled) return "settled" as const
+          if (shown.threadId !== item.thread || shown.activeRunId != null || busyThread(shown) || busyThread(row)) return "held" as const
+          const snap = liveSnapshot(), hold = retainedWork(stillOver(start) ?? start)
+          const claim = snap.claims.get(item.thread)
+          if (!valid() || snap.blocked.has(item.thread) || snap.activeRunIds.has(item.thread) ||
+              snap.repairReuses.has(item.thread) || hold.threads.has(item.thread) ||
+              get("schedule", "threads")?.keep?.includes(item.thread) ||
+              hasLiveDescendant(item.thread, rows, snap, Date.now(), { questId: start.id }) ||
+              (claim && (claim.project !== p.id || claim.quest !== start.id))) return "held" as const
+          const res = await settleQuestThread({ server: serverId, thread: item.thread, title: sanitize(row.title, 120) }, valid)
+          return res.ok ? "settled" as const : res.unsure ? "deferred" as const : "held" as const
+        }).catch(() => "deferred" as const)
+        if (outcome === "settled") settled.add(key)
+        else if (outcome === "held") held.add(key)
+        else deferred.add(key)
+      })
+    }))
+    const now = stillOver(start)
+    if (!now || !valid() || (!settled.size && !held.size)) return deferred.size ? "deferred" : undefined
+    const left: LeftOver[] = cleanup.left.flatMap((item): LeftOver[] => {
+      if (item.kind !== "thread") return [item]
+      const key = `${item.server}\0${item.thread}`
+      if (settled.has(key)) return []
+      if (held.has(key)) return [{ ...item, repairTries: (item.repairTries ?? 0) + 1 }]
+      return [item]
+    })
+    save("quest", { ...now, cleanup: { ...cleanup, left } })
+    await confirmWrite("quest", start.id)
+    if (deferred.size) return "deferred"
+  })
+}
+
 /** Resume only the recorded members. Keep delivery, branch retirement and the
  * ordinary finish deadline independent of this bounded repair pass. */
 export function recoverRepairs(q: Quest, ids: Set<string>) {
@@ -667,7 +748,7 @@ export function recoverRepairs(q: Quest, ids: Set<string>) {
 // pending ordinary deadline. It never increments or resets repairTries.
 async function inspectRecorded(q: Quest, ids: Set<string>, ordinary: boolean) {
   const p = get("project", q.project), cleanup = q.cleanup
-  if (!p || !cleanup || q.state !== "delivered" || !repairsEnabled()) return
+  if (!p || !cleanup || (q.state !== "delivered" && !(q.state === "stopped" && q.cleaned && !ordinary)) || !repairsEnabled()) return
   const snap = liveSnapshot(undefined, { questId: q.id })
   const targets = new Map<string, Repair>()
   for (const item of cleanup.left) {

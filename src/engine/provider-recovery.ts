@@ -4,6 +4,7 @@ import { unsentCorrectionForThread } from "../answer-delivery.ts"
 import { overloaded } from "../model-capacity.ts"
 import { spent } from "../models.ts"
 import { limitModelOf } from "../small.ts"
+import { isRecoveryReviewWait } from "../recovery-hold.ts"
 import { confirmWrite, get, newId, save, taskForQuest } from "../store.ts"
 import { stepIsHeld } from "../stuck.ts"
 import { sleepingCopy } from "../worker-backup.ts"
@@ -107,7 +108,7 @@ export async function recoverProvider(p: Project, q: Kept, t: KeptTask, why: str
   if (!Number.isSafeInteger(attempts) || attempts < 0 || attempts > 3 || (!queued && attempts === 3)) {
     const reason = why.startsWith("Automatic recovery stopped") ? why : `Automatic recovery stopped after three attempts. ${why}`
     if (old?.why !== reason) store(t, { ...old, attempts, phase: "blocked", why: reason, thread: r.thread, started: r.started })
-    return void wait(q, reason, t.id)
+    return void wait(q, { wait: reason, cause: "owner", owner: true }, t.id)
   }
   active.add(t.id)
   try {
@@ -132,7 +133,7 @@ export async function recoverProvider(p: Project, q: Kept, t: KeptTask, why: str
       if (previousStop && old?.phase === "blocked") reason = old.why
       else if (claim.stop || claim.providerWhy) reason = blockedWait(claim, reason)
       store(task, { ...claim, phase: "blocked", why: reason, retryAt: Date.now() + backoff(attempts) })
-      wait(q, reason, t.id)
+      wait(q, isRecoveryReviewWait(reason) ? { wait: reason, cause: "owner", owner: true } : reason, t.id)
     }
     const refresh = async () => {
       if (!owns()) throw new Error("Worker recovery changed.")

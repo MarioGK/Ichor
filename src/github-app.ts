@@ -6,7 +6,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
 import { godsOf } from "./access.ts"
 import { https, origin, session, sha, sorry, token, tooMany, type Me } from "./auth.ts"
 import { appToken, ask, forgetAll, hookSecret, keepApp, known, nameOf, NoToken, repoOf, web, workspacesOf, type Installation, type Lack } from "./github.ts"
-import { privateTable } from "./private-store.ts"
+import { ensurePrivate, privateTable } from "./private-store.ts"
 import { isMultiRepo, projectRepos, type WorkspaceRepo } from "./repos.ts"
 import { all, secret } from "./store.ts"
 import type { Project } from "./types.ts"
@@ -233,8 +233,8 @@ async function hook(r: Request, ip: string) {
   if (body.length > HOOK_MOST) return new Response("Too much.", { status: 413 })
   if (!timingSafeEqual(createHmac("sha256", key).update(body).digest(), Buffer.from(sign, "hex"))) return no()
   const now = Date.now()
-  eventsTable.delWhere(e => e.at < now - 90 * 24 * HOUR)
-  if (eventsTable.has(id)) return took(200)
+  eventsTable.delWhere(e => e.at < now - 7 * 24 * HOUR)
+  if (eventsTable.has(id) || await ensurePrivate("github_events", id)) return took(200)
   eventsTable.set(id, { id, at: now })
   let x: any
   try {

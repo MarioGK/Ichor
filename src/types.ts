@@ -7,6 +7,7 @@ import type { QuestionOption } from "./question-options.ts"
 import type { RentLimit } from "./rent-words.ts"
 import type { QuestDecision } from "./quest-decision.ts"
 import type { ActionWhat } from "./status.ts"
+import type { TaskRecoveryHold } from "./recovery-hold.ts"
 import type { Word } from "./words.ts"
 import type { ActId, GroundId, SubjectId } from "./web/game/sigil/quest.ts"
 
@@ -1119,6 +1120,8 @@ export type Task = {
   why?: string
   /** Consecutive step errors persisted across restarts. */
   stepFails?: StepFails
+  /** Owner-only projection when this task is held for recovery review. Never stored or sent to members. */
+  recoveryHold?: TaskRecoveryHold
 }
 
 /** Something learned. Only what a check can point at. */

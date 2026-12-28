@@ -17,6 +17,7 @@ import { promiseRanges } from "../promise-verdict.ts"
 import * as prompts from "../prompts.ts"
 import { collectQuestProofs, formatProofs, mergeQuestProofs } from "../proving.ts"
 import { get, save } from "../store.ts"
+import { angelHost } from "../server-role.ts"
 import { clockMayReplace, stepIsHeld } from "../stuck.ts"
 import * as t3 from "../t3.ts"
 import { riderFaults } from "../train.ts"
@@ -135,9 +136,10 @@ git push -q -f origin "$BEFORE:refs/heads/$B"`, { B: branchOf(q), BEFORE: q.unjo
   if (q.short && pendingRefinement(p, q)) return
   if (q.short && q.short.by && q.judge && !q.judge.ended && q.judge.thread !== q.short.by.thread) void halt(q.judge)
   if (q.short) return void move(q, { state: "pushing", judge: q.short.by ?? q.judge, short: undefined, why: undefined }, ...closeWait(q), { what: "pushing" })
-  if (q.judge && !q.judge.ended && !canResumeReview(q.judge)) {
+  const judgeServer = q.judge ? get("server", q.judge.server) : undefined
+  if (q.judge && !q.judge.ended && (!judgeServer || !canResumeReview(q.judge, judgeServer) || !angelHost(p, judgeServer))) {
     const old = q.judge
-    const why = "The Angel needs a new review thread on beta."
+    const why = "The Angel needs a new review thread on an eligible server."
     const replaced = move(q, { judge: undefined, why }, ...closeWait(q))
     if (replaced) {
       closeQuestions(q, why, item => item.thread === old.thread)
@@ -154,10 +156,9 @@ git push -q -f origin "$BEFORE:refs/heads/$B"`, { B: branchOf(q), BEFORE: q.unjo
     let smallRawDiff: string | undefined
     const multiRepo = isMultiRepoQuest(p, tasksOf(cur), cur)
     if (multiRepo) {
-      if (!cur.commit || (!early && cur.moved && !cur.trying && cur.provedCommit !== cur.commit)) {
-        const movedAt = cur.moved?.at
+      if (!cur.commit) {
         stepEvent(cur, "join")
-        const joined = await joinReposForJudging(p, cur, tasksOf(cur), early)
+        const joined = await joinReposForJudging(p, cur, tasksOf(cur), true)
         if (get("project", p.id)?.archived || !current()) return
         if (!joined.ok) {
           if ("wait" in joined) return wait(cur, joined.wait)
@@ -167,36 +168,47 @@ git push -q -f origin "$BEFORE:refs/heads/$B"`, { B: branchOf(q), BEFORE: q.unjo
         }
         const latest = fresh(cur)
         if (!latest || latest.state !== "judging" || latest.judge) return
-        const clearMoved = latest.moved?.at === movedAt ? { moved: undefined } : {}
         const stored = move(latest, {
           commit: joined.primaryCommit,
           repos: joined.repos,
-          ...(joined.newer && { joinedMain: true }),
           provedCommit: latest.commit === joined.primaryCommit ? latest.provedCommit : undefined,
-          ...clearMoved,
         })
         if (!stored) return
         cur = stored
       }
-    } else {
-    // What was tested goes to the Angel as it is. What reached the main branch since then is joined before going live.
-    if (early && !cur.commit) {
-      const own = await git(p, `echo "@head $(git rev-parse "origin/$B")"`, { B })
-      if (!current()) return
-      if (!own.ready) return wait(cur, gitWait(own.err))
-      const commit = /^@head ([0-9a-f]{40}|[0-9a-f]{64})$/m.exec(own.out)?.[1], latest = fresh(cur)
-      if (!commit) throw new Error(`The branch of the quest is gone: ${own.err}`)
-      if (!latest?.clash || latest.state !== "judging" || latest.judge) return
-      const stored = move(latest, { commit })
-      if (!stored) return
-      cur = stored
-    }
-    if (!early && (!cur.commit || (cur.moved && !cur.trying && cur.provedCommit !== cur.commit))) {
-      const movedAt = cur.moved?.at
-      // It is judged together with what came to the main branch meanwhile.
-      stepEvent(cur, "join")
-      const cars = riding(cur)
-      const m = await git(p, `git checkout -q -B judge "origin/$B"
+    } else if (!cur.commit) {
+      // One quest = one branch: test and review the quest's own branch directly without re-joining main.
+      // Main movement is reconciled at landing (land.ts) after the Angel passes.
+      const cars = early ? [] : riding(cur)
+      if (!cars.length) {
+        const own = await git(p, `head=$(git rev-parse "origin/$B")
+onto=$(git merge-base "origin/$MAIN" "$head" 2>/dev/null || git rev-parse "origin/$MAIN")
+printf '@onto %s\\n@head %s\\n' "$onto" "$head"
+if [ "\${SMALL:-0}" = "1" ]; then
+  printf '@diff-start\\0'
+  git diff --name-status -z --no-renames "$onto...$head"
+  printf '@diff-end\\n'
+fi`, { B, ...(cur.small && { SMALL: "1" }) })
+        if (get("project", p.id)?.archived || !current()) return
+        if (!own.ready) return wait(cur, gitWait(own.err))
+        const commit = /^@head ([0-9a-f]{40}|[0-9a-f]{64})$/m.exec(own.out)?.[1]
+        const onto = /^@onto ([0-9a-f]{40}|[0-9a-f]{64})$/m.exec(own.out)?.[1]
+        if (!own.ok || !commit) throw new Error(`The branch of the quest is gone: ${own.err}`)
+        if (cur.small) smallRawDiff = extractBlock(own.out, "@diff-start", "@diff-end")
+        const latest = fresh(cur)
+        if (!latest || latest.state !== "judging" || latest.judge) return
+        const stored = move(latest, {
+          commit,
+          ...(latest.small && onto && { onto }),
+          smallChecked: latest.commit === commit ? latest.smallChecked : undefined,
+          provedCommit: latest.commit === commit ? latest.provedCommit : undefined,
+        })
+        if (!stored) return
+        cur = stored
+      } else {
+        // Explicit conflict-resolution train: join riders onto the lead branch once.
+        stepEvent(cur, "join")
+        const m = await git(p, `git checkout -q -B judge "origin/$B"
 onto=$(git rev-parse "origin/$MAIN")
 echo "@own $(git rev-parse HEAD)"
 git merge-base --is-ancestor "$onto" HEAD || echo @newer
@@ -210,42 +222,31 @@ if [ "$ok" -eq 0 ]; then
   exit 9
 fi
 git push -q origin "HEAD:refs/heads/$B"
-printf '@onto %s\\n@head %s\\n' "$onto" "$(git rev-parse HEAD)"
-if [ "\${SMALL:-0}" = "1" ]; then
-  printf '@diff-start\\0'
-  git diff --name-status -z --no-renames "origin/$MAIN...HEAD"
-  printf '@diff-end\\n'
-fi`, { B, CARS: cars.map(o => `origin/${branchOf(o)}`).join(" "), ...(cur.small && { SMALL: "1" }) })
-      if (get("project", p.id)?.archived) return
-      if (!current()) return
-      if (!m.ready) return wait(cur, gitWait(m.err))
-      const own = /^@own ([0-9a-f]{40}|[0-9a-f]{64})$/m.exec(m.out)?.[1], turn = fresh(cur)?.turn
-      if (own && turn?.with?.length && !turn.before) save("quest", { ...fresh(cur)!, turn: { ...turn, before: own } } as Kept)
-      if (/^@conflict$/m.test(m.out)) {
-        const latest = fresh(cur) ?? cur
-        const files = parseFiles(m.out)
-        const subj = /^@subj (.*)$/m.exec(m.out)?.[1]?.trim() ?? ""
-        const other = latest.moved?.by ?? (subj ? `main: ${clean(subj, 180)}` : undefined)
-        return askTurn(p, latest, { files, other, from: mainFrom(latest) })
+printf '@onto %s\\n@head %s\\n' "$onto" "$(git rev-parse HEAD)"`, { B, CARS: cars.map(o => `origin/${branchOf(o)}`).join(" ") })
+        if (get("project", p.id)?.archived || !current()) return
+        if (!m.ready) return wait(cur, gitWait(m.err))
+        const own = /^@own ([0-9a-f]{40}|[0-9a-f]{64})$/m.exec(m.out)?.[1], turn = fresh(cur)?.turn
+        if (own && turn?.with?.length && !turn.before) save("quest", { ...fresh(cur)!, turn: { ...turn, before: own } } as Kept)
+        if (/^@conflict$/m.test(m.out)) {
+          const latest = fresh(cur) ?? cur
+          const files = parseFiles(m.out)
+          const subj = /^@subj (.*)$/m.exec(m.out)?.[1]?.trim() ?? ""
+          const other = latest.moved?.by ?? (subj ? `main: ${clean(subj, 180)}` : undefined)
+          return askTurn(p, latest, { files, other, from: mainFrom(latest) })
+        }
+        const commit = /^@head ([0-9a-f]{40}|[0-9a-f]{64})$/m.exec(m.out)?.[1]
+        if (!m.ok || !commit) throw new Error(`The quest could not be put together with ${p.branch}: ${m.err}`)
+        const latest = fresh(cur)
+        if (!latest || latest.state !== "judging" || latest.judge) return
+        const stored = move(latest, {
+          commit,
+          ...(/^@newer$/m.test(m.out) && { joinedMain: true }),
+          smallChecked: latest.commit === commit ? latest.smallChecked : undefined,
+          provedCommit: latest.commit === commit ? latest.provedCommit : undefined,
+        })
+        if (!stored) return
+        cur = stored
       }
-      const commit = /^@head ([0-9a-f]{40}|[0-9a-f]{64})$/m.exec(m.out)?.[1]
-      const onto = /^@onto ([0-9a-f]{40}|[0-9a-f]{64})$/m.exec(m.out)?.[1]
-      if (!m.ok || !commit) throw new Error(`The quest could not be put together with ${p.branch}: ${m.err}`)
-      if (cur.small) smallRawDiff = extractBlock(m.out, "@diff-start", "@diff-end")
-      const latest = fresh(cur)
-      if (!latest || latest.state !== "judging" || latest.judge) return
-      const clearMoved = latest.moved?.at === movedAt ? { moved: undefined } : {}
-      const stored = move(latest, {
-        commit,
-        ...(latest.small && onto && { onto }),
-        ...(/^@newer$/m.test(m.out) && { joinedMain: true }),
-        smallChecked: latest.commit === commit ? latest.smallChecked : undefined,
-        provedCommit: latest.commit === commit ? latest.provedCommit : undefined,
-        ...clearMoved,
-      })
-      if (!stored) return
-      cur = stored
-    }
     }
     if (cur.small && cur.smallChecked !== cur.commit) {
       if (smallRawDiff === undefined) {
@@ -327,7 +328,8 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     const now = current()
     if ("wait" in r) return now && !now.judge ? wait(now, r) : undefined
     if (!now || now.judge || now.commit !== beforeJudge.commit) return t3.retireReview(r)
-    if (ichor && (!canStart() || !isFlash(r.model) || !canResumeReview(r))) return t3.retireReview(r)
+    const startedServer = get("server", r.server)
+    if (ichor && (!canStart() || !isFlash(r.model) || !startedServer || !canResumeReview(r, startedServer) || !angelHost(p, startedServer))) return t3.retireReview(r)
     const judge = ichor ? { ...r, candidate: checked, reviewedThread: r.thread } : r
     const ev: Event[] = now && !judgeOpen(now, now.round) ? [{ what: "judge", n: now.round, server: r.server, model: r.model, why: limitReason(p, now, "judge", r.model) }] : []
     if (get("project", p.id)?.archived || !move(beforeJudge, { judge: hear(judge, r.heard ?? wordsTotal(beforeJudge)), commit: beforeJudge.commit, starts, threads: withThread(now ?? beforeJudge, r.thread), why: undefined,

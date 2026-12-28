@@ -282,7 +282,9 @@ try {
   }))] }
   const sleepingOriginal = get("task", "original")!
   const rightRef = "refs/heads/" + b.run!.branch
+  const { clearLaunchBackoff } = await import("../../src/engine/launch-backoff.ts")
   const reset = () => {
+    clearLaunchBackoff()
     save("quest", mergedQuest)
     save("task", sleepingOriginal)
     for (const x of [a, b, source, pending]) save("task", x)

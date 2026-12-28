@@ -23,7 +23,7 @@ export function completedRepairReuse(q: Kept, tasks: readonly KeptTask[], thread
       !agent.branch || !new RegExp(`^ichor/q${q.n}-${first.n}-[a-z0-9]+$`).test(agent.branch) ||
       !Number.isFinite(agent.started) || agent.started <= 0 || agent.started > first.run!.started ||
       (agent.started !== first.run!.started && !first.run!.seenCount) ||
-      !peers.some(t => t.run!.ended === agent.ended)) return
+      !agent.ended || !Number.isFinite(agent.ended) || !first.run!.ended || agent.ended < first.run!.ended) return
   // agents/sync.ts keeps the first role, number and start across sends. Its
   // recorded end can belong to an earlier completed turn (borrowed-run.ts).
   const { server, branch } = agent
@@ -46,23 +46,28 @@ export function completedRepairReuse(q: Kept, tasks: readonly KeptTask[], thread
         t.workerStart || t.parked || t.retryRun || t.retryMerge || t.retryProof || t.proofTarget ||
         t.workerRepairs?.pickup || t.providerRecovery || t.sleepCopy || t.retainedRental ||
         t.shots?.length || t.agentProve?.length || (t.check && !terminal(t.check)) ||
-        !t.commit || t.proved !== t.commit || !terminal(r) || (!isOpen && r.ended! > q.ended!) || r.server !== server ||
+        (t.commit ? t.proved !== t.commit : (!previous || t.role !== "repair" || !(t.proved || t.summary?.trim() || t.result?.trim()))) ||
+        !terminal(r) || (!isOpen && r.ended! > q.ended!) || r.server !== server ||
         r.branch !== branch || !r.model ||
         (r.seenCount !== undefined && (!Number.isSafeInteger(r.seenCount) || r.seenCount < 0))) return
     if (previous) {
-      if (t.role !== "repair" || t.together !== true || r.started < previous.ended! ||
-          r.started <= previous.started || !r.seen || !r.seenCount ||
-          r.seenCount <= (previous.seenCount ?? 0)) return
+      const queuedTerminalRepair = !isOpen && i >= 2 && r.started >= first.run!.ended! &&
+        r.seenCount !== undefined && r.seenCount >= (previous.seenCount ?? 0)
+      if (t.role !== "repair" || t.together !== true ||
+          (!queuedTerminalRepair && (r.started < previous.ended! || r.started <= previous.started)) ||
+          !r.seen || !r.seenCount ||
+          (!queuedTerminalRepair && r.seenCount <= (previous.seenCount ?? 0))) return
     } else {
       const firstRole = t.role ?? "builder"
       if ((firstRole !== "builder" && firstRole !== "repair") || firstRole !== agent.role ||
           (firstRole === "builder" && t.together)) return
     }
-    commits.push(t.commit)
+    if (t.commit) commits.push(t.commit)
   }
-  if (!sameGitObjectFormat(...commits)) return
+  if (!commits.length || !sameGitObjectFormat(...commits)) return
   const receipt = JSON.stringify([q.project, q.id, q.n, q.state, q.ended, q.commit, thread, server, branch,
     agent.n, agent.role, agent.model, agent.started, agent.ended, agent.state,
     peers.map(t => [t.id, t.quest, t.n, t.role, t.together, t.tries, t.state, t.base, t.commit, t.proved, t.run, t.check])])
-  return { project: q.project, quest: q.id, server, thread, branch, commits, receipt }
+  const repo = first.run?.repo ?? first.repo
+  return { project: q.project, quest: q.id, server, thread, branch, ...(repo && { repo }), commits, receipt }
 }

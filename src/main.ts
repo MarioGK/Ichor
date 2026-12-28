@@ -68,7 +68,7 @@ import * as skills from "./skills.ts"
 import { speech } from "./speech.ts"
 import { eta, say, usual, type Usual } from "./status.ts"
 import * as voice from "./voice.ts"
-import { all, automationPaused, get, listen, manualOnly, openStore, save, settled, state } from "./store.ts"
+import { all, automationPaused, ensureMedia, get, listen, manualOnly, openStore, save, settled, state } from "./store.ts"
 import type { Change, Project, Quest, Task } from "./types.ts"
 import { view as viewMedia } from "./view.ts"
 import { Retry, no, again, text, id, msgId, one, opt, SERVER, SSH, replyTarget, citeTargets, WHAT } from "./asked.ts"
@@ -431,7 +431,7 @@ const server = Bun.serve<Socket>({
     "/media/up": uploadParts,
     "/media/up/:key": uploadParts,
     "/media/:id": readRoute(readyOnly(withSession<"id">(async ({ r, url, params }, me) => {
-      const m = shared.mayRead(me, params.id)
+      const m = await shared.mayReadAsync(me, params.id)
       // What somebody sent into the chat goes to all who share it, as it is. What Ichor made, such as the output of a proof, is cleaned first.
       if (m && !me.owner && !get("user", m.by) && !m.type.startsWith("image/")) {
         const file = m.type === "text/plain" ? await read(m.id) : undefined
@@ -449,7 +449,7 @@ const server = Bun.serve<Socket>({
     }))))) },
     "/media/:id/view": readRoute(readyOnly(withSession<"id">(async ({ r, s, params }, me) => {
       if (tooMany(`view ${me.id}`, me.owner ? 120 : 30)) return wrong(429, "That was too much at once. Wait a moment.")
-      const m = shared.mayRead(me, params.id)
+      const m = await shared.mayReadAsync(me, params.id)
       if (!m) return missing()
       s.timeout(r, 30)
       const seenFile = await viewMedia(m)
@@ -510,7 +510,7 @@ const server = Bun.serve<Socket>({
       )))
     }),
     "/api/message/:ref": { GET: route(apiRoute<"ref">(({ params }) => { const m = get("message", params.ref); return m && !m.wake ? Response.json(forOwnerApi("message", m)) : missing() })) },
-    "/api/media/:ref": { GET: route(apiRoute<"ref">(({ r, url, params }) => { const m = get("media", params.ref); return m ? serve(m, r.headers.get("range"), url.searchParams.get("download") === "1") : missing() })) },
+    "/api/media/:ref": { GET: route(apiRoute<"ref">(async ({ r, url, params }) => { const m = await ensureMedia(params.ref); return m ? serve(m, r.headers.get("range"), url.searchParams.get("download") === "1") : missing() })) },
     "/api/quest/:ref": {
       GET: questRoute((_, q) => Response.json(withTasks(q))),
       POST: questRoute(async ({ r }, q) => {
@@ -535,7 +535,9 @@ const server = Bun.serve<Socket>({
         }
         // Only the owner's key gets here: work that somebody put on the main branch by hand ends its quest.
         if (x.what === "landed") { await byHand(q, text(x.commit, 64), opt(x.text, v => text(v, 600))); return Response.json(withTasks(get("quest", q.id)!)) }
-        const res = act(q, one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "")
+        const what = one(x.what, WHAT)
+        const words = opt(x.text, v => text(v, 20_000)) ?? ""
+        const res = await act(q, what, words, what === "again" && q.state === "working" ? "owner" : undefined)
         const out = withTasks(get("quest", q.id)!)
         return Response.json(res?.note ? { ...out, note: res.note } : out)
       }),
@@ -597,9 +599,9 @@ const server = Bun.serve<Socket>({
         if (stopping) again("Ichor is restarting. Send it again in a moment.")
         if (typeof order !== "string" || !Object.hasOwn(orders, order)) no("Ichor does not know that.")
         // The session with which Ichor tries its own page can only look.
-        if (me.trying && order !== "older" && order !== "search") no("This session can only look.")
+        if (me.trying && order !== "older" && order !== "quests.older" && order !== "search") no("This session can only look.")
         if (!me.owner) allow(me, order as OrderName, rest)
-        if (automationPaused && order !== "older" && order !== "search") {
+        if (automationPaused && order !== "older" && order !== "quests.older" && order !== "search") {
           // Devices send these automatically when a page opens. Never acknowledge an unsaved change.
           if (!ack && pageSignals.has(order)) return
           no(pausedNotice)
@@ -668,11 +670,19 @@ function broadcastSkills() {
   else { skillsTimer = setTimeout(sendSkillsRev, wait); skillsTimer.unref?.() }
 }
 skills.listenSkills(broadcastSkills)
+let unhealthyTicks = 0
 setInterval(() => {
-  const now = JSON.stringify(state)
+  // Suppress single-tick (<3-6 s) self-healing resets in the UI; report recovery immediately.
+  if (!state.ok) {
+    unhealthyTicks++
+  } else {
+    unhealthyTicks = 0
+  }
+  const shown = state.ok || unhealthyTicks >= 2 ? state : { kind: state.kind, ok: true }
+  const now = JSON.stringify(shown)
   if (now !== told) {
     told = now
-    for (const socket of shared.sockets()) socket.send(JSON.stringify({ store: { kind: state.kind, ok: state.ok, why: socket.me.owner ? state.why : undefined } }))
+    for (const socket of shared.sockets()) socket.send(JSON.stringify({ store: { kind: shown.kind, ok: shown.ok, why: socket.me.owner ? ("why" in shown ? shown.why : undefined) : undefined } }))
   }
   broadcastHome()
 }, 3_000)

@@ -137,8 +137,29 @@ export function fakeTs(opts: FakeTsOptions = {}): FakeTs {
     }
   }
 
-  const pageOf = (name: string, limitRaw: unknown, cursorRaw: unknown) => {
-    const all = [...col(name).entries()]
+  type WireFilter = { op?: string; field?: string; value?: unknown; children?: WireFilter[]; child?: WireFilter }
+  const matchesFilter = (id: string, data: Record<string, unknown>, f: WireFilter | undefined): boolean => {
+    if (!f || !f.op) return true
+    const op = f.op.toLowerCase()
+    if (op === "and") return (f.children ?? []).every(c => matchesFilter(id, data, c))
+    if (op === "or") return (f.children ?? []).some(c => matchesFilter(id, data, c))
+    if (op === "not") return !matchesFilter(id, data, f.child ?? f.children?.[0])
+    const actual = f.field === "id" ? id : f.field ? data[f.field] : undefined
+    switch (op) {
+      case "eq": return actual === f.value
+      case "neq": return actual !== f.value
+      case "gt": return typeof actual === "number" && typeof f.value === "number" && actual > f.value
+      case "gte": return typeof actual === "number" && typeof f.value === "number" && actual >= f.value
+      case "lt": return typeof actual === "number" && typeof f.value === "number" && actual < f.value
+      case "lte": return typeof actual === "number" && typeof f.value === "number" && actual <= f.value
+      case "in": return Array.isArray(f.value) && f.value.includes(actual)
+      case "notin": return Array.isArray(f.value) && !f.value.includes(actual)
+      default: return true
+    }
+  }
+
+  const pageOf = (name: string, limitRaw: unknown, cursorRaw: unknown, where?: WireFilter) => {
+    const all = [...col(name).entries()].filter(([id, data]) => matchesFilter(id, data, where))
     const limit = typeof limitRaw === "number" && Number.isFinite(limitRaw) && limitRaw > 0 ? Math.floor(limitRaw) : 500
     const offset = typeof cursorRaw === "string" && /^\d+$/.test(cursorRaw) ? Number(cursorRaw) : 0
     const slice = all.slice(offset, offset + limit)
@@ -250,14 +271,16 @@ export function fakeTs(opts: FakeTsOptions = {}): FakeTs {
         const name = decodeURIComponent(parts[0] ?? "")
 
         if (req.method === "POST" && parts.length === 2 && parts[1] === "query") {
-          const body = await req.json().catch(() => ({})) as { limit?: unknown; cursor?: unknown }
-          return Response.json(pageOf(name, body.limit, body.cursor))
+          const body = await req.json().catch(() => ({})) as { limit?: unknown; cursor?: unknown; where?: WireFilter }
+          return Response.json(pageOf(name, body.limit, body.cursor, body.where))
         }
 
         if (req.method === "GET" && parts.length === 2 && parts[1] === "documents") {
           const limParam = url.searchParams.get("limit")
           const limit = limParam ? Number(limParam) : undefined
-          return Response.json(pageOf(name, limit, url.searchParams.get("cursor")))
+          const whereParam = url.searchParams.get("where")
+          const where = whereParam ? JSON.parse(whereParam) as WireFilter : undefined
+          return Response.json(pageOf(name, limit, url.searchParams.get("cursor"), where))
         }
 
         if (parts.length === 3 && parts[1] === "documents") {

@@ -36,6 +36,9 @@ import { tickQuest } from "./turn.ts"
 import { leftProblems, retryVoiceFirst } from "./retry-preview.ts"
 import { retryVoice } from "./voice-hold.ts"
 import { resetTaskForRetry, reopenQuest } from "./again.ts"
+import { hasOwnerRecoveryHold, recoverHeldTasks } from "./recovery-retry.ts"
+import { clearLaunchBackoff, launchBackoffState } from "./launch-backoff.ts"
+import { attemptKey } from "./worker-start.ts"
 import { closeRetryQuestions, resumePendingPlan } from "./retry-flight.ts"
 import { restOf, makeLeft } from "./cut.ts"
 import { lineSnapshot } from "./line.ts"
@@ -416,7 +419,9 @@ export function added(text: string, { reviewOnly, small }: Quest) {
     : { ...x, role: "builder" as const, done_means: "What was added is there, and the checks of the repository pass.", ...(!small && { needsProof: true }) }
 }
 
-export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resume" | "again" | "anyway" | "first" | "change" | "say" | "model" | "later" | "make" | (string & {}), text = "", by?: string, decision?: QuestDecision): { note?: string } | void {
+export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resume" | "anyway" | "first" | "change" | "say" | "model" | "later" | "make", text?: string, by?: string, decision?: QuestDecision): { note?: string } | void
+export function act(quest: Quest, what: "again" | (string & {}), text?: string, by?: string, decision?: QuestDecision): { note?: string } | Promise<{ note?: string } | void> | void
+export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resume" | "again" | "anyway" | "first" | "change" | "say" | "model" | "later" | "make" | (string & {}), text = "", by?: string, decision?: QuestDecision): { note?: string } | Promise<{ note?: string } | void> | void {
   const q = fresh(quest), p = q && get("project", q.project)
   if (!q || !p || (decision && q !== quest)) return
   if (p.archived) throw new Error("This workspace is archived. Bring it back first.")
@@ -443,6 +448,12 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
   }
   else if (what === "resume" && q.state === "paused") {
     clearLimits(); dropWaits()
+    for (const t of tasksOf(q) as KeptTask[]) {
+      if (t.state !== "waiting") continue
+      const key = attemptKey(q, t)
+      const backoff = launchBackoffState(key)
+      if (backoff && !backoff.escalated) clearLaunchBackoff(key)
+    }
     const target = q.before ?? "working"
     const nextStep: Event[] = target === "planning" && !q.leader ? [{ what: "step", step: "branch" }]
       : target === "judging" && !q.judge ? [{ what: "step", step: "join" }]
@@ -463,6 +474,11 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
   }
   // What was taken back comes back only with words about what to repair, never the usual way.
   else if (what === "again" && q.undo) throw new Error("Say what has to be repaired.")
+  else if (what === "again" && q.state === "working" && hasOwnerRecoveryHold(q, tasksOf(q) as KeptTask[])) {
+    return recoverHeldTasks(p, q, { by, decision, text }).then(res => {
+      if (!res.ok) throw new Error(res.why)
+    })
+  }
   else if (what === "again" && (q.state === "stuck" || q.state === "stopped")) {
     if (retryVoiceFirst(q)) { void retryVoice(q, decision); return }
     clearQuestHelp(q.id)

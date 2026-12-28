@@ -16,10 +16,12 @@ import { taskWaits } from "./waits.ts"
 import { claim, addRepairTask, leftRepair } from "./orders.ts"
 import { dependencyResume } from "./failed-repair.ts"
 import { keptParked } from "./lane.ts"
+import { clearLaunchBackoff } from "./launch-backoff.ts"
 import { goingState } from "./live.ts"
 import { deliver } from "./land.ts"
 import { fails } from "../quests.ts"
 import { closeRetryQuestions, resumePendingPlan } from "./retry-flight.ts"
+import { attemptKey } from "./worker-start.ts"
 
 export type ResetTaskOpts = {
   dependency?: { quest: Kept; starts: number }
@@ -48,7 +50,9 @@ export function resetTaskForRetry(task: KeptTask, opts: ResetTaskOpts = {}): Kep
     ? `${t.brief}\n\n${OVERRIDE_LINE}\n${repairText}`
     : t.brief
   const resume = opts.dependency && t.failedRepair && dependencyResume(opts.dependency.quest, t, opts.dependency.starts, nextBrief)
-  return save("task", {
+  const q = get("quest", t.quest) as Kept | undefined
+  if (q) clearLaunchBackoff(attemptKey(q, t))
+  const saved = save("task", {
     ...t,
     ...(resume && { failedRepair: { ...t.failedRepair!, resume } }),
     brief: nextBrief,
@@ -75,10 +79,17 @@ export function resetTaskForRetry(task: KeptTask, opts: ResetTaskOpts = {}): Kep
     retryProof: undefined,
     retryMerge: undefined,
     mergeTries: 0,
+    ...(opts.dependency ? {} : { workerRepairs: undefined }),
+    collisionRetry: undefined,
+    siblingCancelled: undefined,
+    sleepCopy: undefined,
+    retainedRental: undefined,
     parked,
     run: t.run && (t.run.ended ? t.run : over(t.run)),
     check: t.check && (t.check.ended ? t.check : over(t.check)),
   } as KeptTask) as KeptTask
+  if (q) clearLaunchBackoff(attemptKey(q, saved))
+  return saved
 }
 
 export type ReopenOpts = {
