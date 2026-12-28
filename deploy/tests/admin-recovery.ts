@@ -41,6 +41,16 @@ if (!role) {
       id, name: id, url: "", branch: "main", models: {}, rule: "any", servers: [], push: "ask",
       members: ["other"], fallback: "auto",
     })
+    // Both versions can load a claim left by an interrupted writer. Without
+    // operation-specific evidence, startup must mark it uncertain.
+    server.seedPrivate("admin_intent", "interrupted", {
+      operationId: "interrupted", actor: "other", workspace: "two",
+      items: [{ id: "setting.god.models.fallback", resource: "two", revision: 1 }],
+    })
+    server.seedPrivate("admin_claim", "interrupted.0", { nonce: "prior-process" })
+    await run("interrupted")
+    assert.equal(server.privateRows("admin_uncertain").length, 1, "Restart must flag the interrupted claim as uncertain")
+    assert.equal(server.get("project", "two")?.fallback, "auto")
     await run("refused")
     assert.equal(refuse, "")
     assert.equal(server.get("project", "one")?.fallback, "auto")
@@ -68,6 +78,13 @@ if (!role) {
   assert.match(process.env.TS_URL ?? "", /^http:\/\/127\.0\.0\.1:\d+$/)
   const { openStore, save, get, confirmWrite } = await import("../../src/store.ts")
   await openStore()
+  if (role === "interrupted") {
+    if (await Bun.file(new URL("../../src/admin/journal.ts", import.meta.url)).exists()) {
+      const { startAdminRecovery } = await import("../../src/admin/journal.ts")
+      await startAdminRecovery()
+    }
+    process.exit(0)
+  }
   const { live, sha } = await import("../../src/auth.ts")
   const { context } = await import("../../src/capabilities/access.ts")
   const { privateTable } = await import("../../src/private-store.ts")
