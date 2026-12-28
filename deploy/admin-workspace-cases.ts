@@ -144,9 +144,14 @@ export const workspaceCases: AdminCase[] = [
     await writer.apply(current(), back, { operation: "restore", recheck: current })
     assert.equal(read(), undefined)
     assert.equal(p().branch, "newer")
-    const currentBeforeArchive = current()
+    const currentBeforeArchive = current(), archived = p().archived
     edit({ archived: Date.now() })
-    await assert.rejects(writer.read(currentBeforeArchive, x))
+    try {
+      await assert.rejects(writer.read(currentBeforeArchive, x))
+    } finally {
+      // The runner still needs the separate human binding to inspect private receipts.
+      edit({ archived })
+    }
   } },
   projectCase("setting.god.general.name", "Renamed", p => p.name),
   projectCase("setting.god.general.url", "https://example.org/repo.git", p => p.url),
