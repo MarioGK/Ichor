@@ -808,10 +808,12 @@ async function cleanFolders(
         /[\0\r\n\t]/.test(opts.repair.path) || opts.exactBranch)) return invalid
   }
   const r = await run(s, WORKTREE_SCRIPT, env, "", 180_000, recheck).catch((e): Ran => ({ ok: false, out: "", err: String(e) }))
+  const repair = opts.mode === "quest" && opts.repair
+  // This exact failure precedes dispatch_wt, so no removal was attempted.
+  if (repair && !r.ok && !r.lost && !r.out && r.err.trimEnd() === "Worktrees changed during fetch")
+    return { ok: false, deferred: true, err: r.err.trimEnd(), removed: [], kept: [] }
   if (r.notStarted || (!r.ok && !r.lost && !r.err && r.out.trim() === "@checkout-busy"))
     return { ok: false, deferred: true, err: "Checkout unavailable", removed: [], kept: [] }
-  if (opts.mode === "quest" && opts.repair && !r.ok && !r.lost && !r.out && r.err.trim() === "Worktrees changed during fetch")
-    return { ok: false, deferred: true, err: r.err.trim(), removed: [], kept: [] }
   if (!r.ok || r.lost || !/(?:^|\n)@done$/.test(r.out.trimEnd())) {
     return { ok: false, err: sanitize(r.err || "could not clean worktrees"), removed: [], kept: [] }
   }
@@ -850,12 +852,15 @@ async function cleanFolders(
       return { ok: false, err: "Unexpected exact check cleanup result", removed: [], kept: [] }
     }
   }
-  if (opts.mode === "quest" && opts.repair) {
+  // Only a single, complete pre-removal retry for this exact checkout
+  // can defer the reservation. Mixed or uncertain replies stay charged.
+  if (repair) {
     if (lines.length !== 1) return invalid
     const retry = parseLine(lines[0]!, "@retry ")
-    if (retry?.head && retry.path === opts.repair.path && !r.err)
+    if (!r.err && retry?.path === repair.path && ["its thread is not settled", "origin history changed",
+      "worktree changed or is in use"].includes(retry.head))
       return { ok: false, deferred: true, err: sanitize(retry.head), removed, kept }
-    if (lines[0] !== "@absent" && (removed[0]?.branch !== opts.repair.branch || removed[0]?.path !== opts.repair.path)) return invalid
+    if (lines[0] !== "@absent" && (removed[0]?.branch !== repair.branch || removed[0]?.path !== repair.path)) return invalid
   }
   return { ok: true, removed, kept }
 }
