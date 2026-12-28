@@ -9,10 +9,9 @@ const home = mkdtempSync(join(tmpdir(), "ichor-cleanup-"))
 process.on("exit", () => rmSync(home, { recursive: true, force: true }))
 Object.assign(process.env, { ICHOR_HOME: home, HOME: home, T3CODE_HOME: home + "/.t3", TS_KEY: "", ICHOR_TEST: "1" })
 delete process.env.TS_KEY_FILE
-const { all, get, listen, save, show } = await import("../../src/store.ts")
+const { all, get, listen, remove, save, show } = await import("../../src/store.ts")
 const { byAgent } = await import("../../src/servers.ts")
-const { watchCleanup } = await import("../../src/engine/cleanup-wake.ts")
-const { dispatchEnd, busy } = await import("../../src/quests.ts")
+const engine = await import("../../src/quests.ts")
 const { cleanQuest, cleanupTiming } = await import("../../src/cleanup.ts")
 const at = Date.now() - 1000
 const p = save("project", { id: "test", name: "Test", branch: "main", url: home + "/origin", push: "ask",
@@ -70,11 +69,24 @@ byAgent.run = async (s, script, env) => {
     if (inspecting) { started = true; await inspecting.promise }
     return ok("@saved")
   }
+  if (env.QN === "11") return { ok: false, out: "", err: "Worktrees changed during fetch" }
   if (env.QN) { folders.push(s.id); return ok("@done") }
   if (env.PARKED !== undefined) { drops++; return ok("@ready") }
   throw Error("Unexpected worker command")
 }
 
+// Check the persisted delay through the same cleanup entry point on both engines.
+// Retire this fixture before starting the listener so only the real Git race retries.
+const probe = save("quest", { ...quest(11), state: "stopped", closed: true, ended: at })
+await cleanQuest(probe)
+const initial = get("quest", probe.id)?.cleanup
+assert(initial && initial.tries === 1 && initial.next !== undefined)
+assert.match(initial.left[0]!.why, /Worktrees changed during fetch/)
+assert.equal(initial.next - initial.at, 2_000, "A transient fetch race must retry after two seconds")
+remove("quest", probe.id)
+
+const { watchCleanup } = await import("../../src/engine/cleanup-wake.ts")
+const { dispatchEnd, busy } = engine
 quest(1)
 quest(2, "judging")
 const first = done(1), second = done(2)

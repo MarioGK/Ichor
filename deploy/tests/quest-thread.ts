@@ -54,10 +54,16 @@ let duringGit = () => {}
 let dirty = false
 let detail: Partial<Row> = {}
 const ok = (out = "") => ({ ok: true, out, err: "" })
+// The previous engine only recognized saved tasks while the quest was working.
+const { collectStoreThreads, liveSnapshot, takeBackThreads } = await import("../../src/threads.ts")
+const docs = { projects: [p], quests: [q], tasks: [loaded.t], routines: [] }
+const immediate = collectStoreThreads(docs, { questId: q.id })
+assert.equal(immediate.completions.get(loaded.item.threadId)?.task, loaded.t.id,
+  "A saved builder must remain eligible for prompt settlement during Angel review")
+
 // Load the modules before installing the test transport. Agent initialization
 // registers the production transport as an import side effect.
 const { settleFinishedQuestThreads } = await import("../../src/quest-thread.ts")
-const { liveSnapshot, takeBackThreads } = await import("../../src/threads.ts")
 const { tellRun } = await import("../../src/engine/threads.ts")
 byAgent.run = async (_, script, env) => {
   if (script.includes("thread list")) return ok(JSON.stringify(rows))
