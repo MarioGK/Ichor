@@ -964,6 +964,17 @@ async function measureCase(
         await page.waitFor(`(${btnExpr(firstLabel)}).getAttribute('aria-pressed') === 'true' &&
           !!(${rootExpr}).querySelector('[data-question-actions="sticky"]')`, "selected chat actions", 4000)
       }
+      if (ctx.panel === "inbox-split" && ctx.captureMode !== "before") {
+        // The split card can also fit in flow. Wait for Send to enter its
+        // scrollport without scrolling or assuming a particular positioning mode.
+        await page.waitFor(`(() => {
+          const root = ${rootExpr};
+          const send = root.querySelector(${json(sendSel)});
+          const edge = root.closest('.ib-page').getBoundingClientRect().bottom;
+          return (${btnExpr(firstLabel)}).getAttribute('aria-pressed') === 'true' &&
+            send && !send.disabled && send.getBoundingClientRect().bottom <= Math.min(innerHeight, edge) + 1.5;
+        })()`, "selected split Inbox actions", 4000)
+      }
       await waitSettled(page)
       const topCheck = await page.eval<{
         present: boolean
