@@ -1,13 +1,15 @@
 import { reviewed } from "../../quest-confirmation.ts"
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import type { Need } from "../../needs.ts"
 import { isOwner } from "../../rights.ts"
+import type { Quest, Task } from "../../types.ts"
 import { activeAnswer, subscribeAnswer } from "../answer-session.ts"
 import { hasInbox } from "../decisions.ts"
-import { liveSnapshot, onLive, order, useAllTasks, useLiveSlice, type State } from "../live.ts"
+import { liveSnapshot, onLive, order, useAllTasks, useLiveSlice, useLiveStore, type State } from "../live.ts"
 import { liveNeeds } from "../notify.tsx"
 import { useOutbox, type OutboxItem } from "../outbox.ts"
-import { clock, questPath, span } from "../ui.tsx"
+import { clock, Icon, questPath, span } from "../ui.tsx"
+import { answerImpact } from "./inbox-impact.ts"
 import { InboxPriority } from "./inbox-priority.tsx"
 import { InboxProjectPicker } from "./inbox-project-picker.tsx"
 import { entry, inboxProjects, selectInbox } from "./inbox-projects.ts"
@@ -20,13 +22,63 @@ import { useJumpSeq } from "./search.tsx"
 import css from "./inbox.css" with { type: "text" }
 
 const PAGE = 30
+const EMPTY_TASKS: Task[] = []
 const draftKey = (n: Need) => n.question ?? (n.message ? "god:" + n.message : n.quest ? "act:" + n.quest : n.key)
+const onTasks = (f: () => void) => useLiveStore.subscribe((s, prev) => {
+  if (s.allTasks !== prev.allTasks) f()
+})
+const readAllTasks = () => useLiveStore.getState().allTasks
 
 export { replyToGod } from "./god-question.tsx"
+
+export type InboxImpactProps = {
+  quests: readonly Pick<Quest, "id" | "n" | "title" | "project">[]
+  defaultOpen?: boolean
+}
+
+export function InboxImpact({ quests, defaultOpen = false }: InboxImpactProps) {
+  const [open, setOpen] = useState(defaultOpen)
+  const panelId = useId()
+  useEffect(() => {
+    if (!quests.length && open) setOpen(false)
+  }, [quests.length, open])
+  if (!quests.length) return null
+  const label = quests.length === 1
+    ? "This answer unblocks 1 quest"
+    : `This answer unblocks ${quests.length} quests`
+  return <div className="ib-impact" data-inbox-impact="">
+    <Button
+      kind="quiet"
+      size="sm"
+      className="ib-impact-toggle"
+      data-inbox-impact-toggle=""
+      icon={<Icon name="down" size={14} />}
+      feelKind="switch"
+      aria-expanded={open}
+      aria-controls={panelId}
+      onMouseDown={e => e.preventDefault()}
+      onClick={() => setOpen(v => !v)}
+    >
+      {label}
+    </Button>
+    <div id={panelId} className="ib-impact-panel" hidden={!open}>
+      {open && <ul className="ib-impact-list" aria-label="Quests unblocked by this answer">
+        {quests.map(q => <li key={q.id}>
+          <a className="ib-impact-link" href={"#" + questPath(q)}>
+            <span className="ib-impact-num">#{q.n}</span>
+            <span className="ib-impact-title">{q.title}</span>
+          </a>
+        </li>)}
+      </ul>}
+    </div>
+  </div>
+}
 
 type Props = {
   live: Pick<State, "me" | "state" | "wrong" | "quest" | "message" | "project">
   priorityProjects?: State["project"]
+  tasks?: Task[]
+  impactQueue?: ReturnType<typeof inboxProjects>
   needs: Need[]
   focus?: string
   now: number
@@ -47,17 +99,35 @@ export function Inbox({ focus }: { focus?: string }) {
     user: s.user,
     settings: s.settings,
   }))
-  const priorityProjects = useSyncExternalStore(onLive, () => liveSnapshot().project, () => live.project)
-  const priorityOwner = useSyncExternalStore(onLive, () => liveSnapshot().me, () => live.me)
+  const impactState = useSyncExternalStore(onLive, liveSnapshot, liveSnapshot)
+  const impactTasks = useSyncExternalStore(onTasks, readAllTasks, readAllTasks)
+  const priorityProjects = impactState.project
+  const priorityOwner = impactState.me
   const tasks = useAllTasks()
   const needs = useMemo(
     () => liveNeeds({ ...live, task: tasks }),
     [live.me?.id, live.me?.role, live.quest, tasks, live.message, live.project, live.user, live.settings],
   )
+  const sameImpact = impactState.me?.id === live.me?.id &&
+    impactState.me?.role === live.me?.role &&
+    impactState.quest === live.quest &&
+    impactState.project === live.project &&
+    impactState.message === live.message &&
+    impactState.user === live.user &&
+    impactState.settings === live.settings &&
+    impactTasks === tasks
+  const impactNeeds = useMemo(
+    () => sameImpact ? needs : liveNeeds({ ...impactState, task: impactTasks }),
+    [sameImpact, needs, impactState, impactTasks],
+  )
+  const impactQueue = useMemo(
+    () => sameImpact ? undefined : inboxProjects(impactState, impactNeeds),
+    [sameImpact, impactState.me?.id, impactState.me?.role, impactState.project, impactState.quest, impactState.message, impactNeeds],
+  )
   const outbox = useOutbox()
   const now = useSlowClock()
   return <InboxView live={isOwner(priorityOwner) && priorityOwner?.id === live.me?.id ? { ...live, me: priorityOwner } : live}
-    priorityProjects={priorityProjects} needs={needs} focus={focus} now={now} outbox={outbox}
+    priorityProjects={priorityProjects} tasks={impactTasks} impactQueue={impactQueue} needs={needs} focus={focus} now={now} outbox={outbox}
     answer={(quest, question, text) => order("answer", { quest, question, text })}
     reply={replyToGod}
     act={(id, what, text) => {
@@ -132,6 +202,8 @@ function OwnerInbox(props: Props & {
     if (!holding) last.current = { queue: props.queue, priorities }
   }, [holding, props.queue, priorities])
   const queue = holding ? last.current.queue : props.queue
+  const impactQueue = props.impactQueue ?? props.queue
+  const impactTasks = props.tasks ?? EMPTY_TASKS
   const [limit, setLimit] = useState(PAGE)
   const [filter, setFilter] = useState("all")
   const connected = live.state === "open"
@@ -294,10 +366,22 @@ function OwnerInbox(props: Props & {
         text="When an agent or a God asks something, it stands here." /> :
         <div className="ib-list" role={mixed ? "tabpanel" : undefined}
           aria-label={mixed ? tabs.find(t => t.id === selected)?.label : undefined}>
-          {shown.map(n => <div key={entry(n)} className="ib-item" tabIndex={-1}
-            onClickCapture={() => { active.current = entry(n) }}
-            data-entry={entry(n)} data-quest={n.quest} data-focused={entry(n) === focus || n.key === focus || undefined}
-            data-decision={!isQuestion(n) || undefined}>{card(n)}</div>)}
+          {shown.map(n => {
+            const content = card(n)
+            const currentNeed = content && isQuestion(n)
+              ? (impactQueue === queue
+                ? n
+                : impactQueue.eligible.find(item => item.key === n.key && entry(item) === entry(n)))
+              : undefined
+            const impact = currentNeed ? answerImpact(currentNeed, impactQueue, impactTasks) : []
+            return <div key={entry(n)} className="ib-item" tabIndex={-1}
+              onClickCapture={() => { active.current = entry(n) }}
+              data-entry={entry(n)} data-quest={n.quest} data-focused={entry(n) === focus || n.key === focus || undefined}
+              data-decision={!isQuestion(n) || undefined}>
+              {content}
+              {content && isQuestion(n) && <InboxImpact quests={impact} />}
+            </div>
+          })}
         </div>}
       {visible.length > limit && <Button kind="quiet" onClick={() => setLimit(needs.length)}>
         Show {visible.length - limit} more

@@ -817,6 +817,9 @@ export type Quest = {
   id: string
   n: number
   project: string
+  /** Owner's UTC instant in milliseconds and chosen IANA time zone. Null records a clear. */
+  deadline?: { at: number; zone: string } | null
+  deadlineRev?: number
   /** Its hour: at most 60 minutes from posting to live. */
   clock?: import("./clock.ts").Clock
   /** What did not fit into the hour, and the quest that does it next. */
@@ -1087,6 +1090,8 @@ export type Routine = {
   restartAttempt?: number
   pausedForDeploy?: true
   retryAt?: number
+  resumes?: string
+  threadProgress?: { root: string; completed: string[] }
   pendingThread?: { server: string; thread: string; title: string; own?: boolean }
   run?: Run
   at: number
