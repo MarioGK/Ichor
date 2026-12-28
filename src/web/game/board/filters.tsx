@@ -72,24 +72,29 @@ export function BoardCommandHead({
   onLeaderFilter: (next: string) => void
   onReset: () => void
 }) {
+  const hasAlert = owner && telemetry && telemetry.issues.total > 0
+  const hasSummary = summaryLine.trim().length > 0
+
   return (
     <header className="gb-head" aria-label="Board summary">
-      <div className="gb-summary-row">
-        <p className="gb-summary-line">{summaryLine}</p>
-        {owner && telemetry && telemetry.issues.total > 0 && (
-          <button
-            type="button"
-            className="gb-alert-inline"
-            onClick={() => {
-              feel("switch")
-              onStateFilter("you")
-            }}
-          >
-            <Glyph name="repair" size={12} />
-            <span>{telemetry.issues.summary}</span>
-          </button>
-        )}
-      </div>
+      {(hasSummary || hasAlert) && (
+        <div className="gb-summary-row">
+          {hasSummary && <p className="gb-summary-line">{summaryLine}</p>}
+          {hasAlert && (
+            <button
+              type="button"
+              className="gb-alert-inline"
+              onClick={() => {
+                feel("switch")
+                onStateFilter("you")
+              }}
+            >
+              <Glyph name="repair" size={12} />
+              <span>{telemetry.issues.summary}</span>
+            </button>
+          )}
+        </div>
+      )}
 
       {owner && telemetry && <TelemetryLine telemetry={telemetry} historyBtn={historyBtn} />}
 

@@ -9,14 +9,8 @@ import type { Route } from "./ui.tsx"
 import { innerOf } from "./where.ts"
 import { worker } from "./worker.ts"
 
-export type PushPrefs = {
-  needs: boolean
-  live: boolean
-  called: boolean
-  quiet: boolean
-  from: string
-  to: string
-}
+import { defaultPushPrefs, normalizePrefs, type PushPrefs } from "../device-preferences.ts"
+export { defaultPushPrefs, type PushPrefs } from "../device-preferences.ts"
 
 export type PushState = {
   checked: boolean
@@ -33,30 +27,7 @@ export type PushState = {
   testWrong: boolean
 }
 
-const HHMM = /^([01]\d|2[0-3]):([0-5]\d)$/
 const SW_VERSION = 2
-
-export const defaultPushPrefs = (owner = true): PushPrefs => ({
-  needs: true,
-  live: !owner,
-  called: true,
-  quiet: true,
-  from: "22:00",
-  to: "07:00",
-})
-
-function normalizePrefs(raw: Partial<PushPrefs> | undefined, owner: boolean): PushPrefs {
-  const base = defaultPushPrefs(owner)
-  if (!raw || typeof raw !== "object") return base
-  return {
-    needs: typeof raw.needs === "boolean" ? raw.needs : base.needs,
-    live: typeof raw.live === "boolean" ? raw.live : base.live,
-    called: typeof raw.called === "boolean" ? raw.called : base.called,
-    quiet: typeof raw.quiet === "boolean" ? raw.quiet : base.quiet,
-    from: typeof raw.from === "string" && HHMM.test(raw.from) ? raw.from : base.from,
-    to: typeof raw.to === "string" && HHMM.test(raw.to) ? raw.to : base.to,
-  }
-}
 
 /** What waits for the one who looks: for the owner all of it, for a member their own wishes and what the God asks them. */
 export function liveNeeds(

@@ -1,4 +1,5 @@
 /** What a workspace may rent, and why it may not at this moment. No calls and no steps, those are in elastic.ts. */
+import { effectiveRental } from "./fleet-change.ts"
 import { defaults } from "./rent-sizes.ts"
 import { get } from "./store.ts"
 import { RENT_WAITS, type RentLimit } from "./rent-words.ts"
@@ -10,7 +11,7 @@ export const settings = (): Settings => get("settings", "main") ?? { id: "main",
 /** The rules of a workspace: its own where it has them, else those for all. The switch for all is above its own one. */
 export function rentOf(project?: string): Settings["rent"] {
   const all = { ...defaults, ...settings().rent }, own = project ? settings().rents?.[project]?.own : undefined
-  return own ? { ...all, ...own, on: all.on && own.on !== false } : all
+  return effectiveRental(all, own)
 }
 /**
  * What all workspaces together may spend. Until the owner says something else it is what one may, so that taking over
