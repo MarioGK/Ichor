@@ -12,11 +12,12 @@ if (process.argv.includes("--shots")) {
   // Main parent of the reviewed Q115 merge, before the journal was added.
   const before = "31f0be2f51dbc56eb090979cb70bae2e7c37435f044931963177d525a39d8946"
   const after = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim()
-  // Proof homes are deleted on exit. Keep each run's images separate from earlier captures.
-  const parent = process.env.ICHOR_PROOF ? "/tmp" : join(homedir(), "ichor", "shots")
+  // Stage a fresh pair. A worker's HOME is disposable, so print the same
+  // command for the Angel to run in the review checkout to retain the PNGs.
+  const parent = join(homedir(), "ichor", "shots")
   mkdirSync(parent, { recursive: true })
   const shots = mkdtempSync(join(parent, "q115-"))
-  const env = { ...process.env, ICHOR_REQUIRE_CHROME: "1", ICHOR_DECISION_SHOT_DIR: shots }
+  const env = { ...process.env, ICHOR_REQUIRE_CHROME: "1", ICHOR_DECISION_SHOT_DIR: shots, ICHOR_DECISION_PAIR: "1" }
   // As in chat-width-runner, the isolated worker lacks the NixOS login environment.
   const lib = "/run/current-system/sw/share/nix-ld/lib"
   if (existsSync(join(lib, "ld.so"))) {
@@ -45,10 +46,17 @@ if (process.argv.includes("--shots")) {
         assert.equal(png.readUInt32BE(16), width * scale, file)
         assert.equal(png.readUInt32BE(20), height * scale, file)
         if (mode === "after") assert.ok(!png.equals(readFileSync(join(shots, "before-" + width + ".png"))), file)
-        console.log(file, png.length, "bytes")
+        const dir = join(parent, "q115-" + mode)
+        mkdirSync(dir, { recursive: true })
+        const saved = join(dir, mode + "-" + width + ".png")
+        copyFileSync(file, saved)
+        assert.ok(readFileSync(saved).equals(png), saved)
+        console.log(saved, png.length, "bytes")
       }
     }
+    console.log("Angel: run bun deploy/tests/decision-journal.ts --shots in the review checkout to retain all six PNGs in $HOME/ichor/shots/q115-{before,after}/")
   } finally {
+    rmSync(shots, { recursive: true, force: true })
     rmSync(old, { recursive: true, force: true })
   }
   process.exit(0)

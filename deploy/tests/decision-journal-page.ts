@@ -15,7 +15,7 @@
  *   keyboard/touch operation, touch targets >= 44 px, keyboard-safe `--sr-vh`, and zero overflow.
  */
 import assert from "node:assert/strict"
-import { mkdirSync } from "node:fs"
+import { mkdirSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { isPage } from "../../src/address.ts"
@@ -407,6 +407,64 @@ async function checkTouchTargets(page: Page, label: string) {
   assert.deepEqual(bad, [], `${label}: touch targets smaller than 44px: ${JSON.stringify(bad)}`)
 }
 
+// Measure the actual PNGs inside Chromium so the proof has no image-tool dependency.
+async function captureDecision(page: Page, width: number) {
+  const file = join(SHOT_DIR, "after-" + width + ".png")
+  await page.eval("document.fonts.ready.then(() => true)")
+  await page.shot(file)
+  if (process.env.ICHOR_DECISION_PAIR !== "1") return
+  const before = readFileSync(join(SHOT_DIR, "before-" + width + ".png")).toString("base64")
+  const after = readFileSync(file).toString("base64")
+  const metrics = await page.eval<{ changed: number; fields: { name: string; clipped: boolean; contrast: number }[] }>(`(async () => {
+    const row = document.querySelector(".sr-hit[data-decision=true]")
+    const body = document.querySelector(".sr-body").getBoundingClientRect()
+    const scale = devicePixelRatio
+    async function pixels(data) {
+      const image = new Image()
+      image.src = "data:image/png;base64," + data
+      await image.decode()
+      const canvas = document.createElement("canvas")
+      canvas.width = image.width
+      canvas.height = image.height
+      const ctx = canvas.getContext("2d")
+      ctx.drawImage(image, 0, 0)
+      return ctx
+    }
+    const old = await pixels("${before}"), current = await pixels("${after}")
+    const crop = (ctx, r) => ctx.getImageData(Math.floor(r.left * scale), Math.floor(r.top * scale),
+      Math.ceil(r.width * scale), Math.ceil(r.height * scale)).data
+    const rect = row.getBoundingClientRect()
+    const a = crop(old, rect), b = crop(current, rect)
+    let changed = 0
+    for (let i = 0; i < b.length; i += 4) {
+      if (Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i+1] - b[i+1]), Math.abs(a[i+2] - b[i+2])) > 24) changed++
+    }
+    const linear = v => v <= 10 ? v / 3294.6 : ((v / 255 + .055) / 1.055) ** 2.4
+    const fields = ["topic", "actor", "time", "reason", "btn"].map(name => {
+      const el = row.querySelector(".sr-dec-" + name)
+      const r = el.getBoundingClientRect()
+      const clipped = r.left < body.left - 1 || r.right > body.right + 1 || r.top < body.top - 1 ||
+        r.bottom > body.bottom + 1 || el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1 ||
+        !el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+      const data = crop(current, r)
+      let min = 1, max = 0
+      for (let i = 0; i < data.length; i += 4) {
+        const y = .2126 * linear(data[i]) + .7152 * linear(data[i+1]) + .0722 * linear(data[i+2])
+        min = Math.min(min, y)
+        max = Math.max(max, y)
+      }
+      return { name, clipped, contrast: +((max + .05) / (min + .05)).toFixed(2) }
+    })
+    return { changed, fields }
+  })()`)
+  console.log(width, "first decision, changed pixels and measured luminance ratios", JSON.stringify(metrics))
+  assert.ok(metrics.changed > 0, "No pixel change in the decision row at " + width)
+  for (const field of metrics.fields) {
+    assert.ok(!field.clipped, field.name + " clipped or covered at " + width)
+    assert.ok(field.contrast >= 4.5, field.name + " lacks visible contrast at " + width)
+  }
+}
+
 const chromeBin = findChromium()
 if (!chromeBin) {
   if (process.env.ICHOR_REQUIRE_CHROME === "1") {
@@ -445,7 +503,10 @@ try {
         await page.setViewport(vp)
         await openSearchPalette(page)
         await setInput(page, ".sr-input", "rollout")
-        await Bun.sleep(280)
+        await page.waitFor(`document.querySelector(".sr-results")?.textContent.includes("Rollout readiness checklist")`,
+          { label: "old search results visible" })
+        await page.eval("document.fonts.ready.then(() => true)")
+        assert.equal(await page.eval(`!!document.querySelector(".sr-hit[data-decision=true]")`), false)
         await page.shot(join(SHOT_DIR, vp.name))
         await page.press("Escape")
         await page.waitFor(`!document.querySelector(".sr-panel")`, { label: "search closed" })
@@ -515,13 +576,13 @@ try {
     // 4. Visual checks + screenshots + touch targets + overflow at 390, 360, 1440 px.
     await checkNoOverflow(page, "after-390")
     await checkTouchTargets(page, "after-390")
-    await page.shot(join(SHOT_DIR, "after-390.png"))
+    await captureDecision(page, 390)
 
     await page.setViewport({ width: 360, height: 800, scale: 2, mobile: true, touch: true })
     await Bun.sleep(100)
     await checkNoOverflow(page, "after-360")
     await checkTouchTargets(page, "after-360")
-    await page.shot(join(SHOT_DIR, "after-360.png"))
+    await captureDecision(page, 360)
 
     // Open phone keyboard simulation (`--sr-vh` tracks visualViewport) at 390px.
     await page.setViewport({ width: 390, height: 844, scale: 2, mobile: true, touch: true })
@@ -539,7 +600,7 @@ try {
     await page.setViewport({ width: 1440, height: 900, scale: 1, mobile: false, touch: false })
     await Bun.sleep(100)
     await checkNoOverflow(page, "after-1440")
-    await page.shot(join(SHOT_DIR, "after-1440.png"))
+    await captureDecision(page, 1440)
 
     // 5. Scope widening reveals Beta decision; switching back hides it.
     await page.eval(`(() => {
