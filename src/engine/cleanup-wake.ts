@@ -1,3 +1,4 @@
+import { recoverRepairs } from "../cleanup.ts"
 import { settleFinishedQuestThreads } from "../quest-thread.ts"
 import { all, automationPaused, get, listen, manualOnly, save } from "../store.ts"
 import { questSnapshot } from "../quest-thread-snapshot.ts"
@@ -18,6 +19,7 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
   const waiting = new Set<string>(), active = new Set<string>()
   const deadlines = new Map<string, ReturnType<typeof setTimeout>>()
   const attempts = new Map<string, number>()
+  const returning = new Map<string, Set<string>>()
   const tasks = new Map<string, KeptTask>()
   const completed = new Map<string, Set<string>>()
   const owners = new Map<string, Set<string>>()
@@ -55,7 +57,10 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
     waiting.add(id)
     if (!scheduled) { scheduled = true; queueMicrotask(pump) }
   }
-  function changed(id: string) {
+  function changed(id: string, server?: string) {
+    if (server) {
+      if (!waiting.has(id) || returning.has(id)) link(returning, id, server, true)
+    } else returning.delete(id)
     attempts.delete(id)
     cancel(id)
     enqueue(id)
@@ -73,6 +78,19 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
     }
     return false
   }
+  // This inexpensive index lookup is only a wake hint. The guarded sweep
+  // rebuilds ownership and all repair evidence before touching the worker.
+  function recorded(q: Kept, server?: string) {
+    const ids = new Set<string>()
+    if (q.state !== "delivered" || !q.cleanup || (!q.cleaned && !q.closed)) return ids
+    for (const item of q.cleanup.left) {
+      if (item.kind !== "thread" || (item.repairTries ?? 0) >= 3 || (server && item.server !== server)) continue
+      const matches = [...owners.get(item.thread) ?? []].map(id => tasks.get(id))
+        .filter(t => t?.quest === q.id && t.run?.thread === item.thread && t.run.server === item.server)
+      if (matches.length > 1 && matches.some(t => t?.role === "repair")) ids.add(item.thread)
+    }
+    return ids
+  }
   function pump() {
     scheduled = false
     if (stopped) return
@@ -84,11 +102,28 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
         continue
       }
       if (terminal(q)) {
-        waiting.delete(id)
-        if (q.cleaned) continue
         const due = Math.max(q.closed ? q.cleanup?.next ?? 0 : 0, q.finishFails?.until ?? 0)
-        if (due > Date.now()) later(id, due - Date.now())
-        else end(q)
+        const targets = enabled && (q.cleaned || due > Date.now()) ? recorded(q) : new Set<string>()
+        const hosts = returning.get(id)
+        for (const item of q.cleanup?.left ?? []) if (item.kind === "thread" &&
+            ((hosts && !hosts.has(item.server)) || !available(get("server", item.server))))
+          targets.delete(item.thread)
+        if (targets.size && active.size >= 4) continue
+        returning.delete(id)
+        waiting.delete(id)
+        if (!q.cleaned) {
+          if (due > Date.now()) later(id, due - Date.now())
+          else end(q)
+        }
+        if (targets.size) {
+          active.add(id)
+          void recoverRepairs(q, targets).then(retry => {
+            if (retry && !stopped && !waiting.has(id)) later(id, q.cleaned ? 2_000 : Math.max(0, Math.min(2_000, due - Date.now())))
+          }).catch(e => console.error("Delivered repair cleanup", id, e)).finally(() => {
+            active.delete(id)
+            pump()
+          })
+        }
         continue
       }
       if (!enabled || !open(q) || (!completed.has(id) && !q.agents?.some(a => a.ended)) || q.resuming) {
@@ -129,7 +164,7 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
   function affected(thread?: string, branch?: string) {
     const wake = (id: string) => {
       const q = prior.get(tasks.get(id)!.quest)
-      if (q && open(q)) changed(q.id)
+      if (q && (open(q) || recorded(q).size)) changed(q.id)
     }
     if (thread) for (const id of owners.get(thread) ?? []) wake(id)
     if (branch) for (const id of branches.get(branch) ?? []) wake(id)
@@ -146,10 +181,11 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
     for (const id of workers.get(server) ?? []) {
       const q = prior.get(tasks.get(id)!.quest)
       if (q && open(q)) changed(q.id)
+      else if (q && recorded(q, server).size) changed(q.id, server)
     }
     for (const id of [...endedByWorker.get(server) ?? []]) {
       const q = get("quest", id)
-      if (!q?.cleanup?.next || q.cleanup.tries > 3 || q.cleaned || !terminal(q) ||
+      if (!q?.cleanup?.next || recorded(q, server).size || q.cleanup.tries > 3 || q.cleaned || !terminal(q) ||
           get("project", q.project)?.archived || q.undo?.state === "taking" || q.undo?.state === "bringing") continue
       if (q.cleanup.next > Date.now()) save("quest", { ...q, cleanup: { ...q.cleanup, next: Date.now() } })
       changed(id)
@@ -188,7 +224,13 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
         x.questions?.map(a => [a.thread, a.state, a.sent, a.correction?.sent, a.why]),
         x.agents?.map(a => [a.thread, a.server, a.branch, a.state, a.ended]), x.threads, x.lostTasks,
         x.leader?.thread, x.judge?.thread, x.short?.by?.thread, x.cleaned, x.cleanup?.next, x.finishFails?.until])
-      if (evidence(old) === evidence(q)) return
+      if (evidence(old) === evidence(q)) {
+        if (q && old?.cleanup?.left !== q.cleanup?.left) {
+          const before = old && recorded(old)
+          if ([...recorded(q)].some(thread => !before?.has(thread))) changed(id)
+        }
+        return
+      }
       if (q && (terminal(q) || completed.has(id) || q.agents?.some(a => a.ended))) changed(id)
       for (const x of [old, q]) if (x) {
         for (const thread of x.threads ?? []) affected(thread)
@@ -201,7 +243,7 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
       else projects.delete(id)
       const now = projects.get(id)
       if (old?.archived && now && !now.archived) {
-        for (const q of prior.values()) if (q.project === id && (open(q) || (terminal(q) && !q.cleaned))) changed(q.id)
+        for (const q of prior.values()) if (q.project === id && (open(q) || recorded(q).size || (terminal(q) && !q.cleaned))) changed(q.id)
       }
       for (const x of [old, now]) if (x) {
         for (const r of [x.god, x.memberGod, ...x.leaving ?? [], ...x.godTurns ?? []]) if (r) affected(r.thread, "branch" in r ? r.branch : undefined)
@@ -230,7 +272,7 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
       const was = enabled
       enabled = "doc" in c && c.doc.on
       if (!was && enabled) {
-        for (const q of prior.values()) if (open(q) && (completed.has(q.id) || q.agents?.some(a => a.ended))) changed(q.id)
+        for (const q of prior.values()) if (recorded(q).size || (open(q) && (completed.has(q.id) || q.agents?.some(a => a.ended)))) changed(q.id)
       }
     }
   }
@@ -239,7 +281,7 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
   for (const q of quests) {
     prior.set(q.id, q)
     track(q, true)
-    if ((terminal(q) && !q.cleaned) || (open(q) && (completed.has(q.id) || q.agents?.some(a => a.ended)))) enqueue(q.id)
+    if (recorded(q).size || (terminal(q) && !q.cleaned) || (open(q) && (completed.has(q.id) || q.agents?.some(a => a.ended)))) enqueue(q.id)
   }
   const off = listen(update)
   return () => {

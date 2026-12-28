@@ -196,6 +196,7 @@ function resumeAfterWait(q: Kept) {
     question: undefined,
   }
   reopenQuest(p, q, {
+    dependencyResume: true,
     keepReplanned: true,
     parkStuck: true,
     repairText: then?.text,

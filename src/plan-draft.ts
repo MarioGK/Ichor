@@ -1,3 +1,5 @@
+import type { QuestionOption } from "./question-options.ts"
+
 /** Shared private planning protocol. Only a reviewed brief is ever copied to a quest. */
 export const phases = ["ideas", "research", "doubts", "proof", "review"] as const
 export type PlanBrief = {
@@ -15,7 +17,8 @@ export type PlanReply = {
   /** Concise research summary naming the principal benefit and cost. */
   tradeoff?: string
   question?: string
-  choices?: { label: string; detail: string; recommended?: boolean }[]
+  multi?: boolean
+  choices?: (QuestionOption & { detail: string; recommended?: boolean })[]
   sources?: { title: string; url?: string; finding: string }[]
   briefs?: PlanBrief[]
   /** Private end-to-end acceptance criteria. */

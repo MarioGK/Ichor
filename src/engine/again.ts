@@ -14,6 +14,7 @@ import { type Event, writeQuest } from "./record.ts"
 import { settle, halt, over } from "./threads.ts"
 import { taskWaits } from "./waits.ts"
 import { claim, addRepairTask, leftRepair } from "./orders.ts"
+import { dependencyResume } from "./failed-repair.ts"
 import { keptParked } from "./lane.ts"
 import { goingState } from "./live.ts"
 import { deliver } from "./land.ts"
@@ -21,6 +22,7 @@ import { fails } from "../quests.ts"
 import { closeRetryQuestions, resumePendingPlan } from "./retry-flight.ts"
 
 export type ResetTaskOpts = {
+  dependency?: { quest: Kept; starts: number }
   /** Continue from the task's own pushed branch or parked work. */
   parkWork?: boolean
   /** Guidance appended under OVERRIDE_LINE when not already in the brief. */
@@ -45,8 +47,10 @@ export function resetTaskForRetry(task: KeptTask, opts: ResetTaskOpts = {}): Kep
   const nextBrief = repairText && !t.brief.includes(repairText)
     ? `${t.brief}\n\n${OVERRIDE_LINE}\n${repairText}`
     : t.brief
+  const resume = opts.dependency && t.failedRepair && dependencyResume(opts.dependency.quest, t, opts.dependency.starts, nextBrief)
   return save("task", {
     ...t,
+    ...(resume && { failedRepair: { ...t.failedRepair!, resume } }),
     brief: nextBrief,
     ...(opts.model && { limitAlternative: opts.model }),
     state: "waiting",
@@ -78,6 +82,7 @@ export function resetTaskForRetry(task: KeptTask, opts: ResetTaskOpts = {}): Kep
 }
 
 export type ReopenOpts = {
+  dependencyResume?: boolean
   decision?: QuestDecision
   /** A pre-dispatch failure never invalidates pending tasks or their evidence. */
   afterDispatchRepair?: boolean
@@ -219,6 +224,7 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
     }
     resetTaskForRetry(t, {
       parkWork: isStuck,
+      ...(isStuck && opts.dependencyResume && starts !== undefined && { dependency: { quest: q, starts } }),
       repairText: isStuck ? repairText : undefined,
       model: opts.model?.tier === "party" ? opts.model.model : undefined,
     })

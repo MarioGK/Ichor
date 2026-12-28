@@ -1,6 +1,6 @@
 /** Web Audio sound engine for quest moments and small UI moves: sub, tone, noise and dark room through a soft limiter. */
 import { prefs, subscribePrefs } from "./prefs.ts"
-import type { MomentName, MoveFeel } from "./types.ts"
+import type { MomentName, MoveFeel, Strength } from "./types.ts"
 
 const curves = new Map<number, Float32Array<ArrayBuffer>>()
 function curve(k: number): Float32Array<ArrayBuffer> {
@@ -577,6 +577,10 @@ export function scheduleMoveSound(
       break
   }
 
+  return shortSound(ctx, to, nodes, sources, maxEnd)
+}
+
+function shortSound(ctx: BaseAudioContext, to: GainNode, nodes: AudioNode[], sources: AudioScheduledSourceNode[], maxEnd: number): ActiveSound {
   let stopped = false
   let fadeTimer: ReturnType<typeof setTimeout> | undefined
   const disconnectAll = () => {
@@ -611,6 +615,77 @@ export function scheduleMoveSound(
       fadeTimer = setTimeout(disconnectAll, 28)
     },
   }
+}
+
+/** One crossing at a time. The stage owns the clock, including Wild's brief pause. */
+export function scheduleImpactCue(
+  chain: AudioChain, index: number, hit: number, at: number, strength: Strength = prefs().strength,
+): ActiveSound {
+  const { ctx, bus, hiss } = chain
+  const landing = index === 2 || index === 5 || index === 8
+  const returning = index === 4
+  const power = { none: .42, calm: .42, strong: landing ? 1 : .8, wild: 1 }[strength]
+  const to = ctx.createGain()
+  to.gain.value = .28 * power * (index >= 6 ? .66 : 1)
+  to.connect(bus)
+  const nodes: AudioNode[] = [to]
+  const sources: AudioScheduledSourceNode[] = []
+  let endAt = at
+
+  function stroke(type: "noise" | OscillatorType, from: number, end: number, duration: number, volume: number, delay = 0) {
+    const start = at + delay
+    const finish = start + duration
+    let source: AudioScheduledSourceNode
+    let voice: BiquadFilterNode | OscillatorNode
+    if (type === "noise") {
+      const noise = ctx.createBufferSource()
+      noise.buffer = hiss
+      voice = ctx.createBiquadFilter()
+      voice.type = "bandpass"
+      voice.Q.value = .75
+      noise.connect(voice)
+      source = noise
+      nodes.push(noise)
+    } else {
+      voice = ctx.createOscillator()
+      voice.type = type
+      source = voice
+    }
+    const gain = ctx.createGain()
+    voice.frequency.setValueAtTime(from, start)
+    voice.frequency.exponentialRampToValueAtTime(end, finish)
+    gain.gain.setValueAtTime(.0001, start)
+    gain.gain.linearRampToValueAtTime(volume, start + .006)
+    gain.gain.exponentialRampToValueAtTime(.0001, finish)
+    voice.connect(gain).connect(to)
+    source.start(start)
+    source.stop(finish + .01)
+    endAt = Math.max(endAt, finish + .01)
+    sources.push(source)
+    nodes.push(voice, gain)
+  }
+
+  if (hit === 0) {
+    stroke("noise", returning ? 4200 : 400, returning ? 150 : 4200, .21, .36)
+    stroke("triangle", returning ? 390 : 90, returning ? 52 : 410, .13, .26)
+  } else if (hit === 2) {
+    stroke("noise", 3300, 550, .12, .22)
+    stroke("sine", 1360, 1010, .14, .24)
+  } else {
+    stroke("sine", landing ? 188 : 151, 40, landing ? .49 : .25, .86)
+    stroke("noise", landing ? 4500 : 2900, 160, landing ? .42 : .23, .62)
+    if (returning) {
+      stroke("sawtooth", 190, 41, .19, .18)
+      stroke("noise", 540, 150, .28, .45, .07)
+    } else {
+      stroke("triangle", 620, 310, .09, .34)
+      if (landing || index === 3) {
+        stroke("sine", 1230, 1180, .51, .21, .055)
+        stroke("sine", 1930, 1840, .48, .14, .077)
+      }
+    }
+  }
+  return shortSound(ctx, to, nodes, sources, endAt)
 }
 
 // --- Live shared chain (created lazily ONLY after sound is enabled AND a tap/key arrived) ---
@@ -671,8 +746,9 @@ export function noteUserGesture() {
 export function syncSoundPrefs() {
   const p = prefs()
   if (shared) shared.loud.gain.value = loudness(p.volume)
-  if (!p.sound) {
-    detachUnlock()
+  if (!p.sound || !p.volume) {
+    if (!p.sound) detachUnlock()
+    else if (!gestureSeen) attachUnlock()
     stopAllSounds(false)
     suspendAudio()
   } else if (gestureSeen) {
@@ -704,7 +780,7 @@ const RESUME_LIMIT_MS = 140
 export const soundEligible = () => gestureSeen && prefs().sound && prefs().volume > 0 && (typeof document === "undefined" || !document.hidden)
 
 /** A resume is only good for this instant. In particular, Safari can leave it pending until another tap. */
-function playNow(chain: AudioChain & { ctx: AudioContext }, length: number, schedule: (at: number) => ActiveSound) {
+function playNow(chain: AudioChain & { ctx: AudioContext }, length: number, schedule: (at: number) => ActiveSound, countPlayback = true) {
   const { ctx } = chain
   let inner: ActiveSound | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -729,7 +805,7 @@ function playNow(chain: AudioChain & { ctx: AudioContext }, length: number, sche
     clearTimeout(timer)
     chain.loud.gain.value = loudness(prefs().volume)
     inner = schedule(ctx.currentTime)
-    soundPlayedCount++
+    if (countPlayback) soundPlayedCount++
     // Also release sounds without a stage (the return lights on other pages).
     timer = setTimeout(() => handle.stop(), Math.ceil((length + .08) * 1000))
   }
@@ -740,6 +816,15 @@ function playNow(chain: AudioChain & { ctx: AudioContext }, length: number, sche
     try { void ctx.resume().then(start, missed) } catch { missed() }
   }
   return handle
+}
+
+export function playImpactCue(index: number, hit: number): ActiveSound | undefined {
+  if (!soundEligible()) return
+  const chain = ensureChain()
+  if (!chain) return
+  // Keep the diagnostic count in moments. Each stroke group still gets its own cancellation handle.
+  const length = hit === 0 ? .22 : hit === 2 ? .15 : .575
+  return playNow(chain, length, at => scheduleImpactCue(chain, index, hit, at), hit === 0)
 }
 
 export function playMomentSound(name: MomentName, scale = 1): ActiveSound | undefined {

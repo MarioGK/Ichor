@@ -7,6 +7,7 @@ import { eligibleBuilder } from "./builder-dispatch.ts"
 import { historicalCollision } from "./historical-collision.ts"
 import { branchOf, fresh, taskBranch, type Kept, type KeptTask } from "./kept.ts"
 import { lookupReceipt, originOf } from "./legacy-start.ts"
+import { detachedRepair, repairStamp, unsentRepairEvidence } from "./unsent-repair.ts"
 import { attemptKey, type WorkerStart } from "./worker-start.ts"
 import { readableWorker } from "./worker-terminal.ts"
 
@@ -19,7 +20,7 @@ function unsent(p: Project, q: Kept, t: KeptTask, x: WorkerStart) {
     x.key === attemptKey(q, t) && x.title === titles.party(q, t) && x.had === wordsTotal(q) &&
     x.base === "origin/" + branchOf(q) && x.branch === taskBranch(branchOf(q), q, t) &&
     (!q.behind?.length || q.anyway) && !q.resetBranch && !q.voiceHold && !q.voiceLaunch && eligibleBuilder(q, t) &&
-    t.tries === 0 && !t.branchRetry && !t.run && !t.check && !t.parked && !t.sleepCopy &&
+    t.tries === 0 && !t.branchRetry && !t.run && !t.check && (t.parked === undefined || detachedRepair(t)) && !t.sleepCopy &&
     !t.together && !t.retryMerge && !t.moves && !t.checkStarts && !t.slow && !t.gotMain &&
     !t.retainedRental && !t.providerRecovery && !t.retryRun && !t.retryProof &&
     !t.commit && !t.base && !t.proved && !t.proofTarget && !t.mergeOk && !t.shots?.length &&
@@ -30,7 +31,17 @@ function unsent(p: Project, q: Kept, t: KeptTask, x: WorkerStart) {
 async function evidence(p: Project, q: Kept, t: KeptTask, x: WorkerStart, target: string, current: () => boolean) {
   const server = get("server", x.server)
   if (!server || !current() || target === x.branch) return
-  return historicalCollision(server, p, q, t, x, current).catch(() => undefined)
+  // historicalCollision binds unsentRepairEvidence into its digest. Keep
+  // the local source and claims current throughout the remote inventory too.
+  if (!t.parked) return historicalCollision(server, p, q, t, x, current).catch(() => undefined)
+  const stamp = repairStamp(p, q, t, x)
+  if (!stamp) return
+  const valid = () => current() && repairStamp(p, q, t, x) === stamp
+  const history = await historicalCollision(server, p, q, t, x, valid).catch(() => undefined)
+  if (!history || !valid()) return
+  // The inventory can be slow. Confirm the source again at its far end.
+  const repair = await unsentRepairEvidence(p, q, t, x, valid)
+  if (repair && valid()) return [stamp, repair, history].join(":")
 }
 
 export async function queueCollision(p: Project, q: Kept, t: KeptTask, x: WorkerStart, same: () => boolean) {
@@ -65,7 +76,8 @@ export async function verifyCollision(p: Project, t: KeptTask, record: WorkerSta
   if (record.phase === "submit" && await findWorkerStart(destination, p, record).catch(() => undefined) !== null)
     return false
   const latest = get("task", t.id) as KeptTask | undefined
-  if (!latest || !current()) return false
+  if (!latest || latest.collisionRetry !== retry || !current() ||
+      (record.phase === "submit" ? latest.workerStart !== record : !!latest.workerStart)) return false
   const fingerprint = await evidence(p, q, latest, x, record.branch, current)
   return !!fingerprint && fingerprint === retry.fingerprint && current()
 }

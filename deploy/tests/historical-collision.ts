@@ -2,7 +2,7 @@
 import assert from "node:assert/strict"
 import { Database } from "bun:sqlite"
 import { execFileSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import type { Kept, KeptTask } from "../../src/engine/kept.ts"
 import type { WorkerStart } from "../../src/engine/worker-start.ts"
 import type { Project } from "../../src/types.ts"
@@ -23,7 +23,8 @@ try {
   const root = home + "/ichor/projects/p", url = home + "/origin.git", t3 = home + "/.t3"
   for (const path of [root, t3 + "/userdata"]) mkdirSync(path, { recursive: true })
   const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid",
-    ...args], { cwd: root, encoding: "utf8" })
+    ...args], { cwd: root, encoding: "utf8", env: { ...process.env,
+      GIT_COMMITTER_DATE: "2026-12-26T05:40:00Z", GIT_AUTHOR_DATE: "2026-12-26T05:40:00Z" } })
   git("init", "-q", "--bare", url)
   git("init", "-q", "-b", "main")
   git("commit", "-qm", "initial", "--allow-empty")
@@ -34,41 +35,69 @@ try {
   const q: Kept = { id: "new", project: p.id, n: 49, title: "Make skill", goal: "Work", round: 1, starts: 1,
     state: "working", wished: Date.parse("2026-12-27T23:48:00Z"), at: Date.parse("2026-12-27T23:49:00Z"), threads: ["leader"] }
   save("quest", q)
-  const task: KeptTask = { id: "task", quest: q.id, n: 1, title: "Build", brief: "Build", role: "builder",
+  const task: KeptTask = { id: "task", quest: q.id, n: 11, title: "Build", brief: "Build", role: "repair",
     state: "waiting", tries: 0, after: [] }
   const x: WorkerStart = { phase: "lookup", key: attemptKey(q, task), title: titles.party(q, task),
-    branch: "ichor/q49-1-" + hash("1 ").slice(0, 5), server: s.id, base: "origin/ichor/q49", model: "codex/test",
+    branch: "ichor/q49-11-" + hash("1 ").slice(0, 5), server: s.id, base: "origin/ichor/q49", model: "codex/test",
     token: (q.at + 1000).toString(16).padStart(12, "0") + "abc123abc123", origin: originOf(s, p), had: 0 }
   x.lookupReceipt = lookupReceipt(x)
   const t: KeptTask = { ...task, workerStart: x }
   save("task", t)
   const ended = "2026-12-26T06:03:00.000Z"
-  const row = { projectId: "checkout", threadId: "old", title: x.title, settled: true, status: "completed",
+  const row = { parentThreadId: null, pinned: false, snoozed: false, itemCount: 16, projectId: "checkout", threadId: "old", title: x.title, settled: true, status: "completed",
     createdAt: "2026-12-26T05:00:00.000Z", updatedAt: ended, settledAt: ended, waitingForInput: false,
     pendingBackgroundTasks: [], blockedOnThreadWait: false, latestRunId: "run:thread:old:ordinal:1" }
-  const detail = { ...row, activeRunId: null, runCount: 1, pendingRequestCount: 0, branch: x.branch,
-    worktreePath: t3 + "/worktrees/checkout/old" }
+  const { waitingForInput, pendingBackgroundTasks, blockedOnThreadWait, ...common } = row
+  const detail = { ...common, archived: false, activeRunId: null, runCount: 1, pendingRequestCount: 0, branch: x.branch,
+    worktreePath: t3 + "/worktrees/p/" + x.branch.replace("/", "-") + "-a2546c28f3da4373" }
   const db = new Database(t3 + "/userdata/statev2.sqlite")
   db.exec(`CREATE TABLE projection_projects(project_id,workspace_root,deleted_at,archived_at);
-    CREATE TABLE orchestration_v2_projection_threads(project_id,thread_id,title,deleted_at,payload_json);
-    CREATE TABLE orchestration_v2_thread_launch_workflows(title,branch);
-    CREATE TABLE orchestration_v2_projection_runs(thread_id,status,run_id);
+    CREATE TABLE orchestration_v2_projection_threads(project_id,thread_id,title,deleted_at,archived_at,payload_json);
+    CREATE TABLE orchestration_v2_thread_launch_workflows(title,branch,thread_id,worktree_path);
+    CREATE TABLE orchestration_v2_projection_runs(thread_id,status,run_id,ordinal,requested_at,completed_at);
+    CREATE TABLE orchestration_v2_projection_run_attempts(thread_id,run_id,attempt_ordinal,status);
+    CREATE TABLE orchestration_v2_projection_turn_items(thread_id,run_id,ordinal,status);
+    CREATE TABLE orchestration_v2_projection_messages(thread_id,run_id,role,streaming,created_at,updated_at,payload_json);
+    CREATE TABLE projection_thread_messages(thread_id);
+    CREATE TABLE workflow_steps(thread_id);
+    CREATE TABLE pending_settle_scripts(thread_id);
+    CREATE TABLE orchestration_v2_effect_outbox(thread_id,status);
     CREATE TABLE orchestration_v2_projection_runtime_requests(thread_id,status);
-    CREATE TABLE orchestration_v2_projection_provider_threads(thread_id,payload_json);`)
+    CREATE TABLE orchestration_v2_projection_provider_threads(thread_id,status,payload_json);`)
   db.run("INSERT INTO projection_projects VALUES ('checkout',?,NULL,NULL)", [root])
-  db.run("INSERT INTO orchestration_v2_projection_threads VALUES ('checkout','old',?,NULL,?)",
-    [x.title, JSON.stringify({ ...detail, id: "old" })])
-  db.run("INSERT INTO orchestration_v2_projection_runs VALUES ('old','completed',?)", [row.latestRunId])
+  db.run("INSERT INTO orchestration_v2_projection_threads VALUES ('checkout','old',?,NULL,NULL,?)",
+    [x.title, JSON.stringify({ ...detail, id: "old", pinnedAt: null, snoozedAt: null,
+      archivedAt: null, deletedAt: null, lineage: { parentThreadId: null } })])
+  db.run("INSERT INTO orchestration_v2_projection_runs VALUES ('old','completed',?,1,?,?)", [row.latestRunId, row.createdAt, ended])
+  db.run("INSERT INTO orchestration_v2_projection_run_attempts VALUES ('old',?,1,'completed')", [row.latestRunId])
+  db.run("INSERT INTO orchestration_v2_projection_provider_threads VALUES ('old','idle',?)",
+    [JSON.stringify({ status: "idle", pendingBackgroundTasks: [] })])
+  for (let i = 1; i <= 16; i++) db.run("INSERT INTO orchestration_v2_projection_turn_items VALUES ('old',?,?,'completed')", [row.latestRunId, i])
+  const messages = ["start", "working", "done"].map((text, i) => ({ role: i ? "assistant" : "user", text, runId: row.latestRunId }))
+  for (const m of messages) db.run("INSERT INTO orchestration_v2_projection_messages VALUES ('old',?,?,0,?,?,?)",
+    [m.runId, m.role, row.createdAt, ended, JSON.stringify({ ...m, threadId: "old", streaming: false, createdAt: row.createdAt, updatedAt: ended })])
+  const said = JSON.stringify({ done: true, result: "saved" })
+  const source = { thread: "delta-worker", branch: "ichor/q49-3-source", server: "delta", model: x.model,
+    started: q.at + 1, ended: q.at + 500, link: "delta" }
+  let truncated = false
   let listing: unknown[] = [row], shown = {}, last = row.latestRunId, message = "done", current = true
   let invalidate = "", reads = 0
   const unexpected: string[] = []
   byAgent.run = async (host, script, env) => {
     const reply = (value: unknown) => ({ ok: true, out: JSON.stringify(value), err: "" })
+    if (host.id === "delta") {
+      if (script.includes("thread show") && env.ID === source.thread) return reply({ error: null,
+        thread: { ...detail, settled: false, branch: source.branch, threadId: source.thread, latestRunId: "delta-run" },
+        messages: [{ role: "assistant", runId: "delta-run", text: said }] })
+      if (script.includes("@terminal")) return { ok: true, out: "@terminal 1234567890abcdef", err: "" }
+      if (script.includes("@contained")) return { ok: true, out: "@contained", err: "" }
+    }
     if (host.id !== s.id) unexpected.push(host.id)
     if (invalidate && script.includes(invalidate)) current = false
     if (script.includes("thread list")) return reply(listing)
-    if (script.includes("thread show") && env.ID === "old" && env.N === "1")
-      return reply({ thread: { ...detail, ...shown }, messages: [{ role: "assistant", text: message, runId: last }] })
+    if (script.includes("thread show") && env.ID === "old" && ["1", "100"].includes(env.N!))
+      return reply({ error: null, thread: { ...detail, ...shown }, messages: [
+        ...(env.N === "100" && !truncated ? messages.slice(0, -1) : []), { role: "assistant", text: message, runId: last }] })
     if (!script.includes("@history")) {
       unexpected.push(script)
       throw Error("Unexpected command")
@@ -90,9 +119,12 @@ try {
   await blocked("obsolete task object")
   save("task", t)
   message = "different answer"
-  assert.notEqual(await check(), proof)
+  await blocked("CLI message differs from independent transcript")
   message = "done"
-  for (shown of [{ activeRunId: "live" }, { pendingRequestCount: 1 }, { pendingQuestionRequestIds: ["ask"] },
+  truncated = true
+  await blocked("incomplete CLI transcript")
+  truncated = false
+  for (shown of [{ activeRunId: undefined }, { itemCount: 3 }, { activeRunId: "live" }, { pendingRequestCount: 1 }, { pendingQuestionRequestIds: ["ask"] },
     { queuedMessages: [{}] }, { pendingMessageCount: 1 }, { waitingForInput: true }, { pendingApprovalCount: 1 },
     { status: "running" }, { runCount: 2 }, { settled: false }, { projectId: "elsewhere" }, { branch: "other" },
     { resumable: true }, { pendingRequests: {} }, { updatedAt: row.createdAt }, { worktreePath: undefined }])
@@ -140,20 +172,57 @@ try {
     "INSERT INTO projection_projects SELECT * FROM projection_projects",
     "UPDATE orchestration_v2_projection_runs SET status='queued'",
     "INSERT INTO orchestration_v2_projection_runtime_requests VALUES ('old','pending')",
-    `INSERT INTO orchestration_v2_thread_launch_workflows VALUES(NULL,'${x.branch}')`,
-    "INSERT INTO orchestration_v2_projection_threads SELECT project_id,'extra','other',NULL,json_set(payload_json,'$.id','extra','$.title','other','$.branch','different') FROM orchestration_v2_projection_threads",
+    `INSERT INTO orchestration_v2_thread_launch_workflows(title,branch) VALUES(NULL,'${x.branch}')`,
+    "INSERT INTO orchestration_v2_projection_threads SELECT project_id,'extra','other',NULL,NULL,json_set(payload_json,'$.id','extra','$.title','other','$.branch','different') FROM orchestration_v2_projection_threads",
   ]) {
     db.exec(sql)
     await blocked(sql)
     db.exec("DELETE FROM projection_projects; DELETE FROM orchestration_v2_projection_runtime_requests; DELETE FROM orchestration_v2_thread_launch_workflows; DELETE FROM orchestration_v2_projection_threads WHERE thread_id='extra'; UPDATE orchestration_v2_projection_runs SET status='completed'")
     db.run("INSERT INTO projection_projects VALUES ('checkout',?,NULL,NULL)", [root])
   }
-  db.run("INSERT INTO orchestration_v2_projection_threads VALUES ('checkout','other','other',NULL,?)",
-    [JSON.stringify({ ...detail, id: "other", title: "other" })])
+  db.run("INSERT INTO orchestration_v2_projection_threads VALUES ('checkout','other','other',NULL,NULL,?)",
+    [JSON.stringify({ ...detail, lineage: { parentThreadId: null }, id: "other", title: "other" })])
   listing = [row, { ...row, threadId: "other", title: "other" }]
   await blocked("second title hides a competing branch from the CLI listing")
   db.run("DELETE FROM orchestration_v2_projection_threads WHERE thread_id='other'")
   listing = [row]
+  for (const sql of [
+    "UPDATE orchestration_v2_projection_runs SET ordinal=2",
+    "UPDATE orchestration_v2_projection_messages SET streaming=1",
+    "DELETE FROM orchestration_v2_projection_turn_items WHERE ordinal=1",
+    "UPDATE orchestration_v2_projection_run_attempts SET status='running'",
+    "INSERT INTO orchestration_v2_effect_outbox VALUES ('old','pending')",
+    "INSERT INTO workflow_steps VALUES ('old')",
+    "INSERT INTO pending_settle_scripts VALUES ('old')",
+  ]) {
+    db.exec(sql)
+    await blocked(sql)
+    db.exec("UPDATE orchestration_v2_projection_runs SET ordinal=1; UPDATE orchestration_v2_projection_messages SET streaming=0; UPDATE orchestration_v2_projection_run_attempts SET status='completed'; DELETE FROM orchestration_v2_effect_outbox; DELETE FROM workflow_steps; DELETE FROM pending_settle_scripts")
+    if (sql.includes("turn_items")) db.run("INSERT INTO orchestration_v2_projection_turn_items VALUES ('old',?,1,'completed')", [row.latestRunId])
+  }
+  // This CLI omits provider-created subagents without runs. The probe must
+  // account for each missing row through a direct, independent show.
+  const child = { ...detail, threadId: "thread:subagent:child", title: "Unrelated", branch: "ichor/q25-1-other",
+    worktreePath: null, parentThreadId: "parent", status: "idle", runCount: 0, latestRunId: null, itemCount: 1 }
+  db.run("INSERT INTO orchestration_v2_projection_threads VALUES ('checkout',?,?,NULL,NULL,?)",
+    [child.threadId, child.title, JSON.stringify({ ...child, id: child.threadId, creationSource: "provider", createdBy: "agent",
+      archivedAt: null, deletedAt: null, lineage: { relationshipToParent: "subagent", parentThreadId: "parent" } })])
+  for (let i = 0; i < 2; i++) db.run("INSERT INTO orchestration_v2_projection_messages(thread_id,streaming) VALUES (?,0)", [child.threadId])
+  db.run("INSERT INTO orchestration_v2_projection_turn_items VALUES (?,NULL,1,'completed')", [child.threadId])
+  mkdirSync(t3 + "/runtime/versions/fixture", { recursive: true })
+  writeFileSync(t3 + "/userdata/server-runtime.json", JSON.stringify({ serverVersion: "fixture" }))
+  const childShow = (pending: number) => writeFileSync(t3 + "/runtime/versions/fixture/t3",
+    "#!/bin/sh\n[ \"$*\" = 'thread show thread:subagent:child --messages 1 --json' ] || exit 1\ncat <<'JSON'\n" +
+    JSON.stringify({ error: null, thread: { ...child, pendingRequestCount: pending } }) + "\nJSON\n", { mode: 0o755 })
+  childShow(1)
+  await blocked("hidden provider child with pending work")
+  childShow(0)
+  const complete = await check()
+  assert.ok(complete && complete !== proof, "the verified CLI omission is bound to the proof")
+  db.run("INSERT INTO orchestration_v2_projection_runs(thread_id,ordinal) VALUES (?,1)", [child.threadId])
+  await blocked("missing child with a run")
+  for (const table of ["threads", "runs", "messages", "turn_items"])
+    db.run("DELETE FROM orchestration_v2_projection_" + table + " WHERE thread_id=?", [child.threadId])
   db.close()
   mkdirSync(detail.worktreePath, { recursive: true })
   await blocked("retained checkout")
@@ -177,6 +246,95 @@ try {
   }
   assert.equal(await check(), proof)
   assert.equal(get("task", t.id), t)
+  // Keep the original branch in place, with a complete creation and fast-forward
+  // before the wish. Only the separate, proven Delta handoff can use it.
+  const initial = git("rev-parse", "HEAD").trim()
+  git("branch", x.branch)
+  git("commit", "-qm", "contained", "--allow-empty")
+  const tip = git("rev-parse", "HEAD").trim()
+  git("update-ref", "-m", "commit: contained", "refs/heads/" + x.branch, tip, initial)
+  git("push", "-qu", "origin", "main")
+  git("push", "-q", "origin", initial + ":refs/heads/" + source.branch, tip + ":refs/heads/ichor/q49")
+  const log = root + "/.git/logs/refs/heads/" + x.branch
+  let seconds = 1798263617
+  const history = readFileSync(log, "utf8").replace(/> \d+ [+-]\d{4}/g, () => "> " + (seconds += 50) + " +0000")
+  writeFileSync(log, history)
+  await blocked("historical ref alone cannot authorize a retry")
+  save("server", { ...s, id: source.server, ssh: "delta.invalid" })
+  const author: KeptTask = { ...sibling, n: 3, role: "builder", state: "done", run: source,
+    result: "saved", commit: initial, proved: initial }
+  save("task", author)
+  const quest: Kept = { ...q, commit: tip, threads: [source.thread],
+    agents: [{ ...source, role: "builder", state: "done", n: 3 }] }
+  save("quest", quest)
+  const repair: KeptTask = { ...t, wordsAt: 0, parked: { thread: source.thread, branch: source.branch,
+    from: source.server, said, unsentRepair: true } }
+  save("task", repair)
+  const inspect = () => check(repair, quest)
+  const retained = await inspect()
+  assert.match(retained ?? "", /^[a-f0-9]{64}$/, "verified parked repair and retained historical branch")
+  const { queueCollision } = await import("../../src/engine/collision-retry.ts")
+  assert.equal(await queueCollision(p, quest, repair, x, () => true), true)
+  const restart = structuredClone(get("task", t.id) as KeptTask)
+  assert.equal(restart.branchRetry, 1)
+  assert.equal(restart.workerRepairs?.count, 1)
+  save("task", restart)
+  assert.equal(await historicalCollision(s, p, quest, restart, restart.collisionRetry!.original, () => true), retained)
+  save("task", repair)
+  const { auditRepair } = await import("../repair-collision-audit.ts")
+  const reports: string[] = []
+  const audit = () => auditRepair(["--project", p.id, "--quest", String(q.n), "--task", String(t.n)],
+    async () => {}, line => reports.push(line))
+  const snapshot = () => [JSON.stringify([get("quest", q.id), get("task", t.id), get("task", author.id)]),
+    git("show-ref"), readFileSync(log, "utf8"), readFileSync(t3 + "/userdata/statev2.sqlite")]
+  const saved = snapshot()
+  assert.equal(await audit(), 0, reports.join("\n"))
+  assert.deepEqual(snapshot(), saved)
+  assert.equal(JSON.parse(reports[0]!).blocked, null)
+  assert(!reports[0]!.includes(x.token) && !reports[0]!.includes(x.title) && !reports[0]!.includes(said))
+  writeFileSync(log, history.replace("1798263667", "1798263666"))
+  const changed = await inspect()
+  assert.ok(changed && changed !== retained, "a different complete history changes the fingerprint")
+  for (const bad of [history.slice(history.indexOf("\n") + 1), history.slice(0, history.indexOf("\n") + 1),
+    history.replace("1798263717", String(Math.floor(quest.wished! / 1000))), history.replace(initial + " " + tip, tip + " " + tip),
+    history + "broken\n"]) {
+    writeFileSync(log, bad)
+    assert.equal(await inspect(), undefined)
+  }
+  renameSync(log, log + ".missing")
+  assert.equal(await audit(), 1)
+  assert.equal(JSON.parse(reports.at(-1)!).blocked, "history")
+  renameSync(log + ".missing", log)
+  writeFileSync(log, history)
+  git("update-ref", "refs/remotes/origin/main", initial)
+  assert.equal(await inspect(), undefined, "stale tracking main")
+  git("update-ref", "refs/remotes/origin/main", tip)
+  for (const ref of ["refs/heads/" + x.branch, "refs/heads/ichor/q49-11-other", parkedRef(source)]) {
+    git("push", "-q", url, "HEAD:" + ref)
+    assert.equal(await inspect(), undefined, ref)
+    git("push", "-q", url, ":" + ref)
+  }
+  const attached = t3 + "/worktrees/p/disguised"
+  git("worktree", "add", "-q", attached, x.branch)
+  assert.equal(await inspect(), undefined, "attached under unrelated directory name")
+  git("worktree", "remove", attached)
+  const other = t3 + "/worktrees/p/unrelated"
+  git("worktree", "add", "-q", "-b", "unrelated", other)
+  assert.equal(await inspect(), retained)
+  writeFileSync(other + "/.git", "gitdir: /wrong\n")
+  assert.equal(await inspect(), undefined, "conflicting checkout metadata")
+  writeFileSync(other + "/.git", "gitdir: " + root + "/.git/worktrees/unrelated\n")
+  for (const folder of ["p", "checkout"]) {
+    const residual = t3 + "/worktrees/" + folder + "/ichor-q49-11-other-leftover"
+    mkdirSync(residual, { recursive: true })
+    assert.equal(await inspect(), undefined)
+    rmSync(residual, { recursive: true })
+  }
+  save("task", { ...author, parked: { thread: "old" } } as KeptTask)
+  assert.equal(await inspect(), undefined)
+  save("task", author)
+  assert.equal(await inspect(), retained)
+  console.log("Retained branch, Delta provenance, restart and read-only audit verified against isolated Git and SQLite.")
   assert.deepEqual(unexpected, [])
   console.log("Husk 26 Dec 06:03 before 27 Dec 23:48: ordinary lookup uncertain, independent historical evidence stable across concurrent and restored reads.")
   console.log("Incomplete, active, claimed, conflicting, changed and unavailable evidence stayed protected.")

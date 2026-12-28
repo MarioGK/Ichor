@@ -1,4 +1,5 @@
 import type { Kept, KeptTask } from "./quests.ts"
+import { completedRepairReuse } from "./thread-repair-reuse.ts"
 import type { Project, Routine, Run } from "./types.ts"
 
 type Claim = { project: string; quest?: string; server?: string; branch?: string }
@@ -106,6 +107,27 @@ export function eligibility(docs: {
       for (const r of [lost.run, lost.check]) if (r) blocked.add(r.thread)
     }
   }
+  // Index once. Only repeated task runs can qualify, never a check or a
+  // claim from another quest. All independent protections still accumulate.
+  const repairReuses = new Map<string, NonNullable<ReturnType<typeof completedRepairReuse>>>()
+  const byQuest = new Map<string, KeptTask[]>()
+  const repeated = new Set<string>(), seen = new Set<string>()
+  for (const t of docs.tasks) {
+    const tasks = byQuest.get(t.quest) ?? []
+    tasks.push(t)
+    byQuest.set(t.quest, tasks)
+    if (!t.run) continue
+    if (seen.has(t.run.thread)) repeated.add(t.run.thread)
+    seen.add(t.run.thread)
+  }
+  for (const id of repeated) {
+    const claim = claims.get(id), q = claim?.quest && quests.get(claim.quest)
+    if (!q || blocked.has(id) || docs.projects.filter(p => p.id === q.project).length !== 1 ||
+        docs.quests.some(other => other !== q && (other.id === q.id ||
+          (other.project === q.project && other.n === q.n)))) continue
+    const reuse = completedRepairReuse(q, byQuest.get(q.id) ?? [], id)
+    if (reuse) repairReuses.set(id, reuse)
+  }
   for (const t of docs.tasks) {
     const q = quests.get(t.quest)
     const key = JSON.stringify([t.quest, t.n])
@@ -116,10 +138,11 @@ export function eligibility(docs: {
     taskNumbers.set(key, t)
     if (t.parked) blocked.add(t.parked.thread)
     const agent = q?.agents?.find(a => a.thread === t.run?.thread)
-    if (agent && (agent.n !== t.n || agent.role !== (t.role ?? "builder"))) blocked.add(agent.thread)
+    const reuse = t.run && repairReuses.get(t.run.thread)?.quest === t.quest
+    if (!reuse && agent && (agent.n !== t.n || agent.role !== (t.role ?? "builder"))) blocked.add(agent.thread)
     for (const r of [t.run, t.check]) {
       if (!r) continue
-      if (!q || taskIds.has(r.thread)) blocked.add(r.thread)
+      if (!q || (taskIds.has(r.thread) && !(reuse && r === t.run))) blocked.add(r.thread)
       taskIds.add(r.thread)
       if (!q) continue
       claim(r.thread, q.project, q.id, r)
@@ -143,15 +166,19 @@ export function eligibility(docs: {
     if (r.pendingThread) blocked.add(r.pendingThread.thread)
     for (const item of r.threads ?? []) if (item.own) blocked.add(item.thread)
   }
-  if (lifecycle) {
+  if (lifecycle || repairReuses.size) {
     const writers = new Map<string, string>()
     for (const [id, claim] of claims) {
       if (!claim.branch) continue
       const key = JSON.stringify([claim.project, claim.branch])
       const other = writers.get(key)
-      if (other && other !== id) { blocked.add(other); blocked.add(id) }
+      if (other && other !== id) {
+        if (lifecycle || repairReuses.has(other)) blocked.add(other)
+        if (lifecycle || repairReuses.has(id)) blocked.add(id)
+      }
       writers.set(key, id)
     }
   }
-  return { claims, blocked, completions, taskIds }
+  for (const id of blocked) repairReuses.delete(id)
+  return { claims, blocked, completions, taskIds, repairReuses }
 }

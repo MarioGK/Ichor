@@ -32,7 +32,7 @@ import { PhoneLifecycle, terminate, withPhoneLifecycle } from "./phone-lifecycle
 import { auditMachineGroups, auditServers, betaCgroup, missingServerChecks, type ServerCheck } from "./phone-servers.ts"
 import { measureSheet, type SheetLayout } from "./phone-sheet-layout.ts"
 import { keyboardChecks } from "./phone-transitions.ts"
-import { findWebKit } from "./phone-webkit.ts"
+import { findWebKit, webKitEnv } from "./phone-webkit.ts"
 import { freePort } from "./side.ts"
 
 export const REPO = resolve(import.meta.dir, "..")
@@ -796,6 +796,7 @@ function buildKeyboardCheckScript(idx: number, remH: number, width: number): str
 
 export type PageHandle = {
   engine: "chromium" | "webkit"
+  touchTap?(x: number, y: number): Promise<void>
   desktopPage?: () => Promise<PageHandle>
   setCookie(name: string, value: string, url: string): Promise<void>
   clearCookies(): Promise<void>
@@ -942,6 +943,10 @@ export class ChromiumBrowser {
 
     return {
       engine: "chromium",
+      async touchTap(x, y) {
+        await cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] })
+        await cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+      },
       async setCookie(name, value, url) {
         await cdp("Network.setCookie", { name, value, url, path: "/", httpOnly: true, sameSite: "Lax" })
       },
@@ -1114,23 +1119,7 @@ export class WebKitBrowser {
 
   static async launch(webkitBin: string, life = new PhoneLifecycle()): Promise<WebKitBrowser> {
     life.check()
-    const env: NodeJS.ProcessEnv = { ...process.env }
-    // Under stripped test environments (e.g. deploy/tests.ts on NixOS), WPE WebKit needs Mesa's EGL vendor JSON.
-    if (!env.__EGL_VENDOR_LIBRARY_FILENAMES) {
-      const eglCandidates = ["/run/opengl-driver/share/glvnd/egl_vendor.d/50_mesa.json"]
-      if (existsSync("/nix/store")) {
-        try {
-          for (const e of readdirSync("/nix/store")) {
-            if (e.includes("-mesa-")) {
-              const p = join("/nix/store", e, "share/glvnd/egl_vendor.d/50_mesa.json")
-              if (existsSync(p)) { eglCandidates.push(p); break }
-            }
-          }
-        } catch {}
-      }
-      const found = eglCandidates.find(p => existsSync(p))
-      if (found) env.__EGL_VENDOR_LIBRARY_FILENAMES = found
-    }
+    const env = webKitEnv(webkitBin)
     // Nix puts playbin and wavparse outside GStreamer's core plugin directory.
     if (webkitBin.startsWith("/nix/store/") && !env.GST_PLUGIN_PATH_1_0 && !env.GST_PLUGIN_PATH) {
       const plugins = readdirSync("/nix/store")
@@ -1158,18 +1147,11 @@ export class WebKitBrowser {
     })
     try {
       const b = new WebKitBrowser(proc, stop)
-      let timer: ReturnType<typeof setTimeout> | undefined
-      try {
-        await Promise.race([
-          b.send("Playwright.enable"),
-          exited.then(() => { throw new Error("WebKit exited during startup") }),
-          new Promise<never>((_, reject) => {
-            timer = setTimeout(() => reject(new Error("WebKit startup timeout")), 15_000)
-          }),
-        ])
-      } finally {
-        clearTimeout(timer)
-      }
+      // send already bounds the inspector handshake by WEBKIT_TIMEOUT, including cold starts.
+      await Promise.race([
+        b.send("Playwright.enable"),
+        exited.then(() => { throw new Error("WebKit exited during startup") }),
+      ])
       return b
     } catch (error) {
       await stop()
@@ -1249,7 +1231,7 @@ export class WebKitBrowser {
     return result
   }
 
-  async newPage(opts: { ignoreHttpErrors?: boolean } = {}): Promise<PageHandle> {
+  async newPage(opts: { ignoreHttpErrors?: boolean; active?: boolean } = {}): Promise<PageHandle> {
     // Only retry an unused blank page. Never replay navigation or an audit action.
     try {
       return await this.openPage(opts)
@@ -1260,7 +1242,7 @@ export class WebKitBrowser {
     }
   }
 
-  private async openPage(opts: { ignoreHttpErrors?: boolean }): Promise<PageHandle> {
+  private async openPage(opts: { ignoreHttpErrors?: boolean; active?: boolean }): Promise<PageHandle> {
     const { browserContextId } = await this.send<{ browserContextId: string }>("Playwright.createContext", {})
     const discard = () => this.send("Playwright.deleteContext", { browserContextId }).catch(() => {})
     const { pageProxyId } = await this.send<{ pageProxyId: string }>("Playwright.createPage", { browserContextId })
@@ -1278,6 +1260,7 @@ export class WebKitBrowser {
       await discard()
     }
     try {
+      if (opts.active) await this.send("Emulation.setActiveAndFocused", { active: true }, { pageProxyId })
       await this.sendTarget(pageProxyId, "Runtime.evaluate", { expression: "1", returnByValue: true })
     } catch (error) {
       await close()
@@ -1318,6 +1301,9 @@ export class WebKitBrowser {
     return {
       engine: "webkit",
       desktopPage: () => self.newPage(),
+      async touchTap(x, y) {
+        await self.send("Input.dispatchTapEvent", { x, y, modifiers: 0 }, { pageProxyId })
+      },
       async setCookie(name, value, url) {
         const u = new URL(url)
         await self.send("Playwright.setCookies", {
@@ -1959,7 +1945,8 @@ async function runNonRouteChecks(opts: {
     testVisualViewport: page.engine === "webkit",
   }))
   await page.eval(`[...document.querySelectorAll(".sr-back button")].find(b => b.textContent.trim() === "Close")?.click()`)
-  await Bun.sleep(30)
+  await page.waitFor('!document.querySelector(".sr-back")', "search closed before Share")
+  if (page.engine === "webkit") await page.waitFor("document.hasFocus()", "active Share document")
 
   // WebKit has one non-route pass. Keep the same signed-in owner for both Share widths.
   const sizes = [{ width, height }]
@@ -2234,8 +2221,9 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
           verifyMemberBlocks: true,
         }).finally(() => wMember.close())
 
-        const wNonRoute = await wk.newPage()
         const wNonRouteErr = await wk.newPage({ ignoreHttpErrors: true })
+        // Share checks the actual :focus outline. Keep its page active alongside the error tab.
+        const wNonRoute = await wk.newPage({ active: true })
         const c = await runNonRouteChecks({
           page: wNonRoute, httpErrorsPage: wNonRouteErr, much, empty, offlineUrl: offline.url,
           width: 390, height: 664, theme: "dark", safeArea: false,

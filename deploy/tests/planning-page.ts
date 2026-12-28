@@ -297,7 +297,7 @@ try {
       await shot("projects")
       await click(page, ".brainstorm summary", "Saved plans")
       await click(page, ".brainstorm button", "Plan offline replay")
-      await wait(page, 'document.querySelector(".brain-round h3")?.textContent.includes(' + JSON.stringify(longResearch.question!) + ')')
+      await wait(page, 'document.querySelector(".brain-round :is(.brain-question, h3)")?.textContent.includes(' + JSON.stringify(longResearch.question!) + ')')
       await Bun.sleep(250)
       const opening = await page.eval<{
         scrollTop: number
@@ -320,19 +320,20 @@ try {
           const hit = document.elementFromPoint(x, y)
           return { top: Math.round(r.top), bottom: Math.round(r.bottom), seen: r.top >= sr.top - 1 && r.bottom <= Math.min(sr.bottom, innerHeight) + 1 && !!hit && el.contains(hit) }
         }
-        const q = round.querySelector("h3")
+        const q = round.querySelector(".brain-question, h3")
         const t = round.querySelector(".brain-tradeoff")
-        const c = round.querySelector(".brain-row")
+        const c = round.querySelector("[data-option-btn], .brain-row")
         const rd = [...round.querySelectorAll("details")].find(d => d.querySelector("summary")?.textContent.includes("Reasoning"))
         const sd = [...round.querySelectorAll("details")].find(d => d.querySelector("summary")?.textContent.includes("Sources"))
-        const items = [...round.children].map(el => el.matches("h3") ? "question" : el.matches(".brain-tradeoff") ? "tradeoff" : el.matches(".brain-row") ? "choice" : el.matches("details") ? (el.querySelector("summary")?.textContent.trim() || "details") : el.tagName.toLowerCase())
+        const rows = [...round.children].flatMap(el => el.matches("[data-question-options]") ? [...el.children] : [el])
+        const items = rows.map(el => el.matches(".brain-question, h3") ? "question" : el.matches(".brain-tradeoff") ? "tradeoff" : el.matches("[data-option-btn], .brain-row") ? "choice" : el.matches("details") ? (el.querySelector("summary")?.textContent.trim() || "details") : el.tagName.toLowerCase())
         return {
           scrollTop: sheet.scrollTop,
           sheetBottom: Math.round(Math.min(sr.bottom, innerHeight)),
           order: items,
           question: box(q),
           tradeoff: t ? { text: t.textContent.trim(), ...box(t) } : null,
-          choice: c ? { text: c.querySelector("strong")?.textContent.trim() || "", ...box(c) } : null,
+          choice: c ? { text: c.querySelector(".gk-btn-label, strong")?.textContent.replace(/^Recommended/, "").trim() || "", ...box(c) } : null,
           reasoningOpen: rd ? rd.open : null,
           sourcesOpen: sd ? sd.open : null,
         }
@@ -344,7 +345,7 @@ try {
         if (hasReasoning) await click(page, ".brain-round summary", "Reasoning")
         const hasSources = await page.eval<boolean>('!![...document.querySelectorAll(".brain-round details summary")].find(s => s.textContent.includes("Sources"))')
         if (hasSources) await click(page, ".brain-round summary", "Sources")
-        else await page.eval('document.querySelector(".brain-round .brain-row")?.scrollIntoView({block:"center",behavior:"instant"})')
+        else await page.eval('document.querySelector(".brain-round :is([data-option-btn], .brain-row)")?.scrollIntoView({block:"center",behavior:"instant"})')
         await Bun.sleep(250)
         if (dir) await page.screenshot(dir + "/before-" + width + "-research-expanded.png")
         console.log("BEFORE " + width + "px captured baseline shots.")
@@ -396,18 +397,18 @@ try {
       const keptDraft = await page.eval<{ value: string; sameNode: boolean; choicesDisabled: boolean }>(`({
         value: document.querySelector(".brainstorm textarea").value,
         sameNode: window.__planArea === document.querySelector(".brainstorm textarea"),
-        choicesDisabled: [...document.querySelectorAll(".brain-round .brain-row")].every(b => b.disabled),
+        choicesDisabled: document.querySelectorAll(".brain-round [data-option-btn]:disabled").length === 3,
       })`)
       assert.deepEqual(keptDraft, { value: unsent, sameNode: true, choicesDisabled: true }, width + " composer state changed while toggling disclosures")
       // Reopen the saved draft after reload and verify input, history, and unchanged decisions.
       await openSaved(page, "Plan offline replay")
-      await wait(page, 'document.querySelector(".brain-round h3")?.textContent.includes(' + JSON.stringify(longResearch.question!) + ')')
+      await wait(page, 'document.querySelector(".brain-round :is(.brain-question, h3)")?.textContent.includes(' + JSON.stringify(longResearch.question!) + ')')
       const reopened = await page.eval<{ value: string; tradeoff: string; labels: string[]; recommended: string[]; choicesDisabled: boolean }>(`({
         value: document.querySelector(".brainstorm textarea").value,
         tradeoff: document.querySelector(".brain-round .brain-tradeoff")?.textContent.trim() || "",
-        labels: [...document.querySelectorAll(".brain-round .brain-row strong")].map(el => el.textContent.trim()),
-        recommended: [...document.querySelectorAll(".brain-round .brain-row[data-recommend] strong")].map(el => el.textContent.trim()),
-        choicesDisabled: [...document.querySelectorAll(".brain-round .brain-row")].every(b => b.disabled),
+        labels: [...document.querySelectorAll(".brain-round [data-option-btn] .gk-btn-label")].map(el => el.textContent.replace(/^Recommended/, "").trim()),
+        recommended: [...document.querySelectorAll(".brain-round [data-option-btn][data-recommended] .gk-btn-label")].map(el => el.textContent.replace(/^Recommended/, "").trim()),
+        choicesDisabled: document.querySelectorAll(".brain-round [data-option-btn]:disabled").length === 3,
       })`)
       assert.deepEqual(reopened, {
         value: unsent,
@@ -425,12 +426,12 @@ try {
       })()`)
       // Legacy research reply without tradeoff: no invented summary, consequences up front, full text reachable.
       await openSaved(page, "Legacy long research")
-      await wait(page, 'document.querySelector(".brain-round h3")?.textContent.includes(' + JSON.stringify(legacyLong.question!) + ')')
+      await wait(page, 'document.querySelector(".brain-round :is(.brain-question, h3)")?.textContent.includes(' + JSON.stringify(legacyLong.question!) + ')')
       const legacyState = await page.eval<{ hasTradeoff: boolean; consequences: string[]; reasoningClosed: boolean }>(`(() => {
         const rd = document.querySelector(".brain-round .brain-reasoning")
         return {
           hasTradeoff: !!document.querySelector(".brain-round .brain-tradeoff"),
-          consequences: [...document.querySelectorAll(".brain-round .brain-row small")].map(el => el.textContent.trim()),
+          consequences: [...document.querySelectorAll(".brain-round [data-option-btn] .gqopt-detail")].map(el => el.textContent.trim()),
           reasoningClosed: !!rd && !rd.open,
         }
       })()`)
@@ -445,7 +446,11 @@ try {
       await click(page, ".brain-round summary", "Sources")
       await wait(page, 'document.querySelector(".brain-round").innerText.includes("Local legacy fixture")')
       await openSaved(page, "Make Ichor faster")
-      await wait(page, '!!document.querySelector(".brain-round [data-recommend]")')
+      await wait(page, `(() => {
+        const marked = [...document.querySelectorAll(".brain-round button")]
+          .filter(button => button.getClientRects().length && /Recommended|Suggested/i.test(button.innerText))
+        return marked.length === 1 && marked[0].matches("[data-recommended]") && /Measure first/i.test(marked[0].innerText)
+      })()`)
       await shot("challenge")
       await openSaved(page, "Better reconnects")
       await wait(page, '!!document.querySelector(".brain-start button")')

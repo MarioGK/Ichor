@@ -9,6 +9,7 @@ import type { AgentJoinEntry } from "../agents.ts"
 import type { CommitEntry, HomeFile, HomeStatus, ReadResult, SaveResult } from "../home.ts"
 import type { Hit } from "../search.ts"
 import type { SkillsView } from "../skills.ts"
+import { confirmGodPicks } from "./god-picks.ts"
 import { canAnswerQuest, openGodQuestion, questionVersion } from "./decisions.ts"
 import { isOwner } from "../rights.ts"
 import { hide } from "../secret.ts"
@@ -222,6 +223,7 @@ function flush() {
   if (projectMapDirty) { projectMapDirty = false; projectById = new Map(maps.project); projectChanged = true }
   dirty.clear(); pending = {}
   const next: State = { ...cur.snap, ...patch }
+  if (patch.message && next.state === "open") confirmGodPicks(next.me, maps.project, maps.message)
   useLiveStore.setState({
     ...patch,
     snap: next,
@@ -517,7 +519,9 @@ function take(m: Incoming, ready?: () => void) {
         refreshMarks()
       }
       if (greeted) {
-        const moments = m.kind === "quest" ? questMoments(old as Quest | undefined, m.doc, maps.quest.values(), m.doc.hero ? maps.leader.get(m.doc.hero)?.name : undefined)
+        const moments = m.kind === "quest" ? questMoments(old as Quest | undefined, m.doc, maps.quest.values(), m.doc.hero ? maps.leader.get(m.doc.hero)?.name : undefined,
+          (old as Quest | undefined)?.state !== m.doc.state ? [...maps.task.values()].filter(t => t.quest === m.doc.id) : undefined,
+          maps.project.get(m.doc.project)?.live)
           : m.kind === "task" ? taskMoments(old as Task | undefined, m.doc, maps.quest.get(m.doc.quest), [...maps.task.values()].filter(t => t.quest === m.doc.quest))
           : m.kind === "leader" ? leaderMoments(old as Leader | undefined, m.doc) : []
         for (const x of moments) emitMoment(x)
