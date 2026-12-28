@@ -6,16 +6,13 @@ import { capabilityFixture } from "../capability-fixture.ts"
 
 const { store, owner, member, canary } = await capabilityFixture()
 const { get, save, newId } = store
-const { adminRequest, adminPlan, requestedChanges, fallback } = await import("../../src/god/admin-intent.ts")
-const { adminPrompt } = await import("../../src/god/admin-prompt.ts")
 const { openAdminSocket } = await import("../../src/admin/origin.ts")
 const { openAdmin } = await import("../../src/admin/transport.ts")
 const { acceptAdminTurn } = await import("../../src/admin/intake.ts")
-const { handleAdminTurn } = await import("../../src/god/admin-turn.ts")
 const { setTurn } = await import("../../src/god/shared.ts")
 const { orders } = await import("../../src/orders/say.ts")
 const { runWithOwnerSocket } = await import("../../src/owner-action.ts")
-const { godStep } = await import("../../src/god.ts")
+const { buildTurn, godStep } = await import("../../src/god.ts")
 const project = "foreign"
 const current = () => get("project", project)!
 const rank = () => get("user", owner.id)?.inboxPriority?.[project] ?? 0
@@ -28,13 +25,23 @@ const page = { send(raw: string) {
 } }
 openAdminSocket(page, owner)
 const channel = openAdmin(page, owner, () => true)
+// Exercise the same signed-in prompt path on both revisions before loading
+// the new decision helpers. The previous God could not offer this tool.
+const priority = "Set my Inbox priority to High"
+const note = await send(priority)
+const turn = buildTurn(current(), [note], "", { on: false, skills: [] }, undefined)
+assert.ok(turn.message.includes("ichor_execute") && turn.message.includes("order.inbox.priority"),
+  "Ordinary God chat must offer the Inbox priority control through ichor_execute.")
+
+const { adminRequest, adminPlan, requestedChanges, fallback } = await import("../../src/god/admin-intent.ts")
+const { adminPrompt } = await import("../../src/god/admin-prompt.ts")
+const { handleAdminTurn } = await import("../../src/god/admin-turn.ts")
 const execute = (id: string, value: unknown) => ({ name: "ichor_execute", arguments: { changes: [{ id, value }] } })
 const ask = execute(fallback, "ask")
 const high = execute("order.inbox.priority", 1)
 const read = { name: "ichor_inspect", arguments: { id: fallback } }
 const undo = { name: "ichor_execute", arguments: { undoOperationId: "last" } }
 const stop = "Stop switching models when I run out of quota"
-const priority = "Set my Inbox priority to High"
 assert.deepEqual(adminPlan(stop, ask)?.calls, [ask])
 assert.deepEqual(adminPlan(priority, high)?.calls, [high])
 assert.deepEqual(requestedChanges("Turn off sounds on this device"), [{ id: "setting.ichor.look.sound", value: false }])
@@ -98,7 +105,6 @@ function accept(...notes: Message[]) {
   acceptAdminTurn(project, false, notes, ids)
   return run
 }
-const note = await send(priority)
 const prompt = adminPrompt([note], false)
 assert.ok(prompt.includes("order.inbox.priority") && prompt.length < 3000)
 assert.equal(adminPrompt([{ ...note, text: "Build a settings page" }], false), "")
