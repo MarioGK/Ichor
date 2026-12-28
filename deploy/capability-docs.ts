@@ -24,11 +24,17 @@ function destination(link: string) {
   return code(link)
 }
 
+const guidance: Record<string, string> = {
+  "order.brainstorm.reviewed": "Only the draft author can record a [Plan first comparison](planning.md#compare-reviews-before-start). The review stays out of shared chat.",
+  "order.quest.deadline": "Only the global owner can see or change the [deadline](access.md#quest-deadline-privacy). After a conflict, [compare the saved deadline with your draft](recovery.md#recover-a-deadline-edit).",
+}
+
 function detail(e: Entry) {
   return [
     anchor(e.id), "### " + e.title,
     e.description === e.consequences.join(" ") ? "" : e.description,
     "- **Where** " + destination(e.link) + " · " + e.scope + " · " + (e.audience === "own" && e.scope === "quest" ? "own quests" : audience[e.audience]),
+    ...(guidance[e.id] ? ["- **Access** " + guidance[e.id]] : []),
     "- **Choices** " + (e.choices.map(c => c.label).join(" · ") || "No fixed list"),
     "- **Effect** " + e.consequences.join(" "),
     "- **Risk** " + e.risk + " · **Reversibility** " + e.reversibility + " · **Policy eligible** " + (e.policyEligible ? "yes" : "no"),

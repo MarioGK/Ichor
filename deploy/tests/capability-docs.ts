@@ -11,9 +11,37 @@ const decision = readFileSync(guide("recovery"), "utf8")
 checkCapabilities(body)
 checkApproval(decision)
 
+function detail(id: string) {
+  const section = body.split('<a id="' + id + '"></a>')[1]?.split('<a id="')[0]
+  assert(section, id)
+  return section
+}
+
+// Pin the order variant and the separate deadline order independently of registry iteration.
+const reference = readFileSync(guide("reference"), "utf8")
+for (const id of ["order.brainstorm.reviewed", "order.quest.deadline"]) {
+  assert(reference.includes("](capabilities.md#" + id + ")"), id)
+  assert(detail(id).includes("**Risk** protected · **Reversibility** none · **Policy eligible** no"), id)
+}
+const review = detail("order.brainstorm.reviewed")
+assert(review.includes("**Sources** `order.brainstorm:reviewed`"))
+assert(review.includes("**Where** `#w/{project}/chat` · personal · member"))
+assert(review.includes("**Access** Only the draft author"))
+assert(review.includes("The review stays out of shared chat."))
+assert(review.includes("**Effect** Record the author’s viewed revision privately for the next comparison."))
+assert(review.includes("Retry saving review in Plan first. Only Start launches quests."))
+const deadline = detail("order.quest.deadline")
+assert(deadline.includes("**Sources** `order.quest.deadline`"))
+assert(deadline.includes("**Where** `#w/{project}/quest/{quest}` · quest · global owner"))
+assert(deadline.includes("**Access** Only the global owner can see or change"))
+assert(deadline.includes("recovery.md#recover-a-deadline-edit"))
+assert(deadline.includes("**Effect** Only the global owner can save a future minute and time zone or clear the deadline at its current revision."))
+assert(deadline.includes("This does not reschedule work."))
+for (const action of ["edit", "cancel", "latest"])
+  assert(body.includes("`control.quest.deadline." + action + "`** (protected-ui)"), action)
+
 for (const entry of registry) {
-  const section = body.split('<a id="' + entry.id + '"></a>')[1]?.split('<a id="')[0]
-  assert(section, entry.id)
+  const section = detail(entry.id)
   for (const label of [entry.title, entry.description, entry.link, entry.scope, entry.risk, entry.reversibility,
     ...entry.choices.map(c => c.label), ...entry.consequences, ...entry.sources.map(sourceKey)])
     assert(section.includes(label), entry.id + " missing " + label)

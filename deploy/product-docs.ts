@@ -41,6 +41,7 @@ function reference() {
     table(["Action", "Permission"], Object.entries(MOVES).map(([k,v]) => [code(k), v])),
     "## Live orders",
     "These are the [server permission rules](../../src/rights.ts) for the live connection. An owner permission requires the global owner. A projectOwner permission requires ownership of the named project or the project containing the quest. Project Owners retain member permissions. Only the global owner can [change project roles](access.md#project-ownership) through the [people.role order](../../src/orders/people.ts), covered by [socket tests](../../deploy/tests/rights.ts). All means a signed-in user with access, subject to the handler's checks. Scope and fields show the target and allowed inputs for member and projectOwner orders. See [access](access.md) before exposing any additional data.",
+    "The [Plan first review acknowledgement](capabilities.md#order.brainstorm.reviewed) is part of `brainstorm` and private to the draft author. The [quest deadline](capabilities.md#order.quest.deadline) is reserved to the global owner.",
     table(["Order", "Permission", "Scope", "Allowed fields"], Object.entries(ORDERS).sort(([a],[b]) => a < b ? -1 : a > b ? 1 : 0).map(([k,v]) => [
       code(k), v.who, "of" in v ? v.of : "", "fields" in v ? v.fields.map(code).join(", ") : "",
     ])),
