@@ -275,7 +275,7 @@ git("-C", p.url, "-c", "user.name=Trial", "-c", "user.email=trial@localhost", "c
 git("clone", "-q", p.url, repo)
 git("-C", repo, "worktree", "add", "-q", "-b", "ichor/q109-1-test", tree, "origin/main")
 const upload = home + "/upload"
-writeFileSync(upload, `#!/bin/bash
+writeFileSync(upload, `#!/bin/sh
 set -e
 if [ ! -e "$HOME/racing" ]; then
   git -C "$HOME/ichor/projects/test" worktree add -q --detach "$HOME/racing" HEAD
