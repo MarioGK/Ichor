@@ -6,6 +6,8 @@
  *   (real production bundle + CSP).
  * - Supports `--capture=before` and `--capture=after` for paired screenshots at 360, 390 and 1440 px
  *   in Chromium and WebKit. Paired captures require both browsers.
+ * - `--hero-switch` runs just the linked Hero selection matrix. Both Hero modes
+ *   require both browsers and label selection evidence by revision, engine and width.
  * - Optional `--shots <dir>` overrides `$HOME/ichor/shots/skill-draft`.
  * - Optional `--require-browser` exits non-zero when Chromium is unavailable.
  */
@@ -29,7 +31,9 @@ if (captureArg && captureArg !== "before" && captureArg !== "after") {
   throw new Error(`Invalid --capture value "${captureArg}". Use --capture=before or --capture=after.`)
 }
 const isBefore = captureArg === "before"
-const isHero = process.argv.includes("--hero")
+const switchOnly = process.argv.includes("--hero-switch")
+if (switchOnly && isBefore) throw new Error("Run --hero-switch on each checkout without the historical --capture=before flag")
+const isHero = switchOnly || process.argv.includes("--hero")
 const prefix = captureArg ? `${captureArg}-` : ""
 const requireBrowser = process.argv.includes("--require-browser")
 
@@ -50,8 +54,8 @@ const MEMBER: User = { id: "u-member", name: "Member", email: "member@example.in
 const GUEST: User = { id: "u-guest", name: "Guest", email: "guest@example.invalid", role: "guest", at: NOW - 86_400_000 }
 
 const PROJECT: Project = {
-  id: "p-ichor",
-  name: "Ichor",
+  id: isHero ? "lantern" : "p-ichor",
+  name: isHero ? "Lantern" : "Ichor",
   url: "https://example.invalid/ichor.git",
   branch: "main",
   rule: "any",
@@ -193,6 +197,22 @@ const HERO_OTHER: Leader = {
   at: NOW - 86_400_000,
 }
 
+const OTHER_TEXT = [
+  "---",
+  "name: check-regression-boundaries",
+  "description: Use when checking regression boundaries.",
+  "---",
+  "",
+  "## When to use",
+  "Use when checking regression boundaries.",
+  "",
+  "## Steps",
+  "1. Repeat the failing case with minimal inputs.",
+  "2. Check neighboring working cases.",
+  "",
+  "## Verification",
+  "- Confirm both failing and working cases match expectations.",
+].join("\n")
 const HERO_FIXTURES: Leader[] = [HERO_PROVEN, HERO_INSUFFICIENT, HERO_OTHER]
 const HERO_QUEST: Quest = { ...DELIVERED_QUEST, hero: HERO_PROVEN.id }
 const HERO_PROVEN_DRAFT_NAME = "check-responsive-layout-and-draft-recovery"
@@ -326,9 +346,9 @@ for (const cache of new Set([
   if (wrappers.length) webkitInfo = findWebKit(wrappers)
 }
 
-if (captureArg) {
-  need(chromeBin, "Paired captures require Chromium")
-  need(webkitInfo.bin, `Paired captures require WebKit: ${webkitInfo.why}`)
+if (captureArg || isHero) {
+  need(chromeBin, "Hero proof and paired captures require Chromium")
+  need(webkitInfo.bin, `Hero proof and paired captures require WebKit: ${webkitInfo.why}`)
 }
 if (!chromeBin) {
   console.log("Chromium not installed; skipping Chromium checks in deploy/tests/skill-draft-page.ts.")
@@ -388,22 +408,7 @@ function buildMockInitScript() {
           source: { kind: "hero", id: HERO_OTHER.id },
           revision: "rev-1",
           name: "check-regression-boundaries",
-          text: [
-            "---",
-            "name: check-regression-boundaries",
-            "description: Use when checking regression boundaries.",
-            "---",
-            "",
-            "## When to use",
-            "Use when checking regression boundaries.",
-            "",
-            "## Steps",
-            "1. Repeat the failing case with minimal inputs.",
-            "2. Check neighboring working cases.",
-            "",
-            "## Verification",
-            "- Confirm both failing and working cases match expectations.",
-          ].join("\n"),
+          text: OTHER_TEXT,
           status: "draft",
         },
       }
@@ -633,6 +638,378 @@ try {
   const heroPath = (role: "owner" | "member" | "trying", leaderId = HERO_PROVEN.id) =>
     `/?mockRole=${role}#w/${PROJECT.id}/leaders/${leaderId}`
 
+  const failures: string[] = []
+  const proven = HERO_PROVEN.id, other = HERO_OTHER.id
+  const roster = (id: string) => `.gh-roster-item[data-leader="${id}"]`
+  const make = "[data-make-skill]"
+  const orders = 'window.__sentOrders.filter(o => o.order === "skills.draft")'
+  const selection = `({
+    dossier: document.querySelector(".gh-dossier")?.dataset.leader,
+    roster: [...document.querySelectorAll('.gh-roster-item:is([aria-selected=true],[aria-pressed=true])')].map(b => b.dataset.leader)
+  })`
+  const revision = isHero ? Bun.spawnSync(["git", "rev-parse", "--short=9", "HEAD"], { cwd: REPO }).stdout.toString().trim() || Date.now() : ""
+  type HeroDriver = {
+    engine: "chromium" | "webkit"
+    evalPage<T = any>(expression: string): Promise<T>
+    waitFor(expression: string, label: string, ms?: number): Promise<void>
+    setViewport(w: number, h: number, mobile: boolean): Promise<void>
+    navigate(path: string): Promise<void>
+    shot(name: string): Promise<void>
+    tap(x: number, y: number): Promise<void>
+    input(method: string, params: Record<string, unknown>): Promise<unknown>
+  }
+
+  async function heroes(driver: HeroDriver) {
+    const { engine, evalPage, waitFor, navigate, shot, input } = driver
+    const wk = engine === "webkit"
+    let touch = false
+    const setViewport = async (w: number, h: number, mobile: boolean) => {
+      touch = mobile
+      await driver.setViewport(w, h, mobile)
+      await waitFor(`location.href === "about:blank" || innerWidth === ${w}`, `${engine} viewport ${w}`, 4000)
+    }
+    const checkLayout = async (label: string, mobile: boolean) => {
+      assert.deepEqual(await evalPage(`(${MEASURE_EXPR})(${mobile})`),
+        { overflows: [], smallTargets: [], smallFields: [], unreachable: [] }, label)
+    }
+    const settle = async () => {
+      await evalPage("window.__painted = false; requestAnimationFrame(() => requestAnimationFrame(() => window.__painted = true)); void 0")
+      await waitFor("window.__painted", "two painted frames", 3000)
+      await Bun.sleep(100)
+    }
+    const activate = async (selector: string, label?: string) => {
+      const target = label
+        ? `[...document.querySelectorAll('${selector}')].find(b => b.textContent.includes(${JSON.stringify(label)}))`
+        : `document.querySelector(${JSON.stringify(selector)})`
+      await waitFor(`(${target}) && !(${target}).disabled`, label || selector, 4000)
+      if (label) await waitFor(`!(${target}).closest(".gk-sheet,.sr-panel")?.getAnimations().some(a => a.playState === "running")`, "sheet in place", 3000)
+      await evalPage(`(${target}).scrollIntoView({block:"center",inline:"center",behavior:"instant"})`)
+      const point = `(() => {
+        const el = ${target};
+        if (!el || el.disabled) return null;
+        const r = el.getBoundingClientRect();
+        const x = Math.round(r.left + r.width/2), y = Math.round(r.top + r.height/2);
+        return el.contains(document.elementFromPoint(x,y)) ? {x,y} : null;
+      })()`
+      await waitFor(point, `uncovered ${label || selector}`, 3000)
+      const { x, y } = await evalPage<{ x: number; y: number }>(point)
+      await evalPage(`window.__trusted = false; (${target}).addEventListener("click", e => window.__trusted = e.isTrusted, {once:true,capture:true})`)
+      if (touch) await driver.tap(x, y)
+      else {
+        for (const down of [true, false]) {
+          await input("Input.dispatchMouseEvent", {
+            type: wk ? (down ? "down" : "up") : (down ? "mousePressed" : "mouseReleased"),
+            button: "left", buttons: down ? 1 : 0, clickCount: 1, modifiers: 0, x, y,
+          })
+        }
+      }
+      await waitFor("window.__trusted", `trusted ${touch ? "tap" : "click"} on ${label || selector}`, 3000)
+    }
+    const footer = (label: string) => activate(".sd-footer button", label)
+    const press = async (key: "ArrowDown" | "/") => {
+      await evalPage('window.__key = ""; addEventListener("keydown", e => { if (e.isTrusted) window.__key = e.key }, {capture:true,once:true})')
+      for (const type of ["keyDown", "keyUp"]) {
+        await input("Input.dispatchKeyEvent", { type, key, code: key === "/" ? "Slash" : key,
+          windowsVirtualKeyCode: key === "/" ? 191 : 40, modifiers: 0, ...(wk ? { isKeypad: false } : {}) })
+      }
+      assert.equal(await evalPage("window.__key"), key)
+    }
+    const selected = async (id: string) => {
+      await settle()
+      assert.deepEqual(await evalPage(selection), { dossier: id, roster: [id] })
+    }
+    const link = async (id: string) => {
+      await evalPage(`location.hash = "w/lantern/leaders/${id}"`)
+      await waitFor(`document.querySelector('.gh-dossier[data-leader="${id}"]') && !document.querySelector("[data-skill-draft]")`, `link to ${id} closes sheet`, 4000)
+      await selected(id)
+    }
+    const editText = async (text: string) => {
+      await evalPage(`(() => {
+        const ta = document.querySelector('textarea[name="skill-text"]');
+        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set;
+        setter.call(ta, ${JSON.stringify(text)});
+        ta.dispatchEvent(new Event("input", { bubbles: true }));
+      })()`)
+      await waitFor('document.querySelector("[data-skill-draft][data-dirty=true]")', "local edit marked dirty")
+    }
+    const otherEditor = async (text = OTHER_TEXT) => {
+      await waitFor('document.querySelector("[data-skill-draft][data-status=draft]")', "other Hero draft opened")
+      assert.deepEqual(await evalPage(`${orders}.at(-1).source`), { kind: "hero", id: other })
+      assert.equal(await evalPage('document.querySelector("[data-skill-path]").textContent'), "skills/check-regression-boundaries/SKILL.md")
+      assert.equal(await evalPage('document.querySelector("[data-skill-preview]").textContent'), text)
+      assert.equal(await evalPage('document.querySelector("[name=skill-text]").value'), text)
+    }
+    const cancelOther = async () => {
+      await footer("Cancel")
+      await waitFor('!document.querySelector("[data-skill-draft]") && document.activeElement.matches("[data-make-skill]")', "other Hero draft closed and focus restored")
+      assert.deepEqual(await evalPage(`${orders}.slice(-2).map(o => [o.action,o.source])`),
+        ["open", "cancel"].map(action => [action, { kind: "hero", id: other }]))
+    }
+
+    if (!isBefore) for (const [w, h, mobile] of WIDTHS) {
+      const tag = `hero-switch-${revision}-${engine}-${w}`
+      let observed: unknown, refreshed: unknown
+      try {
+        await setViewport(w, h, mobile)
+        await navigate(heroPath("owner"))
+        await waitFor(`innerWidth === ${w} && document.querySelector('.gh-dossier[data-leader="${proven}"]')`, "linked Hero at requested width", 6000)
+        await selected(proven)
+        await activate(roster(other))
+        await settle()
+        observed = await evalPage(selection)
+        await evalPage(`window.__pushLive({kind:"leader",id:"${other}",set:{name:"${HERO_OTHER.name} refreshed"}})`)
+        await waitFor(`document.querySelector('${roster(other)}').textContent.includes("refreshed")`, "live roster update", 3000)
+        await settle()
+        refreshed = await evalPage(selection)
+        await evalPage('document.querySelector(".gh-dossier").scrollIntoView({block:"start",behavior:"instant"})')
+        await settle()
+        await shot(`${tag}-dossier.png`)
+        assert.deepEqual(observed, { dossier: other, roster: [other] })
+        assert.deepEqual(refreshed, observed)
+        assert.equal(await evalPage(`${orders}.length`), 0)
+        await activate(make)
+        await otherEditor()
+        assert.deepEqual(await evalPage(`${orders}.map(o => o.action)`), ["open"])
+        await settle()
+        await shot(`${tag}-editor.png`)
+        assert.deepEqual(await evalPage("[...window.__pageErrors,...window.__cspErrors]"), [])
+        if (!switchOnly) await cancelOther()
+      } catch (error) {
+        failures.push(`${tag}: ${error}`)
+        await shot(`${tag}-failure.png`).catch(e => failures.push(String(e)))
+      } finally {
+        observed ??= await evalPage(selection).catch(() => null)
+        console.log(`${tag} expected=${other} observed=${JSON.stringify(observed)} refreshed=${JSON.stringify(refreshed)}`)
+      }
+    }
+    if (switchOnly) return
+    if (!isBefore) {
+      await setViewport(390, 844, true)
+      await navigate(`/?mockRole=owner#w/${PROJECT.id}/leaders`)
+      await waitFor('document.querySelector(".gh-dossier")', "normal roster")
+      await selected(proven)
+      await activate(roster(other))
+      await selected(other)
+      await activate(roster(proven))
+      await activate(roster(other))
+      await activate(roster(proven))
+      await selected(proven)
+      // WebKit does not normally focus a tapped button. Start keyboard navigation on the selected option.
+      await evalPage('document.querySelector(".gh-roster-item[aria-selected=true]").focus()')
+      await press("ArrowDown")
+      await selected(other)
+      assert.equal(await evalPage("document.activeElement.dataset.leader"), other)
+      await link(proven)
+      await link(other)
+      await evalPage("history.back()")
+      await waitFor(`document.querySelector('.gh-dossier[data-leader="${proven}"]')`, "Back to linked Hero")
+      await selected(proven)
+      await evalPage("history.forward()")
+      await waitFor(`document.querySelector('.gh-dossier[data-leader="${other}"]')`, "Forward to linked Hero")
+      await selected(other)
+
+      // Search emits a jump even when the same address is already in the bar.
+      await activate(roster(proven))
+      await selected(proven)
+      await press("/")
+      await waitFor('document.querySelector(".sr-input")', "search opened")
+      await evalPage(`(() => {
+        const field = document.querySelector(".sr-input");
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(field,"Sable");
+        field.dispatchEvent(new Event("input",{bubbles:true}));
+      })()`)
+      await activate(".sr-hit", "Sable")
+      await selected(other)
+
+      const archived = { ...HERO_INSUFFICIENT, id: "lead-archived", name: "Resting Hero", archived: NOW }
+      await evalPage(`window.__pushLive({kind:"leader",doc:${JSON.stringify(archived)}})`)
+      await waitFor('document.querySelector(".gh-archived-fold")', "archived roster")
+      await link(archived.id)
+      await waitFor('document.querySelector(".gh-archived-fold").open', "linked archived Hero revealed")
+      await activate(roster(other))
+      await activate(roster(archived.id))
+      await selected(archived.id)
+      await evalPage(`window.__pushLive({kind:"leader",gone:"${archived.id}"})`)
+      await waitFor('!document.querySelector(".gh-archived-fold")', "removed Hero gone")
+      await selected(proven)
+      await evalPage('location.hash = "w/lantern/leaders/lead-missing"')
+      await selected(proven)
+      assert.equal(await evalPage(`${orders}.length`), 0, "navigation must not send draft orders")
+    }
+    // Heroes page as confirmed owner.
+    await navigate(heroPath("owner", HERO_PROVEN.id))
+    await waitFor(`document.querySelector('.gh-dossier[data-leader="${HERO_PROVEN.id}"]')`, "proven Hero loaded")
+
+    assert.equal(await evalPage(`!!document.querySelector("[data-make-skill]")`), !isBefore, "Owner Make skill visibility on Hero")
+    for (const [w, h, mobile] of WIDTHS) {
+      await setViewport(w, h, mobile)
+      if (!isBefore) await checkLayout(`hero-roster ${w}px`, mobile)
+      await shot(`hero-roster-${w}.png`)
+    }
+
+    if (!isBefore) {
+      // Member must not see Make skill on Heroes.
+      await evalPage(`sessionStorage.setItem("__mockRole", "member")`)
+      await navigate(heroPath("member", HERO_PROVEN.id))
+      await waitFor(`window.__helloRole === "member" && document.querySelector(".gh-dossier")`, "member Heroes page")
+      need(!(await evalPage<boolean>(`Boolean(document.querySelector("[data-make-skill]"))`)), "Member must not see Make skill on Hero")
+      await setViewport(390, 844, true)
+      await shot("hero-hidden-member-390.png")
+
+      // Trying session must not see Make skill on Heroes.
+      await evalPage(`sessionStorage.setItem("__mockRole", "trying")`)
+      await navigate(heroPath("trying", HERO_PROVEN.id))
+      await waitFor(`window.__helloRole === "trying" && document.querySelector(".gh-dossier")`, "trying Heroes page")
+      need(!(await evalPage<boolean>(`Boolean(document.querySelector("[data-make-skill]"))`)), "Trying owner must not see Make skill on Hero")
+
+      // Switch back to confirmed owner on proven Hero.
+      await evalPage(`sessionStorage.setItem("__mockRole", "owner"); window.__resetServerDrafts(); window.__setDraftMode("normal");`)
+      await navigate(heroPath("owner", HERO_PROVEN.id))
+      await waitFor(`window.__helloRole === "owner" && document.querySelector('.gh-dossier[data-leader="${HERO_PROVEN.id}"] [data-make-skill]')`, "owner Make skill visible on proven Hero")
+
+      // Lazy load: zero skills.draft requests before opening.
+      assert.equal(await evalPage<number>(`window.__sentOrders.filter(o => o.order === "skills.draft").length`), 0, "skills.draft must not be requested before opening Hero editor")
+
+      await activate(make)
+      await waitFor(`document.querySelector("[data-skill-draft][data-status=draft]")`, "Hero skill draft editor opened")
+
+      const openOrder = await evalPage<any>(`window.__sentOrders.filter(o => o.order === "skills.draft" && o.action === "open").at(-1)`)
+      assert.deepEqual(openOrder?.source, { kind: "hero", id: HERO_PROVEN.id }, "Open order must use selected Hero source")
+
+      const preview = await evalPage<{ path: string; audience: string; text: string }>(`({
+        path: document.querySelector("[data-skill-path]")?.textContent || "",
+        audience: document.querySelector("[data-skill-audience]")?.textContent || "",
+        text: document.querySelector("[data-skill-preview]")?.textContent || "",
+      })`)
+      assert.equal(preview.path, `skills/${HERO_PROVEN_DRAFT_NAME}/SKILL.md`)
+      need(/owned and rented/i.test(preview.audience), `Audience must name owned and rented servers, got "${preview.audience}"`)
+      need(preview.text === HERO_PROVEN_DRAFT_TEXT, "Preview must show exact full Hero SKILL.md including front matter")
+
+      for (const [w, h, mobile] of WIDTHS) {
+        await setViewport(w, h, mobile)
+        await checkLayout(`hero-editor ${w}px`, mobile)
+        await shot(`hero-editor-${w}.png`)
+      }
+
+      // Edit with long content -> dirty state disables Accept.
+      await setViewport(390, 844, true)
+      await editText(HERO_EDITED_DRAFT_TEXT)
+      await waitFor(`document.querySelector("[data-skill-draft]")?.getAttribute("data-dirty") === "true"`, "Hero editor marked dirty after long edit")
+      assert.equal(await evalPage<boolean>(`Boolean([...document.querySelectorAll(".sd-footer button")].find(b => b.textContent?.includes("Accept and share"))?.disabled)`), true, "Accept must stay disabled while dirty")
+
+      // Failed save preserves unsaved text and recovers across reload.
+      await evalPage(`window.__setDraftMode("fail-save")`)
+      await footer("Save draft")
+      await waitFor(`document.body.innerText.includes("Network hiccup while saving")`, "Hero save error shown")
+      assert.equal(await evalPage<string>(`document.querySelector('textarea[name="skill-text"]').value`), HERO_EDITED_DRAFT_TEXT, "Unsaved Hero text must be preserved after save error")
+
+      await evalPage(`window.__setDraftMode("normal"); window.__leaving = true`)
+      await evalPage("location.reload()")
+      await waitFor(`!window.__leaving && document.querySelector('.gh-dossier[data-leader="${HERO_PROVEN.id}"] [data-make-skill]')`, "reloaded proven Hero")
+      await activate(make)
+      await waitFor(`document.querySelector('textarea[name="skill-text"]')?.value.includes("Long wrapping check")`, "unsaved Hero text recovered after reload")
+
+      await waitFor('document.querySelector("[data-skill-draft][data-status=draft][data-dirty=true]")', "reloaded server revision with local changes")
+      // Keep distinct unsaved text for both Heroes across navigation.
+      const localOther = OTHER_TEXT + "\nOther Hero only."
+      await link(other)
+      await activate(make)
+      await otherEditor()
+      await editText(localOther)
+      await link(proven)
+      await activate(make)
+      await waitFor('document.querySelector("[data-skill-draft][data-dirty=true]")', "dirty Hero recovered after switching")
+      assert.equal(await evalPage('document.querySelector("[name=skill-text]").value'), HERO_EDITED_DRAFT_TEXT)
+      assert.deepEqual(await evalPage(`${orders}.map(o => [o.action,o.source.id])`),
+        [["open", proven], ["open", other], ["open", proven]])
+
+      // Save edited revision cleanly and capture edited preview.
+      await footer("Save draft")
+      await waitFor(`document.body.innerText.includes("Rev rev-2") && document.querySelector("[data-skill-draft]")?.getAttribute("data-dirty") !== "true"`, "Hero draft saved rev-2")
+      for (const [w, h, mobile] of [[390, 844, true], [1440, 900, false]] as const) {
+        await setViewport(w, h, mobile)
+        await checkLayout(`hero-edited-preview ${w}px`, mobile)
+        await shot(`hero-edited-preview-${w}.png`)
+      }
+
+      // Cancel without accepting returns focus to Make skill.
+      await setViewport(390, 844, true)
+      await footer("Cancel")
+      await waitFor(`!document.querySelector("[data-skill-draft]") && window.__sentOrders.some(o => o.order === "skills.draft" && o.action === "cancel")`, "Hero draft cancelled and closed")
+      assert.equal(await evalPage<number>(`window.__sentOrders.filter(o => o.order === "skills.draft" && o.action === "accept").length`), 0, "Cancel must never send accept")
+      await waitFor(`Boolean(document.activeElement?.hasAttribute("data-make-skill"))`, "focus returned to Make skill after cancel")
+
+      // Navigate by address while the modal covers the roster. Use a fresh outstanding
+      // request for each case so a previously consumed ticket cannot mask a stale write.
+      for (const duringEdit of [false, true]) {
+        await link(proven)
+        const start = await evalPage<number>(`${orders}.length`)
+        await evalPage('window.__setDraftMode("delay-open"); window.__pendingOpenTicket = null')
+        await activate(make)
+        await waitFor('window.__pendingOpenTicket && document.querySelector("[data-skill-draft]")', "delayed Hero open ticket recorded")
+        assert.deepEqual(await evalPage("window.__pendingOpenSource"), { kind: "hero", id: proven })
+        const ticket = await evalPage<string>("window.__pendingOpenTicket")
+        await link(other)
+        await evalPage('window.__setDraftMode("normal")')
+        if (duringEdit) {
+          await activate(make)
+          await otherEditor(localOther)
+        }
+        await evalPage(`window.__replyDraftTicket(${JSON.stringify(ticket)}, window.__getDraft({kind:"hero",id:"${proven}"}))`)
+        await selected(other)
+        if (duringEdit) {
+          await otherEditor(localOther)
+          await cancelOther()
+        } else {
+          assert.equal(await evalPage('!!document.querySelector("[data-skill-draft]")'), false, "Stale reply for previous Hero must not reopen sheet")
+        }
+        assert.deepEqual(await evalPage(`${orders}.slice(${start}).map(o => [o.action,o.source.id])`),
+          duringEdit ? [["open", proven], ["open", other], ["cancel", other]] : [["open", proven]])
+      }
+
+      // Insufficient-evidence refusal shows clear explanation & return path without edit form or cancel/accept orders.
+      await activate(roster(HERO_INSUFFICIENT.id))
+      await waitFor(`document.querySelector('.gh-dossier[data-leader="${HERO_INSUFFICIENT.id}"] [data-make-skill]')`, "insufficient Hero selected")
+      const ordersBeforeRefusal = await evalPage<number>(`${orders}.length`)
+      const cancelsBeforeRefusal = await evalPage<number>(`window.__sentOrders.filter(o => o.order === "skills.draft" && o.action === "cancel").length`)
+      await activate(make)
+      await waitFor(`document.querySelector("[data-skill-draft][data-status=error]")`, "insufficient-evidence refusal rendered")
+      need(await evalPage<boolean>(`document.querySelector("[role=alert]")?.textContent?.includes(${JSON.stringify(INSUFFICIENT_MSG)})`), "Server insufficient-evidence message must be visible")
+      need(!(await evalPage<boolean>(`Boolean(document.querySelector('textarea[name="skill-text"]'))`)), "Refused draft must not show editable textarea")
+      need(!(await evalPage<boolean>(`Boolean([...document.querySelectorAll(".sd-footer button")].find(b => b.textContent?.includes("Accept and share")))`)), "Refused draft must not show Accept and share")
+      for (const [w, h, mobile] of [[390, 844, true], [1440, 900, false]] as const) {
+        await setViewport(w, h, mobile)
+        await checkLayout(`hero-insufficient ${w}px`, mobile)
+        await shot(`hero-insufficient-${w}.png`)
+      }
+      await footer("Back to Hero")
+      await waitFor(`!document.querySelector("[data-skill-draft]")`, "returned to Hero from refusal")
+      assert.equal(await evalPage<number>(`window.__sentOrders.filter(o => o.order === "skills.draft" && o.action === "cancel").length`), cancelsBeforeRefusal, "Returning from refusal must not send cancel")
+      await waitFor(`Boolean(document.activeElement?.hasAttribute("data-make-skill"))`, "focus returned to Make skill after Back to Hero")
+
+      assert.deepEqual(await evalPage(`${orders}.slice(${ordersBeforeRefusal}).map(o => [o.action,o.source.id])`),
+        [["open", HERO_INSUFFICIENT.id]], "refusal must only request the selected Hero")
+
+      // Explicit acceptance on proven Hero sends only reviewed revision.
+      await activate(roster(HERO_PROVEN.id))
+      await waitFor(`document.querySelector('.gh-dossier[data-leader="${HERO_PROVEN.id}"] [data-make-skill]')`, "returned to proven Hero")
+      await activate(make)
+      await waitFor(`document.querySelector("[data-skill-draft][data-status=draft]")`, "proven Hero reopened for accept")
+      assert.equal(await evalPage('document.querySelector("[data-skill-preview]").textContent'), HERO_EDITED_DRAFT_TEXT)
+      await footer("Accept and share")
+      await waitFor(`document.querySelector("[data-skill-draft][data-status=accepted]") && document.body.innerText.includes("Accepted & shared")`, "Hero skill accepted and shared")
+      const acceptPayload = await evalPage<any>(`window.__sentOrders.filter(o => o.order === "skills.draft" && o.action === "accept").at(-1)`)
+      assert.deepEqual(acceptPayload?.source, { kind: "hero", id: HERO_PROVEN.id }, "Accept must target selected Hero source")
+      assert.equal(acceptPayload?.revision, "rev-2", "Accept must send reviewed revision")
+      assert.equal("name" in acceptPayload, false, "Accept must not send name")
+      assert.equal("text" in acceptPayload, false, "Accept must not send text")
+
+      const errs = await evalPage<{ page: string[]; csp: string[] }>(`({ page: window.__pageErrors, csp: window.__cspErrors })`)
+      need(errs.page.length === 0, `Uncaught page errors: ${errs.page.join("; ")}`)
+      need(errs.csp.length === 0, `CSP violations: ${errs.csp.join("; ")}`)
+    }
+  }
+
   // --- Chromium run ---
   if (chromeBin) {
     const profileDir = join(tmp, "chrome")
@@ -747,154 +1124,18 @@ try {
       await waitFor(`document.querySelector(".app")`, "app shell loaded")
 
       if (isHero) {
-        // Heroes page as confirmed owner.
-        await cdp("Page.navigate", { url: baseUrl + heroPath("owner", HERO_PROVEN.id) })
-        await waitFor(`document.querySelector('.gh-dossier[data-leader="${HERO_PROVEN.id}"]')`, "proven Hero loaded")
-
-        assert.equal(await evalPage(`!!document.querySelector("[data-make-skill]")`), !isBefore, "Owner Make skill visibility on Hero")
-        for (const [w, h, mobile] of WIDTHS) {
-          await setViewport(w, h, mobile)
-          if (!isBefore) await checkLayout(`hero-roster ${w}px`, mobile)
-          await shot(`hero-roster-${w}.png`)
-        }
-
-        if (!isBefore) {
-          // Member must not see Make skill on Heroes.
-          await evalPage(`sessionStorage.setItem("__mockRole", "member")`)
-          await cdp("Page.navigate", { url: baseUrl + heroPath("member", HERO_PROVEN.id) })
-          await waitFor(`window.__helloRole === "member" && document.querySelector(".gh-dossier")`, "member Heroes page")
-          need(!(await evalPage<boolean>(`Boolean(document.querySelector("[data-make-skill]"))`)), "Member must not see Make skill on Hero")
-          await setViewport(390, 844, true)
-          await shot("hero-hidden-member-390.png")
-
-          // Trying session must not see Make skill on Heroes.
-          await evalPage(`sessionStorage.setItem("__mockRole", "trying")`)
-          await cdp("Page.navigate", { url: baseUrl + heroPath("trying", HERO_PROVEN.id) })
-          await waitFor(`window.__helloRole === "trying" && document.querySelector(".gh-dossier")`, "trying Heroes page")
-          need(!(await evalPage<boolean>(`Boolean(document.querySelector("[data-make-skill]"))`)), "Trying owner must not see Make skill on Hero")
-
-          // Switch back to confirmed owner on proven Hero.
-          await evalPage(`sessionStorage.setItem("__mockRole", "owner"); window.__resetServerDrafts(); window.__setDraftMode("normal");`)
-          await cdp("Page.navigate", { url: baseUrl + heroPath("owner", HERO_PROVEN.id) })
-          await waitFor(`window.__helloRole === "owner" && document.querySelector('.gh-dossier[data-leader="${HERO_PROVEN.id}"] [data-make-skill]')`, "owner Make skill visible on proven Hero")
-
-          // Lazy load: zero skills.draft requests before opening.
-          assert.equal(await evalPage<number>(`window.__sentOrders.filter(o => o.order === "skills.draft").length`), 0, "skills.draft must not be requested before opening Hero editor")
-
-          await evalPage(`document.querySelector("[data-make-skill]").click()`)
-          await waitFor(`document.querySelector("[data-skill-draft][data-status=draft]")`, "Hero skill draft editor opened")
-
-          const openOrder = await evalPage<any>(`window.__sentOrders.filter(o => o.order === "skills.draft" && o.action === "open").at(-1)`)
-          assert.deepEqual(openOrder?.source, { kind: "hero", id: HERO_PROVEN.id }, "Open order must use selected Hero source")
-
-          const preview = await evalPage<{ path: string; audience: string; text: string }>(`({
-            path: document.querySelector("[data-skill-path]")?.textContent || "",
-            audience: document.querySelector("[data-skill-audience]")?.textContent || "",
-            text: document.querySelector("[data-skill-preview]")?.textContent || "",
-          })`)
-          assert.equal(preview.path, `skills/${HERO_PROVEN_DRAFT_NAME}/SKILL.md`)
-          need(/owned and rented/i.test(preview.audience), `Audience must name owned and rented servers, got "${preview.audience}"`)
-          need(preview.text === HERO_PROVEN_DRAFT_TEXT, "Preview must show exact full Hero SKILL.md including front matter")
-
-          for (const [w, h, mobile] of WIDTHS) {
-            await setViewport(w, h, mobile)
-            await checkLayout(`hero-editor ${w}px`, mobile)
-            await shot(`hero-editor-${w}.png`)
-          }
-
-          // Edit with long content -> dirty state disables Accept.
-          await setViewport(390, 844, true)
-          await evalPage(`(() => {
-            const ta = document.querySelector('textarea[name="skill-text"]');
-            const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set;
-            setter.call(ta, ${JSON.stringify(HERO_EDITED_DRAFT_TEXT)});
-            ta.dispatchEvent(new Event("input", { bubbles: true }));
-          })()`)
-          await waitFor(`document.querySelector("[data-skill-draft]")?.getAttribute("data-dirty") === "true"`, "Hero editor marked dirty after long edit")
-          assert.equal(await evalPage<boolean>(`Boolean([...document.querySelectorAll(".sd-footer button")].find(b => b.textContent?.includes("Accept and share"))?.disabled)`), true, "Accept must stay disabled while dirty")
-
-          // Failed save preserves unsaved text and recovers across reload.
-          await evalPage(`window.__setDraftMode("fail-save")`)
-          await evalPage(`([...document.querySelectorAll(".sd-footer button")].find(b => b.textContent?.includes("Save draft"))).click()`)
-          await waitFor(`document.body.innerText.includes("Network hiccup while saving")`, "Hero save error shown")
-          assert.equal(await evalPage<string>(`document.querySelector('textarea[name="skill-text"]').value`), HERO_EDITED_DRAFT_TEXT, "Unsaved Hero text must be preserved after save error")
-
-          await evalPage(`window.__setDraftMode("normal"); window.__leaving = true`)
-          await cdp("Page.reload")
-          await waitFor(`!window.__leaving && document.querySelector('.gh-dossier[data-leader="${HERO_PROVEN.id}"] [data-make-skill]')`, "reloaded proven Hero")
-          await evalPage(`document.querySelector("[data-make-skill]").click()`)
-          await waitFor(`document.querySelector('textarea[name="skill-text"]')?.value.includes("Long wrapping check")`, "unsaved Hero text recovered after reload")
-
-          // Save edited revision cleanly and capture edited preview.
-          await evalPage(`([...document.querySelectorAll(".sd-footer button")].find(b => b.textContent?.includes("Save draft"))).click()`)
-          await waitFor(`document.body.innerText.includes("Rev rev-2") && document.querySelector("[data-skill-draft]")?.getAttribute("data-dirty") !== "true"`, "Hero draft saved rev-2")
-          for (const [w, h, mobile] of [[390, 844, true], [1440, 900, false]] as const) {
-            await setViewport(w, h, mobile)
-            await checkLayout(`hero-edited-preview ${w}px`, mobile)
-            await shot(`hero-edited-preview-${w}.png`)
-          }
-
-          // Cancel without accepting returns focus to Make skill.
-          await setViewport(390, 844, true)
-          await evalPage(`([...document.querySelectorAll(".sd-footer button")].find(b => b.textContent?.includes("Cancel"))).click()`)
-          await waitFor(`!document.querySelector("[data-skill-draft]") && window.__sentOrders.some(o => o.order === "skills.draft" && o.action === "cancel")`, "Hero draft cancelled and closed")
-          assert.equal(await evalPage<number>(`window.__sentOrders.filter(o => o.order === "skills.draft" && o.action === "accept").length`), 0, "Cancel must never send accept")
-          await waitFor(`Boolean(document.activeElement?.hasAttribute("data-make-skill"))`, "focus returned to Make skill after cancel")
-
-          // Switching Heroes closes an open sheet and discards stale in-flight replies.
-          await evalPage(`window.__setDraftMode("delay-open"); window.__pendingOpenTicket = null;`)
-          await evalPage(`document.querySelector("[data-make-skill]").click()`)
-          await waitFor(`Boolean(window.__pendingOpenTicket)`, "delayed Hero open ticket recorded")
-          await evalPage(`document.querySelector('.gh-roster-item[data-leader="${HERO_OTHER.id}"]').click()`)
-          await waitFor(`document.querySelector('.gh-dossier[data-leader="${HERO_OTHER.id}"]') && !document.querySelector("[data-skill-draft]")`, "sheet closed when switching Hero")
-          await evalPage(`window.__replyDraftTicket(window.__pendingOpenTicket, window.__getDraft({ kind: "hero", id: ${JSON.stringify(HERO_PROVEN.id)} }))`)
-          await Bun.sleep(60)
-          need(!(await evalPage<boolean>(`Boolean(document.querySelector("[data-skill-draft]"))`)), "Stale reply for previous Hero must not reopen sheet")
-
-          // Other Hero has its own isolated draft source.
-          await evalPage(`window.__setDraftMode("normal")`)
-          await evalPage(`document.querySelector("[data-make-skill]").click()`)
-          await waitFor(`document.querySelector("[data-skill-draft][data-status=draft]")`, "other Hero draft opened")
-          assert.equal(await evalPage<string>(`document.querySelector("[data-skill-path]")?.textContent || ""`), "skills/check-regression-boundaries/SKILL.md", "Other Hero must use its own draft source")
-          await evalPage(`([...document.querySelectorAll(".sd-footer button")].find(b => b.textContent?.includes("Cancel"))).click()`)
-          await waitFor(`!document.querySelector("[data-skill-draft]")`, "other Hero draft closed")
-
-          // Insufficient-evidence refusal shows clear explanation & return path without edit form or cancel/accept orders.
-          await evalPage(`document.querySelector('.gh-roster-item[data-leader="${HERO_INSUFFICIENT.id}"]').click()`)
-          await waitFor(`document.querySelector('.gh-dossier[data-leader="${HERO_INSUFFICIENT.id}"] [data-make-skill]')`, "insufficient Hero selected")
-          const cancelsBeforeRefusal = await evalPage<number>(`window.__sentOrders.filter(o => o.order === "skills.draft" && o.action === "cancel").length`)
-          await evalPage(`document.querySelector("[data-make-skill]").click()`)
-          await waitFor(`document.querySelector("[data-skill-draft][data-status=error]")`, "insufficient-evidence refusal rendered")
-          need(await evalPage<boolean>(`document.querySelector("[role=alert]")?.textContent?.includes(${JSON.stringify(INSUFFICIENT_MSG)})`), "Server insufficient-evidence message must be visible")
-          need(!(await evalPage<boolean>(`Boolean(document.querySelector('textarea[name="skill-text"]'))`)), "Refused draft must not show editable textarea")
-          need(!(await evalPage<boolean>(`Boolean([...document.querySelectorAll(".sd-footer button")].find(b => b.textContent?.includes("Accept and share")))`)), "Refused draft must not show Accept and share")
-          for (const [w, h, mobile] of [[390, 844, true], [1440, 900, false]] as const) {
-            await setViewport(w, h, mobile)
-            await checkLayout(`hero-insufficient ${w}px`, mobile)
-            await shot(`hero-insufficient-${w}.png`)
-          }
-          await evalPage(`([...document.querySelectorAll(".sd-footer button")].find(b => b.textContent?.includes("Back to Hero"))).click()`)
-          await waitFor(`!document.querySelector("[data-skill-draft]")`, "returned to Hero from refusal")
-          assert.equal(await evalPage<number>(`window.__sentOrders.filter(o => o.order === "skills.draft" && o.action === "cancel").length`), cancelsBeforeRefusal, "Returning from refusal must not send cancel")
-          await waitFor(`Boolean(document.activeElement?.hasAttribute("data-make-skill"))`, "focus returned to Make skill after Back to Hero")
-
-          // Explicit acceptance on proven Hero sends only reviewed revision.
-          await evalPage(`document.querySelector('.gh-roster-item[data-leader="${HERO_PROVEN.id}"]').click()`)
-          await waitFor(`document.querySelector('.gh-dossier[data-leader="${HERO_PROVEN.id}"] [data-make-skill]')`, "returned to proven Hero")
-          await evalPage(`document.querySelector("[data-make-skill]").click()`)
-          await waitFor(`document.querySelector("[data-skill-draft][data-status=draft]")`, "proven Hero reopened for accept")
-          await evalPage(`([...document.querySelectorAll(".sd-footer button")].find(b => b.textContent?.includes("Accept and share"))).click()`)
-          await waitFor(`document.querySelector("[data-skill-draft][data-status=accepted]") && document.body.innerText.includes("Accepted & shared")`, "Hero skill accepted and shared")
-          const acceptPayload = await evalPage<any>(`window.__sentOrders.filter(o => o.order === "skills.draft" && o.action === "accept").at(-1)`)
-          assert.deepEqual(acceptPayload?.source, { kind: "hero", id: HERO_PROVEN.id }, "Accept must target selected Hero source")
-          assert.equal(acceptPayload?.revision, "rev-2", "Accept must send reviewed revision")
-          assert.equal("name" in acceptPayload, false, "Accept must not send name")
-          assert.equal("text" in acceptPayload, false, "Accept must not send text")
-
-          const errs = await evalPage<{ page: string[]; csp: string[] }>(`({ page: window.__pageErrors, csp: window.__cspErrors })`)
-          need(errs.page.length === 0, `Uncaught page errors: ${errs.page.join("; ")}`)
-          need(errs.csp.length === 0, `CSP violations: ${errs.csp.join("; ")}`)
-        }
+        await heroes({
+          engine: "chromium", evalPage, waitFor, setViewport, shot, input: cdp,
+          async navigate(path) {
+            await evalPage("window.__leaving = true")
+            await cdp("Page.navigate", { url: baseUrl + path })
+            await waitFor("!window.__leaving && window.__helloRole", "fresh Hero document")
+          },
+          async tap(x, y) {
+            await cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] })
+            await cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+          },
+        }).catch(error => failures.push(`chromium: ${error}`))
       } else {
         // Delivered quest page as owner.
         await cdp("Page.navigate", { url: baseUrl + questPath("owner") })
@@ -1051,7 +1292,7 @@ try {
         const { pathname, search } = new URL(req.url)
         if (pathname === "/fixture.js") return new Response(mockInitScript, { headers: { "content-type": "text/javascript" } })
         const response = await fetch(baseUrl + pathname + search)
-        if (pathname !== "/") return response
+        if (!response.headers.get("content-type")?.includes("text/html")) return response
         const headers = new Headers(response.headers)
         headers.delete("content-length")
         headers.delete("content-encoding")
@@ -1061,43 +1302,58 @@ try {
     })
     try {
       const wk = await WebKitBrowser.launch(webkitInfo.bin, life)
-      for (const [w, h, mobile] of WIDTHS) {
-        const page = await wk.newPage()
+      if (isHero) {
+        const page = await wk.newPage({ active: true })
         try {
-          await page.setViewport(w, h, "dark", false, mobile)
-          await page.navigate(`http://127.0.0.1:${fixture.port}${isHero ? heroPath("owner", HERO_PROVEN.id) : questPath("owner")}`)
-          await page.waitFor(isHero ? `document.querySelector('.gh-dossier[data-leader="${HERO_PROVEN.id}"]')` : `document.querySelector(".gq-page-live")`, isHero ? "WebKit Hero roster" : "WebKit delivered quest")
-          const picture = page.picture
-          need(picture, "WebKit screenshot unavailable")
-          const capture = async (scene: string) => {
-            const out = join(shotsDir, `${prefix}webkit-${scene}-${w}.png`)
-            writeFileSync(out, await picture())
-            savedShots.push(out)
-          }
-          await capture(isHero ? "hero-roster" : "quest")
-          assert.equal(await page.eval(`!!document.querySelector("[data-make-skill]")`), !isBefore)
-          if (!isBefore) {
-            await page.eval(`document.querySelector("[data-make-skill]").click()`)
-            await page.waitFor(`document.querySelector("[data-skill-draft][data-status=draft]")`, "WebKit draft opened")
-            assert.equal(await page.eval(`document.querySelector("[data-skill-preview]").textContent`), isHero ? HERO_PROVEN_DRAFT_TEXT : INITIAL_DRAFT_TEXT)
-            assert.deepEqual(await page.eval(`(${MEASURE_EXPR})(${mobile})`), { overflows: [], smallTargets: [], smallFields: [], unreachable: [] })
-            await capture(isHero ? "hero-editor" : "editor")
-            if (isHero && w === 390) {
-              await page.eval(`([...document.querySelectorAll(".sd-footer button")].find(b => b.textContent?.includes("Cancel"))).click()`)
-              await page.waitFor(`!document.querySelector("[data-skill-draft]")`, "WebKit Hero draft closed")
-              await page.eval(`document.querySelector('.gh-roster-item[data-leader="${HERO_INSUFFICIENT.id}"]').click()`)
-              await page.waitFor(`document.querySelector('.gh-dossier[data-leader="${HERO_INSUFFICIENT.id}"] [data-make-skill]')`, "WebKit insufficient Hero selected")
-              await page.eval(`document.querySelector("[data-make-skill]").click()`)
-              await page.waitFor(`document.querySelector("[data-skill-draft][data-status=error]")`, "WebKit insufficient refusal")
-              assert.deepEqual(await page.eval(`(${MEASURE_EXPR})(${mobile})`), { overflows: [], smallTargets: [], smallFields: [], unreachable: [] })
-              await capture("hero-insufficient")
-              await page.eval(`([...document.querySelectorAll(".sd-footer button")].find(b => b.textContent?.includes("Back to Hero"))).click()`)
-              await page.waitFor(`!document.querySelector("[data-skill-draft]")`, "WebKit returned to Hero")
-            }
-          }
+          // The baseline PageHandle only exposes tap. Use the same proxy as
+          // touchTap for native mouse and key events in this single-page context.
+          const [pageProxyId] = wk["pagePrefs"].keys()
+          need(pageProxyId && wk["pagePrefs"].size === 1, "one WebKit Hero page")
+          need(page.touchTap && page.picture, "WebKit Hero input and screenshots required")
+          await heroes({
+            engine: "webkit", evalPage: page.eval, waitFor: page.waitFor, tap: page.touchTap,
+            input: (method, params) => wk["send"](method, params, { pageProxyId }),
+            setViewport: (w, h, mobile) => page.setViewport(w, h, "dark", false, mobile),
+            navigate: path => page.navigate(`http://127.0.0.1:${fixture.port}${path}`),
+            async shot(name) {
+              const out = join(shotsDir, `${prefix}${name.startsWith("hero-switch-") ? "" : "webkit-"}${name}`)
+              writeFileSync(out, await page.picture!())
+              savedShots.push(out)
+            },
+          })
           assert.deepEqual(await page.takeErrors(), [])
+        } catch (error) {
+          failures.push(`webkit: ${error}`)
         } finally {
           await page.close()
+        }
+      } else {
+        for (const [w, h, mobile] of WIDTHS) {
+          const page = await wk.newPage()
+          try {
+            await page.setViewport(w, h, "dark", false, mobile)
+            await page.navigate(`http://127.0.0.1:${fixture.port}${questPath("owner")}`)
+            await page.waitFor(`document.querySelector(".gq-page-live")`, "WebKit delivered quest")
+            const picture = page.picture
+            need(picture, "WebKit screenshot unavailable")
+            const capture = async (scene: string) => {
+              const out = join(shotsDir, `${prefix}webkit-${scene}-${w}.png`)
+              writeFileSync(out, await picture())
+              savedShots.push(out)
+            }
+            await capture("quest")
+            assert.equal(await page.eval(`!!document.querySelector("[data-make-skill]")`), !isBefore)
+            if (!isBefore) {
+              await page.eval(`document.querySelector("[data-make-skill]").click()`)
+              await page.waitFor(`document.querySelector("[data-skill-draft][data-status=draft]")`, "WebKit draft opened")
+              assert.equal(await page.eval(`document.querySelector("[data-skill-preview]").textContent`), INITIAL_DRAFT_TEXT)
+              assert.deepEqual(await page.eval(`(${MEASURE_EXPR})(${mobile})`), { overflows: [], smallTargets: [], smallFields: [], unreachable: [] })
+              await capture("editor")
+            }
+            assert.deepEqual(await page.takeErrors(), [])
+          } finally {
+            await page.close()
+          }
         }
       }
       console.log(`WebKit capture completed (${captureArg ?? "default"}).`)
@@ -1109,6 +1365,7 @@ try {
 
   console.log(`Saved ${savedShots.length} screenshot(s) in ${shotsDir}:`)
   for (const s of savedShots) console.log(`  ${s}`)
+  if (failures.length) throw new Error(failures.join("\n"))
 } finally {
   try { app.kill("SIGTERM") } catch {}
   await Promise.race([app.exited, Bun.sleep(1_500)])
