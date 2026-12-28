@@ -220,13 +220,13 @@ echo "@failed"
  * Reverses `from..commit` on `origin/<main>` with a new commit carrying `Ichor-Takes-Back: <commit>`,
  * pushing without force (retrying up to 5 times if main moves). Idempotent across restarts.
  */
-export async function takeBack(p: Project, input: TakeBackInput): Promise<TakeBackResult> {
+export async function takeBack(p: Project, input: TakeBackInput & { repo?: string }): Promise<TakeBackResult> {
   const from = input.from?.trim() ?? ""
   const commit = input.commit?.trim() ?? ""
   if (!from || !commit) return { why: "unknown" }
 
   const env = { EXPECTED_MAIN: input.expectedMain ?? "", FROM: from, COMMIT: commit, N: String(input.n), TITLE: cleanTitle(input.title) }
-  if (!needsIchorTypecheck(p)) return taken(await git(p, TAKE_BACK, { ...env, VERIFY: "no" }))
+  if (input.repo || !needsIchorTypecheck(p)) return taken(await git(p, TAKE_BACK, { ...env, VERIFY: "no" }, false, input.repo))
 
   // Keep the unpushed commit and both detached proof checkouts on the same worker.
   const shop = takeShop(p, `Take back quest ${input.n}`, "own")

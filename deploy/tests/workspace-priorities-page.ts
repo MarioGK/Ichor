@@ -1,4 +1,4 @@
-/** Save a private priority and return from a quest while the next save is pending. */
+/** Both views follow the God’s list, including older items, without exposing manual changes. */
 import { strict as assert } from "node:assert"
 import { project, leaders, quests, tasks } from "../made-up.ts"
 import { findChromium, startIchor, withPage, type Page } from "../page-kit.ts"
@@ -12,6 +12,10 @@ if (!chromeBin) {
 const app = await startIchor({
   docs: [
     { kind: "project", id: project.id, doc: project },
+    ...["open", "done"].map(state => ({ kind: "todo" as const, id: "private-" + state, doc: {
+      id: "private-" + state, project: project.id, text: state === "open" ? "Review the release" : "Previous request",
+      by: "you", state, order: 1, at: Date.now(), changed: Date.now(),
+    } })),
     ...leaders.map(doc => ({ kind: "leader", id: doc.id, doc })),
     ...quests.map(doc => ({ kind: "quest", id: doc.id, doc })),
     ...tasks.map(doc => ({ kind: "task", id: doc.id, doc })),
@@ -24,7 +28,7 @@ async function ready(page: Page) {
   const disclosure = query(".gb-priority-disclosure")
   await page.waitFor(`!!${disclosure}`, { label: "Quests priorities" })
   await page.eval(`if (!${disclosure}.open) ${disclosure}.querySelector("summary").click()`)
-  await page.waitFor(`${query(".gb-priority-todos input")}?.getClientRects().length`, { label: "private priorities expanded" })
+  await page.waitFor(`${query(".gb-priority-todos [data-todo]")}?.getClientRects().length`, { label: "private priorities expanded" })
 }
 
 async function activate(page: Page, selector: string, touch = false) {
@@ -42,68 +46,31 @@ async function activate(page: Page, selector: string, touch = false) {
   }
 }
 
-async function checkPriorities(page: Page) {
-  const input = '.gb-priority-todos input[aria-label="New to-do"]'
-  const todo = '.gb-priority-todos [data-todo] button[aria-label^="Complete "]'
-  const row = ".gb-priority-quests button[data-priority-id]"
-  await page.waitFor(`${query(input)} && !!${query(row)}`, { label: "to-do field and a priority quest" })
-  assert.equal(await page.eval(`document.querySelectorAll("${row}").length`), 3)
-  assert.ok(await page.eval(`${query(".gb-priority-todos")}.getBoundingClientRect().bottom <= ${query(".gb-priority-quests")}.getBoundingClientRect().top`))
-  await page.eval(`${query(input)}.focus()`)
-  await page.keys("Review the release")
-  await page.press("Enter")
-  await page.waitFor(`${query(todo)} && ${query(input)}.value === ""`, { label: "to-do saved" })
-  await page.reload()
-  await ready(page)
-  await page.waitFor(`${query(todo)} && !!${query(row)}`, { label: "to-do persisted" })
-  if (process.env.ICHOR_PRIORITY_SHOTS) {
-    await page.eval("document.fonts.ready.then(() => true)")
-    await page.shot(process.env.ICHOR_PRIORITY_SHOTS + "/board-with-todo-1440.png")
+async function checkPriorities(page: Page, width: number) {
+  const board = ".gb-priority-todos"
+  const list = ".todo-root"
+  const touch = width < 1180
+  const shot = async (name: string) => {
+    if (process.env.ICHOR_PRIORITY_SHOTS) await page.shot(process.env.ICHOR_PRIORITY_SHOTS + "/" + name + "-" + width + ".png")
   }
-  await page.eval(`${query(input)}.focus()`)
-  await page.keys("Keep this draft")
-  const id = await page.eval<string>(`${query(row)}.dataset.priorityId`)
-  await activate(page, row)
-  const details = `.gq-page[data-quest="${id}"]`
-  await page.waitFor(`!!${query(details)}`, { label: "selected priority quest" })
-  assert.equal(await page.eval(`!!${query(".gb-priorities")}`), false)
-  const back = details + ' button[aria-label="Back to the quest board"]'
-  await page.waitFor(`${query(back)}?.getClientRects().length`, { label: "quest remembers the board" })
-  await page.eval(`${query(back)}.focus()`)
-  await page.press("Escape")
-  await ready(page)
-  assert.equal(await page.eval(`${query(row)}.dataset.priorityId`), id)
-  assert.equal(await page.eval(`${query(input)}.value`), "Keep this draft")
-  await activate(page, todo)
-  await page.waitFor(`!${query(todo)}`, { label: "to-do completed" })
-  console.log("Desktop saved, reloaded and completed a to-do. Escape returned to Quests and preserved the draft.")
-
-  // Delay one real save across a panel unmount. Completing it must only clear the submitted draft.
-  await page.eval(`(() => {
-    const send = WebSocket.prototype.send
-    WebSocket.prototype.send = function(data) {
-      if (typeof data !== "string" || !data.startsWith("{") || JSON.parse(data).order !== "todo") return send.call(this, data)
-      WebSocket.prototype.send = send
-      window.releaseTodo = () => send.call(this, data)
-    }
-    ${query(input)}.focus()
-  })()`)
-  await page.press("Enter")
-  await page.waitFor("!!window.releaseTodo", { label: "to-do submitted" })
-  await activate(page, row)
-  await page.waitFor(`!!${query(details)}`, { label: "quest opened during save" })
-  await activate(page, back)
-  await ready(page)
-  await page.eval(`${query(input)}.select()`)
-  await page.keys("Next draft")
-  await page.eval("window.releaseTodo()")
-  await page.waitFor(`!!${query(todo)}`, { label: "delayed to-do saved" })
-  await activate(page, todo)
-  await page.waitFor(`!${query(todo)}`, { label: "delayed to-do completed" })
+  assert.equal(await page.eval(`document.querySelectorAll(".gb-priority-quests button[data-priority-id]").length`), 3)
+  assert.equal(await page.eval(`!!${query(board + " :is(form,input,select,textarea,[data-todo] button)")}`), false)
+  await shot("priorities")
+  const all = board + " header button"
+  await page.eval(`${query(all)}.scrollIntoView({block:"center",behavior:"instant"})`)
+  await activate(page, all, touch)
+  await page.waitFor(`${query(list)}?.innerText.includes("Review the release")`, { label: "private list" })
   await page.reload()
+  await page.waitFor(`${query(list)}?.innerText.includes("Review the release")`, { label: "saved entry after reload" })
+  await page.eval(`${query(".todo-done-sum")}.scrollIntoView({block:"center",behavior:"instant"})`)
+  await activate(page, ".todo-done-sum", touch)
+  await page.waitFor(`${query(list)}?.innerText.includes("Previous request")`, { label: "folded history" })
+  assert.equal(await page.eval(`!!${query(list + " :is(form,input,button,select,textarea)")}`), false)
+  assert.ok(await page.eval("document.documentElement.scrollWidth <= innerWidth"))
+  await shot("todo")
+  await page.eval("history.back()")
   await ready(page)
-  assert.equal(await page.eval(`${query(input)}.value`), "Next draft")
-  console.log("The next draft survived a late save and a reload.")
+  console.log(width, "px: read-only Priorities, To-do, reload, history and back passed.")
 }
 
 try {
@@ -115,8 +82,8 @@ try {
       await ready(page)
       await page.eval("document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))))")
       assert.ok(await page.eval(`document.documentElement.scrollWidth <= innerWidth && ${query(".gb-priorities")}.clientWidth > 0`))
-      if (!mobile) await checkPriorities(page)
-      else {
+      await checkPriorities(page, width)
+      if (mobile) {
         const row = ".gb-priority-quest-row"
         await page.eval(`${query(row)}.scrollIntoView({block:"center",behavior:"instant"})`)
         const id = await page.eval<string>(`${query(row)}.dataset.priorityId`)

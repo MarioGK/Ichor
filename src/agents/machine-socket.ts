@@ -33,6 +33,11 @@ export function onOpen(ws: ServerWebSocket<AgentSocketData>) {
   if (old) {
     conns.delete(server)
     try { old.ws.close(4000, "Replaced by a new connection.") } catch {}
+    for (const o of old.outbound.values()) {
+      if (!o.sentAll) resolvePending(o.id, "never-started")
+    }
+    old.outbound.clear()
+    old.inbound.clear()
   }
   const now = Date.now()
   conns.set(server, {
@@ -190,8 +195,10 @@ export function onMessage(ws: ServerWebSocket<AgentSocketData>, data: string | B
     sendFrame(conn, { t: "res.ack", id, seq })
     if (inc.got === inc.parts) {
       conn.inbound.delete(id)
+      const raw = inc.chunks.join("")
+      inc.chunks.length = 0
       try {
-        const parsed = JSON.parse(Buffer.from(inc.chunks.join(""), "base64").toString("utf8")) as Partial<Ran>
+        const parsed = JSON.parse(Buffer.from(raw, "base64").toString("utf8")) as Partial<Ran>
         sendFrame(conn, { t: "res.done", id })
         const p = pending.get(id)
         if (p && p.server === server) {
@@ -202,6 +209,7 @@ export function onMessage(ws: ServerWebSocket<AgentSocketData>, data: string | B
           })
         }
       } catch {
+        sendFrame(conn, { t: "res.done", id })
         const p = pending.get(id)
         if (p && p.server === server) {
           resolvePending(id, { ok: false, out: "", err: "Connection closed: unreadable agent response.", lost: true })
@@ -222,4 +230,6 @@ export function onClose(ws: ServerWebSocket<AgentSocketData>) {
   for (const o of conn.outbound.values()) {
     if (!o.sentAll) resolvePending(o.id, "never-started")
   }
+  conn.outbound.clear()
+  conn.inbound.clear()
 }

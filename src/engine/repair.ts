@@ -6,6 +6,7 @@ import { type Event, move } from "./record.ts"
 import { stuck, mainFrom } from "./say.ts"
 import { lastTryBranch, leaveLane } from "./lane.ts"
 import { addRepairTask } from "./orders.ts"
+import { clearReposTransient } from "./quest-repos.ts"
 import type { Fix } from "./together.ts"
 
 export const ROUNDS_MOST = 6
@@ -20,7 +21,7 @@ export function repair(
   problems: string[],
   judge?: Run,
   merge = false,
-  extra: { files?: string[]; other?: string; from?: MergeFrom; roundBump?: boolean; title?: string; findings?: Finding[]; findingNums?: number[]; allNew?: boolean; asked?: Quest["asked"]; fixes?: Fix[]; tested?: boolean } = {},
+  extra: { files?: string[]; repo?: string; other?: string; from?: MergeFrom; roundBump?: boolean; title?: string; findings?: Finding[]; findingNums?: number[]; allNew?: boolean; asked?: Quest["asked"]; fixes?: Fix[]; tested?: boolean } = {},
 ) {
   const now = fresh(from)
   if (now?.state !== from.state) return
@@ -51,6 +52,7 @@ export function repair(
       back,
     )
   }
+  const nextRepos = clearReposTransient(now.repos, merge ? ["provedCommit", "moved"] : ["provedCommit", "passed"])
   if (move(from, {
     state: "working",
     resuming: true,
@@ -64,6 +66,7 @@ export function repair(
     judge: undefined,
     short: undefined,
     provedCommit: undefined,
+    ...(nextRepos && { repos: nextRepos }),
     alone: undefined,
     trying: undefined,
     clash: undefined,
@@ -73,7 +76,7 @@ export function repair(
     tries: 0,
     why: undefined,
   }, back)) {
-    if (!merge && extra.fixes?.length) for (const f of extra.fixes) addRepairTask(now, f.problems, { title: extra.title, files: f.files ?? extra.files, tested: extra.tested, owner: f.owner })
-    else addRepairTask(now, problems, { title: extra.title, files: extra.files, merge, other: extra.other, tested: extra.tested })
+    if (!merge && extra.fixes?.length) for (const f of extra.fixes) addRepairTask(now, f.problems, { title: extra.title, files: f.files ?? extra.files, repo: f.repo ?? extra.repo, tested: extra.tested, owner: f.owner })
+    else addRepairTask(now, problems, { title: extra.title, files: extra.files, repo: extra.repo, merge, other: extra.other, tested: extra.tested })
   }
 }

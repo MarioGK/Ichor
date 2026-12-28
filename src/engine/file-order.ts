@@ -1,7 +1,7 @@
 import { cleanPath, touches } from "../leaders.ts"
 import type { Task } from "../types.ts"
 
-type Edit = Pick<Task, "n" | "role" | "after" | "files">
+type Edit = Pick<Task, "n" | "repo" | "role" | "after" | "files">
 const pair = (a: number, b: number) => a < b ? `${a}/${b}` : `${b}/${a}`
 const start = (deps: number[], ends: Map<number, number>) => Math.max(0, ...deps.map(n => ends.get(n) ?? 0))
 
@@ -13,7 +13,7 @@ function overlap(paths: string[], prior: string[]) {
  * For example, edits to A, A+B and B can run as [A, B] then [A+B].
  * Keep the original order unless the longest chain actually gets shorter. */
 export function fileOrder<T extends Edit>(ordered: T[]) {
-  const paths = new Map<number, string[]>()
+  const paths = new Map<number, { repo: string; files: string[] }>()
   const collisions = new Map<string, string>()
   const sharedPath = (a: number, b: number) => collisions.get(pair(a, b))
   const original = new Map<number, number>(), packed = new Map<number, number>()
@@ -24,14 +24,16 @@ export function fileOrder<T extends Edit>(ordered: T[]) {
   for (const task of ordered) {
     const conflicts: number[] = []
     if (task.role !== "scout" && task.files?.length) {
+      const repo = task.repo ?? ""
       const files = [...new Set(task.files.map(cleanPath).filter(f => f && f !== "."))]
       for (const [other, prior] of paths) {
-        const match = overlap(files, prior)
+        if (prior.repo !== repo) continue
+        const match = overlap(files, prior.files)
         if (!match) continue
         collisions.set(pair(task.n, other), match)
         conflicts.push(other)
       }
-      paths.set(task.n, files)
+      paths.set(task.n, { repo, files })
     }
     // Both schedules honor every explicit prerequisite, including on replans.
     original.set(task.n, start([...task.after, ...conflicts], original) + 1)

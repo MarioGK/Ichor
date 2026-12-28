@@ -31,7 +31,7 @@ The [stage strip](../../src/web/game/quest/journey.tsx) shows the current step a
 | --- | --- |
 | `posted` | A wish is on the board. The engine can claim it when eligible. |
 | `planning` | A Leader proposes tasks, files, dependencies and ways to prove the result. |
-| `asking` | Review the proposed plan. Give **Go** or explain what needs changing. |
+| `asking` | Review the plan on the gold card in chat. **Change something** opens an editor where you can describe the changes you want. Only **Go** approves the plan on this card. |
 | `working` | Agents do their parts. Ichor joins and checks their work. A failed part can return here. |
 | `judging` | An Angel reviews the combined result and evidence. Required fixes return to the team. |
 | `pushing` | Passed work prepares to join the target branch. |
@@ -41,6 +41,8 @@ The [stage strip](../../src/web/game/quest/journey.tsx) shows the current step a
 | `paused` | Work has been deliberately held. Resume returns to the saved stage. |
 | `stuck` | Read the diagnosis and [recovery options](recovery.md) before retrying. |
 | `stopped` | Work has ended. Check the reason and permissions before starting again. |
+
+On the gold card, choose [**Show full plan**](../../src/web/game/chat/plan-disclosure.tsx) to read it all. **Show less** returns to the preview. Neither action changes the quest or approves the plan. If the card already shows the full plan, neither control appears. See the [plan review checks](../../deploy/tests/chat-plan-disclosure.ts).
 
 A new requirement during Angel review [returns the same quest to the builders](../../src/engine/review-refinement.ts). The quest keeps its number, original wish, authors, history and completed tasks. Look in **Details** for the added task. A paused quest stays paused and resumes with the new work. If Ichor restarts while saving the task, it restores the missing assignment once. See the [pause and recovery trial](../../deploy/trials/review-refinement.ts).
 
@@ -199,6 +201,8 @@ The [Leader](../../src/prompts.ts) asks for plan approval when a decision is req
 
 ## Quest priority and queue order
 
+A quest in `judging` may still be waiting for the Angel on beta. An unrelated deployment [marks main as changed](../../src/engine/turn.ts) without changing queue order or priorities. After a restart, [review](../../src/engine/judging.ts) waits for fresh TypeScript evidence on the saved candidate. Valid ordinary checks stay complete. Open **Proof** to inspect the evidence. If the work, requirements or shared group changed, Ichor checks the affected work again. The Angel must still pass it, and [release checks](delivery.md#release) cover the final merge with main. See the [four-restart queue test](../../deploy/tests/queued-review-restart.ts).
+
 A project Owner can ask the God to put a new or existing quest first, or tap **This one first** on a waiting quest. The [workspace queue](../../src/project-first.ts) moves that quest and its open prerequisites into the earliest ordinary slots already assigned to that workspace. Other workspaces keep their slots. A new choice replaces the previous one in that workspace. Stopping or delivering the quest clears the choice. The global owner’s override still comes first across all workspaces.
 
 The [server](../../src/engine/project-first.ts) checks the current role when applying the request. For a new quest the [God must quote the queue instruction](../../src/god/apply-quests.ts) from the wish. Without it or without the role, the quest is created in the regular queue. See the [chat checks](../../deploy/tests/project-first.ts), [live permission checks](../../deploy/tests/rights.ts) and [queue checks](../../deploy/tests/quest-priority-dispatch.ts).
@@ -222,3 +226,7 @@ The global owner can set or change a quest’s priority by asking the God in the
 See the [God priority checks](../../deploy/tests/god-quest-priority.ts), [priority dispatch checks](../../deploy/tests/quest-priority-dispatch.ts) and [quest page browser checks](../../deploy/tests/game-quest.ts).
 
 See [state and controls](../../src/status.ts), [engine orders](../../src/engine/orders.ts), [review validation](../../src/review-only.ts), [campaign guidance](../cut-a-wish.md) and [task routing tests](../../deploy/tests/quest-task-routing.ts).
+
+## Multi-repo quests
+
+In a workspace with [additional repositories](conversation.md#multiple-repositories-in-one-workspace), a single quest can branch, build, prove, diff and land across several repositories together ([`repos.ts`](../../src/repos.ts), [`quest-repos.ts`](../../src/engine/quest-repos.ts)). The Leader assigns each task a repository (`repo`), so edits to matching filenames in different repositories run in parallel ([`file-order.ts`](../../src/engine/file-order.ts)). Ichor creates the quest branch (`ichor/q<n>`) in every touched repository, runs proofs per repository, gives the Angel diff commands for every touched repository ([`judging.ts`](../../src/engine/judging.ts)), and exposes per-repository views (`repo-<id>`) in **Changes** ([`route.ts`](../../src/changes/route.ts)). See the [multi-repo checks](../../deploy/tests/multi-repo.ts).

@@ -102,6 +102,8 @@ byAgent.run = async (s, script, env, _, __, recheck) => {
     recheck?.()
     folders.push(env.REPAIR_BRANCH)
     if (folderReply) return folderReply
+  } else if (env.FAST_INVENTORY) {
+    return { ok: false, out: "", err: "unavailable" }
   } else {
     unexpected.push("unscoped cleanup")
     return { ok: false, out: "", err: "unexpected command" }

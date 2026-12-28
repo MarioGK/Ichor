@@ -13,7 +13,7 @@ await scenario("to-do: promise after a quest wakes once after delivery and close
   let checkedBeforeDelivery = 0
 
   const assertNoWakeYet = () => {
-    const td = c.store.all("todo").find(t => t.project === p.id && t.text === "Send the schedules")
+    const td = c.store.all("todo").find(t => t.project === p.id && t.text === "Remind me to send the schedules")
     need(td && td.state === "open" && !td.due, `To-do must stay open and not due before delivery: ${JSON.stringify(td)}`)
     need(godCalls === 1 && wakePrompts.length === 0, `No wake may happen before delivery (godCalls=${godCalls}, wakes=${wakePrompts.length})`)
     need(!c.store.all("message").some(m => m.project === p.id && m.todo?.id === td.id), "No wake note may exist before delivery.")
@@ -27,16 +27,16 @@ await scenario("to-do: promise after a quest wakes once after delivery and close
       const tags = [...openSection.matchAll(/^\[([0-9a-f]{6})\]/gm)].map(m => m[1]!)
       if (godCalls === 1) {
         return json({
-          reply: "Starting dark mode and will send the schedules once it is live.",
+          reply: "Starting dark mode and will remind you to send the schedules once it is live.",
           asks: false,
           notes: tags.map(id => ({ id, became: "quest" })),
           quests: [{ title: "Add dark mode", goal: "Create dark.txt", notes: tags }],
-          todo: [{ text: "Send the schedules", when: "after Add dark mode" }],
+          todo: [{ text: "Remind me to send the schedules", when: "after Add dark mode" }],
         })
       }
       wakePrompts.push(t.message)
       return json({
-        reply: "Sent the schedules now that dark mode is live.",
+        reply: "Reminder: Send the schedules.",
         asks: false,
         notes: tags.map(id => ({ id, became: "answer" })),
       })
@@ -64,10 +64,10 @@ await scenario("to-do: promise after a quest wakes once after delivery and close
     },
   }))
 
-  const mWish = god.wish(p, { text: "Add dark mode, and send the schedules once it is live.", by: owner.id })
+  const mWish = god.wish(p, { text: "Add dark mode, and remind me to send the schedules once it is live.", by: owner.id })
   await c.waitUntil("q1 posted", () => c.store.all("quest").find(q => q.project === p.id && q.title === "Add dark mode"))
   const q1 = c.store.all("quest").find(q => q.project === p.id && q.title === "Add dark mode")!
-  const td = c.store.all("todo").find(t => t.project === p.id && t.text === "Send the schedules")!
+  const td = c.store.all("todo").find(t => t.project === p.id && t.text === "Remind me to send the schedules")!
   need(td && td.when && "after" in td.when && td.when.after === q1.id,
     `To-do must point after q1 by title: ${JSON.stringify(td)}`)
   need(td.from === mWish.id, `To-do must record originating message id: ${JSON.stringify(td)}`)
@@ -86,7 +86,7 @@ await scenario("to-do: promise after a quest wakes once after delivery and close
   need(wakePrompts.length === 1 && godCalls === 2, `Expected exactly 1 wake turn (2 God calls total), got wakes=${wakePrompts.length}, calls=${godCalls}`)
   const openSection = wakePrompts[0]!.split("Open notes (handle every one):")[1] ?? ""
   const openNoteLines = openSection.trim().split("\n").filter(l => /^\[[0-9a-f]{6}\]/.test(l))
-  need(openNoteLines.length === 1 && openSection.includes(`To-do [${todosMod.todoTag(td.id)}]: Send the schedules`) && openSection.includes(`quest ${q1.n} ("Add dark mode") is live`),
+  need(openNoteLines.length === 1 && openSection.includes(`To-do [${todosMod.todoTag(td.id)}]: Remind me to send the schedules`) && openSection.includes(`quest ${q1.n} ("Add dark mode") is live`),
     `Wake turn note must hold exactly that to-do:\n${openSection}`)
 
   const allTodos = c.store.all("todo").filter(t => t.project === p.id)

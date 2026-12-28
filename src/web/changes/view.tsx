@@ -347,6 +347,8 @@ export function ChangesView({
   }, [fetchFilePart])
 
   // View picker options
+  const questView = useMemo(() => (viewsData?.views ?? []).find(v => v.id === "quest"), [viewsData])
+  const repoViews = useMemo(() => (viewsData?.views ?? []).filter(v => v.id.startsWith("repo-")), [viewsData])
   const openViews = useMemo(() => (viewsData?.views ?? []).filter(v => v.id.startsWith("open-")), [viewsData])
   const taskViews = useMemo(() => (viewsData?.views ?? []).filter(v => v.id.startsWith("task-")), [viewsData])
   const commitViews = viewsData?.commits ?? []
@@ -357,8 +359,13 @@ export function ChangesView({
   }, [view, commitViews])
   const activeShortSha = view.startsWith("commit-") ? (activeCommit?.sha ?? view.slice(7)).slice(0, 7) : undefined
   const viewKnownInPicker = useMemo(
-    () => view === "quest" || openViews.some(v => v.id === view) || taskViews.some(v => v.id === view) || (view.startsWith("commit-") && !!activeCommit),
-    [view, openViews, taskViews, activeCommit],
+    () =>
+      view === "quest"
+      || repoViews.some(v => v.id === view)
+      || openViews.some(v => v.id === view)
+      || taskViews.some(v => v.id === view)
+      || (view.startsWith("commit-") && !!activeCommit),
+    [view, repoViews, openViews, taskViews, activeCommit],
   )
 
   return (
@@ -373,6 +380,8 @@ export function ChangesView({
         wordFindId={`${idPrefix}-word-find`}
         view={view}
         onPlace={onPlace}
+        questViewLabel={questView?.title}
+        repoViews={repoViews}
         openViews={openViews}
         taskViews={taskViews}
         commitViews={commitViews}

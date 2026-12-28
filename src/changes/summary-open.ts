@@ -1,6 +1,7 @@
 /** Loads file summaries for uncommitted running-builder worktree views (`open-<n>`). */
 
 import { createHash, randomBytes } from "node:crypto"
+import { repoTarget } from "../repos.ts"
 import { run } from "../servers.ts"
 import type { Project, Server } from "../types.ts"
 import { cache, isValidRev, signMark, withOpenSlot } from "./cache.ts"
@@ -236,13 +237,14 @@ export async function loadOpenSummary(
   server: Server,
   expectedMark?: string,
 ): Promise<FullSummary | { err: string }> {
+  const target = repoTarget(p, t.repo)
   const sep = randomBytes(8).toString("hex")
   const r = await withOpenSlot(p.id, () =>
     run(
       server,
       OPEN_SUMMARY_SCRIPT,
       {
-        ID: p.id,
+        ID: target.id,
         BRANCH: t.run!.branch!,
         SEP: sep,
         MAX_FILES: String(MAX_FILES),
@@ -463,6 +465,7 @@ export async function loadOpenSummary(
     br: t.run!.branch!,
     h: isValidRev(wtHead) ? wtHead : EMPTY_TREE,
     st: stampHash.digest("base64url").slice(0, 12),
+    ...(target.repo.primary ? {} : { r: target.repo.id }),
   })
 
   const summary: ChangesSummary = {

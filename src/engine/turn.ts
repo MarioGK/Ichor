@@ -9,6 +9,7 @@ import { hasUnreadAsk, hear } from "../ask.ts"
 import { createAskRunner, type AttendTarget } from "../ask-run.ts"
 import { hasSplit } from "../campaign.ts"
 import { cleanPath, touches } from "../leaders.ts"
+import { findRepo, isMultiRepo, questTouchedRepos, repoTarget } from "../repos.ts"
 import { all, get, taskForQuest, remove, save } from "../store.ts"
 import * as t3 from "../t3.ts"
 import { joinAllWhy, pickRiders, rideWhy, type Car } from "../train.ts"
@@ -26,12 +27,17 @@ import { testing } from "./together.ts"
 import { repair } from "./repair.ts"
 import { busy, wakeQuest, wakeTask } from "../quests.ts"
 
-export function markMainMoved(p: Project, by?: Quest, label = by && questLine(by)) {
+export function markMainMoved(p: Project, by?: Quest, label = by && questLine(by), repo?: string) {
   const at = Date.now()
+  const target = repo ? findRepo(p, repo) : undefined
   const smallFiles = by?.small && by.files ? by.files.map(cleanPath).filter(Boolean) : undefined
   for (const o of all("quest") as Kept[]) {
     if (o.project !== p.id || o.id === by?.id) continue
     if (o.state === "delivered" || o.state === "stopped" || o.state === "going") continue
+    if (target && isMultiRepo(p)) {
+      const touched = questTouchedRepos(p, tasksOf(o), o)
+      if (!touched.some(r => r.id === target.id)) continue
+    }
     if (smallFiles) {
       const theirs = questFilesOf(o).map(cleanPath).filter(Boolean)
       if (!theirs.some(f => smallFiles.some(sf => touches(f, sf)))) continue
@@ -48,17 +54,19 @@ export const toMark = new Map<string, ReturnType<typeof setTimeout>>()
  * GitHub says that the main branch of a workspace moved, so its open quests take it in now and not only when they are about to go live.
  * What Ichor pushed itself is known already. While Ichor pushes, it is not clear yet whose commit it is, so that is waited for.
  */
-export function mainMoved(project: string, commit: string, subject = "") {
+export function mainMoved(project: string, commit: string, subject = "", repo?: string) {
   const p = get("project", project)
-  if (!p || p.archived || all("quest").some(q => q.project === project && q.commit === commit)) return
+  if (!p || p.archived || all("quest").some(q => q.project === project && (q.commit === commit || (repo && q.repos?.[repo]?.commit === commit)))) return
+  const key = repo ? `${project}:${repo}` : project
   // Only a push of somebody else takes the place of one that waits here.
-  clearTimeout(toMark.get(project))
-  toMark.delete(project)
-  const wait = busy.has(`land ${project}`) ? 500 : (marked.get(project) ?? 0) + TOGETHER_MS - Date.now()
-  if (wait > 0) return void toMark.set(project, setTimeout(() => mainMoved(project, commit, subject), wait))
-  marked.set(project, Date.now())
+  clearTimeout(toMark.get(key))
+  toMark.delete(key)
+  const wait = busy.has(`land ${project}`) ? 500 : (marked.get(key) ?? 0) + TOGETHER_MS - Date.now()
+  if (wait > 0) return void toMark.set(key, setTimeout(() => mainMoved(project, commit, subject, repo), wait))
+  marked.set(key, Date.now())
   const words = clean(subject, 180)
-  markMainMoved(p, undefined, words ? `main: ${words}` : undefined)
+  const repoLabel = repo ? `${repo}/main` : "main"
+  markMainMoved(p, undefined, words ? `${repoLabel}: ${words}` : undefined, repo)
 }
 
 export function noteAhead(q: Quest, subject: string) {
@@ -141,16 +149,19 @@ export const askRun = createAskRunner<Kept, KeptTask>({
 })
 export const { attend, keepSlot, keepSendBack, handleToolAsk, handleSendBackAsking, handleShorterAsking, tickQuest } = askRun
 
-export const clashWhy = (p: Project, B: string) => `The branch origin/${B} no longer merges with origin/${p.branch}. Merge origin/${p.branch} into your branch and solve the conflicts without losing either side.`
-export function clashed(p: Project, q: Kept, j: Joined) {
+export const clashWhy = (p: Project, B: string, repo?: string) => {
+  const t = repoTarget(p, repo)
+  return `The branch origin/${B}${t.repo.primary ? "" : ` in ${t.repo.name}`} no longer merges with origin/${t.branch}. Merge origin/${t.branch} into your branch and solve the conflicts without losing either side.`
+}
+export function clashed(p: Project, q: Kept, j: Joined, repo?: string) {
   const now = fresh(q)
   if (!now || now.state !== q.state) return
-  askTurn(p, now, { files: j.clash.get(q.n) ?? [], other: now.moved?.by ?? (j.subject ? `main: ${clean(j.subject, 180)}` : undefined), from: mainFrom(now) })
+  askTurn(p, now, { files: j.clash.get(q.n) ?? [], other: now.moved?.by ?? (j.subject ? `main: ${clean(j.subject, 180)}` : undefined), from: mainFrom(now) }, repo)
 }
 
 /** A finished quest that clashes with main. With the turn it is joined now, else it waits for it. */
-export function askTurn(p: Project, q: Kept, clash: Clash) {
-  if (q.turn) return repair(q, [q.turn.with?.length ? joinAllWhy(p.branch, branchOf(q), riding(q).map(car)) : clashWhy(p, branchOf(q))], undefined, true, clash)
+export function askTurn(p: Project, q: Kept, clash: Clash, repo?: string) {
+  if (q.turn) return repair(q, [q.turn.with?.length ? joinAllWhy(p.branch, branchOf(q), riding(q).map(car)) : clashWhy(p, branchOf(q), repo)], undefined, true, { ...clash, repo })
   move(q, { state: "judging", judge: undefined, commit: undefined, provedCommit: undefined, tested: undefined, trying: undefined, clash }, { what: "step", step: "join" })
 }
 

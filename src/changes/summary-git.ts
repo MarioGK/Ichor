@@ -230,7 +230,7 @@ export async function loadGitSummary(
       MAX_IMG: String(MAX_IMAGE_BYTES),
       EMPTY_TREE,
     },
-    { need },
+    { need, ...(spec.r ? { repo: spec.r } : {}) },
   )
   if (!r.ok || !r.ready) return { err: r.err || "Could not read changes from Git." }
 

@@ -126,7 +126,7 @@ export function claim(p: Project, q: Quest) {
     ...(released ? closeWait(now) : []), ...ev)
 }
 
-export function addTask(q: Quest, x: Pick<Task, "title" | "brief" | "role" | "done_means" | "files" | "held" | "prove"> & { after?: number[]; merge?: { other?: string }; wordsAt?: number; needsProof?: boolean; tested?: boolean }): KeptTask {
+export function addTask(q: Quest, x: Pick<Task, "title" | "brief" | "role" | "done_means" | "files" | "held" | "prove" | "repo"> & { after?: number[]; merge?: { other?: string }; wordsAt?: number; needsProof?: boolean; tested?: boolean }): KeptTask {
   const tasks = tasksOf(q), n = 1 + Math.max(highestTask(q, tasks), ...tasks.map(t => t.n))
   if (reviewDecision(fresh(q) ?? q, tasks) && x.role !== "scout") {
     stuck(q, scoutsOnly, "plans")
@@ -136,8 +136,10 @@ export function addTask(q: Quest, x: Pick<Task, "title" | "brief" | "role" | "do
   return save("task", { id: `${q.id}-${n}`, quest: q.id, n, ...x, after, state: "waiting", tries: 0 } as KeptTask) as KeptTask
 }
 
-export function addRepairTask(q: Kept, problems: string[], x: { title?: string; files?: string[]; merge?: boolean; other?: string; tested?: boolean; owner?: KeptTask } = {}): KeptTask {
+export function addRepairTask(q: Kept, problems: string[], x: { title?: string; files?: string[]; repo?: string; merge?: boolean; other?: string; tested?: boolean; owner?: KeptTask } = {}): KeptTask {
+  const repo = x.repo ?? x.owner?.repo
   const t = addTask(q, {
+    ...(repo && { repo }),
     title: x.title ?? (x.merge ? "Bring it together with what others changed" : "Repair what the Angel found"),
     brief: problems.map(p => `- ${p}`).join("\n"),
     role: "repair",

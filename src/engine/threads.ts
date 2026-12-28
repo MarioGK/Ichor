@@ -410,6 +410,7 @@ export const placeFlashAngel = (p: Project, quest?: string) => reviewServer(p, F
 
 type Prompt = { branch: string; message: (files: string, extra?: string) => string }
 const dispatching = new Set<string>()
+export const isDispatching = (key: string): boolean => dispatching.has(key)
 type Start = { reviewGuard?: () => boolean; onIntent?: (token?: string) => void; had?: number; fields?: Selection; prepare?: () => Promise<string | Wait>; title: string; base: string; media?: string[]; model?: string; effort?: string; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; task?: KeptTask; n?: number; noteText?: string; forceWords?: boolean; extra?: (s: Server) => Promise<string> }
   & (Prompt | { review: (model: string) => Promise<Prompt> })
 
@@ -567,7 +568,7 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
     }, allowed)
     try {
       if (!(submission ? submission.guard() : allowed())) return { wait: "Model availability changed. Choosing again." }
-      const starting = t3.start(s, p, { questId: quest, title: x.title, base, branch, model: runModel, message: body, sound: soundOpt,
+      const starting = t3.start(s, p, { questId: quest, repo: x.task?.repo, title: x.title, base, branch, model: runModel, message: body, sound: soundOpt,
         guard: x.reviewGuard,
         ...(submission && { guard: submission.guard, beforeSubmit: async () => {
           await submission.beforeSubmit()

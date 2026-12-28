@@ -21,9 +21,9 @@ const fallback = "setting.god.models.fallback"
 const voice = "setting.god.models.voiceDelivery"
 const preset = "setting.god.models.sets"
 const star = "order.model.star"
-const fields = new Map<string, "fallback" | "name" | "url" | "branch" | "live">([
+const fields = new Map<string, "fallback" | "name" | "url" | "branch" | "live" | "repos">([
   [fallback, "fallback"], ["setting.god.general.name", "name"], ["setting.god.general.url", "url"],
-  ["setting.god.general.branch", "branch"], ["setting.god.live.site", "live"],
+  ["setting.god.general.branch", "branch"], ["setting.god.general.repos", "repos"], ["setting.god.live.site", "live"],
 ])
 const primary = new Map(TIERS.map(t => ["setting.god.models." + t, t] as const))
 const alternatives = new Map(TIERS.map(t => [t === "party" ? "order.project.allowed.party" : "control.models.allowed." + t, t] as const))
@@ -66,6 +66,11 @@ type Choices = { models: Project["models"]; allowed: NonNullable<Project["allowe
 function saved(p: Project, x: Change) {
   const field = fields.get(x.id), tier = primary.get(x.id), alt = alternatives.get(x.id)
   if (field) {
+    if (field === "repos") {
+      const list = p.repos ?? []
+      if (list.some(r => /[?#]|:\/\/[^/]*@/.test(r.url) || (r.live && /[?#]|:\/\/[^/]*@/.test(r.live)))) deny()
+      return list
+    }
     const value = p[field] ?? null
     // A masked address cannot safely become an inverse or appear in history.
     if ((field === "url" || field === "live") && value && /[?#]|:\/\/[^/]*@/.test(value)) deny()

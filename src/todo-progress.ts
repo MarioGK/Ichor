@@ -58,6 +58,16 @@ export function reminded(t: Todo, wake: Message) {
     words(m.text).replace(/^(?:friendly )?reminder[: ]+(?:to )?/, "") === payload)
 }
 
+export const wantsReopen = (text: string) =>
+  /\b(reopen|put back|restore|bring back|undo|reabrir|restaurar|reabra|restaure)\b/i.test(text)
+
+// A null field on a rename alone must not cancel a saved reminder.
+export function requestedClear(t: Todo, notes: readonly Message[]) {
+  return notes.some(m => m.id !== t.from && m.at >= t.changed &&
+    /\b(clear|remove|unschedule|cancel|without|no longer|remova|remover|cancelar|sem)\b/i.test(m.text) &&
+    (words(m.text).includes(words(t.text)) || m.text.includes(t.id.slice(-6)) || /\b(that|this|it)\b/i.test(m.text)))
+}
+
 // Never replace a saved date or dependency on the strength of an unrelated
 // conversation. A fresh owner instruction can change an existing plan.
 export function requestedEdit(t: Todo, notes: readonly Message[]) {

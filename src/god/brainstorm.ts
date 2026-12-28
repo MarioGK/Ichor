@@ -7,6 +7,7 @@ import { placeGod } from "../gods-home.ts"
 import { clean, onlyOf, ownerOnlyMedia, safeQuestTitle } from "../member.ts"
 import { pick, recordModelError, recordModelFailure } from "../models.ts"
 import type { PlanDraft, PlanReply } from "../plan-draft.ts"
+import { isMultiRepo, projectRepos, repoTarget } from "../repos.ts"
 import { GOD_HOME, forGods } from "../server-role.ts"
 import { reserve, run } from "../servers.ts"
 import { all, get } from "../store.ts"
@@ -44,10 +45,22 @@ async function evidence(s: Server, p: Project, words: string, owner: boolean, li
     .map(q => `Q${q.n} (${q.state}) ${safeQuestTitle(q)}`).join("\n")
   if (!owner || !/^[\w-]+$/.test(p.id)) return { text: clean(quests) }
   const terms = [...new Set(words.toLowerCase().match(/[\p{L}\d_]{5,36}/gu))].slice(0, 10).join("\n")
-  const result = await run(s, snapshot, { ID: p.id, BRANCH: p.branch, TERMS: terms }, "", 12_000)
-  const text = clean([quests, result.ok ? result.out : "Snapshot unavailable."].join("\n")).slice(0, limit)
+  const repos = projectRepos(p)
+  const multi = isMultiRepo(p)
+  const snaps = await Promise.all(repos.map(async r => {
+    const t = repoTarget(p, r)
+    const res = await run(s, snapshot, { ID: t.id, BRANCH: t.branch, TERMS: terms }, "", 12_000)
+    const body = res.ok ? res.out : "Snapshot unavailable."
+    return {
+      ok: res.ok,
+      text: multi ? `[${r.id}]\n${body}` : body,
+      digest: res.ok ? res.out.replace(/^Snapshot [a-f0-9]+\n/, "") : undefined,
+    }
+  }))
+  const text = clean([quests, ...snaps.map(x => x.text)].join("\n")).slice(0, limit)
+  const ok = snaps.some(x => x.ok)
   // Unrelated commits need not invalidate a review. Compare the actual excerpts used.
-  return { text, digest: result.ok ? sha(result.out.replace(/^Snapshot [a-f0-9]+\n/, "")) : undefined }
+  return { text, digest: ok ? sha(snaps.map(x => x.digest ?? "").join("\n---\n")) : undefined }
 }
 
 export type PlanningReply = PlanReply & { evidenceKeys?: (string | null)[] }

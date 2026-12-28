@@ -4,6 +4,7 @@
  * person and not of the key. Nothing is changed by asking.
  */
 import { appChange, known as knownApp, NoToken, repoOf, tokenFor } from "./github.ts"
+import { projectRepos } from "./repos.ts"
 import { all, secret } from "./store.ts"
 import type { Project } from "./types.ts"
 
@@ -50,18 +51,29 @@ async function tryWay(url: string): Promise<Reach> {
 const known = new Map<string, Reach & { at: number; key: string }>()
 const asking = new Set<string>()
 
-/** What is known now. Asks again by itself when that is old; until the first answer it is not known. */
-export function reach(p: Pick<Project, "url">): Reach | undefined {
-  const old = known.get(p.url)
+function reachUrl(url: string): Reach | undefined {
+  const old = known.get(url)
   const mark = `${appChange()} ${Bun.hash(secret("GITHUB_TOKEN") ?? "")}`
   const fresh = old?.key === mark && Date.now() - old.at < (old.ok ? GOOD_MS : old.lost ? LOST_MS : BAD_MS)
-  if (!fresh && !asking.has(p.url)) {
-    asking.add(p.url)
-    void tryWay(p.url).then(r => {
+  if (!fresh && !asking.has(url)) {
+    asking.add(url)
+    void tryWay(url).then(r => {
       // A moment without GitHub does not take away what was known.
-      known.set(p.url, { ...(r.lost && old?.ok && old.key === mark ? { ok: true } : r), at: r.lost ? Date.now() - GOOD_MS + LOST_MS : Date.now(), key: mark })
-      if (known.size > 200) for (const url of known.keys()) if (!all("project").some(p => p.url === url)) known.delete(url)
-    }).finally(() => asking.delete(p.url))
+      known.set(url, { ...(r.lost && old?.ok && old.key === mark ? { ok: true } : r), at: r.lost ? Date.now() - GOOD_MS + LOST_MS : Date.now(), key: mark })
+      if (known.size > 200) for (const u of known.keys()) if (!all("project").some(p => projectRepos(p).some(x => x.url === u))) known.delete(u)
+    }).finally(() => asking.delete(url))
   }
   return old?.key === mark ? { ok: old.ok, why: old.why, lost: old.lost, dead: old.dead } : undefined
+}
+
+/** What is known now. Asks again by itself when that is old; until the first answer it is not known. */
+export function reach(p: Pick<Project, "url" | "repos"> & Partial<Pick<Project, "branch" | "live" | "name">>): Reach | undefined {
+  const urls = [p.url, ...(p.repos ?? []).map(r => r.url)]
+  let unknown = false
+  for (const url of urls) {
+    const r = reachUrl(url)
+    if (!r) { unknown = true; continue }
+    if (!r.ok) return r
+  }
+  return unknown ? undefined : { ok: true }
 }

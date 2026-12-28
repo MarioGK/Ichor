@@ -221,7 +221,7 @@ function once<T extends { id: string }>(s: Seen, kind: Kind, doc: T, make: () =>
   return v
 }
 const OPAQUE_KEYS = new Set([
-  "id", "key", "n", "provider", "maker", "levels", "server", "model", "branch",
+  "id", "key", "n", "provider", "maker", "levels", "server", "model", "branch", "repo",
   "state", "before", "role", "kind", "type", "project", "quest", "message",
   "by", "who", "part", "task", "agent", "cause", "step", "pair", "side",
   "view", "path", "commit", "base", "requested", "tree", "cache", "cacheFrom",
@@ -322,10 +322,14 @@ const serverOf = (s: Server, gods: ReadonlySet<string>): Server => ({
   ...(s.rented && { rented: { instance: "", state: s.rented.state, made: s.rented.made } }),
 })
 
-/** What a God is called: its name, also written apart ("TerraScale" as "terra scale"), and its repository. */
+/** What a God is called: its name, also written apart ("TerraScale" as "terra scale"), and its repositories. */
 const namesOf = (p: Project) => [
   p.name.trim().replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").toLowerCase(),
-  p.url.toLowerCase().replace(/\/+$/, "").split(/[/:]/).at(-1)!.replace(/\.git$/, ""),
+  ...(p.url ? [p.url.toLowerCase().replace(/\/+$/, "").split(/[/:]/).at(-1)!.replace(/\.git$/, "")] : []),
+  ...(p.repos ?? []).flatMap(r => [
+    r.name.trim().toLowerCase(),
+    r.url.toLowerCase().replace(/\/+$/, "").split(/[/:]/).at(-1)!.replace(/\.git$/, ""),
+  ]),
 ].filter((n, i) => n.length > (i ? 3 : 1))
 
 export type Seen = { me: Me; gods: ReadonlySet<string>; owned?: ReadonlySet<string>; people: ReadonlySet<string>; /** Finds the names of the Gods that are not theirs in a text. */ unnamed?: RegExp }

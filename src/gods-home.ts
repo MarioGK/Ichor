@@ -3,6 +3,7 @@ import { adoptGodHandoff } from "./god-handoff.ts"
 import { GOD_HOME } from "./server-role.ts"
 import { privateTable } from "./private-store.ts"
 import * as relay from "./relay.ts"
+import { projectReposDigest } from "./repos.ts"
 import { forGods, room, run } from "./servers.ts"
 import { all, get, save } from "./store.ts"
 import * as t3 from "./t3.ts"
@@ -11,22 +12,34 @@ import type { Project, Server } from "./types.ts"
 export const homeTiming = { lookMs: 30_000, fetchMs: 10 * 60_000, tokenMs: 30 * 86_400_000 }
 
 /** Homes on which the code of a workspace lies already. Persisted in private_kv so restarts never stall or evict Gods. */
-const has = new Map<string, number>()
+const has = new Map<string, { at: number; digest?: string }>()
 const checkedHandoffs = new Set<string>()
-const readyTable = privateTable<{ at: number }>("gods_home_ready")
+const readyTable = privateTable<{ at: number; digest?: string }>("gods_home_ready")
 const key = (s: Server, p: Project) => `${s.id} ${p.id}`
 const readyAt = (s: Server, p: Project) => {
   const k = key(s, p)
-  const mem = has.get(k)
-  if (mem !== undefined) return mem
-  const saved = readyTable.get(k)?.at
-  if (saved !== undefined) { has.set(k, saved); return saved }
-  return undefined
+  const want = projectReposDigest(p)
+  let rec = has.get(k)
+  if (!rec) {
+    rec = readyTable.get(k)
+    if (rec) has.set(k, rec)
+  }
+  if (!rec) return undefined
+  // Legacy entries without digest remain valid for single-repo projects; multi-repo changes trigger a fresh clone.
+  if (rec.digest !== undefined ? rec.digest !== want : (p.repos?.length ?? 0) > 0) return undefined
+  return rec.at
 }
 const markReady = (s: Server, p: Project, at = Date.now()) => {
   const k = key(s, p)
-  has.set(k, at)
-  readyTable.set(k, { at })
+  const rec = { at, digest: projectReposDigest(p) }
+  has.set(k, rec)
+  readyTable.set(k, rec)
+}
+
+/** Forces beta-gods to re-prepare a workspace after its repository list changes. */
+export function invalidateHome(projectId: string) {
+  for (const k of [...has.keys()]) if (k.endsWith(` ${projectId}`)) has.delete(k)
+  for (const [k] of readyTable.entries()) if (k.endsWith(` ${projectId}`)) readyTable.del(k)
 }
 
 const answers = (s: Server) => !!s.load?.online && Date.now() - s.load.at < 60_000
@@ -40,13 +53,13 @@ export function staysAt(p: Project, s: Server, can: Can): boolean {
   return takesGod(p, s) && s.on && answers(s) && can(s) && room(s) > 0
 }
 
-export function placeGod(p: Project, model: string, can: Can): Server | { full: string; cause: "owner" | "room" } {
+export function placeGod(p: Project, model: string, can: Can, occupancy?: Parameters<typeof room>[2]): Server | { full: string; cause: "owner" | "room" } {
   const s = get("server", GOD_HOME)
   if (!s?.on || !takesGod(p, s)) return { full: "The God needs beta-gods enabled.", cause: "owner" }
   if (!answers(s)) return { full: "The God is waiting for beta to come online.", cause: "room" }
   if (!can(s)) return { full: `Beta cannot run ${model}. Choose another model for the God.`, cause: "owner" }
   if (readyAt(s, p) === undefined) return { full: "Beta is preparing this workspace.", cause: "room" }
-  if (!room(s)) return { full: "The God is waiting for room on beta.", cause: "room" }
+  if (!room(s, undefined, occupancy)) return { full: "The God is waiting for room on beta.", cause: "room" }
   return s
 }
 

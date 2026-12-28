@@ -303,7 +303,7 @@ export async function findAbsentFiles(
   q: Pick<Quest, "n" | "project">,
   paths: readonly string[],
   openNums: readonly number[],
-  opts: { keepBranch?: boolean } = {},
+  opts: { keepBranch?: boolean; repo?: string } = {},
 ): Promise<{ wait: string } | { hits: AbsentHit[]; warn?: string }> {
   const validOpen = [...new Set(openNums.filter(n => Number.isInteger(n) && n > 0 && n !== q.n))].sort((a, b) => a - b)
   if (!paths.length || !validOpen.length) return { hits: [] }
@@ -312,7 +312,7 @@ export async function findAbsentFiles(
     OPEN: validOpen.join(" "),
     ...(opts.keepBranch && { OWN: `ichor/q${q.n}` }),
   }
-  const res = await git(p, ABSENT_SCRIPT, env)
+  const res = await git(p, ABSENT_SCRIPT, env, false, opts.repo)
   if (!res.ready) return { wait: `Git waits: ${res.err}` }
   if (!res.ok) {
     // @missing marks the end of the base lookup. Git output can contain private paths and credentials.

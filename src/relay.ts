@@ -7,6 +7,7 @@ import { timingSafeEqual } from "node:crypto"
 import { sha, token, tooMany } from "./auth.ts"
 import { forget, NoToken, repoOf, tokenFor, type Given } from "./github.ts"
 import { privateTable } from "./private-store.ts"
+import { projectRepos } from "./repos.ts"
 import { allowed, forGods } from "./servers.ts"
 import { all, get, secret } from "./store.ts"
 import type { Server } from "./types.ts"
@@ -370,8 +371,8 @@ async function git(r: Request, url: URL, t: Token, s: Server): Promise<Response>
   const service = m?.[3] === "info/refs" ? url.searchParams.get("service") : m?.[3]
   if (!m || r.method !== (m[3] === "info/refs" ? "GET" : "POST") || (service !== "git-upload-pack" && service !== "git-receive-pack"))
     return no("git", 404, "Rented machines cannot use this.")
-  const [, owner, repo, what] = m, name = `${owner}/${repo}`
-  if (!all("project").some(p => repoOf(p.url) === name.toLowerCase() && (allowed(p, s) || (forGods(s) && !p.archived))))
+  const [, owner, repo, what] = m, name = `${owner}/${repo}`, lower = name.toLowerCase()
+  if (!all("project").some(p => projectRepos(p).some(r => repoOf(r.url) === lower) && (allowed(p, s) || (forGods(s) && !p.archived))))
     return no("git", 403, `This machine may not use ${name}. It is the repository of no workspace that the machine works for.`)
   if (t.use === "park" && service !== "git-receive-pack") return no("git", 403, "This token only saves work.")
   const use = service === "git-receive-pack" ? "write" : "read"

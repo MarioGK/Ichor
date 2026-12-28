@@ -1,6 +1,7 @@
 /** Quest/task lookup helpers and resolution of commit ranges and commit lists from Git. */
 
 import { git, gitRead } from "../git.ts"
+import { isMultiRepoQuest, questTouchedRepos, taskRepo, type WorkspaceRepo } from "../repos.ts"
 import { hide } from "../secret.ts"
 import { all, get } from "../store.ts"
 import type { Project, Quest, Server } from "../types.ts"
@@ -57,7 +58,10 @@ export type ResolvedSides = {
 
 export type ResolvedCatalog = {
   quest: ResolvedSides
+  questRepo?: string
+  repos?: Map<string, { repo: WorkspaceRepo; sides: ResolvedSides }>
   tasks: Map<number, ResolvedSides>
+  taskRepos?: Map<number, string>
   commits: ChangeCommit[]
 }
 
@@ -162,17 +166,19 @@ elif [ -n "$Q_OUT_HEAD" ]; then
 fi
 `
 
-export async function resolveCatalog(p: Project, q: QuestDoc, tasks: TaskDoc[]): Promise<ResolvedCatalog> {
-  // It may have reached main together with others: then only its own last commit says what it changed.
-  if (q.tip) q = { ...q, commit: q.tip }
-  const cacheKey = `cat:${q.id}:${q.state}:${q.base ?? ""}:${q.commit ?? ""}:${tasks.map(t => `${t.n}:${t.base ?? ""}:${t.commit ?? ""}:${t.run?.branch ?? ""}`).join(",")}`
+async function resolveSingleRepo(p: Project, q: QuestDoc, tasks: TaskDoc[], repo?: WorkspaceRepo): Promise<ResolvedCatalog> {
+  const repoState = repo ? q.repos?.[repo.id] : undefined
+  const effBase = repoState?.base ?? (!repo || repo.primary ? q.base : undefined)
+  const effCommit = repoState?.tip ?? repoState?.commit ?? (!repo || repo.primary ? (q.tip ?? q.commit) : undefined)
+  const repoKey = repo && !repo.primary ? repo.id : ""
+  const cacheKey = `cat:${q.id}:${repoKey}:${q.state}:${effBase ?? ""}:${effCommit ?? ""}:${tasks.map(t => `${t.n}:${t.base ?? ""}:${t.commit ?? ""}:${t.run?.branch ?? ""}`).join(",")}`
   const hit = cache.get<ResolvedCatalog>(cacheKey)
   if (hit) return hit
 
   const need: string[] = []
-  if (q.base && SHA_RE.test(q.base)) need.push(q.base)
-  if (q.commit && SHA_RE.test(q.commit)) need.push(q.commit)
-  const earlier = !q.base && q.state === "delivered" ? earlierDeliveredCommits(q) : []
+  if (effBase && SHA_RE.test(effBase)) need.push(effBase)
+  if (effCommit && SHA_RE.test(effCommit)) need.push(effCommit)
+  const earlier = !effBase && q.state === "delivered" && (!repo || repo.primary) ? earlierDeliveredCommits(q) : []
   if (earlier.length) need.push(earlier[0]!)
   for (const t of tasks) {
     if (t.base && SHA_RE.test(t.base)) need.push(t.base)
@@ -183,14 +189,14 @@ export async function resolveCatalog(p: Project, q: QuestDoc, tasks: TaskDoc[]):
     .map(t => `${t.n}\x1f${t.base && SHA_RE.test(t.base) ? t.base : ""}\x1f${t.commit && SHA_RE.test(t.commit) ? t.commit : ""}\x1f${t.run?.branch ?? ""}`)
     .join("\n")
   const taskCommits = tasks.map(t => t.commit).filter((c): c is string => !!c && SHA_RE.test(c)).join("\n")
-  const otherDel = otherDeliveredCommits(q).join("\n")
+  const otherDel = (!repo || repo.primary) ? otherDeliveredCommits(q).join("\n") : ""
 
   let r = await gitRead(
     p,
     RESOLVE_ALL_SCRIPT,
     {
-      Q_BASE: q.base && SHA_RE.test(q.base) ? q.base : "",
-      Q_COMMIT: q.commit && SHA_RE.test(q.commit) ? q.commit : "",
+      Q_BASE: effBase && SHA_RE.test(effBase) ? effBase : "",
+      Q_COMMIT: effCommit && SHA_RE.test(effCommit) ? effCommit : "",
       Q_BRANCH: questBranch(q),
       Q_DELIVERED: q.state === "delivered" ? "1" : "0",
       EARLIER: earlier.join("\n"),
@@ -198,23 +204,23 @@ export async function resolveCatalog(p: Project, q: QuestDoc, tasks: TaskDoc[]):
       TASK_COMMITS: taskCommits,
       OTHER_DELIVERED: otherDel,
     },
-    { need },
+    { need, ...(repo && { repo }) },
   )
 
   // If a working quest or task points at a branch not yet in the clone, fetch once via git() and re-read.
   const wantsBranchRefresh = r.ok && r.ready && q.state !== "delivered" && q.state !== "stopped" && (
-    (!q.commit && !/@q\t[^\t]*\t[^\t]*\t[0-9a-f]{40,64}\t/.test(r.out))
+    (!effCommit && !/@q\t[^\t]*\t[^\t]*\t[0-9a-f]{40,64}\t/.test(r.out))
     || tasks.some(t => !t.commit && !!t.run?.branch && !new RegExp(`^@t\\t${t.n}\\t[^\\t]*\\t[^\\t]*\\t[0-9a-f]{40,64}$`, "m").test(r.out))
   )
   if (wantsBranchRefresh) {
-    const fetched = await git(p, "")
+    const fetched = await git(p, "", {}, false, repo)
     if (fetched.ready) {
       r = await gitRead(
         p,
         RESOLVE_ALL_SCRIPT,
         {
-          Q_BASE: q.base && SHA_RE.test(q.base) ? q.base : "",
-          Q_COMMIT: q.commit && SHA_RE.test(q.commit) ? q.commit : "",
+          Q_BASE: effBase && SHA_RE.test(effBase) ? effBase : "",
+          Q_COMMIT: effCommit && SHA_RE.test(effCommit) ? effCommit : "",
           Q_BRANCH: questBranch(q),
           Q_DELIVERED: "0",
           EARLIER: "",
@@ -222,7 +228,7 @@ export async function resolveCatalog(p: Project, q: QuestDoc, tasks: TaskDoc[]):
           TASK_COMMITS: taskCommits,
           OTHER_DELIVERED: otherDel,
         },
-        { need },
+        { need, ...(repo && { repo }) },
       )
     }
   }
@@ -273,7 +279,7 @@ export async function resolveCatalog(p: Project, q: QuestDoc, tasks: TaskDoc[]):
         }
         if (!commitMap.has(sha)) {
           order.push(sha)
-          commitMap.set(sha, { sha, title, at: Number.isFinite(at) ? at : 0 })
+          commitMap.set(sha, { sha, title, at: Number.isFinite(at) ? at : 0, ...(repoKey ? { repo: repoKey } : {}) })
         }
       }
     }
@@ -290,10 +296,39 @@ export async function resolveCatalog(p: Project, q: QuestDoc, tasks: TaskDoc[]):
     .sort((a, b) => b.at - a.at)
     .slice(0, MAX_COMMITS)
 
-  const result: ResolvedCatalog = { quest: questSides, tasks: taskMap, commits }
+  const result: ResolvedCatalog = { quest: questSides, ...(repoKey ? { questRepo: repoKey } : {}), tasks: taskMap, commits }
   // Cache briefly only when committed/delivered or we got a ready answer.
-  if (r.ready && (q.state === "delivered" || q.state === "stopped" || (q.base && q.commit))) {
+  if (r.ready && (q.state === "delivered" || q.state === "stopped" || (effBase && effCommit))) {
     cache.set(cacheKey, result, Buffer.byteLength(JSON.stringify({ quest: questSides, commits })))
   }
   return result
+}
+
+export async function resolveCatalog(p: Project, q: QuestDoc, tasks: TaskDoc[]): Promise<ResolvedCatalog> {
+  if (!isMultiRepoQuest(p, tasks, q)) return resolveSingleRepo(p, q, tasks)
+  const touched = questTouchedRepos(p, tasks, q)
+  const repos = new Map<string, { repo: WorkspaceRepo; sides: ResolvedSides }>()
+  const taskMap = new Map<number, ResolvedSides>()
+  const taskRepos = new Map<number, string>()
+  const allCommits: ChangeCommit[] = []
+  let firstQuest: ResolvedSides = {}
+  let firstRepoId: string | undefined
+  let hasFirst = false
+  for (const r of touched) {
+    const repoTasks = tasks.filter(t => taskRepo(p, t).id === r.id)
+    const part = await resolveSingleRepo(p, q, repoTasks, r)
+    repos.set(r.id, { repo: r, sides: part.quest })
+    if (!hasFirst) {
+      hasFirst = true
+      firstQuest = part.quest
+      firstRepoId = r.primary ? undefined : r.id
+    }
+    for (const [n, sides] of part.tasks) {
+      taskMap.set(n, sides)
+      if (!r.primary) taskRepos.set(n, r.id)
+    }
+    for (const c of part.commits) allCommits.push(c)
+  }
+  const commits = allCommits.sort((a, b) => b.at - a.at).slice(0, MAX_COMMITS)
+  return { quest: firstQuest, ...(firstRepoId ? { questRepo: firstRepoId } : {}), repos, tasks: taskMap, taskRepos, commits }
 }

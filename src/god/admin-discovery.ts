@@ -3,15 +3,34 @@
 import { policyCandidate } from "./admin-policy-intent.ts"
 
 const coding = /^(?:(?:can|could|would) you (?:please )?)?(?:build|implement|fix|redesign|test|write|create (?:a )?quest|remind|schedule|reschedule|(?:add|edit|update|move|drop) (?:a |the |my )?to-?do)\b/i
+const productDefault = /\b(?:by default|opt[- ]?out|opt[- ]?in)\b/i
 const topic = /\b(?:fallback|backup models?|quota|switch(?:ing)? models?|model switching|inbox priority|workspace|branch|settings?|preferences?|sounds?|volume|loudness|texto|letras?|fonte|ramo|sons?|reading|font|letters|effects|enter key|voice playback|project owner|promote|demote|(?:setting|order|move|control)\.[\w.-]+)\b/i
+// Explicit existing controls only. Creating or editing a wish stays on its usual path.
+const existingControl = /^(?:please +)?(?:set|change|clear|remove|pause|resume|enable|disable|turn on|turn off) (?:the )?(?:(?:existing|saved|built-in) (?:schedule|habit|routine|recurring wish)|(?:reminder|trigger) (?:for|on) (?:the |my )?(?:existing |open )?to-?do)\b/i
+const namedAction = /^(?:please +)?(?:retry|prioritize|start|put|try|make a follow-up|create a follow-up|use|replace|star|unstar|favorite|unfavorite|clear|remove) .*(?:\bquest\b|#\d|\b(?:workers|servers|alternatives|models?)\b|[\w.-]+\/)/i
 export function adminCandidate(text: string) {
-  const s = text.trim().replace(/^please\s+/i, "")
-  if (!s || coding.test(s)) return false
+  const s = text.trim().replace(/^please\s+/i, "").trim()
+  if (!s) return false
+  if (productDefault.test(s) && !/\b(?:setting|order|move|control)\.[\w.-]+/i.test(s) &&
+    !/^(?:show|inspect|explain|find|compare|what|how)\b/i.test(s)) return false
+  if (existingControl.test(s)) return true
+  if (coding.test(s) && !mixedRequest(s)) return false
   if (policyCandidate(text)) return true
-  if (/\b(?:to-?do|schedule|reminder|routine)\b/i.test(s) && !/\b(?:order|setting)\./.test(s) &&
+  if (/\b(?:to-?dos?|schedules?|remind(?:ers?)?|routines?)\b/i.test(s) && !/\b(?:order|setting)\./.test(s) &&
     !/^(?:show|inspect|explain|find|compare)\b/i.test(s)) return false
-  return topic.test(s) || /^(?:make|increase|decrease|enlarge|reduce|adjust|use|prefer|switch)\b/i.test(s) && !!suggestedControl(s) ||
-    /^(?:set|change|execute|rename|turn|enable|disable|mute|unmute|show|find|inspect|explain|compare|preview|pause|resume|switch|choose|what|how|can you|why did it switch|what would happen if i changed it|undo that)\b/i.test(s)
+  return namedAction.test(s) || typedTopic.test(s) || topic.test(s) || /^(?:make|increase|decrease|enlarge|reduce|adjust|use|prefer|switch)\b/i.test(s) && !!suggestedControl(s) ||
+    /^(?:star|unstar|favorite|unfavorite|set|change|execute|rename|turn|enable|disable|mute|unmute|show|find|inspect|explain|compare|preview|pause|resume|switch|choose|what|how|can you|why did it switch|what would happen if i changed it|undo that)\b/i.test(s)
+}
+
+const typedTopic = /\b(?:models?|repository|repositories|live version|quiet hours?|care at night|night care|nightly care|notifications?|rental key)\b/i
+// Detect two different instructions without handing either fragment to a writer.
+const join = /(?:[,;.!\n]|\b(?:and|then|also|plus)\b)\s*(?:please\s+)?/i
+const work = /^(?:build|implement|fix|redesign|test|write|deploy|create (?:a )?quest)\b/i
+const change = /^(?:set|change|turn|enable|disable|mute|unmute|switch|rename|pause|resume|use|star|unstar)\b/i
+export function mixedRequest(text: string) {
+  const parts = text.trim().replace(/^please\s+/i, "").split(join)
+  return parts.length > 1 && parts.some(part => work.test(part)) &&
+    parts.some(part => change.test(part) && (topic.test(part) || typedTopic.test(part)))
 }
 
 // A proposal needs a single, unambiguous subject in the current message.
