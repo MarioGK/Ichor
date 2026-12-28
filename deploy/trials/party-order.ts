@@ -199,8 +199,13 @@ await scenario("Party configured order rechecks queued work and retries without 
   const [first, retry] = c.tasks(q.id)
   need(first?.run?.model === astra && retry?.tries === 2 && retry.run?.model === proxy && retry.run.server === "delta" && retry.run.thread !== builder.thread
     && retry.modelWhy?.includes(proxy) && !retry.stands && !retry.rule && workers[2]?.model === proxy, JSON.stringify(retry))
-  need(done.judge?.model === FLASH_ANGEL && done.judge.server === "beta-gods" && c.mainFile(p, "copy.txt") === "Hello\n", JSON.stringify(done.judge))
-  console.log(JSON.stringify({ workers: workers.map(t => t.model), reason: retry.modelWhy, angel: done.judge.model }))
+  // Only delta and beta-gods list the Angel's proxy route in this catalog.
+  const angel = done.judge
+  need(angel?.model === FLASH_ANGEL && (angel.server === "delta" || angel.server === "beta-gods")
+    && workers.every(t => t.thread !== angel.thread)
+    && c.turns.some(t => t.thread === angel.thread && t.server === angel.server && t.model === FLASH_ANGEL), JSON.stringify(angel))
+  need(c.mainFile(p, "copy.txt") === "Hello\n", "The retried greeting was not delivered")
+  console.log(JSON.stringify({ workers: workers.map(t => t.model), reason: retry.modelWhy, angel: angel.model, server: angel.server }))
 })
 
 await scenario("Party configured order waits without submitting incompatible media or an unavailable route", async c => {
