@@ -5,7 +5,8 @@ import { plain } from "./blocks.ts"
 import { citePreview } from "./cite.ts"
 import { wish } from "./god.ts"
 import { inInbox, openNeeds, type Need, type NeedAnswer, type NeedKind } from "./needs.ts"
-import { privateTable } from "./private-store.ts"
+import { quietPair, quietRevision, repeatedKeys } from "./admin-device-protocol.ts"
+import { privateRevision, privateTable } from "./private-store.ts"
 import { orders as questOrders } from "./orders/quest.ts"
 import { observeWatches, watchAlert, watchTag, type WatchRef } from "./quest-watch-push.ts"
 import { quickAnswers } from "./quick-answer.ts"
@@ -110,6 +111,13 @@ type CloseRow = { device: string; day: string; n: number }
 
 const pushKeys = privateTable<KeyRow>("push_keys")
 const pushDevices = privateTable<DeviceRow>("push_devices")
+// Bind even identical resubscriptions and change-away-and-back saves to a new observation.
+const subscriptionRevision = (d: DeviceRow) =>
+  sha(JSON.stringify([d.id, d.session, privateRevision("push_devices", d.id)]))
+const stillAllowed = (me: Me) => {
+  const current = live(me.session)
+  return current?.id === me.id && current.owner === me.owner && (current.owner || godsOf(current).length > 0)
+}
 const pushQueue = privateTable<QueueRow>("push_queue")
 const pushSeen = privateTable<SeenRow>("push_seen")
 const pushTold = privateTable<StoredToldRow>("push_told")
@@ -1476,8 +1484,11 @@ const asString = (v: unknown, max: number) => typeof v === "string" && v.length 
 
 async function readJson(r: Request): Promise<Record<string, unknown>> {
   if (Number(r.headers.get("content-length") ?? 0) > 16_384) throw new Error("That is too much.")
-  const x = await r.json().catch(() => { throw new Error("Send JSON.") })
+  const raw = await r.text()
+  let x: unknown
+  try { x = JSON.parse(raw) } catch { throw new Error("Send JSON.") }
   if (!x || typeof x !== "object" || Array.isArray(x)) throw new Error("Send a JSON object.")
+  if ("expected" in x && repeatedKeys(raw, x)) throw new Error("Send each preference only once.")
   return x as Record<string, unknown>
 }
 
@@ -1499,8 +1510,8 @@ export async function route(r: Request, action: string, sameOrigin: boolean, sto
   if (action === "status") {
     if (x.readOnly === true) {
       const d = endpoint ? pushDevices.get(sha(endpoint)) : undefined
-      return Response.json(d && d.user === me.id && d.session === me.session && x.user === me.id
-        ? { subscribed: true, prefs: parsePrefs(d.prefs, me.owner) } : { subscribed: false })
+      return Response.json(d && d.user === me.id && d.session === me.session && x.user === me.id && d.endpoint === endpoint && stillAllowed(me)
+        ? { subscribed: true, prefs: parsePrefs(d.prefs, me.owner), revision: subscriptionRevision(d) } : { subscribed: false })
     }
     const key = (await loadKeys()).publicKey
     const defaults = defaultPrefs(me.owner)
@@ -1546,9 +1557,19 @@ export async function route(r: Request, action: string, sameOrigin: boolean, sto
     if (x.expected !== undefined) {
       const d = pushDevices.get(sha(endpoint))
       const expected = x.expected as Record<string, unknown>
-      if (!d || d.user !== me.id || d.session !== me.session || expected?.user !== me.id ||
-        typeof expected.expires !== "number" || expected.expires <= Date.now() ||
-        JSON.stringify(parsePrefs(d.prefs, me.owner)) !== expected.revision)
+      if (!d || d.endpoint !== endpoint || d.user !== me.id || d.session !== me.session || expected?.user !== me.id ||
+        !stillAllowed(me) || typeof expected.expires !== "number" || !Number.isSafeInteger(expected.expires) ||
+        expected.expires <= Date.now()) return wrong(409, "Check Notifications again before saving.")
+      const current = parsePrefs(d.prefs, me.owner)
+      if (expected.field === "quietHours") {
+        if (Object.keys(x).length !== 3 || Object.keys(expected).length !== 4 || !quietPair(x.prefs) ||
+          !current.quiet || expected.revision !== quietRevision(current, subscriptionRevision(d)))
+          return wrong(409, "Check Notifications again before saving.")
+        setPrefs(me, endpoint, patch)
+        return Response.json({ ok: true, revision: subscriptionRevision(d) })
+      }
+      if (Object.keys(expected).length !== 3 || Object.keys(patch).length !== 1 ||
+        JSON.stringify(current) !== expected.revision)
         return wrong(409, "Check Notifications again before saving.")
     }
     const prefs = setPrefs(me, endpoint, patch, typeof x.tz === "string" ? x.tz : undefined)
