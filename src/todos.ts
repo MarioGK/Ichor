@@ -1,11 +1,12 @@
-/** The God's own to-do list: store, due scan, idempotent wakes, clean-up, God answer application, owner orders, and chat lines. */
+/** The God's own to-do list: store, due scan, idempotent wakes, clean-up, God answer application and chat lines. */
 import { questName } from "./member-privacy.ts"
 import { createHash } from "node:crypto"
 import { isOwnerNote } from "./decide.ts"
 import { wish } from "./god.ts"
+import { tidyEvidence } from "./god/tidy.ts"
 import { close, isGodTidy } from "./god/shared.ts"
 import { defaultZone } from "./habits.ts"
-import { confirmed, delivered, dependency, localMessage, localQuest, ownerNotes, reminded, requestedEdit, trigger } from "./todo-progress.ts"
+import { confirmed, delivered, dependency, localMessage, localQuest, ownerNotes, reminded, requestedClear, requestedEdit, trigger, wantsReopen } from "./todo-progress.ts"
 import { clean, tellChat } from "./quests.ts"
 import { hide, looksSecret } from "./secret.ts"
 import { all, get, newId, remove, save } from "./store.ts"
@@ -21,12 +22,8 @@ export const JOIN_LINE_MS = 10 * 60_000
 
 /** Clock for to-do due checks and timestamps; replaceable in trials. */
 export const todoClock = { now: () => Date.now() }
-
-const ID = /^[\w.-]{1,80}$/
 const DT = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::\d{2})?$/
-
-function no(why: string): never { throw new Error(why) }
-const oneLine = (s: string) => s.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim()
+export const oneLine = (s: string) => s.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim()
 const freshAt = (p: Project | undefined) => p?.fresh?.at(-1)?.at ?? 0
 
 /** Short 6-char tag shown to the God in prompts and accepted back in answers. */
@@ -47,15 +44,15 @@ export function sameTodo(a: string, b: string): boolean {
 
 // --- Order & store helpers ---
 
-function projectTodos(projectId: string): Todo[] {
+export function projectTodos(projectId: string): Todo[] {
   return all("todo").filter(t => t.project === projectId)
 }
 
-function openMatchFor(todos: Todo[], text: string, excludeId?: string): Todo | undefined {
+export function openMatchFor(todos: Todo[], text: string, excludeId?: string): Todo | undefined {
   return todos.find(t => t.state === "open" && t.id !== excludeId && sameTodo(t.text, text))
 }
 
-function lowestOpenOrder(projectId: string, excludeId?: string): number {
+export function lowestOpenOrder(projectId: string, excludeId?: string): number {
   let min: number | undefined
   for (const t of projectTodos(projectId)) {
     if (t.state !== "open" || t.id === excludeId) continue
@@ -64,7 +61,7 @@ function lowestOpenOrder(projectId: string, excludeId?: string): number {
   return min ?? 1
 }
 
-function highestOpenOrder(projectId: string): number {
+export function highestOpenOrder(projectId: string): number {
   let max = 0
   for (const t of projectTodos(projectId)) {
     if (t.state === "open" && t.order > max) max = t.order
@@ -72,7 +69,7 @@ function highestOpenOrder(projectId: string): number {
   return max
 }
 
-function sameWhen(a: TodoWhen | undefined, b: TodoWhen | undefined): boolean {
+export function sameWhen(a: TodoWhen | undefined, b: TodoWhen | undefined): boolean {
   if (!a && !b) return true
   if (!a || !b) return false
   if ("now" in a && "now" in b) return true
@@ -95,7 +92,8 @@ export function stageQuestWish(p: Project, source: Message, title?: string, now 
       (t.from === source.id && (t.pendingWish || sameTodo(t.sourceText ?? t.text, text) || sameTodo(t.text, note.text))))) return
   if (!incoming && postedWish(p.id, source.id, text)) return
   if (todos.filter(t => t.state === "open").length >= MAX_OPEN) {
-    recordTodoMissed(p.id, text, undefined, "To-do not saved (20 open limit reached)")
+    // The incoming note is already durable. Only report a concrete unsaved request.
+    if (!incoming) recordTodoMissed(p.id, text, undefined, "To-do not saved (20 open limit reached)")
     return
   }
   save("todo", { id: newId(), project: p.id, text, from: source.id, state: "open", by: "god",
@@ -370,7 +368,8 @@ export function todosDue(now = todoClock.now()): Message[] {
 // scan still owns new timed wakes and history expiry.
 function reconcile(p: Project, now: number, lines: TodoLine[], wakes?: Message[], active = new Set<string>()) {
   handOffQuestWishes(p.id)
-  for (const t of sortTodos(projectTodos(p.id))) {
+  const items = sortTodos(projectTodos(p.id))
+  for (const t of items) {
     if (t.state !== "open") {
       if (wakes) {
         closeTodoWakeNotes(t.id, "To-do is closed", "dropped", t.due?.note)
@@ -379,10 +378,24 @@ function reconcile(p: Project, now: number, lines: TodoLine[], wakes?: Message[]
       continue
     }
 
-    if (pendingWish(t) && t.from && get("message", t.from)?.note === "open") continue
+    // A previous answer may already have released this clarification.
+    if (get("todo", t.id) !== t) continue
+    if (pendingWish(t) && t.from) {
+      const source = get("message", t.from)
+      if (source?.note === "open") continue
+      // Recover an interruption between saving a direct answer and
+      // releasing its temporary wish. Questions remain outstanding.
+      const id = source?.became?.kind === "answer" && source.became.replyId
+      const reply = id && get("message", id)
+      if (source?.project === p.id && source.note === "done" && reply && reply.project === p.id
+        && reply.from === "god" && reply.asks === false && reply.text.trim()) {
+        releaseWishes(p.id, new Set([source.id]))
+        continue
+      }
+    }
     const live = delivered(t)
-    if (live) {
-      const closed = `Quest ${live.n} is live`
+    const closed = live ? `Quest ${live.n} is live` : !t.when && tidyEvidence(t, now, items)
+    if (closed) {
       save("todo", { ...t, state: "done", due: undefined, ended: now, changed: now, closed })
       closeTodoWakeNotes(t.id, closed, "dropped", t.due?.note)
       lines.push({ what: "done", text: t.text })
@@ -476,7 +489,7 @@ export function buildTodoState(p: Project, tz: string): {
   for (const t of open) {
     // The God already receives the incoming note in full.
     if (pendingWish(t) && t.from && get("message", t.from)?.note === "open") continue
-    const line = formatTodoPromptLine(t, tz)
+    const line = `${formatTodoPromptLine(t, tz)} (priority ${lines.length + 1})`
     map[t.id] = line
     lines.push(line)
   }
@@ -668,6 +681,7 @@ export function applyGodTodos(
   if (replaced.size) releaseWishes(p.id, replaced)
   const active = new Set(opts.notes.filter(m => m.todo).map(m => m.id))
   reconcile(p, now, lines, undefined, active)
+  if (!entries.length) return { lines, explicitIds, doneTodos, applied }
   const owners = ownerNotes(p.id, opts.notes)
   // Attaching already shipped work would close the item immediately. A
   // model suggestion alone cannot establish that it was the same work.
@@ -705,6 +719,27 @@ export function applyGodTodos(
         continue
       }
       if (existing.touched !== undefined && existing.touched > opts.turnStarted) continue
+      if (action === "top" || action === "reopen") {
+        const source = opts.noteOf(x.note) ?? opts.firstNote
+        if (opts.inWakeTurn || !owners.some(m => m.id === source.id && m.at >= existing.changed)
+          || existing.changed > opts.turnStarted || existing.pendingWish || opts.asks) continue
+        if (action === "reopen") {
+          if (!wantsReopen(source.text) || existing.state === "open" || now - (existing.ended ?? existing.changed) >= KEEP_ENDED_MS
+            || openMatchFor(todosNow, existing.text) || todosNow.filter(t => t.state === "open").length >= MAX_OPEN) continue
+          save("todo", { ...existing, state: "open", changed: now, closed: undefined, ended: undefined,
+            due: undefined, pickup: undefined, asked: undefined,
+            when: whenAlreadyFired(p.id, existing.when, now) ? undefined : existing.when })
+        } else {
+          if (existing.state !== "open") continue
+          const first = lowestOpenOrder(p.id, existing.id)
+          if (existing.order >= first) save("todo", { ...existing, order: first - 1, changed: now })
+          else { applied++; continue }
+        }
+        lines.push({ what: "changed", text: existing.text })
+        doneTodos.push({ id: existing.id, what: "changed", text: existing.text })
+        applied++
+        continue
+      }
       if (existing.state !== "open") {
         if (doneTodos.some(d => d.id === existing.id)) applied++
         continue
@@ -733,10 +768,11 @@ export function applyGodTodos(
       if (!canLink(existing, requested)) continue
       const reschedule = requested && !(immediate && (opts.inWakeTurn || existing.when)) &&
         (!existing.when || requestedEdit(existing, owners) || (existing.due && !dependency(existing.when)))
-      const nextWhen = reschedule ? requested : action === "keep" && existing.due ? dependency(existing.when) : existing.when
+      const clearSchedule = x.when === null && requestedClear(existing, owners)
+      const nextWhen = clearSchedule ? undefined : reschedule ? requested : action === "keep" && existing.due ? dependency(existing.when) : existing.when
       const contentChanged = nextText !== existing.text || !sameWhen(nextWhen, existing.when)
-      const clearDue = !!existing.due && (action === "keep" || !sameWhen(nextWhen, existing.when))
-      if (existing.touched !== undefined && contentChanged && !requestedEdit(existing, owners)) continue
+      const clearDue = !!existing.due && (clearSchedule || action === "keep" || !sameWhen(nextWhen, existing.when))
+      if (existing.touched !== undefined && contentChanged && !clearSchedule && !requestedEdit(existing, owners)) continue
       if (clearDue) explicitIds.add(existing.id)
       if (contentChanged || clearDue) {
         const oldNote = existing.due?.note
@@ -831,194 +867,10 @@ export function applyGodTodos(
   return { lines, explicitIds, doneTodos, applied }
 }
 
-// --- Owner order (`"todo"` in main.ts, never in GUESTS) ---
-
-function cleanOwnerTodoText(v: unknown): string {
-  if (typeof v !== "string") return no("Write what to do.")
-  const raw = oneLine(v)
-  if (!raw || raw.length > MAX_TEXT) return no(`A to-do must be 1 to ${MAX_TEXT} characters.`)
-  const safe = oneLine(hide(raw)).slice(0, MAX_TEXT).trim()
-  if (!safe) return no("Write what to do.")
-  return safe
-}
-
-export function parseOwnerWhen(v: unknown, projectId: string, now: number): TodoWhen {
-  if (!v || typeof v !== "object" || Array.isArray(v)) return no("Choose a time in the future or an open quest.")
-  const x = v as Record<string, unknown>
-  const hasAt = x.at !== undefined
-  const hasAfter = x.after !== undefined
-  const extraKeys = Object.keys(x).filter(k => k !== "at" && k !== "after")
-  if (extraKeys.length || hasAt === hasAfter) return no("Choose a time in the future or an open quest.")
-  if (hasAt) {
-    if (typeof x.at !== "number" || !Number.isFinite(x.at) || x.at <= now) {
-      return no("Choose a time in the future.")
-    }
-    return { at: Math.floor(x.at) }
-  }
-  if (typeof x.after !== "string" || !ID.test(x.after)) return no("Choose an open quest of this workspace.")
-  const q = localQuest(projectId, x.after)
-  if (!q || q.state === "delivered" || q.state === "stopped") {
-    return no("Choose an open quest of this workspace.")
-  }
-  return { after: q.id }
-}
-
-function whenAlreadyFired(projectId: string, when: TodoWhen | undefined, now: number): boolean {
+export function whenAlreadyFired(projectId: string, when: TodoWhen | undefined, now: number): boolean {
   if (!when) return false
   if ("now" in when) return true
   if ("at" in when) return when.at <= now
   const q = localQuest(projectId, "after" in when ? when.after : when.with)
   return !q || q.state === "delivered" || q.state === "stopped"
-}
-
-/** Creates or changes a to-do from the owner's `"todo"` order. Sets `news` and `touched` and never starts a turn. */
-export function setOwnerTodo(x: Record<string, unknown>, now = todoClock.now()): Todo {
-  const tz = defaultZone()
-  const questLookup = (project: string) => (id: string) => localQuest(project, id)
-
-  if (x.id !== undefined) {
-    if (typeof x.id !== "string" || !ID.test(x.id)) return no("There is no such to-do.")
-    const old = get("todo", x.id) ?? no("There is no such to-do.")
-    if (!get("project", old.project)) return no("There is no such workspace.")
-
-    const nextText = x.text !== undefined ? cleanOwnerTodoText(x.text) : old.text
-    let nextWhen = old.when
-    const whenChanged = x.when !== undefined
-    if (x.when === null) nextWhen = undefined
-    else if (x.when !== undefined) nextWhen = parseOwnerWhen(x.when, old.project, now)
-
-    let nextState = old.state
-    if (x.state !== undefined) {
-      if (x.state !== "done" && x.state !== "dropped" && x.state !== "open") return no("That is none of the choices.")
-      nextState = x.state
-    }
-    const reopening = old.state !== "open" && nextState === "open"
-    const renaming = nextText !== old.text
-    if (nextState === "open" && (renaming || reopening)) {
-      const conflict = openMatchFor(projectTodos(old.project), nextText, old.id)
-      if (conflict) return no(`An open to-do already covers this: "${conflict.text}".`)
-    }
-    if (reopening) {
-      const openCount = projectTodos(old.project).filter(t => t.state === "open").length
-      if (openCount >= MAX_OPEN) return no(`This workspace already has ${MAX_OPEN} open to-dos. Finish or drop one first.`)
-    }
-
-    let nextOrder = old.order
-    let movedTop = false
-    if (x.top !== undefined) {
-      if (typeof x.top !== "boolean") return no("That is a yes or a no.")
-      if (x.top) {
-        nextOrder = lowestOpenOrder(old.project, old.id) - 1
-        movedTop = true
-      }
-    }
-
-    let due = old.due
-    let ended = old.ended
-    let closed = old.closed
-    let closeWake: { why: string; kind: "answer" | "dropped"; note?: string } | undefined
-    if (nextState === "done" || nextState === "dropped") {
-      closeWake = {
-        why: nextState === "done" ? "Owner marked to-do done" : "Owner dropped to-do",
-        kind: "dropped",
-        note: old.due?.note,
-      }
-      due = undefined
-      ended = now
-      closed = nextState === "done" ? "Done by the owner" : "Dropped by the owner"
-    } else if (old.state !== "open") {
-      due = undefined
-      ended = undefined
-      closed = undefined
-      if (!whenChanged && whenAlreadyFired(old.project, nextWhen, now)) nextWhen = undefined
-    } else if (whenChanged && !sameWhen(nextWhen, old.when)) {
-      closeWake = { why: "Owner changed to-do schedule", kind: "answer", note: old.due?.note }
-      due = undefined
-    }
-
-    const parts: string[] = []
-    if (nextState !== old.state) {
-      parts.push(nextState === "done" ? `Owner marked done: "${nextText}"`
-        : nextState === "dropped" ? `Owner dropped: "${nextText}"`
-        : `Owner reopened: "${nextText}"`)
-    } else {
-      if (nextText !== old.text) parts.push(`Owner renamed "${old.text}" to "${nextText}"`)
-      if (whenChanged && !sameWhen(nextWhen, old.when)) {
-        const w = sayTodoWhen(nextWhen, { tz, quest: questLookup(old.project) })
-        parts.push(w ? `Owner set when on "${nextText}" to ${w}` : `Owner cleared date on "${nextText}"`)
-      }
-      if (movedTop) parts.push(`Owner moved to top: "${nextText}"`)
-    }
-    const news = (parts.length ? parts.join("; ") : old.news ?? `Owner updated: "${nextText}"`).slice(0, 240)
-
-    const saved = save("todo", {
-      ...old,
-      text: nextText,
-      ...(old.from && renaming && { sourceText: old.sourceText ?? old.text }),
-      when: nextWhen,
-      state: nextState,
-      pickup: closeWake ? undefined : old.pickup,
-      order: nextOrder,
-      due,
-      ended,
-      closed,
-      changed: now,
-      touched: now,
-      news,
-    })
-    if (closeWake) closeTodoWakeNotes(old.id, closeWake.why, closeWake.kind, closeWake.note)
-
-    const lineWhat: TodoLine["what"] = nextState !== old.state
-      ? (nextState === "done" ? "done" : nextState === "dropped" ? "dropped" : "changed")
-      : "changed"
-    emitTodoLine(old.project, [{ what: lineWhat, text: saved.text }], now)
-    return saved
-  }
-
-  // Add branch.
-  if (typeof x.project !== "string" || !ID.test(x.project)) return no("There is no such workspace.")
-  const p = get("project", x.project) ?? no("There is no such workspace.")
-  const text = cleanOwnerTodoText(x.text)
-  const when = x.when === undefined || x.when === null ? undefined : parseOwnerWhen(x.when, p.id, now)
-
-  const todosNow = projectTodos(p.id)
-  const existing = openMatchFor(todosNow, text)
-  if (existing) {
-    const nextWhen = x.when !== undefined ? when : existing.when
-    const resched = x.when !== undefined && !sameWhen(nextWhen, existing.when)
-    const oldNote = existing.due?.note
-    const w = sayTodoWhen(nextWhen, { tz, quest: questLookup(p.id) })
-    const saved = save("todo", {
-      ...existing,
-      text,
-      when: nextWhen,
-      ...(resched ? { due: undefined, pickup: undefined } : {}),
-      changed: now,
-      touched: now,
-      news: `Owner updated: "${text}"${w ? ` (${w})` : ""}`.slice(0, 240),
-    })
-    if (resched) closeTodoWakeNotes(existing.id, "Owner changed to-do schedule", "answer", oldNote)
-    emitTodoLine(p.id, [{ what: "changed", text: saved.text }], now)
-    return saved
-  }
-
-  const openCount = todosNow.filter(t => t.state === "open").length
-  if (openCount >= MAX_OPEN) return no(`This workspace already has ${MAX_OPEN} open to-dos. Finish or drop one first.`)
-
-  const w = sayTodoWhen(when, { tz, quest: questLookup(p.id) })
-  const saved = save("todo", {
-    id: newId(),
-    project: p.id,
-    text,
-    by: "you",
-    state: "open",
-    ...(when ? { when } : { pickup: true as const }),
-    order: highestOpenOrder(p.id) + 1,
-    at: now,
-    changed: now,
-    touched: now,
-    news: `Owner added: "${text}"${w ? ` (${w})` : ""}`.slice(0, 240),
-  })
-  emitTodoLine(p.id, [{ what: "added", text: saved.text }], now)
-  return saved
 }
