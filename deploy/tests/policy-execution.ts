@@ -4,6 +4,11 @@ import type { PolicyTerms, PolicyView } from "../../src/policy-protocol.ts"
 import type { PolicyExecution } from "../../src/policies/execute.ts"
 import { capabilityFixture } from "../capability-fixture.ts"
 
+assert.ok(await Bun.file(new URL("../../src/policies/execute.ts", import.meta.url)).exists(),
+  "A reviewed Party change requires a server-side policy executor.")
+assert.ok(await Bun.file(new URL("../../src/policies/store.ts", import.meta.url)).exists(),
+  "Policy execution requires durable reservations before a workspace write.")
+
 let now = Date.now()
 const clock = spyOn(Date, "now").mockImplementation(() => now)
 const f = await capabilityFixture()
