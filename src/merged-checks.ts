@@ -64,23 +64,55 @@ export function checkKey(what: Prove, repo?: RepositoryChecks) {
 
 const adminRun = "bun deploy/tests/admin-coverage.ts"
 const adminKey = proveKey({ run: adminRun })
-const adminCommand = (what: Prove) => (what.exit ?? 0) === 0 && what.run && bunFile(what.run.trim()) === adminRun ? adminKey : undefined
+// Only the guard is implicit. Keep each declared suite (including the discovery
+// chain) as one proof with its own output, exit status and candidate identity.
+const adminRuns = [
+  adminRun,
+  "bun deploy/tests/capability-audit.ts",
+  "bun deploy/tests/admin-writers.ts",
+  "bun deploy/tests/capability-contract.ts",
+  "bun deploy/tests/admin-discovery-counts.ts",
+  "bun deploy/tests/god-admin-discovery.ts",
+  "bun deploy/tests/ichor-mcp-catalog.ts",
+  "bun deploy/tests/admin-discovery-counts.ts && bun deploy/tests/god-admin-discovery.ts && bun deploy/tests/ichor-mcp-catalog.ts",
+]
+const adminKeys = new Map(adminRuns.map(run => [run, proveKey({ run })]))
+function adminCommand(what: Prove) {
+  if ((what.exit ?? 0) !== 0 || !what.run) return
+  return adminKeys.get(bunFile(what.run.trim()))
+}
 
 type Candidate = { head: string; main: string; tree: string }
 
-export function validAdminCoverage(proofs: readonly Proof[] | undefined, j: Candidate) {
-  if (!sameGitObjectFormat(j.head, j.tree, j.main)) return false
-  const guards = proofs?.filter(pr => !pr.repo && adminCommand(pr.what))
-  return !!guards?.length && guards.every(({ now, state }) => state === "ok" && !!now?.key &&
-    now.requested === j.head && now.commit === j.head && now.tree === j.tree && now.comparisonMain === j.main &&
-    now.code === 0 && !now.error && !now.late)
+function adminReceipts(proofs: readonly Proof[], j: Candidate) {
+  const receipts = new Map<string, Proof | undefined>()
+  if (!sameGitObjectFormat(j.head, j.tree, j.main)) return receipts
+  for (const pr of proofs) {
+    const key = adminCommand(pr.what)
+    if (!key || pr.repo) continue
+    // One failed or incomplete receipt invalidates reuse for this command across the batch.
+    if (receipts.has(key) && !receipts.get(key)) continue
+    const { now, state } = pr
+    const valid = state === "ok" && !!now?.key && now.requested === j.head && now.commit === j.head &&
+      now.tree === j.tree && now.comparisonMain === j.main && now.code === 0 && !now.error && !now.late
+    receipts.set(key, valid ? pr : undefined)
+  }
+  return receipts
+}
+
+export function validAdminCoverage(proofs: readonly Proof[] | undefined, j: Candidate, declared: readonly Prove[] = []) {
+  const receipts = adminReceipts(proofs ?? [], j)
+  return !!receipts.get(adminKey) && ![...receipts.values()].includes(undefined) && declared.every(what => {
+    const key = adminCommand(what)
+    return !key || !!receipts.get(key)
+  })
 }
 
 // Apply after startup filtering so a landing with no task checks still verifies the candidate.
 const adminStartup = {
   key: adminCommand,
   plan(plan: QuestProofPlan) {
-    if (!plan.entries.some(e => adminCommand(e.what))) {
+    if (!plan.entries.some(e => adminCommand(e.what) === adminKey)) {
       const last = Math.max(0, ...plan.entries.map(e => Number(e.id.slice(1)) || 0))
       plan.entries.push({ id: `P${last + 1}`, what: { run: adminRun } })
     }
@@ -151,10 +183,8 @@ export function joinedChecks(p: Project, primary: boolean, j: Candidate & Reposi
   if (!merged) return { mandatory }
   const covered = coveredChecks(j.tree, previous, j)
   if (ichor) {
-    // A failed or incomplete receipt must not be hidden by another member of the batch.
-    covered.delete(adminKey)
-    const guard = previous.find(pr => !pr.repo && adminCommand(pr.what))
-    if (guard && validAdminCoverage(previous, j)) covered.set(adminKey, guard)
+    for (const pr of previous) if (adminCommand(pr.what)) covered.delete(checkKey(pr.what, j))
+    for (const [key, receipt] of adminReceipts(previous, j)) if (receipt) covered.set(key, receipt)
   }
   return { mandatory, merged: {
     plan: (plan: QuestProofPlan) => mergedPlan(plan, j.starts, landing, j.checks ?? [], p.after?.run, j.checkScript, ichor),
