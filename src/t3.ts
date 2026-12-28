@@ -10,7 +10,7 @@ import { onlyEarlierWorkers } from "./prior-worker.ts"
 import { mcpEndpointScript } from "./t3-mcp.ts"
 import { forGods, worker } from "./server-role.ts"
 import { isApprovalRequest } from "./pending.ts"
-import { groupLine } from "./groups.ts"
+import { firstMessage } from "./agent-search.ts"
 import { providerScript, providerSignal, type ProviderSignal } from "./provider-signal.ts"
 import * as hear from "./hear.ts"
 import { pollRental } from "./rent-status.ts"
@@ -1230,6 +1230,8 @@ function audioFailure(tag: string) {
 async function runMcpSound(s: Server, env: Record<string, string>, payload: Record<string, unknown>, ms = 180_000): Promise<McpSoundResult> {
   const fullEnv = s.ssh ? env : { ICHOR_RT: process.execPath, ...env }
   const r = await cli(s, MCP_SOUND_SCRIPT, fullEnv, JSON.stringify(payload), ms)
+  if (payload.mode === "launch" && !r.ok && !r.lost && r.notStarted)
+    throw new WorkerStartRefused(r.err)
   const okLine = r.out.split("\n").findLast(l => l.startsWith("@ichor-mcp-ok "))
   if (okLine && (!payload.runId || (r.ok && !r.lost))) {
     try {
@@ -1272,7 +1274,7 @@ export async function start(s: Server, p: Project, x: { exactRoutine?: boolean; 
   if (routine && !supportedRoutineModel(x.model)) throw new WorkerStartRefused("Unsupported routine model.")
   if (routine && (review || x.questId !== undefined || x.sound || s.rented || (!forGods(s) && !allowed(p, s))))
     throw new WorkerStartRefused("This routine needs an approved own server and a separate text thread.")
-  const message = groupLine(p, x.title) + tellShape(x.message, p)
+  const message = firstMessage(p, x.title, x.message)
   fits(message)
   const claim = routine ? JSON.stringify([p.id, x.branch]) : undefined
   if (claim) {
@@ -1377,11 +1379,18 @@ export async function start(s: Server, p: Project, x: { exactRoutine?: boolean; 
         return finish(made(id, "thread" in d ? d.thread.link : ""))
       }
       if (guarded) {
+        if (!r.ok && !r.lost && r.notStarted) throw new WorkerStartRefused(r.err)
         const raw = said(r), err = cliError(r, there, x.model)
-        if (!r.lost && !routine && modelFailure(raw, there) !== "other") throw new Error(err)
+        // A quota or provider diagnostic can accompany an explicit CLI refusal.
+        // Never infer this from a lost reply or mixed output streams.
+        const failure = !r.ok && !r.lost && !(r.err.trim() && r.out.trim())
+        const explicit = failure && /(?:^|\s)No thread was created\.$/.test(raw)
+        if (!r.lost && !routine && !explicit && modelFailure(raw, there) !== "other") throw new Error(err)
         if (routine && !r.lost && disabledForProject.test(raw)) throw new WorkerStartRefused(err)
         const noProject = !r.lost && /^(?:error: )?no t3 code project\b/i.test(raw)
-        const none = !r.lost && /\bNo thread was created\.(?:\s|$)/.test(raw)
+        const collision = failure && raw.includes(`Branch "${x.branch}" already exists in project `) &&
+          /\bNo thread was created\. Pass a branch name that does not exist yet, or omit branch to get a generated name\.$/.test(raw)
+        const none = explicit || collision
         const offline = /^(?:This rented machine sleeps|The Ichor agent there is not connected)\.$/.test(raw)
         return { err, retryable: false, noProject, refused: noProject || none || (!r.lost && offline),
           collision: none && raw.includes(`Branch "${x.branch}" already exists in project `) }
@@ -1468,7 +1477,7 @@ export async function start(s: Server, p: Project, x: { exactRoutine?: boolean; 
         if (after === undefined) throw new WorkerStartUnknown()
         check()
         const body = x.sound!.buildFallback ? await x.sound!.buildFallback() : (x.sound!.fallbackMessage ?? x.message)
-        fallback = groupLine(p, x.title) + tellShape(body, p)
+        fallback = firstMessage(p, x.title, body)
         check()
         x.sound!.onFallback?.("Could not send sound; sent words instead")
       }
@@ -1533,7 +1542,7 @@ export async function start(s: Server, p: Project, x: { exactRoutine?: boolean; 
               x.sound!.onFallback?.("Could not send sound; sent words instead")
               // Only an explicit missing-project refusal permits another CLI start.
               // Keep the built words and delivery record across registration.
-              fallback = groupLine(p, x.title) + tellShape(fbBody, p)
+              fallback = firstMessage(p, x.title, fbBody)
               if (review && x.guard && !x.guard()) throw new SendCancelled()
               const cliRes = await cliStart(fallback)
               if ("thread" in cliRes) return cliRes

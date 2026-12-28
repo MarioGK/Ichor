@@ -29,8 +29,7 @@ function operations(path: string, method: string, body: string): Operation[] {
 export async function storeFaults() {
   const ts = fakeTs({})
   const attempts: Operation[][] = [], committed: Operation[] = []
-  const hooks: { before?: Hook; after?: Hook } = {}
-  const versions = new WeakMap<object, string>()
+  const hooks: { before?: (ops: Operation[], send: () => Promise<Response>) => ReturnType<Hook>; after?: Hook } = {}
   const errors: unknown[] = []
   async function proxy(req: IncomingMessage, res: ServerResponse) {
     const method = req.method!, path = req.url!
@@ -49,23 +48,12 @@ export async function storeFaults() {
       }
       return !!fault
     }
-    if (ops.length && interrupt(await hooks.before?.(ops))) return
-    const op = ops[0]
-    const guard = new URL(path, ts.env.TS_URL).searchParams.get("expectedUpdatedAt")
-    const current = op && ts.rawCollection(op.collection).get(op.id)
-    if (guard !== null && (!current || versions.get(current) !== guard)) {
-      res.writeHead(412, { "content-type": "application/json" })
-      res.end(JSON.stringify({ error: { code: "conflict", message: "revision changed" } }))
-      return
-    }
-    // fakeTs supports transaction upserts but has no single-document PUT.
-    // Use its real mutation and event path, then return the SDK document shape.
-    const put = method === "PUT" && op
-    const target = put ? `/databases/${ts.env.TS_DATABASE}/transactions` : path
-    const upstream = await fetch(ts.env.TS_URL + target, {
-      method: put ? "POST" : method, body: put ? JSON.stringify({ operations: ops }) : body || undefined, redirect: "error",
+    const send = () => fetch(ts.env.TS_URL + path, {
+      method, body: body || undefined, redirect: "error",
       headers: { "content-type": "application/json", authorization: "Bearer " + ts.env.TS_KEY },
     })
+    if (ops.length && interrupt(await hooks.before?.(ops, send))) return
+    const upstream = await send()
     const type = upstream.headers.get("content-type") ?? "application/json"
     if (type.startsWith("text/event-stream")) {
       res.writeHead(200, { "content-type": type })
@@ -79,13 +67,8 @@ export async function storeFaults() {
       res.end()
       return
     }
-    let reply = await upstream.text()
+    const reply = await upstream.text()
     if (ops.length && upstream.ok) {
-      if (current && op?.op === "Get") versions.set(current, JSON.parse(reply).updatedAt)
-      if (put) {
-        const updatedAt = new Date().toISOString()
-        reply = JSON.stringify({ id: put.id, collection: put.collection, data: ts.rawCollection(put.collection).get(put.id), updatedAt })
-      }
       committed.push(...ops.filter(x => x.op !== "Get"))
       if (interrupt(await hooks.after?.(ops))) return
     }

@@ -5,7 +5,7 @@ import { feel, MOMENTS, MOVE_FEELS, noteUserGesture, type MomentName, type MoveF
 import { MOMENT_FACTS, MOTION_FACTS, MOVE_FACTS, type MotionFact } from "../effects/catalogue.ts"
 import { firstDay, met, subscribeMet, type Met, type Missed } from "../effects/met.ts"
 import { reducedMotion } from "../effects/prefs.ts"
-import { sampleMoment } from "../effects/stage.ts"
+import { sampleMoment, stopSample } from "../effects/stage.ts"
 import { useQuests } from "../live.ts"
 import { go, Icon } from "../ui.tsx"
 import { BeingArt, SvgArt } from "./art.tsx"
@@ -86,6 +86,7 @@ function Grown() {
 export function EffectsPage() {
   const quests = useQuests(), p = usePrefs(), today = useSyncExternalStore(subscribeMet, met)
   const plate = useRef<HTMLDivElement>(null), timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const automatic = useRef<number | undefined>(undefined)
   const [on, setOn] = useState(""), [turn, setTurn] = useState(0), [note, setNote] = useState(""), [all, setAll] = useState(false), [grown, setGrown] = useState(false)
   const happened = useMemo(() => happenedToday(quests), [quests])
   const seen = MOMENTS.filter(m => today.moments[m.name]?.seen).length
@@ -93,9 +94,14 @@ export function EffectsPage() {
   // Two moments can tell the same event, so events are counted by themselves.
   const events = [...new Set(MOMENTS.map(m => MOMENT_FACTS[m.name].event).filter(e => e !== undefined))].reduce((a, e) => a + (happened[e] ?? 0), 0)
 
-  useEffect(() => () => clearTimeout(timer.current), [])
-  const during = (key: string, ms: number, then?: () => void) => {
+  function clearTimers() {
     clearTimeout(timer.current)
+    if (automatic.current !== undefined) cancelAnimationFrame(automatic.current)
+    automatic.current = undefined
+  }
+  useEffect(() => clearTimers, [])
+  const during = (key: string, ms: number, then?: () => void) => {
+    clearTimers()
     setOn(key)
     timer.current = setTimeout(() => { setOn(""); then?.() }, ms)
   }
@@ -107,7 +113,7 @@ export function EffectsPage() {
     setNote(p.strength === "none" ? "Strength is None: only the sound plays, when it is on." : reducedMotion() ? `${label(name)}: a still picture, because your ${device} asks for less motion.` : `${label(name)}: ${MOMENT_FACTS[name].tells}`)
     during(name, ms, then)
   }
-  function stop() { clearTimeout(timer.current); setAll(false); setOn("") }
+  function stop() { clearTimers(); setAll(false); setOn("") }
   function playAll(i = 0) {
     const m = MOMENTS[i]
     if (!m || document.hidden) return stop()
@@ -123,6 +129,7 @@ export function EffectsPage() {
   }
   function motion(f: MotionFact) {
     setAll(false)
+    stopSample(plate.current)
     setTurn(n => n + 1)
     setNote(reducedMotion() ? `${f.label} stands still, because your ${device} asks for less motion.` : `${f.label}: ${f.tells}`)
     during(f.look, f.once ? 2400 : 4000)
@@ -132,7 +139,7 @@ export function EffectsPage() {
     <header className="bar-top"><button className="icon-button back always" aria-label="Back to the settings" title="Back to the settings" onClick={() => go("settings/look")}><Icon name="back" /></button><h1>Effects</h1></header>
     <div className="page"><div className="fx-page">
       <div className="fx-side">
-        <MotionNotice onShow={() => { requestAnimationFrame(() => moment("delivered")) }} />
+        <MotionNotice onShow={() => { automatic.current = requestAnimationFrame(() => moment("delivered")) }} />
         <div className="fx-stage">
           <div ref={plate} className="sample-plate" aria-hidden="true">
             <div className="sample-plate-head">

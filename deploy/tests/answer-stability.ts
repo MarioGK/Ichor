@@ -490,12 +490,22 @@ async function runMatrixForEngine(
     const boardInput = boardCard + " textarea"
     await page.waitFor(`!!${el(boardInput)}`, label + " board answer")
     await checkProtected(page, ".board-quests", seed.protectedQs, label)
+    // WebKit can focus an offscreen field while rows above it still use their
+    // estimated heights. Reach the editor the way a person would before typing.
+    await page.eval(`${el(boardInput)}.scrollIntoView({ block: "center", behavior: "instant" })`)
+    await page.waitFor(`(() => {
+      const field = ${el(boardInput)}
+      const { x, y, width, height } = field.getBoundingClientRect()
+      return document.elementFromPoint(x + width / 2, y + height / 2) === field
+    })()`, label + " board editor reachable")
     await simulateInputAndComposition(page, boardInput, "Note. ".repeat(3333), 0, 3, "forward")
     assert.ok(await page.eval(`Array.from(${el(boardCard)}.querySelectorAll("button")).some(b => b.textContent.includes("Use suggestion") && b.disabled)`), label + " over limit")
     await simulateInputAndComposition(page, boardInput, "For this week.", 2, 7, "forward")
     const edited = (await insert(page, boardCard, boardInput, "key", label + " board")) + " Add dates."
     await simulateInputAndComposition(page, boardInput, edited, 1, 8, "backward")
     const beforeBoard = await page.eval<Snapshot>(captureJs(boardCard, boardInput, ".gb-panel"))
+    assert.ok(beforeBoard.scrollTop > 0 && beforeBoard.rect.top >= 0 && beforeBoard.rect.top + beforeBoard.rect.height <= vp.height,
+      label + " board editor visible before live updates")
     await runStorm(app, seed, vp.width + 3)
     assertSteady(label + " board", beforeBoard, await page.eval<Snapshot>(verifyJs(boardCard, boardInput, ".gb-panel")))
     assert.equal(stored(board.id)?.state, "open", label + " insertion must not send")

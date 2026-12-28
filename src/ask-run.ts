@@ -44,6 +44,8 @@ export type KeptRun = Run & { seen?: string; seenCount?: number }
 
 export type EngineQuestion = KeptQuestion & {
   sentHeard?: number
+  /** Revision handed to the transport, which can differ from a later owner override. */
+  repeatDispatchRevision?: number
 }
 
 export type ShorterPending = {
@@ -187,6 +189,7 @@ function reopenInvalidAnswer(questId: string, questionId: string) {
       ended: _e,
       sent: _s,
       sentHeard: _h,
+      repeatDispatchRevision: _d,
       ownerAction: _o,
       repeat: _r,
       correction: _c,
@@ -757,7 +760,12 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
             },
           )
         }
-        markQuestionSent(q.id, question.id)
+        // The thread moved, but it may have received the automatic answer while
+        // the owner replaced it. Recover the same follow-up as a live receipt.
+        if (question.repeat && question.by === "owner" && question.repeatDispatchRevision === sentRevision - 1) {
+          const outcome = finishOrQueueCorrectionAfterSend(q.id, question.id, question.repeatDispatchRevision, true)
+          if (outcome === "queued-correction") wakeForQuestion(q.id, question.id)
+        } else markQuestionSent(q.id, question.id)
         d.clearLook(run.thread)
         return
       }
@@ -829,7 +837,16 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
         },
         {
           answers: true,
-          guard: ready,
+          guard: () => {
+            if (!ready()) return false
+            if (!question.repeat) return true
+            const cur = get("quest", q.id)!
+            const item = uniqueQuestion(cur, question.id) as EngineQuestion
+            if (item.repeatDispatchRevision === sentRevision) return true
+            const questions = cur.questions!.map(x => x === item ? { ...x, repeatDispatchRevision: sentRevision } : x)
+            save("quest", { ...cur, questions })
+            return ready()
+          },
         },
       )
     } catch (e) {

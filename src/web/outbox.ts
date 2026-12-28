@@ -337,11 +337,14 @@ const subscribe = (f: () => void) => (listeners.add(f), () => void listeners.del
 const emit = () => { for (const f of listeners) f() }
 
 function refresh(stored = readStored()) {
-  const seen = new Set(stored.map(m => m.id))
-  // Keep submission order on ties, including when storage recovers between two sends.
-  const prior = volatile.length && stored.length ? new Map(snapshot.map((m, i) => [m.id, i])) : undefined
-  const rank = (m: OutboxItem) => prior?.get(m.id) ?? snapshot.length
-  snapshot = [...stored, ...volatile.filter(m => !seen.has(m.id))].sort((a, b) => a.at - b.at || rank(a) - rank(b))
+  // Storage is append-ordered even when the device clock moves backwards.
+  // Keep memory-only submissions in their previous positions as storage recovers.
+  if (volatile.length && stored.length) {
+    const seen = new Set(stored.map(m => m.id))
+    const prior = new Map(snapshot.map((m, i) => [m.id, i]))
+    const rank = (m: OutboxItem) => prior.get(m.id) ?? snapshot.length
+    snapshot = [...stored, ...volatile.filter(m => !seen.has(m.id))].sort((a, b) => rank(a) - rank(b))
+  } else snapshot = [...stored, ...volatile]
   emit()
 }
 refresh()
@@ -392,7 +395,7 @@ function drain(): void {
   if (!mine.length) { setFlight(undefined); clearTimer(); return }
 
   const next = mine[0]!
-  const now = Date.now()
+  const now = performance.now()
   if (inFlight) {
     if (inFlight.id !== next.id) {
       setFlight(undefined)
@@ -459,7 +462,7 @@ export function onRefused(id: string, why: string, again: boolean) {
     const n = (retries.get(id) ?? 0) + 1
     retries.set(id, n)
     const delay = Math.min(30_000, 2_000 * 2 ** (n - 1))
-    retryAt.set(id, Date.now() + delay)
+    retryAt.set(id, performance.now() + delay)
     drain()
     return
   }

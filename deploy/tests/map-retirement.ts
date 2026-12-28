@@ -12,6 +12,7 @@ for (const path of ["src/web/atlas/index.tsx", "src/web/atlas"]) {
 const assets = /\b(?:realm|weather)(?:-v\d+)?\.webp\b|\b(?:party(?:-journey)?|companions)(?:-v\d+)?\.png\b/i
 const tooling = /\b(?:atlas-[\w-]+|eta-atlas-seen|map-priorities|city-art|city-life)\.[cm]?[jt]sx?\b/
 const retired = [
+  /\b(?:citadelStage|citadelHealth|CitadelState|CITADEL_WHOLE|CITADEL_CRACKED|CITADEL_NIGHT_WINDOWS)\b|\bcitadel:\s*pixelIcon|kind="citadel"/,
   assets,
   /\b(?:realm|party|companions|weather)-v(?:\d+|\$\{)/,
   /\bsigil\/(?:city|stronghold)\.ts\b/,

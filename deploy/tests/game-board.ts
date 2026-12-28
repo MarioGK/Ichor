@@ -31,6 +31,7 @@ import {
   angelWords,
   buildChainGroups,
   computeBoardTelemetry,
+  importantQuests,
   QuestCardView,
   QuestsView,
   SuggestionCardView,
@@ -243,6 +244,19 @@ if (!captureOnly) {
   const askNoUsualEta = askNoUsual.match(/<div class="eta-line"[\s\S]*?<\/div>/)?.[0] ?? ""
   need(askNoUsualEta.includes("Too early to say"), "asking: empty usualMap must show Too early to say")
   need(!askNoUsualEta.includes("%"), "asking: empty usualMap must not invent percentages")
+
+  // Delivered quests inform the estimate without taking a slot in Important quests.
+  const working = byKey.working_tasks!
+  const history = quests.filter(q => q.state === "delivered")
+  const board = [...history, working]
+  const expected = eta(working, tasks, usual(board, tasks, project.id), { now: NOW, live: !!project.live })
+  const entries = importantQuests(project, board, tasks, NOW)
+  need(entries.length === 1 && entries[0]?.id === working.id, "Only the open quest belongs in Priorities")
+  need(expected?.short && entries[0].statusText.endsWith(expected.short),
+    `Priorities should show the board estimate ${expected?.short}, got ${entries[0].statusText}`)
+  const foreignHistory = history.map(q => ({ ...q, project: "elsewhere" }))
+  need(!importantQuests(project, [...foreignHistory, working], tasks, NOW)[0]?.eta?.known, "Priorities used another workspace's history")
+  need(!importantQuests({ ...project, archived: NOW }, board, tasks, NOW)[0]?.eta, "Archived priorities must hide estimates")
 
   const pushLive = renderCard("push_ask")
   need(
@@ -1202,12 +1216,28 @@ async function runBrowser(chromeBin: string) {
 
   // E. Filter by typing, state tabs, Leader select
   {
-    await evalPage(`(() => {
+    const search = (query: string) => evalPage(`(() => {
       const inp = document.querySelector(".gb-search");
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
-      setter.call(inp, "chime");
+      setter.call(inp, ${JSON.stringify(query)});
       inp.dispatchEvent(new Event("input", { bubbles: true }));
     })()`)
+    await search("no-such-quest")
+    const canRecover = await evalPage<boolean>(`(() => {
+      const reset = [...document.querySelectorAll(".gb-root button")].find(b => b.textContent.includes("Show all quests"));
+      if (!reset || !document.body.innerText.includes("No quests match this filter")) return false;
+      reset.click();
+      return true;
+    })()`)
+    need(canRecover, "A hidden suggestion must not suppress the empty search message and Show all quests")
+    let restored = false
+    for (let i = 0; i < 30 && !restored; i++) {
+      await Bun.sleep(30)
+      restored = await evalPage<boolean>(`!document.querySelector(".gb-search").value && !!document.querySelector(".gb-deck .suggest-card")`)
+    }
+    need(restored, "Show all quests must clear the search and restore suggestions")
+
+    await search("chime")
     await Bun.sleep(80)
     const searchCount = await evalPage<number>(`document.querySelectorAll(".gb-deck [data-quest]:not([data-motion-caption])").length`)
     need(searchCount === 1, `Search for 'chime' expected 1 quest, got ${searchCount}`)
