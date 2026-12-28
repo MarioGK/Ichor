@@ -78,6 +78,34 @@ try {
   const { onRented, rentedCan } = await import("../../src/rent-models.ts")
   need(rentedCan("codex/gpt-6.3-astra:medium") && rentedCan("claudeAgent/claude-opus-5-6:high") && !rentedCan("antigravity/another"), "A rented machine is not offered what it can do.")
   need(onRented("antigravity/gemini-4-neon:max") === "opencode/cliproxy/gemini-4-neon-xhigh" && onRented("antigravity/gemini-4-neon") === "opencode/cliproxy/gemini-4-neon", "Neon has another name there.")
-  console.log("Image of rented machines: built with our versions, only lists of packages go out, used after its test, the last good one stays.")
+  // Repeated identical memory-limit errors log once per state change and back off 15 minutes instead of 2 minutes.
+  const logged: string[] = []
+  console.error = (...x: unknown[]) => { logged.push(x.join(" ")) }
+  const memMsg = "Agent 37 lets this account have 40 GB of memory awake at once. 40 GB are awake already, and one more machine needs 8 GB."
+  let memTries = 0
+  const memTrial = async () => { memTries++; throw new Error(memMsg) }
+  // Force a daily test of the current image to trigger trial().
+  const sMain = get("settings", "main")!
+  save("settings", { ...sMain, rent_images: { shared: { ...now(), tested: clock - 25 * 60 * 60_000, building: { id: "tb_mem", mark: "m", at: clock } } } })
+  state = "succeeded"
+  const memStart = clock + image.timing.pollMs * 2
+  clock = memStart
+  image.imageTick(clock, [undefined], memTrial)
+  for (const end = Date.now() + 5_000; memTries < 1 && Date.now() < end;) await Bun.sleep(10)
+  await Bun.sleep(30)
+  need(memTries === 1 && logged.length === 1 && logged[0]!.includes("40 GB are awake already"), `Expected 1 memory-limit error log: tries=${memTries} logs=${JSON.stringify(logged)}`)
+  // After restMs (2 min), must NOT retry yet because limitRestMs is 15 min.
+  clock += image.timing.restMs + image.timing.pollMs
+  image.imageTick(clock, [undefined], memTrial)
+  await Bun.sleep(40)
+  need(memTries === 1, `Retried memory-limit error before limitRestMs: memTries=${memTries}`)
+  // After limitRestMs (15 min), it retries, and identical message does NOT log again.
+  clock = memStart + image.timing.limitRestMs + image.timing.pollMs
+  image.imageTick(clock, [undefined], memTrial)
+  for (const end = Date.now() + 5_000; memTries < 2 && Date.now() < end;) await Bun.sleep(10)
+  await Bun.sleep(30)
+  need(memTries === 2 && logged.length === 1, `Expected deduplicated memory-limit error: tries=${memTries} logs=${JSON.stringify(logged)}`)
+  console.error = quiet
+  console.log("Image of rented machines: built with our versions, only lists of packages go out, used after its test, the last good one stays, memory-limit errors deduplicated.")
 } catch (e) { quiet(e); code = 1 } finally { away.stop(true) }
 process.exit(code)

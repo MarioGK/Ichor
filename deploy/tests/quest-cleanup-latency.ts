@@ -1384,7 +1384,7 @@ async function runChild(scenario: ScenarioId, rep: number): Promise<void> {
             state: "done",
             tries: 1,
             run,
-            ...(role === "scout" ? { summary: "Scout findings recorded." } : { commit, proved: commit, summary: "Saved on origin." }),
+            ...(role === "scout" ? { summary: "Scout findings recorded." } : { commit, ...(isUnsaved ? {} : { proved: commit }), summary: "Saved on origin." }),
           }
           store.save("task", task)
           qThreads.push(threadId)
@@ -1953,7 +1953,7 @@ async function runChild(scenario: ScenarioId, rep: number): Promise<void> {
         saveTask({
           id: tid, quest: qid, n, title: `Sibling ${n}`, brief: "Mixed sibling fixture", role: "builder", after: [],
           state: isRunning ? "running" : "done", tries: 1, run,
-          ...(isRunning ? {} : { commit, proved: commit, summary: "Done." }),
+          ...(isRunning ? {} : { commit, ...(opts.uncommitted ? {} : { proved: commit }), summary: "Done." }),
           ...(opts.parked ? { parked: { thread: threadId, branch, why: "Parked" } } : {}),
           ...(opts.retryMerge ? { retryMerge: { files: ["src/x.ts"], questBranch: `ichor/q${qn}` } } : {}),
         } satisfies KeptTask)

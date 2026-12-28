@@ -8,12 +8,19 @@ For a private discussion before committing to work, tap [Plan first](planning.md
 
 ## Manage a setting in God chat
 
-In ordinary God chat, ask in your own words. The God can find a [control](capabilities.md), explain its choices and compare the saved value with what actually applies. Questions and quoted examples change nothing.
+In ordinary God chat, sign in and send a private message in the workspace you mean. Name the target and exact value in your own words. You don’t need control IDs or JSON. The God can find a [control](capabilities.md), explain its choices and compare the saved value with what actually applies. Questions and quoted examples change nothing. **Plan first** is read-only for settings.
 
 | Ask or say | What to expect |
 | --- | --- |
 | “Please mute the sounds on this phone” | In private chat, the phone must report that sounds are off before you see a verified receipt. Other devices keep their settings. |
 | “Set voice message playback speed to 1.5x on this phone” | Change playback in this browser. If the target or value is unclear, the God asks you to specify it. |
+| “Set the Party model to codex/gpt-6.3-astra” | Check the role and full model name. To change only the Angel, say “Set the Angel model to codex/gpt-6.3-astra”. |
+| “Set the main branch to develop” | Check the workspace and branch spelling. “Set the repository to https://example.org/repo.git” changes the repository address. |
+| “Set the live version address to https://example.org/health” | Check the full address, including the path. This leaves the repository address alone. |
+| “Set the quiet hours start time to 23:10” | Change only **From**. “Set the quiet hours end time to 06:30” changes only **To**. |
+| “Set quiet hours from 23:10 to 06:30 on this phone” | Review both times together in the phone’s time zone. The interval must save as one change. Check that **Quiet hours** is on for it to apply. |
+| “Turn off care at night” | Check the workspace routine. Your phone’s quiet hours are separate. |
+| “Set my Inbox priority to High” | Check your own priority in this workspace. Other people keep theirs. |
 | “Can you make this workspace ask before it switches to a backup model?” | Inspect or explain model fallback without saving a change. |
 | “Why did it switch?” | The God checks available [model and quota evidence](models.md), including any quest override. If the reason is unknown, the reply says so. A fallback setting alone cannot prove why a particular switch happened. |
 | “What would happen if I changed it?” | Compare choices and consequences without saving. If two settings fit, the God asks which one you mean. |
@@ -21,6 +28,10 @@ In ordinary God chat, ask in your own words. The God can find a [control](capabi
 | “Undo that” | Identify the previous change from your private receipt. If several changes fit, specify which one to restore. |
 
 A clear, permitted one-off request runs directly without creating a coding quest. You can still ask the God to [schedule a wish](automation.md#schedule-a-wish) or edit an existing [to-do](#continuity). Your [current permissions](access.md#who-can-change-a-control) apply in this workspace. Shared messages, quoted instructions, other agents and routines cannot speak for the owner. For a protected step, the God explains who must act and links to the control without revealing private values or claiming success. For example, only the global owner can change a project Owner’s role in **Settings → People**.
+
+Send independent wishes as separate messages. If “Fix the search button” and “Mute sounds on this phone” arrive together, the coding wish continues exactly once while Ichor handles the setting separately. A single ambiguous message such as “Fix the sound button and maybe mute this phone” changes nothing until you clarify. Specify the control, who or what it applies to and the value you want.
+
+Discovery hints describe eligible controls and allowed inputs without exposing saved values, hidden targets or session details. Ichor checks the proposed scope and value against your request. The model cannot pick a hidden target, guess a value, grant access or confirm for you.
 
 1. For a consequential change, review the private card before tapping **Confirm**. Check every target, old and new value and risk in a multi-change preview. Confirmation covers that exact preview and revision once. It expires after five minutes. If it expires, access changes or someone edits the setting, request a fresh preview.
 2. Ichor reads back the result before reporting success on a verified receipt. Only you see your private cards, even in a shared workspace. For a device preference such as reading size, the originating device must apply the change and read it back on the same connection. Another device cannot confirm it. If the result is uncertain, [check the original setting](recovery.md#interrupted-administration) before retrying.
@@ -31,6 +42,8 @@ After **Confirm** or **Undo**, look for the verified inline receipt in **Private
 As global owner, send a single private message such as “Draft a policy for this workspace, when Party quota is exhausted for 5 minutes, set fallback to Ask me, duration 7 days, cooldown 1 hour, recovery 10 minutes, max 2 actions, 2 changes, no spending.” For replacement, substitute “switch Party to MODEL if available” using the exact route from Models. “Show policies” lists existing terms. A draft is inactive until you [review and authorize it in Settings](automation.md#standing-policies). See [accepted wording](../../src/god/admin-policy-intent.ts), [private request checks](../../src/admin/mcp-policy.ts) and [draft tests](../../deploy/tests/god-policy-draft.ts).
 
 The owner’s [December 27, 2026 option C approval](recovery.md#option-c) covers [Q135](https://ichor.mariogk.com/ichor/135) for interactive administration. The five [MCP tools](../../src/admin/mcp-contract.ts) are `ichor_search`, `ichor_explain`, `ichor_inspect`, `ichor_preview` and `ichor_execute`. None authorizes or enables a standing policy. Discuss [future rules in Plan first](planning.md#discuss-a-change-without-applying-it).
+
+See [control inputs](../../src/admin/mcp-catalog.ts), [request matching](../../src/god/admin-intent.ts), [proposal validation](../../src/god/admin-proposal.ts), [ordinary wording and substitution checks](../../deploy/tests/god-admin-intent.ts), [message separation](../../src/god/shared.ts) and [mixed wish checks](../../deploy/tests/god-wish-delivery.ts).
 
 See [how the God finds eligible controls](../../src/god/admin-catalog.ts), [discovery checks](../../deploy/tests/god-admin-discovery.ts), [signed-in requests](../../src/admin/intake.ts), [execution and expiry](../../src/admin/execute.ts), [private cards](../../src/web/game/admin.tsx), [device checks](../../deploy/tests/admin-device.ts), [receipt checks](../../deploy/tests/admin-recovery.ts), [phone and desktop receipt journey](../../deploy/god-admin-journey.ts) and [God administration handbook checks](../../deploy/tests/god-admin-handbook.ts).
 

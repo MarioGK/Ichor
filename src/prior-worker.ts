@@ -53,16 +53,38 @@ export async function onlyEarlierWorkers(p: Project, x: Identity, list: Listed[]
       if (!q.threads.includes(row.threadId)) return false
       continue
     }
+    // A settled thread already verified above as completed with no active run,
+    // pending requests, or background tasks on an earlier branch of this quest.
+    const id = row.threadId
+    const claimed = q.threads.includes(id)
+    const tasks = (all("task") as KeptTask[]).filter(a => a.quest === q.id)
+    const endedAgent = q.agents?.some(a => a.thread === id && a.state !== "running" && !!a.ended && (!a.branch || a.branch === t.branch))
+    const endedTask = q.lostTasks?.some(a => a.run?.thread === id && !!a.run.ended && (!a.run.branch || a.run.branch === t.branch)) ||
+      tasks.some(a => (a.run?.thread === id && !!a.run.ended && (!a.run.branch || a.run.branch === t.branch)) ||
+        (a.parked?.thread === id && (!a.parked.branch || a.parked.branch === t.branch)))
+    const liveClaim = q.leader?.thread === id || q.leader?.branch === t.branch ||
+      q.judge?.thread === id || q.judge?.branch === t.branch ||
+      q.agents?.some(a => (a.thread === id || a.branch === t.branch) && (a.state === "running" || !a.ended)) ||
+      q.lostTasks?.some(a => (a.run?.thread === id || a.run?.branch === t.branch) && !a.run?.ended) ||
+      tasks.some(a => (a.run?.thread === id || a.run?.branch === t.branch) && !a.run?.ended)
+    const before = Math.min(q.at, q.wished ?? q.at)
+    const made = Date.parse(row.createdAt ?? t.createdAt ?? "")
+    const settledDuringQuest = Number.isFinite(made) && made >= before &&
+      (!row.createdAt || !t.createdAt || row.createdAt === t.createdAt) &&
+      (!row.settledAt || !t.settledAt || row.settledAt === t.settledAt)
+    if (claimed && !liveClaim && (endedAgent || endedTask || settledDuringQuest)) {
+      if (t.queuedMessageCount || t.pendingMessageCount || t.queuedMessages?.length || t.pendingMessages?.length) return false
+      continue
+    }
     // After a reset a different wish can reuse a task number and title.
     // Require agreement through the last run and no claim by this quest.
-    const id = row.threadId
-    if (q.threads.includes(id) || q.agents?.some(a => a.thread === id || a.branch === t.branch) ||
+    if (claimed || q.agents?.some(a => a.thread === id || a.branch === t.branch) ||
         q.lostTasks?.some(a => a.run?.thread === id || a.run?.branch === t.branch) ||
-        (all("task") as KeptTask[]).some(a => a.quest === q.id && (a.run?.thread === id || a.run?.branch === t.branch ||
-          a.parked?.thread === id || a.parked?.branch === t.branch)) ||
+        tasks.some(a => a.run?.thread === id || a.run?.branch === t.branch ||
+          a.parked?.thread === id || a.parked?.branch === t.branch) ||
         !Number.isSafeInteger(t.runCount) || t.runCount! < 1 || !t.latestRunId?.endsWith(`:ordinal:${t.runCount}`) ||
         t.queuedMessageCount || t.pendingMessageCount || t.queuedMessages?.length || t.pendingMessages?.length ||
-        !settledHistory(row, details, Math.min(q.at, q.wished ?? q.at))) return false
+        !settledHistory(row, details, before)) return false
   }
   return true
 }

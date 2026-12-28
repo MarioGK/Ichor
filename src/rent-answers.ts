@@ -10,10 +10,10 @@ import { all, get, listen, save } from "./store.ts"
 import type { Server } from "./types.ts"
 
 /** After no answer the next question comes so much later. Permanent rejections (400/missing) and rate limits (429) back off longer. What answered is asked again after some hours. */
-export const timing = { againMs: 2 * 60_000, limitMs: 10 * 60_000, permanentMs: 30 * 60_000, freshMs: 6 * 60 * 60_000 }
+export const timing = { againMs: 2 * 60_000, limitMs: 10 * 60_000, permanentMs: 30 * 60_000, freshMs: 6 * 60 * 60_000, outageMs: 15_000, retryDelayMs: 2_500, maxRetryAfterS: 7 * 86_400 }
 
 /** Check the installed adapter's route and require an actual reply, even on HTTP 200. */
-const ASK = `. ~/.ichor/env
+export const ASK = `. ~/.ichor/env
 one() { local k=$1 p=$2 m=$3 c=missing tool
   case "$p" in codex) tool=codex;; claudeAgent) tool=claude;; *) tool=opencode;; esac
   if command -v "$tool" >/dev/null; then
@@ -32,16 +32,31 @@ async function probe() {
   const body = route === "responses" ? { model, input: messages, tools: [{ type: "function", ...fn }] } :
     route === "messages" ? { model, messages, max_tokens: 512, tools: [{ name: fn.name, description: fn.description, input_schema: parameters }] } :
     { model, messages, tools: [{ type: "function", function: fn }] }
-  const r = await fetch(env.ANTHROPIC_BASE_URL + "/v1/" + route, {
-    method: "POST", signal: AbortSignal.timeout(45000), body: JSON.stringify(body),
-    headers: { authorization: "Bearer " + env.ICHOR_MODEL_KEY, "content-type": "application/json", ...(route === "messages" && { "anthropic-version": "2023-06-01" }) }
-  })
+  const retryDelay = Math.max(0, Number(env.ICHOR_PROBE_RETRY_MS ?? 2500))
+  const maxRetryAfter = 7 * 86400
+  let r
+  for (let attempt = 0; ; attempt++) {
+    try {
+      r = await fetch(env.ANTHROPIC_BASE_URL + "/v1/" + route, {
+        method: "POST", signal: AbortSignal.timeout(45000), body: JSON.stringify(body),
+        headers: { authorization: "Bearer " + env.ICHOR_MODEL_KEY, "content-type": "application/json", ...(route === "messages" && { "anthropic-version": "2023-06-01" }) }
+      })
+    } catch (e) {
+      if (attempt === 0) { await new Promise(res => setTimeout(res, retryDelay)); continue }
+      throw e
+    }
+    if (r.status === 502 && attempt === 0) {
+      await new Promise(res => setTimeout(res, retryDelay))
+      continue
+    }
+    break
+  }
   if (!r.ok) {
     if (r.status !== 429) return r.status
     if (r.headers.get("x-ichor-limit") === "machine") return "relay-full"
     const header = r.headers.get("retry-after")?.trim() || ""
     const seconds = /^\\d+$/.test(header) ? Number(header) : Math.ceil((Date.parse(header) - Date.now()) / 1000)
-    return Number.isSafeInteger(seconds) && seconds > 0 ? "429:" + seconds : 429
+    return Number.isFinite(seconds) && seconds > 0 ? "429:" + Math.min(seconds, maxRetryAfter) : 429
   }
   const data = await r.json()
   const call = route === "messages" ? data.content?.find(x => x.type === "tool_use") :
@@ -58,11 +73,11 @@ while read -r k p m; do [ -z "$k" ] || one "$k" "$p" "$m" & done; wait`
 // Rentals share a single upstream model proxy. A quota is specific to its
 // route, while tool installation and the relay's local slot limit are not.
 const cooldowns = privateTable<{ until: number }>("rental_model_cooldowns")
-const asking = new Map<string, { instance: string; open: string[] }>(), asked = new Map<string, number>(), lastWarn = new Map<string, string>()
+const asking = new Map<string, { instance: string; open: string[] }>(), asked = new Map<string, number>(), lastWarn = new Map<string, Map<string, string>>()
 // Sleep and wake retain the instance id. Retire the old check before a new wake can reuse it.
 listen(c => {
   if (c.kind !== "server") return
-  if ("gone" in c) return void asking.delete(c.gone)
+  if ("gone" in c) { asking.delete(c.gone); lastWarn.delete(c.gone); return }
   const check = asking.get(c.doc.id), r = c.doc.rented
   if (check && (r?.instance !== check.instance || r.recoveryUntil !== undefined || (r.state !== "awake" && r.state !== "making"))) asking.delete(c.doc.id)
 })
@@ -77,28 +92,38 @@ function backoffFor(code: string | undefined): number {
   if (code === "429" || code === "relay-full") return timing.limitMs
   if (code?.startsWith("429:")) {
     const sec = Number(code.slice(4))
-    if (Number.isSafeInteger(sec * 1000) && sec > 0) return Math.max(sec * 1000, timing.limitMs)
+    const maxMs = timing.maxRetryAfterS * 1000
+    if (Number.isFinite(sec) && sec > 0) return Math.max(Math.min(sec * 1000, maxMs), timing.limitMs)
     return timing.limitMs
   }
   return timing.againMs
 }
 
 /** Asks what is not known yet. Beside the start of a machine and at each look. Never throws and is never waited for. */
-export async function ask(id: string, now = Date.now(), retry = false) {
+export async function ask(id: string, now = Date.now(), retry = false, force = false) {
   const s = get("server", id), instance = s?.rented?.instance
   if (retry && asking.has(id)) throw new Error("Model checks are already running.")
   if (!s?.rented || s.rented.recoveryUntil !== undefined || !instance || asking.has(id) || (s.rented.state !== "awake" && s.rented.state !== "making")) return
   const old = s.rented.answers ?? {}, retryAt = s.rented.modelRetryAt
+  let blockedByCooldown = false
   const due = wants(s.rented.project).filter(k => {
     if (old[k] && now - old[k]! < timing.freshMs) return false
-    if (!retry && (now < (cooldowns.get(k)?.until ?? 0) || [...asking.values()].some(check => check.open.includes(k)))) return false
-    if (old[k] === undefined) return true
-    const key = `${instance} ${k}`
-    return retry ? now - (asked.get(key) ?? 0) > 15_000 : now > (retryAt?.[k] ?? (asked.get(key) ?? 0) + timing.againMs)
+    const cooled = now < (cooldowns.get(k)?.until ?? 0)
+    if (!force && cooled) {
+      if (retry) blockedByCooldown = true
+      return false
+    }
+    if (!retry && [...asking.values()].some(check => check.open.includes(k))) return false
+    const nextTry = retryAt?.[k], key = `${instance} ${k}`
+    if (old[k] === undefined) return retry ? (force || now - (asked.get(key) ?? 0) > 15_000) : !(nextTry !== undefined && now < nextTry)
+    return retry ? (force || now - (asked.get(key) ?? 0) > 15_000) : now > (nextTry ?? (asked.get(key) ?? 0) + timing.againMs)
   })
   // Leave half the relay slots for running agents. The next look picks up models still waiting.
   const open = due.sort((a, b) => (asked.get(`${instance} ${a}`) ?? 0) - (asked.get(`${instance} ${b}`) ?? 0)).slice(0, 8)
-  if (!open.length) { if (retry) throw new Error("No failed model is due for a retry. Wait at least 15 seconds."); return }
+  if (!open.length) {
+    if (retry) throw new Error(blockedByCooldown ? "Model is in a provider rate-limit cooldown. Try again after it resets." : "No failed model is due for a retry. Wait at least 15 seconds.")
+    return
+  }
   const check = { instance, open }
   asking.set(id, check)
   // Agent 37 exec retries can wake an already sleeping machine.
@@ -106,38 +131,56 @@ export async function ask(id: string, now = Date.now(), retry = false) {
   for (const k of open) asked.set(`${instance} ${k}`, now)
   try {
     const lines = open.map(k => { const there = onRented(k)!, i = there.indexOf("/"); return `${k} ${there.slice(0, i)} ${there.slice(i + 1).replace(/^cliproxy\//, "")}` })
-    const r = await a37.exec(instance, ASK, {}, `${lines.join("\n")}\n`, 60_000, recheck), cur = get("server", id)
+    const r = await a37.exec(instance, ASK, { ICHOR_PROBE_RETRY_MS: String(timing.retryDelayMs) }, `${lines.join("\n")}\n`, 60_000, recheck), cur = get("server", id)
     // It may be another machine by now, or asleep again.
     if (asking.get(id) !== check || cur?.rented?.instance !== instance || cur.rented.state === "asleep") return
     const silentCodes = new Map<string, string>()
     for (const m of r.out.matchAll(/^@silent (\S+) (\S+)$/gm)) silentCodes.set(m[1]!, m[2]!)
     const answered = new Set(r.out.split("\n").filter(l => l.startsWith("@answers ")).map(l => l.slice(9)))
+    const all502 = open.length > 0 && open.every(k => silentCodes.get(k) === "502")
+    // Preserve non-expired deadlines even when answers were cleared on wake.
+    const deadlines: Record<string, number> = {}
+    for (const [k, until] of Object.entries(cur.rented.modelRetryAt ?? {})) {
+      if (until > now) deadlines[k] = until
+    }
+    const warned = lastWarn.get(instance) ?? new Map<string, string>()
+    if (all502) {
+      // Transient relay/proxy outage: back off briefly without marking every model dead.
+      for (const k of open) deadlines[k] = now + timing.outageMs
+      if (warned.get("*") !== "502") {
+        warned.set("*", "502")
+        lastWarn.set(instance, warned)
+        console.warn("Agent 37:", id, `relay/proxy outage (502) across ${open.length} ${open.length === 1 ? "model" : "models"}`)
+      }
+      save("server", { ...cur, rented: { ...cur.rented, modelRetryAt: Object.keys(deadlines).length ? deadlines : undefined } })
+      return
+    }
+    warned.delete("*")
     const said = Object.fromEntries(open.map(k => [k, answered.has(k) ? now : 0]))
-    // Save deadlines with the answers so a release cannot trigger early probes.
-    const deadlines = { ...(cur.rented.answers && cur.rented.modelRetryAt) }
+    const changedSilent: string[] = []
     for (const k of open) {
       const code = silentCodes.get(k)
       if (said[k]) {
         delete deadlines[k]
         cooldowns.del(k)
+        warned.delete(k)
       } else {
         const limited = code === "429" || code?.startsWith("429:")
         const until = (limited ? Math.max(now, Date.now()) : now) + backoffFor(code)
         deadlines[k] = until
-        if (limited) {
-          if (until > (cooldowns.get(k)?.until ?? 0)) cooldowns.set(k, { until })
+        if (limited && until > (cooldowns.get(k)?.until ?? 0)) cooldowns.set(k, { until })
+        const keyCode = code ?? (r.err ? r.err.slice(0, 80) : "failed")
+        if (warned.get(k) !== keyCode) {
+          warned.set(k, keyCode)
+          changedSilent.push(k)
         }
       }
     }
-    const silent = open.filter(k => !said[k])
-    if (silent.length) {
-      const detail = (r.out.match(/^@silent .*$/gm)?.sort() ?? [r.err]).join(" / ").slice(0, 300)
-      if (lastWarn.get(instance) !== detail) {
-        lastWarn.set(instance, detail)
-        console.warn("Agent 37:", id, "gets no answer from", silent.join(", "), detail)
-      }
-    } else if (open.length === wants(cur.rented.project).length) {
-      lastWarn.delete(instance)
+    if (warned.size) lastWarn.set(instance, warned)
+    else lastWarn.delete(instance)
+    if (changedSilent.length) {
+      const detail = changedSilent.map(k => silentCodes.has(k) ? `@silent ${k} ${silentCodes.get(k)}` : r.err || `${k} failed`).join(" / ").slice(0, 300)
+      console.warn("Agent 37:", id, "gets no answer from", changedSilent.join(", "), detail)
     }
     save("server", { ...cur, rented: { ...cur.rented, answers: { ...cur.rented.answers, ...said },
       modelRetryAt: Object.keys(deadlines).length ? deadlines : undefined } })
