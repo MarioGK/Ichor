@@ -1,4 +1,4 @@
-/** Read-only search for private planners without a native web tool. No browser session,
+/** Read-only search for planners and connected agents. No browser session,
  * credentials, arbitrary methods or callbacks. Only excerpts reach the answering turn. */
 import * as v from "valibot"
 import { guardedGet } from "../going.ts"
@@ -96,7 +96,8 @@ export function protectedTerms(d: PlanDraft, context: string) {
 }
 
 export async function searchPublic({ search, pages }: Search, projects: Pick<Project, "id" | "name">[],
-  { get = guardedGet, blocked = new Set<string>() }: { get?: typeof guardedGet; blocked?: Set<string> } = {}): Promise<Reading[]> {
+  { get = guardedGet, blocked = new Set<string>(), firecrawlOnly = false }:
+  { get?: typeof guardedGet; blocked?: Set<string>; firecrawlOnly?: boolean } = {}): Promise<Reading[]> {
   const names = projects.flatMap(p => [p.name, p.id]).map(normalize).filter(Boolean)
   const sensitive = (s: string) => {
     const key = normalize(s)
@@ -111,21 +112,6 @@ export async function searchPublic({ search, pages }: Search, projects: Pick<Pro
       || query.split(/\s+/).length > 15) return []
   const terms = [...new Set(search.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu))]
   if (!terms.length) return []
-  let found = new Set<string>()
-  try {
-    const index = await get("https://www.bing.com/search?format=rss&q=" + encodeURIComponent(query),
-      { accept: "application/rss+xml", maxBytes: 128_000, timeoutMs: 4500 })
-    if (!("why" in index) && index.status === 200) found = links(index.body, terms)
-  } catch { /* Verified documentation can still be read during an index outage. */ }
-  const hosts = new Set([...found].map(url => new URL(url).hostname))
-  const targets = new Set<string>()
-  for (const hint of pages) {
-    const url = pageURL(hint)
-    if (!url || sensitive(url)) continue
-    const { hostname } = new URL(url)
-    if (docs.has(hostname) || hosts.has(hostname)) targets.add(url)
-  }
-  for (const url of found) if (!sensitive(url)) targets.add(url)
   const tried = new Set<string>()
   const read = async (url: string) => {
     tried.add(url)
@@ -138,8 +124,26 @@ export async function searchPublic({ search, pages }: Search, projects: Pick<Pro
     const results = await Promise.allSettled([...urls].slice(0, 4).map(read))
     return results.flatMap(r => r.status === "fulfilled" && r.value ? [r.value] : [])
   }
-  const primary = await readBatch(targets)
-  if (primary.length) return primary
+  // Workers call Firecrawl explicitly after trying their own search tools.
+  if (!firecrawlOnly) {
+    let found = new Set<string>()
+    try {
+      const index = await get("https://www.bing.com/search?format=rss&q=" + encodeURIComponent(query),
+        { accept: "application/rss+xml", maxBytes: 128_000, timeoutMs: 4500 })
+      if (!("why" in index) && index.status === 200) found = links(index.body, terms)
+    } catch { /* Verified documentation can still be read during an index outage. */ }
+    const hosts = new Set([...found].map(url => new URL(url).hostname))
+    const targets = new Set<string>()
+    for (const hint of pages) {
+      const url = pageURL(hint)
+      if (!url || sensitive(url)) continue
+      const { hostname } = new URL(url)
+      if (docs.has(hostname) || hosts.has(hostname)) targets.add(url)
+    }
+    for (const url of found) if (!sensitive(url)) targets.add(url)
+    const primary = await readBatch(targets)
+    if (primary.length) return primary
+  }
 
   // An empty feed, unreadable results and irrelevant pages all need a different index.
   // Ignore search snippets and apply the same restrictions to every new candidate.
