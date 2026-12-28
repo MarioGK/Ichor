@@ -57,13 +57,6 @@ if (!chromeBin) {
 
 const projects = [{ ...project, id: "ichor", name: "Ichor" }, { ...project, id: "terra", name: "TerraScale", push: "alone" }]
 const owner = { id: "owner", role: "owner", email: "owner@example.com", name: "Owner", at: 1 }
-const app = await startIchor({
-  docs: [{ kind: "user", doc: owner }, ...projects.map(doc => ({ kind: "project", doc }))],
-  sessions: [{ token: "adaptive-plan", user: owner.id, email: owner.email }],
-})
-const browser = await startBrowser({ chromeBin })
-const dir = process.env.ICHOR_ADAPTIVE_PLAN_SHOTS
-if (dir) mkdirSync(dir, { recursive: true })
 
 const nineChoiceResearch = {
   phase: "research",
@@ -98,7 +91,7 @@ const secondDraftQuestion = {
   ],
 } as AdaptivePlanReply
 
-const seed = (n: number, text: string, reply: PlanReply, version = 10) => {
+const savedPlan = (n: number, text: string, reply: PlanReply, version = 10) => {
   const d: PlanDraft = {
     id: String(n).padStart(24, "0"),
     by: owner.id,
@@ -107,33 +100,45 @@ const seed = (n: number, text: string, reply: PlanReply, version = 10) => {
     projects: ["ichor", "terra"],
     turns: [{ text, reply }],
   }
-  app.ts.seedPrivate("planning", d.id, { ...d, ownerContext: true })
+  return { kind: "private_kv", doc: { id: "planning__k_" + d.id, ns: "planning", k: d.id, v: { ...d, ownerContext: true } } }
 }
+
+const app = await startIchor({
+  // Load both private fixtures on first boot so the proof only bundles Ichor once.
+  docs: [
+    { kind: "user", doc: owner },
+    ...projects.map(doc => ({ kind: "project", doc })),
+    savedPlan(1, "Adaptive nine-choice research", nineChoiceResearch),
+    savedPlan(2, "Separate draft same labels", secondDraftQuestion),
+  ],
+  sessions: [{ token: "adaptive-plan", user: owner.id, email: owner.email }],
+})
+const browser = await startBrowser({ chromeBin })
+const dir = process.env.ICHOR_ADAPTIVE_PLAN_SHOTS
+if (dir) mkdirSync(dir, { recursive: true })
 
 const wait = (page: BrowserPage, exp: string) => page.waitFor(exp, exp, 15_000)
 async function click(page: BrowserPage, selector: string, label = "") {
   const find = '[...document.querySelectorAll(' + JSON.stringify(selector) + ')].find(x=>x.textContent.includes(' + JSON.stringify(label) + ') && !x.disabled)'
   await wait(page, '!!' + find)
-  const point = await page.eval<{ x: number; y: number }>(`(async()=>{
+  const point = await page.eval<{ x: number; y: number; touch: boolean }>(`(async()=>{
     const el=${find}
     el.scrollIntoView({block:"center",behavior:"instant"})
     await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))
     const r=el.getBoundingClientRect()
     const x=r.left+r.width/2, y=r.top+r.height/2
     if(!el.contains(document.elementFromPoint(x,y))) throw new Error(el.textContent+" is covered")
-    return {x,y}
+    return {x,y,touch:navigator.maxTouchPoints > 0}
   })()`)
-  await page.touchTap(point.x, point.y)
+  if (point.touch) await page.touchTap(point.x, point.y)
+  else await page.mouseClick(point.x, point.y)
 }
 
 try {
-  seed(1, "Adaptive nine-choice research", nineChoiceResearch, 10)
-  seed(2, "Separate draft same labels", secondDraftQuestion, 10)
-  await app.restart()
-
   for (const width of [360, 390, 1440]) {
     const page = await browser.newPage({ width, height: width === 360 ? 740 : 844, mobile: width < 1000, isolated: true })
     try {
+      assert.equal(await page.eval<boolean>("navigator.maxTouchPoints > 0"), width < 1000, width + "px input mode")
       await page.setCookie({ name: "ichor", value: "adaptive-plan", url: app.url })
       await page.goto(app.url + "/")
       await click(page, "[data-plan-open=grand]")
