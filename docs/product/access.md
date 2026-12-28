@@ -18,6 +18,8 @@ Only the global owner can send a [private policy draft](../../src/admin/mcp-poli
 
 Only the requester receives personal results and private change history through an authenticated private connection. They stay out of shared chat. Results and history exclude raw orders, keys, credentials and the owner bearer token. See [how to verify or undo a change](recovery.md#verify-an-administrative-change).
 
+Device receipts and their Undo are available only on the original connection. After reconnecting, check the saved value on the original device before retrying. See the [private device checks](../../deploy/tests/admin-device.ts) and [signed-in access and privacy evidence](../god-admin-evidence.md#signed-in-administration).
+
 See [connection identity](../../src/admin/origin.ts), [control access](../../src/capabilities/access.ts), [permission checks](../../src/allow.ts), [preview checks](../../deploy/tests/capability-preview.ts) and [live role checks](../../deploy/tests/project-owner-live.ts). For an example of a write, compare the [deadline handler](../../src/orders/quest-deadline.ts) with the [role and revision checks](../../deploy/tests/quest-deadline-store.ts).
 
 ## Sharing a workspace
