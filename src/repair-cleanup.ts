@@ -18,8 +18,9 @@ async function inspect(s: Server, rows: t3.Listed[], proof: Repair, n: number) {
       new Set(rows.map(t => t?.threadId)).size !== rows.length ||
       rows.some(t => !t?.threadId?.trim() || t.projectId !== row.projectId || typeof t.title !== "string" ||
         (t !== row && "branch" in t && t.branch === branch))) return
-  const info = await t3.threadInfo(s, thread, true)
-  if (!info.ok) return
+  const info = await t3.threadInfo(s, thread, true).catch(() => undefined)
+  if (!info) return null
+  if (!info.ok) return info.unavailable ? null : undefined
   const shown = info.thread, path = shown.worktreePath
   if (shown.threadId !== thread || shown.projectId !== row.projectId || shown.title !== row.title ||
       shown.branch !== branch || !path?.startsWith("/") || shown.status !== row.status ||
@@ -38,9 +39,13 @@ async function inspect(s: Server, rows: t3.Listed[], proof: Repair, n: number) {
   return { identity, path, row, rows }
 }
 
+export type RepairOutcome = { kind: "cleared"; path: string } | { kind: "held" } | { kind: "deferred" }
+const held = { kind: "held" } as const
+const deferred = { kind: "deferred" } as const
+
 /** Caller holds the physical thread guard until the exact checkout has been handled. */
 export async function cleanRepair(s: Server, p: Project, q: Quest, proof: Repair, rows: t3.Listed[],
-  snapshot: () => StoreThreads, current: () => boolean, clean: (path: string, valid: () => boolean) => Promise<boolean>) {
+  snapshot: () => StoreThreads, current: () => boolean, clean: (path: string, valid: () => boolean) => Promise<boolean | undefined>): Promise<RepairOutcome> {
   const { thread, branch } = proof
   const valid = (view: Awaited<ReturnType<typeof inspect>>, ownIntent?: object) => {
     const project = get("project", p.id), worker = get("server", s.id), quest = get("quest", q.id)
@@ -62,18 +67,28 @@ export async function cleanRepair(s: Server, p: Project, q: Quest, proof: Repair
         r.lifecyclePending?.some(item => item.thread === thread && item !== ownIntent)) &&
       !hasLiveDescendant(thread, view.rows, snap, Date.now(), { questId: q.id })
   }
-  if (!current()) return
+  if (!current()) return deferred
   const before = await inspect(s, rows, proof, q.n)
-  if (!before || !valid(before) || !proof.commits.length) return
+  if (before === null) return deferred
+  if (!before || !valid(before) || !proof.commits.length) return held
   for (const commit of new Set(proof.commits)) {
-    if (!(await checkSavedThread(s, p.id, branch, before.path, commit)).ok || !valid(before)) return
+    const saved = await checkSavedThread(s, p.id, branch, before.path, commit)
+    if (!saved.ok) return saved.deferred ? deferred : held
+    if (!valid(before)) return held
   }
   const fresh = await readQuestInventory(s, p, "fresh")
-  const after = fresh && await inspect(s, fresh, proof, q.n)
-  if (!after || after.identity !== before.identity || !valid(after)) return
+  if (!fresh) return deferred
+  const after = await inspect(s, fresh, proof, q.n)
+  if (after === null) return deferred
+  if (!after || after.identity !== before.identity || !valid(after)) return held
+  // An uncertain mutation spends the attempt. A confirmed settlement has
+  // its own receipt, so folder contention can defer without settling twice.
   if (!after.row.settled) {
     const item = { server: s.id, thread, title: hide(after.row.title).slice(0, 120) }
-    if (!(await settleQuestThread(item, () => valid(after, item))).ok) return
+    if (!(await settleQuestThread(item, () => valid(after, item))).ok) return held
   }
-  if (valid(after) && await clean(after.path, () => valid(after))) return after.path
+  if (!valid(after)) return held
+  const removed = await clean(after.path, () => valid(after))
+  if (removed === undefined) return deferred
+  return removed ? { kind: "cleared", path: after.path } : held
 }

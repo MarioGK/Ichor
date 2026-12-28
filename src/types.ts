@@ -662,7 +662,7 @@ export type Happened = {
   direct?: boolean
 }
 export type LeftOver =
-  | { kind: "thread"; server: string; thread: string; title?: string; link?: string; why: string; repairTries?: number }
+  | { kind: "thread"; server: string; thread: string; title?: string; link?: string; why: string; repairTries?: number; repairChecked?: boolean }
   | { kind: "worktree"; server: string; path: string; why: string; final?: boolean }
   | { kind: "server"; server: string; why: string }
 
@@ -671,6 +671,7 @@ export type Cleanup = {
   at: number
   next?: number
   left: LeftOver[]
+  repairDue?: { at: number; threads: string[]; delays: number }
   checkRecheck?: {
     branch: string
     at: number
