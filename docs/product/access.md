@@ -121,6 +121,16 @@ With the owner’s bearer key, use `/api/quest/1?project=Harbor` to read or chan
 
 See the [quest resolver](../../src/quest-ref.ts), [API routes](../../src/main.ts), [two-workspace API check](../../deploy/tests/quest-project-api.ts) and [member privacy check](../../deploy/tests/rights.ts).
 
+## What Search can show
+
+[Quest filters](navigation.md#search-for-quests) narrow results within the selected workspace. Choose **All Gods** when available to include other workspaces you can access. Removing a filter never grants access.
+
+**My** matches your signed-in account only when the original requester is known to be you. If the requester is unknown, the quest matches neither you nor other requesters. Remove the requester filter to include those quests. Hidden screenshots cannot make a quest match **With screenshots** or change the count you see.
+
+If you lose access to a workspace, its results disappear when Search receives the change. After reconnecting, Search uses your current permissions. An old result link cannot restore access.
+
+See [search visibility](../../src/search.ts), the [member view](../../src/member.ts), [search privacy checks](../../deploy/tests/search.ts) and [filter panel checks](../../deploy/tests/search-filter-panel.ts).
+
 ## Adding a capability
 
 Check the route, [order and action rules](../../src/rights.ts), handler and [outgoing member fields](../../src/member.ts) together. Scope a member order to its target and permitted fields. New document fields stay hidden until allowed. Apply the same boundary to initial state, live updates, history, search and attached content. Keep credentials in [private storage](../../src/private-store.ts).
