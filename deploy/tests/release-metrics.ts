@@ -1,9 +1,11 @@
 import assert from "node:assert/strict"
 import type { EtaReceipt } from "../../src/eta-release.ts"
-import {
-  approvedMetrics, compareGoal, goalWeek, sampleMetric, type GoalHistory,
-} from "../../src/release-metrics.ts"
+import type { GoalHistory } from "../../src/release-metrics.ts"
 import type { Quest } from "../../src/types.ts"
+
+assert.ok(await Bun.file(new URL("../../src/release-metrics.ts", import.meta.url)).exists(),
+  "Release goals need an approved working-time metric")
+const { approvedMetrics, compareGoal, goalWeek, sampleMetric } = await import("../../src/release-metrics.ts")
 
 const at = Date.UTC(2026, 11, 14)
 const week = 604_800_000
