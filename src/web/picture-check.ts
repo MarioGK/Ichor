@@ -119,7 +119,17 @@ export async function verifyPictureSource(
     return { ok: true, mime: said as RasterMime }
   }
 
-  // Same-origin /media/ URL: fetch first bytes with Range and verify header + magic bytes.
+  // Same-origin /media/:id or /logo/ image URLs with a verified raster MIME type skip
+  // the redundant pre-<img> Range round-trip (saves a full RTT on 3G; <img> decoder + onerror still guard).
+  if (urlCheck.kind === "media" && said && ALLOWED_MIMES.has(said)) {
+    const base = typeof location !== "undefined" ? location.href : "http://localhost/"
+    const pathname = new URL(src.trim(), base).pathname
+    if (/^\/media\/[^/]+$/.test(pathname) || /^\/logo\//.test(pathname)) {
+      return { ok: true, mime: said as RasterMime }
+    }
+  }
+
+  // Same-origin /media/ URL without declared raster MIME: fetch first bytes with Range and verify header + magic bytes.
   let res: Response
   try {
     res = await fetch(src, {

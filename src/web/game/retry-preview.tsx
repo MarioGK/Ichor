@@ -19,6 +19,7 @@ import {
 import { injectStyleOnce } from "../style-once.ts"
 import { onWhere } from "../where.ts"
 import { Button, Dialog, pushToast, Tag } from "./kit.tsx"
+import { takeQueuedRetryCalls } from "./retry-preview-host.tsx"
 import css from "./retry-preview.css" with { type: "text" }
 
 injectStyleOnce("retry-preview", css)
@@ -562,17 +563,20 @@ export function RetryPreviewHost() {
 
   // Register global interception in src/web/live.ts and dismiss on navigation/unmount.
   useEffect(() => {
-    registerRetryPreview({
-      order: raw => {
+    const handler = {
+      order: (raw: object) => {
         openPreview("order", raw)
         return false
       },
-      change: (raw, ms) => new Promise<Answer>(resolve => {
+      change: (raw: object, ms?: number) => new Promise<Answer>(resolve => {
         openPreview("change", raw, ms, resolve)
       }),
-    })
+    }
+    registerRetryPreview(handler)
+    const releaseQueue = takeQueuedRetryCalls(handler)
     const offWhere = onWhere(() => closeAndSettle({ ok: false, why: "", cancelled: true }))
     return () => {
+      releaseQueue()
       registerRetryPreview(undefined)
       offWhere()
       seqRef.current += 1

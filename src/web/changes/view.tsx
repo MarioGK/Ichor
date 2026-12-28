@@ -17,6 +17,7 @@ import { CiteGoneBanner, registerDiffSelection } from "../cite.tsx"
 import { reducedMotion } from "../effects/prefs.ts"
 import * as diffSelection from "../game/cite-diff.ts"
 import { Button } from "../game/kit.tsx"
+import { changesCache, changesViewKey, seedQuestSummaryFromChanges } from "./cache-store.ts"
 import { ChangesBody } from "./file-list.tsx"
 import { ChangesHeader } from "./header.tsx"
 import { copyText, defaultFolded, sortFilesLikeTree } from "./helpers.ts"
@@ -67,16 +68,35 @@ export function ChangesView({
     updatePrefs,
   } = useViewMeasure(rootRef)
 
+  const useCache = !load?.summary && !load?.file && !load?.views
+  const cacheKey = changesViewKey(questId, view)
+  const cachedEntry = useMemo(
+    () => (useCache && !initial?.summary && !initial?.error ? changesCache.get(cacheKey) : undefined),
+    [useCache, cacheKey, initial?.summary, initial?.error],
+  )
+  const effectiveInitial = useMemo(() => {
+    if (initial || !cachedEntry) return initial
+    const patches: Record<string, import("./types.ts").ChangeFilePatch[]> = {}
+    for (const [p, st] of cachedEntry.patches) {
+      if (st.parts.length > 0 && st.mark === cachedEntry.summary?.mark) patches[p] = st.parts
+    }
+    return {
+      views: cachedEntry.views ?? undefined,
+      summary: cachedEntry.summary ?? undefined,
+      patches,
+    }
+  }, [initial, cachedEntry])
+
   // Data state
-  const [viewsData, setViewsData] = useState<ChangesViews | null>(() => initial?.views ?? null)
-  const [summary, setSummary] = useState<ChangesSummary | null>(() => initial?.summary ?? null)
-  const [loadingSummary, setLoadingSummary] = useState<boolean>(() => !initial?.summary && !initial?.error)
-  const [summaryError, setSummaryError] = useState<string | null>(() => initial?.error ?? null)
+  const [viewsData, setViewsData] = useState<ChangesViews | null>(() => effectiveInitial?.views ?? null)
+  const [summary, setSummary] = useState<ChangesSummary | null>(() => effectiveInitial?.summary ?? null)
+  const [loadingSummary, setLoadingSummary] = useState<boolean>(() => !effectiveInitial?.summary && !effectiveInitial?.error)
+  const [summaryError, setSummaryError] = useState<string | null>(() => effectiveInitial?.error ?? null)
   const [openEndedNote, setOpenEndedNote] = useState<string | null>(null)
   const [reloadTick, setReloadTick] = useState(0)
 
   // File UI state
-  const [foldedMap, setFoldedMap] = useState<Record<string, boolean>>({})
+  const [foldedMap, setFoldedMap] = useState<Record<string, boolean>>(() => cachedEntry?.foldedMap ?? {})
   const [requestedLarge, setRequestedLarge] = useState<Set<string>>(() =>
     path ? new Set([path]) : new Set(),
   )
@@ -87,11 +107,14 @@ export function ChangesView({
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const summaryRef = useRef<ChangesSummary | null>(summary)
   summaryRef.current = summary
+  const summaryKeyRef = useRef<string>(summary ? cacheKey : "")
+  const viewsDataRef = useRef<ChangesViews | null>(viewsData)
+  viewsDataRef.current = viewsData
   const foldedMapRef = useRef(foldedMap)
   foldedMapRef.current = foldedMap
   const requestedLargeRef = useRef(requestedLarge)
   requestedLargeRef.current = requestedLarge
-  const skipInitialLoadRef = useRef(!!initial?.summary || !!initial?.error)
+  const skipInitialLoadRef = useRef(!!effectiveInitial?.summary || !!effectiveInitial?.error)
 
   useEffect(() => {
     return () => {
@@ -160,7 +183,7 @@ export function ChangesView({
     questId,
     view,
     loader,
-    initial,
+    initial: effectiveInitial,
     summary,
     summaryRef,
     visibleFiles,
@@ -244,21 +267,51 @@ export function ChangesView({
 
     loader.summary(questId, view, ac.signal)
       .then(data => {
-        if (ac.signal.aborted) return
-        setSummary(data)
+        if (ac.signal.aborted || ("same" in data && data.same)) return
+        const nextSummary = data as ChangesSummary
+        summaryKeyRef.current = cacheKey
+        setSummary(nextSummary)
         setLoadingSummary(false)
         setSummaryError(null)
+        if (useCache && view === "quest") seedQuestSummaryFromChanges(questId, nextSummary)
       })
       .catch(err => {
         if (ac.signal.aborted) return
         const msg = err instanceof Error ? err.message : "Could not load these changes."
+        summaryKeyRef.current = ""
         setSummary(null)
         setSummaryError(msg)
         setLoadingSummary(false)
       })
 
     return () => ac.abort()
-  }, [questId, view, loader, reloadTick, resetForNewSummary, clearCiteState, search.setHitIndex])
+  }, [questId, view, cacheKey, loader, reloadTick, resetForNewSummary, clearCiteState, search.setHitIndex, useCache])
+
+  // Persist summary and loaded patches to bounded LRU cache across tab switches (Quest -> Changes -> Proof -> Changes).
+  useEffect(() => {
+    if (!useCache || !summary || summaryKeyRef.current !== cacheKey) return
+    changesCache.set(cacheKey, {
+      views: viewsDataRef.current,
+      summary,
+      patches: fileStatesRef.current,
+      foldedMap: foldedMapRef.current,
+    })
+    if (view === "quest") seedQuestSummaryFromChanges(questId, summary)
+  }, [useCache, cacheKey, questId, view, summary, viewsData, fileStates, foldedMap, fileStatesRef])
+
+  useEffect(() => {
+    if (!useCache) return
+    return () => {
+      if (summaryRef.current && summaryKeyRef.current === cacheKey) {
+        changesCache.set(cacheKey, {
+          views: viewsDataRef.current,
+          summary: summaryRef.current,
+          patches: fileStatesRef.current,
+          foldedMap: foldedMapRef.current,
+        })
+      }
+    }
+  }, [useCache, cacheKey, fileStatesRef])
 
   // Ensure target path is unfolded, requested, and scrolled into view
   useEffect(() => {

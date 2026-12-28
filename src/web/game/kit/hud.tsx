@@ -6,7 +6,7 @@ import { feel } from "../../effects/feel.ts"
 import type { Doing, Line, Stat } from "../types.ts"
 import { formatMs, formatSince, useClock, type EtaWithMid } from "./clock.tsx"
 import { TipView } from "./overlay.tsx"
-import { Glyph, SigilFrameView, type GlyphName } from "./sigil-art.tsx"
+import { Glyph, SigilFrameView, type GlyphName } from "./sigil-frame.tsx"
 
 export type NowProps = {
   items: readonly Doing[]

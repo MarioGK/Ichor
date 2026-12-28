@@ -2,6 +2,7 @@
 
 import { tooMany, type Me } from "../auth.ts"
 import { gitRead } from "../git.ts"
+import { compressResponse } from "../http-compress.ts"
 import { hide } from "../secret.ts"
 import { get } from "../store.ts"
 import type { Project, Server } from "../types.ts"
@@ -13,6 +14,8 @@ import { loadGitSummary } from "./summary-git.ts"
 import { loadOpenSummary } from "./summary-open.ts"
 import {
   EMPTY_TREE,
+  IMMUTABLE_PRIVATE,
+  NO_STORE,
   QUEST_ID_RE,
   RATE_LIMIT,
   VIEW_COMMIT_RE,
@@ -122,7 +125,7 @@ export async function changesRoute(r: Request, url: URL, me: Me | undefined): Pr
       }
     }
     const body: ChangesViews = { views, commits: cat.commits }
-    return jsonRes(body)
+    return compressResponse(r, jsonRes(body))
   }
 
   // Validate `<view>` format before going further.
@@ -144,7 +147,11 @@ export async function changesRoute(r: Request, url: URL, me: Me | undefined): Pr
       const title = `Task ${t.n}: ${hide(t.title)} (not committed yet)`
       const res = await loadOpenSummary(p, q.id, view, title, t, server)
       if ("err" in res) return wrong(503, res.err)
-      return jsonRes(res.summary)
+      const have = url.searchParams.get("have")
+      if (have && have === res.summary.mark) {
+        return compressResponse(r, jsonRes({ same: true, mark: res.summary.mark }))
+      }
+      return compressResponse(r, jsonRes(res.summary))
     }
 
     const cat = await resolveCatalog(p, q, tasks)
@@ -163,13 +170,14 @@ export async function changesRoute(r: Request, url: URL, me: Me | undefined): Pr
           added: 0,
           removed: 0,
         }
-        return jsonRes(empty)
+        return compressResponse(r, jsonRes(empty))
       }
       const spec: GitMark = { k: "g", b: cat.quest.base, ...(cat.quest.mergeOther ? { m: cat.quest.mergeOther } : {}), h: cat.quest.head, ...(cat.questRepo ? { r: cat.questRepo } : {}) }
       const mark = signMark(q.id, view, spec)
       const res = await loadGitSummary(p, q.id, view, title, mark, spec, cat.quest.note)
       if ("err" in res) return wrong(503, res.err)
-      return jsonRes(res.summary)
+      const headers = q.state === "delivered" && !!q.commit && cat.quest.head === q.commit ? IMMUTABLE_PRIVATE : NO_STORE
+      return compressResponse(r, jsonRes(res.summary, 200, headers))
     }
 
     if (repoMatch) {
@@ -189,13 +197,14 @@ export async function changesRoute(r: Request, url: URL, me: Me | undefined): Pr
           added: 0,
           removed: 0,
         }
-        return jsonRes(empty)
+        return compressResponse(r, jsonRes(empty))
       }
       const spec: GitMark = { k: "g", b: found.sides.base, ...(found.sides.mergeOther ? { m: found.sides.mergeOther } : {}), h: found.sides.head, ...(found.repo.primary ? {} : { r: found.repo.id }) }
       const mark = signMark(q.id, view, spec)
       const res = await loadGitSummary(p, q.id, view, title, mark, spec, found.sides.note)
       if ("err" in res) return wrong(503, res.err)
-      return jsonRes(res.summary)
+      const headers = q.state === "delivered" ? IMMUTABLE_PRIVATE : NO_STORE
+      return compressResponse(r, jsonRes(res.summary, 200, headers))
     }
 
     if (taskMatch) {
@@ -216,14 +225,15 @@ export async function changesRoute(r: Request, url: URL, me: Me | undefined): Pr
           added: 0,
           removed: 0,
         }
-        return jsonRes(empty)
+        return compressResponse(r, jsonRes(empty))
       }
       const taskRepoId = cat.taskRepos?.get(n) ?? t.repo
       const spec: GitMark = { k: "g", b: sides.base, ...(sides.mergeOther ? { m: sides.mergeOther } : {}), h: sides.head, ...(taskRepoId ? { r: taskRepoId } : {}) }
       const mark = signMark(q.id, view, spec)
       const res = await loadGitSummary(p, q.id, view, title, mark, spec)
       if ("err" in res) return wrong(503, res.err)
-      return jsonRes(res.summary)
+      const taskImmutable = !!t.commit && sides.head === t.commit && (q.state === "delivered" || t.state === "done")
+      return compressResponse(r, jsonRes(res.summary, 200, taskImmutable ? IMMUTABLE_PRIVATE : NO_STORE))
     }
 
     if (commitMatch) {
@@ -246,7 +256,7 @@ export async function changesRoute(r: Request, url: URL, me: Me | undefined): Pr
       const title = commit.title || commit.sha.slice(0, 9)
       const res = await loadGitSummary(p, q.id, view, title, mark, spec)
       if ("err" in res) return wrong(503, res.err)
-      return jsonRes(res.summary)
+      return compressResponse(r, jsonRes(res.summary, 200, IMMUTABLE_PRIVATE))
     }
 
     return notFound()
@@ -284,9 +294,9 @@ export async function changesRoute(r: Request, url: URL, me: Me | undefined): Pr
 
   const ctx = { url, p, questId: q.id, view, mark, markData, openServer, entry }
   // --- 3a. GET /changes/<questId>/<view>/file?mark=&path=&part= ---
-  if (third === "file") return handleFilePatch(ctx)
+  if (third === "file") return compressResponse(r, await handleFilePatch(ctx))
   // --- 3b. GET /changes/<questId>/<view>/text?mark=&path= ---
-  if (third === "text") return handleFileText(ctx)
+  if (third === "text") return compressResponse(r, await handleFileText(ctx))
   // --- 3c. GET /changes/<questId>/<view>/image?mark=&path=&side=old|new ---
   if (third === "image") return handleFileImage(ctx)
 
