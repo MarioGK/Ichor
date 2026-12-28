@@ -79,8 +79,14 @@
   min-width: 0;
 }
 
+/* Keep WebKit's native option width from sizing the field's implicit column. */
+.rg-form .gk-field {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .rg-select {
   width: 100%;
+  max-width: 100%;
   min-width: 0;
   min-height: var(--tap);
   font-size: var(--size-4);
