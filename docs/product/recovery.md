@@ -88,11 +88,19 @@ After reconnecting, check the updated list and resume your draft on the same que
 
 **Snooze a question.** In Inbox, the global owner and project Owners can choose [**Snooze**](../../src/web/game/inbox.tsx) on an open question from a quest or God chat that they can answer. Pick **This afternoon at 15:00** when available, **In an hour** or **Tomorrow morning at 09:00**. For a custom time, enter a future **Local date and time** in your device’s time zone and tap **Set time**. If a daylight saving change skips that time, choose another.
 
-Look under **Snoozed** for **Unresolved** and the local return time. Open **This answer unblocks** to see which quests still need this answer alone. Snoozing sends no answer, grants no approval and leaves the same work blocked. Choose **Return now** to clear just the reminder, or answer while snoozed. Your draft and selected choices stay in the same browser.
+Under **When a linked quest finishes**, choose a quest by number and title. You’ll see this option only when you can access a linked quest in the same workspace that can finish without your answer. A quest waiting on this answer, even indirectly, cannot bring the question back.
+
+Look under **Snoozed** for **Unresolved** and the chosen quest or local return time. Open **This answer unblocks** to see which quests still need this answer alone. With either reminder, adding a second blocker to one of the three quests above reduces both the count and the list to two.
+
+Snoozing sends no answer, grants no approval and leaves the same work blocked. It preserves decision history. Choose **Return now** to clear just the reminder, or answer while snoozed. Your draft and selected choices stay in the same browser.
 
 The [private reminder](access.md#private-inbox-reminders) follows you across devices. Snooze leaves other people’s queues and your notification settings unchanged. Snoozed questions still count toward Inbox and project totals. Project and kind filters and project priorities still apply. If you cannot find a question, choose **All projects** and **All** when available.
 
-After a disconnect or restart, reconnect and check the return time before retrying a save. At or after the saved time, the question returns once if you can still answer it. If someone answered elsewhere or you lost access, the reminder disappears. See the [time picker](../../src/web/game/inbox-snooze-control.tsx) and [multi-device recovery checks](../../deploy/tests/inbox-snooze-live.ts).
+The question returns once at the saved time or when Ichor verifies delivery of the chosen quest. If the quest stops, disappears, loses its link or becomes inaccessible, the open question returns to your attention so you can answer or snooze again.
+
+After a disconnect or restart, reconnect and check **Snoozed** before retrying a save. Ichor checks what happened while you were away. If another authorized person answered elsewhere or you lost access to the question, the reminder disappears without bringing it back.
+
+See the [Snooze controls](../../src/web/game/inbox-snooze-control.tsx), [linked quest choices](../../src/inbox-snooze-targets.ts), [reminder storage](../../src/inbox-snooze-store.ts), [linked question display checks](../../deploy/tests/inbox-snooze-quest-view.tsx), [save and reconnect checks](../../deploy/tests/inbox-snooze-quest-state.ts) and [multi-device recovery checks](../../deploy/tests/inbox-snooze-live.ts).
 
 Opening a notification brings the linked card to the top, temporarily showing **All projects** and **All** as needed. Open Inbox normally to return to your saved project, or choose another project to save it immediately. See the [Inbox browser checks](../../deploy/tests/inbox-projects-page.ts).
 
