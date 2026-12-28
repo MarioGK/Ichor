@@ -68,7 +68,7 @@ export type Answer = {
   multi?: unknown
   notes?: unknown
   coverage?: {
-    items: Array<{ key: string; note: string; quote: string; media?: string; group?: string }>
+    items: Array<{ key: string; note: string; quote: string; media?: string; group?: string; delivery?: string; approval?: string }>
     complete: boolean
     remaining?: string[]
   }

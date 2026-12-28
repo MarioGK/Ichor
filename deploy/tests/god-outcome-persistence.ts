@@ -101,7 +101,7 @@ try {
     quests: [{ notes: [one.id], title: "Plants", goal: "Plant roses and prune vines", items: ["plant roses", "prune vines"] }],
   }
   apply(other, [one], single, run)
-  assert.deepEqual(rows(one).map(q => q.words), [[one.text]])
+  assert.deepEqual(rows(one).map(q => q.words), [["plant roses", "prune vines", one.text]])
   assert.equal(rows(one)[0]?.sourceItems?.length, 2)
   console.log("Ambiguous, fabricated, unrelated and duplicate evidence and unresolved dependencies held. Explicit single quest kept both outcomes.")
 

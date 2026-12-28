@@ -144,6 +144,7 @@ export function reconcile(p: Project, batch: Batch, results: OutcomeResult[], cl
   if (!batch.size) return ""
   const created = new Map<string, Quest>(), reused = new Set<string>()
   const gaps: string[] = []
+  const covered: string[] = []
   const notes: Note[] = []
   for (const [id, ledger] of batch) {
     const m = get("message", id)
@@ -164,6 +165,9 @@ export function reconcile(p: Project, batch: Batch, results: OutcomeResult[], cl
       const q = persisted(p.id, row)
       if (q) {
         linked.set(q.id, q)
+        const status = q.state === "judging" ? "Angel review" : q.state
+        const excerpt = (q.sourceItems?.length ?? 0) > 1 ? " · " + clean(row.quote, 120).replace(/\s+/g, " ") : ""
+        covered.push(`${prefix}${row.key} → Q${q.n} · ${status}${excerpt}`)
         if (row.state === "created") created.set(q.id, q)
         else reused.add(q.id)
       } else {
@@ -188,7 +192,8 @@ export function reconcile(p: Project, batch: Batch, results: OutcomeResult[], cl
   }
   for (const id of created.keys()) reused.delete(id)
   const ready = [...created.values()].filter(q => coverageReadiness(q) === "ready").length
-  const lines = [`Created ${created.size} quests · ${ready} ready · ${created.size - ready} waiting · ${reused.size} reused.`]
+  const lines = [`Created ${created.size} ${created.size === 1 ? "quest" : "quests"} · ${ready} ready · ${created.size - ready} waiting · ${reused.size} reused.`]
+  lines.push(`Linked ${covered.length} ${covered.length === 1 ? "outcome" : "outcomes"}.`, ...covered)
   if (gaps.length) lines.push(`Unresolved (${gaps.length}). The source stays open. Use Try again if automatic retries stop.`, ...gaps)
   else lines.push("No unresolved items.")
   const text = lines.join("\n")

@@ -28,6 +28,8 @@ import {
   type Answer,
   type Note,
 } from "./shared.ts"
+import { FINDINGS_MAX } from "../engine/kept.ts"
+import { groupingProblem } from "./outcome-grouping.ts"
 import { authorizedOutcomeSource, disposition, inventory, legacyExcerpt, overlaps, type Evidence, type OutcomeResult } from "./outcome-coverage.ts"
 
 export type SaidEntry = { m: Note; kind: string; quest: number; why: string }
@@ -378,6 +380,25 @@ export function applyQuestsAndSteers(x: {
     }
     const groups = new Set(evidence.map(e => e.group).filter(Boolean))
     const single = from.some(m => singleQuest(m.text))
+    // Reserve one numbered Angel wish for the goal and one for explicit whole-note context.
+    if (evidence.length + 1 + Number(single) > FINDINGS_MAX) {
+      report("Too many outcomes for one Angel review", "pending")
+      continue
+    }
+    // A numbered omission or unavailable attachment may only be visible in
+    // the checkpoint. Posting part of a single quest would strand the rest.
+    if (single && structured && from.some(m => {
+      const ledger = get("message", m.id)?.coverage
+      return ledger && (ledger.remaining.length || ledger.items.some(i => !rows.some(r => r.note === m.id && r.key === i.key)))
+    })) {
+      report("Include every outcome in the requested single quest", "pending")
+      continue
+    }
+    const problem = groupingProblem(evidence, available, coverage, single)
+    if (problem) {
+      report(problem, "pending")
+      continue
+    }
     const campaignName = single ? "" : clean([...groups][0] || proposal?.campaign, 80).replace(/\s+/g, " ").trim()
     if (single && from.some(m => parsedQuests.some(entry => entry.from.includes(m)))) {
       report("The request specifies one quest")
@@ -603,7 +624,7 @@ export function applyQuestsAndSteers(x: {
     const chainQuest = aboutTarget ?? replyTarget ?? saidTarget ?? builtTarget ?? typedTarget ?? citeTarget ?? mentionedTarget
     const by = [...from].sort((a, b) => a.at - b.at).map(authorOf).find(Boolean)
     const hero = entry.leader
-    const small = x?.small === true && !hero && !campaign && !after.length
+    const small = x?.small === true && entry.evidence.length < 2 && !hero && !campaign && !after.length
     const wished = Math.min(...from.map(m => m.at))
     const priority = x && canPrioritize && from.every(m => openSources.has(m.id)) ? readPriority(x, true) : undefined
     const scoped = entry.evidence.length > 0
@@ -612,8 +633,12 @@ export function applyQuestsAndSteers(x: {
       ...priority,
       title, goal,
       ...(scoped && { sourceItems: entry.rows.map(({ note, key }) => ({ note, key })) }),
-      words: scoped && !single ? entry.evidence.map(e => e.quote)
-        : from.map((m, j) => entry.excerpts[j] || questWords(m)).filter(Boolean),
+      // The first words correspond to the keys in order, so each gets a numbered
+      // Angel wish. Retain the complete explicit one-quest instruction as well.
+      words: [
+        ...(scoped && (!single || entry.rows.length > 1) ? entry.evidence.map(e => e.quote) : []),
+        ...(!scoped || single ? from.map((m, j) => entry.excerpts[j] || questWords(m)).filter(Boolean) : []),
+      ],
       media: scoped && !single ? [...new Set(entry.evidence.flatMap(e => e.media))] : noteMedia(p, from), by,
       hero, ...(small && { small }), ...(Number.isFinite(wished) && { wished }),
       notes: from.map(m => m.id), near: 0,

@@ -54,7 +54,10 @@ try {
     for (const field of ["coverage", "items", "key", "note", "quote", "media", "group", "complete", "remaining", "campaign", "after"]) {
       assert.ok(text.includes('"' + field + '"'), field)
     }
-    assert.match(text, /one quest/)
+    assert.match(text, /sharing a release or verification into one quest with parallel builders/)
+    assert.match(text, /distinct ticket IDs, unrelated work and different approval boundaries/)
+    assert.match(text, /"separate quests"/)
+    assert.match(text, /"delivery"/)
     assert.match(text, /1-based/)
   }
   const items = [...tickets, tail].flatMap((ticket, i) => ticket.split(/(?<=\.) /).map((quote, j) => ({

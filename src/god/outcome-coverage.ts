@@ -20,6 +20,8 @@ export type Evidence = {
   quote: string
   media: string[]
   group: string
+  delivery: string
+  approval: string
   document: string
   text: string
   start: number
@@ -102,7 +104,8 @@ export function inventory(project: string, notes: Note[], noteOf: (id: unknown) 
       || /\p{L}$/u.test(quote) && /^\p{L}/u.test(text.slice(start + quote.length))
       || /\b(?:do not|don['’]t|never|n[ãa]o)\s+(?:[\p{L}-]+\s+){0,3}$/iu.test(prefix)) continue
     disposition([row], "pending", "No quest proposed")
-    available.set(key, { result: row, source: m, quote, media, group: hide(str(item.group)), document, text, start })
+    available.set(key, { result: row, source: m, quote, media, group: hide(str(item.group)),
+      delivery: str(item.delivery), approval: str(item.approval) || "none", document, text, start })
   }
 
   const remaining = Array.isArray(data.remaining) ? data.remaining : data.remaining ? [data.remaining] : []

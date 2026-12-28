@@ -22,7 +22,8 @@ const chat = section("conversation", "Track several outcomes from one message")
 check(chat, [
   /every workspace.*Send.*complete accepted request.*dictation and supplied documents/i,
   /no extra confirmation.*protected approvals/i,
-  /distinct requested outcome.*one quest.*optional/i,
+  /distinct requested outcome.*one quest.*parallel builders.*ticket IDs.*approval boundaries.*separate quests.*optional/i,
+  /Each linked outcome.*quest number and status.*proof for each result/i,
   /created.*unique.*ready.*waiting.*reused.*duplicate or replay/i,
   /unresolved item and reason.*Try again.*three attempts/i,
 ], [
@@ -43,7 +44,9 @@ check(section("planning", "Start or return later"), [
 check(section("quests", "Campaigns from chat"), [
   /more than five.*author and time.*no dependency/i, /ready.*parallel.*capacity.*model rules/i,
   /prerequisite.*shared file.*approval.*waiting/i,
-], ["src/god/outcome-coverage.ts", "src/engine/coverage-readiness.ts", "deploy/trials/god-outcome-coverage.ts"])
+  /sharing a release or check.*parallel builders.*own evidence/i, /36 scripted benchmark runs/,
+], ["src/god/outcome-grouping.ts", "deploy/tests/god-outcome-grouping.ts", "deploy/trials/god-shared-delivery.ts", "src/god/outcome-coverage.ts", "src/engine/coverage-readiness.ts", "deploy/trials/god-outcome-coverage.ts"])
+assert.match(read("docs/cut-a-wish.md"), /36 scripted engine runs.*completed runs.*27\.5 seconds.*91\.5 seconds.*10 versus 19 calls/)
 assert.match(section("quests", "How the plan changes"), /Leader splitting.*five-quest split limit.*original inventory/i)
 
 check(section("quests", "Verify ordinary Send after release"), [

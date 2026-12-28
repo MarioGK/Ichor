@@ -344,7 +344,7 @@ ${part("An earlier Leader took too long. Use what it found (hints, not orders) a
 ${x.on?.length ? `It builds on work that is not live yet. Plan it now, on top of that work; it is written the minute the other one is live. So take what these make for granted, and name in each brief what the builder has to look at first:
 ${x.on.map(o => `- Quest ${o.n}, ${o.title}: ${oneLine(o.plan?.summary ?? o.goal, 1_500)} Its work so far: origin/ichor/q${o.n}. Files: ${(o.files ?? []).slice(0, 40).join(", ")}`).join("\n")}
 ` : ""}Aim to go live in under 10 minutes from the wish. Budget 4 minutes for parallel edits, leaving time for combined proof, Angel, fixes and release. Keep the full scope and every required check.
-${PLAN_RULES}${compilerGuidance(p)}${allowCut ? `\n${splitRule(x.maxParts)}` : ""}
+${q.sourceItems && q.sourceItems.length > 1 ? "Keep this delivery together. Assign independent outcomes to parallel builders and require separate proof for each requested outcome.\n" : ""}${PLAN_RULES}${compilerGuidance(p)}${allowCut ? `\n${splitRule(x.maxParts)}` : ""}
 ${ASK_RULE}
 
 ${json(planJson(p, PLAN_JSON))}`

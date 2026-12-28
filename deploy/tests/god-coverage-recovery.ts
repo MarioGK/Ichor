@@ -41,7 +41,10 @@ try {
   const ready = quests.filter(q => coverageReadiness(q) === "ready").length
   assert.equal(reload(m).note, "done")
   assert.equal(reload(m).became?.also?.length, 30)
-  assert.equal(replies(m)[0]?.text, `Created 31 quests · ${ready} ready · ${31 - ready} waiting · 0 reused.\nNo unresolved items.`)
+  assert.equal(replies(m)[0]?.text, `Created 31 quests · ${ready} ready · ${31 - ready} waiting · 0 reused.\nLinked 31 outcomes.\n${many.map((quote, index) => {
+    const q = quests.find(q => q.words?.includes(quote))!
+    return `${index + 1} → Q${q.n} · ${q.state}`
+  }).join("\n")}\nNo unresolved items.`)
   apply(p, [m], answer(m, many), attempt)
   assert.equal(all("quest").length, 31)
 
