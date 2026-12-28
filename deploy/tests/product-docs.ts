@@ -253,6 +253,37 @@ assert.match(access, /deploy\/tests\/project-owner-controls\.ts/)
 assert.match(recovery, /pending and new questions.*sensitive approvals/)
 assert.match(recovery, /first valid answer wins.*stale reply/)
 assert.match(delivery, /Only the global owner sets the policy.*project Owner.*Update repository/)
+
+// Keep journey evidence separate from unrelated mentions of roles and missing proof.
+const accountJourney = access.split(/^##+ /m).find(part => part.includes("](../../deploy/angel-journey.ts)"))
+need(accountJourney, "Access must explain the isolated Angel journey")
+requireLinks("Access journey", accountJourney, ["src/access.ts", "src/member.ts", "deploy/angel-journey.ts", "deploy/tests/angel-journey.ts"])
+assert.match(accountJourney, /\]\(delivery\.md(?:#[^)]+)?\)/)
+assert.match(accountJourney, /second Member with the same permissions.*controlled poor connection/i)
+assert.match(accountJourney, /shared chat history.*first message/i)
+assert.match(accountJourney, /drafts stay private/i)
+assert.match(accountJourney, /neither Member can invite/i)
+assert.match(accountJourney, /project Owner can invite Members.*cancel pending Member invitations/i)
+assert.match(accountJourney, /only the global owner can invite Owners.*change roles/i)
+assert.match(accountJourney, /grants no access.*neither sign-in nor live membership/i)
+
+requireLinks("Delivery journey", delivery, [
+  "deploy/angel-journey.ts", "deploy/tests/angel-journey.ts", "deploy/journey-comparison.ts", "src/angel-review.ts",
+])
+const reviewJourney = delivery.split(/^## /m).find(part => part.includes("](../../deploy/journey-comparison.ts)"))
+need(reviewJourney, "Delivery must explain the journey comparison")
+for (const journey of [accountJourney, reviewJourney]) {
+  assert.match(journey, /isolated|synthetic|disposable/i)
+  assert.match(journey, /new Member/i)
+  assert.match(journey, /returning (?:project )?Owner/i)
+  assert.match(journey, /poor|shaky|slow|degraded|throttled/i)
+  assert.match(journey, /unavailable|missing evidence|unverified|not proven/i)
+  assert.match(journey, /\bexpected\b/i)
+  assert.match(journey, /regression/i)
+}
+assert.match(reviewJourney, /step/i)
+assert.match(delivery, /Flash Angel.*independent|independent.*Flash Angel/i)
+
 for (const row of [
   "| `workspace-home` | `#w/:workspace` | Owner, member |",
   "| `workspace-chat` | `#w/:workspace/chat` | Owner, member |",
