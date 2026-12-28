@@ -57,7 +57,8 @@ try {
       id: "proof-id", name: "Ichor", url, branch: "main", rule: "any", servers: [], push: "ask",
       models: { god: "", leader: "", party: "", judge: "", helper: "" },
     })
-    const on = save("server", { id: "local", ssh: null, on: true })
+    const on = save("server", { id: "local", ssh: null, on: true,
+      load: { at: Date.now(), online: true, cores: 8, load1: 0, freeGb: 16, totalGb: 32, diskGb: 100 } })
     const generated = await runIchorTypecheck(p, on, commit, tree)
     need(!("wait" in generated), `independent compiler wait: ${JSON.stringify(generated)}`)
     const receipt = generated as Proof
