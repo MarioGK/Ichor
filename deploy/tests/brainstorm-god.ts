@@ -66,6 +66,7 @@ if (!home) {
   assert.match(prompt, /never assume access to another workspace’s reports/)
   assert.match(prompt, /explicit confirmation before dropping its work/)
   assert.match(prompt, /reviewOnly=true/)
+  assert.match(prompt, /"search":/)
   const long = planningPrompt({ ...ready, turns: [
     ...ready.turns.slice(0, -1).map(t => ({ ...t, text: "x".repeat(18_000) })), ready.turns.at(-1)!,
   ] }, [a, b], true, ["x".repeat(8000), "x".repeat(8000)], "t".repeat(59_900) + "final spoken choice")
@@ -97,7 +98,7 @@ if (!home) {
 case "$1 $2" in
  "auth session") echo '{"sessionId":"test","token":"local-only"}' ;;
  "mcp url") echo '{"url":"http://127.0.0.1:${api.port}/mcp"}' ;;
- "thread show") cat "$HOME/answer" ;;
+ "thread show") if [ "$3" = "planning-3" ]; then cat "$HOME/lookup"; else cat "$HOME/answer"; fi ;;
  "thread settle") exit 0 ;;
  *) exit 1 ;;
 esac
@@ -134,9 +135,20 @@ esac
     assert.match(launches[0]!.message, /local-evidence-harbor/)
     assert.match(launches[0]!.message, /local-evidence-quarry/)
     assert.doesNotMatch(launches[1]!.message, /local-evidence|quarry/)
+    // A private query must fail closed. Give the same turn a chance to answer without a web citation.
+    writeFileSync(home + "/lookup", JSON.stringify({ thread: { status: "completed", runCount: 1, link: "", updatedAt: new Date().toISOString() },
+      messages: [{ role: "assistant", text: JSON.stringify({ search: "harbor reconnects" }) }] }))
+    const fallback = await brainstorm(draft, owner)
+    assert.equal(launches.length, 4)
+    assert.equal(fallback.phase, "ideas")
+    assert.deepEqual(fallback.sources, [])
+    assert.match(launches[3]!.message, /Public excerpts: \[\]/)
+    assert.match(launches[3]!.message, /Next phase: ideas/)
+    assert.deepEqual(launches[3]!.modelSelection, launches[2]!.modelSelection)
+    console.log("A blocked search stayed in the same phase and discarded unverified links.")
     assert.equal(all("quest").length + all("message").length + all("todo").length, 0)
     assert.equal(a.god, undefined)
-    console.log("Two private plan-mode launches used the God model, scoped evidence and zero quests, messages or to-dos.")
+    console.log("Private plan-mode launches used the God model, scoped evidence and zero quests, messages or to-dos.")
 
     // Follow a complete owner interview through the real service and engine.
     const { planning } = await import("../../src/planning.ts")

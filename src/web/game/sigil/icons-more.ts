@@ -15,7 +15,7 @@ export type ExtendedUiIconName =
   // Navigation & panels (6)
   | "up" | "home" | "sidebar" | "expand" | "collapse" | "more"
   // Game & destinations (6)
-  | "citadel" | "judge" | "history" | "room" | "workspace" | "folder"
+  | "judge" | "history" | "room" | "workspace" | "folder"
   // Composer & media (7)
   | "mention" | "reply" | "quote" | "play" | "waveform-stop" | "upload" | "download"
   // Quest & execution lifecycle (11)
@@ -101,17 +101,6 @@ export const EXTENDED_UI_SHAPES: Record<ExtendedUiIconName, readonly Shape[]> = 
     ⠀⠀⠀⠀⠀⠀⢀⣀⣀⣀⣀⡀⠀⠀⠀⠀⠀⠀
     ⠀⠀⠀⠀⠀⠀⣿⣿⣿⣿⣿⣿⠀⠀⠀⠀⠀⠀
     ⠀⠀⠀⠀⠀⠀⠈⠉⠉⠉⠉⠁⠀⠀⠀⠀⠀⠀
-  `),
-  citadel: pixelIcon(`
-    ⠀⠀⠀⠀⠀⠀⢀⣴⣿⣿⣦⡀⠀⠀⠀⠀⠀⠀
-    ⠀⠀⠀⠀⠀⠀⣿⣿⣿⣿⣿⣿⠀⠀⠀⠀⠀⠀
-    ⠀⢠⣶⣶⡄⠀⣿⣿⣿⣿⣿⣿⠀⢠⣶⣶⡄⠀
-    ⠀⢸⣿⣿⡇⠀⣿⣿⣿⣿⣿⣿⠀⢸⣿⣿⡇⠀
-    ⠀⢸⣿⣿⣷⣴⣿⣿⣿⣿⣿⣿⣦⣾⣿⣿⡇⠀
-    ⠀⢸⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡇⠀
-    ⠀⢸⣿⣿⣿⣿⣿⡏⠀⠀⢹⣿⣿⣿⣿⣿⡇⠀
-    ⣠⣾⣿⣿⣿⣿⣿⡇⠀⠀⢸⣿⣿⣿⣿⣿⣷⣄
-    ⢿⣿⣿⣿⣿⣿⣿⠇⠀⠀⠸⣿⣿⣿⣿⣿⣿⡿
   `),
   judge: pixelIcon(scalesPixels),
   history: pixelIcon(`

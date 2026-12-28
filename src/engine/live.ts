@@ -1,4 +1,5 @@
 /** Step 6: is it live, does the page open, and back when it is broken. */
+import { wakeEngine } from "../hear.ts"
 import { git } from "../git.ts"
 import { currentTarget, releaseVersion, versionKey } from "./release-version.ts"
 import { hide } from "../secret.ts"
@@ -77,10 +78,10 @@ export function afterLive(p: Project, q: Kept, historical = false, verify = git)
       const opened = !!r && r.tried.checks.some(c => c.what === "page" && c.ok)
         && r.tried.checks.every(c => (c.what !== "page" && c.what !== "signin") || c.ok)
         && (!trying.own(now) || (r.tried.how === "browser" && r.tried.checks.some(c => c.what === "signin")))
-      for (const o of all_) await checkPagesAndDeliver(now, o, opened)
+      await checkReleasePages(now, all_, opened)
       if (r && all_.length && currentTarget(now)) {
         const recovered = await recoverIncluded(now, commit, r.tried, verify)
-        for (const o of recovered ?? []) await checkPagesAndDeliver(now, o, true)
+        if (recovered) await checkReleasePages(now, recovered, true)
       }
       if (r?.soft.length && currentTarget(now) && all_.some(o => fresh(o)?.state === "delivered")) {
         tellChat(`live-check-${p.id}-${commit}`, p.id, hide(liveTry.softNotice(all_, r.soft)), { ownerOnly: true })
@@ -108,7 +109,7 @@ export async function giveBack(p: Project, group: Kept[], saw: string[]): Promis
     if (now?.state !== "going") continue
     goingState.delete(q.id)
     const clean_: Partial<Kept> = { earlier: rememberRange(now), pushed: undefined, base: undefined, tip: undefined, broke: undefined, backWanted: undefined, tested: undefined, provedCommit: undefined, judge: undefined, short: undefined, moved: undefined, why: undefined, train: undefined }
-    const ev: Event = { what: "back", n: now.round, cause: "fault", why: saw.join(" ") }
+    const ev: Event = { what: "back", n: now.round, cause: "fault", repairSource: "live", why: saw.join(" ") }
     if ("why" in b) stuck(now, `It broke the live page and is taken back: ${saw.join(" ")} Its work could not be put on its own branch again${b.err ? ` (${b.err.slice(0, 300)})` : ""}.`, "live", clean_, ev)
     // One of several: which one it was shows when each goes live alone.
     else if (!one) writeQuest(now, { ...clean_, commit: b.head, alone: true, state: get("project", p.id)?.push === "ask" ? "push?" : "pushing" }, ev)
@@ -127,7 +128,7 @@ export async function backTick(p: Project) {
   const c = p.backCheck
   if (!c || !p.live) return
   const quests = c.quests.map(n => ({ n })), say = (well?: boolean) => {
-    const now = get("project", p.id)
+    const now = currentTarget(p)
     if (now?.backCheck?.commit !== c.commit) return
     save("project", { ...now, backCheck: undefined })
     // The owner took it back: the quest says that the live page runs without it.
@@ -135,6 +136,7 @@ export async function backTick(p: Project) {
     tellChat(`takeback-${p.id}-${c.commit.slice(0, 12)}`, p.id, c.asked ? liveTry.takenOut(c.quests[0]!, well === undefined ? "unseen" : well ? "well" : "bad") : liveTry.takenBack(quests, c.saw, well))
   }
   const res = await probe.running(p.live), runs = "commit" in res ? res.commit.trim().toLowerCase() : ""
+  if (currentTarget(p)?.backCheck?.commit !== c.commit) return
   if (runs.length >= 7 && c.commit.startsWith(runs)) { const r = await liveTry.tryLive(p, p.tried); return say(!r.hard.length) }
   if (Date.now() - c.at > liveTry.tryTiming.checkMs) return say()
   await Bun.sleep(liveTiming.pollMs)
@@ -145,6 +147,24 @@ export async function baseline(p: Project) {
   const r = await liveTry.tryLive(p)
   const now = get("project", p.id)
   if (now && !now.tried && liveTry.clear(r.tried, trying.own(now))) save("project", { ...now, tried: { ...r.tried, commit: "" } })
+}
+
+// Share the release check, but keep each quest's page results and timeout.
+// A quest with many pages keeps its existing fan-out and runs on its own.
+async function checkReleasePages(p: Project, group: readonly Kept[], verified: boolean) {
+  let start = 0
+  while (start < group.length) {
+    let end = start, pages = 0
+    while (end < group.length) {
+      const count = group[end]!.proofs?.filter(pr => pr.what.page && pr.state !== "ok").length ?? 0
+      if (end > start && pages + count > 6) break
+      pages += count
+      end++
+    }
+    const outcomes = await Promise.allSettled(group.slice(start, end).map(q => checkPagesAndDeliver(p, q, verified)))
+    for (const result of outcomes) if (result.status === "rejected") throw result.reason
+    start = end
+  }
 }
 
 /** Opens any `page` proofs on the workspace's live host (at most 10s, never stops delivery), then delivers. */
@@ -169,10 +189,9 @@ export async function checkPagesAndDeliver(p: Project, q: Quest, verified = fals
       pr.what.page && pr.state !== "ok" ? { ...pr, state: "none" as const, why: "It took too long." } : pr,
     )
     const after = tracking(p, now)
-    if (!after || after.proofs !== proofs) return
+    if (!after || after.proofs !== proofs || (after.commit && requestedBack(p, after.commit))) return
     save("quest", { ...after, proofs: updated } as Kept)
-  }
-  if (now.commit && requestedBack(p, now.commit)) return
+  } else if (now.commit && requestedBack(p, now.commit)) return
   return deliver(p, now, verified ? "live" : undefined)
 }
 
@@ -252,7 +271,15 @@ export async function going(p: Project, q: Kept, run = git) {
   if (never && (manualOnly || now.recoveredRelease === commit)) return stuck(now, never, "live")
   if (never) return rollbackRelease(curProj, commit, [never])
 
-  goingState.set(q.id, { at: Date.now(), seen: older, checked: older && older === cached ? prev?.checked : started, answered: "commit" in res })
+  const observed = { at: Date.now(), seen: older, checked: older && older === cached ? prev?.checked : started, answered: "commit" in res }
+  goingState.set(q.id, observed)
+  // An engine tick just before the next probe would add a whole tick of latency.
+  // Wake the normal queue at the deadline, without probing a failed host more often.
+  if (observed.answered && observed.at - pushed < 30_000 && liveTiming.pollMs >= 3_000) {
+    setTimeout(() => {
+      if (goingState.get(q.id) === observed && tracking(proj, q)) wakeEngine()
+    }, 3_000).unref()
+  }
   const host = hostOf(curProj.live)
   if ("commit" in res) {
     const running = res.commit.trim().toLowerCase().slice(0, 9)

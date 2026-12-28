@@ -2,12 +2,11 @@
  * Honest plain-English time estimates (ETA) for open quests.
  */
 import { asOf, estimateWithBehind, ETA_STEP_MS, type Forecast, type FullEstimate } from "../eta.ts"
-import { inferCause } from "../history.ts"
-import type { Happened, Quest, Task } from "../types.ts"
+import { detectLonger } from "./eta-delay.ts"
+import type { Quest, Task } from "../types.ts"
 import { clip, MAX_SENTENCE, openWait, type EtaOpts, type QuestEta, type StepEta, type Usual } from "./shared.ts"
 import { STEP_LABELS } from "./steps.ts"
 
-const TEN_MIN_MS = 10 * 60_000
 const TOO_EARLY = "Too early to say"
 
 /** Bump when the estimator or its displayed promise changes. */
@@ -81,20 +80,6 @@ export function displayedFinish(shown: EtaPresentation | undefined, at: number):
   return forecastClock(at) + minutes * 60_000
 }
 
-function delayReason(e: Happened, firstPlan?: number): string | undefined {
-  if (e.what === "back" || e.what === "again" || e.what === "lost") {
-    const cause = inferCause(e)
-    if (cause === "merge") return "other work had to be joined"
-    if (cause === "server") return "a server stopped answering"
-    if (cause === "limit") return "a model reached its limit"
-    if (e.what === "back" && cause === "fault") return "the Angel found something"
-    if (e.what === "again" && e.who === "leader") return "a new plan was needed"
-    if (e.what === "again" && e.cause === "fault" && e.who === "check") return "a check found a problem"
-  }
-  if (e.what === "waits" && e.cause === "limit") return "a model reached its limit"
-  if (e.what === "planned" && firstPlan !== undefined && e.at > firstPlan) return "a new plan was needed"
-}
-
 function changes(
   q: Quest, tasks: Task[], forecast: Forecast, est: FullEstimate,
   shown: EtaPresentation, issued: number, previous: EtaOpts["previous"],
@@ -103,10 +88,8 @@ function changes(
   if (finish === undefined || q.wait?.owner) return {}
   const events = (q.events ?? []).filter(e => e.at <= issued).sort((a, b) => a.at - b.at)
   const last = events.at(-1)
-  const firstPlan = events.find(e => e.what === "planned")?.at
-  const waitReason = "it waits for another quest"
+  const longer = detectLonger(q, tasks, forecast, est, forecastClock(issued), issued)
   let revision: QuestEta["revision"]
-  let longer: string | undefined
 
   // Reprice both states on the same clock. Crossing a formatter tick or simply
   // spending time in a step cannot create a revision.
@@ -132,13 +115,11 @@ function changes(
       const current = forecastClock(issued)
       if (fromAt !== toAt && Math.abs(jump) >= 60_000 &&
         (current === last.at ? after : snapshot(last.at, current))?.middleMs === est.middleMs) {
-        const single = events.at(-2)?.at !== last.at
-        const reason = jump > 0 && single
-          ? last.what === "waits" && last.cause === "quest" && after.waitsForQuestN !== undefined
-            ? waitReason : delayReason(last, firstPlan)
-          : undefined
+        // A current dependency can explain the overall delay without causing this revision.
+        const matches = est.waitsForMs === undefined || (last.what === "waits" && last.cause === "quest")
+        const reason = jump > 0 && matches && events.at(-2)?.at !== last.at
+          ? longer?.replace(/^Takes longer: /, "") : undefined
         revision = { fromAt, toAt, ...(reason && { reason }) }
-        if (reason && (last.what === "back" || (jump >= TEN_MIN_MS && jump >= 0.2 * before.middleMs))) longer = "Takes longer: " + reason
       }
     }
   }
@@ -157,20 +138,6 @@ function changes(
     if (revision?.fromAt !== fromAt || revision.toAt !== finish) return { revision: { fromAt, toAt: finish } }
   }
 
-  // Preserve the existing warning for an active prerequisite or second Angel
-  // round only while the delay is supported by that wait or return event.
-  if (!revision && est.waitsForMs && est.waitsForMs >= TEN_MIN_MS && est.waitsForMs >= 0.2 * (est.middleMs - est.waitsForMs)) {
-    longer = "Takes longer: " + waitReason
-  }
-  if (!revision && q.round > 1 && q.state === "judging" && last?.what === "judge") {
-    const back = events.findLast(e => e.what === "back" || e.what === "planned" || e.what === "again")
-    if (back?.what === "back") {
-      const before = snapshot(back.at - 1, back.at)
-      const after = snapshot(back.at, back.at)
-      const reason = delayReason(back)
-      if (before && after && reason && after.middleMs > before.middleMs) longer = "Takes longer: " + reason
-    }
-  }
   return { ...(revision && { revision }), ...(longer && { longer }) }
 }
 
