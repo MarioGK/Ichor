@@ -120,7 +120,7 @@ function prune(now = Date.now()) {
   if (s && (stale || s.limits?.some(x => x.until <= now))) persist(now)
 }
 
-function limitUntil(m: string, now: number): number | undefined {
+export function limitUntil(m: string, now: number): number | undefined {
   const k = modelKey(m)
   if (!k) return undefined
   let best: number | undefined
@@ -251,6 +251,12 @@ const tierWord = (tier: Tier) => tier === "judge" ? "Angel" : tier
 export function pick(p: Project, tier: Tier, x: { small?: boolean; routineFlash?: boolean; wanted?: string; own?: Partial<Record<Tier, string>>; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; skip?: ReadonlySet<string>; eligible?: (model: string) => boolean } = {}): { model: string } | Wait {
   const now = Date.now()
   prune(now)
+  return selectModel(p, tier, x, m => limitUntil(m, now), m => atCapacity(m, now))
+}
+
+/** Same selection for a preview, without pruning limits or touching capacity state. */
+export function selectModel(p: Project, tier: Tier, x: NonNullable<Parameters<typeof pick>[2]>,
+  limit: (model: string) => number | undefined, capacity: (model: string) => number | undefined): { model: string } | Wait {
   const list = allowedFor(p, tier).filter(m => !deepSeek(m) || (tier === "judge" && isFlash(m)))
   const first = p.models[tier]
   const own = x.own?.[tier]?.trim() || undefined
@@ -260,7 +266,7 @@ export function pick(p: Project, tier: Tier, x: { small?: boolean; routineFlash?
   const routineFlash = x.routineFlash && isFlash(want) && allow(p, tier, want) === want
   if (deepSeek(want) && !isFlash(want) && !(tier === "party" && (x.small === true || routineFlash)))
     return { wait: `Choose another model for the ${tierWord(tier)}. DeepSeek needs a small everyday quest or eligible routine work on an allowed Flash route.`, cause: "owner", owner: true }
-  const until = (m: string) => limitUntil(m, now) ?? atCapacity(m, now)
+  const until = (m: string) => limit(m) ?? capacity(m)
   const permitted = (m: string) => !x.skip?.has(m) && (!x.eligible || x.eligible(m))
   const free = (m: string) => !until(m) && permitted(m)
   const avoided = new Set(x.avoid)
@@ -292,7 +298,7 @@ export function pick(p: Project, tier: Tier, x: { small?: boolean; routineFlash?
       : []
     const borrowed = pool.find(free)
     if (borrowed) return { model: borrowed }
-    if ([want, ...list, ...pool].some(m => atCapacity(m, now))) return busy
+    if ([want, ...list, ...pool].some(m => capacity(m))) return busy
     if ([...list, ...pool].some(m => !until(m) && !permitted(m))) {
       return { owner: false, cause: "room", wait: `No eligible stand-in model is available for the ${tierWord(tier)} right now. Check the provider settings or server availability, or wait for the chosen model.` }
     }
@@ -300,7 +306,7 @@ export function pick(p: Project, tier: Tier, x: { small?: boolean; routineFlash?
   }
   const alt = chosen
   if (alt && free(alt)) return { model: alt }
-  if (atCapacity(alt ?? want, now)) return busy
+  if (capacity(alt ?? want)) return busy
   if (alt && !until(alt) && !permitted(alt)) {
     return { owner: false, cause: "room", wait: `The stand-in model ${alt} is not eligible for the ${tierWord(tier)} on the available servers.` }
   }

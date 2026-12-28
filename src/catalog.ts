@@ -698,14 +698,21 @@ export function canRun(server: string | Pick<Server, "id">, modelStr: string): b
   return !providerKnownElsewhere
 }
 
+/** Shared by the order and read-only favorite previews. */
+export function changedStars(base: readonly string[], key: string, on: boolean): string[] {
+  if (on && !modelRouteAllowed(key)) throw new Error(OPEN_CODE_CHOICE)
+  const next = on ? [...new Set([...base, key])] : base.filter(k => k !== key)
+  if (next.length > 200) throw new Error("Too many starred models.")
+  return next
+}
+
 /** Updates the owner's starred models in settings. Seeds from current server favourites on first edit. */
 export function setStar(key: string, on: boolean): string[] {
   if (on && !modelRouteAllowed(key)) throw new Error(OPEN_CODE_CHOICE)
   const cur = get("settings", "main")
   if (!cur) throw new Error("Settings are not ready.")
   const base = Array.isArray(cur.stars) ? [...cur.stars] : modelList().models.filter(m => m.star).map(m => m.key)
-  const next = on ? [...new Set([...base, key])] : base.filter(k => k !== key)
-  if (next.length > 200) throw new Error("Too many starred models.")
+  const next = changedStars(base, key, on)
   save("settings", { ...cur, stars: next })
   return next
 }

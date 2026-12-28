@@ -3,6 +3,7 @@
 import { splitModel } from "./model-words.ts"
 
 const unavailable = new Map<string, number>()
+export const capacityUntil = (model: string) => unavailable.get(splitModel(model).key)
 export function atCapacity(model: string, now = Date.now()) {
   const key = splitModel(model).key
   const until = unavailable.get(key)
