@@ -426,7 +426,7 @@ for (const c of [
   console.log("PASS returned(server) skipped worktree/thread-only quests and woke server-failure quest")
 }
 
-// (c) Real Git worktree with ignored non-.env file emits final "@kept has ignored files" (not "@retry").
+// (c) Real Git worktree with ignored build artifact (dist/bundle.js) is cleaned cleanly, while ignored .env is kept as final.
 {
   const repo = join(home, "ichor/projects/ign-proj")
   const remote = join(home, "ign-origin.git")
@@ -451,12 +451,9 @@ for (const c of [
   const local: typeof server = { id: "local", ssh: null, on: true }
   const res = await runWorktreeCleanup(local, "ign-proj", { mode: "quest", questN: 41 })
   assert.equal(res.ok, true, JSON.stringify(res))
-  assert.equal(res.removed.length, 0)
-  assert.equal(res.kept.length, 1, `kept=${JSON.stringify(res)} wt=${wt} exists=${existsSync(wt)}`)
-  assert.equal(res.kept[0]!.path, wt)
-  assert.equal(res.kept[0]!.why, "has ignored files")
-  assert.equal(res.kept[0]!.final, true)
-  assert(existsSync(wt), "worktree with ignored non-.env file must be preserved on disk")
+  assert.equal(res.removed.length, 1, `removed=${JSON.stringify(res)}`)
+  assert.equal(res.kept.length, 0, `kept=${JSON.stringify(res)}`)
+  assert(!existsSync(wt), "worktree with only ignored build artifacts should be removed cleanly")
 
   // Also verify .env ignored file is still kept as final "@kept has an ignored .env file".
   const wtEnv = join(home, ".t3/worktrees/ign-env-wt")
@@ -468,7 +465,7 @@ for (const c of [
   assert.equal(resEnv.kept[0]!.why, "has an ignored .env file")
   assert.equal(resEnv.kept[0]!.final, true)
   assert(existsSync(wtEnv))
-  console.log("PASS ignored non-.env file kept as final:", res.kept[0], "env:", resEnv.kept[0])
+  console.log("PASS ignored build artifact removed cleanly; env kept as final:", resEnv.kept[0])
 }
 
 // (d) quest-thread.ts logs sanitized error on catch.

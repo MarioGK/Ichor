@@ -2040,7 +2040,7 @@ async function reallyLook(r: Run): Promise<Look> {
   return { state: "done", text, link, runCount, updatedAt, ...(d.thread.settled && { settled: true }) }
 }
 
-export type Settled = { ok: boolean; why?: string }
+export type Settled = { ok: boolean; why?: string; gone?: true }
 
 /** Puts a finished thread out of the way in T3 Code. A running one stays. A missing thread counts as settled. */
 export async function settle(r: Pick<Run, "server" | "thread"> & Partial<Run>, s?: Server): Promise<Settled> {
@@ -2049,7 +2049,7 @@ export async function settle(r: Pick<Run, "server" | "thread"> & Partial<Run>, s
     if (x.lost) return { ok: false, why: "Settlement outcome unavailable" }
     if (x.ok) return { ok: true }
     const why = short(x)
-    if (GONE.test(said(x))) return { ok: true }
+    if (GONE.test(said(x))) return { ok: true, gone: true }
     console.warn(`The thread ${r.thread} on ${r.server} is not settled:`, why)
     return { ok: false, why }
   } catch (e) {

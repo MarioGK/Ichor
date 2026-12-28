@@ -2,7 +2,7 @@
 import { checkout, writeCleanup } from "./repair-admission.ts"
 import { cleanRepair, type Repair, type RepairOutcome } from "./repair-cleanup.ts"
 import { questSnapshot } from "./quest-thread-snapshot.ts"
-import { readQuestInventory } from "./quest-thread-inventory.ts"
+import { fastListThreads, readQuestInventory } from "./quest-thread-inventory.ts"
 import { inspectHost, settleMember, sweepFolders } from "./cleanup-capacity.ts"
 import { withQuestThread } from "./thread-pending.ts"
 import { hasLiveDescendant, liveSnapshot, poolLimit } from "./threads.ts"
@@ -501,7 +501,7 @@ export async function sweepQuestServers(p: Project, n: number, valid: () => bool
       for (const s of aliases) {
         if (!valid()) return
         if (!online(s)) continue
-        const list = await (members.length ? readQuestInventory(s, p, "initial") : t3.listThreads(s, p)).catch(() => undefined)
+        const list = await (members.length ? readQuestInventory(s, p, "initial") : fastListThreads(s, p)).catch(() => undefined)
         if (list && online(s)) return { s, list }
       }
     })
@@ -551,7 +551,7 @@ export async function sweepQuestServers(p: Project, n: number, valid: () => bool
     }
     if (recovery) return left
     const candidates = list.filter(t => t.title.startsWith(prefix) && !t.settled && !repairs.has(t.threadId))
-    const failures = await poolLimit(candidates, 3, t => settleMember(async () => {
+    const failures = await poolLimit(candidates, 6, t => settleMember(async () => {
       if (!current()) return
       const id = t.threadId
       const retained = held()
@@ -798,7 +798,10 @@ async function finishCleanup(q: Quest, opts: { once?: boolean; after?: (retained
   const tries = (latest.cleanup?.tries ?? 0) + 1
   const normal = hasRetryable ? cleanupTiming.waits[tries - 1] : undefined
   const transient = left.some(transientLeftOver)
-  const waitMs = normal !== undefined && tries <= 3 && transient ? Math.min(normal, 2_000 * tries) : normal
+  const fastWaits = [2_000, 5_000, 15_000, 30_000, 60_000]
+  const waitMs = normal !== undefined && transient && tries <= fastWaits.length
+    ? Math.min(normal, fastWaits[tries - 1]!)
+    : normal
   if (waitMs === undefined && opts.after) {
     if (!stillOver(start)) return
     await opts.after(result.retained)
