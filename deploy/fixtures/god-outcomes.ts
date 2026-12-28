@@ -22,7 +22,8 @@ const tickets = [
 export function godOutcomes() {
   const outcomes = tickets.flatMap(([group, ...requests], i) => requests.map((quote, j) => ({
     ticket: i + 1, key: `t${i + 1}-${j + 1}`, group, quote,
-    title: quote.slice(0, -1),
+    // Campaign prompts end the sibling title list with a period. Keep titles distinct from source quotes.
+    title: `${quote.slice(0, -1)} (${group})`,
   })))
   const lines = tickets.map(([group, ...requests], i) =>
     (tickets[i - 1]?.[0] === group ? "" : `Grupo ${group}\n`) + `${i + 1}. ${requests.join(" ")}`)
