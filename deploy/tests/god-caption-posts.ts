@@ -104,7 +104,7 @@ export const captionMotionObserver = String.raw`(() => {
           s.between.text < s.between.opacity && s.rest.text === 1 && s.spark.sparks.some(x => x > 0)))
         throw Error('Missing hop, spark or text movement')
     } else if (kind === 'flag' && (!near(s.arrival.tx,width*1.05,1) || !near(s.overshoot.tx,-width*.05,1)))
-      throw Error('Incorrect flag slide')
+      throw Error('Incorrect flag slide '+JSON.stringify({width,arrival:s.arrival.tx,overshoot:s.overshoot.tx}))
     else if (kind === 'header-in' && !(s.arrival.bodyY > 5 && near(s.overshoot.bodyY,-2)))
       throw Error('Missing busy header movement')
     else if (kind === 'fold' && !(Math.abs(s.fold.tx)+Math.abs(s.fold.ty) > 1 ||
@@ -147,7 +147,12 @@ export const captionMotionObserver = String.raw`(() => {
     // transitions (especially exits) still need their sweep before first paint.
     const sweep = () => {
       const saved = animations.map(a => a.currentTime)
+      // A live flag may already have finished by the time the inspector
+      // seeks it. Pin its clock while resolving the percentage transforms.
+      const slide = animations.find(a => a.animationName === 'god-cap-flag-in')
+      const finished = slide?.playState === 'finished'
       try {
+        slide?.pause()
         const points = {}
         for (const [phase,time] of Object.entries(run.times)) points[phase] = record(run,phase,time)
         verify(kind,points,node.offsetWidth)
@@ -155,6 +160,10 @@ export const captionMotionObserver = String.raw`(() => {
         entry.error = String(e)
       } finally {
         animations.forEach((a,i) => { if (a.playState !== 'idle') a.currentTime = saved[i] ?? 0 })
+        if (slide && slide.playState !== 'idle') {
+          if (finished) slide.finish()
+          else slide.play()
+        }
       }
     }
     try {
@@ -715,6 +724,15 @@ const observer = String.raw`(() => {
       reading:reading(), scroll:one('.gchat .chat')?.scrollTop, overflow:document.documentElement.scrollWidth-innerWidth}
   }
   window.sample = sample
+  // A row can paint after our rAF callback and be removed by its watchdog
+  // before the next one. Retain the same pixel-checked frame on a driver poll.
+  window.postedArtwork = id => {
+    if (window.samples.some(f => f.artwork.includes(id))) return true
+    const frame = sample()
+    if (!frame.artwork.includes(id)) return false
+    window.samples.push(frame)
+    return true
+  }
   window.resetFrames = () => { window.samples=[]; window.startTime=performance.now(); window.phase='arrival' }
   window.resetFrames()
   function tick() { if(window.samples.length<1600) window.samples.push(sample()); requestAnimationFrame(tick) }
@@ -992,12 +1010,23 @@ async function reproduce(p: PageHandle, s: Session, width: number, flag: boolean
   const { check, shot, finish } = evidence(p,width,(flag ? "E" : "A") + i)
   const entranceKind = flag ? "flag" : "card"
   await p.eval(`window.resetFrames(); window.liveEntrance=${JSON.stringify(detailed ? entranceKind : null)}`)
-  const before = await current(p)
   let q: Identity | undefined
   try {
+    // snapshotRect can complete before WPE delivers its first display tick.
+    // Warm the actual frame clock before starting the short-lived row effect.
+    if (p.engine === "webkit") {
+      await p.waitFor('window.samples.length >= 2 && document.fonts.status === "loaded"',
+        "foreground frames before post", 8000)
+      await p.eval("window.resetFrames()")
+    }
+    const before = await current(p)
     if (detailed && !flag) await pauseReading(p)
     q = await s.post(i)
     await p.waitFor(`document.querySelector("${cap}")?.dataset.quest === ${JSON.stringify(q.id)}`, "post " + i, 4500)
+    // Let the row paint before screenshot seeks or PNG encoding can monopolize
+    // WebKit's rendering thread. The live entrance is recorded in parallel.
+    await p.waitFor(`window.postedArtwork(${JSON.stringify(q.id)})`,
+      "drawn posted artwork "+q.id,3500).catch(error => check(false,String(error)))
     if (detailed) {
       // Require actual playback as well as the helper's keyframe sweep.
       await p.waitFor(`window.captionPlaying(${JSON.stringify(q.id)}, "${entranceKind}")`,
@@ -1078,8 +1107,6 @@ async function reproduce(p: PageHandle, s: Session, width: number, flag: boolean
       await p.waitFor('document.querySelector("[data-god-caption]:not([data-god-caption=details])")',"collapsed details",2000)
       await phase(p,"settled")
     }
-    await p.waitFor(`window.samples.some(f => f.artwork.includes(${JSON.stringify(q.id)}))`,
-      "drawn posted artwork "+q.id,3500).catch(error => check(false,String(error)))
     await p.eval('window.phase="closing"')
     if (flag && detailed) await swipe(p)
     else await tap(p,dismiss,width)

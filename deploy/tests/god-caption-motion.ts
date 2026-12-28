@@ -61,7 +61,11 @@ function fixture(peak: number) {
     liveEntrance: null as string | null,
     sampleCaptionMotion: (_phase: string) => false,
     captionPlaying: (_id: string, _kind: string) => false,
-    sample: () => ({ tx: animation.currentTime === 0 ? 105 : animation.currentTime === 286 ? peak : 0, ty: 0, scale: 1 }),
+    sample: () => {
+      // Model time passing between a seek and reading the rendered matrix.
+      const time = animation.currentTime + (animation.playState === "running" ? 16 : 0)
+      return { tx: time === 0 ? 105 : time === 286 ? peak : 0, ty: 0, scale: 1 }
+    },
   }
   const inject = new Function("window", "document", "MutationObserver", "requestAnimationFrame",
     "getComputedStyle", "DOMMatrix", captionMotionObserver)
@@ -87,6 +91,7 @@ function fixture(peak: number) {
   assert.equal(page.captionPlaying("one","flag"), true)
   assert.equal(page.captionMotion[1]?.samples.length, 4)
   assert.equal(animation.currentTime, 25)
+  assert.equal(animation.playState, "running")
   page.sampleCaptionMotion("settled")
   assert.deepEqual(page.captionMotion.map(e => e.occurrence), [1, 2])
   assert.doesNotThrow(() => JSON.stringify(page.captionMotion))
