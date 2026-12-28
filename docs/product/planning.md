@@ -32,7 +32,11 @@ Opening or editing the copy sends nothing. Tap **Brainstorm** when ready, then [
 
 The [God](../../src/god/brainstorm-turn.ts) challenges the idea by default. Tap a suggestion, keep your original approach or write your own answer. You have the final say. Ask for more evidence or change direction at any point before Start. A decision can settle several doubts. At review, open **Revisit choices** and tap an alternative to draft a comparison request. Edit it or send it with **Reply**.
 
-Read the question and its trade-off first. Ask for 3–9 alternatives in your own words, including seven or eight. The [planner question](../../src/web/game/brainstorm-parts.tsx) uses a compact list, a gallery for previews or a comparison for trade-offs. Markdown and safe HTML can explain each option. A recommendation is optional. Tap one plain answer label for a single choice, select several when offered and tap **Reply** once, or write your own answer. If disconnected, keep the draft open and check the saved turns after reconnecting before replying again.
+Read the question and its trade-off first. Ask for 3–9 alternatives in your own words, including seven or eight. The [planner question](../../src/web/game/brainstorm-parts.tsx) uses a compact list, a gallery for previews or a comparison for trade-offs. Markdown and safe HTML can explain each option. The available panel, number of choices and length of each example determine how many fit across. Short examples can share a row and short pros and cons sit side by side when they fit. Long labels wrap and detailed examples can stack.
+
+**Recommended** is a suggestion. A check marks your selection without moving the label. Tap a plain answer label to send a single choice immediately. When several are allowed, the selected count appears in the button. For example, tap **Send 2 selected** once for two choices. The button stays in reach on tall questions and returns to the question while you type or when space is tight. Send your written alternative with **Reply** or clear the text before sending selections. After reconnecting, check the saved turns in your private draft before replying again.
+
+See [choice rendering](../../src/web/game/question-options.tsx), [responsive styles](../../src/web/game/question-options.css), [action positioning](../../src/web/game/question-actions.ts), [planner reply handling](../../src/web/game/brainstorm.tsx), [layout checks](../../deploy/tests/adaptive-layout.ts) and [reply delivery](../../deploy/tests/adaptive-page.ts).
 
 | Phase | What to look for |
 | --- | --- |
@@ -92,7 +96,7 @@ Open the saved plan again to see the delivery count, current status and short re
 
    > Q140-RUN — Private practice for an imaginary paper garden. Ask me one multiple-choice question titled Q140-RUN. Let me select several of these nine colours. Use each name as its plain answer label and show its #RRGGBB preview. Rose #E11D48, Amber #F59E0B, Lemon #FDE047, Mint #34D399, Teal #0D9488, Sky #38BDF8, Indigo #4F46E5, Plum #9333EA, Slate #64748B. Keep this hypothetical. No research or actions.
 
-3. Verify the new draft’s opening wish and question both show your unique marker. Require all nine named previews and explicit multiple selection. If anything differs, stop without answering. Select **Mint** and **Plum**. Confirm both remain selected in this same question, then tap **Reply** once.
+3. Verify the new draft’s opening wish and question both show your unique marker. Require all nine named previews and explicit multiple selection. If anything differs, stop without answering. Select **Mint** and **Plum**. Confirm both remain selected in this same question, then tap **Send 2 selected** once.
 4. Check the private conversation for one new answer containing only Mint and Plum and wait for the next planner turn. Use **Save for later**. Reopen only the new draft with that exact marker in **Saved plans** and verify the answer appears once. Confirm the marker is absent from workspace chat and Inbox and no quest was created. Leave the draft saved. **Stop before Start**.
 
 ## Quest 140 evidence
@@ -105,3 +109,30 @@ On December 27, 2026 the owner approved “Adaptive (recommended) — Ichor pick
 - Use isolated fixtures for God chat, Inbox, quests and Plan first. Capture text-only DOM evidence for each layout with plain labels, selected states, recommendations and usable controls. Verify hostile markup creates no executable content, fake controls or external requests. Interrupt the connection while editing and verify draft, focus and selection survive.
 - Verify delivery at the receiving end for one tap, several choices sent together and a written alternative on each surface. Record redacted turn or request IDs and accepted answer counts. Check stale replies, unchanged approvals, notification safety and denial to another account using fixtures. For beta record only the new exercise’s result and privacy checks. Keep private content out of evidence.
 - Have an image-capable reviewer separately inspect Chromium and WebKit at 360 and 390 px with touch and 1440 px desktop. Record the actual screenshot paths for all layouts and the inspection result alongside `$HOME/ichor/shots/phone-sheet.png`. Check clipping, keyboard visibility and tap targets. Mark any missing proof unverified.
+
+## Quest 171 release checks
+
+This refinement stays within the Quest 140 approval above. The figures below are reported starting points. Record both runs before drawing conclusions.
+
+From the clean joined checkout, use a disposable copy of the original revision with only the two joined test files overlaid. Use the same prepared dependencies and browser versions for both runs. These commands reproduce the captures for review.
+
+```bash
+set -eu
+git rev-parse HEAD
+original=$(mktemp -d)
+git clone --quiet --local . "$original"
+git -C "$original" checkout --quiet --detach 4035abdfab63e91dc999cd6a77b5f58a7e047433356ee912926b38ccaa3bd6ff
+cp deploy/tests/adaptive-{layout,fixtures}.ts "$original/deploy/tests/"
+if [ -d node_modules ]; then ln -s "$PWD/node_modules" "$original/node_modules"; fi
+shots=$(mktemp -d)
+echo "$shots"
+(cd "$original" && ICHOR_ADAPTIVE_SHOTS="$shots/before" bun deploy/tests/adaptive-layout.ts --require-browser --engines chromium,webkit --capture=before)
+ICHOR_ADAPTIVE_SHOTS="$shots/after" bun deploy/tests/adaptive-layout.ts --require-browser --engines chromium,webkit --capture=after
+ICHOR_ADAPTIVE_SHOTS="$shots/delivery" bun deploy/tests/adaptive-page.ts --require-browser --engines chromium,webkit
+```
+
+1. Compare medians from repeated settled layouts. Report any baseline mismatch. Match the same nine formatted Inbox examples with Focus recommended, fonts, engine, viewport, panel width and scroll position. Require shorter galleries than the original at 360 and 390 px (reported 1109 and 691 px respectively), shorter phone comparisons (1514 px) and shorter plain choices (460 px). On a wide desktop require 3×3 instead of 4+4+1. Measure label positions before and after selection. Require zero sideways movement against the reported 22 px shift.
+2. Capture 3–9 choices, long labels, code, selection and multiple Inbox cards at 360 and 390 px with touch, tablet and 1440 px desktop, including narrow and wide split panes. Repeat with zoom, resize and keyboard open. Distinguish simulated zoom and keyboard changes from physical device checks. Record row counts, heights, bounds, text sizes and hit tests at the top and bottom. Tap both ends and Send without first centering the control. Require 44 px targets, aligned headings and details, full wrapping, preserved code whitespace and natural reading and tab order. Check that typing releases the actions and that no choice, adjacent card or composer is covered.
+3. On the joined revision Ichor runs the focused proofs, existing adaptive and safety checks, handbook generation and validation, startup and phone checks once. Attach the revision IDs, commands, exit codes, output and paths. Mark missing coverage unverified.
+4. An independent image-capable reviewer must inspect the actual matched screenshots and `$HOME/ichor/shots/phone-sheet.png` for readability, alignment, clipping and unobscured interactions. Send the paths and written findings to Flash.
+5. The independent DeepSeek V4.1 Flash Angel must reproduce and review the text-only DOM geometry, original and final measurements and hit tests. Verify exact delivery once at the receiver, including exact plain labels, for one tap, multiple selections sent together and a written alternative in God chat, Inbox, quests and Plan first. Select the last option before the first. Expect selection order in God chat, Inbox and quests, and displayed order in Plan first. Check draft, focus and selection recovery after reconnecting, private turn isolation, incomplete previews, inert HTML and unchanged sensitive decisions. Review the separate visual findings alongside the recorded evidence. Release requires a passing independent Flash verdict.

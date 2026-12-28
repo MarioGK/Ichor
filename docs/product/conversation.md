@@ -97,9 +97,15 @@ See [fresh input](../../src/god/prompt.ts), [resumed input](../../src/god/start.
 
 Ask in your own words, for example “Give me seven names for the garden” or “Compare eight ways to water it.” You can request any count from 3–9, including seven and eight. Shorter questions and existing longer lists still work. In God chat, Inbox, quests and Plan first, Ichor picks a compact list for everyday alternatives, a gallery for visual previews or a comparison for meaningful trade-offs. There’s no layout to choose.
 
-Ordinary questions can use Markdown and safe HTML for emphasis and structure. Scripts, remote tracking resources and fake controls are blocked. The plain answer labels identify what you send, even with formatted descriptions or previews. A recommendation is optional. Tap one choice to answer immediately, select several when offered and send once, or write your own answer. For a private discussion, use [Plan first](planning.md).
+Ordinary questions can use Markdown and safe HTML for emphasis and structure. Scripts, remote tracking resources and fake controls are blocked. The plain answer labels identify what you send, even with formatted descriptions or previews. If preview details are incomplete, the choices can fall back to a list.
 
-You can leave God chat after sending several choices. When your reply appears in the conversation, Ichor clears the matching selection and keeps any written alternative or newer selection. See [selection recovery](../../src/web/god-picks.ts), [account and revision checks](../../deploy/tests/god-picks.ts) and [browser delivery checks](../../deploy/tests/adaptive-page.ts).
+Ichor fits the choices to the available panel, their number and their length. Short choices and examples can share a row even on a phone. Short pros and cons sit side by side when they fit. Long labels wrap and code can take a full row. Resizing keeps the reading and tab order.
+
+**Recommended** is a suggestion. A check marks your selection without moving the label. Tap a single choice to answer immediately. When several are allowed, check the selected count and tap **Send** once. Your choices go together in the order you selected them. On tall questions the controls stay below the choices until you select one, then stay in reach as you scroll. You can also write your own answer. The controls return to the card while you type or when space is tight so the composer stays clear. After reconnecting, check the original question and your draft before sending again. For a private discussion, use [Plan first](planning.md).
+
+You can leave God chat after sending several choices. When your reply appears in the conversation, Ichor clears the matching selection and keeps any written alternative or newer selection. See [selection recovery](../../src/web/god-picks.ts) and [account and revision checks](../../deploy/tests/god-picks.ts).
+
+See [choice rendering](../../src/web/game/question-options.tsx), [responsive styles](../../src/web/game/question-options.css), [action positioning](../../src/web/game/question-actions.ts), [answer actions](../../src/web/game/question.tsx), [layout checks](../../deploy/tests/adaptive-layout.ts) and [reply delivery](../../deploy/tests/adaptive-page.ts).
 
 See [choice parsing](../../src/quick-answer.ts), [God questions](../../src/web/game/god-question.tsx), [reply checks](../../deploy/tests/god-question-view.ts), [guide checks](../../deploy/tests/adaptive-docs.ts) and the [private beta exercise](planning.md#private-beta-exercise).
 

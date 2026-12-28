@@ -98,6 +98,12 @@ Opening a notification brings the linked card to the top, temporarily showing **
 
 When you ask for [3–9 alternatives](conversation.md#asking-for-choices), including seven or eight, you can also answer the resulting ordinary question in Inbox or on a quest when it appears there. The [question card](../../src/web/game/question.tsx) shows a list, gallery or comparison automatically. Markdown and safe HTML can explain a choice. Check its plain answer label before sending. Previews stay in the question, and notification and access rules still apply. Sensitive decisions and approvals keep their existing controls.
 
+Each card fits its available panel according to the number and length of choices. Short choices and examples can share a row. Short pros and cons sit side by side when they fit. Long labels wrap and longer examples can stack, even on a desktop with a narrow pane.
+
+**Recommended** is a suggestion. A check marks your selection without shifting the label. With nothing selected, the disabled **Send** button stays below the choices. After you select an answer on a tall card, the selected count and **Send** stay in reach at the bottom of the scrolling area. The controls leave the next card clear and return to the card while you type or when space is tight. Your choices go together in the order you selected them. After reconnecting, resume your draft on the same open question and check which choices still apply.
+
+See [choice rendering](../../src/web/game/question-options.tsx), [responsive styles](../../src/web/game/question-options.css), [action positioning](../../src/web/game/question-actions.ts), [layout checks](../../deploy/tests/adaptive-layout.ts) and [reply delivery](../../deploy/tests/adaptive-page.ts).
+
 See [question and delivery checks](../../deploy/tests/questions.ts), [guide checks](../../deploy/tests/adaptive-docs.ts) and the [private beta exercise](planning.md#private-beta-exercise).
 
 1. Open **Answer** in God chat, in Inbox or on a quest. Read all parts and the choices. For ordinary questions you can choose a marked recommendation or write your own answer. Spending, deletion and release decisions require your judgment. For a [stuck quest](../../deploy/tests/help-answer.ts), the suggested retry and **Write a different answer** appear above **Why it stopped**. Open it for a short reason, then **Full details** for the report. See [answer checks](../../deploy/tests/questions.ts). Put credentials in Settings. If the agent’s question could not be read, use **Try again** to recover it.
