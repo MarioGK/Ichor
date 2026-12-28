@@ -170,6 +170,10 @@
   font-size: var(--size-1);
   line-height: 1.28;
 }
+.gq-hud .eta-line[data-large] .eta-line-revision {
+  font-size: var(--size-1);
+  line-height: 1.28;
+}
 
 .gq-hud-main {
   display: grid;
