@@ -10,6 +10,11 @@ import { fakeTs } from "../fake-ts.ts"
 const phase = process.argv[2]
 const home = phase ? process.argv[3]! : mkdtempSync("/tmp/ichor-exact-reset-")
 const root = home + "/ichor/projects/demo", url = home + "/origin.git", sends = home + "/sends"
+// /proc is shared with other proofs. Keep all three process matches unique
+// to this fixture and stable across its restarts.
+const questNumber = Number(Bun.hash(home).toString().slice(0, 9))
+const base = "ichor/q" + questNumber
+const thread = "exact-reset-" + questNumber
 // The worker probe rejects even a Git warning. Use the same isolated Git
 // configuration for the fixture repository and every read on the fake host.
 const gitEnv = { PATH: process.env.PATH!, HOME: home, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1",
@@ -27,7 +32,7 @@ if (!phase) {
     writeFileSync(root + "/edit", "historical edits\n")
     git("add", "edit")
     git("commit", "-qm", "initial", "--allow-empty")
-    git("push", "-q", "origin", "HEAD:refs/heads/ichor/q49")
+    git("push", "-q", "origin", "HEAD:refs/heads/" + base)
     writeFileSync(sends, "")
     const child = async (name: string, code = 0) => {
       const proc = Bun.spawn([process.execPath, import.meta.path, name, home], { stdout: "inherit", stderr: "inherit",
@@ -79,23 +84,23 @@ const p = save("project", { id: "demo", name: "Demo", url, branch: "main", rule:
 const s = save("server", { id: "husk", on: true, ssh: "husk.invalid",
   load: { at: Date.now(), online: true, cores: 8, freeGb: 8, totalGb: 16, diskGb: 100, load1: 0 } })
 const wished = Date.parse("2026-12-27T23:48:00Z")
-const initial: Kept = { id: "q", n: 49, project: p.id, state: "working", round: 1, starts: 2,
+const initial: Kept = { id: "q", n: questNumber, project: p.id, state: "working", round: 1, starts: 2,
   at: wished, wished, began: wished, goal: "Write", title: "Write", threads: ["leader"] }
 const q = (get("quest", initial.id) ?? save("quest", initial)) as Kept
 const task: KeptTask = { id: "part", quest: q.id, n: 1, title: "Write", brief: "Write", role: "builder",
   tries: 0, after: [], state: "waiting", prove: proof }
 const read = () => get("task", task.id) as KeptTask
 const step = () => taskStep(q.id, task.id)
-const branch = "ichor/q49-1-" + hash("2 ").slice(0, 5)
-const target = "ichor/q49-1-" + hash("2  part 1").slice(0, 5)
-const x: WorkerStart = { server: s.id, title: "[Q49][T1][BUILDER] Write", branch, base: "origin/ichor/q49", had: 0,
+const branch = base + "-1-" + hash("2 ").slice(0, 5)
+const target = base + "-1-" + hash("2  part 1").slice(0, 5)
+const x: WorkerStart = { server: s.id, title: `[Q${questNumber}][T1][BUILDER] Write`, branch, base: "origin/" + base, had: 0,
   key: attemptKey(q, task), token: (wished + 1000).toString(16).padStart(12, "0") + "abcdef123456",
   model, phase: "lookup", origin: originOf(s, p) }
 x.lookupReceipt = lookupReceipt(x)
 const updatedAt = "2026-12-26T06:03:00.000Z"
-const old = { threadId: "old", projectId: "checkout", title: x.title, branch, status: "completed", link: "old-link",
+const old = { threadId: thread, projectId: "checkout", title: x.title, branch, status: "completed", link: "old-link",
   settled: true, archived: false, itemCount: 16, createdAt: "2026-12-26T05:00:00.000Z", settledAt: updatedAt, updatedAt, activeRunId: null,
-  latestRunId: "run:thread:old:ordinal:1", runCount: 1, waitingForInput: false, blockedOnThreadWait: false,
+  latestRunId: `run:thread:${thread}:ordinal:1`, runCount: 1, waitingForInput: false, blockedOnThreadWait: false,
   parentThreadId: null, pinned: false, snoozed: false, pendingBackgroundTasks: [],
   worktreePath: home + "/.t3/worktrees/demo/" + branch.replace("/", "-") + "-a2546c28f3da4373",
   pendingApprovalCount: 0, pendingApprovalRequestIds: null, pendingQuestionRequestIds: null, pendingRequests: [],
@@ -119,24 +124,24 @@ if (phase === "recover") {
     CREATE TABLE orchestration_v2_projection_runtime_requests(thread_id,status);
     CREATE TABLE orchestration_v2_projection_provider_threads(thread_id,status,payload_json);`)
   db.run("INSERT INTO projection_projects VALUES ('checkout',?,NULL,NULL)", [root])
-  db.run("INSERT INTO orchestration_v2_projection_threads VALUES ('checkout','old',?,NULL,NULL,?)",
-    [x.title, JSON.stringify({ ...old, id: "old", pendingApprovalRequestIds: [], pendingQuestionRequestIds: [],
+  db.run("INSERT INTO orchestration_v2_projection_threads VALUES ('checkout',?,?,NULL,NULL,?)",
+    [thread, x.title, JSON.stringify({ ...old, id: thread, pendingApprovalRequestIds: [], pendingQuestionRequestIds: [],
       pinnedAt: null, snoozedAt: null,
       archivedAt: null, deletedAt: null, lineage: { parentThreadId: null } })])
-  db.run("INSERT INTO orchestration_v2_projection_runs VALUES ('old','completed',?,1,?,?)", [old.latestRunId, old.createdAt, updatedAt])
-  db.run("INSERT INTO orchestration_v2_projection_run_attempts VALUES ('old',?,1,'completed')", [old.latestRunId])
-  db.run("INSERT INTO orchestration_v2_projection_provider_threads VALUES ('old','idle',?)",
-    [JSON.stringify({ status: "idle", pendingBackgroundTasks: [] })])
-  for (let i = 1; i <= old.itemCount; i++) db.run("INSERT INTO orchestration_v2_projection_turn_items VALUES ('old',?,?,'completed')", [old.latestRunId, i])
-  for (const m of messages) db.run("INSERT INTO orchestration_v2_projection_messages VALUES ('old',?,?,0,?,?,?)",
-    [m.runId, m.role, old.createdAt, updatedAt,
+  db.run("INSERT INTO orchestration_v2_projection_runs VALUES (?,'completed',?,1,?,?)", [thread, old.latestRunId, old.createdAt, updatedAt])
+  db.run("INSERT INTO orchestration_v2_projection_run_attempts VALUES (?,?,1,'completed')", [thread, old.latestRunId])
+  db.run("INSERT INTO orchestration_v2_projection_provider_threads VALUES (?,'idle',?)",
+    [thread, JSON.stringify({ status: "idle", pendingBackgroundTasks: [] })])
+  for (let i = 1; i <= old.itemCount; i++) db.run("INSERT INTO orchestration_v2_projection_turn_items VALUES (?,?,?,'completed')", [thread, old.latestRunId, i])
+  for (const m of messages) db.run("INSERT INTO orchestration_v2_projection_messages VALUES (?,?,?,0,?,?,?)",
+    [thread, m.runId, m.role, old.createdAt, updatedAt,
       JSON.stringify({ ...m, threadId: old.threadId, streaming: false, createdAt: old.createdAt, updatedAt })])
   db.close()
 }
 const fresh = { threadId: "fresh", projectId: old.projectId, title: x.title, branch: target, status: "running",
   link: "fresh-link", settled: false, activeRunId: "new-run", updatedAt: new Date().toISOString() }
 let change = {}, duplicate = false, lateClaim = false, answer = "old proof"
-let lastGate = "lookup"
+let lastGate = "lookup", live = false
 const ok = (v: unknown) => ({ ok: true, out: JSON.stringify(v), err: "" })
 byAgent.run = async (_, script, env) => {
   if (script.includes("git clone")) return ok({})
@@ -147,13 +152,15 @@ byAgent.run = async (_, script, env) => {
       assert.match(key, /^[A-Z_][A-Z_0-9]*$/)
       return `export ${key}='${value.replaceAll("'", "'\\''")}'\n`
     }).join("")
-    const result = Bun.spawnSync(["bash", "-s"], { cwd: root, stdin: Buffer.from(exports + script + "\n"),
+    const args = live ? ["bash", "-s", "--", thread] : ["bash", "-s"]
+    const result = Bun.spawnSync(args, { cwd: root, stdin: Buffer.from(exports + script + "\n"),
       env: { ...gitEnv, T3CODE_HOME: home + "/.t3" } })
     const gates = result.stdout.toString().match(/^@gate [a-z]+$/gm)
     lastGate = `repository exit ${result.exitCode}, ${gates?.at(-1) ?? "before origin"}`
+    if (result.stderr.length) lastGate += result.stderr.includes("PermissionError:") ? ", permission denied" : ", unexpected stderr"
     if (lateClaim && read().workerStart?.phase === "submit") {
       lateClaim = false
-      save("quest", { ...q, threads: ["old"] } as Kept)
+      save("quest", { ...q, threads: [thread] } as Kept)
     }
     return { ok: result.exitCode === 0, out: result.stdout.toString(), err: result.stderr.toString() }
   }
@@ -206,6 +213,13 @@ if (phase === "recover") {
   await probe(pending())
   assert.deepEqual(read().workerStart, x)
   duplicate = false
+  // A real same-user shell holding this thread must block the exact match.
+  live = true
+  await probe(pending())
+  assert.equal(lastGate, "repository exit 1, @gate processes")
+  assert.deepEqual(read().workerStart, x)
+  assert.equal(read().collisionRetry, undefined)
+  live = false
   const stale = probe(pending())
   const replacement = pending({ workerRepairs: { key: x.key, count: 2 } })
   await stale
@@ -215,7 +229,7 @@ if (phase === "recover") {
   assert.ok(read().collisionRetry, "Exact collision did not queue, last worker observation " + lastGate)
   await Promise.all([confirmWrite("task", task.id), confirmWrite("quest", q.id)])
 } else if (phase === "launch") {
-  save("quest", { ...q, threads: ["old"] } as Kept)
+  save("quest", { ...q, threads: [thread] } as Kept)
   await step()
   save("quest", q)
   change = { updatedAt: "2026-12-26T06:04:00Z" }
