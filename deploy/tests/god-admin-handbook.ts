@@ -7,23 +7,34 @@ const read = (path: string) => readFileSync(resolve(import.meta.dir, "../../docs
 checkApproval(read("recovery.md"))
 assert.ok(read("recovery.md").includes('<a id="option-c"></a>'))
 
-function section(page: string, title: string, links: string[]) {
+function bodyOf(page: string, title: string) {
   const parts = read(page).split("\n## " + title + "\n")
   assert.equal(parts.length, 2, `${page} needs one section on ${title}`)
-  const body = parts[1]!.split("\n## ")[0]!
-  assert.match(body, /December 27, 2026 option C approval\]\(recovery.md#option-c\).*\[Q135\]\(https:\/\/ichor.mariogk.com\/ichor\/135\)/)
-  for (const link of ["capabilities.md", "access.md#who-can-change-a-control", "models.md",
-    "recovery.md#verify-an-administrative-change", "../../src/admin/intake.ts", "../../src/admin/mcp-contract.ts",
-    "../../deploy/tests/god-admin-handbook.ts", ...links]) {
+  return parts[1]!.split("\n## ")[0]!
+}
+
+function checkLinks(page: string, body: string, links: string[]) {
+  for (const link of links) {
     assert.ok(body.includes(`](${link})`), `${page} needs a link to ${link}`)
     assert.ok(read(link.split("#")[0]!).trim(), `Empty file at ${link}`)
   }
+}
+
+function section(page: string, title: string, links: string[]) {
+  const body = bodyOf(page, title)
+  assert.match(body, /December 27, 2026 option C approval\]\(recovery.md#option-c\).*\[Q135\]\(https:\/\/ichor.mariogk.com\/ichor\/135\)/)
+  checkLinks(page, body, ["capabilities.md", "access.md#who-can-change-a-control", "models.md",
+    "recovery.md#verify-an-administrative-change", "../../src/admin/intake.ts", "../../src/admin/mcp-contract.ts",
+    "../../deploy/tests/god-admin-handbook.ts", ...links])
   return body
 }
 
 const chat = section("conversation.md", "Manage a setting in God chat", [
   "automation.md#schedule-a-wish", "planning.md#discuss-a-change-without-applying-it",
   "../../src/admin/execute.ts", "../../src/web/game/admin.tsx",
+  "../../src/admin/mcp-catalog.ts", "../../src/god/admin-catalog.ts", "../../src/god/admin-intent.ts",
+  "../../src/god/admin-proposal.ts", "../../src/god/shared.ts", "../../deploy/tests/god-admin-discovery.ts",
+  "../../deploy/tests/god-admin-intent.ts", "../../deploy/tests/god-wish-delivery.ts",
   "../../deploy/tests/admin-device.ts", "../../deploy/tests/admin-recovery.ts",
 ])
 assert.deepEqual(chat.match(/ichor_\w+/g)?.sort(),
@@ -39,6 +50,31 @@ assert.match(chat, /reads back the result.*verified receipt.*Only you see your p
 assert.match(chat, /Undo that.*private receipt/)
 assert.match(chat, /View setting.*reload.*Undo.*rechecks access.*revision.*verifies.*newer edit stays intact/)
 assert.match(chat, /None authorizes or enables a standing policy/)
+
+assert.match(chat, /private message.*target and exact value.*don’t need control IDs or JSON/)
+assert.match(chat, /Plan first.*read-only for settings/)
+for (const example of [
+  "Party model to codex/gpt-6.3-astra", "Angel model to codex/gpt-6.3-astra",
+  "main branch to develop", "repository to https://example.org/repo.git",
+  "live version address to https://example.org/health", "quiet hours start time to 23:10",
+  "quiet hours end time to 06:30", "quiet hours from 23:10 to 06:30 on this phone",
+  "Turn off care at night", "my Inbox priority to High",
+]) assert.ok(chat.includes(example), `Missing ordinary request example: ${example}`)
+assert.match(chat, /both times together.*phone’s time zone.*one change/)
+assert.match(chat, /separate messages.*coding wish continues exactly once.*ambiguous message.*changes nothing until you clarify/)
+assert.match(chat, /without exposing saved values, hidden targets or session details/)
+assert.match(chat, /checks the proposed scope and value.*cannot pick a hidden target, guess a value, grant access or confirm/)
+
+const recovery = bodyOf("recovery.md", "Verify an administrative change")
+checkLinks("recovery.md", recovery, [
+  "conversation.md#manage-a-setting-in-god-chat", "../../src/admin/intake.ts", "../../src/admin/execute.ts",
+  "../../deploy/tests/god-admin-confirmation.ts", "../../deploy/tests/admin-device.ts", "../../deploy/tests/admin-recovery.ts",
+])
+assert.match(recovery, /clarification.*exact target and value.*protected action.*original control.*who must act/)
+assert.match(recovery, /stale request.*private .*Confirm.*five minutes.*fresh preview.*exact revision/)
+assert.match(recovery, /originating device.*original connection.*After reconnecting/)
+assert.match(recovery, /both times.*verified receipt.*original phone.*From.*23:10.*To.*06:30.*before retrying/)
+assert.match(recovery, /Undo.*verified reversible change.*current access.*saved revision.*preserves the newer edit/)
 
 const plan = section("planning.md", "Discuss a change without applying it", [
   "automation.md", "conversation.md#manage-a-setting-in-god-chat",
