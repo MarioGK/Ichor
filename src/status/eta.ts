@@ -2,7 +2,7 @@
  * Honest plain-English time estimates (ETA) for open quests.
  */
 import { asOf, estimateWithBehind, ETA_STEP_MS, type Forecast, type FullEstimate } from "../eta.ts"
-import { detectLonger } from "./eta-delay.ts"
+import { delayEvidence } from "./eta-delay.ts"
 import type { Quest, Task } from "../types.ts"
 import { clip, MAX_SENTENCE, openWait, type EtaOpts, type QuestEta, type StepEta, type Usual } from "./shared.ts"
 import { STEP_LABELS } from "./steps.ts"
@@ -83,12 +83,12 @@ export function displayedFinish(shown: EtaPresentation | undefined, at: number):
 function changes(
   q: Quest, tasks: Task[], forecast: Forecast, est: FullEstimate,
   shown: EtaPresentation, issued: number, previous: EtaOpts["previous"],
-): Pick<QuestEta, "revision" | "longer"> {
+): Pick<QuestEta, "revision" | "longer" | "reasonAt" | "reasonBound"> {
   const finish = displayedFinish(shown, issued)
-  if (finish === undefined || q.wait?.owner) return {}
+  const evidence = delayEvidence(q, tasks, forecast, est, forecastClock(issued), issued)
+  if (finish === undefined || q.wait?.owner) return evidence ?? {}
   const events = (q.events ?? []).filter(e => e.at <= issued).sort((a, b) => a.at - b.at)
   const last = events.at(-1)
-  const longer = detectLonger(q, tasks, forecast, est, forecastClock(issued), issued)
   let revision: QuestEta["revision"]
 
   // Reprice both states on the same clock. Crossing a formatter tick or simply
@@ -118,7 +118,7 @@ function changes(
         // A current dependency can explain the overall delay without causing this revision.
         const matches = est.waitsForMs === undefined || (last.what === "waits" && last.cause === "quest")
         const reason = jump > 0 && matches && events.at(-2)?.at !== last.at
-          ? longer?.replace(/^Takes longer: /, "") : undefined
+          ? evidence?.longer.replace(/^Takes longer: /, "") : undefined
         revision = { fromAt, toAt, ...(reason && { reason }) }
       }
     }
@@ -138,7 +138,7 @@ function changes(
     if (revision?.fromAt !== fromAt || revision.toAt !== finish) return { revision: { fromAt, toAt: finish } }
   }
 
-  return { ...(revision && { revision }), ...(longer && { longer }) }
+  return { ...(revision && { revision }), ...evidence }
 }
 
 /**
@@ -269,6 +269,7 @@ export function eta(
     short,
     presentation,
     shortPresentation,
+    issuedAt: now,
     ...(est.waitsForQuestN !== undefined && { blockerN: est.waitsForQuestN }),
     ...changes(q, qTasks, forecast, est, presentation, issued, opts.previous),
   }

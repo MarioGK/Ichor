@@ -14,6 +14,7 @@ type Observation = {
   account: string
   intersecting: boolean
   stopped: boolean
+  onVisible?: () => void
   io?: IntersectionObserver
 }
 
@@ -201,6 +202,7 @@ function consider(observation: Observation) {
   if (!nodeShows(node, observation.form, observation.text)) return
   if (!elementVisible(node)) return
   enqueue(observation.account, observation.quest, observation.form, observation.text)
+  observation.onVisible?.()
 }
 
 function onVisibility() {
@@ -218,14 +220,14 @@ function install() {
   document.addEventListener("visibilitychange", onVisibility)
 }
 
-function observe(node: HTMLElement, quest: string, form: Form, text: string): () => void {
+function observe(node: HTMLElement, quest: string, form: Form, text: string, onVisible?: () => void): () => void {
   if (typeof window === "undefined" || typeof document === "undefined" || typeof IntersectionObserver !== "function") return NOOP
   install()
   checkIdentity()
   const owner = observedOwner()
   if (!owner || currentAccount() !== owner) return NOOP
-  if (pending.has(quest) || handled.has(quest)) return NOOP
-  const observation: Observation = { node, quest, form, text, account: owner, intersecting: false, stopped: false }
+  if (!onVisible && (pending.has(quest) || handled.has(quest))) return NOOP
+  const observation: Observation = { node, quest, form, text, onVisible, account: owner, intersecting: false, stopped: false }
   let observer: IntersectionObserver | undefined
   try {
     observer = new IntersectionObserver(entries => {
@@ -257,6 +259,7 @@ export function etaSeenRef(
   quest: string | undefined,
   form: Form,
   text: string | undefined,
+  onVisible?: () => void,
 ): (node: HTMLElement | null) => void {
   if (
     typeof quest !== "string" || !QUEST_ID.test(quest)
@@ -273,7 +276,7 @@ export function etaSeenRef(
       stop = undefined
     }
     if (!node) return
-    stop = observe(node, id, kind, shown)
+    stop = observe(node, id, kind, shown, onVisible)
     return stop
   }
   return ref
