@@ -53,13 +53,13 @@ export function staysAt(p: Project, s: Server, can: Can): boolean {
   return takesGod(p, s) && s.on && answers(s) && can(s) && room(s) > 0
 }
 
-export function placeGod(p: Project, model: string, can: Can): Server | { full: string; cause: "owner" | "room" } {
+export function placeGod(p: Project, model: string, can: Can, occupancy?: Parameters<typeof room>[2]): Server | { full: string; cause: "owner" | "room" } {
   const s = get("server", GOD_HOME)
   if (!s?.on || !takesGod(p, s)) return { full: "The God needs beta-gods enabled.", cause: "owner" }
   if (!answers(s)) return { full: "The God is waiting for beta to come online.", cause: "room" }
   if (!can(s)) return { full: `Beta cannot run ${model}. Choose another model for the God.`, cause: "owner" }
   if (readyAt(s, p) === undefined) return { full: "Beta is preparing this workspace.", cause: "room" }
-  if (!room(s)) return { full: "The God is waiting for room on beta.", cause: "room" }
+  if (!room(s, undefined, occupancy)) return { full: "The God is waiting for room on beta.", cause: "room" }
   return s
 }
 
