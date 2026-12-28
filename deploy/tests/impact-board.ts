@@ -431,6 +431,9 @@ assert.equal(isBoxVisible({ x: 500, y: 10, w: 50, h: 20, r: 550, b: 30, cx: 525,
 
 // 6. Scene 2 grid-row reserve: lone tile, side-by-side unequal heights, subsequent rows, reflow & cleanup.
 {
+  // Bun lacks the DOMRect constructor used by ribbonSpace for masked landings.
+  if (typeof DOMRect === "undefined") Object.assign(globalThis, { DOMRect: makeRect })
+
   const confirmed = { name: "live", questId: "q42", impact: { confirmedLive: true } } as MomentDetail
 
   type TileLayout = {
