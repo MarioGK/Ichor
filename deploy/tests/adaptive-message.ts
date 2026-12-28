@@ -72,6 +72,38 @@ try {
   assert.deepEqual(inbox.options, options)
   assert.equal(questionLayout(options), "gallery")
   assert.equal(questionLayout(normalizeOptions([{ ...options[0] }], labels)), "list")
+  // Ask the God: “Show nine Inbox layouts with a small formatted example of each.”
+  const layouts = [
+    ["Focus", "<blockquote><strong>Choose a title</strong><br>2 more waiting</blockquote>"],
+    ["Compact", "**Title** · Lake · Today\nFont · Forest · Tomorrow"],
+    ["Split", "<pre>Lake   | Title\nForest | Font</pre>"],
+    ["By project", "**Lake**<br>Title · Font<br>**Forest**<br>Accent"],
+    ["Cards", "<p><strong>Title</strong><br>Lake</p><p><strong>Font</strong><br>Forest</p>"],
+    ["Priority", "1. **Urgent** Title\n2. Normal · Font"],
+    ["Timeline", "`09:00` Title\n`10:00` Font"],
+    ["Columns", "<pre>Today   Later\nTitle   Font</pre>"],
+    ["Pinned", "**Pinned** · Title\n\n- Font\n- Accent"],
+  ] as const
+  const samples = layouts.map(([label, sample]) => ({ label, sample }))
+  const answers = samples.map(o => o.label)
+  const gallery = ask("Which Inbox layout?", { answers, options: samples.toReversed(), multi: false })
+  assert.deepEqual(gallery.answers, answers)
+  assert.deepEqual(gallery.options, samples)
+  assert.deepEqual(view(ben, "message", gallery)?.options, samples)
+  assert.equal(questionLayout(needs(gallery)[0]!.options!), "gallery")
+  const edited = samples.map(o => o.label === "Focus" ? { ...o, sample: "**Next** · Pick a font" } : o)
+  assert.notEqual(questionVersion(gallery), questionVersion({ ...gallery, options: edited }))
+  const redacted = view(ben, "message", { ...gallery, options: [{ label: "Focus", sample: "**Host** 10.0.0.1" }, ...samples.slice(1)] })!
+  assert.equal(redacted.options?.[0]?.sample, undefined)
+  assert.equal(questionLayout(redacted.options!), "list")
+  assert.equal(questionLayout(normalizeOptions(samples.slice(1), answers)), "list")
+  assert.equal(questionLayout(answers.map(label => ({ label, sample: "**Same**" }))), "list")
+  for (const sample of ['<button>Open</button>', '<p style="color:red">Title</p>', '<script>alert(1)</script>',
+    '![pixel](//example.invalid)', '[Open](javascript:alert(1))', '<br>', 'x'.repeat(361)]) {
+    const normalized = normalizeOptions([{ label: "Focus", sample }, ...samples.slice(1)], answers)
+    assert.deepEqual(normalized[0], { label: "Focus" })
+    assert.equal(questionLayout(normalized), "list")
+  }
   const trade = labels.map(label => ({ label, pros: "Matches " + label, cons: "Less contrast" }))
   assert.equal(questionLayout(normalizeOptions(trade, labels)), "comparison")
   assert.deepEqual(normalizeOptions([null, options[0], options[0], { label: "green", detail: "Wrong" },
@@ -98,6 +130,7 @@ try {
     return result.send.payload.actions
   }
   assert.equal(notification(inbox), undefined)
+  assert.deepEqual(notification(needs(gallery)[0]!)?.map(a => a.title), ["Focus", "Compact"])
   const buttons = notification(needs(single)[0]!)
   assert.deepEqual(buttons?.map(a => a.title), labels.slice(0, 2))
   const revised = notification(needs({ ...single, options: trade })[0]!)

@@ -39,6 +39,6 @@ export function godChoices(
   return {
     answers,
     ...(raw.multi === true && { multi: true }),
-    ...(options.some(o => o.preview || o.detail || o.pros || o.cons) && { options }),
+    ...(options.some(o => o.preview || o.sample || o.detail || o.pros || o.cons) && { options }),
   }
 }

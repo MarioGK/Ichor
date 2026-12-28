@@ -414,12 +414,12 @@ function visibleOptions(raw: Message["options"], labels: string[], safe: (value:
   if (!raw) return
   const options = normalizeOptions(raw, labels)
   for (const option of options) {
-    for (const key of ["detail", "pros", "cons"] as const) {
+    for (const key of ["detail", "sample", "pros", "cons"] as const) {
       const value = option[key]
       if (value && (safe(value) !== value || /[\w.+-]+@[\w.-]+\.[a-z]{2,}/i.test(value))) delete option[key]
     }
   }
-  return options.some(o => o.detail || o.preview || o.pros || o.cons) ? options : undefined
+  return options.some(o => o.detail || o.preview || o.sample || o.pros || o.cons) ? options : undefined
 }
 
 /** The words of a message, for whoever may read it. What the owner is asked about settings stays a line without its buttons. */
