@@ -186,7 +186,8 @@ export function wish(p: Project, m: { id?: string; inferredSender?: boolean; pro
     ? { ...c, note: "(hidden)" } : c)
   const text = hidden
     ? "(hidden)"
-    : hide(m.text).trim().slice(0, 20_000)
+    : hide(m.text).trim()
+  if (text.length > 20_000) throw new Error("A wish can contain up to 20,000 characters. Send the full request as a file or split it into messages.")
   const id = m.id ?? newId()
   const ownerAction = hidden ? undefined : bindOwnerNote(id, p.id, text, m.re?.message, m.re?.quest, m.about, m.questChat)
   const routine = m.habit && get("habit", m.habit)

@@ -63,8 +63,8 @@ export function formatNote(p: Project, m: Note, wakeDir?: string): string {
     ? "; same topic: steer add; a topic of its own: new quest in quests[]"
     : ""
   const aboutLabel = aq ? ` (addition to quest ${aq.n}, "${guest(m) ? safeQuestTitle(aq) : aq.title}"${rule})` : ""
-  const body = m.wake ? formatWakeNote(m, wakeDir, p.id) : m.text.slice(0, 8_000)
-  const head = `[${tag(m.id)}] ${who(m)}${aboutLabel}:${body ? ` ${body.replaceAll("\n", "\n    ")}` : ""}${m.media ? ` (with ${m.media.length} file${m.media.length > 1 ? "s" : ""})` : ""}${m.missed ? " (you left this one out before: deal with it now)" : ""}`
+  const body = m.wake ? formatWakeNote(m, wakeDir, p.id) : m.text
+  const head = `[${tag(m.id)}] ${who(m)}${aboutLabel}:${body ? ` ${body.replaceAll("\n", "\n    ")}` : ""}${m.media ? ` (with ${m.media.length} file${m.media.length > 1 ? "s" : ""}, media: ${m.media.join(", ")})` : ""}${m.missed ? " (you left this one out before: deal with it now)" : ""}`
   if (m.wake || (!m.re && !m.cites?.length)) return head
   const lines = [head]
   if (m.re) {
