@@ -1170,6 +1170,10 @@ export const reviewed: Record<string, readonly string[]> = {
   "web/game/chat/notice.tsx": [
     "NoticeQuestLink/a.href:href={`#${questPath(quest)}`}",
   ],
+  "web/game/chat/plan-disclosure.tsx": [
+    "PlanDisclosure/details.onToggle:onToggle={e => setOpen(e.currentTarget.open)}",
+    "PlanDisclosure/summary.:",
+  ],
   "web/game/chat/quest-fold.tsx": [
     "QuestFoldDrawer/a.href:href={al.href}",
     "QuestFoldDrawer/a.href:href={godTurnHref(hm.project, hm.turn)}",

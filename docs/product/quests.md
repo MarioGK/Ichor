@@ -31,7 +31,7 @@ The [stage strip](../../src/web/game/quest/journey.tsx) shows the current step a
 | --- | --- |
 | `posted` | A wish is on the board. The engine can claim it when eligible. |
 | `planning` | A Leader proposes tasks, files, dependencies and ways to prove the result. |
-| `asking` | Review the proposed plan. Give **Go** or explain what needs changing. |
+| `asking` | Review the plan on the gold card in chat. **Change something** opens an editor where you can describe the changes you want. Only **Go** approves the plan on this card. |
 | `working` | Agents do their parts. Ichor joins and checks their work. A failed part can return here. |
 | `judging` | An Angel reviews the combined result and evidence. Required fixes return to the team. |
 | `pushing` | Passed work prepares to join the target branch. |
@@ -41,6 +41,8 @@ The [stage strip](../../src/web/game/quest/journey.tsx) shows the current step a
 | `paused` | Work has been deliberately held. Resume returns to the saved stage. |
 | `stuck` | Read the diagnosis and [recovery options](recovery.md) before retrying. |
 | `stopped` | Work has ended. Check the reason and permissions before starting again. |
+
+On the gold card, choose [**Show full plan**](../../src/web/game/chat/plan-disclosure.tsx) to read it all. **Show less** returns to the preview. Neither action changes the quest or approves the plan. If the card already shows the full plan, neither control appears. See the [plan review checks](../../deploy/tests/chat-plan-disclosure.ts).
 
 A new requirement during Angel review [returns the same quest to the builders](../../src/engine/review-refinement.ts). The quest keeps its number, original wish, authors, history and completed tasks. Look in **Details** for the added task. A paused quest stays paused and resumes with the new work. If Ichor restarts while saving the task, it restores the missing assignment once. See the [pause and recovery trial](../../deploy/trials/review-refinement.ts).
 
