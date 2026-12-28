@@ -245,13 +245,14 @@ export function GodCaptionView({ projectId, workspace }: { projectId: string; wo
     // WebKit can suspend animation frames while the foreground clock runs.
     // Sample the deadline on a timer so delayed ticks never accumulate drift.
     const remaining = Math.max(0, FOLD_MS - active.elapsedMs)
-    const prev = deadline.current
+    let phase = deadline.current
     // Preserve remaining time across crowding/resize without restarting elapsedMs.
-    if (!prev || prev.id !== active.id || prev.elapsed !== active.elapsedMs || prev.paused !== active.paused) {
-      deadline.current = { id: active.id, elapsed: active.elapsedMs, paused: active.paused, end: performance.now() + remaining }
+    if (!phase || phase.id !== active.id || phase.elapsed !== active.elapsedMs || phase.paused !== active.paused) {
+      phase = { id: active.id, elapsed: active.elapsedMs, paused: active.paused, end: performance.now() + remaining }
+      deadline.current = phase
     }
     if (!line || mode !== "card") return
-    const { end } = deadline.current
+    const { end } = phase
     let timer: ReturnType<typeof setTimeout> | undefined
     const draw = (left: number) => {
       line.style.transform = `scaleX(${Math.max(0, Math.min(1, left / FOLD_MS))})`
