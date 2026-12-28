@@ -123,7 +123,7 @@ if (mode === "seed") {
       models: [{ id: FLASH_ANGEL.slice("opencode/".length), key: FLASH_ANGEL, name: "Flash", maker: "DeepSeek", levels: [], favorite: false }] }],
   })) }))
 }
-const counts = { joins: 0, ordinary: 0, worker: 0, compiler: 0, reviews: 0, pushes: 0 }
+const counts = { joins: 0, ordinary: 0, coverage: 0, worker: 0, compiler: 0, reviews: 0, pushes: 0 }
 const compiled: string[] = []
 const gitModule = await import("../../src/git.ts")
 // Execute the engine's own join and release scripts against a private bare remote.
@@ -199,6 +199,8 @@ byAgent.run = async (s, script, env, input) => {
       compiled.push(head)
       if (mode === "requirements") put({ ...now(), reviewTask: 2, goal: "Changed during verification" })
       if (mode === "incomplete") return ok("@prov 3\n")
+    } else if (env.CMD === "bun deploy/tests/admin-coverage.ts") {
+      counts.coverage++
     } else {
       assert.equal(env.CMD, command)
       counts.ordinary++
@@ -254,6 +256,7 @@ function checkpoint(index: number) {
   for (const key of Object.keys(counts) as (keyof typeof counts)[]) totals[key] += counts[key]
   const expectedCompiler = rotate ? index + 1 : 1
   assert.deepEqual([totals.joins, totals.ordinary, totals.compiler, totals.reviews], [1, 1, expectedCompiler, 0])
+  assert.equal(totals.coverage, 1)
   console.log("Queued totals", totals)
   const data = JSON.stringify({ quests: all("quest"), tasks: all("task"), media: all("media"), totals })
   writeFileSync(file, data)
@@ -307,7 +310,7 @@ if (mode === "seed") {
       await settled()
       assert(state.ok)
       const media = ts.docs<Media>("media")
-      assert.equal(media.length, 2)
+      assert.equal(media.length, 3)
       const bodies = Object.fromEntries(media.map(m => {
         assert.equal(m.type, "text/plain")
         return [m.id, Buffer.from(ts.objectBytes("ichor_media", m.id)!).toString("base64")]
@@ -373,6 +376,7 @@ if (mode === "seed") {
       git("merge-base", "--is-ancestor", main, released)
       git("merge-base", "--is-ancestor", initial.commit!, released)
       assert.deepEqual(compiled, [released])
+      assert.equal(counts.coverage, 1)
       assert.equal(now().tested?.base, main)
       assert.equal(now().tested?.commit, released)
       assert.equal(now().tested?.tree, tree(released))
@@ -461,7 +465,7 @@ async function coldRestart(initial: Kept) {
   assert.deepEqual(now().tested, checked)
   assert.equal(now().provedCommit, checked.commit)
   assert.equal(before.receipt, !rotate)
-  assert.equal(before.backing, mode === "missing" ? 1 : 2)
+  assert.equal(before.backing, mode === "missing" ? 2 : 3)
   assert.equal(reads.metadata + reads.body, 0)
   const preserved = () => {
     const q = now()
