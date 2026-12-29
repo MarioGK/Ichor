@@ -4,6 +4,11 @@ import type { Ran } from "./servers.ts"
 import type { ProofFile, Server } from "./types.ts"
 
 export type BuildAttempt = { server: string; instance?: string; started: number }
+export type NativeDispatch = (run: { key: string; cmd: string; role: "before" | "now" }) => {
+  source?: { on: Server; started: number; id?: string }
+  active: () => boolean
+  start: (on: Server) => string | undefined
+} | undefined
 
 export function sameWorker(on: Server, current?: Server) {
   return !!current?.on && current.id === on.id && current.ssh === on.ssh && current.only !== "gods"
@@ -45,6 +50,7 @@ flock -s -w ${LOCK_SECONDS} -E 42 8 || {
   echo "@running $READ_PROOF"
   exit 0
 }
+[ "\${READ_RELEASE:-}" != "lock" ] || exit 0
 case "$ROLE" in
   now)
     f="$base.e0"
@@ -54,6 +60,11 @@ case "$ROLE" in
 esac
 # Match the 24 hour cache lifetime. Never use partial or superseded output.
 [ -f "$f" ] && [ ! -L "$f" ] && [ ! -e "$f.new" ] || exit 0
+if [ -n "\${READ_RELEASE:-}" ]; then
+  [[ "$READ_RELEASE" =~ ^[a-f0-9-]{36}$ ]] || exit 1
+  issued="$base.landing-$READ_RELEASE"
+  [ ! -L "$issued" ] && [ "$issued" -ef "$f" ] || exit 0
+fi
 stamp=$(find "$f" -maxdepth 0 -mmin -1441 -size -320k -printf '%T@')
 [ -n "$stamp" ] || exit 0
 for other in "$base".e* "$base".[0-9]*; do

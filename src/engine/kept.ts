@@ -87,6 +87,8 @@ export type Kept = Quest & {
   provedCommit?: string
   /** Raw shared check receipts while the rest of this candidate waits. */
   sharedProgress?: import("./shared-progress.ts").SharedProgress
+  /** Exact pending worker receipts for a joined release, never a verdict. */
+  releaseBuilds?: import("./release-handoff.ts").ReleaseBuilds
   reviewCheckpoint?: import("./review-checkpoint.ts").ReviewCheckpoint
   /** One fresh comparison per candidate after a missing remote main ref. */
   mainProofRetry?: { commit: string; run: string }

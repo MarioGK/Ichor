@@ -1,6 +1,7 @@
 /** Runs task and quest proofs on an own server in a fresh checkout, hides secrets, and keeps the real output. */
 import { createHash } from "node:crypto"
 import { workerMilliseconds } from "./worker-clock.ts"
+import type { NativeDispatch } from "./build-receipt.ts"
 import { buildReceiptMatches, followBuildReceipt, readBuildReceipt, sameWorker, type BuildAttempt } from "./build-receipt.ts"
 import { afterKey, afterOwner, afterTree, afterWorker, publishAfter, readAfter, type AfterAttempt } from "./after-attempt.ts"
 import { agentWorkshop } from "./agent-workshop.ts"
@@ -110,6 +111,7 @@ type CompilerHold = { started: number; freeGb: number; totalGb: number; build: B
 type BuildAdmission = CompilerHold | "pressure" | "stale"
 type BuildGuard = {
   current: () => boolean
+  dispatch?: NativeDispatch
   alternate?: () => boolean
   resume?: boolean
   attempt?: BuildAttempt
@@ -983,6 +985,11 @@ elif [ "$late" -eq 0 ] || [ -n "\${BOUNDED:-}" ]; then
   [ "$late" -eq 0 ] || to="$root/done/$KEY.$LIMIT"
   answer > "$to.new"
   mv "$to.new" "$to"
+  # A key can be checked again for a later push. Link this exact completed
+  # receipt to its dispatch. Replacing the receipt invalidates the link.
+  if [[ "\${RELEASE_DISPATCH:-}" =~ ^[0-9a-f-]{36}$ ]]; then
+    ln -- "$to" "$root/done/$KEY.landing-$RELEASE_DISPATCH" 2>/dev/null || true
+  fi
   cat "$to"
 else
   answer
@@ -1233,8 +1240,9 @@ async function executeRun(
   // A controller restart can lose the answer while the worker completes
   // and caches the run. Reading it needs no compiler, even under pressure.
   const request = spec.guard
+  const release = candidate ? request?.dispatch?.(spec) : undefined
   const guard = candidate && (request || server.rented || get("project", p.id)) ? { ...request,
-    current: () => (!request || request.current()) && assignedBuild(p, server),
+    current: () => (release ? release.active() : !request || request.current()) && assignedBuild(p, server),
   } : request
   const recheck = guard && candidate ? () => { if (!guard.current()) throw new Error(WAIT_SHOP) } : undefined
   const prior = guard?.attempt
@@ -1264,15 +1272,17 @@ async function executeRun(
       }
     }
   }
-  if (candidate && !anew && guard?.resume && guard.earlier?.length) {
+  const earlier = release?.source ? [release.source] : !anew && guard?.resume ? guard.earlier : undefined
+  if (candidate && guard && earlier?.length) {
     // A controller restart can move a pending build while its original
     // worker still holds the exact command lock. Read only, in parallel.
-    const replies = await Promise.all(guard.earlier.map(async ({ on, started }) => {
+    const replies = await Promise.all(earlier.map(async ({ on, started }) => {
       const until = started + (spec.limitSec + 300) * 1000
       const valid = () => guard.current() && Date.now() >= started && Date.now() < until && assignedBuild(p, on)
-      if (on.id === server.id || !valid()) return
+      if ((!release && on.id === server.id) || !valid()) return
       const receipt = await run(on, readBuildReceipt, {
         READ_PROOF: spec.key, ROLE: spec.role, SAME_ATTEMPT: "0", LOCK_LIFETIME: String(spec.limitSec + 300),
+        ...(release?.source && { READ_RELEASE: release.source.id ?? "lock" }),
       }, "", Math.max(1, Math.min(25_000, until - Date.now())), () => { if (!valid()) throw new Error(WAIT_SHOP) }).catch(() => undefined)
       if (receipt?.ok && !receipt.lost) return { on, receipt, valid }
     }))
@@ -1283,17 +1293,23 @@ async function executeRun(
       return busyProof(reply.on.id, "@busy-reason candidate")
     }
     for (const reply of replies) {
-      if (!reply?.valid() || !buildReceiptMatches(reply.receipt.out, spec)) continue
+      if (!reply?.valid() || (release && !release.source?.id) || !buildReceiptMatches(reply.receipt.out, spec)) continue
       const result = await parseAnswer(reply.on, p, spec, reply.receipt)
       if (!guard.current()) return { wait: WAIT_SHOP, cause: "room" }
+      if (release && "run" in result && result.run.last !== (spec.role === "before"
+          ? "Every check fails on the old code." : `Verified Bryta ${spec.checkout} on ${spec.comparisonMain}`)) continue
       if (reply.valid() && "run" in result && !result.failure && result.run.out &&
           (spec.role === "before" || result.run.code === 0) && canReuseCachedRun(result.run,
             { role: spec.role, tree: spec.tree, files: spec.fileManifest, expectedExit: spec.expectedExit })) return result
     }
+    if (release) ignoreCache = true
   }
   return withServerSlot(server.id, async hold => {
+    const issued = release?.start(server)
+    if (release && !issued) return { wait: WAIT_SHOP, cause: "room" }
     const env: Record<string, string> = {
       ID: repoId(target.id),
+      ...(issued && { RELEASE_DISPATCH: issued }),
       ROLE: spec.role,
       ...(candidate && guard?.resume && { RESUMED_BUILD: "1" }),
       COMPARISON_MAIN: spec.comparisonMain ?? "",

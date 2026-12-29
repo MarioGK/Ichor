@@ -496,7 +496,7 @@ export type ProveAllOpts<T extends Proof = never> = {
   /** Task commits already reachable from the main used for this join. */
   included?: ReadonlySet<string>
   /** Mandatory checks also block when the same failure occurs on main. */
-  mandatory?: { plan: (started: QuestProofPlan) => QuestProofPlan; key: (what: Prove) => string | undefined }
+  mandatory?: { plan: (started: QuestProofPlan) => QuestProofPlan; key: (what: Prove) => string | undefined; timed?: (what: Prove) => boolean }
   merged?: {
     plan: (collected: QuestProofPlan) => QuestProofPlan
     key: (what: Prove) => string
@@ -541,6 +541,19 @@ export function planProveAll<T extends Proof = never>(quests: readonly ProveAllQ
     const collected = collectQuestProofs(q.tasks, q.proofs, q.scope)
     const started = opts.merged?.plan(collected) ?? startFirst(collected, opts.starts, !!opts.landing, !!opts.older)
     const plan = opts.merged ? started : opts.mandatory?.plan(started) ?? started
+    // Folded originals disappear from the progress list. On a resumed
+    // release their regenerated IDs must not renumber unchanged checks.
+    if (opts.landing && opts.mandatory?.timed && q.proofs) {
+      const taken = new Set([...plan.entries, ...q.scope?.history ?? []].map(e => e.id))
+      for (const [i, at] of plan.runIndexes.entries()) {
+        const e = plan.entries[at]!
+        if (!opts.mandatory.timed(e.what)) continue
+        const prior = q.proofs.filter(pr => pr.n === e.n && comparisonBatchKey(pr.what, undefined) === comparisonBatchKey(e.what, undefined))
+        if (prior.length !== 1 || !/^P[1-9]\d*$/.test(prior[0]!.id) || taken.has(prior[0]!.id)) continue
+        e.id = plan.runIds[i] = prior[0]!.id
+        taken.add(e.id)
+      }
+    }
     const failed = new Set((q.proofs ?? []).filter(pr => pr.state === "bad").map(pr => pr.id))
     const where = plan.runWants.map((full, i) => {
       const { before: _b, files: _f, ...nowOnly } = full

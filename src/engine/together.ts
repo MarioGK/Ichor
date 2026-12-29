@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util"
 import { available, checkpoints, currentGroup, discoverGroup, prepareEvidence, replaceCompiler, requirements, stillWaiting, type Prepared, type Refresh } from "./review-checkpoint.ts"
 import { soloConflict } from "./solo-conflict.ts"
 import { releaseDate } from "./release-order.ts"
+import { releaseHandoff } from "./release-handoff.ts"
 import { keepProgress, keepReleaseProgress, releaseEvidence } from "./proof-progress.ts"
 import { proofBatches } from "./proof-batches.ts"
 import { proofHandoff } from "../proof-handoff.ts"
@@ -266,7 +267,8 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
   }
   show()
   const current = () => group.every(live)
-  const request = { guard: { current }, resumed: quests, comparisons: native?.comparisons, freshChecks, freshRun, quest: group[0]!.id, ...(repo && { repo }), commit: j.head,
+  const dispatch = native && !repo ? releaseHandoff(p, group, j, native, current) : undefined
+  const request = { guard: { current, dispatch }, resumed: quests, comparisons: native?.comparisons, freshChecks, freshRun, quest: group[0]!.id, ...(repo && { repo }), commit: j.head,
     wants, bases, first, previous: quests.flatMap(q => q.proofs ?? []), ...(on && { on }),
     ...(!native && (!on || (!merged && group.every(q => q.small))) && { light: true }),
     most: TEST_MOST.seconds, fullMinutes, ...(j.main && { main: j.main, news }), onUpdate: show }
@@ -329,7 +331,7 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
         for (const [i, k] of indices.entries()) next[k] = proofs[i]!
         return next
       }
-      const again = await proveAcross(p, { ...request, ...(release && { on: release.current.server }), wants: indices.map(k => wants[k]!), bases: indices.map(k => bases[k]),
+      const again = await proveAcross(p, { ...request, guard: { current }, ...(release && { on: release.current.server }), wants: indices.map(k => wants[k]!), bases: indices.map(k => bases[k]),
         first: [], news: indices.flatMap((k, i) => news.includes(k) ? [i] : []), freshChecks: new Set(indices.keys()),
         onUpdate: proofs => show(replace(proofs)) }, landWaits.size > 0 && !freeForTest(p))
       if ("wait" in again && !again.executionTimeout) return again

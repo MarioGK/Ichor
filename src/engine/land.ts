@@ -284,7 +284,8 @@ async function landGroup(p: Project, group: Kept[]) {
   const same = (q: Kept) => {
     const now = fresh(q), project = get("project", p.id)
     return !!project && !project.archived && project.branch === p.branch && project.url === p.url && project.live === p.live &&
-      now?.state === "pushing" && now.reviewTask === q.reviewTask && !now.reviewOnly && now.commit === q.commit && now.tip === q.tip && now.passed === q.passed && now.base === q.base &&
+      now?.state === "pushing" && (!now.wait?.owner || (!!q.wait?.owner && now.wait.n === q.wait.n && now.wait.key === q.wait.key)) &&
+      now.reviewTask === q.reviewTask && !now.reviewOnly && now.commit === q.commit && now.tip === q.tip && now.passed === q.passed && now.base === q.base &&
       (!(ichor || native) || train(now) === trains.get(q.id))
   }
   async function reconcile(members: Kept[], joined?: Joined, released?: number[]) {
@@ -407,7 +408,7 @@ export async function testLanding(p: Project, group: Kept[], j: Joined, same: (q
   }
   for (const q of group) if (same(q)) {
     const current = fresh(q)!, tested = { commit: j.head, base: j.main, tree: j.tree, ...(j.ref && { ref: j.ref }), with: nums }
-    if (!isDeepStrictEqual(current.tested, tested)) save("quest", { ...current, tested } as Kept)
+    if (current.releaseBuilds || !isDeepStrictEqual(current.tested, tested)) save("quest", { ...current, tested, releaseBuilds: undefined } as Kept)
   }
   return true
 }
