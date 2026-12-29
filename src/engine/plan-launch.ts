@@ -4,6 +4,7 @@ import { myGod } from "../access.ts"
 import { sha, type Me } from "../auth.ts"
 import { deletedQuests } from "../deleted-quests.ts"
 import type { PlanBrief, PlanDraft } from "../plan-draft.ts"
+import { hasPlanDecisionFields } from "../plan-questions.ts"
 import { createPrivateOnce, privateTable } from "../private-store.ts"
 import { newQuestId } from "../quest-id.ts"
 import { looksSecret } from "../secret.ts"
@@ -39,7 +40,7 @@ const goalOf = (b: PlanBrief) => b.goal + "\n\nProof required\n" + b.proof
 
 export function reviewed(d: PlanDraft) {
   const reply = d.turns.at(-1)?.reply
-  if (d.busy || reply?.phase !== "review" || reply.question || reply.choices?.length || !reply.proof?.trim() ||
+  if (d.busy || reply?.phase !== "review" || hasPlanDecisionFields(reply) || !reply.proof?.trim() ||
       !reply.briefs?.length || reply.briefs.length > 12) throw new Error("Finish reviewing the plan first.")
   const briefs = reply.briefs
   const titles = new Set<string>()
