@@ -389,17 +389,21 @@ function App() {
   const wide = useWideWorkspace()
   const chatShown = seen && workspaceTabs && showsChat(view, godRouteOpen, wide)
 
-  const historyNoteDest = useLiveStore(s =>
+  const historyNoteFrom = viewRoute.raw ?? ""
+  const historyNoteDest = useLiveStore(s => {
     // A deferred History view can outlive its link. Never redirect a newer navigation.
-    seen && !guest && viewRoute === route && activeRoute === "workspace-history" && project && viewRoute.quest
-      ? resolveNoteRoute({
-          projectId: project.id,
-          noteId: viewRoute.quest,
-          entries: s.tavern,
-          quests: s.quest,
-        })
-      : undefined,
-  )
+    if (!seen || guest || viewRoute !== route || activeRoute !== "workspace-history" || !project || !viewRoute.quest) return undefined
+    const to = resolveNoteRoute({
+      projectId: project.id,
+      noteId: viewRoute.quest,
+      entries: s.tavern,
+      quests: s.quest,
+    })
+    const here = `w/${project.id}/history/${encodeURIComponent(viewRoute.quest)}`
+    const hereRaw = `w/${project.id}/history/${viewRoute.quest}`
+    if (to === historyNoteFrom || (historyNoteFrom === hereRaw && to === here)) return undefined
+    return to
+  })
   const redirectingNoteToQuest = !!historyNoteDest && !!project && !historyNoteDest.startsWith(`w/${project.id}/history`)
 
   const appRef = useRef<HTMLDivElement>(null)
@@ -430,8 +434,9 @@ function App() {
   }, [seen, projects, route])
   useEffect(() => {
     if (!historyNoteDest) return
+    if (where() !== historyNoteFrom) return
     go(historyNoteDest, true)
-  }, [historyNoteDest])
+  }, [historyNoteFrom, historyNoteDest])
   useEffect(() => {
     if (!seen || !owner) return
     if (route.at === "settings" && route.id === "add") {

@@ -23,10 +23,11 @@ if (!phase) {
         models: [{ id: "gpt-6.3-astra", key: chat.split(":")[0], name: "Astra", maker: "OpenAI", levels: ["medium"], favorite: false }],
       }],
     }] }))
-    for (const part of ["create", "accept", "recover", "accept-default", "reload", "unlisted"]) {
+    for (const part of ["create", "accept", "recover", "accept-default", "reload", "late", "late-restart", "unlisted"]) {
       if (part === "unlisted") writeFileSync(dir + "/models.json", JSON.stringify({ v: 1, servers: [] }))
       const proc = Bun.spawn([process.execPath, import.meta.path], {
-        env: { ...process.env, ...db.env, ICHOR_HABIT_MODEL_PHASE: part, TS_KEY_FILE: "", ICHOR_HOME: dir, ICHOR_TEST: "1", ICHOR_EMPTY: "1" },
+        env: { ...process.env, ...db.env, ICHOR_HABIT_MODEL_PHASE: part, TS_KEY_FILE: "", ICHOR_HOME: dir, ICHOR_TEST: "1", ICHOR_EMPTY: "1",
+          ...(part.startsWith("late") && { HOME: dir }) },
         stdout: "inherit", stderr: "inherit",
       })
       assert.equal(await proc.exited, part.startsWith("accept") ? 77 : 0, part)
@@ -47,7 +48,10 @@ if (!phase) {
   const accepted = (): Run[] => readFileSync(ledger, "utf8").trim().split("\n").map(line => JSON.parse(line))
   const t3 = await import("../../src/t3.ts")
   let uncertain = true, refuse = false, forbidden = false, lost = false
-  let probes = 0
+  let probes = 0, gone = false
+  /** Only the lost routine is out of reach. Everybody else on beta answers. */
+  let lostThread = (_thread: string) => true
+  const looked: string[] = []
   mock.module("../../src/t3.ts", () => ({
     ...t3,
     start: async (s: Server, p: Project, x: Parameters<typeof t3.start>[2]) => {
@@ -70,13 +74,15 @@ if (!phase) {
       assert.equal(s.id, launch.server)
       assert.equal(p.id, "p")
       assert.equal(launch.model, flash)
+      if (gone) return undefined
       return uncertain ? (probes === 1 ? undefined : null) : accepted().find(r => r.branch === launch.branch) ?? null
     },
     look: async (run: Run) => {
       const id = current().reading?.[0]
+      if (id && !(lost && lostThread(run.thread))) looked.push(id)
       if (!id) return { state: "done", link: "", text: "Previous answer" }
       assert.equal(current().god?.thread, run.thread)
-      if (lost) throw new Error("No reply from beta")
+      if (lost && lostThread(run.thread)) throw new Error("No reply from beta")
       return { state: "done", link: "", text: JSON.stringify({
         reply: "Reviewed " + id, notes: [{ id: id.slice(-6), became: "answer" }],
         ...(run.model === flash && { routines: [{ when: "every day at 9", text: "Add another routine" }] }),
@@ -84,8 +90,18 @@ if (!phase) {
     },
     settle: async () => {},
     refresh: async () => true,
-    send: async () => assert.fail("A routine reused a previous thread"),
+    send: async (run: Run) => {
+      if (phase !== "late" || run.branch?.startsWith("ichor/god-routine-")) assert.fail("A routine reused a previous thread")
+      return { runCount: 2 }
+    },
   }))
+  // Time that passes while an agent is out of reach.
+  const clock = Date.now
+  function later(ms: number) {
+    const now = Date.now() + ms, from = clock()
+    Date.now = () => now + clock() - from
+    save("server", { ...server, load: { ...server.load!, at: Date.now() } })
+  }
   const { orders } = await import("../../src/orders/habit.ts")
   const { allow } = await import("../../src/allow.ts")
   const { habitsDue, habitMessageId } = await import("../../src/habits.ts")
@@ -361,6 +377,59 @@ if (!phase) {
     assert.equal(all("message").filter(m => m.note === "open").length, 0)
     assert.equal(accepted().filter(r => r.branch === original.branch).length, 1)
     console.log("accepted once across restart", original.thread, accepted().map(r => r.model))
+  } else if (phase === "late") {
+    clearCapacity()
+    save("project", { ...current(), models, allowed })
+    edit({ id: habit().id, on: false, model: null })
+    const routine = runNow("habit:" + habit().id) as Message
+    await step()
+    const run = current().god!, count = accepted().length
+    assert.deepEqual(current().reading, [routine.id])
+    lost = gone = true
+    lostThread = thread => thread === run.thread
+    await step()
+    assert.deepEqual(current().reading, [routine.id], "with nothing else to do the God stays with the routine")
+    const owner = wish(current(), { text: "What is new?", by: "owner" })
+    const quest = save("quest", { id: "stuck", project: "p", n: 1, title: "Door", goal: "Open it", round: 1, at: Date.now(),
+      state: "stuck", why: "Not done", help: { state: "looking", n: 1, reasons: [], total: 0 } })
+    const { stuckTick, wakeNoteId } = await import("../../src/stuck.ts")
+    stuckTick(quest)
+    const wake = wakeNoteId(quest.id, 1)
+    assert.equal(get("message", wake)?.note, "open")
+    later(2 * 60 * 60_000)
+    // One turn to give the place away, and a start and an answer for each of the two.
+    for (let i = 0; i < 6; i++) await step()
+    assert.equal(get("message", owner.id)?.note, "done", "the owner waited for a lost routine")
+    assert(looked.includes(wake), "the recovery waited for a lost routine")
+    const kept = get("message", routine.id)!
+    assert.equal(kept.note, "open")
+    assert.equal(kept.routineLaunch?.branch, run.branch)
+    assert.equal(kept.routineLaunch?.started, run.started)
+    assert.equal(accepted().filter(r => r.branch?.startsWith("ichor/god-routine-")).length,
+      accepted().slice(0, count).filter(r => r.branch?.startsWith("ichor/god-routine-")).length, "the routine was sent again")
+    writeFileSync(process.env.ICHOR_HOME + "/late", JSON.stringify({ id: routine.id, thread: run.thread, started: run.started }))
+    console.log("lost routine kept", run.thread, "answered meanwhile", looked)
+  } else if (phase === "late-restart") {
+    const { id, thread, started } = JSON.parse(readFileSync(process.env.ICHOR_HOME + "/late", "utf8"))
+    // A recovery that is still open must not hide what happens to the routine.
+    for (const m of all("message")) if (m.wake && m.note === "open") save("message", { ...m, note: "done" })
+    const count = accepted().length
+    lost = gone = true
+    for (let i = 0; i < 4; i++) await step()
+    assert.equal(get("message", id)?.note, "open")
+    gone = uncertain = false
+    await step()
+    assert.equal(current().god?.thread, thread, "another thread answered for the routine")
+    assert.equal(current().god?.started, started)
+    lost = false
+    for (let i = 0; i < 3; i++) await overlap()
+    const done = get("message", id)!
+    assert.equal(done.note, "done")
+    assert.equal(done.routineLaunch, undefined)
+    assert.equal(accepted().length, count, "the routine was sent again")
+    assert.equal(accepted().filter(r => r.thread === thread).length, 1)
+    assert.equal(all("message").filter(m => m.from === "god" && m.text === "Reviewed " + id).length, 1, "the late answer was not applied once")
+    console.log("late answer applied once after a restart", thread)
   } else {
     assert.equal(phase, "unlisted")
     save("project", { ...current(), models, allowed })

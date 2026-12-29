@@ -4,7 +4,7 @@
 import { tasksOf, type Kept } from "../quests.ts"
 import { diagnoseRepair } from "../repair-policy.ts"
 import { hide } from "../secret.ts"
-import type { EndedStep } from "../slow.ts"
+import { slowTiming, type EndedStep } from "../slow.ts"
 import { all, get, manualOnly, save } from "../store.ts"
 import { ichorWorkspace } from "../suggest.ts"
 import type { Message, Project, Quest, QuestHelp, QuestHelpCase, QuestState, Run, StuckCause, Task, Tier } from "../types.ts"
@@ -99,6 +99,22 @@ export function withGoOn(q: Pick<Quest, "goOn">, hCase: QuestHelpCase): string[]
   if (hCase.what !== "slow" || !hCase.thread) return q.goOn
   const prev = q.goOn ?? []
   return [...prev.filter(k => k !== hCase.key), hCase.key].slice(-50)
+}
+
+/** Going on is never for good. The same step is looked at again later, less often each time. */
+export function lookAgain(q: Pick<Quest, "relook">, c: QuestHelpCase, firstMs: number, now = Date.now()): Pick<Quest, "relook"> {
+  if (c.what !== "slow") return {}
+  const n = q.relook?.[c.key]?.n ?? 0
+  const others = Object.entries(q.relook ?? {}).filter(([key]) => key !== c.key).slice(-49)
+  const at = now + Math.min(slowTiming.relookMaxMs, firstMs * 2 ** Math.min(n, 10))
+  return { relook: Object.fromEntries([...others, [c.key, { at, n: n + 1 }]]) }
+}
+
+/** Old records of a step that goes on have no time and are due at once. */
+export function lookDue(q: Pick<Quest, "looked" | "goOn" | "relook">, key: string, now = Date.now()): boolean {
+  if (!q.looked?.includes(key)) return true
+  const next = q.relook?.[key]
+  return next ? next.at <= now : !!q.goOn?.includes(key)
 }
 
 export function stepLabel(q: Pick<Quest, "short">, c: Pick<QuestHelpCase, "step" | "n">): string {

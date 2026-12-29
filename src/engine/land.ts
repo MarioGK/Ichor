@@ -32,7 +32,8 @@ import { trainsOf } from "../undo-train.ts"
 import type { Project, Proof, Quest, Run } from "../types.ts"
 import { reportRequesters } from "./requesters.ts"
 import { reviewDecision, reviewProblem, scoutsOnly } from "../review-only.ts"
-import { TOGETHER_MOST, testing, landWaits, joinAll, proveAll, requiredRelease, testFailed, suspectsOf } from "./together.ts"
+import { wakeEngine } from "../hear.ts"
+import { TOGETHER_MOST, testing, landWaits, joinAll, proveAll, requiredRelease, testFailed, suspectsOf, wakeShopWaiters } from "./together.ts"
 import { RELEASE, type Kept, type KeptTask, message, clean, tasksOf, branchOf, fresh } from "./kept.ts"
 import { builtFrom, reportOf, deliveryMessage, about, stuck, numbers } from "./say.ts"
 import { writeQuest, move, stepEvent, closeWait, times } from "./record.ts"
@@ -181,7 +182,7 @@ async function landMultiRepoQuest(p: Project, q: Kept) {
             return
           }
           collected.push({ repo: item.repo, proofs: got })
-        } finally { (release?.current ?? shop).leave() }
+        } finally { (release?.current ?? shop).leave(); wakeShopWaiters() }
       }
       nextRepos = withRepoState(nextRepos, item.repo, {
         tested: { commit: item.joined.head, base: item.joined.main, tree: item.joined.tree, ...(item.joined.ref && { ref: item.joined.ref }), with: [q.n] },
@@ -240,12 +241,12 @@ echo @refused; exit 9`, { COMMIT: item.joined.head, BASE: item.joined.main }, fa
   landed(p, [done], pst.commit ?? done.commit, pst.base)
 }
 
-export async function land(p: Project, scheduled = false) {
+export async function land(p: Project, scheduled = false): Promise<boolean> {
   const ready = (all("quest") as Kept[]).filter(q => q.project === p.id && q.state === "pushing" && !q.reviewOnly && !!q.commit)
-  if (!ready.length) return void landWaits.delete(p.id)
+  if (!ready.length) { landWaits.delete(p.id); return true }
   const multi = (q: Kept) => isMultiRepoQuest(p, tasksOf(q), q)
   const group = releaseGroup(ready, multi, TOGETHER_MOST)
-  if (!group.length) return void landWaits.delete(p.id)
+  if (!group.length) { landWaits.delete(p.id); return true }
   const turns = releaseAttempts(ready, group)
   for (const [i, q] of group.entries()) move(q, { releaseTurn: turns[i] })
   const current = (q: Kept, i: number) => {
@@ -259,6 +260,7 @@ export async function land(p: Project, scheduled = false) {
       const cur = current(q, i)
       if (cur?.releaseTurn?.errors) move(cur, { releaseTurn: { ...cur.releaseTurn, errors: undefined } })
     }
+    return true
   } catch (e) {
     if (!scheduled) throw e
     landWaits.delete(p.id)
@@ -272,6 +274,7 @@ export async function land(p: Project, scheduled = false) {
       if (errors >= 6) stuck(cur, why, "error")
       else wait(move(cur, { releaseTurn: { ...turn, errors, until: Date.now() + failBackoffMs(errors) } }), why)
     }
+    return false
   }
 }
 
@@ -404,7 +407,7 @@ export async function testLanding(p: Project, group: Kept[], j: Joined, same: (q
         const current = fresh(q)!, completed = proofs.get(q.id)!
         if (!isDeepStrictEqual(current.proofs, completed)) save("quest", { ...current, proofs: completed } as Kept)
       }
-    } finally { (release?.current ?? shop).leave() }
+    } finally { (release?.current ?? shop).leave(); wakeShopWaiters() }
   }
   for (const q of group) if (same(q)) {
     const current = fresh(q)!, tested = { commit: j.head, base: j.main, tree: j.tree, ...(j.ref && { ref: j.ref }), with: nums }
@@ -525,9 +528,13 @@ export function afterTick(project: Project, run = prove, read = readAfterAttempt
       shop.leave()
       const cur = currentAfter(p.id, head)
       if (cur?.after.on) save("project", { ...cur, after: { ...cur.after, on: undefined } })
+      wakeShopWaiters()
     }
   }, failed)
 }
+
+const activeLandIds = new Map<string, Set<string>>()
+const landRerun = new Set<string>()
 
 export function landTick(p: Project) {
   const some = (all("quest") as Kept[]).filter(q => q.project === p.id && q.state === "pushing")
@@ -540,11 +547,38 @@ export function landTick(p: Project) {
   const ahead = p.live ? (all("quest") as Kept[]).find(q => q.project === p.id && q.state === "going" && Date.now() - (q.pushed ?? 0) < liveTry.tryTiming.checkMs) : undefined
   if (ahead) { landWaits.delete(p.id); for (const q of some) wait(q, { wait: `Quest ${ahead.n} goes live first. Then it is this one's turn.`, cause: "quest" }); return }
   for (const q of some) if (!q.commit) move(q, { state: "judging", judge: undefined })
-  if (!some.some(q => q.commit && !q.reviewOnly)) return void landWaits.delete(p.id)
+  const eligible = some.filter(q => q.commit && !q.reviewOnly)
+  if (!eligible.length) return void landWaits.delete(p.id)
   const key = `land ${p.id}`
-  if (busy.has(key) || (landWaits.has(p.id) && !shopFree(p))) return
+  if (busy.has(key)) {
+    const seen = activeLandIds.get(p.id)
+    if (seen && eligible.some(q => !seen.has(q.id))) landRerun.add(p.id)
+    return
+  }
+  if (landWaits.has(p.id) && !shopFree(p)) return
   const finish = expectRelease(p.id)
-  once(key, () => land(p, true).finally(finish), () => { landWaits.delete(p.id) })
+  once(key, async () => {
+    activeLandIds.set(p.id, new Set(eligible.map(q => q.id)))
+    let ok = false
+    try {
+      ok = await land(p, true)
+    } finally {
+      const held = landWaits.has(p.id)
+      finish()
+      const released = held && !landWaits.has(p.id)
+      activeLandIds.delete(p.id)
+      const rerun = landRerun.delete(p.id)
+      if (ok && rerun && !landWaits.has(p.id)) {
+        const proj = get("project", p.id)
+        const stillAhead = proj?.live && (all("quest") as Kept[]).some(q => q.project === p.id && q.state === "going" && Date.now() - (q.pushed ?? 0) < liveTry.tryTiming.checkMs)
+        if (proj && !proj.archived && !stillAhead && (all("quest") as Kept[]).some(q => q.project === p.id && q.state === "pushing")) {
+          wakeEngine()
+        }
+      } else if (ok && released) {
+        wakeShopWaiters()
+      }
+    }
+  }, () => { landWaits.delete(p.id) })
   if (!busy.has(key)) finish()
 }
 

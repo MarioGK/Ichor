@@ -198,6 +198,14 @@
   outline: none;
 }
 
+.gn-status {
+  grid-column: 1 / -1;
+  font-size: var(--size-2);
+  line-height: 1.4;
+  color: var(--bad-bright);
+  overflow-wrap: anywhere;
+}
+
 /* Fold wrapper used in History for "Notes without a quest" */
 
 .gn-fold {

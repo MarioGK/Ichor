@@ -223,6 +223,16 @@ export function godWaitingForBeta(): boolean {
   return false
 }
 
+/** Work other than these notes that could start now, so that a lost routine may give its place away. */
+export function otherWork(p: Kept, ids: readonly string[]): boolean {
+  const waiting = p.godWait?.notes
+  const next = nextCarried(p)?.notes[0] ?? nextFreshNote(p, openNotes(p).filter(m => validSource(p, m) && !ids.includes(m.id)
+    && !((m.habit || m.routineModel !== undefined) && waiting?.includes(m.id))))
+  if (!next || (godBackoffUntil.get(p.id) ?? 0) > Date.now()) return false
+  const chosen = pickAdaptive(p, "god", { eligible: model => canRun(GOD_HOME, model) })
+  return !("wait" in chosen) && !("full" in placeGod(p, chosen.model, s => canRun(s, chosen.model)))
+}
+
 export async function starting(p: Kept, snapshot: Project) {
   p = project(p.id) ?? p
   if (p.archived) return
@@ -389,6 +399,8 @@ export async function starting(p: Kept, snapshot: Project) {
     recovered = await t3.findRoutineLaunch(homeServer, p, launch).catch(() => undefined)
     if (!ownsLaunch()) return
     if (recovered === undefined || (!recovered && launch.submitted !== false)) return deliveryWait()
+    // Its time goes on from the first start, or a hung routine would hold the God again each time.
+    if (recovered && launch.started) recovered = { ...recovered, started: launch.started }
   }
   const prior = first.routineRequestedModel ?? first.routineUsedModel
   const fresh = habit && !carriedTurn && !first.missed && !first.retrySeq && !first.done && !prior

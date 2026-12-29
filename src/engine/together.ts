@@ -27,7 +27,8 @@ import type { Wait } from "../models.ts"
 import { repairAssignments, type RepairItem } from "./shared-build-repairs.ts"
 import { collectQuestProofs, lightServers, mergeQuestProofs, OLD_MAIN, planProveAll, proofText, proveKey } from "../proving.ts"
 import { required } from "../proof-scope.ts"
-import { type Shop, began, freeForTest, hot, landWaits, shopServers, shopWait, resumeShop, takeShop, waits as shopWaits } from "../shop.ts"
+import { wakeEngine } from "../hear.ts"
+import { type Shop, began, freeForTest, hot, landWaits, questsWait, shopServers, shopWait, shopWaiting, resumeShop, takeShop, waits as shopWaits } from "../shop.ts"
 import { takes } from "../servers.ts"
 import { WAIT_SHOP } from "../status.ts"
 import { all, get, save } from "../store.ts"
@@ -42,7 +43,12 @@ import { clashed, riding, leaveTrain } from "./turn.ts"
 import { combineRepoProofs, repoStateOf, withRepoState } from "./quest-repos.ts"
 import { recordFailedChecks } from "../angel-blockers.ts"
 import { proofWas, applyFindings } from "./findings.ts"
-import { busy, fails, once } from "../quests.ts"
+import { busy, fails, once, rerunQuestIfBusy } from "../quests.ts"
+
+/** Wakes the scheduler when a released workshop can serve queued judging or release work. */
+export function wakeShopWaiters() {
+  if (landWaits.size > 0 || questsWait() || shopWaiting().length > 0) wakeEngine()
+}
 
 /** So many finished quests are compiled and tested together at most: more would make it hard to find the guilty one. */
 export const TOGETHER_MOST = 6
@@ -331,8 +337,8 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
     move(now, { trying: { ...now.trying, server } }, { what: "step", step: "test", server })
   }
   const guard = { current: sameCheckout, alternate, staleAlternate, attempt, earlier, follow }
-  const planned = () => sharing ? proveShared(p, { ...request, guard }, sharing, j, landWaits.size > 0 && !freeForTest(p), checkpoint)
-    : proveAcross(p, request, landWaits.size > 0 && !freeForTest(p), release)
+  const planned = () => (sharing ? proveShared(p, { ...request, guard }, sharing, j, landWaits.size > 0 && !freeForTest(p), checkpoint)
+    : proveAcross(p, request, landWaits.size > 0 && !freeForTest(p), release)).finally(wakeShopWaiters)
   // Both paths use isolated checkouts of this exact commit and the same
   // bounded command queue. Keep the workshop until both have settled.
   const worker = on && (get("server", on.id) ?? on)
@@ -358,7 +364,7 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
       }
       const again = await proveAcross(p, { ...request, guard: { current }, ...(release && { on: release.current.server }), wants: indices.map(k => wants[k]!), bases: indices.map(k => bases[k]),
         first: [], news: indices.flatMap((k, i) => news.includes(k) ? [i] : []), freshChecks: new Set(indices.keys()),
-        onUpdate: proofs => show(replace(proofs)) }, landWaits.size > 0 && !freeForTest(p))
+        onUpdate: proofs => show(replace(proofs)) }, landWaits.size > 0 && !freeForTest(p)).finally(wakeShopWaiters)
       if ("wait" in again && !again.executionTimeout) return again
       const final = "wait" in again ? latest : replace(again.proofs)
       const incomplete = missingReleaseChecks(batch, j, native, final, "wait" in again)
@@ -473,7 +479,7 @@ async function siftMultiRepo(p: Project, on: Server, q: Kept): Promise<void> {
   if (!latest || !same(q)) return
   const allProofs = combineRepoProofs(collected)
   tellParts(latest, allProofs)
-  move(latest, { proofs: allProofs, provedCommit: latest.commit, reviewCheckpoint: undefined, repos: nextRepos, trying: undefined, ...(primaryTested && { tested: primaryTested }), why: undefined }, { what: "step", step: "start" })
+  if (move(latest, { proofs: allProofs, provedCommit: latest.commit, reviewCheckpoint: undefined, repos: nextRepos, trying: undefined, ...(primaryTested && { tested: primaryTested }), why: undefined }, { what: "step", step: "start" })) rerunQuestIfBusy(latest.id)
 }
 
 /** Tests these quests together in a workshop that is held. When it fails, the guilty one is found by files or by halving, and only that one goes back. */
@@ -563,8 +569,8 @@ export async function sift(p: Project, on: Server, group: Kept[], quick = false)
     const riders = typecheck ? cars.map(o => fresh(o)!).sort((a, b) => order.indexOf(a.n) - order.indexOf(b.n)) : []
     const saved = typecheck ? checkpoints(p, verified, riders) : undefined
     for (const q of verified) {
-      move(q, { proofs: q.proofs, provedCommit: q.commit, trying: undefined, tested,
-        reviewCheckpoint: saved?.get(q.id), why: undefined }, { what: "step", step: "start" })
+      if (move(q, { proofs: q.proofs, provedCommit: q.commit, trying: undefined, tested,
+        reviewCheckpoint: saved?.get(q.id), why: undefined }, { what: "step", step: "start" })) rerunQuestIfBusy(q.id)
     }
     return
   }
@@ -619,7 +625,7 @@ async function refresh(p: Project, on: Server, batch: Refresh, prepared: Prepare
     return testFailed(p, lead, proofs.get(lead.id)!, false, false, () => !!current())
   }
   if (!validIchorTypecheck([check], commit, tree)) return
-  for (const q of [...inside, ...riders]) move(q, replaceCompiler(q, check))
+  for (const q of [...inside, ...riders]) if (move(q, replaceCompiler(q, check))) rerunQuestIfBusy(q.id)
 }
 
 // Fetch before taking a workshop. On completion run the same priority and
@@ -644,6 +650,7 @@ function prepareRefresh(batch: Refresh) {
     }
     const project = get("project", batch.inside[0]!.project)
     if (ready && project && !project.archived) schedule(project, ready)
+    else wakeShopWaiters()
   }, () => {})
   if (busy.has(key)) for (const q of batch.inside) testing.add(q.id)
 }
@@ -748,6 +755,7 @@ function startBatch(p: Project, group: Kept[], shop: Shop, batch?: Refresh, prep
     } finally {
       shop.leave()
       for (const q of group) testing.delete(q.id)
+      wakeShopWaiters()
     }
   }, (why, n) => {
     if (batch && !stillWaiting(batch)) return

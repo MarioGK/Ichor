@@ -49,7 +49,7 @@ import {
   type Kept,
   type Note,
 } from "./shared.ts"
-import { FreshChanged, starting, waits } from "./start.ts"
+import { FreshChanged, otherWork, starting, waits } from "./start.ts"
 
 // The clock already coalesces its ticks. Direct and recovery callers must also
 // share the same claim from launch preparation through answer application.
@@ -301,7 +301,16 @@ async function reading(p: Kept) {
     || (launch && (launch.server !== run.server || launch.branch !== run.branch || launch.model !== run.model)))) {
     return recordGodWait(p.id, notes, "routine:identity", "Check the routine thread and its selected model before resuming.", true)
   }
-  const waitForResult = () => recordGodWait(p.id, notes, "routine:read", "Check the original routine thread on beta. I will wait for its result.", true)
+  const waitForResult = () => {
+    recordGodWait(p.id, notes, "routine:read", "Check the original routine thread on beta. I will wait for its result.", true)
+    // The note keeps its launch, so the same thread is found again later and never sent twice.
+    // Meanwhile it gives its place to other work.
+    const cur = project(p.id), note = tracked && get("message", tracked.id)
+    const sent = note?.routineLaunch
+    if (!cur || !note || note.note !== "open" || run!.turn || !sent || sent.submitted === false || !otherWork(cur, [note.id])) return
+    save("message", { ...note, routineLaunch: { ...sent, started: run!.started } })
+    setTurn(project(p.id) ?? cur, theirs, undefined, undefined)
+  }
   let l: t3.Look & { lost?: boolean }
   if (run.turn?.pending) {
     const pending = run.turn.pending
