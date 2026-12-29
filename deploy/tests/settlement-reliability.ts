@@ -356,8 +356,8 @@ await check("care-skips-recovery-when-schedule-disabled", async () => {
 
 // 9. watchCleanup stops infinite 5-minute reconcile polling when thread is already settled (receipt pruned) + @local key
 await check("watchCleanup-stops-reconcile-for-already-settled-thread", async () => {
-  const localSrv = save("server", { id: "local-a", on: true, load, agent: { joined: at } })
-  const localAlias = save("server", { id: "local-b", on: true, load, agent: { joined: at } })
+  const localSrv = save("server", { id: "local-a", ssh: null, on: true, load, agent: { joined: at } })
+  const localAlias = save("server", { id: "local-b", ssh: null, on: true, load, agent: { joined: at } })
   const row = {
     threadId: "ext-settled-1", projectId: "ws", title: "[Q803][T1][SCOUT] Done",
     branch: "ichor/q803-1-abc", status: "completed", link: "", createdAt: stamp, updatedAt: stamp,

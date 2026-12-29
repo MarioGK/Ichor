@@ -389,7 +389,7 @@ export async function testLanding(p: Project, group: Kept[], j: Joined, same: (q
       // any previously attempted cohort and its exact build handoff.
       for (const q of group) if (same(q)) {
         const cur = fresh(q)!
-        if (!lastAttempt(q) && !cur.releaseBuilds && lastAttempt(cur)) move(cur, { releaseTurn: undefined })
+        if (!lastAttempt(q) && !("releaseBuilds" in cur && cur.releaseBuilds) && lastAttempt(cur)) move(cur, { releaseTurn: undefined })
         wait(fresh(q), shopWait(p))
       }
       return false
@@ -421,7 +421,7 @@ export async function testLanding(p: Project, group: Kept[], j: Joined, same: (q
   }
   for (const q of group) if (same(q)) {
     const current = fresh(q)!, tested = { commit: j.head, base: j.main, tree: j.tree, ...(j.ref && { ref: j.ref }), with: nums }
-    if (current.releaseBuilds || !isDeepStrictEqual(current.tested, tested)) save("quest", { ...current, tested, releaseBuilds: undefined } as Kept)
+    if (("releaseBuilds" in current && current.releaseBuilds) || !isDeepStrictEqual(current.tested, tested)) save("quest", { ...current, tested, releaseBuilds: undefined } as Kept)
   }
   return true
 }
