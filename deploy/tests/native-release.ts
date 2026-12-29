@@ -36,6 +36,7 @@ try {
   const { land } = await import("../../src/engine/land.ts")
   const { byAgent } = await import("../../src/servers.ts")
   const { get, save } = await import("../../src/store.ts")
+  const savedQuest = (id: string) => get("quest", id) as Kept | undefined
   const { timing } = await import("../../src/proving.ts")
   const { TEST_MOST } = await import("../../src/engine/repair.ts")
   const { nativeRelease, needsNativeRelease, noReleaseResult } = await import("../../src/release-checks.ts")
@@ -99,8 +100,8 @@ test -f compiled && test "$1" = 180 && test "$2" = --release && test "$3" = --no
   await land(broken)
   assert.equal(main(), base, "An uncompiled combination of independently reviewed quests reached main")
   assert.equal(log().filter(s => s.startsWith("dotnet build ")).length, 1, JSON.stringify(get("quest", one.id)))
-  assert.equal(get("quest", two.id)?.alone, true)
-  assert(!get("quest", one.id)?.tested)
+  assert.equal(savedQuest(two.id)?.alone, true)
+  assert(!savedQuest(one.id)?.tested)
   assert(limits[0]! > TEST_MOST.seconds)
   console.log("The combined-only CS0103 stopped the push after one shared build and isolated Q113.")
 
@@ -157,7 +158,7 @@ test -f compiled && test "$1" = 180 && test "$2" = --release && test "$3" = --no
   duringProof = () => save("quest", { ...get("quest", drift.id)!, commit: joined })
   await land(adrift)
   assert.equal(main(), joined)
-  assert(!get("quest", drift.id)?.tested)
+  assert(!savedQuest(drift.id)?.tested)
   duringProof = undefined
   const moving = project("moving")
   const move = quest(moving, 205, "src/Move.cs", [], joined)
@@ -221,7 +222,7 @@ test -f compiled && test "$1" = 180 && test "$2" = --release && test "$3" = --no
   assert.equal(log().filter(s => s === "slow").length, 2)
   assert.equal(log().filter(s => s === "fast").length, 1)
   assert.equal(get("quest", slow.id)?.state, "stuck")
-  assert(!get("quest", slow.id)?.tested)
+  assert(!savedQuest(slow.id)?.tested)
   assert.equal(get("quest", quick.id)?.state, "pushing")
   await land(timed)
   assert.equal(main(), quick.commit)
@@ -233,6 +234,6 @@ test -f compiled && test "$1" = 180 && test "$2" = --release && test "$3" = --no
   assert.equal(main(), quick.commit)
   assert.equal(log().filter(s => s.startsWith("dotnet build ")).length, 2)
   assert.equal(get("quest", pending.id)?.state, "stuck")
-  assert(!get("quest", pending.id)?.tested)
+  assert(!savedQuest(pending.id)?.tested)
   console.log("A required timeout held after one fresh retry even with an unrelated success.")
 } finally { rmSync(home, { recursive: true, force: true }) }
