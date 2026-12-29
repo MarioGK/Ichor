@@ -1,6 +1,6 @@
 /** Step 5: onto main, and told to the chat. */
 import type { QuestDecision } from "../quest-decision.ts"
-import { releaseAttempts, releaseGroup } from "./release-order.ts"
+import { collectingRelease, releaseAttempts, releaseGroup } from "./release-order.ts"
 import { failBackoffMs } from "../waits.ts"
 import { recordEtaReceipt } from "../eta-release.ts"
 import { liveProof } from "../live-proof.ts"
@@ -21,7 +21,7 @@ import { delivered, rested } from "../leaders.ts"
 import * as liveTry from "../live-try.ts"
 import { trying } from "../tryout.ts"
 import { collectQuestProofs, endProof, prove, readAfterAttempt, timing as provingTiming } from "../proving.ts"
-import { began, questsWait, shopFree, shopSpare, shopWait, takeShop } from "../shop.ts"
+import { questsWait, shopFree, shopSpare, shopWait, takeShop } from "../shop.ts"
 import { all, confirmWrite, get, manualOnly, save } from "../store.ts"
 import { clearQuestHelp } from "../stuck.ts"
 import * as t3 from "../t3.ts"
@@ -520,13 +520,9 @@ export function afterTick(project: Project, run = prove, read = readAfterAttempt
 export function landTick(p: Project) {
   const some = (all("quest") as Kept[]).filter(q => q.project === p.id && q.state === "pushing")
   if (!some.length) return void landWaits.delete(p.id)
-  // One version after the other: each is looked at before the next one comes. What is ready meanwhile goes together after it.
-  // Each release starts Ichor again, and that costs every test that runs: 13 releases in 40 minutes kept some of them from ever ending. So while
-  // tests run, what is ready goes together. What is urgent or small does not wait.
-  const next = began.from + RELEASE.everyMs
-  if (testing.size && Date.now() < next && trying.own(p) && !some.some(q => q.small || /^urgent\b/i.test(q.title))) {
-    const at = new Date(next).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })
-    for (const q of some) wait(q, { wait: `Finished. It goes live at ${at}, together with what else is ready then.`, cause: "quest" })
+  if (testing.size && !landWaits.has(p.id) && trying.own(p) && collectingRelease(some, RELEASE.everyMs)
+      && [...testing].some(id => get("quest", id)?.project === p.id)) {
+    for (const q of some) wait(q, { wait: "Grouping finished work for the next release check.", cause: "quest" })
     return
   }
   const ahead = p.live ? (all("quest") as Kept[]).find(q => q.project === p.id && q.state === "going" && Date.now() - (q.pushed ?? 0) < liveTry.tryTiming.checkMs) : undefined

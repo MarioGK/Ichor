@@ -21,6 +21,15 @@ export function lastAttempt(q: Kept) {
   return q.releaseTurn?.key === key(q) ? q.releaseTurn : undefined
 }
 
+/** Only the first turn can collect peers, and no later arrival or restart extends it. */
+export function collectingRelease(ready: readonly Kept[], windowMs: number, now = Date.now()) {
+  return ready.length > 0 && ready.every(q => {
+    if (!q.commit || q.small || q.alone || /^urgent\b/i.test(q.title) || lastAttempt(q)) return false
+    const age = now - requested(q)
+    return age >= 0 && age < windowMs
+  })
+}
+
 export function releaseAttempts(ready: readonly Kept[], group: readonly Kept[]) {
   const batch = cohort(group)
   const at = ready.reduce((time, q) => Math.max(time, (lastAttempt(q)?.at ?? 0) + 1), Date.now())

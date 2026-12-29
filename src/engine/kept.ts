@@ -16,8 +16,8 @@ import { busy } from "../quests.ts"
 
 export const TRIES = 3
 export const ROUNDS = 3
-/** Ichor itself goes live at most once in this time while tests run. */
-export const RELEASE = { everyMs: 5 * 60_000 }
+/** Maximum time to collect concurrent local releases while Ichor checks are running. */
+export const RELEASE = { everyMs: 12_000 }
 /** A Leader may wait for so many open quests that the wish did not name. */
 export const WAITS_MOST = 3
 export const FINDING_MAX = 50_000
