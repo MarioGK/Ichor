@@ -21,7 +21,7 @@ import { orderProofs } from "./proof-order.ts"
 import { worker } from "./server-role.ts"
 import { hide } from "./secret.ts"
 import { pressured, PRESSURE_WAIT } from "./proof-pressure.ts"
-import { compilerFits } from "./compiler-capacity.ts"
+import { COMPILER_GB, compilerFits } from "./compiler-capacity.ts"
 import { buildBudget, buildScope, busyProof, plannedBuild, startupLock, type Build, type ComparisonBuild } from "./proof-build.ts"
 import { measured } from "./startup-memory.ts"
 import { compilerHeadroom, run, takes } from "./servers.ts"
@@ -112,6 +112,16 @@ function isSmallRented(s: Server | undefined): boolean {
   if (!s?.rented) return false
   const totalGb = s.load?.totalGb ?? 0
   return totalGb <= 0 || totalGb <= 12
+}
+
+/** A shared build uses one compiler, even when it also checks HEAD.
+ * Placement only estimates room. Admission rechecks it at execution. */
+export function buildSlots(s: Server) {
+  const headroom = compilerHeadroom(s)
+  if (!s.load || headroom === undefined) return 0
+  const cores = isSmallRented(s) ? 1 : buildBudget(s.load, !!s.rented).concurrent
+  const active = serverSlots.get(s.id)?.compiling.size ?? 0
+  return Math.max(0, Math.min(cores, perServer(s.id), Math.floor(headroom / COMPILER_GB)) - active)
 }
 
 /** Whether a rented machine can run one command more than its base slots, without oversubscribing past cores or running short of memory. */

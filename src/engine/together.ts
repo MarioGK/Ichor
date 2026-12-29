@@ -5,6 +5,7 @@ import { soloConflict } from "./solo-conflict.ts"
 import { releaseDate } from "./release-order.ts"
 import { keepProgress, keepReleaseProgress, releaseEvidence } from "./proof-progress.ts"
 import { proofBatches } from "./proof-batches.ts"
+import { retryBuild } from "./build-workers.ts"
 import { proveAcross, type ReleaseWorkshop } from "./proof-workers.ts"
 import { usable } from "../startup-memory.ts"
 import { angelProofMinutes, overdueAngelProof } from "../angel-proof-minutes.ts"
@@ -652,7 +653,9 @@ function schedule(p: Project, prepared?: Prepared) {
       for (const q of group) holding.add(q.id)
       continue
     }
-    const shop = takeShop(p, `Test of ${numbers(group.map(q => q.n))}`, preferOwned ? "own" : undefined, preferOwned ? undefined : previous)
+    const label = `Test of ${numbers(group.map(q => q.n))}`
+    const retry = previous && !preferOwned && !lead.turn?.with?.length && !batch ? retryBuild(p, lead, previous, label) : undefined
+    const shop = retry ?? takeShop(p, label, preferOwned ? "own" : undefined, preferOwned ? undefined : previous)
     if (shop) {
       for (const q of group) started.add(q.id)
       startBatch(p, group, shop, batch, prepared)

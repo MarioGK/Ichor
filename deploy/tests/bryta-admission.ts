@@ -81,7 +81,9 @@ echo "PASS $name: 12 checks passed."`)
   }, commands.map(run => ({ run, before: true, files: ["src/another"] })))
   let worker = home, blockNow = false, active = 0, peak = 0
   const jobs: string[] = []
-  byAgent.run = async (_, script, vars) => {
+  const workers: string[] = []
+  let separate = false, pressureAfterBuild = false
+  byAgent.run = async (on, script, vars) => {
     if (vars.URL === url) vars.URL = bare
     if (vars.CMD) {
       const stage = vars.ROLE === "before" ? "old" : vars.CMD.includes("!= before ]") ? "check-head" : "candidate"
@@ -89,9 +91,15 @@ echo "PASS $name: 12 checks passed."`)
       if (blockNow && stage === "check-head") return { ok: true, out: "@busy\n", err: "" }
     }
     if (vars.ICHOR_BUILD_CPUS) peak = Math.max(peak, ++active)
-    const child = Bun.spawn(["bash", "-c", script], { env: { ...env, HOME: worker, ...vars }, stdout: "pipe", stderr: "pipe" })
+    const root = separate ? join(worker, on.id) : worker
+    if (separate) mkdirSync(root, { recursive: true })
+    if (vars.ICHOR_BUILD_CPUS) workers.push(on.id + "/" + vars.ROLE)
+    const child = Bun.spawn(["bash", "-c", script], { env: { ...env, HOME: root, ...vars }, stdout: "pipe", stderr: "pipe" })
     const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])
-    if (vars.ICHOR_BUILD_CPUS) active--
+    if (vars.ICHOR_BUILD_CPUS) {
+      active--
+      if (pressureAfterBuild && on.rented) save("server", { ...on, load: { ...on.load!, proofHoldUntil: Date.now() + 5000 } })
+    }
     return { ok: code === 0, out, err }
   }
   const lock = async () => {
@@ -162,6 +170,50 @@ echo "PASS $name: 12 checks passed."`)
   assert.deepEqual(resumed.jobs, ["check-head/-/-"])
   assert.match(pressured.state, /pressure/)
   assert.equal(pressured.builds, 0)
+  // A 4-core, 8 GiB rental fits three ordinary commands but just one
+  // compiler. Pressure after its first build must not strand the other.
+  const { shopJobs, takeShop, landWaits } = await import("../../src/shop.ts")
+  const { perServer } = await import("../../src/proving.ts")
+  separate = true
+  for (const [i, mode] of ["pressure", "hot", "reserved", "low-memory", "wide", "resume"].entries()) {
+    const quest = make(300 + i, [suite("receivable-selection")])
+    const at = Date.now()
+    if (mode === "resume") save("quest", { ...quest, proofs: [{ id: "P1", state: "runs",
+      what: { run: suite("receivable-selection"), before: true, files: ["src/another"] } }] })
+    const rental = save("server", { id: "rental", on: true, ssh: null,
+      rented: { instance: "fixture", state: "awake", project: p.id, shop: true, made: at },
+      load: mode === "wide" ? { ...load, at } : { ...load, at, cores: 4, freeGb: 7, totalGb: 8 } })
+    save("server", { ...server, load: { ...load, at, load1: mode === "hot" ? load.cores : 0, freeGb: mode === "low-memory" ? 5 : 24 } })
+    const held = takeShop(p, "Proof", "rented")!
+    assert.equal(held.server.id, rental.id)
+    if (mode !== "wide") assert.equal(perServer(rental.id), 3)
+    if (mode === "reserved") landWaits.set(p.id, at)
+    pressureAfterBuild = mode === "pressure"
+    worker = join(home, "split-" + mode)
+    workers.length = 0
+    writeFileSync(calls, "")
+    try {
+      const j: Joined = { head: quest.commit!, main: base, tree: git("rev-parse", quest.commit! + "^{tree}"),
+        subject: quest.id, in: [quest.n], there: [], later: [], clash: new Map(), files: new Map() }
+      const result = await proveAll(p, rental, [quest], j, () => true)
+      console.log(mode, workers, "wait" in result ? result.wait : result.get(quest.id)?.[0]?.state)
+      assert(!("wait" in result), "an unused workshop left the comparison queued")
+      const proof = result.get(quest.id)![0]!
+      assert.equal(proof.state, "ok")
+      assert.equal(proof.now?.commit, quest.commit)
+      assert.equal(proof.now?.code, 0)
+      assert.equal(proof.before?.commit, base)
+      assert.equal(proof.before?.from, quest.commit)
+      assert.equal(proof.before?.code, 2)
+      assert.deepEqual(proof.before?.files?.map(f => f.path), ["src/another"])
+      assert.deepEqual(workers.sort(), [mode === "pressure" ? "own/before" : "rental/before", "rental/now"])
+      assert.equal(count("BUILD"), 2)
+      assert.deepEqual(shopJobs().map(j => j.server), [rental.id])
+    } finally {
+      held.leave()
+      landWaits.clear()
+    }
+  }
   const { busyProof } = await import("../../src/proof-build.ts")
   assert.match(busyProof("own", "@busy-reason candidate\n").wait, /compiling this revision/)
   assert.match(busyProof("own", "@busy-reason preempted\n").wait, /interrupted/)
