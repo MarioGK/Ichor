@@ -1,4 +1,5 @@
 /** Repository-specific release requirements. The engine plans them, a workshop runs them at the joined commit. */
+import { baselineCommand, baselinePairs, baselineReleaseChecks, type BaselineStep } from "./bryta-baseline-checks.ts"
 import { posCommand, posCoverage, posPairs, posSteps, startupCommand, zeroWarnings, type PosProfile } from "./bryta-pos-checks.ts"
 import { sameGitObjectFormat } from "./git-object-format.ts"
 import { repoKey } from "./ichor-repo.ts"
@@ -28,7 +29,7 @@ const cleanup = "trap '.agents/skills/bryta-efficient-dev/scripts/mine.sh --stop
  * A POS profile starts its own host too. `wait` is what a startup of 300 seconds may take longer. */
 const MINUTES = { base: 15, chapter: 10, scenario: 5, pos: 5, suite: 2, wait: 2, most: 30 }
 
-export type Step = { build?: true; locked?: boolean; startup?: true; seconds?: 300; clean?: true; pos?: PosProfile; journey?: string; scenario?: string }
+export type Step = { build?: true; locked?: boolean; startup?: true; seconds?: 300; clean?: true; pos?: PosProfile; journey?: string; scenario?: string; baseline?: BaselineStep }
 
 /** The statements of a known wrapper. Only forms where every failed part fails the whole command are read. */
 function statements(run: string): string[] | undefined {
@@ -90,7 +91,7 @@ export function brytaSteps(what: Prove): Step[] | undefined {
 }
 export const compiles = (s: Step) => !!(s.build || s.startup || s.journey || s.clean || s.pos)
 export { build as buildCommand, command as stepCommand, review as reviewCommand }
-const command = (s: Step) => s.clean ? "zero_warnings" : s.pos ? posCommand(s.pos) : s.startup ? s.seconds ? startupCommand : start
+const command = (s: Step) => s.baseline ? baselineCommand(s.baseline) : s.clean ? "zero_warnings" : s.pos ? posCommand(s.pos) : s.startup ? s.seconds ? startupCommand : start
   : `${s.scenario ? `BRYTA_JOURNEY_VOUCHERS=${s.scenario} ` : ""}${journey} --no-build -- ${s.journey}`
 const unique = (list: string[]) => [...new Set(list)].sort()
 
@@ -166,7 +167,12 @@ exit 1`
 /** One checkout is essential. Separate proofs do not share their build artifacts. */
 export function nativeRelease(repo: Target, requested: readonly Prove[]) {
   if (!needsNativeRelease(repo)) return
-  const steps = requested.flatMap(what => brytaSteps(what) ?? [])
+  const baselines = baselinePairs(requested)
+  const baselineSteps: Step[] = baselines.flatMap(p => [
+    { startup: true, ...(p.seed.seconds === 300 && { seconds: 300 as const }) },
+    { startup: true, ...(p.upgrade.seconds === 300 && { seconds: 300 as const }) },
+  ])
+  const steps = [...requested.flatMap(what => brytaSteps(what) ?? []), ...baselineSteps]
   const journeys = steps.filter(s => s.journey && !s.scenario).map(s => s.journey!)
   const suites = unique(journeys.filter(j => !j.startsWith("--app ")))
   const chapters = unique(journeys.filter(j => j.startsWith("--app ")))
@@ -218,12 +224,12 @@ ${environment.replace(/^/gm, "  ")}
     flags+=(-p:RestoreLockedMode=true)
   fi
   ${clean ? `${zeroWarnings}\n  ` : ""}${build} -warnaserror "\${flags[@]}"${clean ? ' 2>&1 | tee "$HOME/build.log"\n  zero_warnings' : ""}
-  if changed ':(icase)**/Migrations/**' ':(icase)**/Schema/**'; then
+  ${baselines.length ? baselineReleaseChecks(baselines, start) : `if changed ':(icase)**/Migrations/**' ':(icase)**/Schema/**'; then
     run_startup ${start} --seed-baseline "$HOME/upgrade-baseline"
     run_startup ${start} --upgrade-from "$HOME/upgrade-baseline"
   else
     run_startup ${start}
-  fi
+  fi`}
 ${runs.map(line => `  ${line}\n`).join("")}fi
 verify_checkout
 printf 'Verified Bryta %s on %s\\n' "$CHECKOUT" "$COMPARISON_MAIN"`
@@ -239,14 +245,17 @@ printf 'Verified Bryta %s on %s\\n' "$CHECKOUT" "$COMPARISON_MAIN"`
       const entries: QuestProofPlan["entries"] = []
       // One old side for the checks of one part that copy the same files onto the same old code.
       const groups = new Map<string, { entry: QuestProofPlan["entries"][number]; wants: Step[][] }>()
+      const planBaselines = new Set(baselinePairs(plan.entries.map(e => e.what)).map(p => p.rel))
+      const foldedBaselines = new Set(baselines.filter(p => planBaselines.has(p.rel)).flatMap(p => [p.seed.run, p.upgrade.run]))
       for (const e of plan.entries) {
         const known = brytaSteps(e.what)
+        const folded = !e.what.before && !e.what.exit && !e.what.files?.length && !!e.what.run && foldedBaselines.has(e.what.run)
         if (known && e.what.before && plan.runIds.includes(e.id)) {
           const id = JSON.stringify([e.n, e.base, [...e.what.files ?? []].sort()])
           const group = groups.get(id)
           if (group) group.wants.push(known)
           else groups.set(id, { entry: e, wants: [known] })
-        } else if (!known && !key(e.what)) entries.push(e)
+        } else if (!known && !folded && !key(e.what)) entries.push(e)
       }
       let last = Math.max(0, ...plan.entries.map(e => Number(e.id.slice(1)) || 0))
       const added = new Set<string>()
