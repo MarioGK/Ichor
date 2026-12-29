@@ -2,6 +2,7 @@
 import { estimateEta, type EtaModel } from "../../../eta.ts"
 import { inferCause } from "../../../history.ts"
 import { isRecoveryReviewWait, isTechnicalHold, recoveryTaskNumber, technicalHoldLine } from "../../../recovery-hold.ts"
+import { recoveryWaitLine } from "../../../status/waits.ts"
 import { inferStuckCause, lookingLine, needsYou, shownQuestions } from "../../../status.ts"
 import type { Quest, QuestState, StuckCause, Task } from "../../../types.ts"
 import type { Tone } from "../types.ts"
@@ -212,7 +213,8 @@ export function buildWhy(
   if (q.state === "stuck") {
     if (q.help?.state === "looking") return lookingLine(q.help)
     if (q.help?.state === "waiting") {
-      if (q.help.after !== undefined) return `Waits for quest ${q.help.after}, then goes on by itself.`
+      const waiting = recoveryWaitLine(q)
+      if (waiting) return waiting
       if (q.help.until !== undefined) {
         const mins = Math.max(1, Math.round((q.help.until - now) / 60_000))
         return `Waits ${mins} ${mins === 1 ? "minute" : "minutes"}, then goes on by itself.`

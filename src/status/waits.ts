@@ -214,6 +214,19 @@ export function movedUpPlaceSentence(forN: number): string {
   return clip(`Moved up for quest ${forN}. Gets the next free place.`, 115)
 }
 
+/** A stuck quest keeps the original wait link for delivery verification.
+ * Its current blockers can change while that saved link stays the same. */
+export function recoveryWaitLine(q: Quest) {
+  const h = q.help
+  if (h?.after === undefined) return
+  if (!h.forIchor && !h.repairKey && !q.part && !q.small && q.after?.includes(h.after) && q.behind) {
+    if (!q.behind.length) return "Prerequisites finished. Waiting for recovery."
+    const line = behindSentence(q.behind, q.behindStuck, q.behindStopped, q.behindOwner)?.replace(/^Comes after/, "Waits for")
+    if (line) return line.length <= 90 ? line : `Waits for ${q.behind.length} earlier quests.`
+  }
+  return `Waits for quest ${h.after}, then goes on by itself.`
+}
+
 export function waitingFor(q: Quest): string | undefined {
   if (q.first) {
     if (q.behindStopped?.some(n => q.behind?.includes(n))) {

@@ -35,6 +35,7 @@ import {
   pausedBeforeNow,
   pausedBeforeSmall,
   roomWaitNow,
+  recoveryWaitLine,
   smallPostedWait,
   waitByCause,
   waitingFor,
@@ -394,14 +395,12 @@ export const ownerHandlers: Record<QuestState, OwnerFn> = {
       }
     }
     if (q.help?.state === "waiting") {
-      const nowText = q.help.after !== undefined
-        ? `Waits for quest ${q.help.after}, then goes on by itself.`
-        : q.help.until !== undefined
-          ? (() => {
-              const mins = Math.max(1, Math.ceil((q.help.until - (opts.now ?? Date.now())) / 60_000))
-              return `Waits ${mins} ${mins === 1 ? "minute" : "minutes"}, then goes on by itself.`
-            })()
-          : "Waits a moment, then goes on by itself."
+      const nowText = recoveryWaitLine(q) ?? (q.help.until !== undefined
+        ? (() => {
+            const mins = Math.max(1, Math.ceil((q.help.until - (opts.now ?? Date.now())) / 60_000))
+            return `Waits ${mins} ${mins === 1 ? "minute" : "minutes"}, then goes on by itself.`
+          })()
+        : "Waits a moment, then goes on by itself.")
       return {
         now: clip(nowText, MAX_SENTENCE),
         next: "Then it goes on by itself.",

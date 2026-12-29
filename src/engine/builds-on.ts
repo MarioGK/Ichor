@@ -33,11 +33,8 @@ export function buildsOnWhy(blockers: Quest[]): string {
   return `Comes after ${questNumsText(blockers.map(o => o.n))}, which it builds on.`
 }
 
-export function holdBehind(
-  q: Kept,
-  blockers: Quest[],
-  opts: { why: string; ready?: number; recordWaited?: boolean },
-) {
+/** Current dependency status, independent of the original recovery link. */
+export function behindState(blockers: Quest[]) {
   const behind = blockers.map(o => o.n)
   const stuckNums = blockers.filter(o => o.state === "stuck" && (!o.help || o.help.state === "asked")).map(o => o.n)
   const ownerNums = blockers.filter(o => o.state !== "stuck" && needsYou(o)).map(o => o.n)
@@ -45,6 +42,15 @@ export function holdBehind(
   const behindOwner = ownerNums.length ? ownerNums : undefined
   const stoppedNums = blockers.filter(o => o.state === "stopped").map(o => o.n)
   const behindStopped = stoppedNums.length ? stoppedNums : undefined
+  return { behind, behindStuck, behindOwner, behindStopped }
+}
+
+export function holdBehind(
+  q: Kept,
+  blockers: Quest[],
+  opts: { why: string; ready?: number; recordWaited?: boolean },
+) {
+  const { behind, behindStuck, behindOwner, behindStopped } = behindState(blockers)
   const waited = opts.recordWaited ? [...new Set([...(q.waited ?? []), ...behind])].sort((a, b) => a - b) : q.waited
   const curWait = openWait(q)
   const waitEv: Event[] = !curWait.open || curWait.cause !== "quest"

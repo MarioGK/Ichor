@@ -1,6 +1,7 @@
 /**
  * Wake notes, fallback owner questions, waiting-quest resumption, and the synchronous stuck tick.
  */
+import { checkPrerequisites } from "./prerequisites.ts"
 import { rootRepairTick } from "./root-repair.ts"
 import { technicalRecovery } from "./technical.ts"
 import { isFlash } from "../model-sets.ts"
@@ -283,8 +284,9 @@ export function stuckTick(q: Quest): void {
         }
         return
       }
-      if (!other || other.state === "delivered" || other.state === "stopped") {
-        resumeAfterWait(cur)
+      const ready = checkPrerequisites(cur, other)
+      if (ready && (!other || other.state === "delivered" || other.state === "stopped")) {
+        resumeAfterWait(ready)
       }
       return
     }
