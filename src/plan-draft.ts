@@ -1,4 +1,5 @@
 import type { QuestionOption } from "./question-options.ts"
+import type { AnswerSuggestion } from "./types.ts"
 
 /** Shared private planning protocol. Only a reviewed brief is ever copied to a quest. */
 export const phases = ["ideas", "research", "doubts", "proof", "review"] as const
@@ -17,6 +18,8 @@ export type PlanReply = {
   /** Concise research summary naming the principal benefit and cost. */
   tradeoff?: string
   question?: string
+  /** Explicit editable wording for an ordinary written question only. */
+  suggestion?: AnswerSuggestion
   multi?: boolean
   choices?: (QuestionOption & { detail: string; recommended?: boolean })[]
   sources?: { title: string; url?: string; finding: string }[]

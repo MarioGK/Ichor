@@ -1,7 +1,8 @@
 /** The planner has its own scroll position, text field and private delivery path. */
 import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react"
 import { protectedQuestionText, restrictedMetadata } from "../../answer-suggestion.ts"
-import type { PlanReply } from "../../plan-draft.ts"
+import type { PlanReply, PlanTurn } from "../../plan-draft.ts"
+import { writtenPlanSuggestion } from "../../plan-suggestion.ts"
 import { editableRecommendation } from "../../question-recommendation.ts"
 import { useLiveStore } from "../live.ts"
 import { AnswerSuggestionControl, useSuggestionEdits, useSuggestionKey } from "./answer-suggestion.tsx"
@@ -32,9 +33,29 @@ export function usePlanScroll(round: string, waiting: boolean) {
     if (!el) return
     const current = currentTurn(el)
     const compact = el.clientHeight < 210
-    const target = compact ? current?.querySelector(".brain-question") ?? current : current
+    const question = current?.querySelector(".brain-question")
+    const target = compact ? question ?? current : current
     const gap = compact ? 4 : Math.min(96, el.clientHeight * .15)
-    el.scrollTop = target ? el.scrollTop + target.getBoundingClientRect().top - el.getBoundingClientRect().top - gap : 0
+    const bounds = el.getBoundingClientRect()
+    let shift = target ? target.getBoundingClientRect().top - bounds.top - gap : -el.scrollTop
+    const action = el.querySelector(".gask-suggestion:not([data-choice]) button")
+    if (action && question) {
+      // Leave room for the action above the keyboard. On long answers keep
+      // the question first until the author selects the suggested words.
+      const bottom = action.getBoundingClientRect().bottom
+      const field = document.activeElement
+      const selected = field instanceof HTMLTextAreaElement && field.id === action.getAttribute("aria-controls")
+        && field.selectionStart !== field.selectionEnd
+      const fits = bottom - question.getBoundingClientRect().top <= el.clientHeight - 8
+      // If only the action fits, anchor at the end so the next keyboard
+      // resize still follows it. The question returns when space permits.
+      if (!fits && selected) {
+        el.scrollTop = el.scrollHeight
+        return
+      }
+      if (fits) shift = Math.max(shift, bottom - bounds.bottom + 4)
+    }
+    el.scrollTop += shift
   }
   useLayoutEffect(() => {
     const el = stream.current
@@ -102,9 +123,10 @@ export function useReplyHeight(area: RefObject<HTMLTextAreaElement | null>, fiel
 
 /** Use only an explicitly marked, ordinary answer. The same protected-topic
  * checks and reversible edits apply as in a God chat question. */
-export function planRecommendation(reply?: PlanReply) {
+export function planRecommendation(reply?: PlanReply, turns?: readonly PlanTurn[]) {
   if (!reply?.question || reply.phase === "review" || restrictedMetadata(reply)) return
   const choices = reply.choices ?? []
+  if (reply.suggestion !== undefined) return writtenPlanSuggestion(reply, turns)
   const marked = choices.filter(choice => choice.recommended)
   if (marked.length !== 1 || new Set(choices.map(c => c.label)).size !== choices.length) return
   if ([reply.text, reply.tradeoff, ...choices.map(c => c.detail)].some(s => s && protectedQuestionText(s))) return
@@ -119,10 +141,10 @@ export function planRecommendation(reply?: PlanReply) {
 
 export function usePlanSuggestion(
   reply: PlanReply | undefined, key: string, reader: string, area: RefObject<HTMLTextAreaElement | null>,
-  value: string, write: (text: string) => void, blocked: boolean,
+  value: string, write: (text: string) => void, blocked: boolean, turns?: readonly PlanTurn[],
 ) {
   const id = useId()
-  const suggestion = useMemo(() => planRecommendation(reply), [reply])
+  const suggestion = useMemo(() => planRecommendation(reply, turns), [reply, turns])
   const editFor = useSuggestionEdits(key)
   const edit = suggestion && editFor(id, value, suggestion)
   const selection = useRef<{ field: HTMLTextAreaElement; text: string; start: number } | null>(null)
@@ -148,7 +170,7 @@ export function usePlanSuggestion(
   return {
     id,
     composing,
-    control: suggestion && !redundant && <AnswerSuggestionControl suggestion={suggestion} field={id} choice
+    control: suggestion && !redundant && <AnswerSuggestionControl suggestion={suggestion} field={id} choice={!!reply?.choices?.length}
       disabled={disabled} onUse={apply} action={edit?.action} />,
     shortcut: (e: KeyboardEvent) => useSuggestionKey(e, apply, disabled || edit?.action === "clear" || composing.current),
   }

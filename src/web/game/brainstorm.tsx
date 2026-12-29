@@ -222,7 +222,7 @@ function Conversation({ me, project, onMove, template, templateKey, freshTemplat
 
   const offer = usePlanSuggestion(
     owner && active && !changed && !editing && !waiting && !stalePlan ? current : undefined,
-    picksKey, me.id, area, draft.text, writeDraft, invalid || pending || !connected || recording || overLimit,
+    picksKey, me.id, area, draft.text, writeDraft, invalid || pending || !connected || recording || overLimit, plan?.turns,
   )
 
   useReplyHeight(area, field, draft.text, active && !editing)

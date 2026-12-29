@@ -47,3 +47,19 @@ for (const patch of [
   { phase: "review" as const }, { secret: true },
 ]) assert.equal(planRecommendation({ ...question, ...patch }), undefined)
 console.log("A single ordinary marked choice is editable. Ambiguous, unmarked, private, protected and review suggestions withheld.")
+
+const written: PlanReply = {
+  phase: "ideas", text: "A short title helps readers.", question: "Which title fits?",
+  suggestion: { text: "Reading now", why: "It names the current shelf." },
+}
+assert.deepEqual(planRecommendation(written), written.suggestion)
+for (const patch of [
+  { question: "Approve spending?" }, { text: "Send a password." }, { multi: true }, { secret: true },
+  { choices: [choice] }, { multi: false }, { sources: [{ title: "Memo", finding: "A neutral note.", secret: true }] },
+  { phase: "review" as const }, { proof: "Open a quest." }, { suggestion: { text: "Someone@example.org" } },
+  { suggestion: { text: "Reading now", why: "It costs money." } }, { suggestion: { text: "<a>Use me</a>" } },
+  { suggestion: { text: "/home/reader/notes" } }, { sources: [{ title: "Memo", finding: "Grant full access." }] },
+]) assert.equal(planRecommendation({ ...written, ...patch }), undefined)
+assert.equal(planRecommendation(written, [{ text: "Write to me@example.org." }, { text: "Name the shelf." }]), undefined)
+assert.equal(planRecommendation(written, [{ text: "Name the shelf." }, { text: "Send the password." }]), undefined)
+console.log("Written recommendations use the same protections on restored turns.")

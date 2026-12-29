@@ -25,6 +25,10 @@ const question: PlanReply = {
     { label: "New arrivals", detail: "Discover new books." },
   ],
 }
+const written: PlanReply = {
+  phase: "ideas", text: "A short title makes the shelf easy to find.", question: "Which title fits the shelf?",
+  suggestion: { text: "Reading now", why: "It names the current shelf." },
+}
 const latest: PlanReply = {
   phase: "research", text: "In the reading test, five people finished the short list before opening the full library.",
   question: "How many books should we show?",
@@ -57,6 +61,9 @@ const app = await startIchor({
     saved(2, [{ text: "Earlier chapters", reply: question }, ...long, turns[1]!]),
     saved(3, [{ text: "Billing decision", reply: { ...question, question: "Approve spending on a subscription?" } }]),
     saved(4, [{ text: "My separate reading list", reply: question }], member.id),
+    saved(5, [{ text: "My shelf title", reply: written }], member.id),
+    saved(6, [{ text: "Pick a label", reply: { ...written, question: "Approve spending?" } }]),
+    ...[360, 390, 1440].map(width => saved(width + 10_000, [{ text: "Name the shelf " + width, reply: written }])),
     ...[360, 390, 1440].map(width => saved(width, [{ text: title + " " + width, reply: question }, turns[1]!])),
   ],
   sessions: users.map(({ id, email }) => ({ token: id, user: id, email })),
@@ -172,6 +179,62 @@ try {
         await wait(page, 'document.querySelector(".brain-intro img[data-being]")?.complete')
         assert.deepEqual(await page.eval('(() => { const img = document.querySelector(".brain-intro img"); return [img.width,img.height,img.naturalWidth,img.naturalHeight] })()'), [128,128,128,128])
       }
+      if (!before) {
+        const id = planId(width + 10_000)
+        const privateTurns = () => app.ts.privateRows<PlanDraft & Record<string, unknown>>("planning").find(p => p.id === id)!.turns
+        await choose("Name the shelf " + width)
+        await shot("written")
+        assert.ok(await page.eval(`!!${find(".brainstorm button", "Use suggestion")}`), "Written answer needs an explicit Use suggestion button")
+        assert.ok((await page.eval<string>(body)).includes(written.suggestion!.why!))
+        assert.equal(await page.eval(`${field}.value`), "")
+        await tap(page, ".brainstorm textarea")
+        await page.type("My title")
+        await tap(page, ".brainstorm button", "Use suggestion")
+        const inserted = "My title\nReading now"
+        await wait(page, `${field}.value === ${JSON.stringify(inserted)}`)
+        assert.deepEqual(await page.eval(`[${field}.selectionStart,${field}.selectionEnd]`), [9, inserted.length])
+        await shot("inserted")
+        await tap(page, ".brainstorm button", "Clear suggestion")
+        assert.equal(await page.eval(`${field}.value`), "My title")
+        await tap(page, ".brainstorm textarea")
+        await page.key(">", { modifiers: 10, code: "Period", keyCode: 190 })
+        await wait(page, `${field}.value === ${JSON.stringify(inserted)}`)
+        await close()
+        await open()
+        await choose("Name the shelf " + width)
+        await tap(page, ".brainstorm button", "Select suggestion")
+        // A keyboard can resize in steps as the suggestions row appears.
+        for (const h of [408, 344, 304]) {
+          await page.setViewport({ width, height: h, mobile })
+          await shot("written-keyboard-" + h)
+          const selectors = [".gask-suggestion button"]
+          if (h === 408) selectors.push(".brain-question")
+          assert.ok(await page.eval(`(() => {
+            const visible = document.querySelector(".brain-stream").getBoundingClientRect()
+            return ${JSON.stringify(selectors)}.every(selector => {
+              const el = document.querySelector(".brainstorm " + selector), r = el.getBoundingClientRect()
+              return r.top >= visible.top - 1 && r.bottom <= visible.bottom + 1 &&
+                el.contains(document.elementFromPoint(r.left + r.width/2, r.top + r.height/2))
+            })
+          })()`), width + "px written answer controls above the keyboard at height " + h)
+        }
+        await page.setViewport({ width, height, mobile })
+        await page.type("On my shelf")
+        assert.equal(await page.eval(`${field}.value`), "My title\nOn my shelf")
+        assert.equal(privateTurns().length, 1, "Editing words must not answer the question")
+        await shot("rewritten")
+        await tap(page, ".brain-send", "", false)
+        await wait(page, `${body}?.includes("Try again")`)
+        assert.deepEqual(privateTurns().map(turn => turn.text), ["Name the shelf " + width, "My title\nOn my shelf"])
+        assert.equal(app.ts.docs("quest").length + app.ts.docs("message").length, 0)
+        await close()
+        await open()
+        await choose("Pick a label")
+        assert.equal(await page.eval('!!document.querySelector(".brainstorm .gask-suggestion")'), false)
+        await close()
+        await open()
+        console.log(width + "px · written suggestion selected, cleared, reopened and replaced. One explicit private Reply, no shared message or quest.")
+      }
       await choose(title + " " + width)
       await shot("question")
       const visible = await page.eval<string>(body)
@@ -268,6 +331,10 @@ try {
       assert.equal(await page.eval('!!document.querySelector(".brainstorm input[type=file]")'), false)
       assert.equal(await page.eval('!!document.querySelector(".brainstorm .gask-suggestion")'), false)
       assert.ok(!(await page.eval<string>(body)).includes("Three books with covers"))
+      await close()
+      await open()
+      await choose("My shelf title")
+      assert.equal(await page.eval('!!document.querySelector(".brainstorm .gask-suggestion")'), false)
       console.log(width + "px · edited recommendation, upload + reload, keyboard, scroll, review guard, private send once, member 404 and zero chat messages or quests")
     } finally { await page.close() }
   }

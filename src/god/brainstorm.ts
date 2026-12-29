@@ -154,7 +154,7 @@ export async function brainstorm(d: PlanDraft, me: Me): Promise<PlanningReply> {
       web = await searchPublic(lookup, all("project"), { blocked })
       raw = await ask(web)
     }
-    const reply = readPlanReply(d, raw)
+    const reply = readPlanReply(d, raw, me.owner)
     if (!reply) throw new PlanningIssue("The God returned an incomplete plan. Try again.")
     if (web) reply.sources = reply.sources?.filter(s => !s.url || web.some(r => r.url === s.url))
     scope(d, me)

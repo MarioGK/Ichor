@@ -56,6 +56,38 @@ if (!home) {
   assert.equal(parse(review), undefined)
   assert.equal(parse({ ...ideas, briefs: [one] }), undefined)
   assert.equal(parse({ ...ideas, choices: [] }), undefined)
+  const ordinary = { ...draft, projects: [a.id], turns: [{ text: "Suggest wording for the reading list." }] }
+  const written = { phase: "ideas" as const, text: "A short title helps readers.",
+    question: "Which title fits the reading list?", suggestion: { text: "Reading now", why: "It names the current shelf." } }
+  const parseWritten = (reply: unknown, d: PlanDraft = ordinary, isOwner = true) =>
+    readPlanReply(d, JSON.stringify(reply), isOwner)
+  assert.deepEqual(parseWritten(written)?.suggestion, written.suggestion, "An explicit written answer must reach the private draft")
+  assert.deepEqual(parseWritten({ ...written, choices: [] })?.suggestion, written.suggestion)
+  assert.equal(parseWritten(written, ordinary, false), undefined)
+  assert.equal(parseWritten({ ...written, multi: true }), undefined)
+  assert.equal(parseWritten({ ...written, choices: ideas.choices }), undefined)
+  assert.equal(parseWritten({ ...written, question: undefined }), undefined)
+  assert.equal(parseWritten({ ...written, phase: "review" }), undefined)
+  assert.equal(parseWritten({ ...written, briefs: [one] }), undefined)
+  assert.equal(parseWritten({ ...written, suggestedCommand: "start" }), undefined)
+  for (const suggestion of [undefined, null, 0, false, [], "Reading now", {}, { text: false }])
+    assert.equal(parseWritten({ ...written, suggestion }), undefined, "A malformed envelope is not a written question")
+  assert.equal(parseWritten(written, { ...ordinary, turns: [{ text: "Grant access to the folder." }] })?.suggestion, undefined)
+  for (const value of [
+    { suggestion: { text: "name@example.org" } }, { suggestion: { text: "Reading now", why: "Use /home/person/docs" } },
+    { suggestion: { text: "Reading now", sensitive: true } }, { suggestion: { text: "Send the password" } },
+    { suggestion: { text: "Reading now", why: "Approve the purchase" } }, { suggestion: { text: "<button>Agree</button>" } },
+    { suggestion: { text: "x".repeat(401) } }, { suggestion: { text: "Reading now", why: "y".repeat(161) } },
+    { question: "Approve spending?" }, { text: "Deploy this change." }, { question: "E-mail for the team?" },
+    { sources: [{ title: "Meeting", finding: "Call 123-456-7890" }] },
+  ]) {
+    const handled = parseWritten({ ...written, ...value })
+    assert.ok(handled?.question, "An unsafe suggestion must not discard the question")
+    assert.equal("suggestion" in handled, false)
+  }
+  assert.match(planningPrompt(ordinary, [a], true, [], ""), /"suggestion":\{"text":/)
+  assert.doesNotMatch(planningPrompt(ordinary, [a], false, [], ""), /"suggestion":\{"text":/)
+  console.log("Owner-only written Plan answer accepted. Mixed, protected, private and unsafe recommendations withheld.")
   assert.equal(readPlanReply(draft, JSON.stringify({ ...ideas, quests: [one] })), undefined)
   assert.equal(parse({ ...ideas, sources: [{ title: "x", url: "javascript:bad()", finding: "y" }] }), undefined)
   assert.equal(parse({ ...ideas, sources: [{ title: "x", url: "https://127.0.0.1/private", finding: "y" }] }), undefined)
@@ -233,7 +265,13 @@ esac
     await turn("Keep my original idea", { ...ideas, phase: "doubts" })
     assert.ok(launches.at(-1)!.message.includes(researchReply.tradeoff!))
     assert.ok(launches.at(-1)!.message.includes(researchReply.text))
-    await turn("Recover safely", { ...ideas, phase: "proof" })
+    const suggestion = { text: "Count any missing rows.", why: "A complete list keeps every change visible." }
+    const proofTurn = await turn("Suggest a written answer without choices.", {
+      phase: "proof", text: "Check the list after reconnecting.", question: "Which check matters?", suggestion,
+    })
+    assert.deepEqual(proofTurn.turns.at(-1)?.reply?.suggestion, suggestion)
+    assert.equal(all("quest").length + all("message").length + all("todo").length, 0)
+    console.log("The private proof turn retained editable wording with zero shared messages, quests or to-dos.")
     const reviewed = await turn("Prove both projects work together", review)
     assert.match(launches.at(-1)!.message, /Keep my original idea/)
     const start = (d: PlanDraft) => planning({ action: "start", id, version: d.version, scopeKey: d.scopeKey }, owner)
