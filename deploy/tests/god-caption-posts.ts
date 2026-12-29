@@ -451,11 +451,11 @@ export async function captureCaptionPixels(page: PageHandle, analyze: boolean):
     const after = await page.eval<Sample>(sample(false))
     if (!sameCaption(before, after)) {
       mismatch = JSON.stringify({before,after})
-      // The quest reaction can still translate the notice after its CSS
-      // entrance settles. Wait for that movement before retrying the crop.
-      if (attempt < 3 && after.sameNode && page.engine === "chromium") {
+      // The notice can still be moving independently of its held CSS tracks.
+      // Let the local reaction release its translate before the next bracket.
+      if (attempt < 3 && after.sameNode) {
         await page.waitFor('!window.captionCaptureNode?.hasAttribute("data-reaction")',
-          "notice reaction finished", 3000)
+          "notice reaction settled", 2500)
       }
       continue
     }
