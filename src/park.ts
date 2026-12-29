@@ -387,6 +387,9 @@ if [ -z "$SAVE" ]; then
     # An old remote-tracking ref alone cannot establish recoverability.
     refs=$(park_refs 'refs/heads/*' '${PARKED_PREFIX}writer-*')
     while read -r oid ref; do
+      # Two worktrees at the same clean tip can also have a writer snapshot.
+      # An exact handoff must verify the recorded copy, regardless of ref order.
+      [ -z "$WANT_SAVED" ] || [ "$oid" = "$WANT_SAVED" ] || continue
       if [ "$oid" = "$head" ] && [ -z "$status" ]; then saved=$head; continue; fi
       [ "$ref" = "${PARKED_PREFIX}writer-$oid" ] || continue
       git cat-file -e "$oid^{commit}" 2>/dev/null || continue
@@ -425,10 +428,11 @@ upload -q origin "$c:$ref"
 [ "$(fingerprint | sha256sum)" = "$before" ]
 echo "@saved $c"`
 
-export async function writerSnapshot(s: Server, id: string, url: string, branch: string, work: string, save = "", verify = false) {
+export async function writerSnapshot(s: Server, id: string, url: string, branch: string, work: string, save = "", verify: boolean | string = false) {
   const pass = save || verify ? recoveryPass(s, id, !!save) : undefined
   const r = await run(s, WRITER, { ID: id, URL: url, ICHOR_ORIGIN: pass?.origin ?? "", PARK_TOKEN: pass?.token ?? "",
-    RELAY: relayUrl(s, id, url), BRANCH: branch, WORK: work, SAVE: save, VERIFY: verify ? "yes" : "no", KEYS }, "", 90_000)
+    RELAY: relayUrl(s, id, url), BRANCH: branch, WORK: work, SAVE: save, VERIFY: verify ? "yes" : "no",
+    WANT_SAVED: typeof verify === "string" ? verify : "", KEYS }, "", 90_000)
   if (!r.ok || r.lost) return
   const line = r.out.trim()
   const found = /^@writer ([a-f0-9]{64}) (changed|clean) (none|[a-f0-9]{40,64})$/.exec(line)

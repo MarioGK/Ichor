@@ -281,12 +281,20 @@ export async function recoverWorker(p: Project, q: Kept, record: WorkerStart, t?
   if (!saved) return wait
   if (record.key !== attemptKey(q, t) || JSON.stringify(saved) !== JSON.stringify(record)) return wait
   const repairs = slot.repairs()
+  // Another candidate can still be in flight when a question arrives on the
+  // parked thread. Recheck immediately before consuming any unsent retry.
+  const heldPickup = () => {
+    if (saved.phase !== "lookup" || !t?.parked || !t.providerRecovery?.saved) return false
+    const latest = get("quest", q.id) as Kept | undefined
+    return !latest || latest.wait?.owner || !slot.unchanged() || !pickupAllowed(latest, t)
+  }
   // The lookup phase is stored only by a launch that was never submitted. When its
   // server is gone there is nothing to adopt, so another server may take the work.
   if (saved.phase === "lookup" && saved.origin && saved.lookupReceipt === lookupReceipt(saved) && !t?.collisionRetry &&
       slot.current() && (sourceGone({ server: saved.server, started: Infinity }) || (server && saved.origin !== originOf(server, p)))) {
     if (repairs + (t && repairReceipt(t) ? t.providerRecovery!.attempts : 0) >= 3)
       return { ...wait, wait: `${wait.wait} Three automatic retries have been used.`, cause: "owner", owner: true }
+    if (heldPickup()) return wait
     slot.retry()
     return { wait: "The original worker has no matching launch. Returning to the queue.", cause: "room" }
   }
@@ -340,6 +348,7 @@ export async function recoverWorker(p: Project, q: Kept, record: WorkerStart, t?
       return { ...wait, wait: `${wait.wait} Three automatic retries have been used.`, cause: "owner", owner: true }
     }
     probeBackoffs.delete(saved)
+    if (heldPickup()) return wait
     slot.retry()
     return { wait: "The original worker has no matching launch. Returning to the queue.", cause: "room" }
   }

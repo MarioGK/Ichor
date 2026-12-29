@@ -1,5 +1,8 @@
 /** Confirm that every same-title thread is accounted for or predates this wish. */
 import { all, get } from "./store.ts"
+import { openQuestionForThread, unsentAnswerForThread } from "./ask.ts"
+import { unsentCorrectionForThread } from "./answer-delivery.ts"
+import { sending } from "./thread-sending.ts"
 import { settledHistory } from "./engine/settled-history.ts"
 import { lookupReceipt } from "./engine/legacy-start.ts"
 import { sameGitObjectFormat } from "./git-object-format.ts"
@@ -32,6 +35,13 @@ function earlierBranch(n: number, wanted: string, prior?: string | null) {
 
 const empty = (x: unknown) => x === 0 || (Array.isArray(x) && x.length === 0)
 
+// T3 can omit these fields in either view. A reported queue must be empty.
+function noMessages(record: object) {
+  const r = record as Record<string, unknown>
+  return ["queuedMessageCount", "pendingMessageCount"].every(k => !(k in r) || r[k] === 0) &&
+    ["queuedMessages", "pendingMessages"].every(k => !(k in r) || (Array.isArray(r[k]) && !r[k].length))
+}
+
 /** A failed provider turn can share the title of an unsent replacement.
  * This exception can clear only an empty lookup. It never adopts a failed
  * writer, releases a submission, or grants permission to use the saved files.
@@ -40,8 +50,8 @@ function failedPreflight(q: Kept, x: Identity, row: Listed, details: ThreadShown
   const d = details.thread, id = row.threadId
   if (!server || x.phase !== "lookup" || !x.key || !x.token || q.state !== "working" || q.resuming || q.wait?.owner ||
       row.parentThreadId || d.parentThreadId || row.settled || row.activeRunId != null || d.status !== "failed" ||
-      q.threads?.filter(thread => thread === id).length !== 1 ||
-      d.queuedMessageCount || d.pendingMessageCount || d.queuedMessages?.length || d.pendingMessages?.length) return false
+      q.threads?.filter(thread => thread === id).length !== 1 || !noMessages(row) || !noMessages(d) ||
+      sending.has(id) || openQuestionForThread(q, id) || unsentAnswerForThread(q, id) || unsentCorrectionForThread(q, id)) return false
   const owners = (all("task") as KeptTask[]).filter(t => t.run?.thread === id || t.parked?.thread === id ||
     t.providerRecovery?.thread === id || t.check?.thread === id || t.workerStart?.branch === x.branch && t.quest === q.id)
   const t = owners[0], r = t?.run, claim = t?.providerRecovery, intent = t?.workerStart
@@ -60,6 +70,10 @@ function failedPreflight(q: Kept, x: Identity, row: Listed, details: ThreadShown
   if (prior?.length !== 1 || !agent || agent.thread !== id || agent.n !== t.n || agent.role !== (t.role ?? "builder") ||
       agent.state !== "done" || agent.server !== server || agent.branch !== r.branch || agent.started !== r.started ||
       agent.ended !== r.ended || agent.model !== r.model || agent.repo !== r.repo) return false
+  // A creation time is optional, but cannot contradict the other view or the recorded start.
+  const created = row.createdAt === undefined ? d.createdAt : row.createdAt
+  if (created !== undefined && (typeof created !== "string" || !(Date.parse(created) <= r.started) ||
+      (d.createdAt !== undefined && d.createdAt !== created))) return false
   const count = (r.seenCount ?? 0) + 1, run = claim.runId
   return !!run && Number.isSafeInteger(count) && count > 0 && d.runCount === count &&
     run === "run:thread:" + encodeURIComponent(id) + ":ordinal:" + count && d.latestRunId === run &&

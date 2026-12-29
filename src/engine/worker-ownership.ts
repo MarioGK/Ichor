@@ -36,7 +36,7 @@ export type WriterEvidence = {
 export type RecoveryClaim = NonNullable<KeptTask["providerRecovery"]> & { failedRepair?: string }
 export const repairReceipt = (t: KeptTask) => (t.providerRecovery as RecoveryClaim | undefined)?.failedRepair
 type Report = { invalidClaim?: boolean; failedRepair?: string; stillClear?: () => boolean; state: "owned" | "clear" | "blocked"; why: string; evidence: WriterEvidence[]; stop?: "denied" | "unconfirmed"; runId?: string }
-type Candidate = WriterEvidence & { obsolete?: boolean; current?: boolean }
+type Candidate = WriterEvidence & { obsolete?: boolean; current?: boolean; archived?: NonNullable<KeptTask["handoffs"]>[number] }
 type Checked = {
   item: Candidate
   server: Server
@@ -102,7 +102,7 @@ function stamp(p: Project, q: Kept, t: KeptTask) {
     .map(s => [s.id, s.ssh, s.proxied, s.rented?.instance, s.rented?.made, s.rented?.idle_since, s.rented?.state, s.rented?.why, s.rented?.drain, s.agent?.joined, readableWorker(s, p)]).sort()
   return JSON.stringify([p.id, p.url, p.branch, p.archived, q.n, q.at, q.wished, q.state, q.resuming, q.threads,
     q.agents?.filter(a => a.n === t.n).map(a => [a.thread, a.server, a.branch, a.role, a.started, a.ended, a.state]), q.lostTasks,
-    attemptKey(q, t), t.quest, t.n, t.state, t.workerStart, t.run, t.parked, t.sleepCopy, t.repairEvidence, t.providerRecovery,
+    attemptKey(q, t), t.quest, t.n, t.state, t.workerStart, t.run, t.parked, t.handoffs, t.sleepCopy, t.repairEvidence, t.providerRecovery,
     t.why, t.tried?.at(-1), lastFailure(q, t), q.words, q.wordsCut, q.questions, hosts,
     t.failedRepair && [t.failedRepair, t.workerRepairs, q.commit, q.behind, q.agents, q.workerStart, q.help]])
 }
@@ -118,7 +118,7 @@ function protectedElsewhere(p: Project, q: Kept, t: KeptTask, item: Candidate, a
   // Cleanup reserves even lost agents. Exclude only this attempt's own history
   // from the competing-claims lookup, leaving the stored cleanup evidence intact.
   const quests = all("quest").map(other => other.id !== q.id ? other : {
-    ...other, lostTasks: ownPark ? competingLostTasks(other, t) : other.lostTasks,
+    ...other, lostTasks: ownPark || item.archived ? competingLostTasks(other, t, item.archived) : other.lostTasks,
     agents: other.agents?.filter(a => {
       if (a.n !== t.n || a.role !== (t.role ?? "builder") || a.thread !== item.thread ||
           a.server !== item.server || a.branch !== item.branch) return true
@@ -370,6 +370,12 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
             status: "unknown", ownership: "Unconfirmed candidate", blocker: "No matching task record on this worker." }
           evidence.push(item)
         }
+        if (th?.status === "completed" && th.pendingRequestCount === 0 && id !== t.run?.thread &&
+            q.lostTasks?.some(l => l.n === t.n && l.run?.thread === id)) {
+          const receipt = t.handoffs?.find(h => h.thread === id && h.server === s.id &&
+            h.started === item.started && h.branch === item.branch)
+          if (receipt && competingLostTasks(q, t, receipt) !== q.lostTasks) item.archived = receipt
+        }
         if (!d || !th || !row || !row.projectId || th.projectId !== row.projectId || !branch.test(item.branch) ||
             th.branch !== item.branch || !th.worktreePath?.startsWith("/") || row.parentThreadId ||
             row.status !== th.status || Date.parse(row.updatedAt) > Date.parse(th.updatedAt) ||
@@ -422,10 +428,14 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
         }
         if (item.current && th.status === "completed" && !quota)
           return blocked("The completed result must be read before replacing this worker.")
-        const snapshot = await writerSnapshot(s, p.id, p.url, item.branch, th.worktreePath, "", !recover && !item.active)
+        const snapshot = await writerSnapshot(s, p.id, p.url, item.branch, th.worktreePath, "", item.archived?.commit ?? (!recover && !item.active))
         if (!same()) return blocked(changed)
         if (!snapshot || snapshot.changed === undefined) {
           item.blocker = "Cannot verify checkout and file versions."
+          continue
+        }
+        if (item.archived && (snapshot.changed || !snapshot.saved || snapshot.saved !== item.archived.commit)) {
+          item.blocker = "The archived worker no longer matches its saved handoff."
           continue
         }
         item.saved = snapshot.saved
@@ -491,6 +501,7 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
       return true
     }
     async function preserve(c: Checked) {
+      if (c.item.archived) return unchangedFiles(c)
       const { item, server, work } = c
       if (!same()) return false
       const copy = await writerSnapshot(server, p.id, p.url, item.branch, work, c.fingerprint)
@@ -503,7 +514,7 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
     }
     async function unchangedFiles(c: Checked) {
       if (!same()) return false
-      const next = await writerSnapshot(c.server, p.id, p.url, c.item.branch, c.work, "", !!c.item.saved)
+      const next = await writerSnapshot(c.server, p.id, p.url, c.item.branch, c.work, "", c.item.archived?.commit ?? !!c.item.saved)
       return same() && next?.fingerprint === c.fingerprint && (!c.item.saved || next.saved === c.item.saved)
     }
     if (recover) {

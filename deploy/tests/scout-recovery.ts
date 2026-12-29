@@ -13,7 +13,7 @@ try {
   await import("../../src/quests.ts")
   const { get, save } = await import("../../src/store.ts")
   const { byAgent } = await import("../../src/servers.ts")
-  const { workerSlot, recoverWorker } = await import("../../src/engine/worker-start.ts")
+  const { clearProbeBackoffs, workerSlot, recoverWorker } = await import("../../src/engine/worker-start.ts")
   const { hash } = await import("../../src/engine/kept.ts")
   const { wanted } = await import("../../src/agent37.ts")
   const { titles } = await import("../../src/t3.ts")
@@ -31,7 +31,8 @@ try {
   const done = save("task", { ...t, n: 1, id: "other", role: "builder", state: "done", commit: "abc" })
   const branch = "ichor/q89-3-" + hash("2 ").slice(0,5)
   const read = () => get("task", t.id) as KeptTask
-  const check = () => recoverWorker(p, q, read().workerStart!, read())
+  // The clock moves by hand here, so the pause between lookups is over at each check.
+  const check = () => { clearProbeBackoffs(); return recoverWorker(p, q, read().workerStart!, read()) }
   let calls = 0, remote = true, lost = false, checkout = "a", race = false, ambiguous = false
   byAgent.run = async (host, script) => {
     if (script.includes("thread list")) return { ok: true, out: ambiguous ? "{}" : "[]", err: "" }
