@@ -27,7 +27,9 @@ Ichor [reserves the address](../../src/address.ts) `/eta` for reporting. A works
 
 ## Agents across workspaces
 
-As the global owner, choose **Agents** after **Gods**, **God**, **Quests** and **Inbox** on the phone bar, or choose **Agents** in the desktop navigation. Open or reload `/menu/agents` to go straight to the [read-only overview](fleet.md#reading-the-agents-dashboard). **Back** returns to the previous page in your history.
+Only the global owner can open the [read-only Agents dashboard](fleet.md#reading-the-agents-dashboard). In the navigation menu footer, **Servers** and **Quota** share the top row. Choose **Agents** on the bottom row, immediately left of **Settings**.
+
+On a phone, the separate **Agents** tab opens the same dashboard. It’s the fifth tab on the bottom bar, after **Gods**, **God**, **Quests** and **Inbox**. Open or reload `/menu/agents` to go straight to the dashboard. **Back** returns to the previous page in your history.
 
 In **Activity**, follow **Quest**, **Agents** or **Proof** when the run has a matching quest in that workspace. **Agents** here opens just that quest’s participants. For live thread activity, choose [Mission control](fleet.md#following-several-agents) there. Use **Back** to return to the dashboard.
 

@@ -306,8 +306,8 @@ const firstScene = svgUrl(emptyScene("first-start"))
     /data-nav="(?:skills|schedules|folder[^"]*)"/.test(html) || /<span>(?:Skills|Schedules|God’s folder)<\/span>/.test(html)
   need(!hasRelocatedShortcut(menuHtml),
     "Owner menu must not show relocated Skills, Schedules or God’s folder shortcuts (they live in Settings)")
-  need(footerNavs(menuHtml).join(",") === "servers,quota,settings",
-    `Owner footer must show only Servers, Quota and Settings in order, got ${footerNavs(menuHtml).join(",")}`)
+  need(footerNavs(menuHtml).join(",") === "servers,quota,menu/agents,settings",
+    `Owner footer must show Servers, Quota, Agents and Settings in order, got ${footerNavs(menuHtml).join(",")}`)
 
   // 2b. The menu of a member: the Gods that they share, and what is left of the quota, but nothing to add
   const memberLive: State = { ...live, me: { id: "u-guest", name: "Elena", email: "elena@example.com", role: "member", at: NOW }, project: live.project.filter(p => p.id === "lantern") }
@@ -329,7 +329,7 @@ const firstScene = svgUrl(emptyScene("first-start"))
 
   // 2c. The owner has Inbox and Agents in both layouts. Members and guests keep three tabs.
   need(menuHtml.includes(">Inbox<") && !memberMenuHtml.includes(">Inbox<") && !guestMenuHtml.includes(">Inbox<"), "Only the owner has the Inbox row")
-  need(menuHtml.includes('data-nav="menu/agents"') && menuHtml.includes(">Agents<") && !memberMenuHtml.includes('data-nav="menu/agents"') && !guestMenuHtml.includes('data-nav="menu/agents"'), "Only the owner has the Agents row in the desktop rail")
+  need(match(menuHtml, 'nav.rail [data-nav="menu/agents"]').count === 1 && menuHtml.includes(">Agents<") && !memberMenuHtml.includes('data-nav="menu/agents"') && !guestMenuHtml.includes('data-nav="menu/agents"'), "Only the owner has exactly one Agents entry in the menu")
   const agentsRoute = parseRoute("#menu/agents")
   need(agentsRoute.matched && agentsRoute.name === "agents-overview" && agentsRoute.at === "menu", `Expected #menu/agents to match agents-overview, got ${JSON.stringify(agentsRoute)}`)
   need(canSee("agents-overview", false, false) && !canSee("agents-overview", false, true) && !canSee("agents-overview", true, false), "Only the global owner may see agents-overview")
@@ -667,10 +667,7 @@ const firstScene = svgUrl(emptyScene("first-start"))
 // ==========================================================================
 
 const chromeBin = findChromium()
-if (!chromeBin) {
-  console.log("Chromium not installed; skipping browser checks in deploy/tests/world.ts.")
-  process.exit(0)
-}
+need(chromeBin, "Chromium is required to verify the navigation footer")
 
 const REPO = resolve(import.meta.dir, "../..")
 const tmp = mkdtempSync("/tmp/ichor-world-test-")
@@ -698,6 +695,7 @@ import { openSearch, SearchPanel } from "${join(REPO, "src/web/game/search.tsx")
 import { Servers } from "${join(REPO, "src/web/game/servers.tsx")}"
 import { World } from "${join(REPO, "src/web/game/world.tsx")}"
 import { ToastStack } from "${join(REPO, "src/web/game/kit.tsx")}"
+import { parseRoute } from "${join(REPO, "src/web/routes.ts")}"
 
 const BASE = ${fixtureJson}
 
@@ -706,7 +704,7 @@ function Harness() {
   const [routeHash, setRouteHash] = useState("")
 
   useEffect(() => {
-    ;(window as any).__setScene = (s: string) => setScene(s)
+    ;(window as any).__setScene = (s: string) => { setRouteHash(""); setScene(s) }
     ;(window as any).__openSearch = () => openSearch()
     ;(window as any).__lastNav = () => (window as any).__navTo || ""
   }, [])
@@ -719,17 +717,18 @@ function Harness() {
     else if (to === "") setScene("world")
   }
 
+  const menu = ["menu", "menu-member", "menu-guest"].includes(scene)
+  const role = scene === "menu-member" ? "member" : scene === "menu-guest" || scene === "guest" ? "guest" : "owner"
+  const projects = BASE.live.project.filter((p: any) => p.id === "lantern")
   const live = scene === "offline"
     ? { ...BASE.live, state: "closed", update: true }
-    : scene === "guest"
-      ? { ...BASE.live, me: { id: "u-guest", name: "Elena", email: "elena@example.com", role: "guest", at: Date.now() } }
-      : BASE.live
-
-  const route = scene === "servers"
-    ? { at: "servers" as const, id: "", view: "", quest: "" }
-    : scene === "menu"
-      ? { at: "menu" as const, id: "", view: "", quest: "" }
-      : { at: "home" as const, id: "", view: "", quest: "" }
+    : role === "owner" ? BASE.live : {
+        ...BASE.live, me: { ...BASE.live.user[1], role },
+        project: menu ? (role === "guest" ? [] : projects) : BASE.live.project,
+        quest: scene === "menu-guest" ? [] : BASE.live.quest,
+      }
+  const route = parseRoute(routeHash || (menu ? "menu" : scene === "servers" ? "servers" : ""))
+  const agents = route.name === "agents-overview"
 
   if (scene === "gate-locked") return <Gate live={{ ...BASE.live, seen: false, state: "locked" }} />
   if (scene === "gate-closed") return <Gate live={{ ...BASE.live, seen: false, state: "closed" }} />
@@ -739,11 +738,11 @@ function Harness() {
   if (scene === "new-version") return <div style={{ padding: 20 }}><NewVersion /></div>
   if (scene === "no-god") return <div style={{ height: "100dvh", overflow: "auto" }}><NoGod /></div>
 
-  const view = scene === "menu" ? "menu" : scene === "servers" ? "page" : "chat"
+  const view = agents ? "page" : menu ? "menu" : scene === "servers" ? "page" : "chat"
   const activeProject = live.project.find((p: any) => p.id === "lantern")
 
   return (
-    <div className="app" data-page={scene === "servers" ? "servers" : "world"} data-view={view} style={{ gridTemplateColumns: undefined }}>
+    <div className="app" data-role={role} data-page={scene === "servers" ? "servers" : "world"} data-view={view} style={{ gridTemplateColumns: undefined }}>
       <Menu route={route} current={scene === "world" ? undefined : undefined} live={live} tasks={BASE.tasks} onGo={nav} />
       <main style={{ minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column" }}>
         {scene === "servers" ? (
@@ -756,8 +755,9 @@ function Harness() {
         route={route}
         view={view}
         project={scene === "guest" ? undefined : activeProject}
-        onOpenInbox={scene === "guest" ? undefined : () => nav("inbox")}
-        onOpenAgents={scene === "guest" ? undefined : () => nav("menu/agents")}
+        onOpenInbox={role === "owner" ? () => nav("inbox") : undefined}
+        onOpenAgents={() => nav("menu/agents")}
+        agentsActive={agents}
         inboxCount={liveNeeds(live).length}
         live={live}
         onGo={nav}
@@ -1026,6 +1026,96 @@ createRoot(document.getElementById("app")!).render(<Harness />)
     }
   }
   console.log("Layout checks passed: 0 horizontal overflow and >=16px phone inputs across 360/390/1440 dark & light.")
+
+  const footers = {
+    owner: ["servers", "quota", "menu/agents", "settings"],
+    member: ["servers", "quota", "settings"],
+    guest: ["settings"],
+  }
+  for (const vp of viewports) {
+    await setView(vp.w, vp.h, vp.mobile, "dark")
+    for (const [role, expected] of Object.entries(footers)) {
+      const label = `${vp.w}px ${role}`
+      const scene = role === "owner" ? "menu" : `menu-${role}`
+      const openMenu = async () => {
+        await evalPage(`window.__setScene("${scene}")`)
+        await waitFor(`document.querySelector('.app[data-role="${role}"][data-view="menu"] [data-route-hash=""]')`, label)
+      }
+      await openMenu()
+      const bounds = await evalPage<string>(`(async () => {
+        await document.fonts.ready
+        const check = (ok, message) => { if (!ok) throw new Error("${label} " + message) }
+        const rail = document.querySelector("nav.rail")
+        const footer = rail.querySelector(".mn-foot")
+        const bar = document.querySelector(".mn-phonebar")
+        const buttons = [...footer.querySelectorAll("button")]
+        const tabs = [...bar.querySelectorAll("button")]
+        const navs = items => items.map(el => el.dataset.nav).join()
+        check(navs(buttons) === "${expected.join()}", "footer: " + navs(buttons))
+        const menuNavs = [...rail.querySelectorAll("[data-nav]")].map(el => el.dataset.nav)
+        check(new Set(menuNavs).size === menuNavs.length && menuNavs.includes("menu/agents") === ${role === "owner"}, "menu: " + menuNavs)
+        const base = "${role === "guest" ? "w/" : "w/lantern"}"
+        check(navs(tabs) === "menu," + base + "/chat," + base + "/board${role === "owner" ? ",inbox,menu/agents" : ""}", "tabs: " + navs(tabs))
+        check(tabs[1].disabled === ${role === "guest"} && tabs[2].disabled === ${role === "guest"}, "workspace tab access")
+        check(innerWidth === ${vp.w} && document.documentElement.scrollWidth <= innerWidth, "viewport overflow")
+        const inside = (r, box) => r.left >= box.left && r.right <= box.right && r.top >= box.top && r.bottom <= box.bottom
+        const viewport = { left: 0, top: 0, right: innerWidth, bottom: innerHeight }
+        const rects = []
+        const measure = (el, parent, name) => {
+          const r = el.getBoundingClientRect()
+          const info = name + "@" + [r.x,r.y,r.width,r.height].map(n => +n.toFixed(2)).join(",")
+          check(el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && !el.disabled &&
+            r.width >= 44 && r.height >= 44 && inside(r, viewport) && inside(r, parent.getBoundingClientRect()) &&
+            el.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2)), "hidden or undersized " + info)
+          check(rects.every(b => r.left >= b.right || r.right <= b.left || r.top >= b.bottom || r.bottom <= b.top), "overlap " + info)
+          rects.push(r)
+          const text = [...el.querySelectorAll("span")].find(span => span.textContent.toLowerCase() === el.dataset.nav.split("/").pop())
+          check(text?.checkVisibility({ opacityProperty: true, visibilityProperty: true }), "missing label " + info)
+          const box = text.getBoundingClientRect()
+          check(inside(box, r), "label outside target " + info)
+          if (parent === bar) {
+            // The nowrap tab uses a fractional line height. Integer scroll metrics include font overhang.
+            const range = document.createRange()
+            range.selectNodeContents(text)
+            const width = range.getBoundingClientRect().width
+            const height = parseFloat(getComputedStyle(text).lineHeight)
+            check(width <= box.width + 1/64 && height <= box.height + 1/64,
+              "clipped " + info + " text " + width + "x" + height + " in " + box.width + "x" + box.height)
+          } else {
+            check(text.scrollWidth <= text.clientWidth && text.scrollHeight <= text.clientHeight, "clipped label " + info)
+          }
+          return info
+        }
+        const result = buttons.map(el => measure(el, footer, el.dataset.nav))
+        for (const [i, r] of rects.entries()) {
+          const col = rects[i % 2], row = rects[i - i % 2]
+          check(r.left === col.left && r.right === col.right && r.top === row.top && r.bottom === row.bottom &&
+            (!(i % 2) || (r.left >= row.right && Math.abs(r.width - row.width) <= 1)) &&
+            (i < 2 || r.top >= rects[i-2].bottom), "misaligned " + result)
+        }
+        if (${vp.mobile}) {
+          check(footer.getBoundingClientRect().bottom <= bar.getBoundingClientRect().top, "footer behind tabs")
+          if (${role === "owner"}) result.push(measure(tabs[4], bar, "Agents-tab"))
+        } else check(!bar.getClientRects().length, "phone tabs visible on desktop")
+        return result.join(" ")
+      })()`)
+      await shot(`footer-${role}-${vp.w}.png`)
+      if (role === "owner") {
+        for (const scope of vp.mobile ? ["nav.rail .mn-foot", ".mn-phonebar"] : ["nav.rail .mn-foot"]) {
+          if (scope === ".mn-phonebar") await openMenu()
+          need(await evalPage(`!document.querySelector('nav.rail [data-nav="menu/agents"][aria-current], .mn-phonebar [data-nav="menu/agents"][aria-current]')`),
+            `${label} Agents must start unselected in both controls`)
+          await evalPage(`document.querySelector('${scope} [data-nav="menu/agents"]').click()`)
+          await waitFor(`document.querySelector('[data-route-hash="menu/agents"]') &&
+            ["nav.rail", ".mn-phonebar"].every(scope => {
+              const current = document.querySelectorAll(scope + ' [aria-current="page"]')
+              return current.length === 1 && current[0].dataset.nav === "menu/agents"
+            })`, `${label} ${scope} opens Agents and marks it current`)
+        }
+      }
+      console.log(`Footer ${label} unique, aligned, >=44px (x,y,w,h) ${bounds} ${role === "owner" ? "Agents current" : "no Agents"}`)
+    }
+  }
 
   // B. Check 44px touch targets on 390px phone across Menu, World, Servers
   await setView(390, 844, true, "dark")
