@@ -1,7 +1,7 @@
 /** Where a message is written: the text stays as a draft, files go up at once, and sending does not wait for them. */
 import { PlanOpen } from "./game/brainstorm-open.tsx"
 import { useAnswerState, type AnswerState } from "./game/answer-editor.ts"
-import { AnswerSuggestionControl, suggestedDraft, useSuggestionKey } from "./game/answer-suggestion.tsx"
+import { AnswerSuggestionControl, useSuggestionEdits, useSuggestionKey } from "./game/answer-suggestion.tsx"
 import { replySuggestion } from "./game/reply-suggestion.ts"
 import { Button } from "./game/kit.tsx"
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
@@ -383,9 +383,10 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
     return { offer, inspect }
   }, [held, b.re, projectId, questChat])
   const status = useAnswerState(!!offer, open, inspect)
-  const proposed = offer && suggestedDraft(b.text, offer.suggestion)
+  const suggestionEdit = useSuggestionEdits(offer?.identity)
+  const edit = offer && suggestionEdit(chat, b.text, offer.suggestion)
   const disabled = !offer || staleReply || !open || status !== "open" || composing || finishing || !!pending || b.queued ||
-    !proposed || proposed === b.text || proposed.length > 20_000
+    !edit || (edit.action === "insert" && (edit.text === b.text || edit.text.length > 20_000))
 
   // The answer view holds the original question. Check the live request and the
   // actual writing box before taking a shortcut, even between React commits.
@@ -398,16 +399,22 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
     const route = targetRef.current(b.text)
     return route.project === projectId && route.questChat === questChat && inspect(liveSnapshot()) === "open"
   }
-  const insertSuggestion = (voiceBusy: boolean) => {
+  const selection = useRef<{ field: HTMLTextAreaElement; text: string; start: number } | undefined>(undefined)
+  useLayoutEffect(() => {
+    const pending = selection.current
+    selection.current = undefined
+    if (!pending || field.current !== pending.field || b.text !== pending.text || composingNow.current) return
+    pending.field.focus({ preventScroll: true })
+    pending.field.setSelectionRange(pending.start, pending.text.length)
+  }, [b.text, chat])
+  const applySuggestion = (voiceBusy: boolean) => {
     const t = field.current
-    if (!t || !proposed || !canInsert(voiceBusy)) return
-    change(chat, { text: proposed })
+    if (!t || !edit || !canInsert(voiceBusy)) return
+    if (!edit.apply(t)) return
+    selection.current = { field: t, text: edit.text, start: edit.start }
+    change(chat, { text: edit.text })
     setAt(undefined)
     onTyping?.()
-    t.focus({ preventScroll: true })
-    requestAnimationFrame(() => {
-      if (document.activeElement === t && t.value === proposed && !composingNow.current) t.setSelectionRange(proposed.length, proposed.length)
-    })
   }
 
   useEffect(() => {
@@ -664,7 +671,8 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
       })}
       primary
       around={(button, voiceBusy) => <>
-        {offer && <AnswerSuggestionControl suggestion={offer.suggestion} disabled={disabled || voiceBusy} onUse={() => insertSuggestion(voiceBusy)} />}
+        {offer && <AnswerSuggestionControl suggestion={offer.suggestion} action={edit?.action}
+          disabled={disabled || voiceBusy} onUse={() => applySuggestion(voiceBusy)} />}
         <div className="write">
           {project?.id === chat && !b.re && !cites.length && <PlanOpen project={chat} disabled={finishing || b.queued || b.files.some(f => !f.ready)} />}
           <input ref={picker} type="file" multiple hidden onChange={e => { add(e.target.files ?? [], "file"); e.target.value = "" }} />
@@ -683,7 +691,7 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
             onClick={e => look(e.currentTarget)} onBlur={() => setAt(undefined)}
             onKeyDown={e => {
               if (e.nativeEvent.isComposing || composingNow.current) return
-              if ((e.ctrlKey || e.metaKey) && useSuggestionKey(e, () => insertSuggestion(voiceBusy), !canInsert(voiceBusy))) return
+              if ((e.ctrlKey || e.metaKey) && useSuggestionKey(e, () => applySuggestion(voiceBusy), edit?.action === "clear" || !canInsert(voiceBusy))) return
               if (found.length) {
                 if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); return setAt({ ...at!, on: (at!.on + (e.key === "ArrowDown" ? 1 : found.length - 1)) % found.length }) }
                 if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); return pick(found[at!.on] ?? found[0]!) }

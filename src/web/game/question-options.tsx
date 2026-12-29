@@ -5,6 +5,7 @@
  * keyboard focus rings, pressed state, fullscreen image inspection, and exact label delivery on pick.
  */
 import { questionLayout, validOptionImage, type QuestionOption } from "../../question-options.ts"
+import { RECOMMENDATION_SUFFIX } from "../../question-recommendation.ts"
 import { injectStyleOnce } from "../style-once.ts"
 import { Icon } from "../icons.tsx"
 import { openPicture } from "../picture-open.ts"
@@ -12,9 +13,6 @@ import { QuestionContent } from "./question-content.tsx"
 import css from "./question-options.css" with { type: "text" }
 
 injectStyleOnce("question-options", css)
-
-// Some older provider requests mark the recommendation in the option label.
-export const RECOMMENDATION_SUFFIX = /\s*(?:\(recommended\)|\[recommended\])$/i
 
 export type QuestionOptionsProps = {
   options: QuestionOption[]

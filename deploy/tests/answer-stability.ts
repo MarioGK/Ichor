@@ -387,12 +387,13 @@ async function insert(page: EnginePage, card: string, input: string, mode: "tap"
       b.click();
     })()`)
   }
-  await page.waitFor(`${field}.value.includes("${suggestion.text}") && ${button}.disabled`, `${label} inserted once`)
+  const clear = `Array.from(${el(card)}.querySelectorAll("button")).find(b => b.textContent.includes("Clear suggestion"))`
+  await page.waitFor(`${field}.value.includes("${suggestion.text}") && !${button} && ${clear}?.disabled === false`, `${label} inserted once`)
   const value = await page.eval<string>(`${field}.value`)
   assert.ok(value.startsWith(draft) && value.endsWith(suggestion.text), `${label} existing draft`)
   assert.equal(value.split(suggestion.text).length, 2, label)
   assert.ok(await page.eval(`window.__suggestField === ${field} && document.activeElement === ${field} &&
-    ${field}.selectionStart === ${value.length} && ${field}.selectionEnd === ${value.length}`), `${label} caret`)
+    ${field}.selectionStart === ${value.length - suggestion.text.length} && ${field}.selectionEnd === ${value.length}`), `${label} selected only inserted words`)
   return value
 }
 

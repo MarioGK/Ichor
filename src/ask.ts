@@ -7,7 +7,8 @@ import { acceptedAnswerActions, commitCanonicalOwnerAnswer, ownerActionFor, vali
 import { asksForSecret, secretQuestion, settingsParts, SECRET_CHOICES, SECRET_NOTICE } from "./ask-risk.ts"
 import { currentQuestion, questionCard, uniqueQuestion } from "./question-target.ts"
 import { normalizeOptions } from "./question-options.ts"
-import { protectedQuestionText, restrictedMetadata, safeSuggestion } from "./answer-suggestion.ts"
+import { protectedQuestionText, restrictedMetadata } from "./answer-suggestion.ts"
+import { protectedRecommendation, questionPartText, writtenRecommendation } from "./question-recommendation.ts"
 import { cancelQuestionRepair, escalated, prepareRepairRecord, unsentRepair } from "./engine/repair-questions.ts"
 import { isApprovalRequest } from "./pending.ts"
 import { hide, looksSecret } from "./secret.ts"
@@ -128,18 +129,24 @@ function parsePart(item: unknown, allowExtraTextKeys = false): ParsedPart | unde
         && rawChoices[0].trim() === ""
       if (!emptyTemplate) {
         const seen = new Set<string>()
+        const marked = new Set<string>()
         for (const c of rawChoices) {
           const s = choiceText(c)
           if (!s) return undefined
-          if (c && typeof c === "object" && (c as { recommended?: unknown }).recommended === true) recommended ??= s
+          if (c && typeof c === "object" && (c as { recommended?: unknown }).recommended === true) marked.add(s)
           if (seen.has(s)) continue
           seen.add(s)
           choices.push(s)
         }
+        if (marked.size === 1) recommended = [...marked][0]
       }
     }
-    if (!choices.length) candidate = obj.suggestion
-    else if (obj.options != null) evidence = obj.options
+    if (!choices.length) {
+      // A provider may reuse the choice marker for a written response.
+      // An explicit suggestion, even a malformed one, takes precedence.
+      candidate = "suggestion" in obj ? obj.suggestion
+        : typeof obj.recommended === "string" ? { text: obj.recommended } : obj.recommended
+    } else if (obj.options != null) evidence = obj.options
     else if (Array.isArray(rawChoices) && rawChoices.some(c => typeof c === "object")) evidence = rawChoices
     const explicit = fullCleanText(obj.recommended, MAX_CHOICE_TEXT)
     if (explicit && choices.includes(explicit)) recommended = explicit
@@ -160,7 +167,11 @@ function finalizeParsedAsk(
     : "unknown"
   if (secretQuestion({ about: said, parts })) return { parts: settingsParts(parts), about: "keys", secret: true }
   // Classification covers all envelopes and siblings before adding any presentation data.
-  if (!restrictedMetadata(raw)) {
+  const restricted = restrictedMetadata(raw)
+  if (parts.some(part => part.recommended) && (restricted || parts.some(protectedRecommendation))) {
+    for (const part of parts) delete part.recommended
+  }
+  if (!restricted) {
     const ordinary = said === "other" && parsed.some(p => Array.isArray(p.evidence))
       && !parts.some(p => protectedQuestionText(p.text) || p.choices.some(protectedQuestionText))
     if (ordinary) parsed.forEach(({ evidence }, i) => {
@@ -171,7 +182,7 @@ function finalizeParsedAsk(
     })
     const context = { kind: "asked", about: said, parts }
     parsed.forEach(({ candidate }, i) => {
-      const suggestion = safeSuggestion(candidate, context)
+      const suggestion = writtenRecommendation(candidate, context)
       if (suggestion) parts[i]!.suggestion = suggestion
     })
   }
@@ -341,12 +352,7 @@ export function questionMessageText(q: Quest, question: Question): string {
   const secret = secretQuestion(question)
   const body = (secret ? settingsParts(question.parts) : question.parts).map((p, i) => {
     const prefix = question.parts.length > 1 ? `${i + 1}. ` : ""
-    const suffix = p.multi && p.choices.length ? " (pick one or more)" : ""
-    const lines = [`${prefix}${p.text}${suffix}`]
-    if (p.choices.length) {
-      lines.push(p.choices.map(c => `- ${c}`).join("\n"))
-    }
-    return lines.join("\n")
+    return prefix + questionPartText(p)
   }).join("\n\n")
   const secretLine = secret ? `\n\n${SECRET_NOTICE}` : ""
   return `${head}\n${body}${secretLine}`

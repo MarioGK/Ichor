@@ -4,7 +4,7 @@
  * in a God's conversation, a room, a quest card, a quest page, and a future Inbox page.
  */
 import { memo, useEffect, useId, useMemo, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
-import { safeSuggestion } from "../../answer-suggestion.ts"
+import { editableRecommendation, protectedRecommendation, recommendedChoice, RECOMMENDATION_SUFFIX } from "../../question-recommendation.ts"
 import { secretQuestion, SECRET_CHOICES, SECRET_NOTICE } from "../../ask-risk.ts"
 import { canRejectQuest } from "../../reject-quest.ts"
 import { looksSecret } from "../../secret.ts"
@@ -19,14 +19,14 @@ import {
 } from "../question-draft-scope.ts"
 import { readerKey } from "../reply-draft.ts"
 import { useAnswerEditor, useAnswerState, type AnswerState } from "./answer-editor.ts"
-import { AnswerSuggestionControl, suggestedDraft, useSuggestionKey } from "./answer-suggestion.tsx"
+import { AnswerSuggestionControl, useSuggestionEdits, useSuggestionKey } from "./answer-suggestion.tsx"
 import { Icon } from "../icons.tsx"
 import { feel } from "../effects/feel.ts"
 import { normalizeOptions, type QuestionOption } from "../../question-options.ts"
 import { Button, Glyph, Plate, Tag } from "./kit.tsx"
 import { QuestionContent } from "./question-content.tsx"
 import { useQuestionActionsMode } from "./question-actions.ts"
-import { QuestionOptions, RECOMMENDATION_SUFFIX } from "./question-options.tsx"
+import { QuestionOptions } from "./question-options.tsx"
 import { RejectQuest } from "./reject-quest.tsx"
 import { injectStyleOnce } from "../style-once.ts"
 import { clock, day } from "../ui.tsx"
@@ -37,11 +37,6 @@ injectStyleOnce("question", questionCss)
 export { SECRET_CHOICES, SECRET_NOTICE }
 const WARNING = "Never type keys or passwords here. Put them in Settings."
 export const TRY_AGAIN = "Try again"
-
-function recommendedChoice(part: QuestionPart) {
-  if (part.recommended && part.choices.includes(part.recommended)) return part.recommended
-  return part.choices.find(choice => RECOMMENDATION_SUFFIX.test(choice))
-}
 
 type OptionModel = {
   options: QuestionOption[]
@@ -546,9 +541,10 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
       }]
   const multiPart = !isFallbackKind && !isSecret && parts.length > 1
   const singlePart = parts[0]!
-  const canRecommend = question.kind === "asked" && !isSecret
+  const isOrdinary = question.kind === "asked" && !isSecret
     && (question.about === "other" || question.about === "unknown")
-  const isOrdinary = canRecommend
+  const canRecommend = useMemo(() => isOrdinary && question.parts.some(part => part.suggestion || recommendedChoice(part))
+    && !question.parts.some(protectedRecommendation), [question, isOrdinary])
   const recommended = canRecommend ? recommendedChoice(singlePart) : undefined
   const hasAnyChoices = parts.some(p => p.choices.length > 0)
   const headingWho = asker ?? (isFallbackKind
@@ -639,41 +635,47 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
   }
 
   const composing = useRef(false)
-  const insertion = useRef<{ field: HTMLInputElement | HTMLTextAreaElement; text: string } | null>(null)
+  const suggestionEdit = useSuggestionEdits(draftId)
+  const insertion = useRef<{ field: HTMLInputElement | HTMLTextAreaElement; text: string; start: number } | null>(null)
   useLayoutEffect(() => {
     const pending = insertion.current
     insertion.current = null
     if (!pending || !pending.field.isConnected || pending.field.value !== pending.text) return
-    pending.field.focus({ preventScroll: true })
-    pending.field.setSelectionRange(pending.text.length, pending.text.length)
+    pending.field.focus()
+    pending.field.setSelectionRange(pending.start, pending.text.length)
   }, [draft, partTexts])
 
   // Classify the held question once, not on every keystroke.
   const suggestions = useMemo(() => {
-    if (!canRecommend || !owner || archived || !isOpen) return []
-    return question.parts.map(part => !part.choices.length && part.suggestion
-      ? safeSuggestion(part.suggestion, question) : undefined)
-  }, [question, canRecommend, owner, archived, isOpen])
+    if (!canRecommend || !owner || !globalOwner || archived || !isOpen) return []
+    return question.parts.map(part => editableRecommendation(part, question))
+  }, [question, canRecommend, owner, globalOwner, archived, isOpen])
 
   function writtenOffer(suggestion: AnswerSuggestion | undefined, index?: number) {
     if (!suggestion) return
     const id = index === undefined ? inputId : inputId + "-part-" + index
     const current = index === undefined ? draft : partTexts[index] ?? ""
-    const text = suggestedDraft(current, suggestion, index !== undefined)
+    const edit = suggestionEdit(id, current, suggestion, index !== undefined)
+    const { text, start, action } = edit
     const answer = index === undefined ? text : formatMultiAnswer(parts, picks, { ...partTexts, [index]: text })
-    const unavailable = disabled || text === current || answer.length > 20_000
-    function insert() {
+    const unavailable = disabled || (action === "insert" && (text === current || answer.length > 20_000))
+    function apply() {
       const field = document.getElementById(id)
+      const live = liveSnapshot()
       if (unavailable || composing.current || pendingTagRef.current || insertion.current ||
         !(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) ||
-        field.readOnly || field.disabled || field.value !== current || inspect(liveSnapshot()) !== "open") return
-      insertion.current = { field, text }
+        field.readOnly || field.disabled || field.value !== current || live.me?.role !== "owner" || inspect(live) !== "open") return
+      const details = field.closest<HTMLDetailsElement>("details.gask-custom")
+      if (details) details.open = true
+      if (!edit.apply(field)) return
+      insertion.current = { field, text, start }
       if (index === undefined) updateDraft(text)
       else updatePartText(index, text)
     }
     return {
-      control: <AnswerSuggestionControl suggestion={suggestion} disabled={unavailable} onUse={insert} />,
-      key: (e: React.KeyboardEvent) => useSuggestionKey(e, insert, unavailable || composing.current),
+      control: <AnswerSuggestionControl suggestion={suggestion} field={id} disabled={unavailable}
+        choice={index === undefined && hasAnyChoices} action={action} onUse={apply} />,
+      key: (e: React.KeyboardEvent) => useSuggestionKey(e, apply, action === "clear" || unavailable || composing.current),
     }
   }
 
@@ -861,6 +863,7 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
                       <span className="gask-part-num">{i + 1}. </span>
                       {isOrdinary ? <QuestionContent text={part.text} /> : part.text}
                     </div>
+                    {offer?.control}
                     {part.choices.length > 0 ? (
                       isOpen && owner ? (
                         <>
@@ -927,7 +930,6 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
                         <span id={inputId + "-warning-" + i}>{WARNING}</span>
                       </label>
                     ) : null}
-                    {offer?.control}
                   </li>
                 )
               })}

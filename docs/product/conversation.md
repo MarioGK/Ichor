@@ -103,6 +103,8 @@ See [addition checks](../../src/god/outcome-coverage.ts), [receipt recovery](../
 
 ### Asking for choices
 
+For ordinary God and quest questions, the global owner can use an answer the agent recommends even when the answer is written. In a [direct reply](../../src/web/game/reply-suggestion.ts), tap **Use suggestion** or press **Ctrl/Command+Shift+Period** in the message field. Ichor appends the recommendation and selects just the new words. Type to replace them or tap **Clear suggestion** to return to your earlier draft. Your attachments and reply target stay in place. Only **Send** sends the edited reply. No suggestions are offered for credentials, private values, permissions, approvals, spending, deletion or release decisions.
+
 Ask in your own words, for example “Give me seven names for the garden” or “Compare eight ways to water it.” You can request any count from 3–9, including seven and eight. Shorter questions (including 2-choice God questions) and existing longer lists still work, and choice labels up to 100 characters appear inline in God chat, Inbox, quests and Plan first. Ichor picks a compact list for everyday alternatives, a gallery for visual previews (colour swatches, formatted samples or rendered PNG mockups) or a comparison for meaningful trade-offs. There’s no layout to choose.
 
 When you ask the God to render a mockup or give you an image, [God visuals](../../src/god/visuals.ts) can attach verified PNG/JPEG/WebP files from the God’s server or render inline HTML mockups offline into local PNG images served from Ichor’s media store. Reply images appear inside the question card in both God chat and Inbox, and visual options show a separate **Inspect** preview button so you can zoom fullscreen without submitting an answer.

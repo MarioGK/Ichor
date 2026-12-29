@@ -491,10 +491,16 @@
   align-items: center;
   gap: var(--space-1) var(--space-3);
   min-width: 0;
-  padding: var(--space-1) var(--space-2);
+  padding: var(--space-2);
   border-left: 2px solid var(--gold);
   background: var(--plate-2);
   overflow-wrap: anywhere;
+}
+
+.gask-suggestion[data-choice] {
+  padding: 0;
+  border: 0;
+  background: none;
 }
 
 .gask-suggestion-text {
@@ -503,6 +509,12 @@
   color: var(--text);
   font-size: var(--size-3);
   line-height: 1.4;
+}
+
+.gask-suggestion-text > strong {
+  display: block;
+  font-size: var(--size-2);
+  color: var(--gold);
 }
 
 .gask-suggestion-text > div {
@@ -521,4 +533,8 @@
 .gask-suggestion .gk-btn:focus-visible {
   outline: 2px solid var(--gold-ink);
   outline-offset: -4px;
+}
+
+@media (pointer: coarse) {
+  .gask-suggestion .gask-hint { display: none; }
 }

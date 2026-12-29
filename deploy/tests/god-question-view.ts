@@ -85,6 +85,12 @@ try {
   }))
   const html = render(written)
   for (const phrase of [suggestion.text, suggestion.why, "Use suggestion", "<textarea"]) assert.ok(html.includes(phrase), phrase)
+  const marked = ask(text + "\nRecommended: Use Markdown.", undefined)
+  assert.deepEqual(marked.suggestion, { text: "Use Markdown." })
+  assert.ok(render(marked).includes("Use suggestion"))
+  assert.ok(!render(marked).includes("Recommended: Use Markdown."))
+  assert.equal(ask(text + "\nRecommended: me@example.invalid", undefined).suggestion, undefined)
+  assert.equal(ask(text + "\nRecommended: Use Markdown.", ["Yes", "No"]).suggestion, undefined)
   for (const question of ["Approve this?", "Spend $10?", "Delete the notes?", "Grant access?"]) {
     assert.equal(ask(question, [suggestion]).suggestion, undefined)
     assert.ok(!render({ ...written, text: question }).includes("Use suggestion"))
@@ -105,6 +111,13 @@ try {
   const choice = ask(text, choices)
   assert.deepEqual(choice.answers, choices)
   assert.ok(!render({ ...choice, suggestion }).includes("Use suggestion"))
+  assert.ok(render({ ...choice, suggestion }).includes("Edit recommended answer"))
+  assert.ok(!render({ ...choice, suggestion }).includes(suggestion.why))
+  assert.ok(!render({ ...choice, answers: ["Markdown", "Plain text"], suggestion }).includes("Edit recommended answer"))
+  assert.ok(!render({ ...choice, answers: ["Markdown (Recommended)", "Markdown"] }).includes("Edit recommended answer"))
+  assert.ok(!render({ ...choice, answers: ["Markdown (Recommended)", "Plain text [Recommended]"] }).includes("Edit recommended answer"))
+  assert.ok(!render({ ...choice, answers: ["me@example.invalid (Recommended)", "Other"] }).includes("Edit recommended answer"))
+  assert.ok(!render({ ...choice, text: "Grant access?" }).includes("Edit recommended answer"))
   const sent: string[] = []
   function answer(note: Message, value: string) {
     const card = GodQuestionView({ note, connected: true, projects: [p], quests: [q],
@@ -158,7 +171,15 @@ try {
   assert.equal(replySuggestion(live, { ...re, message: scoped.id }, { ...target, questChat: "other" }), undefined)
   assert.equal(replySuggestion({ ...live, project: [{ ...p, archived: 1 }] }, re, target), undefined)
   assert.equal(replySuggestion({ ...live, me: { ...me, role: "member" } }, re, target), undefined)
-  assert.equal(replySuggestion({ ...live, message: [choice] }, { ...re, message: choice.id }, target), undefined)
+  for (const multi of [false, true]) {
+    const offered = { ...choice, multi, suggestion }
+    const resolve = (m: Message) => replySuggestion({ ...live, message: [m] }, { ...re, message: m.id, text: m.text }, target)
+    assert.deepEqual(resolve(offered)?.suggestion, { text: "Markdown" })
+    assert.equal(resolve({ ...offered, text: "Who can edit this?" }), undefined)
+    assert.equal(resolve({ ...offered, answers: ["Markdown", "Plain text"] }), undefined)
+    assert.equal(resolve({ ...offered, answers: ["Markdown (Recommended)", "Markdown"] }), undefined)
+    assert.equal(resolve({ ...offered, answers: ["me@example.invalid (Recommended)"] }), undefined)
+  }
   for (const text of ["Approve this?", "Spend $10?", "Delete the notes?", "Grant access?"]) {
     assert.equal(replySuggestion({ ...live, message: [{ ...written, text }] }, { ...re, text }, target), undefined)
   }
@@ -174,6 +195,23 @@ try {
   const linked = { ...written, suggestion: undefined, quest: q.id, question: question.id }
   const resolve = (item: Question) => replySuggestion({ ...live, message: [linked], quest: [{ ...q, questions: [item] }] }, re, target)
   assert.deepEqual(resolve(question)?.suggestion, suggestion)
+  const { questionMessageText } = await import("../../src/ask.ts")
+  const { QuestionCard } = await import("../../src/web/game/question.tsx")
+  for (const multi of [true, false]) {
+    const options = { ...question, parts: [{ text, choices: ["Outline", "Summary"], multi, recommended: "Summary" }] }
+    const message = { ...linked, text: questionMessageText(q, options) }
+    const offer = (m: Message, quest = q) => replySuggestion({ ...live, message: [m], quest: [{ ...quest, questions: [options] }] },
+      { ...re, text: m.text }, target)
+    assert.deepEqual(offer(message)?.suggestion, { text: "Summary" })
+    assert.equal(offer({ ...message, text: message.text.replace("Outline", "Timeline") }), undefined)
+    assert.equal(offer(message, { ...q, may: [] }), undefined)
+    for (const item of [options, question]) {
+      const scoped = renderToStaticMarkup(createElement(QuestionCard, {
+        question: item, quest: { ...q, may: [] }, connected: true, onAnswer: () => true,
+      }))
+      assert.doesNotMatch(scoped, /Use suggestion|Edit recommended answer|It keeps the headings/)
+    }
+  }
   for (const risk of ["LGTM", "Use my backup codes", "Top up the account", "Give Sam write rights",
     "Clear saved data", "Skip TLS checks", "Pode compartilhar com todos"]) {
     assert.equal(ask(text, [{ text: risk }]).suggestion, undefined, risk)

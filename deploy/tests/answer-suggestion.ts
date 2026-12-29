@@ -67,6 +67,29 @@ try {
     }
   }
   const { writtenAsk } = await import("../../src/god-suggestion.ts")
+  const typed = { question: first.question, choices: [], recommended: title.text }
+  assert.deepEqual(parseAsk({ about: "other", ask: [typed] })?.parts[0]?.suggestion, { text: title.text })
+  assert.deepEqual(parsePendingRequests([{ input: { questions: [{ ...typed, recommended: title }] } }])?.parts[0]?.suggestion, title)
+  assert.equal(parseAsk({ ask: [{ ...typed, suggestion: false }] })?.parts[0]?.suggestion, undefined)
+  assert.equal(parsePendingRequests([{ question: "Which format?", options: [
+    { label: "Plain text", recommended: true }, { label: "PDF", recommended: true },
+  ] }])?.parts[0]?.recommended, undefined)
+  assert.equal(parseAsk({ ask: [sizes, { question: "Grant access?" }] })?.parts[0]?.recommended, undefined)
+  const line = first.question + "\nRecommended: " + title.text
+  assert.deepEqual(writtenAsk(line, { reply: line, asks: true }), { text: title.text })
+  assert.deepEqual(writtenAsk(first.question, { reply: first.question, asks: true, suggestion: title }), title)
+  for (const reply of [line + "\nRecommended: Another title", "Recommended: No question", "Grant access?\nRecommended: Later"]) {
+    assert.equal(writtenAsk(reply, { reply, asks: true }), undefined)
+  }
+  for (const answers of [["Yes", "No"], ["Plain text"], [false], [title, order]]) {
+    assert.equal(writtenAsk(line, { reply: line, asks: true, answers }), undefined)
+  }
+  for (const text of ["me@example.invalid", "Call +1 (202) 555-0198", "Find /home/someone/notes", "Use my home address"]) {
+    assert.equal(parseAsk({ ask: [{ ...typed, recommended: text }] })?.parts[0]?.suggestion, undefined, text)
+    assert.equal(parseAsk({ ask: [first, { question: "Use " + text + "?" }] })?.parts[0]?.suggestion, undefined, text)
+    assert.equal(writtenAsk(first.question, { reply: first.question, asks: true, answers: [{ text }] }), undefined, text)
+    assert.equal(writtenAsk(first.question, { reply: first.question, asks: true, answers: [{ ...title, why: text }] }), undefined, text)
+  }
   for (const marker of [{ secret: true }, { kind: "approval" }, { type: "grant" }, { about: "money" }, { requiresApproval: true }]) {
     assert.equal(safeSuggestion(title, { ...context, ...marker }), undefined)
     assert.equal(writtenAsk(first.question, { reply: first.question, asks: true, answers: [title], ...marker }), undefined)
@@ -86,6 +109,12 @@ try {
   }
 
   const { ASK_RULE, ASK_TOOL, GOD_RULES, GOD, GOD_LIMIT } = await import("../../src/prompts.ts")
+  const { GOD_ASK_TOOL, choiceInstructions } = await import("../../src/question-prompt.ts")
+  for (const prompt of [ASK_RULE, ASK_TOOL, GOD_RULES, GOD_ASK_TOOL, choiceInstructions("answers")]) {
+    assert.match(prompt, /even when the person can type/)
+    assert.match(prompt, /private values/)
+  }
+  assert.ok(GOD_ASK_TOOL.includes('"answers":[{"text":'))
   for (const prompt of [ASK_RULE, ASK_TOOL, GOD_RULES]) {
     assert.match(prompt, /reversible reply grounded in the request/)
     assert.match(prompt, /person's language/)
