@@ -15,9 +15,9 @@ try {
   const { testTick, testing } = await import("../../src/engine/together.ts")
   const { byAgent } = await import("../../src/servers.ts")
   const { began, shopJobs } = await import("../../src/shop.ts")
-  const p = save("project", { id: "p", name: "Demo", url: "git@github.com:Bryta-Tech/Bryta.git", branch: "main",
+  const p = save("project", { id: "p", name: "Demo", url: "git@github.com:example/Demo.git", branch: "main",
     rule: "any", servers: [], push: "ask", models: { god: "", leader: "", party: "", judge: "", helper: "" } })
-  const what = { run: ".agents/skills/bryta-build/scripts/limited.sh dotnet build Bryta.slnx -c Release", minutes: 8 }
+  const what = { run: "dotnet build Demo.slnx -c Release", minutes: 8 }
   const commit = "a".repeat(40), tree = "b".repeat(40), main = "c".repeat(40)
   let now = clock()
   Date.now = () => now
@@ -106,9 +106,7 @@ try {
       reads++
       now += 18_000
       if (reads === 2 && stop === "finished") {
-        const { sharedChecks } = await import("../../src/shared-checks.ts")
-        const digest = sharedChecks(p, [what], [main])![0]!.digest
-        const text = `Bryta start ${digest}\n== build exit 0, 1s\n  success\nBryta checks ${digest}: 0\n`
+        const text = "Build succeeded.\n"
         const out = `@receipt ${vars.READ_PROOF}.e0 ${Math.floor(now / 1000)}.000\n@cached 1\n@prov 3\n@commit ${commit}\n@tree ${tree}\n@code 0\n@late 0\n@ms 500\n@size ${text.length}\n@all ${Buffer.from(text).toString("base64")}\n@proof-done\n`
         return { ok: true, out, err: "" }
       }
@@ -129,8 +127,6 @@ try {
   // Q108 moved away from Husk while the original compiler could still be
   // active. A lock on a former owned server can defer, but never prove, work.
   const { sift } = await import("../../src/engine/together.ts")
-  const { sharedChecks } = await import("../../src/shared-checks.ts")
-  const digest = sharedChecks(p, [what], [main])![0]!.digest
   const prior = { ...own, id: "husk", load: { ...own.load!, at: now } }
   for (const mode of ["active", "wrong key", "stale", "changed", "not allowed", "owner", "receipt"]) {
     const events = [{ what: "step", step: "test", server: prior.id, at: now - (mode === "stale" ? 3_600_000 : 60_000) }]
@@ -146,7 +142,7 @@ try {
       if (mode === "changed") save("server", { ...prior, ssh: "changed.invalid" })
       if (mode === "owner") save("quest", { ...read(), wait: { key: "owner:deployment", owner: true, cause: "owner", n: 1, at: now } })
       if (mode === "receipt") {
-        const text = `Bryta start ${digest}\n== build exit 0, 1s\n  success\nBryta checks ${digest}: 0\n`
+        const text = "Build succeeded.\n"
         const out = `@receipt ${vars.READ_PROOF}.e0 ${Math.floor(now / 1000)}.000\n@cached 1\n@prov 3\n@commit ${commit}\n@tree ${tree}\n@code 0\n@late 0\n@ms 500\n@size ${text.length}\n@all ${Buffer.from(text).toString("base64")}\n@proof-done\n`
         return { ok: true, out, err: "" }
       }

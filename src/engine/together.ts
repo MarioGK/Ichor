@@ -5,13 +5,7 @@ import { soloConflict } from "./solo-conflict.ts"
 import { joinMainAfterInherited } from "./inherited-failure.ts"
 import { releaseDate, overdueWorkshop } from "./release-order.ts"
 import { candidateCooling } from "./candidate-backoff.ts"
-<<<<<<< HEAD
-import { releaseHandoff } from "./release-handoff.ts"
-import { keepProgress, keepReleaseProgress, proofLogs, releaseEvidence } from "./proof-progress.ts"
-=======
 import { keepProgress, proofLogs } from "./proof-progress.ts"
-import { proofBatches } from "./proof-batches.ts"
->>>>>>> d455c0e0d (Remove Bryta-specific code from Ichor and generalize to .NET and platform-wide improvements)
 import { proofHandoff } from "../proof-handoff.ts"
 import { earlierBuilds, interruptedBuild, interruptedStarts } from "./build-attempt.ts"
 import { retryBuild, spareCompiler } from "./build-workers.ts"
@@ -288,7 +282,7 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
     // Keep the active rental awake and ask that worker first on the next tick.
     move(now, { trying: { ...now.trying, server } }, { what: "step", step: "test", server })
   }
-  const guard = { current: sameCheckout, staleAlternate, attempt, earlier, follow }
+  const guard = { current: sameCheckout, staleAlternate, attempt, earlier, follow, resume: !!attempt || earlier.length > 0 }
   const request = { guard, resumed: quests, freshChecks, freshRun, quest: group[0]!.id, ...(repo && { repo }), commit: j.head,
     wants, bases, first, previous: quests.flatMap(q => q.proofs ?? []), ...(on && { on }),
     ...((!on || (!merged && group.every(q => q.small))) && { light: true }),

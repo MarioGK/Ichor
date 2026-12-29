@@ -2280,6 +2280,8 @@ export const reviewed: Record<string, readonly string[]> = {
     "PartsMap/button.onClick:onClick={e => { feel(\"open\", { el: e.currentTarget }); onToggleDoneMap() }} type=\"button\"",
   ],
   "web/game/quest/proof-overview.tsx": [
+    "allChecks/option:...(quest.proofs ?? [])",
+    "allChecks/option:...rows.flatMap(r => r.proofs)",
     "ProofOverview/Button.onClick:onClick={onQuest}",
     "ProofOverview/ProofRowItem.onMark:onMark={onMark}",
     "ProofOverview/h1.tabIndex:tabIndex={-1}",
