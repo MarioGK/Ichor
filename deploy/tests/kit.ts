@@ -728,7 +728,12 @@ try {
         } finally {
           delete performance.now;
         }
-        await new Promise(r => setTimeout(r, 40));
+        // The first sound waits for a lazy import and AudioContext.resume().
+        // Observe playback itself, including a cold start on a busy browser.
+        const deadline = performance.now() + 2000;
+        while (!g.audioState().played && performance.now() < deadline) {
+          await new Promise(r => setTimeout(r, 20));
+        }
         const fs = g.feelStats();
         const as = g.audioState();
 
