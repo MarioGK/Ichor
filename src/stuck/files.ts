@@ -23,6 +23,7 @@ import {
   WAKE_DIFF_MAX,
 } from "./shared.ts"
 import { isWakeActive } from "./tick.ts"
+import { waitUpTo } from "../wait-up-to.ts"
 
 // --- Diagnostic files for the God's wake turn ---
 
@@ -31,10 +32,8 @@ async function readSaid(runRef: Run | undefined, label: string): Promise<{ rel: 
   const rel = `said/${label}.md`
   const header = `# Last answer: ${label}\nServer: ${runRef.server}\nThread: ${runRef.thread}\nModel: ${runRef.model}\n\n`
   try {
-    const res = await Promise.race([
-      t3.look(runRef),
-      Bun.sleep(SAID_TIMEOUT_MS).then(() => ({ state: "unknown" as const, text: "", link: runRef.link, why: "Timed out after 10 seconds." })),
-    ])
+    const res = await waitUpTo(t3.look(runRef), SAID_TIMEOUT_MS) ??
+      { state: "unknown" as const, text: "", link: runRef.link, why: "Timed out after 10 seconds." }
     if (res.text) {
       return { rel, content: hide(header + res.text) }
     }

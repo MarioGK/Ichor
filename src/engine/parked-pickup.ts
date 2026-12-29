@@ -9,6 +9,7 @@ import * as t3 from "../t3.ts"
 import { sending } from "../thread-sending.ts"
 import type { Project } from "../types.ts"
 import { failBackoffMs } from "../waits.ts"
+import { waitUpTo } from "../wait-up-to.ts"
 import { eligibleBuilder } from "./builder-dispatch.ts"
 import { branchOf, fresh, taskBranch, tasksOf, type Kept, type KeptTask } from "./kept.ts"
 import { originOf } from "./legacy-start.ts"
@@ -135,10 +136,10 @@ export async function preparePickup(p: Project, q: Kept, t: KeptTask, branch: st
     revision ??= await terminalRevision(p, { ...t, parked: { ...old, from: r.server, branch: r.branch } }, true)
     if (!current()) return changed
     if (!revision) return previousWorkerWait
-    const copy = await Promise.race([
+    const copy = await waitUpTo(
       t3.park(server, r, undefined, { project: p.id, revision }).catch(() => undefined),
-      Bun.sleep(60_000).then(() => undefined),
-    ])
+      60_000,
+    )
     if (!current()) return changed
     if (!copy?.ok || !copy.commit || !commit(copy.commit)) return failed(previousWorkerWait.wait)
     expected = copy.commit

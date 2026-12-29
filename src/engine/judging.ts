@@ -12,6 +12,7 @@ import { wakeEngine } from "../hear.ts"
 import { isFlash } from "../model-sets.ts"
 import { limitHit } from "../models.ts"
 import { angelRoom, pictures } from "../proof.ts"
+import { waitUpTo } from "../wait-up-to.ts"
 import { promiseRanges } from "../promise-verdict.ts"
 import * as prompts from "../prompts.ts"
 import { collectQuestProofs, mergeQuestProofs } from "../proving.ts"
@@ -511,13 +512,10 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
   }
   if ((a.pair || a.shots) && pendingRefinement(p, now)) return
   const deadline = Date.now() + 25_000
-  const fetchBounded = <T>(work: Promise<T>, fallback: T) => {
+  const fetchBounded = async <T>(work: Promise<T>, fallback: T) => {
     const ms = deadline - Date.now()
-    if (ms <= 0) return Promise.resolve(fallback)
-    return Promise.race([
-      work.catch(e => { console.warn("Proof skipped:", message(e)); return fallback }),
-      Bun.sleep(ms).then(() => fallback),
-    ])
+    if (ms <= 0) return fallback
+    return await waitUpTo(work.catch(e => { console.warn("Proof skipped:", message(e)); return fallback }), ms) ?? fallback
   }
   const baseShots = (fresh(now)?.shots ?? []).filter(s => !s.pair)
   const room = angelRoom(baseShots)

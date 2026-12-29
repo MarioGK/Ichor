@@ -11,6 +11,7 @@ import { modelList } from "../catalog.ts"
 import { recordPartyQuota } from "../policies/quota.ts"
 import { atLimit, limitHit, limitSaid, recordModelError, recordModelFailure, resetAt } from "../models.ts"
 import { pictures, taskRoom } from "../proof.ts"
+import { waitUpTo } from "../wait-up-to.ts"
 import * as prompts from "../prompts.ts"
 import { oversizedProofAnswer, proofCommandLimit } from "../proof-command.ts"
 import { changesHome, hasRequiredTaskProof, mergeProve, readProve } from "../proving.ts"
@@ -82,10 +83,10 @@ export async function takeShots(q: Quest, p: Project, t: KeptTask) {
   const existing = before.shots ?? []
   const room = taskRoom(existing, t.n)
   if (room <= 0) return
-  const taken = await Promise.race([
+  const taken = await waitUpTo(
     pictures(t.run, p.id, t.shots, room).catch(e => { console.warn("Proof skipped:", message(e)); return [] }),
-    Bun.sleep(25_000).then(() => []),
-  ])
+    25_000,
+  ) ?? []
   if (!taken.length || !taskForQuest(q.id, t.id)) return
   const now = fresh(q)
   if (!now) return
@@ -115,7 +116,7 @@ export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string,
   if (r && reach && (!stays || away)) {
     said = (await t3.look(r).catch(() => undefined))?.text
     if (!taskForQuest(q.id, t.id)) return false
-    await Promise.race([t3.park(s, r).catch(() => {}), Bun.sleep(60_000)])
+    await waitUpTo(t3.park(s, r).catch(() => {}), 60_000)
   }
   if (r && stays && !away) {
     let had = wordsTotal(q)
@@ -183,7 +184,7 @@ export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string,
         return true
       }
       recordModelError(model, e)
-      await Promise.race([t3.park(s, r).catch(() => {}), Bun.sleep(60_000)])
+      await waitUpTo(t3.park(s, r).catch(() => {}), 60_000)
       console.warn(`Task ${t.n} could not return to its thread:`, message(e))
     }
   }
@@ -488,10 +489,10 @@ async function step(questId: string, id: string) {
     if (cause === "answer") {
       const s = serverOf(r)
       if (s?.load?.online && (!s.rented || s.rented.state === "awake")) {
-        const res = await Promise.race([
+        const res = await waitUpTo(
           t3.park(s, r).catch((e): { ok: false; why: string } => ({ ok: false, why: message(e) })),
-          Bun.sleep(60_000).then(() => ({ ok: false as const, why: "Parking took too long." })),
-        ])
+          60_000,
+        ) ?? { ok: false as const, why: "Parking took too long." }
         if (!res.ok && res.why) why = `${why} (Not parked: ${res.why})`
       }
       cur = current()
