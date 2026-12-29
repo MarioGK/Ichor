@@ -19,6 +19,7 @@ try {
   const { collectStoreThreads } = await import("../../src/threads.ts")
   const { park, parkedRef } = await import("../../src/park.ts")
   const { wanted } = await import("../../src/agent37.ts")
+  save("schedule", { id: "threads", on: true, tz: "UTC", when: { days: [1], every: 30 }, from: 1 })
   const model = "codex/test"
   const remote = home + "/remote", root = home + "/ichor/projects/demo"
   const git = (...args: string[]) => execFileSync("git", args, { cwd: home, stdio: "pipe" }).toString().trim()
