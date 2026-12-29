@@ -31,7 +31,7 @@ try {
     cwd: home, env: { PATH: process.env.PATH!, HOME: home, ICHOR_URL: server.url.origin, ICHOR_KEY: "test-value" },
     stdout: "pipe", stderr: "pipe", timeout: 20_000,
   })
-  const [exit, out, err] = await Promise.all([run.exited, run.stdout.text(), run.stderr.text()])
+  const [exit, out, err] = await Promise.all([run.exited, new Response(run.stdout).text(), new Response(run.stderr).text()])
   console.log(`health requests=${requests}, exit=${exit}, stdout=${out.trim()}`)
   assert.equal(exit, 0, err)
   assert.equal(leaked, false)
