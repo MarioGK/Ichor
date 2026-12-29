@@ -166,6 +166,8 @@ Before sleep, Ichor also [protects the original builder’s work](../../src/work
 
 When a quest is [delivered by hand](../../src/engine/land.ts), an unresolved parked worker can still own a checkout. Ichor [retains the original disk](../../src/worker-backup.ts), its thread and saved references, including a launch whose outcome is uncertain. This does not wake the machine. A later verified backup can release the hold only after the worker is quiet, the checkout is clean at the delivered commit, the machine sleeps successfully and no launch is outstanding. See [hand delivery checks](../../deploy/tests/parked-hand-delivery.ts).
 
+For a delivery by hand, Ichor [saves the recovery references first](../../src/engine/hand-tasks.ts). It waits for confirmation of every finished task in that quest before reporting **Going live**. A pause or workspace archive during verification stops the handoff. [Crash and interruption checks](../../deploy/tests/hand-order.ts) cover missing writes, earlier saves still in flight and edits made during the wait.
+
 When a repair used another task’s checkout, its original worker may be gone or its last turn may be unverified. If someone independently delivers the fix on the main branch, Ichor [keeps the recorded recovery work](../../src/delivery-retention.ts) for inspection. The previous thread, matching worktrees and parked copies stay protected across restarts. Unrelated completed work still clears normally. Missing worker evidence never counts as a clean checkout or a verified copy on a rental. The [two-repository cleanup test](../../deploy/tests/retained-hand-delivery.ts) covers both a retired worker and an owned machine without a parked record.
 
 ## Finished threads and groups

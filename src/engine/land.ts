@@ -9,8 +9,8 @@ import { bodyRef } from "../report-preview.ts"
 import type { After } from "../after.ts"
 import { acceptAfter, completeAfter, currentAfter, interruptedAfter } from "./after-result.ts"
 import { closeQuestions } from "../ask.ts"
-import { handDeliveryHold, retainedWork } from "../worker-backup.ts"
-import { reserveCheckouts, uncertainCheckout } from "../delivery-retention.ts"
+import { retainedWork } from "../worker-backup.ts"
+import { finishRun, handChanged, saveHandTasks, stopProofs } from "./hand-tasks.ts"
 import { cleanQuest, due } from "../cleanup.ts"
 import { git } from "../git.ts"
 import { needsIchorTypecheck, validIchorTypecheck } from "../ichor-typecheck.ts"
@@ -37,7 +37,7 @@ import { RELEASE, type Kept, type KeptTask, message, clean, tasksOf, branchOf, f
 import { builtFrom, reportOf, deliveryMessage, about, stuck, numbers } from "./say.ts"
 import { writeQuest, move, stepEvent, closeWait, times } from "./record.ts"
 import { halt, over } from "./threads.ts"
-import { taskWaits, wait, gitWait } from "./waits.ts"
+import { wait, gitWait } from "./waits.ts"
 import { deliveryChecks, ichorSuite } from "./after-delivery.ts"
 import { markMainMoved, clashed, riding } from "./turn.ts"
 import { combineRepoProofs, dropQuestBranchesAcrossRepos, isMultiRepoQuest, questTouchedRepos, repoStateOf, withRepoState } from "./quest-repos.ts"
@@ -555,39 +555,37 @@ export function landTick(p: Project) {
 export async function byHand(quest: Quest, commit: string, gets = ""): Promise<void> {
   const open = () => { const q = fresh(quest); return q && !["delivered", "stopped", "going", "pushing"].includes(q.state) ? q : undefined }
   const p = get("project", quest.project)
-  if (!p || p.archived || !open()) throw new Error("This quest is over or goes live already.")
+  const initial = open()
+  if (!p || p.archived || !initial) throw new Error("This quest is over or goes live already.")
+  const repositories = projectReposDigest(p)
+  const current = (allowJudging = false) => {
+    const q = open(), project = get("project", p.id)
+    if (!q || !project || project.archived || q.project !== project.id || projectReposDigest(project) !== repositories ||
+        q.n !== initial.n || (q.state !== initial.state && !(allowJudging && initial.state === "working" && q.state === "judging")) ||
+        (q.wait?.owner && q.wait.n !== initial.wait?.n)) throw handChanged()
+    if (reviewDecision(q, tasksOf(q))) throw new Error(scoutsOnly)
+    return q
+  }
   if (!/^[0-9a-f]{7,64}$/.test(commit)) throw new Error("That is no commit.")
   const g = await git(p, `git fetch -q origin; c=$(git rev-parse -q --verify "$COMMIT^{commit}") && git merge-base --is-ancestor "$c" "origin/$MAIN" && echo "@on $c"`, { COMMIT: commit })
-  const full = /^@on ([0-9a-f]{40,64})$/m.exec(g.out)?.[1], q = open()
+  const full = /^@on ([0-9a-f]{40,64})$/m.exec(g.out)?.[1]
   if (!g.ready) throw new Error(gitWait(g.err).wait)
   if (!full) throw new Error(`This commit is not on ${p.branch}.`)
-  if (!q) throw new Error("This quest is over or goes live already.")
-  if (reviewDecision(q, tasksOf(q))) throw new Error(scoutsOnly)
+  const check = await saveHandTasks(full, current)
+  const q = current(true)
+  check(q)
   clearQuestHelp(q.id)
   closeQuestions(q, "Finished by hand.")
+  const now = current(true)
+  check(now)
   goingState.delete(q.id)
-  const qNow = fresh(q) ?? q
-  const done = (r: Run | undefined) => { if (r && !r.ended) void halt(r); return r && (r.ended ? r : over(r)) }
-  const tasks = tasksOf(qNow) as KeptTask[], pending: KeptTask[] = []
-  for (const t of tasks) if (t.state !== "done") {
-    taskWaits.delete(t.id)
-    const retainedRental = handDeliveryHold(qNow, t)
-    const uncertain = !retainedRental && uncertainCheckout(t)
-    if (uncertain) pending.push(t)
-    save("task", { ...t, ...(retainedRental && { retainedRental }), state: "done", why: undefined, commit: uncertain ? t.commit : full,
-      summary: "Finished by hand, together with the rest.", run: done(t.run), check: done(t.check) })
-  }
-  const retainedCheckouts = reserveCheckouts(qNow, pending, tasks)
-  // What was still being tried is tried no more. It is not said to run for ever.
-  const quiet = (list: Proof[] | undefined) => list?.map(pr => pr.state === "runs" || pr.state === "waits" ? { ...pr, state: "none" as const, why: "Not tried by Ichor: it was put live by hand." } : pr)
-  for (const t of tasksOf(q)) if (t.proofs?.some(pr => pr.state === "runs" || pr.state === "waits")) save("task", { ...t, proofs: quiet(t.proofs) })
-  writeQuest(qNow, {
-    ...(retainedCheckouts && { retainedCheckouts }),
-    ...(qNow.proofs && { proofs: quiet(qNow.proofs) }),
-    state: "going", commit: full, pushed: Date.now(), leader: done(qNow.leader), judge: done(qNow.judge), short: undefined, moved: undefined, left: undefined,
+  writeQuest(now, {
+    ...(now.proofs && { proofs: stopProofs(now.proofs) }),
+    state: "going", commit: full, pushed: Date.now(), leader: finishRun(now.leader), judge: finishRun(now.judge), short: undefined, moved: undefined, left: undefined,
     before: undefined, behind: undefined, behindStuck: undefined, behindOwner: undefined, behindStopped: undefined, help: undefined, advice: undefined, ended: undefined, why: undefined, closed: false, cleaned: false, cleanup: undefined, train: undefined,
     ...(clean(gets, 600) && { built: clean(gets, 600) }),
-  }, ...closeWait(qNow), { what: "pushing" })
+  }, ...closeWait(now), { what: "pushing" })
+  await confirmWrite("quest", q.id)
 }
 
 /** After a quest ended: the Leader is free, threads and safe worktrees are cleared away, and then the branches are handled. */
