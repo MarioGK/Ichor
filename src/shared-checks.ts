@@ -1,7 +1,7 @@
 /** Bryta checks before the Angel: one build of the candidate, one of the old code, and still one result for each check.
  * Decides and reads only. `engine/shared-checks.ts` runs it. */
 import { createHash } from "node:crypto"
-import { onlyShared, posCoverage, posPairs, zeroWarnings } from "./bryta-pos-checks.ts"
+import { onlyShared, posCoverage, posPairs, startupCommand, zeroWarnings } from "./bryta-pos-checks.ts"
 import { brytaSteps, buildCommand, checkMinutes, compiles, environment, FULL_LOJA, journeyBuild, needsNativeRelease, reviewCommand, stepCommand, VOUCHER_GUARD, VOUCHER_STEP, type Step } from "./release-checks.ts"
 import { faultOf, readSections, sectionShell, unclear } from "./shared-check-log.ts"
 import type { ProofRun, Prove } from "./types.ts"
@@ -36,6 +36,7 @@ function sharedRun(role: SharedRun["role"], wants: { at: number; what: Prove; st
   })
   const digest = sha(JSON.stringify([role, parts, checks.map(c => [c.what.run, c.parts]), ...pairs])).slice(0, 16)
   const full = parts.find(p => p.run === stepCommand({ journey: FULL_LOJA }))
+  const shorter = parts.find(p => p.run === stepCommand({ startup: true }))
   // Those on the old code that did not ask for the whole build themselves.
   const lone = new Set(role === "before" ? wants.filter(w => !w.steps.some(s => s.build)).flatMap(w => w.steps.map(runOf)) : [])
   const lines = parts.flatMap(({ name, run }) => {
@@ -50,6 +51,16 @@ function sharedRun(role: SharedRun["role"], wants: { at: number; what: Prove; st
       const source = names.get(direct.journey)!
       return [`if [ "\${codes[${source}]}" = 0 ] && reuse_pos ${direct.profile} >"$HOME/${name}.log"; then
   codes[${name}]=0 took[${name}]=\${took[${source}]}
+  show ${name}
+elif [ "\${codes[${source}]}" = 1 ] && same_pos_failure ${direct.profile} >"$HOME/${name}.log"; then
+  codes[${name}]=1 took[${name}]=\${took[${source}]}
+  show ${name}
+else built ${name} ${words}; fi`]
+    }
+    // The same script on the same build. Healthy within the shorter wait is healthy within the longer one. A failure runs again.
+    if (role === "now" && run === startupCommand && shorter) {
+      return [`if [ "\${codes[${shorter.name}]}" = 0 ] && { echo 'Healthy within the shorter wait of the other startup check.'; cat "$HOME/${shorter.name}.log"; } >"$HOME/${name}.log"; then
+  codes[${name}]=0 took[${name}]=\${took[${shorter.name}]}
   show ${name}
 else built ${name} ${words}; fi`]
     }

@@ -76,7 +76,7 @@ echo "$*" >> ${calls}
 echo "\${SAYS:-    0 Warning(s)}"
 [ -z "\${BROKEN:-}" ] || exit 1
 mkdir -p artifacts; touch artifacts/host artifacts/pos`)
-  write(S, `#!/bin/bash\n[ "$*" = "\${WANTS:-300} --release --no-build" ] && [ -f artifacts/host ] && [ -z "\${UNHEALTHY:-}" ] && echo Healthy`)
+  write(S, `#!/bin/bash\necho "startup $*" >> ${calls}\n[ "$*" = "\${WANTS:-300} --release --no-build" ] && [ -f artifacts/host ] && [ -z "\${UNHEALTHY:-}" ] && echo Healthy`)
   write(J, `#!/bin/bash
 echo "pos $*" >> ${calls}
 [ -f artifacts/host ] && [ -f artifacts/pos ] || { echo "missing Release build"; exit 1; }
@@ -116,6 +116,17 @@ echo "pos conditional proof ok: profile=$1"`)
     assert.equal(r.code, 1)
   }
   assert.deepEqual(results(now!, { UNHEALTHY: "1" }).own.map(o => o.run.code), [0, 1, 0, 0, 0])
+  // The shorter wait answers the longer one only when it was healthy. Each keeps its own log and exit code.
+  const both = share([start, `${S} --release`])![0]!, starts = (r: { log: string[] }) => r.log.filter(l => l.startsWith("startup ")).map(l => l.split(" ")[1])
+  const quick = results(both, { WANTS: "180" })
+  assert.deepEqual(quick.own.map(o => [o.run.code, o.lost]), [[0, false], [0, false]], quick.out)
+  assert.deepEqual(starts(quick), ["180"])
+  assert.match(quick.own[0]!.text, /Healthy within the shorter wait/)
+  const slow = results(both, { WANTS: "300" })
+  assert.deepEqual(slow.own.map(o => o.run.code), [0, 1], slow.out)
+  assert.deepEqual(starts(slow), ["180", "180", "300"])
+  assert.deepEqual(results(both, { UNHEALTHY: "1" }).own.map(o => o.run.code), [1, 1])
+  assert.deepEqual(results(both, { BROKEN: "1" }).own.map(o => o.run.code), [1, 1])
   const once = results(now!, { ONCE: "enabled" })
   assert.deepEqual(once.own.map(o => o.run.code), [0, 0, 0, 0, 0])
   assert.equal(once.log.filter(l => l === "pos enabled").length, 2)

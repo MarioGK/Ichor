@@ -81,6 +81,21 @@ if [ -z "\${WRAPPER:-}" ]; then
   exit "$DIRECT_EXIT"
 fi
 echo "journey $p" >>"$HOME/calls"
+case "$MODE" in
+  same*|code|claims) mkdir -p "$PWD/artifacts/proof/q106/$CHECKOUT/$p"; echo "mint pairing code failed: HTTP 401"
+    if [ "$MODE" = claims ]; then echo "pos conditional proof ok: profile=$p"; fi
+    if [ "$MODE" = same-step ]; then echo "POS journey conditional-transfer: FAILED: after $$ ms"; fi
+    echo "pos-conditional-proof: could not mint a pairing code for $p" >&2
+    if [ "$MODE" = code ]; then exit 3; fi
+    exit 1 ;;
+  silent) echo "something else"; exit 1 ;;
+  status) n=$(grep -c "journey $p" "$HOME/calls"); codes=(0 401 503)
+    echo "mint pairing code failed: HTTP \${codes[$n]}"; exit 1 ;;
+  numbered-step) n=$(grep -c "journey $p" "$HOME/calls")
+    echo "POS journey pay-$n: FAILED: wrong amount"; echo "pos-conditional-proof: enabled dedicated journey exited 1" >&2; exit 1 ;;
+  moving) n=$(grep -c "journey $p" "$HOME/calls"); steps=(zero add-scan pay-card)
+    echo "POS journey \${steps[$n]}: FAILED: no"; echo "pos-conditional-proof: enabled dedicated journey exited 1" >&2; exit 1 ;;
+esac
 sha=$CHECKOUT
 out="$PWD/artifacts/proof/q106/$CHECKOUT/$p"
 if [ "$MODE" != retry ] || [ ! -d "$out" ]; then
@@ -159,6 +174,23 @@ if [ "$MODE" = failed ]; then exit 31; fi`)
   assert.equal(run(true, pair, "failed").code, 31)
   assert.deepEqual(run(false, pair, "failed").own!.map(o => o.run.code), [0, 31])
   assert.deepEqual(run(false, pair, "retry", 27).own!.map(o => o.run.code), [27, 0])
+  // The very same failure twice is the answer of the direct check too. It cannot pass, and it starts no further host.
+  for (const mode of ["same", "same-step"]) {
+    const r = run(false, pair, mode)
+    assert.deepEqual(r.own!.map(o => [o.run.code, o.lost]), [[1, false], [1, false]], r.out)
+    assert.deepEqual(r.log.filter(l => /^(direct|journey) /.test(l)), ["journey disabled", "journey disabled"])
+    for (const o of r.own!) assert.match(o.text, /could not mint a pairing code for disabled/)
+    assert.match(r.own![0]!.text, /Journey ran the direct POS check twice/)
+    assert.equal(run(true, pair, mode).code, 1, "The release went on after a failure")
+  }
+  // Another reason, another exit code, no reason or a claim of success leaves the direct check to itself, whatever it says.
+  for (const mode of ["status", "numbered-step", "moving", "code", "silent", "claims"]) for (const exit of [0, 27]) {
+    const r = run(false, pair, mode, exit)
+    assert.deepEqual(r.own!.map(o => o.run.code), [exit, mode === "code" ? 3 : 1], mode + r.out)
+    assert.equal(r.log.filter(l => l === "direct disabled").length, exit ? 2 : 1, mode)
+    assert.equal(r.code, 1, mode)
+  }
+  console.log("A failure repeated for the same reason is shared as a failure. An uncertain one keeps the direct check.")
   console.log("Missing, stale, changed and mismatched evidence keeps the independent check. Wrapper failures and retries keep their own exit codes.")
 
   const compared = [direct("disabled"), { ...wrapper("disabled"), before: true }]
@@ -174,6 +206,7 @@ if [ "$MODE" = failed ]; then exit 31; fi`)
   }
   write(program, handler.replace("return proof.ExitCode;", "return 0;")); head = commit()
   fallback("changed-wrapper")
+  assert.equal(run(false, pair, "same").log.filter(l => l === "direct disabled").length, 1, "A changed handler passed its failure on")
   write(program, handler); chmodSync(join(work, pos), 0o644); head = commit()
   for (const release of [false, true]) {
     const r = run(release, pair)

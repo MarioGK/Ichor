@@ -42,15 +42,21 @@ export function posPairs(wants: readonly Prove[]) {
 
 /** The handler in Bryta 88af70a86 calls the very same executable via bash, waits and returns its exit code.
  * Pin only that handler. A retry cannot inherit a previous attempt's directory, log or receipt. Verify the
- * evidence when Journey ends and again when the direct check is due, after any intervening suites. */
-export const posCoverage = `declare -A pos_stamp=() pos_receipt=()
-pos_digest() {
-  local p=$1 stamp=\${pos_stamp[$1]} out="$(pwd -P)/artifacts/proof/q106/$CHECKOUT/$1" file
+ * evidence when Journey ends and again when the direct check is due, after any intervening suites.
+ *
+ * A failure is only passed on when the script itself ended twice with exit 1 for the same stated reason. Then the direct
+ * check fails too, without two more hosts. Any other failure keeps the direct check. A failure never becomes a success. */
+export const posCoverage = `declare -A pos_stamp=() pos_receipt=() pos_fault=() pos_broken=()
+pos_pinned() {
   local handler=tests/Bryta.Journey/Program.cs script=${proof}
-  [[ "$(git rev-parse HEAD)" = "$CHECKOUT" && "$(realpath "$out")" = "$out" ]] || return 1
+  [[ "$(git rev-parse HEAD)" = "$CHECKOUT" ]] && git diff --quiet HEAD -- "$script" "$handler" || return 1
   [[ -f "$script" && -x "$script" && ! -L "$script" && -f "$handler" && ! -L "$handler" ]] || return 1
   [[ "$(head -n1 "$script")" = '#!/usr/bin/env bash' ]] || return 1
   [[ "$(sed -n '/^if (args is \\["--pos-conditional"/,/^}/p' "$handler" | sha256sum)" = '234af5f9851d0781b70e9c8b1b9936b1cd62ad826d4b49360a2fca9e7269ec31  -' ]] || return 1
+}
+pos_digest() {
+  local p=$1 stamp=\${pos_stamp[$1]} out="$(pwd -P)/artifacts/proof/q106/$CHECKOUT/$1" file
+  pos_pinned && [[ "$(realpath "$out")" = "$out" ]] || return 1
   local files=("$out/combined-sha.txt")
   if [ "$p" = disabled ]; then files+=("$out/report-dedicated.json" "$out/report-common.json"); else files+=("$out/report.json"); fi
   for file in "\${files[@]}"; do [[ -f "$file" && -s "$file" && ! -L "$file" && "$file" -nt "$stamp" ]] || return 1; done
@@ -59,20 +65,37 @@ pos_digest() {
   grep -aFxq "pos conditional proof ok: profile=$p sha=$CHECKOUT evidence=$out" "$stamp.log" || return 1
   sha256sum "$stamp.log" "\${files[@]}"
 }
+pos_said() {
+  [ "$1" = 1 ] && pos_pinned && ! grep -aq '^pos conditional proof ok:' "$2" || return 1
+  # Preserve HTTP status, amounts and step numbers. Only elapsed time varies between identical attempts.
+  grep -aE '^(pos-conditional-proof: |report check failed |mint pairing code failed|POS journey [A-Za-z0-9_:-]+ FAILED: )' "$2" | sed -E 's/ after [0-9]+ ms$/ after # ms/'
+}
 pos_journey() {
-  local p=$1 out="$(pwd -P)/artifacts/proof/q106/$CHECKOUT/$1" stamp digest
+  local p=$1 out="$(pwd -P)/artifacts/proof/q106/$CHECKOUT/$1" stamp digest fresh=1 code=0 said
   shift
-  pos_receipt[$p]=
-  if [[ -e "$out" || -L "$out" ]] || ! stamp=$(mktemp "$HOME/pos-$p.XXXXXXXX"); then "$@"; return $?; fi
+  pos_receipt[$p]= pos_broken[$p]=
+  if [[ -e "$out" || -L "$out" ]]; then fresh=; fi
+  if ! stamp=$(mktemp "$HOME/pos-$p.XXXXXXXX"); then "$@"; return $?; fi
   pos_stamp[$p]=$stamp
-  "$@" 2>&1 | tee "$stamp.log" || return $?
-  if digest=$(pos_digest "$p" 2>/dev/null); then pos_receipt[$p]=$digest; fi
+  "$@" 2>&1 | tee "$stamp.log" || code=$?
+  if [ "$code" != 0 ]; then
+    said=$(pos_said "$code" "$stamp.log" 2>/dev/null) || said=
+    if [ -n "$said" ] && [ "$said" = "\${pos_fault[$p]:-}" ]; then pos_broken[$p]=$said; fi
+    pos_fault[$p]=$said
+    return "$code"
+  fi
+  if [ -n "$fresh" ] && digest=$(pos_digest "$p" 2>/dev/null); then pos_receipt[$p]=$digest; fi
   return 0
 }
 reuse_pos() {
   local digest
   [[ -n "\${pos_receipt[$1]:-}" ]] && digest=$(pos_digest "$1" 2>/dev/null) && [[ "$digest" = "\${pos_receipt[$1]}" ]] || return 1
   printf 'Journey ran the direct POS check.\\n'
+  cat "\${pos_stamp[$1]}.log"
+}
+same_pos_failure() {
+  [[ -n "\${pos_broken[$1]:-}" && "$(pos_said 1 "\${pos_stamp[$1]}.log" 2>/dev/null)" = "\${pos_broken[$1]}" ]] || return 1
+  printf 'Journey ran the direct POS check twice, and it ended the same way both times.\\n'
   cat "\${pos_stamp[$1]}.log"
 }`
 
