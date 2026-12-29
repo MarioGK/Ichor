@@ -1355,10 +1355,25 @@ export async function start(s: Server, p: Project, x: { onLaunch?: (message: Sen
     if (startingRoutines.has(claim)) throw new WorkerStartUnknown()
     startingRoutines.add(claim)
   }
-  const free = reserve(s.id, x.questId), begun = await wave(s.id)
+  const free = reserve(s.id, x.questId)
   try {
     const guarded = routine || (worker(s) && !review && !!(x.guard || x.beforeLookup || x.beforeSubmit))
     const check = () => { if (guarded && x.guard && !x.guard()) throw new SendCancelled() }
+    // Hold the per-server wave slot only during the actual launch RPC, not pre-launch checks,
+    // repo preparation (already coalesced by refreshBatch), thread lookups or retry sleeps.
+    const runLaunch = async <T>(send: () => Promise<T>): Promise<T> => {
+      const begun = await wave(s.id)
+      const key = guarded ? listingKey(s, p, x.repo) : undefined
+      if (key) readingWorkers.delete(key)
+      try {
+        if (guarded) check()
+        else if (review && x.guard && !x.guard()) throw new SendCancelled()
+        return await send()
+      } finally {
+        if (key) readingWorkers.delete(key)
+        begun()
+      }
+    }
     check()
     if (guarded) await x.beforeLookup?.()
     check()
@@ -1446,8 +1461,11 @@ export async function start(s: Server, p: Project, x: { onLaunch?: (message: Sen
 
     const cliStart = async (msg: string): Promise<Run | { err: string; retryable: boolean; noProject: boolean; refused?: boolean; collision?: boolean }> => {
       fits(msg)
-      const sent = Date.now()
-      const r = await threads.start(s, { checkout: target.id, title: x.title, base: x.base, branch: x.branch, message: msg, ...selection })
+      let sent = Date.now()
+      const r = await runLaunch(() => {
+        sent = Date.now()
+        return threads.start(s, { checkout: target.id, title: x.title, base: x.base, branch: x.branch, message: msg, ...selection })
+      })
       if (r.ok) {
         const id = r.value.threadId
         const receipt = x.onLaunch && acknowledgedMessage(r, msg, sent)
@@ -1491,7 +1509,7 @@ export async function start(s: Server, p: Project, x: { onLaunch?: (message: Sen
       ...(level ? { options: { [opt.id]: level } } : {}),
     }
 
-    const launchSound = () => runMcpSound(s, { ID: target.id }, {
+    const launchSound = () => runLaunch(() => runMcpSound(s, { ID: target.id }, {
       mode: "launch",
       scratch: false,
       title: x.title,
@@ -1500,7 +1518,7 @@ export async function start(s: Server, p: Project, x: { onLaunch?: (message: Sen
       modelSelection,
       workspaceStrategy: { type: "worktree", baseRef: x.base, branch: x.branch, startFromOrigin: false },
       ...launchPayload,
-    }, 180_000)
+    }, 180_000))
 
     if (guarded) {
       const lookup = () => routine ? findRoutineLaunch(s, p, { ...x, server: s.id }) : findWorkerStart(s, p, x)
@@ -1537,14 +1555,8 @@ export async function start(s: Server, p: Project, x: { onLaunch?: (message: Sen
         }
         throw new WorkerStartUnknown(diagnostic)
       }
-      // A list begun during persistence or transmission can predate the send.
-      const submit = async <T>(send: () => Promise<T>) => {
-        const key = listingKey(s, p, x.repo)
-        readingWorkers.delete(key)
-        try { return await send() } finally { readingWorkers.delete(key) }
-      }
       if (hasSound) {
-        const res = await submit(launchSound)
+        const res = await launchSound()
         if (res.ok) {
           if (!res.threadId) return await recover()
           const link = res.link || (await show(s, res.threadId).then(d => "thread" in d ? d.thread.link : "", () => ""))
@@ -1566,7 +1578,7 @@ export async function start(s: Server, p: Project, x: { onLaunch?: (message: Sen
         x.sound!.onFallback?.("Could not send sound; sent words instead")
       }
       check()
-      const res = await submit(() => cliStart(fallback ?? message))
+      const res = await cliStart(fallback ?? message)
       if ("thread" in res) return routine ? await recover(res.thread) : res
       if (res.noProject) known.delete(`${s.id} ${target.id}`)
       if (res.collision) {
@@ -1644,7 +1656,6 @@ export async function start(s: Server, p: Project, x: { onLaunch?: (message: Sen
   } finally {
     if (claim) startingRoutines.delete(claim)
     free()
-    begun()
   }
 }
 
