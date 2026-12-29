@@ -253,10 +253,13 @@ export function allow(p: Project, tier: Tier, name: unknown): string | undefined
 
 export type Wait = { wait: string; owner?: boolean; wants?: Quest["wants"]; cause?: WaitCause }
 
+/** Auto's order (adaptive.ts). It gets only models that are allowed, eligible and free. */
+export type Prefer = (saved: string, models: string[]) => string
+
 const tierWord = (tier: Tier) => tier === "judge" ? "Angel" : tier
 
 /** The model to use for a tier, or why it waits (and which others the owner may choose). */
-export function pick(p: Project, tier: Tier, x: { small?: boolean; routineFlash?: boolean; wanted?: string; own?: Partial<Record<Tier, string>>; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; skip?: ReadonlySet<string>; eligible?: (model: string) => boolean } = {}): { model: string } | Wait {
+export function pick(p: Project, tier: Tier, x: { small?: boolean; routineFlash?: boolean; wanted?: string; own?: Partial<Record<Tier, string>>; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; skip?: ReadonlySet<string>; eligible?: (model: string) => boolean; prefer?: Prefer } = {}): { model: string } | Wait {
   const now = Date.now()
   prune(now)
   return selectModel(p, tier, x, m => limitUntil(m, now), m => atCapacity(m, now))
@@ -283,13 +286,24 @@ export function selectModel(p: Project, tier: Tier, x: NonNullable<Parameters<ty
   const avoided = new Set(x.avoid)
   // When a stand-in is needed anyway, it is rather not the one that built it.
   const other = (m: string) => free(m) && !avoided.has(modelKey(m))
-  // Only a provider quota or overload can displace the selected model.
+  // An explicit choice, an owner's rule and the Angel never reach the automatic order.
+  const adapt = p.fallback === "auto" && !own && !configured && tier !== "judge" && !allow(p, tier, x.wanted) && !x.fit?.length && !x.instead?.[tier]
+    ? x.prefer : undefined
+  const prefer = (saved: string) => {
+    const models = adapt ? list.filter(m => m !== saved && other(m)) : []
+    if (!models.length) return saved
+    // No eligible server has the saved model now: choose among those that can start.
+    const from = permitted(saved) ? saved : models[0]!
+    const found = adapt!(from, models)
+    return models.includes(found) ? found : from
+  }
+  // Without the automatic order, only a provider quota or overload can displace the selected model.
   if (!until(want)) {
     if (configured && !permitted(want))
       return { wait: "Check the selected Party account and effort on an approved server.", owner: true, cause: "owner" }
     if (tier === "party" && deepSeek(want) && x.eligible && !x.eligible(want))
       return { wait: "The selected DeepSeek model needs a current listing on an approved server.", owner: true, cause: "owner" }
-    return { model: want }
+    return { model: prefer(want) }
   }
   const busy: Wait = { owner: false, cause: "room", wait: `The ${tierWord(tier)} is waiting for model capacity. I will retry shortly.` }
   // The models that the owner's rules give for this kind of work, which come before the rest.
@@ -303,7 +317,7 @@ export function selectModel(p: Project, tier: Tier, x: NonNullable<Parameters<ty
     const found = configured ? list.find(m => !until(m)) : (own ? undefined : order.find(other)) ?? order.find(free)
     if (found && configured && !permitted(found))
       return { wait: "Check the next Party account and effort on an approved server.", owner: true, cause: "owner" }
-    if (found) return { model: found }
+    if (found) return { model: prefer(found) }
     // A sole explicit primary is a restriction. Alternate effort levels are attempts
     // to provide a fallback, but share its quota. Never borrow a reviewer.
     const alternatives = p.allowed?.[tier] ?? []

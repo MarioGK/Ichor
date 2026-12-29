@@ -1,4 +1,5 @@
 /** Reads the quota once for everybody, and sends each change to every open page. Nobody causes a reading by opening a page. */
+import { quotaSource } from "./adaptive.ts"
 import type { Me } from "./auth.ts"
 import { isMember } from "./member.ts"
 import { onSpent } from "./models.ts"
@@ -33,6 +34,7 @@ export function hearQuota(me: Me, send: (text: string) => void) {
 let soon = false, wake = () => {}
 export async function quotas(): Promise<never> {
   live.changed = all
+  quotaSource.read = quotaNow
   onSpent(() => { soon = true; wake() })
   let last = 0
   for (;;) {

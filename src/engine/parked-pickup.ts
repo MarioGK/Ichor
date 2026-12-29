@@ -8,11 +8,11 @@ import { confirmWrite, get, save, taskForQuest } from "../store.ts"
 import * as t3 from "../t3.ts"
 import { sending } from "../thread-sending.ts"
 import type { Project } from "../types.ts"
-import { sleepingCopy } from "../worker-backup.ts"
 import { failBackoffMs } from "../waits.ts"
 import { eligibleBuilder } from "./builder-dispatch.ts"
 import { branchOf, fresh, taskBranch, tasksOf, type Kept, type KeptTask } from "./kept.ts"
 import { originOf } from "./legacy-start.ts"
+import { savedCopy } from "./owned-handoff.ts"
 import { stepEvent } from "./record.ts"
 import { currentRepair, detachedRepair } from "./unsent-repair.ts"
 import { attemptKey, workerSlot } from "./worker-start.ts"
@@ -84,12 +84,12 @@ export async function preparePickup(p: Project, q: Kept, t: KeptTask, branch: st
   const r = t.run, B = branchOf(q), NEW = branch + "-parked"
   if (!old) return changed
   const slot = workerSlot(p, q, t)
-  const sleep = sleepingCopy(p, t)
+  const sleep = savedCopy(p, t)
   const server = r && get("server", r.server)
   const current = () => {
     const now = fresh(q), s = r && get("server", r.server)
     return now && branchOf(now) === B && slot.unchanged() && !slot.pending() && pickupAllowed(now, t) &&
-      wordsTotal(now) === wordsTotal(q) && sleepingCopy(p, t) === sleep &&
+      wordsTotal(now) === wordsTotal(q) && savedCopy(p, t) === sleep &&
       (!server || (s && originOf(s, p) === originOf(server, p)))
   }
   if (!current()) return changed

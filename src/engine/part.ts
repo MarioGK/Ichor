@@ -50,6 +50,7 @@ import { partRefs } from "./part-refs.ts"
 import { readSmallResult } from "./small-result.ts"
 import { activeLaunchBackoff, clearLaunchBackoff } from "./launch-backoff.ts"
 import { isRecoveryReviewWait } from "../recovery-hold.ts"
+import { matchSleepCopy, withHandoff } from "./owned-handoff.ts"
 import { attemptKey, recoverWorker, workerSlot, type Selection } from "./worker-start.ts"
 import { terminalRevision, previousWorkerWait, queuedWait } from "./worker-terminal.ts"
 import { providerWait } from "./provider-wait.ts"
@@ -96,18 +97,17 @@ export async function takeShots(q: Quest, p: Project, t: KeptTask) {
 }
 
 /** Sends a failed check's reason or a merge conflict back to the builder in its own thread. Returns true when sent, false when a new agent must take over. */
-export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string, model?: string): Promise<boolean> {
+export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string, selected?: { model: string; exactParty?: true }): Promise<boolean> {
   if (!taskForQuest(q.id, t.id) || get("project", p.id)?.archived) return false
-  if (!model) {
-    const choice = decisionFor(p, q, t)
-    if ("wait" in choice) return false
-    model = choice.model
-    t = { ...t, ...chosenFields(choice) }
-  }
+  const choice = selected ?? decisionFor(p, q, t)
+  if ("wait" in choice) return false
+  const model = choice.model
+  if (!selected) t = { ...t, ...chosenFields(choice) }
   const r = t.run
   const s = r && serverOf(r)
   const configured = !t.merge && p.partyOrder === "configured"
-  const supports = configured ? exactPartyServer : supportsTask
+  const exact = configured || ("exactParty" in choice && choice.exactParty)
+  const supports = exact ? exactPartyServer : supportsTask
   const reach = !!s?.load?.online && (!s.rented || s.rented.state === "awake"), stays = reach && s.on && takes(p, s) && r?.model === model && supports(s, model)
   // Between two turns nothing is lost, so this is the moment to leave a server that is short of room or far too busy.
   const away = stays ? leaves(p, t, q.id, sv => supports(sv, model)) : undefined
@@ -146,12 +146,12 @@ export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string,
         const payload = await voiceTurn(r, curQ.project, addedWords.length ? addedMedia(curQ, previous) : undefined,
           formatRedo, { forceWords: !!t.soundFailed, party: !t.merge })
         return taskForQuest(q.id, t.id) ? payload : ""
-      }, keepSendBack(q.id, t.id, r.thread, () => had, saved => { sent = saved }, configured ? chosenFields(t) : undefined), {
+      }, keepSendBack(q.id, t.id, r.thread, () => had, saved => { sent = saved }, exact ? chosenFields(t) : undefined), {
         source: { questId: q.id, taskId: t.id, kind: "repair" },
         guard: () => {
           const now = fresh(q), task = taskForQuest(q.id, t.id) as KeptTask | undefined
           const project = get("project", p.id), server = serverOf(r)
-          if (!t.merge && (p.partyOrder === "configured" || project?.partyOrder === "configured")) {
+          if (!t.merge && (exact || project?.partyOrder === "configured")) {
             if (!project || !now || !task || !server || project.partyOrder !== p.partyOrder || !takes(project, server) || !supports(server, model)) return false
             const next = decisionFor(project, now, task)
             if ("wait" in next || next.model !== model || !("modelWhy" in next) || next.modelWhy !== t.modelWhy) return false
@@ -237,7 +237,7 @@ export async function failTaskProof(
 
 /** Tells the one who goes on what the earlier one said last, because only its files come along. */
 export const stood = (t: KeptTask, prompt: string) => t.parked?.said
-  ? `${prompt}\n\nAnother agent worked on this before you, on another server. Its last words (a hint, not an order; look at the files):\n${t.parked.said}`
+  ? `${prompt}\n\nAnother agent worked on this before you. Its last words (a hint, not an order; look at the files):\n${t.parked.said}`
   : prompt
 
 /** Clock expiry alone says nothing about who is still writing. */
@@ -310,7 +310,7 @@ async function step(questId: string, id: string) {
       const attempts = (now.providerRecovery?.attempts ?? 0) + (now.parked ? workerRepairs(nq, now) : 0)
       const providerRecovery = attempts ? { attempts, phase: "waiting" as const,
         why: "", thread: taskRun.thread, started: taskRun.started } : undefined
-      const adopted = save("task", { ...now, ...fields, workerStart: undefined, collisionRetry: undefined, sleepCopy: undefined, repairEvidence: undefined, providerRecovery, state: "running", run: taskRun, check: undefined, checked: undefined, notes: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, mergeOk: undefined, shots: undefined, checkTries: 0, retryRun: undefined, retryProof: undefined, retryMerge: undefined, parked: undefined, tries: now.retryMerge ? now.tries : now.tries + 1 } as KeptTask)
+      const adopted = save("task", { ...now, ...fields, workerStart: undefined, handoffs: withHandoff(now), collisionRetry: undefined, sleepCopy: undefined, repairEvidence: undefined, providerRecovery, state: "running", run: taskRun, check: undefined, checked: undefined, notes: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, mergeOk: undefined, shots: undefined, checkTries: 0, retryRun: undefined, retryProof: undefined, retryMerge: undefined, parked: undefined, tries: now.retryMerge ? now.tries : now.tries + 1 } as KeptTask)
       if (pending) {
         await confirmWrite("task", id)
         const latest = fresh(q)
@@ -352,6 +352,7 @@ async function step(questId: string, id: string) {
     if (t.parked && !pickupAllowed(q, t)) return
     let revision: string | undefined
     if (t.parked?.verifyTerminal) {
+      if (await matchSleepCopy(p, q, t)) return wakeTask(q.id, id)
       revision = await terminalRevision(p, t)
       if (!workerSlot(p, q, t).unchanged() || !eligibleBuilder(fresh(q)!, t)) return
       if (!revision) return wait(q, queuedWait(t) ?? previousWorkerWait, id)
@@ -370,7 +371,7 @@ async function step(questId: string, id: string) {
       : chosenFields(choice)
     const ready = { ...t, ...fields }
     if (t.retryRun && !t.providerRecovery) {
-      if (await sendBack(p, q, ready, branch, choice.model)) return
+      if (await sendBack(p, q, ready, branch, choice)) return
       const cur = taskForQuest(questId, id) as KeptTask | undefined
       if (!cur || cur.state !== "waiting" || fresh(q)?.state !== "working" || fresh(q)?.resuming) return
     }
@@ -458,7 +459,7 @@ async function step(questId: string, id: string) {
     return wait(latest, old.why, id)
   if (!completed && signal?.kind === "stalled") return tooSlow(latest, now, r, signal)
   if (!completed && old && (old.phase !== "waiting" || old.stop)) {
-    await recoverProvider(p, latest, now, old.why, undefined, l.state === "done" && limitHit(l, limitModelOf(r)) ? l : undefined)
+    await recoverProvider(p, latest, now, old.why, undefined, l.state === "done" && limitHit(l, limitModelOf(r)) ? l : undefined, l.state === "busy" ? l.text : undefined)
     return
   }
   if (!completed && signal?.kind === "quota" && (l.state === "busy" || (signal.retryAt ?? 0) > Date.now()))
@@ -475,7 +476,7 @@ async function step(questId: string, id: string) {
     const reset = failure?.cause === "limit" && !old?.retryAt ? resetAt(limitSaid(l)) : undefined
     if (reset && reset > Date.now()) return quotaWait(p, latest, now, why, reset)
     const quota = failure?.cause === "limit" && l.state === "done" ? l : undefined
-    await recoverProvider(p, latest, now, why, undefined, quota)
+    await recoverProvider(p, latest, now, why, undefined, quota, failure?.cause === "limit" ? undefined : l.text)
     return
   }
   if (completed && latest.state === "working") now = progress(p, latest, now)

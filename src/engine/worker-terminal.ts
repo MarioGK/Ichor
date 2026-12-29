@@ -7,6 +7,7 @@ import { get } from "../store.ts"
 import type { Project, Run, Server } from "../types.ts"
 import type { KeptTask } from "./kept.ts"
 import { originOf } from "./legacy-start.ts"
+import { savedCopy } from "./owned-handoff.ts"
 import { terminal } from "../worker-terminal-probe.ts"
 import { sleepingCopy } from "../worker-backup.ts"
 
@@ -38,7 +39,7 @@ export function queuedWait(t: KeptTask): Wait | undefined {
 export async function terminalRevision(p: Project, t: KeptTask, fresh = false): Promise<string | undefined> {
   const r = t.run, parked = t.parked
   if (!r?.branch || !r.thread || parked?.thread !== r.thread || parked.branch !== r.branch || parked.from !== r.server) return undefined
-  const copy = sleepingCopy(p, t)
+  const copy = savedCopy(p, t)
   if (copy) return copy
   const s = get("server", r.server)
   if (!available(s, p)) return undefined

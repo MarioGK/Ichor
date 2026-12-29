@@ -8,7 +8,7 @@ import { unsentCorrectionForThread } from "../answer-delivery.ts"
 import { sending } from "../thread-sending.ts"
 import { precheckSiblingStart, validateSiblingStart } from "./borrowed-run.ts"
 import { pickupAllowed, pickupHold, repairPickup, workerRepairs } from "./parked-pickup.ts"
-import { sleepingCopy } from "../worker-backup.ts"
+import { savedCopy, sourceGone } from "./owned-handoff.ts"
 import { reconcileWriter, repairReceipt } from "./worker-ownership.ts"
 import { isIll } from "../ill.ts"
 import type { Wait } from "../models.ts"
@@ -115,7 +115,7 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
         const now = quest(), thread = t.run.thread
         if (!now || !t.run.ended || recovery.stop || recovery.thread !== thread || recovery.started !== t.run.started ||
             recovery.server !== t.run.server || recovery.branch !== t.run.branch ||
-            (!recovery.runId && !(t.parked?.verifyTerminal && sleepingCopy(p, t))) ||
+            (!recovery.runId && !(t.parked?.verifyTerminal && savedCopy(p, t))) ||
             wordsTotal(now) !== data.had || sending.has(thread) || openQuestionForThread(now, thread) ||
             unsentAnswerForThread(now, thread) || unsentCorrectionForThread(now, thread)) return false
       }
@@ -175,7 +175,7 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
         // receipt as pickup, then recheck the revision after persisting intent.
         const verified = !saved || report.evidence.some(e => e.thread === t.run?.thread && e.saved === saved &&
           (e.status === "asleep" ? t.parked?.verifyTerminal && e.active === false && e.server === t.run.server &&
-            e.branch === t.run.branch && e.started === t.run.started && sleepingCopy(p, t) === saved
+            e.branch === t.run.branch && e.started === t.run.started && savedCopy(p, t) === saved
             : e.runId === t.providerRecovery?.runId))
         if (pending() || !guard() || !verified)
           throw new t3.SendCancelled("The worker assignment changed.")
@@ -266,6 +266,15 @@ export async function recoverWorker(p: Project, q: Kept, record: WorkerStart, t?
   if (!saved) return wait
   if (record.key !== attemptKey(q, t) || JSON.stringify(saved) !== JSON.stringify(record)) return wait
   const repairs = slot.repairs()
+  // The lookup phase is stored only by a launch that was never submitted. When its
+  // server is gone there is nothing to adopt, so another server may take the work.
+  if (saved.phase === "lookup" && saved.origin && saved.lookupReceipt === lookupReceipt(saved) && !t?.collisionRetry &&
+      slot.current() && (sourceGone({ server: saved.server, started: Infinity }) || (server && saved.origin !== originOf(server, p)))) {
+    if (repairs + (t && repairReceipt(t) ? t.providerRecovery!.attempts : 0) >= 3)
+      return { ...wait, wait: `${wait.wait} Three automatic retries have been used.`, cause: "owner", owner: true }
+    slot.retry()
+    return { wait: "The original worker has no matching launch. Returning to the queue.", cause: "room" }
+  }
   if (!server || (server.rented && !readableWorker(server, p)) || !slot.current() || (saved.origin !== undefined && saved.origin !== originOf(server, p))) {
     interruptLegacyCheck(saved)
     interruptScoutCheck(saved)

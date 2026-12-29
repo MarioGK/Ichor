@@ -12,6 +12,7 @@ import type { TellOpts } from "../ask-run.ts"
 import { blames } from "../ill.ts"
 import { heard } from "../hear.ts"
 import { scoutFiles } from "../history.ts"
+import { adaptiveReason, adapts, pickAdaptive } from "../adaptive.ts"
 import { atCapacity } from "../model-capacity.ts"
 import { canRun } from "../catalog.ts"
 import { AudioUnavailable, TranscriptUnavailable } from "../transcript-unavailable.ts"
@@ -396,9 +397,11 @@ export async function voiceTurn(r: Run, project: string, ids: string[] | undefin
   }
 }
 
-export const pickFor = (p: Project, tier: Tier, q?: Quest, wanted?: string, instead?: Partial<Record<Tier, string>>, fit?: string[], avoid?: string[], skip?: ReadonlySet<string>, eligible?: (model: string) => boolean) =>
-  pick(p, tier, { wanted, own: q?.own, instead: instead ?? q?.instead, fit, avoid, skip,
-    eligible: eligible ?? (tier === "leader" ? model => all("server").some(s => s.on && takes(p, s) && s.load?.online !== false && canRun(s, model)) : undefined) })
+export const pickFor = (p: Project, tier: Tier, q?: Quest, wanted?: string, instead?: Partial<Record<Tier, string>>, fit?: string[], avoid?: string[], skip?: ReadonlySet<string>, eligible?: (model: string) => boolean) => {
+  const x = { wanted, own: q?.own, instead: instead ?? q?.instead, fit, avoid, skip,
+    eligible: eligible ?? (tier === "leader" ? model => all("server").some(s => s.on && takes(p, s) && s.load?.online !== false && canRun(s, model)) : undefined) }
+  return tier === "leader" ? pickAdaptive(p, tier, x) : pick(p, tier, x)
+}
 
 /** The models that wrote the quest, used to prefer a different stand-in only at a limit. */
 export const builtWith = (quest: string) => [...new Set(all("task").filter(t => t.quest === quest && t.role !== "scout" && t.run?.model).map(t => splitModel(t.run!.model).key))]
@@ -409,7 +412,9 @@ export const dispatchTask = (p: Project, t: Partial<KeptTask> & Pick<Task, "titl
 export function limitReason(p: Project, q: Quest, tier: "leader" | "judge", model: string) {
   const selected = q.own?.[tier] || p.models[tier]
   if (selected && selected !== model && atCapacity(selected)) return `${selected} is at capacity. Using ${model}.`
-  return selected && selected !== model && atLimit(selected) ? `${selected} reached its limit. Using ${model}.` : undefined
+  if (selected && selected !== model && atLimit(selected)) return `${selected} reached its limit. Using ${model}.`
+  return tier === "leader" && selected && selected !== model && adapts(p, tier, q.own) && !q.instead?.leader
+    ? adaptiveReason(p, tier, selected, model) : undefined
 }
 
 export const decisionFor = (p: Project, q: Quest, t: KeptTask) =>
@@ -455,7 +460,7 @@ async function placeAgent(p: Project, tier: Tier, quest: string | undefined, x: 
     stuck(q, scoutsOnly, "plans")
     return { wait: scoutsOnly }
   }
-  const decide = (skip?: ReadonlySet<string>, reload = false): { model: string } | Wait => {
+  const decide = (skip?: ReadonlySet<string>, reload = false): { model: string; exactParty?: true } | Wait => {
     const project = reload ? (get("project", p.id) ?? p) : p
     const now = q && fresh(q)
     if (x.task) {
@@ -463,7 +468,7 @@ async function placeAgent(p: Project, tier: Tier, quest: string | undefined, x: 
       if (now?.project !== p.id || !task || !eligibleBuilder(now, task)) return { wait: "The task changed." }
       const choice = decisionFor(project, now, task)
       if (!task.merge && !("wait" in choice) && x.fields &&
-          (project.partyOrder === "configured" || p.partyOrder === "configured") &&
+          (project.partyOrder === "configured" || p.partyOrder === "configured" || "exactParty" in choice) &&
           ("modelWhy" in choice ? choice.modelWhy : undefined) !== x.fields.modelWhy)
         return { wait: "The Party selection changed. Choosing again." }
       return choice
@@ -504,14 +509,15 @@ async function placeAgent(p: Project, tier: Tier, quest: string | undefined, x: 
         selected ??= m.model
         if (m.model !== selected) return { wait: "The model changed. Choosing again." }
         const runModel = x.effort ? withEffort(m.model, x.effort) : m.model
-        const seat = claimWorker(project, quest, runModel, sv => supports(sv, runModel), x.title, exclude)
+        const accepts = m.exactParty ? exactPartyServer : supports
+        const seat = claimWorker(project, quest, runModel, sv => accepts(sv, runModel), x.title, exclude)
         if ("full" in seat) {
           return { wait: seat.none ? noServer(m.model) : seat.full, ...(seat.cause && { cause: seat.cause }), ...(seat.cause === "owner" && { owner: true }) }
         }
         if (!exclude.size) commit?.()
         exclude.add(seat.server.id)
         try {
-          return await launch(project, tier, quest, x, m.model, runModel, seat.server, seat.release, () => decide(undefined, true), supports, slot)
+          return await launch(project, tier, quest, x, m.model, runModel, seat.server, seat.release, () => decide(undefined, true), accepts, slot)
         } catch (e) {
           if (!(e instanceof t3.WorkerStartRefused)) throw e
           x.onIntent?.()

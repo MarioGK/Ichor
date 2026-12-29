@@ -181,9 +181,11 @@ See [outcome matching](../../src/god/outcome-coverage.ts), [engine scenario](../
 
 ### How a queued task gets its worker
 
-In Ichor and Bryta, one normal quest can mix models. OpenCode DeepSeek V4.1 Flash is preferred for [bounded routine work](../../src/flash-work.ts) such as tracing callers, editing a named helper or writing focused tests in specified files. The everyday card remains exclusive to God-marked small quests. Sensitive paths, UI work, benchmarks and difficult changes stay with suitable specialists. CLI Proxy Flash receives text-only tool outputs, so give visual or media inspection to a capable worker.
+In any workspace with **Go on with another**, one normal quest can [mix the models you allow](models.md#how-auto-chooses). OpenCode DeepSeek V4.1 Flash is preferred for [bounded routine work](../../src/flash-work.ts) such as tracing callers, editing a named helper or writing focused tests in specified files. The everyday card remains exclusive to God-marked small quests. Sensitive paths, UI work, benchmarks and difficult changes stay with suitable specialists. CLI Proxy Flash receives text-only tool outputs, so give visual or media inspection to a capable worker.
 
 [Dispatch](../../src/task-routing.ts) reassesses waiting tasks at their next start, preserving explicit choices, specialist cards and account routes. Flash needs a current listing on a permitted worker. If unavailable, only a suitable permitted alternative can take over under the workspace’s fallback rules. Otherwise the task waits. Running and finished work stays put. Combined checks and independent DeepSeek Flash Angel review still apply. Verify [routing cases](../../deploy/tests/quest-task-routing.ts) and the [mixed quest trial](../../deploy/trials/deepseek-routing.ts).
+
+For one outcome, the [Leader](../../.claude/skills/ichor-parallel-plan/SKILL.md) gives each independent change a small brief with one observable result and one writer per file. The [planner](../../src/engine/plan-parallel.ts) counts each worker slot once per wave with the same choice that dispatch makes. Before an automatic assignment starts, the [placement check](../../src/engine/threads.ts) verifies its exact account and effort again. If the choice changed meanwhile, the task chooses again. See the [eight-builder simulation](../../deploy/tests/parallel-party.ts).
 
 ### Who made a decision
 

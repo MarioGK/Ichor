@@ -55,7 +55,7 @@ function delivery(q: Quest) {
 }
 
 // Leaving the fast lane discards its tasks and starts numbering again.
-function taskEvents(q: Quest) {
+export function taskEvents(q: Quest) {
   const events = q.events ?? []
   const reset = events.findLastIndex(e => e.what === "large")
   return reset < 0 ? events : events.slice(reset + 1)
@@ -63,7 +63,7 @@ function taskEvents(q: Quest) {
 
 type StoredTask = Task & { conflictingRuns?: boolean }
 
-function work(quests: Map<string, Quest>, tasks: readonly Task[]) {
+export function work(quests: ReadonlyMap<string, Quest>, tasks: readonly Task[]) {
   const byQuest = new Map<string, Map<number, StoredTask>>()
   for (const t of tasks) {
     if (!quests.has(t.quest)) continue
@@ -82,7 +82,7 @@ function work(quests: Map<string, Quest>, tasks: readonly Task[]) {
   return byQuest
 }
 
-const isWork = (t: Task) => !t.role || t.role === "builder" || t.role === "repair"
+export const isWork = (t: Task) => !t.role || t.role === "builder" || t.role === "repair"
 
 type History = ReturnType<typeof taskHistory>
 

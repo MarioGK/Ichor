@@ -20,6 +20,25 @@ Search across providers or use favorites. The [maker logos](../../src/web/brand/
 
 The owner can use **Teach models** globally or per workspace to express which work should use which models, try the rules and control allowed choices. The workspace selection, allowed alternatives, quest-specific choices and actual provider availability all matter. Check the model recorded on the task when diagnosing an unexpected choice.
 
+## How Auto chooses
+
+With **Go on with another** and at least one allowed alternative for the role, Ichor chooses the God’s model for each new turn, the Leader’s model for each start and the Party’s model for each task. It only uses models you allowed for that role that can run and are below their limit. A Party in **Configured order** turns this off for the God and Leader too.
+
+- **God, Leader and demanding tasks:** Astra, Opus, Neon and Fable come first. A smaller saved model gives way to an allowed one of these. Among them your saved choice stays until evidence favors another.
+- **Small independent tasks:** Flash through CLI Proxy and Helium come first, in any workspace that allows them. Ichor spreads the tasks in proportion to the room on your own workers. If neither is available, the saved Party model does the work. A missing small model alone never moves a small task to a large one.
+
+Three things can move a choice:
+
+- **Accepted work:** up to 40 results per model from the last 30 days, among your 60 most recent quests or the stored God turns. A builder’s result counts as a success only after the Angel passed the quest. If the Angel, the shared checks or the live page found a fault, a single result since the previous look counts as a failure. With several results nobody knows whose fault it was, so none counts. Work that was taken back, reopened or belongs to a stopped or stuck quest is never a success. Quota stops, overload, server trouble and owner stops count for nothing. Small and demanding tasks have separate records.
+- **Quota:** Ichor reads it in the background, without anybody opening a page. A reading under 30 minutes old is compared with the time until reset. When every account of a provider is empty, Ichor skips it at once and uses the next allowed model. If all are empty, it keeps the saved choice. Proxy routes, whose account is unknown, and old readings change nothing.
+- **Speed:** the median of accepted work, once both models have five results.
+
+The task, the quest’s Leader event or a line in God chat names the model and the reason. All steps of one God turn stay on the model that began it, unless its quota ends.
+
+To keep one model, choose it for the quest, allow no alternative, or select **Ask me** or **Only with a rule**. Teach cards, saved Flash accounts, saved routine models, a route set to **Audio without transcription** and the Angel are never changed by these numbers. Only room on your own workers attracts extra small tasks. Rentals keep their budget and permission rules.
+
+See [scoring](../../src/adaptive-route.ts), [what counts as a success](../../src/adaptive-outcomes.ts), [evidence and quota](../../src/adaptive.ts), [Party choices](../../src/party-schedule.ts) and the [selection](../../deploy/tests/adaptive-route.ts), [evidence and quota](../../deploy/tests/adaptive-evidence.ts) and [eight-builder](../../deploy/tests/parallel-party.ts) checks.
+
 ## Choose the Party order
 
 As the global owner, open the project’s **Settings → Models → Party**. Choose how Ichor assigns workers in this project. An authorized [quest Party override](capabilities.md#order.quest.model.party) takes precedence in either mode. Changing the mode affects the next assignment, including queued work, retries and repairs. Running workers finish with their current assignment and completed attempts keep their history. Other roles keep their own settings.
@@ -104,7 +123,7 @@ These examples describe **Auto**. In Ichor’s workspace, open **Settings → Te
 
 | Model | When to choose it | Examples |
 | --- | --- | --- |
-| Opus 5.6 | God and Leader | Turn a request into one scoped quest, define shared interfaces, assign independent files, resolve conflicting changes |
+| Opus, Astra or Neon | God and Leader | Turn a request into one scoped quest, define shared interfaces, assign independent files, resolve conflicting changes |
 | DeepSeek V4.1 Flash | Scoped research, focused edits and tests | Trace a formatter’s callers, handle zero seconds, add regression fixtures |
 | Helium | Interface implementation | Restore dialog focus, simplify the proof page, fix mobile clipping, respect reduced motion |
 | Neon | Benchmarks | Measure startup, compare token use for identical reviews, track frame times, report median delivery time |
@@ -154,7 +173,7 @@ When one owner request has several independent edits, the [planner](../../src/en
 
 New workspaces start with **Go on with another**. A usage limit or overload sends work to the next eligible model. A [God keeps the request and a builder keeps unfinished work](../../deploy/trials/model-capacity.ts). If every option is busy, Ichor waits and retries. **Ask me** keeps the selected model until you choose another or it becomes available again. **Only with a rule** switches when a rule fits and keeps explicit owner choices.
 
-[Automatic selection](../../deploy/tests/model-capacity.ts) respects explicit alternatives and server permissions. For Party in **Auto** and other non-Angel roles, if you leave the alternatives empty or add only different thinking levels of the same model, Ichor can use a model from another workspace role. Listing only the exact primary keeps that role on it. An Angel uses only its own choices.
+[Automatic selection](../../deploy/tests/model-capacity.ts) respects explicit alternatives and server permissions, and [skips a provider with nothing left](#how-auto-chooses). For Party in **Auto** and other non-Angel roles, if you leave the alternatives empty or add only different thinking levels of the same model, Ichor can use a model from another workspace role. Listing only the exact primary keeps that role on it. An Angel uses only its own choices.
 
 Open **Details** in the model picker. **Hears sound** requires current evidence from every eligible server shown. Opening the list reads saved evidence. Only the owner can press **Try again** to request a fresh check, which can use provider quota. A refusal shows the reason and leaves the button available. See [hearing checks](../../src/hearing.ts) and [server evidence tests](../../deploy/tests/model-hearing.ts).
 

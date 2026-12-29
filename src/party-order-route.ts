@@ -23,9 +23,8 @@ function listing(s: Server, model: string, list: ReturnType<typeof modelList>, n
   if (row?.listed && row.can && (!level || row.levels?.includes(level))) return row
 }
 
-export function exactPartyServer(s: Server, model: string) {
-  const now = Date.now()
-  const row = listing(s, model, modelList(now), now)
+export function exactPartyServer(s: Server, model: string, now = Date.now(), list = modelList(now)) {
+  const row = listing(s, model, list, now)
   return !!row && (row.until ?? 0) <= now
 }
 

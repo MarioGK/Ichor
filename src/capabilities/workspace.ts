@@ -1,4 +1,5 @@
 /** Read-only workspace controls. The server supplies scope, never a project ID from a proposal. */
+import { preference } from "../adaptive.ts"
 import { flag, list, match, model, no, tiers } from "../asked.ts"
 import { projectRole } from "../access.ts"
 import { staging } from "../engine/plan-release.ts"
@@ -80,7 +81,7 @@ function selection(c: Context, tier: Tier, kind: "models" | "allowed" | "own"): 
   const active = (until?: number) => until && until > c.now ? until : undefined
   const limit = (m: string) => limitUntil(m, c.now)
   const capacity = (m: string) => active(capacityUntil(m))
-  const result = selectModel(p, tier, { own: q?.own, instead: q?.instead, eligible }, limit, capacity)
+  const result = selectModel(p, tier, { own: q?.own, instead: q?.instead, eligible, prefer: preference(p, tier, q?.own) }, limit, capacity)
   const evidence = [
     own ? "Quest override takes precedence." : "Workspace primary before task-specific Teach routing.",
     "Allowed in order: " + allowedFor(p, tier).map(hide).join(", "),

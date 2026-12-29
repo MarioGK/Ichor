@@ -7,11 +7,11 @@ import { limitModelOf } from "../small.ts"
 import { isRecoveryReviewWait } from "../recovery-hold.ts"
 import { confirmWrite, get, newId, save, taskForQuest } from "../store.ts"
 import { stepIsHeld } from "../stuck.ts"
-import { sleepingCopy } from "../worker-backup.ts"
 import { look, type Look } from "../t3.ts"
 import type { ProviderSignal } from "../provider-signal.ts"
 import type { Project } from "../types.ts"
-import { fresh, type Kept, type KeptTask } from "./kept.ts"
+import { clean, fresh, type Kept, type KeptTask } from "./kept.ts"
+import { savedCopy } from "./owned-handoff.ts"
 import { record } from "./record.ts"
 import { over, sending } from "./threads.ts"
 import { taskWaits, updateQuestWait, wait } from "./waits.ts"
@@ -87,7 +87,7 @@ export function quotaWait(p: Project, q: Kept, t: KeptTask, why: string, retryAt
 
 /** The task snapshot is the in-process compare-and-set. Only a confirmed claim
  * may touch the worker. A crash after preservation requires a fresh inspection. */
-export async function recoverProvider(p: Project, q: Kept, t: KeptTask, why: string, signal?: ProviderSignal, quota?: Look) {
+export async function recoverProvider(p: Project, q: Kept, t: KeptTask, why: string, signal?: ProviderSignal, quota?: Look, said?: string) {
   const r = t.run, old = t.providerRecovery
   if (!r || active.has(t.id) || !current(p, q, t)) return
   const queued = t.state === "waiting" && !!r.ended
@@ -182,7 +182,7 @@ export async function recoverProvider(p: Project, q: Kept, t: KeptTask, why: str
       }
     }
     const writer = report.evidence.find(e => e.thread === r.thread && e.server === r.server)
-    const receipt = queued && task.parked?.verifyTerminal && writer?.status === "asleep" && sleepingCopy(p, task)
+    const receipt = queued && task.parked?.verifyTerminal && writer?.status === "asleep" && savedCopy(p, task)
     if (!writer?.saved || writer.active !== false || writer.blocker || writer.started !== r.started ||
         writer.branch !== r.branch || (receipt ? writer.saved !== receipt : !writer.runId || writer.runId !== claim.runId) ||
         (report.runId && report.runId !== writer.runId)) return block("Waiting for verified termination and saved edits on the original turn.")
@@ -218,7 +218,8 @@ export async function recoverProvider(p: Project, q: Kept, t: KeptTask, why: str
     const retryAt = Date.now() + backoff(attempts + 1)
     const reason = `${why} Waiting to retry (attempt ${attempts + 1} of 3).`
     task = save("task", { ...task, state: "waiting", run: over(r), tries: Math.max(0, task.tries - 1),
-      parked: { thread: r.thread, branch: r.branch, from: r.server, why, snapshot: saved, verifyTerminal: true }, retryRun: undefined,
+      parked: { thread: r.thread, branch: r.branch, from: r.server, why, snapshot: saved, verifyTerminal: true,
+        ...(said?.trim() && { said: clean(said, 1_500) }) }, retryRun: undefined,
       providerRecovery: { ...claim, phase: "waiting", attempts: attempts + 1, why: reason, retryAt } } as KeptTask) as KeptTask
     if (!await confirm() || !owns()) return
     // Provider retries have their own budget. Do not open an unrelated missing-answer case.

@@ -5,7 +5,8 @@ import { canRun } from "../catalog.ts"
 import { bringWithSound } from "../engine/threads.ts"
 import { placeGod } from "../gods-home.ts"
 import { clean, onlyOf, ownerOnlyMedia, safeQuestTitle } from "../member.ts"
-import { pick, recordModelError, recordModelFailure } from "../models.ts"
+import { pickAdaptive } from "../adaptive.ts"
+import { recordModelError, recordModelFailure } from "../models.ts"
 import type { PlanDraft, PlanReply } from "../plan-draft.ts"
 import { isMultiRepo, projectRepos, repoTarget } from "../repos.ts"
 import { GOD_HOME, forGods } from "../server-role.ts"
@@ -83,7 +84,7 @@ export async function checkEvidence(d: PlanDraft, me: Me, keys: (string | null)[
 export async function brainstorm(d: PlanDraft, me: Me): Promise<PlanningReply> {
   const projects = scope(d, me), primary = projects[0]!, turn = d.turns.at(-1)
   if (!turn || turn.reply || d.quests || d.starting) throw new PlanningIssue("This planning turn is closed.")
-  const chosen = pick(primary, "god", { eligible: model => canRun(GOD_HOME, model) })
+  const chosen = pickAdaptive(primary, "god", { eligible: model => canRun(GOD_HOME, model) })
   if ("wait" in chosen) throw new PlanningIssue("The God’s model is unavailable. Try again later.")
   const server = placeGod(primary, chosen.model, s => canRun(s, chosen.model))
   if ("full" in server) throw new PlanningIssue("The God is unavailable. Your plan is saved. Try again later.")

@@ -209,6 +209,8 @@ export type KeptTask = Task & Preference & {
   retainedRental?: { instance: string; made: number }
   /** Confirmed only after the matching rental went to sleep. */
   sleepCopy?: { thread: string; branch: string; server: string; made: number; asleep: number; commit: string }
+  /** Ended attempts whose exact saved commit another worker already continued from. */
+  handoffs?: { thread: string; server: string; branch: string; started: number; commit: string }[]
   /** Previous run whose unfinished work may be parked, after a limit or lost server. */
   parked?: {
     /** Revalidate the exact sibling join and sleeping author before sending the first repair. */

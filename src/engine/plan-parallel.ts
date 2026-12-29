@@ -1,7 +1,8 @@
 import { FILES_MOST, PARTS_MOST } from "../campaign.ts"
 import { cleanPath, touches } from "../leaders.ts"
-import { agentsFitOn, takes } from "../servers.ts"
-import { all, get } from "../store.ts"
+import { partyPool } from "../party-schedule.ts"
+import { agentsFitOn } from "../servers.ts"
+import { get } from "../store.ts"
 import { supportsTask } from "../task-dispatch.ts"
 import { routeTask } from "../task-routing.ts"
 import type { Project, Quest, Task } from "../types.ts"
@@ -42,7 +43,8 @@ export function ownerPlanFitsWorkers(p: Project, q: Quest, parts: readonly (Part
   // two. Independent edits can use either wave. The depth check above rules
   // out chains that would require both waves for the same task.
   const parents = new Set(parts.flatMap(part => part.after))
-  const workers = all("server").filter(s => !s.rented && takes(p, s))
+  const pool = partyPool(p)
+  const { workers } = pool
   const slots = new Map<string, number>()
   for (const worker of workers) {
     const capacity = agentsFitOn(worker)
@@ -52,12 +54,15 @@ export function ownerPlanFitsWorkers(p: Project, q: Quest, parts: readonly (Part
   const options: string[][] = []
   const compatible = new Map<string, string[]>()
   for (const part of parts) {
-    const route = routeTask(p, part, q)
+    const route = routeTask(p, part, q, pool)
     if ("wait" in route) return false
-    let ids = compatible.get(route.model)
+    const exact = p.partyOrder === "configured" || route.exactParty
+    const key = exact ? "exact:" + route.model : route.model
+    let ids = compatible.get(key)
     if (!ids) {
-      ids = workers.filter(s => supportsTask(s, route.model)).map(s => s.id)
-      compatible.set(route.model, ids)
+      const supports = exact ? pool.exact : supportsTask
+      ids = workers.filter(s => supports(s, route.model)).map(s => s.id)
+      compatible.set(key, ids)
     }
     const waves = part.after.length ? ["2:"] : parents.has(part.n) ? ["1:"] : ["1:", "2:"]
     options.push(waves.flatMap(wave => ids.map(id => wave + id)))

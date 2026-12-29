@@ -185,7 +185,8 @@ await scenario("Party configured order rechecks queued work and retries without 
     store.save("project", { ...store.get("project", p.id)!, partyOrder: "configured", models: { ...options.models, party } })
     need(before === JSON.stringify(c.tasks(q.id)), "Party change rewrote task history")
   }
-  const scout = await running(0, astra)
+  // Auto gives this small read-only task to Flash, although the saved Party model is Astra.
+  const scout = await running(0, proxy)
   need(c.tasks(q.id)[1]?.rule?.id === card.id, "Expected a queued Teach choice")
   choose(direct)
   finishFakeThread(scout.thread, json({ done: true, result: "Read greeting", summary: "The greeting is old." }))
@@ -197,7 +198,7 @@ await scenario("Party configured order rechecks queued work and retries without 
   failWorker(active.run, { message: "Editor failed to save the greeting" })
   const done = await c.waitFor(q.id, delivered)
   const [first, retry] = c.tasks(q.id)
-  need(first?.run?.model === astra && retry?.tries === 2 && retry.run?.model === proxy && retry.run.server === "delta" && retry.run.thread !== builder.thread
+  need(first?.run?.model === proxy && retry?.tries === 2 && retry.run?.model === proxy && retry.run.server === "delta" && retry.run.thread !== builder.thread
     && retry.modelWhy?.includes(proxy) && !retry.stands && !retry.rule && workers[2]?.model === proxy, JSON.stringify(retry))
   // Only delta and beta-gods list the Angel's proxy route in this catalog.
   const angel = done.judge

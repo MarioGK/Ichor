@@ -1,6 +1,5 @@
 import { limitHit } from "../models.ts"
 import { limitModelOf } from "../small.ts"
-import { sleepingCopy } from "../worker-backup.ts"
 import { readableWorker, terminalRevision } from "./worker-terminal.ts"
 import { canCarryWords, effectiveHeard } from "../ask-run.ts"
 import { unheard, unsentAnswerForThread } from "../ask.ts"
@@ -18,6 +17,7 @@ import type { Kept, KeptTask } from "./kept.ts"
 import { settledHistory } from "./settled-history.ts"
 import { inspectFailedRepair } from "./failed-repair.ts"
 import { eligibleBuilder } from "./builder-dispatch.ts"
+import { handedOff, savedCopy } from "./owned-handoff.ts"
 import { attemptKey, type WorkerStart } from "./worker-start.ts"
 
 export type WriterEvidence = {
@@ -201,7 +201,7 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
       q.events?.some(e => e.n === t.n && e.what === "again" && e.cause === "fault")
     if (repairReceipt(t) || submitted || ((t.failedRepair || t.repairEvidence) && t.run?.ended) ||
         (t.role === "repair" && t.run?.ended && !get("server", t.run.server) &&
-        t.parked && !t.sleepCopy && !t.parked.unsentRepair && !t.workerStart)) {
+        t.parked && !t.sleepCopy && !t.parked.unsentRepair && !t.workerStart && !savedCopy(p, t))) {
       const proof = await inspectFailedRepair(p, q, source)
       if (!same()) return blocked(changed)
       if (proof.state === "blocked") return { ...blocked(proof.why), invalidClaim: proof.invalidClaim }
@@ -317,12 +317,16 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
       return true
     }
     const copy = t.state === "waiting" && t.parked?.verifyTerminal && t.run?.ended && t.parked.thread === t.run.thread &&
-      t.parked.from === t.run.server && t.parked.branch === t.run.branch && sleepingCopy(p, t)
+      t.parked.from === t.run.server && t.parked.branch === t.run.branch && savedCopy(p, t)
     for (const item of evidence) if (!hosts.some(s => s.id === item.server)) {
       if (!item.blocker && copy && item.thread === t.run!.thread && branch.test(item.branch) && !protectedElsewhere(p, q, t, item)) {
         item.active = false
         item.status = "asleep"
         item.saved = copy
+      } else if (!item.blocker && handedOff(t, item) && !protectedElsewhere(p, q, t, item)) {
+        item.active = false
+        item.status = "handed off"
+        item.saved = handedOff(t, item)
       } else item.blocker = "Original worker is unavailable."
     }
     for (const s of hosts) {

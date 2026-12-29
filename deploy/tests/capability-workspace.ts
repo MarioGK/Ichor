@@ -81,6 +81,14 @@ try {
   assert.equal(change("setting.god.models.sets", "saving", { ...c, snapshot: {
     catalog: { ...catalog, models: catalog.models.filter(m => m.key !== FLASH_ANGEL) },
   } }).conflicts.length, 1)
+  // Auto can think with an allowed stronger model. The reading names the one that would really start.
+  const smart = "codex/gpt-6.3-astra", listed = { ...catalog, models: [first, smart].map(key => ({ ...catalog.models[0]!, key, name: key,
+    servers: [{ id: "delta", can: true, listed: true }] })) }
+  const led: Context = { ...c, project: { ...p, models: { ...p.models, leader: second }, allowed: { leader: [smart] } }, snapshot: { catalog: {
+    ...listed, models: [...listed.models, { ...listed.models[0]!, key: second, name: second }] } } }
+  assert.equal(inspect("setting.god.models.leader", led).current, second)
+  assert.equal(inspect("setting.god.models.leader", led).effective, smart)
+  assert.equal(inspect("setting.god.models.leader", { ...led, project: { ...led.project!, fallback: "ask" } }).effective, second)
   const reordered = workspaceOverlay(c, { id: alternatives, value: [third, second] })
   assert.equal(inspect(party, reordered).effective, third)
   assert.equal(change(party, second, reordered).after.effective, second)
