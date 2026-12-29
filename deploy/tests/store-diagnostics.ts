@@ -52,7 +52,9 @@ try {
   assert.deepEqual(driver.errors, [])
   assert.equal(recovered.filter(line => line.includes("public")).length, 2)
   assert.equal(recovered.filter(line => line.includes("private")).length, 1)
-  for (const line of recovered) assert.match(line, /^TerraScale (public|private) queue recovered\. incident=\d+ elapsedMs=\d+ peakPending=\d+ mostAttempts=\d+$/)
+  for (const line of recovered) assert.match(line, /^TerraScale (public|private) queue recovered\. incident=\d+ elapsedMs=\d+ peakPending=\d+ mostAttempts=\d+ failures=[a-z0-9_:+=,-]+$/)
+  assert.ok(recovered.some(line => line.includes("public") && /failures=.*network_reset=/.test(line)))
+  assert.ok(recovered.some(line => line.includes("private") && /failures=.*http_503=/.test(line)))
   for (const line of [...lines, ...recovered]) console.log(line)
 } finally {
   console.info = info

@@ -9,6 +9,7 @@ import { mkdirSync, existsSync, readFileSync } from "node:fs"
 import { createClient, type DatabaseClient, type SdkError } from "@terrascale/sdk"
 import { observeStoreStatus } from "./store-status.ts"
 import { startSync } from "./store-sync.ts"
+import { failureSummary } from "./write-history.ts"
 import { freshRead, missing, terraStorage, waitForWrites, writeQueue } from "./write-queue.ts"
 import { mediaLookupRead } from "./media-read.ts"
 import { isProofMedia } from "./proof-media.ts"
@@ -300,8 +301,8 @@ export function storageFailure(store: "public" | "private", failed: boolean, rea
   } else {
     failures.delete(store)
     if (recovery) {
-      const { incident, elapsedMs, peakPending, mostAttempts } = recovery
-      console.info(`TerraScale ${store} queue recovered. incident=${incident} elapsedMs=${elapsedMs} peakPending=${peakPending} mostAttempts=${mostAttempts}`)
+      const { incident, elapsedMs, peakPending, mostAttempts, failures } = recovery
+      console.info(`TerraScale ${store} queue recovered. incident=${incident} elapsedMs=${elapsedMs} peakPending=${peakPending} mostAttempts=${mostAttempts} failures=${failureSummary(failures)}`)
     }
   }
   state.ok = !failures.size

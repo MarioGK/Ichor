@@ -17,10 +17,11 @@ export function writeRoute(resets: number, guardedReplacement: boolean): WriteRo
 }
 
 type Transport = Pick<SdkError, "originHost" | "responseHeadersReceived" | "elapsedMs">
-export function resetDetail(error: Transport, bytes: number, route: WriteRoute) {
+export function resetDetail(error: Transport, bytes: number, route?: WriteRoute) {
   const { originHost, elapsedMs, responseHeadersReceived } = error
   return {
-    route, documentBytes: bytes,
+    ...(route === undefined ? {} : { route }),
+    documentBytes: bytes,
     host: originHost === "terrascale.tech" ? "terrascale.tech" : originHost ? "custom" : "unknown",
     headers: typeof responseHeadersReceived === "boolean" ? responseHeadersReceived : undefined,
     elapsedMs: typeof elapsedMs === "number" && Number.isFinite(elapsedMs) ? Math.max(0, Math.round(elapsedMs)) : undefined,

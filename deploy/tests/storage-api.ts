@@ -93,6 +93,8 @@ if (process.argv[2] === "--serve-api") {
       for (const which of ["public", "private"]) {
         assert.ok(incident?.[which].incidents.length, which + " outage missing from history")
         assert.ok(Object.keys(incident[which].incidents.at(-1).failures).some(k => k.endsWith(":http_503")))
+        assert.ok(Object.keys(incident[which].failures).some(k => k.endsWith(":http_503")))
+        assert.ok(Number.isInteger(incident[which].resets?.count) && Array.isArray(incident[which].resets?.recent))
       }
       const fields = ["causes", "oldestMs", "pending", "recovering", "waiting", "writing"]
       assert.deepEqual(Object.keys(seen).sort(), ["private", "public"])

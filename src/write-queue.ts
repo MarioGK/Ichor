@@ -309,7 +309,9 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
       const requested = rows[0]!
       const began = time.now()
       const result = await io!.read(requested).catch(() => ({ error: unknown }))
-      history.request("read", began, time.now(), slots.size, slot.failures + 1, "error" in result ? failureClass(result.error) : undefined)
+      const readFailure = "error" in result ? failureClass(result.error) : undefined
+      history.request("read", began, time.now(), slots.size, slot.failures + 1, readFailure, undefined,
+        readFailure === "network_reset" && "error" in result ? resetDetail(result.error, 0) : undefined)
       if ("error" in result) {
         defer(slot, result.error)
         if ((result.error.status ?? 500) >= 500 || result.error.status === 429) {

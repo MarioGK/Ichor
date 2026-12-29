@@ -3,6 +3,7 @@ import type { resetDetail, WriteRoute } from "./write-recovery.ts"
 /** Volatile, bounded operator diagnostics. No payload, key, URL or exception is retained. */
 export type WritePhase = "read" | "create" | "replace" | "delete" | "check"
 type Counters = { count: number; failed: number; totalMs: number; maxMs: number }
+type ResetEntry = ReturnType<typeof resetDetail> & { at: number; attempt: number; phase: WritePhase; incident: number }
 type Incident = {
   startedAt: number
   recoveredAt?: number
@@ -10,16 +11,39 @@ type Incident = {
   longestMs: number
   mostAttempts: number
   failures: Record<string, number>
-  lastReset?: ReturnType<typeof resetDetail> & { at: number; attempt: number; phase: WritePhase }
+  lastReset?: ResetEntry
 }
 const LIMIT = 16
+const RESET_LIMIT = 16
+const SUMMARY_LIMIT = 6
 
-export type Recovery = { incident: number; elapsedMs: number; peakPending: number; mostAttempts: number }
+export type Recovery = {
+  incident: number
+  elapsedMs: number
+  peakPending: number
+  mostAttempts: number
+  failures: Record<string, number>
+}
+
+/** A short, bounded and content-free summary for service logs. */
+export function failureSummary(failures: Record<string, number>, limit = SUMMARY_LIMIT) {
+  const entries = Object.entries(failures).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+  if (!entries.length) return "none"
+  const head = entries.slice(0, limit).map(([label, count]) => `${label}=${count}`).join(",")
+  return entries.length > limit ? `${head},+${entries.length - limit}more` : head
+}
 
 export function writeHistory() {
   const operations: Partial<Record<WritePhase, Counters>> = {}
   const incidents: Incident[] = []
   const routes: Partial<Record<WriteRoute, { count: number; failed: number }>> = {}
+  // Cumulative counters across every incident since this process started.
+  const failures: Record<string, number> = {}
+  const resets = {
+    count: 0,
+    byRoute: {} as Partial<Record<WriteRoute, number>>,
+    recent: [] as ResetEntry[],
+  }
   let totalIncidents = 0
   let active: Incident | undefined
   return {
@@ -46,17 +70,26 @@ export function writeHistory() {
       }
       active.longestMs = Math.max(active.longestMs, ms)
       active.mostAttempts = Math.max(active.mostAttempts, attempt)
-      if (reset) active.lastReset = { ...reset, at: end, attempt, phase }
       const label = phase + ":" + failure
+      failures[label] = (failures[label] ?? 0) + 1
       active.failures[label] = (active.failures[label] ?? 0) + 1
+      if (reset) {
+        const entry = { ...reset, at: end, attempt, phase, incident: totalIncidents } satisfies ResetEntry
+        active.lastReset = entry
+        resets.count++
+        if (entry.route) resets.byRoute[entry.route] = (resets.byRoute[entry.route] ?? 0) + 1
+        resets.recent.push(entry)
+        if (resets.recent.length > RESET_LIMIT) resets.recent.shift()
+      }
     },
     recovered(at: number) {
       if (!active) return
       active.recoveredAt = Math.max(active.startedAt, at)
-      const { startedAt, recoveredAt, peakPending, mostAttempts } = active
+      const { startedAt, recoveredAt, peakPending, mostAttempts, failures: seen } = active
       active = undefined
-      return { incident: totalIncidents, elapsedMs: recoveredAt - startedAt, peakPending, mostAttempts } satisfies Recovery
+      return { incident: totalIncidents, elapsedMs: recoveredAt - startedAt, peakPending, mostAttempts,
+        failures: { ...seen } } satisfies Recovery
     },
-    snapshot() { return structuredClone({ operations, routes, totalIncidents, incidents }) },
+    snapshot() { return structuredClone({ operations, routes, failures, resets, totalIncidents, incidents }) },
   }
 }
