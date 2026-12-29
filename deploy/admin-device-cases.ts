@@ -17,7 +17,7 @@ function provide(key: string, value: unknown) {
   Object.defineProperty(globalThis, key, { configurable: true, value })
 }
 
-export async function isolatedPush(f: AdminFixture, actor: AdminFixture["owner"], enabled: boolean,
+export async function isolatedPush(f: Pick<AdminFixture, "store">, actor: AdminFixture["owner"], enabled: boolean,
   onWrite: (patch: Partial<PushPrefs>) => void) {
   const { privateTable } = await import("../src/private-store.ts")
   const { sha } = await import("../src/auth.ts")
