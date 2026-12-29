@@ -39,20 +39,32 @@ export class Profile {
     // Layout can change after scrolling, a live update, or focus leaving the editor.
     // Require consecutive samples at the same hit-tested point before dispatch.
     await this.eval("window.lastHit = null; window.trustedClick = false")
-    await this.waitFor(`(() => {
+    const ready = `(() => {
       const el = ${target}
       if (!el || el.disabled) return false
       const r = el.getBoundingClientRect()
       const x = Math.round(r.left + r.width / 2), y = Math.round(r.top + r.height / 2)
       const hit = document.elementFromPoint(x,y), prior = window.lastHit
       const ok = r.height >= 44 && r.left >= 0 && r.right <= innerWidth && el.contains(hit)
-      window.lastHit = {x,y,ok,height:r.height,hit:hit?.outerHTML.slice(0,160)}
+      const coveredByOffer = !el.contains(hit) && !!hit?.closest(".effect-offer")
+      window.lastHit = {x,y,ok,coveredByOffer,height:r.height,hit:hit?.outerHTML.slice(0,160)}
       if (!ok || !prior?.ok || prior.x !== x || prior.y !== y) return false
       el.addEventListener("click", e => { window.trustedClick = e.isTrusted }, {capture:true, once:true})
       return true
-    })()`)
-    const { x, y } = await this.eval<{ x: number; y: number }>("window.lastHit")
-    await this.driver.press(x, y)
+    })()`
+    // A linked delivery can cover Return now for 15s. Wait only for a real
+    // obstruction before dispatch. Never retry a gesture or edit its trace.
+    const point = () => this.eval<{ x: number; y: number; coveredByOffer: boolean }>("window.lastHit")
+    await this.waitFor(`${ready} || window.lastHit?.coveredByOffer`)
+    let hit = await point()
+    if (hit.coveredByOffer) {
+      console.log(this.name, stage, "waiting for the sound offer to close")
+      await this.waitFor('!document.querySelector(".effect-offer")', 20_000)
+      await this.center(target)
+      await this.waitFor(ready)
+      hit = await point()
+    }
+    await this.driver.press(hit.x, hit.y)
     await this.waitFor("window.trustedClick === true")
   }
 }

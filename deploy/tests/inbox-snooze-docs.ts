@@ -28,9 +28,11 @@ assert.match(reminders, /lose access to the question.*authorized person answers.
 const inbox = guide("recovery").split("## Work needs a person\n")[1]?.split("\n## ")[0]
 assert.ok(inbox, "Missing Inbox recovery instructions")
 assert.match(inbox, /This answer unblocks 3 quests.*count drops to two/)
-assert.match(inbox, /Opening a notification brings the linked card to the top/)
-const later = inbox.split("**Snooze a question.**")[1]?.split("\nOpening a notification")[0]
-assert.ok(later, "Missing Snooze instructions beside the Inbox impact example")
+const snooze = inbox.split("**Snooze a question.**")[1]
+assert.ok(snooze, "Missing Snooze instructions beside the Inbox impact example")
+const next = snooze.indexOf("\nOpening an Inbox notification brings the linked card to the top")
+assert.ok(next > 0, "Missing Inbox notification instructions after Snooze")
+const later = snooze.slice(0, next)
 for (const detail of [
   "quest or God chat", "This afternoon at 15:00", "In an hour", "Tomorrow morning at 09:00",
   "Local date and time", "Set time", "daylight saving", "Unresolved", "local return time",
