@@ -1306,6 +1306,16 @@ export class WebKitBrowser {
     }
 
     const self = this
+    // WPE can retain the old visual viewport and 100dvh on a height-only
+    // resize. Switching fixed layout off and back can collapse 100dvh to zero
+    // even when innerHeight looks right. Update the target's screen as well
+    // as the page proxy's metrics, including after navigation replaces it.
+    const resize = async (width: number, height: number, mobile: boolean) => {
+      await self.send("Emulation.setDeviceMetricsOverride", {
+        width, height, fixedLayout: mobile, deviceScaleFactor: 1,
+      }, { pageProxyId })
+      await self.sendTarget(pageProxyId, "Page.setScreenSizeOverride", { width, height })
+    }
     return {
       engine: "webkit",
       desktopPage: () => self.newPage(),
@@ -1337,34 +1347,8 @@ export class WebKitBrowser {
         }
       },
       async setViewport(width, height, theme, _safeArea, mobile = true) {
-        const previous = self.pagePrefs.get(pageProxyId)
         self.pagePrefs.set(pageProxyId, { width, height, mobile, theme })
-        const resize = (w: number, fixedLayout = mobile) => self.send("Emulation.setDeviceMetricsOverride", {
-          width: w, height, fixedLayout, deviceScaleFactor: 1,
-        }, { pageProxyId })
-        await resize(width)
-        // WPE can acknowledge a height-only change while retaining the old
-        // visual viewport. Recompute it at the requested height in a fluid
-        // layout, then restore mobile emulation before auditing any controls.
-        // With the folder editor focused, force reflow on both keyboard
-        // transitions. The 100dvh shell can lag even after innerHeight changes.
-        if (previous?.width === width && previous.height !== height &&
-            await evalFn(`document.activeElement?.matches(".folder-editor textarea") ||
-              (!!document.querySelector(".sr-panel") && Math.round(visualViewport.height) !== ${height})`)) {
-          const dimensions = (w: number) => `innerWidth === ${w} && innerHeight === ${height} &&
-            Math.round(visualViewport.width) === ${w} && Math.round(visualViewport.height) === ${height}`
-          try {
-            await resize(width + 1, false)
-            await waitFor(dimensions(width + 1), "WebKit visual viewport reflow", 4000)
-            // Restore both dimensions before switching layout modes. WPE can
-            // otherwise leave the visual width one pixel wider than the page.
-            await resize(width, false)
-            await waitFor(dimensions(width), "WebKit visual viewport width", 4000)
-          } finally {
-            await resize(width)
-          }
-          await waitFor(dimensions(width), "WebKit mobile viewport", 4000)
-        }
+        await resize(width, height, mobile)
         await self.sendTarget(pageProxyId, "Page.setTouchEmulationEnabled", { enabled: mobile })
         await self.sendTarget(pageProxyId, "Page.overrideUserPreference", {
           name: "PrefersColorScheme",
@@ -1386,9 +1370,7 @@ export class WebKitBrowser {
         await evalFn(BOOTSTRAP_SCRIPT)
         await waitFor("window.__phoneBootstrapped && typeof window.__setFakeVV === 'function'", "phone bootstrap")
         const prefs = self.pagePrefs.get(pageProxyId)!
-        await self.send("Emulation.setDeviceMetricsOverride", {
-          width: prefs.width, height: prefs.height, fixedLayout: prefs.mobile, deviceScaleFactor: 1,
-        }, { pageProxyId })
+        await resize(prefs.width, prefs.height, prefs.mobile)
       },
       eval: evalFn,
       waitFor,
@@ -2203,20 +2185,22 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
     const webkitTasks = async (): Promise<{ faults: PhoneFault[]; checked: number }> => {
       if (!wk) return { faults: [], checked: 0 }
       const workerA = async () => {
-        const wMuch = await wk.newPage()
-        try {
-          const a = await runRoutedMatrix({
-            page: wMuch, server: much, role: "owner", datasetLabel: "much", serverChecks,
-            width: 360, height: 640, theme: "dark", safeArea: false, openDetails: true, checkKeyboard: true,
-          })
-          const b = await runRoutedMatrix({
-            page: wMuch, server: much, role: "owner", datasetLabel: "much", serverChecks,
-            width: 390, height: 664, theme: "light", safeArea: false, openDetails: true, checkKeyboard: false,
-          })
-          return { faults: [...a.faults, ...b.faults], checked: a.checked + b.checked }
-        } finally {
-          await wMuch.close()
+        // A failed Cancel leaves a real saved draft in this test profile.
+        // Give each width its own context so the next run still tests read mode.
+        const owner = async (width: number, height: number, theme: "dark" | "light", checkKeyboard: boolean) => {
+          const page = await wk.newPage()
+          try {
+            return await runRoutedMatrix({
+              page, server: much, role: "owner", datasetLabel: "much", serverChecks,
+              width, height, theme, safeArea: false, openDetails: true, checkKeyboard,
+            })
+          } finally {
+            await page.close()
+          }
         }
+        const a = await owner(360, 640, "dark", true)
+        const b = await owner(390, 664, "light", false)
+        return { faults: [...a.faults, ...b.faults], checked: a.checked + b.checked }
       }
       const workerB = async () => {
         const wLittle = await wk.newPage()
