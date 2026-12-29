@@ -38,7 +38,6 @@ export function inboxPrioritySave(
       if (requests.get(project) !== request) return
       if (!answer.ok) return finish(project, request, answer.why)
       if (saved(project) === request.priority) return finish(project, request)
-      // change bounds the reply wait. The live user document can arrive separately.
       request.cancelWait = wait(() => finish(project, request, "Priority not confirmed. Try again."))
     } catch {
       finish(project, request, "Could not save priority. Try again.")
@@ -83,7 +82,6 @@ export function inboxPrioritySave(
   return { choose, sync, dispose, snapshot: () => ({ pending: new Set(requests.keys()), errors: new Map(errors) }) }
 }
 
-// Mount in the Inbox or its persistent trigger, outside the collapsible list.
 export function useInboxPrioritySave(priorities: Priorities, connected: boolean): Save {
   const [, redraw] = useReducer(n => n + 1, 0)
   const [save] = useState(() => inboxPrioritySave(priorities, connected, redraw))

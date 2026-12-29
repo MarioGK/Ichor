@@ -62,7 +62,6 @@ const godSendRetry = new Map<string, { first: number; tries: number; retryAt: nu
 const godBackoffUntil = new Map<string, number>()
 const sendRetryKey = (projectId: string, theirs: boolean, r: Pick<Run, "thread" | "started">) => `${projectId}:${theirs ? "m" : "o"}:${r.thread}:${r.started}`
 
-/** Records a durable wait episode across all affected open notes. */
 export function waits(p: Kept, notes: readonly Note[], key: string, why: string, owner = false) {
   const all = affectedWaitNotes(p, notes)
   const wake = notes.length === 1 && notes[0]!.wake ? notes[0]! : undefined
@@ -70,14 +69,11 @@ export function waits(p: Kept, notes: readonly Note[], key: string, why: string,
   if (all.some(m => !m.wake && (m.missed ?? 0) < MISSES)) recordGodWait(p.id, all, key, scrubEngineText(why), owner)
 }
 
-// Model, placement and T3 start failures block every wake queued for this attempt and record one durable wait episode.
 function projectWait(p: Kept, first: Note, reason: string, owner = false, key = "start:failed", chat?: string, queued = openNotes(p)) {
   if (chat !== undefined) recordGodWait(p.id, affectedWaitNotes(p, [first, ...queued]), key, chat, owner)
   for (const m of queued) if (m.wake) blockWake(p.id, m, reason, owner)
 }
 
-// once() passes the same project snapshot to godStep and its failure callback.
-// Keep the original queue so a replacement wake cannot inherit a late failure.
 const failedStarts = new WeakMap<Project, { first: Note; queued: Note[]; carried: Note[]; model: string }>()
 
 export function godFailed(p: Project, why: string, tries = 1) {
@@ -98,7 +94,6 @@ export function godFailed(p: Project, why: string, tries = 1) {
   projectWait(cur, m, reason, false, isLimit ? "model:limit" : "start:failed", chat, queued)
 }
 
-/** Notes one line in the chat when the God's model changes; keeps only the last before the next message. */
 export function godModelChanged(p: Project, prev: string | undefined, next: string | undefined) {
   if (!next || prev === next || p.archived) return
   const lastYou = all("message").filter(m => m.project === p.id && m.from === "you").sort(inOrder).at(-1)
@@ -107,7 +102,6 @@ export function godModelChanged(p: Project, prev: string | undefined, next: stri
   tellChat(`${prefix}${newId().slice(-8)}`, p.id, godModelLine(next))
 }
 
-/** Says once in the chat why Auto thinks with another model than the saved one. */
 function godRouted(p: Project, before: string | undefined, model: string) {
   const saved = p.models.god
   if (!saved || model === before || model === saved || !adapts(p, "god") || limitUntil(saved, Date.now()) || atCapacity(saved)) return
@@ -118,7 +112,6 @@ export class Archived extends Error {}
 export class FreshChanged extends Error {}
 
 const emptyFolder = (): home.FolderSnapshot => ({ on: false, skills: [] })
-/** What the God has of its folder in front of it. With a member's words only what was written for this one God. */
 async function folderFor(p: Project, theirs: boolean, wake: boolean): Promise<home.FolderSnapshot> {
   if (wake) return emptyFolder()
   const [shared, local] = await Promise.all([
@@ -135,7 +128,6 @@ function nextCarried(p: Kept): { lane: string; turn: RunTurn; notes: Note[]; all
   for (const [lane, turn] of entries) {
     const allNotes = turn.notes.map(id => get("message", id)).filter((m): m is Note => !!m)
     if (!allNotes.length || !validTurn(p, turn) || allNotes.some(m => heldWake(m) || !validSource(p, m))) continue
-    // Never replay a mixed carry with another occurrence's actions or audience.
     if (allNotes.length > 1 && allNotes.some(m => m.routineModel !== undefined || m.routineLaunch || m.routineRequestedModel)) continue
     if (allNotes.some(m => m.questChat && (allNotes.length !== 1 || !chatQuest(p.id, m.questChat, m.by)))) continue
     const open = allNotes.filter(m => m.note === "open")
@@ -184,7 +176,6 @@ async function buildCarry(
   return undefined
 }
 
-/** Whether any active workspace has an interactive God turn ready to launch on beta right now. */
 export function godWaitingForBeta(): boolean {
   const now = Date.now()
   for (const p of all("project") as Kept[]) {
@@ -223,7 +214,6 @@ export function godWaitingForBeta(): boolean {
   return false
 }
 
-/** Work other than these notes that could start now, so that a lost routine may give its place away. */
 export function otherWork(p: Kept, ids: readonly string[]): boolean {
   const waiting = p.godWait?.notes
   const next = nextCarried(p)?.notes[0] ?? nextFreshNote(p, openNotes(p).filter(m => validSource(p, m) && !ids.includes(m.id)
@@ -256,15 +246,12 @@ export async function starting(p: Kept, snapshot: Project) {
     allClosed = carried.allClosed
     carriedTurn = { ...carried.turn, pending: undefined }
   } else {
-    // A blocked routine must not prevent a new conversation from starting.
     const waiting = p.godWait?.notes
     const candidate = nextFreshNote(p, open.filter(m => (!m.habit && m.routineModel === undefined) || !waiting?.includes(m.id)))
       ?? nextFreshNote(p, open)
     if (!candidate) { clearGodWait(p.id); return }
     first = candidate
     lane = noteLane(first)
-    // Failed notes normally travel with the next note. An uncertain dispatch
-    // must wait for explicit retry, even after restart or another note.
     let size = 0
     if (first.soundUnknown) {
       notes = open.filter(m => m.soundUnknown === first.soundUnknown && noteLane(m) === lane)
@@ -290,7 +277,6 @@ export async function starting(p: Kept, snapshot: Project) {
   }
 
   const theirs = ofMembers(allNotes)
-  // The steps of one turn share a thread. Better numbers wait for the next turn.
   const keep = carriedTurn && runOf(p, theirs)?.model
   const ids = notes.map(m => m.id), media = noteMedia(p, notes)
   const noteText = notes.map(m => m.text).filter(Boolean).join("\n")
@@ -299,8 +285,6 @@ export async function starting(p: Kept, snapshot: Project) {
   const lineAtStart = freshId(p)
   const changed = () => freshId(p) !== lineAtStart
   const dueAtStart = first.todo && get("todo", first.todo.id)
-  // Preparation can yield to an owner edit, a new request or a quest claim.
-  // Leave the next choice to the normal engine tick if this slot changed.
   function stillDue(cur: Project) {
     if (cur.archived || cur.reading?.length) return false
     if (media.length) {
@@ -329,13 +313,10 @@ export async function starting(p: Kept, snapshot: Project) {
   }
   function acceptStart() {
     if (project(p.id)?.archived || (wakeNote && !wakeStarted(p.id, wakeNote))) return false
-    // A successful turn in any lane ends the outage for wakes queued at its start.
     for (const m of open) if (m.wake && m.id !== wakeNote?.id) wakeStarted(p.id, m)
     clearGodWait(p.id)
     return true
   }
-  // Retry of an ambiguous response checks the original destination, even after
-  // a model change. A missing reply or an unrelated newer turn proves nothing.
   if (first.soundUnknown) {
     const run = first.soundCheck && await arrived(p, first.soundCheck).catch(() => undefined)
     const latest = project(p.id)
@@ -347,7 +328,6 @@ export async function starting(p: Kept, snapshot: Project) {
       const cur = get("message", note.id) as Note | undefined
       if (cur?.soundUnknown === first.soundUnknown) save("message", { ...cur, state: undefined, missed: undefined, soundUnknown: undefined, soundCheck: undefined } as Note)
     }
-    // Receipts omit prompt history. Keep the private audience when reading the recovered reply.
     if (first.questChat) run.told = {
       questChat: first.questChat, recoveryOnly: true, abilities: [], quests: {}, memory: {},
       routines: {}, leaders: {}, gods: {}, routing: "", folder: "",
@@ -388,8 +368,6 @@ export async function starting(p: Kept, snapshot: Project) {
   function deliveryWait() {
     recordGodWait(p.id, notes, "routine:delivery", "Check the original routine thread on beta. I will wait until its delivery is known.", true)
   }
-  // A submitted attempt belongs to its original thread, even if the model is
-  // now limited or the workspace would send a new wish somewhere else.
   let recovered: Run | null | undefined
   const homeServer = get("server", GOD_HOME)
   if (launch) {
@@ -399,12 +377,10 @@ export async function starting(p: Kept, snapshot: Project) {
     recovered = await t3.findRoutineLaunch(homeServer, p, launch).catch(() => undefined)
     if (!ownsLaunch()) return
     if (recovered === undefined || (!recovered && launch.submitted !== false)) return deliveryWait()
-    // Its time goes on from the first start, or a hung routine would hold the God again each time.
     if (recovered && launch.started) recovered = { ...recovered, started: launch.started }
   }
   const prior = first.routineRequestedModel ?? first.routineUsedModel
   const fresh = habit && !carriedTurn && !first.missed && !first.retrySeq && !first.done && !prior
-  // Only ordinary retries depend on the current God choices. Check the routine route separately below.
   const routineRoute = (cur: Project, model: string) => model === FLASH_ANGEL || allowedFor(cur, "god").includes(model)
   const select = (cur: Project, occupancy?: Parameters<typeof room>[2]): { model: string; ordinary?: boolean } | Wait => {
     if (pin !== undefined) return pickScheduleModel(cur, "god", pin, eligible, get("server", GOD_HOME))
@@ -430,9 +406,6 @@ export async function starting(p: Kept, snapshot: Project) {
   const server = old && get("server", old.server)
   const can = (sv: { id: string }) => canRun(sv, chosen.model)
   const canStay = !!old && !!server && staysAt(p, server, can)
-  // It goes on in its old thread when that server still answers, else a new one gets the chat.
-  // Omitting a section cannot remove private entries already in a model's history.
-  // Quest chat turns have no to-do ability, even for the owner.
   const sameAudience = old?.told?.questChat === first.questChat
     && (theirs || (old?.told ? previousScope(old.told) === scope : scope === "private"))
   if (!tracked && canStay && !old.branch?.startsWith("ichor/god-routine-") && sameAudience && old.model === chosen.model) {
@@ -581,7 +554,6 @@ export async function starting(p: Kept, snapshot: Project) {
     if (changed()) return
     const now = project(p.id)
     if (!now || !stillDue(now)) return
-    // Preparation yielded to other launches. Check the current reading again.
     const latest = get("server", s.id)
     if (!latest?.on || !forGods(latest) || latest.ssh !== s.ssh || (!recovered && !room(latest, undefined, withoutMine()))) return
     let built = buildTurn(now, notes, brought?.text ?? "", folder, undefined, carry, wakeDir)
@@ -607,13 +579,11 @@ export async function starting(p: Kept, snapshot: Project) {
           const choice = select(now, withoutMine())
           if ("wait" in choice || choice.model !== chosen.model) return
           if (!launch || launch.model !== chosen.model) {
-            // Only an unsubmitted attempt with a negative lookup can be replaced.
             const key = first.id + "-" + newId().slice(-8)
             launch = { submitted: false, server: s.id, model: chosen.model, branch: "ichor/god-routine-" + key, title: title.slice(0, 74) + " · routine " + key }
             save("message", { ...get("message", first.id)!, routineLaunch: launch })
           }
           const ordinary = choice.ordinary === true
-          // T3 already holds our slot when it invokes this guard.
           const guard = (reserved = true) => {
             const target = get("server", GOD_HOME), cur = project(p.id)
             if (!ownsLaunch() || !cur || !target?.on || !forGods(target) || !target.load?.online
@@ -673,7 +643,6 @@ export async function starting(p: Kept, snapshot: Project) {
       }
     } catch (e) {
       if (e instanceof t3.SoundDeliveryUnknown) {
-        // A God start can configure and send to an existing titled thread.
         uncertainTurns.set(e, receipt({ server: s.id, model: chosen.model, thread: "", link: "", started: Date.now(), went: brought?.went },
           [firstMessage(now, title, built.message), tellShape(built.message), tellShape(built.message + t3.OLD_COPY)], title))
         return holdDelivery(e)
@@ -683,12 +652,10 @@ export async function starting(p: Kept, snapshot: Project) {
       if (tracked) {
         if (!ownsLaunch()) return
         if (e instanceof t3.SendCancelled) {
-          // The guarded transport cancelled before sending. Recheck on the next tick.
           save("message", { ...get("message", first.id)!, routineLaunch: undefined, routineRequestedModel: first.routineRequestedModel })
           return
         }
         if (!(e instanceof t3.WorkerStartRefused)) return deliveryWait()
-        // A definitive refusal is safe to retry under the regular retry budget.
         save("message", { ...get("message", first.id)!, routineLaunch: undefined })
         const failure = recordModelError(chosen.model, e)
         if (failure) return recordGodWait(p.id, notes, "routine:model", failure.why, false)

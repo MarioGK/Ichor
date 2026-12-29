@@ -1,6 +1,3 @@
-/**
- * Memoized derived data, grouping, filtering, chain building, and telemetry for QuestsView.
- */
 import { useMemo } from "react"
 import { overAt } from "../../../clock.ts"
 import { isMultiRepo, projectRepos, questTouchedRepos } from "../../../repos.ts"

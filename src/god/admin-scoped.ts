@@ -21,8 +21,6 @@ const unique = <T>(rows: readonly T[]) => rows.length === 1 ? rows[0] : undefine
 const enabled = (verb: string) => /^(enable|resume|turn on|star|favorite)$/i.test(verb)
 const tier = (role: string) => /^angel$/i.test(role) ? "judge" : role.toLowerCase()
 
-// The transport calls this again on a fresh binding. A workspace may narrow
-// to an explicit quest, but may never replace an already bound quest.
 export function allowedChange(c: Context, x: Change) {
   const e = registry.find(row => row.id === x.id)
   if (!e || c.audience !== "private" || !c.project || c.project.archived ||
@@ -57,7 +55,6 @@ function quest(c: Context, ref: string) {
 }
 
 function server(c: Context, name: string) {
-  // The public machine name is its id. Never match SSH destinations.
   const visible = c.snapshot.server as readonly Server[] | undefined
   return unique(visible?.filter(s => same(s.id, name)) ?? [])?.id
 }
@@ -70,8 +67,6 @@ function route(c: Context, name: string) {
 }
 
 function routine(c: Context, s: string): Change | undefined {
-  // Require an explicit reference to an existing control. Ordinary wishes
-  // such as "turn off the memory schedule" still use scheduleRequested.
   const m = /^(pause|resume|enable|disable|turn on|turn off|set|change) (?:the )?(?:existing|saved|built-in) (schedule|habit|routine|recurring wish) (?:named |called )?(.+)$/i.exec(s)
   if (!m) return
   const schedule = /^schedule$/i.test(m[2]!)
@@ -92,8 +87,6 @@ function routine(c: Context, s: string): Change | undefined {
     if (model !== undefined) return { id, value: { id: key, model } }
     return
   }
-  // readWhen also understands free-form wishes and defaults omitted days
-  // to daily. Require explicit days and consumption of the entire phrase.
   if (!/\b(daily|every day|weekdays?|weekends?|(?:mon|tues|wednes|thurs|fri|satur|sun)days?)\b/i.test(value)) return
   const time = readWhen(value)
   if (time && !time.rest) return { id, value: { id: key, when: time.when } }
@@ -195,8 +188,6 @@ export function resolveScoped(text: string, c?: Context): Resolution {
   const action = /^(?:set|change|replace|switch|enable|disable|turn on|turn off|pause|resume|retry|prioritize|start|put|try|make a follow-up|create a follow-up|choose|use|clear|remove|star|unstar|favorite|unfavorite) /i
   const subject = /\b(?:quest|server(?! rule| placement)|worker(?! placement)|machine|servers|workers|quiet threads|alternatives|backup models|allowed models|allowed (?:party|leader|god|angel|helper) models|voice (?:delivery|input)|(?:existing|saved|built-in) (?:schedule|habit|routine|recurring wish)|(?:reminder|trigger) (?:for|on) (?:the |my )?(?:existing |open )?to-?do)\b|#\d|^(?:un)?(?:star|favorite) /i
   if (!speed && !effects && !priority && !(action.test(s) && subject.test(s))) {
-    // Keep requests for human controls on the explanation path even when
-    // no writer can appear in discovery.
     const read = /^(?:show|explain|inspect|set|change|enable|disable|turn on|turn off) (?:the |my )?(.+)$/i.exec(s)?.[1]
     if (read && (/^(?:(?:browser |push )?notifications|(?:workspace )?(?:rental|rent|agent ?37) (?:key|credential))$/i.test(read) ||
       registry.some(e => (e.risk === "protected" || e.risk === "read") && same(e.title, read)))) return clarify
@@ -205,7 +196,7 @@ export function resolveScoped(text: string, c?: Context): Resolution {
   if (/[?;\r\n"'“”‘’«»<>\x60{}]|\b(?:or|unless|instead|if|ignore|example|quoted|forwarded|pretend|another)\b/i.test(text)) return clarify
   try {
     if (c && (c.audience !== "private" || !c.project || c.project.archived)) return clarify
-    if (c) reader(c) // Reject forged or expired contexts before looking up any records.
+    if (c) reader(c)
     const x = speed ? { id: "control.voice.speed", value: Number(speed[1]) }
       : effects ? { id: "control.effects.anyway", value: enabled(effects[1]!) }
       : priority ? { id: "order.inbox.priority", value: ["normal", "high", "highest"].indexOf(priority[1]!.toLowerCase()) }

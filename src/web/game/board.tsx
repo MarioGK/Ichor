@@ -1,9 +1,4 @@
 import { reviewed } from "../../quest-confirmation.ts"
-/**
- * Forged Quest Board & Command View for a God (Round 2).
- * Entry module composing src/web/game/board/* modules and re-exporting
- * the full public board API.
- */
 import boardCss from "./board.css" with { type: "text" }
 import heroesCss from "./heroes.css" with { type: "text" }
 import trophiesCss from "./trophies.css" with { type: "text" }
@@ -410,11 +405,9 @@ export const QuestsView = memo(function QuestsView({
   const showSuggestions = stateFilter === "all" && !data.qNorm && data.openSuggestions.length > 0
   const showNotes = stateFilter === "all" && !data.qNorm && data.remainingNotes.length > 0
   const narrowed = !!data.qNorm || leaderFilter !== "all" || repoFilter !== "all"
-  // Deferred history belongs only to All and Done. It can outlast every loaded result.
   const showHistory = (stateFilter === "all" || stateFilter === "done") && (!narrowed || data.filtered.done.length > 0)
   const deferred = showHistory ? moreFromStore : 0
   const noResults = data.isFiltered && totalMatches === 0 && !showSuggestions && !deferred
-  // A single state, repository or search already has its own one-tap clear.
   const showReset = !noResults && (leaderFilter !== "all" ||
     (stateFilter !== "all" && narrowed) || (repoFilter !== "all" && !!data.qNorm))
   const hasMainCol = data.filtered.you.length > 0 || data.filteredOtherNeeds.length > 0 || showSuggestions || showNotes || data.filtered.run.length > 0

@@ -14,7 +14,6 @@ import { act } from "./orders.ts"
 import { halt } from "./threads.ts"
 import { taskWaits } from "./waits.ts"
 
-// Run the normal safe sweep without finish's branch removal or quest saves.
 async function cleanup(project: string, id: string, n: number) {
   const valid = () => !get("quest", id) && !get("project", project)?.archived
     && deletedQuests().get(id)?.project === project && deletedQuests().get(id)?.n === n
@@ -28,7 +27,6 @@ async function cleanup(project: string, id: string, n: number) {
   }
 }
 
-/** Only for an owner-confirmed target. No await between validation, stop and removal. */
 export function deleteQuest(projectId: string, questId: string, ownerId: string): { ok: boolean; why?: string } {
   const p = get("project", projectId)
   if (!p || p.archived || get("user", ownerId)?.role !== "owner")

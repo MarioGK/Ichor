@@ -1,5 +1,3 @@
-/** A completed repair can advance an original builder's branch, or prove its
- * commit again. A later, never-sent offer to that thread has no checkout of its own. */
 import { createHash } from "node:crypto"
 import { openQuestionForThread, unsentAnswerForThread } from "../ask.ts"
 import { unsentCorrectionForThread } from "../answer-delivery.ts"
@@ -54,7 +52,6 @@ function source(p: Project, q: Kept, t: KeptTask, intent?: WorkerStart) {
   const turns = [...peers, ...siblings]
   if (new Set(siblings.map(x => x.run?.thread)).size !== siblings.length ||
       new Set(siblings.map(x => x.run?.branch)).size !== siblings.length ||
-      // A proof-only repair keeps the builder's commit. No sibling may repeat it.
       new Set(turns.map(x => x.commit)).size !== turns.length - Number(first.commit === owner.commit)) return
   for (const x of turns) {
     const r = x.run
@@ -82,8 +79,6 @@ export function ownedMergeReady(p: Project, q: Kept, t: KeptTask) {
   return !!check && saved.stamp === seal(check.stamp, saved.tip)
 }
 
-/** A clean checkout, or a settled thread whose checkout cleanup removed while
- * the exact local branch stayed. Anything else is unsaved or unknown work. */
 async function checkout(s: Server, p: Project, offer: KeptTask, commit: string, count: number) {
   const r = offer.run!
   const revision = await terminalRevision(p, offer, true)
@@ -105,8 +100,6 @@ async function checkout(s: Server, p: Project, offer: KeptTask, commit: string, 
   return receipt ? async () => await cleared() === receipt : undefined
 }
 
-/** The repair saw every earlier turn of its thread. More than one of them
- * needs the worker's own history to place each inside the builder's run. */
 async function accounted(s: Server, p: Project, first: KeptTask, owner: KeptTask) {
   const a = first.run!, r = owner.run!
   if (r.seenCount === 1) return "single"
@@ -115,8 +108,6 @@ async function accounted(s: Server, p: Project, first: KeptTask, owner: KeptTask
   return check?.ok && !check.lost ? /^@turns [a-f0-9]{16}$/.exec(check.out.trim())?.[0] : undefined
 }
 
-/** Run twice, before detaching and after a confirmed intent. The second
- * verification returns a synchronous guard for the actual transport. */
 export async function proveOwnedMerge(p: Project, q: Kept, t: KeptTask, intent?: WorkerStart) {
   const saved = t.parked?.ownedMerge, initial = source(p, q, t, intent)
   if (!initial || fresh(q) !== q) return

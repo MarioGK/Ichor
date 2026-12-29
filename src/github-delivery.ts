@@ -1,4 +1,3 @@
-/** A signed delivery is accepted only after its private receipt has a known winner. */
 import { createPrivateOnce, privateTable } from "./private-store.ts"
 
 type Receipt = { id: string; at: number; claim?: string }
@@ -7,7 +6,6 @@ type Event = { kind: "push"; push: Push } | { kind: "installation" | "ignored" }
 
 const record = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x)
 
-/** Parse before reserving the delivery ID, including the fields the listener will use. */
 export function githubEvent(name: string, body: Uint8Array, form: boolean): Event | undefined {
   if (!/^[a-z][a-z0-9_]*$/.test(name)) return
   let x: unknown
@@ -53,9 +51,6 @@ async function reserve(id: string) {
     for (const [key, row] of uncertain) if (row.at < now - week && !active.has(key)) uncertain.delete(key)
     receipts.delWhere((row, key) => valid(row, key) && row.at < now - week && !active.has(key) && !uncertain.has(key))
   }
-  // The nonce distinguishes two processes even when their clocks agree. Keep
-  // it on an inconclusive read so a redelivery can recover this process's
-  // committed Create. A live event alone is never proof of persistence.
   const candidate = uncertain.get(id) ?? { id, at: now, claim: crypto.randomUUID() }
   uncertain.set(id, candidate)
   const winner = await createPrivateOnce("github_events", id, candidate)
@@ -64,7 +59,6 @@ async function reserve(id: string) {
   return winner.claim === candidate.claim
 }
 
-/** Concurrent copies share a verdict, including uncertainty. Only the first may dispatch. */
 export async function claimDelivery(id: string) {
   const inflight = active.get(id)
   if (inflight) {

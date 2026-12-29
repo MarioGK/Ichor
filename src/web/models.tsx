@@ -1,4 +1,3 @@
-/** Shared model catalog hook and reusable searchable model selector (popover on desktop, bottom sheet on phone). */
 import { ProviderLogo } from "./brand/provider-logo.tsx"
 import { Button } from "./game/kit.tsx"
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
@@ -87,7 +86,6 @@ export function formatDuration(minutes: number): string {
   return rounded === 1 ? "1 minute" : `${rounded} minutes`
 }
 
-/** One plain line summarising what the maker says about sound, what the real try showed, and when. */
 export function formatModelSoundLine(sound: ModelSound | undefined, formatWhen: (at: number) => string = short): string {
   if (!sound) return ""
   const makerPart = sound.maker === true
@@ -106,7 +104,6 @@ export function formatModelSoundLine(sound: ModelSound | undefined, formatWhen: 
   return `${makerPart}; ${realPart}.`
 }
 
-/** Keeps the current level if the new model supports it, else picks the new model's default (or first level). */
 export function nextLevelFor(model: Pick<Model, "levels" | "level">, currentLevel: string | undefined): string | undefined {
   if (!model.levels.length) return undefined
   if (currentLevel && model.levels.includes(currentLevel)) return currentLevel
@@ -130,7 +127,6 @@ export type ModelGroup = {
   items: CatalogModel[]
 }
 
-/** Groups filtered models: "In use" and "Favourites" first, then remaining available models by maker, then unavailable at the end. */
 export function groupModels(
   models: readonly CatalogModel[],
   query: string,
@@ -190,8 +186,6 @@ export function groupModels(
   return groups
 }
 
-// --- Reusable <ModelPick> component ---
-
 export type ModelPickProps = {
   value: string
   onPick: (value: string) => void
@@ -208,14 +202,12 @@ export type ModelPickProps = {
   hideTriggerLimit?: boolean
   disabled?: boolean
   once?: boolean
-  /** Keep distinct account routes (such as OpenCode Go Flash proxies) instead of collapsing them. */
   keepRoutes?: boolean
   className?: string
   catalog?: ModelsHook
   history?: Record<string, ModelStats>
   report?: ModelReport
   now?: number
-  /** Optional open state override for static rendering tests. */
   defaultOpen?: boolean
 }
 
@@ -236,7 +228,6 @@ function computeDesktopPos(btn: HTMLElement | null): DesktopPos | undefined {
   const left = Math.max(8, Math.min(rect.left, vw - width - 8))
   const below = vh - rect.bottom - 14
   const above = rect.top - 14
-  // Keep room for a limited current model and a favourite, even beside a header trigger.
   const minimum = vh <= 520 ? Math.min(440, vh - 16) : 340
   if (below >= minimum) {
     const top = Math.max(8, Math.round(rect.bottom + 6))
@@ -250,7 +241,6 @@ function computeDesktopPos(btn: HTMLElement | null): DesktopPos | undefined {
     const height = Math.min(440, avail)
     return { bottom, left: Math.round(left), width: Math.round(width), height, maxHeight: height }
   }
-  // A low window: neither side has room, so the panel lies over the button and uses the window.
   const height = Math.min(440, Math.max(0, vh - 16))
   return { top: 8, left: Math.round(left), width: Math.round(width), height, maxHeight: height }
 }
@@ -369,7 +359,6 @@ export function ModelPick({
   }, [valueParts.key, matchedModel, settings?.limits, now])
   const currentLimitText = limitNotice(currentLimit, now)
 
-  // Only an open list shows it, and reading all quests for each closed field makes a page with ten of them slow.
   const recent = useMemo(() => historyOverride ? undefined : report ??
     (open && project ? recentModelHistory(quest, allTasks, project) : undefined),
     [historyOverride, report, open, quest, allTasks, project])
@@ -447,7 +436,6 @@ export function ModelPick({
     setDraftKey(parts.key)
     setDraftLevel(parts.level)
     lastSentRef.current = value
-    // Keep search ready while the servers answer. Offer manual entry by default only after an empty result.
     const noCatalog = !cat.loading && cat.models.length === 0
     const custom = !!value && cat.models.length > 0 && !cat.models.some(m => m.key === parts.key)
     setManualOpen(noCatalog || custom)
@@ -456,7 +444,6 @@ export function ModelPick({
     setOpen(true)
   }
 
-  // Align the selection after loading without closing a manual entry already in progress.
   useEffect(() => {
     const prev = prevModelCountRef.current
     prevModelCountRef.current = cat.models.length
@@ -471,7 +458,6 @@ export function ModelPick({
     }
   }, [open, cat.models, cat.loading, inUseValues, firstTitle, draftKey])
 
-  // Do not reload for a new version while the selector is open.
   useEffect(() => {
     if (!open) return
     const hold = () => true
@@ -479,7 +465,6 @@ export function ModelPick({
     return () => { holds.delete(hold) }
   }, [open])
 
-  // Track desktop positioning, phone sheet scroll lock, visualViewport keyboard, and back gesture.
   useEffect(() => {
     if (!open || typeof window === "undefined") return
 
@@ -556,7 +541,6 @@ export function ModelPick({
     }
   }, [open, close])
 
-  // Initial focus when opened.
   const emptyCatalog = !cat.loading && cat.models.length === 0
   useEffect(() => {
     if (!open || typeof window === "undefined") return
@@ -573,7 +557,6 @@ export function ModelPick({
     return () => cancelAnimationFrame(raf)
   }, [open, phone, emptyCatalog])
 
-  // Position the active indicator bar on the maker rail before paint.
   useIsoLayoutEffect(() => {
     if (!open || !showRail) return
     const railEl = railRef.current
@@ -588,7 +571,6 @@ export function ModelPick({
     barEl.style.transform = `translateY(${y}px)`
   }, [open, showRail, effectiveRail, phone, railEntries])
 
-  // Escape & outside-click handling while open.
   useEffect(() => {
     if (!open || typeof window === "undefined") return
     const onKey = (e: KeyboardEvent) => {
@@ -614,7 +596,6 @@ export function ModelPick({
     }
   }, [open, phone, close])
 
-  // Scroll active option into view during keyboard navigation.
   useEffect(() => {
     if (!open || !activeOptionId || typeof document === "undefined") return
     if (document.activeElement === manualRef.current) return
@@ -704,7 +685,6 @@ export function ModelPick({
     if (!draftModel) return
     setDraftLevel(lv)
     const nextVal = `${draftModel.key}:${lv}`
-    // On a limited phone choice only “Use anyway” confirms the draft.
     if (once && phone && draftLimitText) return
     if (once) {
       commit(nextVal)
@@ -723,7 +703,6 @@ export function ModelPick({
     return true
   }
 
-  // Capture Alt+1..9 while open so app-level workspace shortcuts do not intercept them.
   useIsoLayoutEffect(() => {
     if (!open || typeof window === "undefined") return
     const onAltDigit = (e: KeyboardEvent) => {
@@ -742,7 +721,6 @@ export function ModelPick({
     return () => window.removeEventListener("keydown", onAltDigit, true)
   }, [open])
 
-  // Above the phone keyboard the list is low. Only the list scrolls: scrollIntoView can move the page behind on an iPhone.
   const showManual = useCallback(() => {
     const body = bodyRef.current
     const box = manualBoxRef.current
@@ -762,7 +740,6 @@ export function ModelPick({
 
   useEffect(() => () => cancelAnimationFrame(manualFrameRef.current), [])
 
-  // The keyboard may open after the field got focus, and an error makes the block higher.
   useEffect(() => {
     if (!open || !phone || document.activeElement !== manualRef.current) return
     showManualSoon()
@@ -866,7 +843,6 @@ export function ModelPick({
     }
   }
 
-  // Typing anywhere inside the panel (outside text inputs) jumps straight into search.
   const onPanelKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.nativeEvent.isComposing) return
     if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
@@ -939,7 +915,6 @@ export function ModelPick({
         />
         {query && <button type="button" className="icon-button mp-clear" aria-label="Clear search" onClick={() => { setQuery(""); setActive(0); if (bodyRef.current) bodyRef.current.scrollTop = 0; searchRef.current?.focus() }}><Icon name="close" size={14} /></button>}
       </div>
-      {/* Keep manual entry fixed while results arrive, so a tap cannot land on a new model row. */}
       <Button feelKind={false} type="button" className="quiet mp-another-toggle" aria-expanded={manualOpen}
         onClick={() => {
           setManualOpen(!manualOpen)
@@ -1003,7 +978,6 @@ export function ModelPick({
               onFocus={showManualSoon}
               onKeyDown={e => { if (e.nativeEvent.isComposing) return; if (e.key === "Enter") { e.preventDefault(); submitManual() } }}
             />
-            {/* A tap must not take focus from the field: the layout would shift before the click. */}
             <Button feelKind={false} type="button" onMouseDown={e => e.preventDefault()} onClick={submitManual} disabled={!manualText.trim()}>Use</Button>
           </div>
           {manualErr && <p className="why" role="alert">{manualErr}</p>}
@@ -1076,7 +1050,6 @@ export function ModelPick({
                     data-current={isCurrent || undefined}
                     data-disabled={!can || undefined}
                     data-limited={lim ? "1" : undefined}
-                    // Keep the tapped result in place until click, when pickModelRow dismisses search.
                     onMouseDown={e => {
                       if (phone && editingSearch && can && !(e.target as Element).closest("button")) e.preventDefault()
                     }}
@@ -1144,7 +1117,6 @@ export function ModelPick({
                           e.stopPropagation()
                           setHearingBusy(prev => ({ ...prev, [m.key]: true }))
                           try {
-                            // The server checks eligible machines one at a time.
                             const timeout = 180_000 * Math.max(1, m.servers.filter(s => s.can).length)
                             const answer = await change("model.hear", { model: m.key }, timeout)
                             if (!answer.ok) notice(answer.why)

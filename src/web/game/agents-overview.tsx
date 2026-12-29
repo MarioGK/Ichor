@@ -1,8 +1,3 @@
-/**
- * Live read-only Agents overview dashboard for the global owner.
- * Consumes GET /agents/overview/current, resolves permitted labels from live state,
- * and keeps filters, focus and scroll position intact across coalesced refreshes.
- */
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import type { AgentOverview } from "../../agents/overview.ts"
 import { isOwner } from "../../rights.ts"
@@ -55,7 +50,6 @@ const WINDOW_ORDER: readonly OverviewWindow[] = ["1h", "6h", "24h", "7d"]
 const sameRun = (a: Run | undefined, b: Run | undefined) =>
   a === b || (!!a && !!b && a.thread === b.thread && a.server === b.server && a.model === b.model && a.started === b.started && a.ended === b.ended)
 
-/** True only when task fields consumed by GET /agents/overview/current changed. */
 export function tasksAffectOverview(prev: readonly Task[], next: readonly Task[]): boolean {
   if (prev === next) return false
   if (prev.length !== next.length) return true
@@ -104,7 +98,6 @@ const sameQuestEvents = (a: Quest["events"], b: Quest["events"]) => {
   return true
 }
 
-/** True only when quest fields consumed by GET /agents/overview/current changed. */
 export function questsAffectOverview(prev: readonly Quest[], next: readonly Quest[]): boolean {
   if (prev === next) return false
   if (prev.length !== next.length) return true
@@ -130,7 +123,6 @@ export function questsAffectOverview(prev: readonly Quest[], next: readonly Ques
   return false
 }
 
-/** True only when server fields consumed by GET /agents/overview/current changed. */
 export function serversAffectOverview(prev: readonly Server[], next: readonly Server[]): boolean {
   if (prev === next) return false
   if (prev.length !== next.length) return true
@@ -199,7 +191,6 @@ function useOverviewData(identityKey: string, allowed: boolean) {
       setLoading(false)
       return
     }
-    // A slow snapshot must make progress even if new patches keep arriving.
     if (abortRef.current) {
       queuedRef.current = true
       return
@@ -279,7 +270,6 @@ function useOverviewData(identityKey: string, allowed: boolean) {
   }, [allowed, fetchNow])
   scheduleRefreshRef.current = scheduleRefresh
 
-  // Clear immediately when identity or access changes.
   useEffect(() => {
     if (prevIdentityRef.current !== identityKey || !allowed) {
       prevIdentityRef.current = identityKey
@@ -293,14 +283,12 @@ function useOverviewData(identityKey: string, allowed: boolean) {
     }
   }, [identityKey, allowed, abortInFlight])
 
-  // Initial load + visibility / online / live invalidation wiring.
   useEffect(() => {
     if (!allowed) return
     void fetchNow()
 
     const offLive = useLiveStore.subscribe((next, prev) => {
       if (next.hellos !== prev.hellos) {
-        // Avoid duplicating the initial mount fetch when the first hello arrives.
         const initialHello = prev.hellos === 0 && (
           abortRef.current !== null ||
           (hadDataRef.current && Date.now() - lastFetchStartedAtRef.current < MIN_REFRESH_INTERVAL_MS)
@@ -308,7 +296,6 @@ function useOverviewData(identityKey: string, allowed: boolean) {
         if (!initialHello) scheduleRefresh({ reconnect: true })
         return
       }
-      // Refresh only on project updates or task/quest/server fields read by /agents/overview/current.
       if (
         next.project !== prev.project ||
         tasksAffectOverview(prev.allTasks, next.allTasks) ||
@@ -352,7 +339,6 @@ function useOverviewData(identityKey: string, allowed: boolean) {
     }
   }, [allowed, identityKey, fetchNow, scheduleRefresh, abortInFlight, clearScheduled])
 
-  // Never show the previous owner's data during the render before effect cleanup.
   const current = allowed && result?.identity === identityKey ? result : null
   return {
     snapshot: current?.data ?? null,
@@ -414,7 +400,6 @@ export function AgentsOverview({
   const quests = useMemo(() => new Map(live.quests.map(q => [q.id, q])), [live.quests])
   const tasks = useMemo(() => new Map(live.tasks.map(t => [`${t.quest}:${t.n}`, t])), [live.tasks])
   const index = useMemo(() => ({ projects: live.projects, leaders: live.leaders, quests, tasks }), [live.projects, live.leaders, quests, tasks])
-  // Only active elapsed labels and open heartbeats tick each second. Stop projecting old data on access changes.
   const summary = useMemo(() => !snapshot || !canFetch ? null
     : summarizeOverview(snapshot, filters, Math.max(now, lastUpdated ?? now)), [snapshot, canFetch, filters, now, lastUpdated])
   const rows = useMemo(() => summary ? searchActivity(summary.rows, query, index) : [], [summary, query, index])

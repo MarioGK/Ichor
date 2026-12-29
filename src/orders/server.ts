@@ -1,4 +1,3 @@
-/** Orders of the page: server. */
 import * as v from "valibot"
 import type { Orders } from "../orders.ts"
 import * as agents from "../agents.ts"
@@ -19,7 +18,6 @@ export const orders = {
     const name = match(x.id, SERVER, "A server needs a short name: small letters, digits and -.")
     const old = get("server", name)
     if (!old && name === ownName()) no(`${name} runs Ichor itself. It takes no work and cannot be switched off.`)
-    // Generic server controls must never admit a sleeper, a draining worker or a recovery-only disk.
     if (old?.rented && (x.ssh !== undefined || (x.on === true && !old.on &&
         (old.rented.state !== "awake" || old.rented.drain || old.rented.recoveryUntil || old.rented.why ||
           old.rented.recovered || old.rented.sleepCycle)))) no("Ichor looks after a rented server itself.")
@@ -37,7 +35,6 @@ export const orders = {
     const name = id(x.id)
     const old = get("server", name)
     if (!old && name === ownName()) no(`${name} runs Ichor itself. It takes no work and cannot be switched off.`)
-    // Without its document nobody would end the machine, and it would go on costing money.
     if (old?.rented) {
       forgetMachine(name)
       agents.revoke(name)

@@ -9,7 +9,6 @@ const badZone = "Choose a supported time zone such as America/New_York."
 const badTime = "Enter Friday by 4 pm or a local date and time like 2027-01-01 16:00."
 const past = "Choose a deadline in the future."
 
-// Use UTC fields as a calendar for local arithmetic. Only the supplied zone maps them to an instant.
 function calendar(zone: string) {
   const format = new Intl.DateTimeFormat("en-US", {
     timeZone: zone, year: "numeric", month: "numeric", day: "numeric",
@@ -23,8 +22,6 @@ function calendar(zone: string) {
   }
 }
 
-// Sample offsets on both sides of a possible transition, including fractional-hour changes.
-// Only exact round trips count. A gap has no match and a fold has two.
 function uniqueInstant(local: number, wall: ReturnType<typeof calendar>): number | string {
   const matches = new Set<number>()
   for (const probe of [local - day, local, local + day]) {

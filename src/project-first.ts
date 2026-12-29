@@ -1,7 +1,5 @@
 import { dependencyGroup, orderGroup, type FirstQuest } from "./first.ts"
 
-/** Move a workspace's choice and its prerequisites into its own earliest slots.
- * The global override has already been taken out of the ordinary queue. */
 export function projectOrder<T extends FirstQuest & { projectFirst?: boolean }>(queue: T[], all: readonly T[]): T[] {
   if (!all.some(q => q.projectFirst)) return queue
   const ordered = queue.slice()

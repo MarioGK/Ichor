@@ -41,7 +41,6 @@ function holdsAnswer(target: HTMLElement) {
 }
 
 if (typeof document !== "undefined") {
-  // An editor can open before the page finishes sliding. Settle only its pane.
   subscribeAnswer(() => {
     for (const run of running) if (run.part === "content" && holdsAnswer(run.target)) stop(run)
   })
@@ -54,8 +53,6 @@ if (typeof document !== "undefined") {
 function play(scope: string, part: Part, target: HTMLElement, frames: Keyframe[], duration: number) {
   if (!target.isConnected || !target.animate) return
   if (part === "content" && holdsAnswer(target)) return
-  // A pane and its nested panel may commit in either order. Move the outer
-  // surface once, while independent siblings can both enter.
   for (const run of running) {
     if (run.part !== part) continue
     if (run.target.contains(target)) return
@@ -80,7 +77,6 @@ const travel = {
   wild: [16, 10, 6, 3, 1, 0],
 }
 
-/** Called on a committed change, never on initial render or a live refresh. */
 export function moveView({ scope, key, content, selected, direction }: View): void {
   if (committed.get(scope) === key) return
   cancelView(scope)
@@ -93,7 +89,6 @@ export function moveView({ scope, key, content, selected, direction }: View): vo
     translate: direction * x + "px",
   })), duration)
   if (selected) {
-    // A solid stripe on the control itself follows scrolling and clipping.
     const height = strength === "calm" ? 2 : strength === "strong" ? 3 : 4
     const color = strength === "wild" ? "var(--gold)" : "var(--bright)"
     play(scope, "selection", selected, pixels.map((_, i) => ({

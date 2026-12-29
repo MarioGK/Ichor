@@ -1,4 +1,3 @@
-/** What people and the God may do with a quest: post, add, go, push, stop, pause, resume, choose a model. */
 import { checkAngelModels } from "../angel-model.ts"
 import { closeQuestions, hear, unheard, wordsTotal } from "../ask.ts"
 import { effectiveHeard } from "../ask-run.ts"
@@ -51,9 +50,6 @@ import { fails, wakeQuest, wakeTask } from "../quests.ts"
 import { requesterRoutes } from "./requesters.ts"
 import { allOf } from "../leftovers.ts"
 
-// --- Posting and steering ---
-
-// Only add() can carry a direct instruction onto a newly posted follow-up.
 const followUpDecision = Symbol("followUpDecision")
 
 function decisionEvent(decision?: QuestDecision): Event[] {
@@ -93,7 +89,6 @@ export function post(p: Project, x: Pick<Quest, "priority" | "priorityReason" | 
     state: "posted", round: 1, at, clock: { from: at }, events: [{ at, what: "posted", ...(decision && { decision }) }],
   } as Kept)
   if (staged) return q
-  // A Leader takes it at once (or a small quest enters the fast lane). When that fails, the engine tries again.
   try { return claim(p, q) ?? q } catch (e) { console.error("No Leader took quest", n, message(e)); return q }
 }
 
@@ -151,7 +146,6 @@ export function addRepairTask(q: Kept, problems: string[], x: { title?: string; 
     brief: problems.map(p => `- ${p}`).join("\n"),
     role: "repair",
     done_means: "Each of these is fixed and the checks pass.",
-    // What the shared test found is proven by the next shared test, and what the Angel found is tried by the Angel again.
     files: x.files?.length ? x.files.slice(0, 40) : undefined,
     after: [],
     ...(x.merge && { merge: { other: x.other } }),
@@ -160,20 +154,16 @@ export function addRepairTask(q: Kept, problems: string[], x: { title?: string; 
   })
   const run = x.owner?.run
   if (!run?.ended || x.owner?.state !== "done" || x.owner.quest !== q.id) return t
-  // This new repair has no checkout to recover. Leave it on the joined
-  // quest branch if the author cannot take another turn right now.
   const p = get("project", q.project), s = get("server", run.server)
   if (!p || !s?.on || !s.load || !usable(s.load, Date.now()) || s.ill?.[p.id] || !takes(p, s) ||
       (s.rented && (s.rented.state !== "awake" || s.rented.drain || s.rented.made > run.started)) ||
       ((s.rented || s.agent?.only) && (!s.agent?.connected || s.agent.revoked))) return t
-  // The one who wrote it knows it best, and goes on in the same thread.
   const effRun = effectiveHeard(x.owner, over(run))
   return save("task", { ...t, run: effRun, retryRun: true, together: true, why: problems.join("\n\n") } as KeptTask) as KeptTask
 }
 
 export { leftProblems }
 
-/** Older saved quests lack the origin flag. Match their open finding to a failed command exactly. */
 export function leftRepair(q: Kept) {
   const left = q.left
   const tested = left?.tested ?? !!left?.findings.some(n => {
@@ -185,7 +175,6 @@ export function leftRepair(q: Kept) {
   return { files: left?.files, tested }
 }
 
-/** Stops everything running for an archived workspace and marks the runs ended in the documents. */
 export function archiveProject(project: Project) {
   const cur = get("project", project.id)
   const p = cur ? { ...cur, ...project } : project
@@ -239,10 +228,6 @@ export function archiveProject(project: Project) {
   for (const r of toStop) void halt(r)
 }
 
-/**
- * What a person adds to a quest. It reaches the agents at once, stays with the quest, and the judge checks it.
- * A quest that is over gets a follow-up. Gives back the quest that now holds the words.
- */
 export function add(quest: Quest, text: string, media?: string[], x: { by?: string; change?: string; note?: boolean; direct?: boolean; decision?: QuestDecision; refinement?: Pick<Quest, "wish" | "better" | "goal" | "joinedFrom" | "notes"> } = {}): Quest {
   const current = fresh(quest), p = current && get("project", current.project)
   if (!current || !p || (x.decision && current !== quest)) return quest
@@ -381,7 +366,6 @@ export function add(quest: Quest, text: string, media?: string[], x: { by?: stri
   }
   if (at !== "posted") {
     const tasks = tasksOf(q), running = tasks.filter(t => t.state === "running" && t.run && !t.run.ended)
-    // Tasks that wait get the words in their prompt. With nothing left to do, it becomes a task of its own.
     if (!running.length && !tasks.some(t => t.state === "waiting")) {
       if (askedCase && askedCase.step === "judge") return save("quest", base)
       const resuming = q.state !== "paused"
@@ -409,7 +393,6 @@ export function add(quest: Quest, text: string, media?: string[], x: { by?: stri
   }
   return save("quest", base)
 }
-/** The running tasks that added words are about. The others count as told, so their step does not send them. */
 export function onlyTouched(before: Quest, after: Quest, about: string): KeptTask[] {
   const running = (tasksOf(after) as KeptTask[]).filter(t => t.state === "running" && t.run && !t.run.ended)
   const reached = touched(running, about)
@@ -473,8 +456,6 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
     const tasks = tasksOf(q)
     const resuming = isActiveState({ state: target, replanned: !!q.replanned })
       && (q.began !== undefined || hasBegun(q, tasks)) && !hasLiveAgent(q, tasks)
-    // A legacy quest can lack a clock. Initialize it in the resume write so
-    // keepHour's first wake cannot supersede the decision during readback.
     const resumed = set({ state: target, clock: q.clock ?? { from: Date.now() },
       resuming: resuming || undefined, before: undefined, stepFails: undefined, why: undefined }, ...closeWait(q), { what: "resumed", decision }, ...nextStep)
     tickQuest(resumed)
@@ -483,7 +464,6 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
       for (const t of tasksOf(resumed)) if (t.state === "running") wakeTask(resumed.id, t.id)
     }
   }
-  // What was taken back comes back only with words about what to repair, never the usual way.
   else if (what === "again" && q.undo) throw new Error("Say what has to be repaired.")
   else if (what === "again" && q.state === "working" && hasOwnerRecoveryHold(q, tasksOf(q) as KeptTask[])) {
     return recoverHeldTasks(p, q, { by, decision, text }).then(res => {
@@ -496,7 +476,6 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
     if (q.joined !== undefined) apart(q)
     reopenQuest(p, fresh(q) as Kept, { clearHelp: true, decision })
   } else if (what === "back" && !text && q.state === "stuck" && q.broke) {
-    // Everything that went live as this version goes back with it.
     for (const o of all("quest") as Kept[]) if (o.project === q.project && o.state === "stuck" && o.broke && o.commit === q.commit) writeQuest(o, { state: "going", backWanted: true, why: "It is being taken back.", ended: undefined, closed: false, cleaned: false, cleanup: undefined }, { what: "resumed", decision: o.id === q.id ? decision : undefined })
   } else if (what === "back") takeItBack(q, text, by, decision)
   else if (what === "join") {
@@ -509,7 +488,6 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
     const i = /^\d$/.test(text) ? Number(text) : -1
     const s = q.report.suggests[i]
     if (!s || s.quest !== undefined) return
-    // What an open quest surely wants already goes into it. Nobody is asked here, so a doubt makes a quest of its own.
     const open = all("quest").filter(o => o.project === p.id && o.id !== q.id && ["posted", "planning", "asking", "working"].includes(o.state))
     const near = doubleOf(s, open, SURE)?.q
     const made = near ? add(near, `${s.title}: ${s.goal}`, undefined, { note: true }) : post(p, { title: s.title, goal: `${s.goal}\n\nSuggested by ${questName(q)}.`, words: [s.goal], by: q.by, hero: q.hero }, by)
@@ -555,7 +533,6 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
   }
 }
 
-/** Sets or clears a quest's own model for a tier, ending a matching model-choice wait. */
 export function setQuestModel(quest: Quest, tier: Exclude<Tier, "god">, chosen: string | null, decision?: QuestDecision) {
   const q = fresh(quest), p = q && get("project", q.project)
   if (!q || !p) throw new Error("There is no such quest.")

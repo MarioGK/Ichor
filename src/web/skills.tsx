@@ -1,4 +1,3 @@
-/** Owner-only skill reviews, inventory and optional worker comparison. */
 import { useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
 import type { SkillOn, SkillRow, SkillsView } from "../skills.ts"
 import { isOwner } from "../rights.ts"
@@ -30,17 +29,14 @@ export type SkillGroups = {
   totalShown: number
 }
 
-// The Skills snapshot carries normal machine states in the same field as scan errors.
 const quietStates = new Set(["Asleep.", "Starting...", "Off.", "Offline."])
 
-/** A missing observation on an unavailable machine is not a difference. */
 export function isSkillSameEverywhere(row: SkillRow, away?: ReadonlySet<string>): boolean {
   if (!row.library || !row.accepted || row.bad || row.waiting) return false
   return row.on.every(o => o.state === "same"
     || (o.state === "unknown" && away?.has(o.server)))
 }
 
-/** Filters and splits skills into waiting, differing/attention, and same-everywhere groups. */
 export function groupSkills(skills: readonly SkillRow[], filter: string, servers: SkillsView["servers"] = []): SkillGroups {
   const away = new Set(servers.filter(s => !s.online).map(s => s.id))
   const q = filter.trim().toLowerCase()
@@ -61,7 +57,6 @@ export function groupSkills(skills: readonly SkillRow[], filter: string, servers
     else differs.push(row)
   }
 
-  // Put bad skills and differing/waiting skills ahead of quiet server-only rows.
   differs.sort((a, b) => {
     const rank = (r: SkillRow) => r.waiting ? 0 : r.bad ? 1 : r.on.some(o => o.state === "different") ? 2 : r.library ? 3 : 4
     return rank(a) - rank(b) || a.name.localeCompare(b.name)
@@ -72,7 +67,6 @@ export function groupSkills(skills: readonly SkillRow[], filter: string, servers
   return { waiting, differs, same, totalShown: differs.length + same.length }
 }
 
-/** Eligible online servers holding a readable copy of a server-only skill that can be taken into the library. */
 export function takeSources(row: SkillRow, servers: SkillsView["servers"]): SkillOn[] {
   if (row.library) return []
   const online = new Set(servers.filter(s => s.online).map(s => s.id))
@@ -104,9 +98,6 @@ function useWideLayout(override?: "cards" | "table"): "cards" | "table" {
   return override ?? (wide ? "table" : "cards")
 }
 
-// --- Subcomponents ---
-
-/** Both views use the fleet order, so a server always occupies the same position. */
 function SkillDots({ row, servers }: { row: SkillRow; servers: SkillsView["servers"] }) {
   const entries = new Map(row.on.map(o => [o.server, o]))
   return (
@@ -351,10 +342,7 @@ function SkillTable({
   )
 }
 
-// --- Pure presentational Skills page (SSR-safe) ---
-
 export type SkillsContentProps = GatewayProps & {
-  /** In Settings, use its title, Back button and scroll pane. The item targets inventory search. */
   setting?: string
   view?: SkillsView
   loading?: boolean
@@ -379,7 +367,6 @@ export type SkillsContentProps = GatewayProps & {
   onBack?: () => void
 }
 
-/** Only fold descriptions that actually take more than three lines at this width. */
 function SkillDescription({ text }: { text: string }) {
   const id = useId()
   const body = useRef<HTMLParagraphElement>(null)
@@ -553,8 +540,6 @@ export function SkillsContent(props: SkillsContentProps) {
   />
 }
 
-// --- Live stateful SkillsPage ---
-
 type SkillsPageProps = { live?: State; onBack?: () => void; setting?: string }
 
 export function SkillsPage(props: SkillsPageProps) {
@@ -624,7 +609,6 @@ function Skills({ live: propLive, onBack, setting }: SkillsPageProps) {
     return off
   }, [owner])
 
-  // Load the list only when the Skills page opens (and reload after reconnect).
   useEffect(() => {
     if (!owner || live.state !== "open") return
     setTexts({})
@@ -633,7 +617,6 @@ function Skills({ live: propLive, onBack, setting }: SkillsPageProps) {
     setChecking(order("skills.gateway"))
   }, [owner, live.state, live.hellos])
 
-  // Clear in-flight busy states if an error comes back from Ichor.
   useEffect(() => {
     if (!live.wrong && live.state === "open") return
     setChecking(false)
@@ -676,7 +659,6 @@ function Skills({ live: propLive, onBack, setting }: SkillsPageProps) {
   }
 
   return <>
-    {/* The skill reader shares the folder's tabs and diff view. */}
     <style>{folderCss}</style>
     <style>{skillsCss}</style>
     <SkillsContent

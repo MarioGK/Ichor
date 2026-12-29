@@ -1,7 +1,3 @@
-/**
- * Agent questions: parsing JSON asks, credential rules, open-question queries,
- * crash-safe chat messages, storing answers, and closing questions.
- */
 import { appendQuestionEvent as appendEvent, buildAnsweredUpdate, classifyRepeatOwnerReply, commitSettledRepeat, ensureRepeatMessages, evaluateDraftRepeat, matchesLiveSlot, reconcileRepeatWith } from "./answer-repeat.ts"
 import { acceptedAnswerActions, commitCanonicalOwnerAnswer, ownerActionFor, validOwnerAnswer, verifiedOwnerNote } from "./owner-action.ts"
 import { asksForSecret, secretQuestion, settingsParts, SECRET_CHOICES, SECRET_NOTICE } from "./ask-risk.ts"
@@ -26,10 +22,8 @@ export const TRY_AGAIN = "Try again"
 const MAX_QUESTION_TEXT = 20_000
 const MAX_CHOICE_TEXT = 2_000
 
-/** Timings for watching open questions and retrying answer delivery; replaceable in trials. */
 export const askTiming = { watchMs: 60_000, lostMs: 180_000, retryMs: 2_500 }
 
-/** Internal fields persisted alongside Question for crash-safe delivery. */
 export type KeptQuestion = Question & {
   atRunCount?: number
   atTextHash?: string
@@ -41,7 +35,6 @@ function cleanText(x: unknown, max = 1_000): string {
   return hide(x.trim().slice(0, max * 2)).trim().slice(0, max)
 }
 
-/** Cleans secret values without ever silently clipping text; returns undefined when empty or over the safety cap. */
 function fullCleanText(x: unknown, max: number): string | undefined {
   if (typeof x !== "string") return undefined
   const trimmed = x.trim()
@@ -52,7 +45,6 @@ function fullCleanText(x: unknown, max: number): string | undefined {
 }
 
 let onAnswerHook: ((questId: string, questionId: string) => void) | undefined
-/** Registers the engine delivery callback invoked when a non-paused question is answered. */
 export function setAnswerHandler(fn: ((questId: string, questionId: string) => void) | undefined) {
   onAnswerHook = fn
 }
@@ -142,8 +134,6 @@ function parsePart(item: unknown, allowExtraTextKeys = false): ParsedPart | unde
       }
     }
     if (!choices.length) {
-      // A provider may reuse the choice marker for a written response.
-      // An explicit suggestion, even a malformed one, takes precedence.
       candidate = "suggestion" in obj ? obj.suggestion
         : typeof obj.recommended === "string" ? { text: obj.recommended } : obj.recommended
     } else if (obj.options != null) evidence = obj.options
@@ -166,7 +156,6 @@ function finalizeParsedAsk(
     ? (normAbout as QuestionAbout)
     : "unknown"
   if (secretQuestion({ about: said, parts })) return { parts: settingsParts(parts), about: "keys", secret: true }
-  // Classification covers all envelopes and siblings before adding any presentation data.
   const restricted = restrictedMetadata(raw)
   if (parts.some(part => part.recommended) && (restricted || parts.some(protectedRecommendation))) {
     for (const part of parts) delete part.recommended
@@ -189,7 +178,6 @@ function finalizeParsedAsk(
   return { parts, about: said }
 }
 
-// Providers may put the flag on the request, its input, a part or an option.
 function markedSecret(value: unknown): boolean {
   if (Array.isArray(value)) return value.some(markedSecret)
   if (!value || typeof value !== "object") return false
@@ -198,10 +186,6 @@ function markedSecret(value: unknown): boolean {
     || ["ask", "questions", "choices", "options", "input", "args", "arguments", "payload", "params"].some(k => markedSecret(obj[k]))
 }
 
-/**
- * Parses an agent's JSON ask block. Only an array `ask` is a question (Leader plans use boolean `ask`).
- * Hides secrets in texts/choices and preserves all parts and distinct choices without silently clipping or dropping items.
- */
 export function parseAsk(raw: unknown): { parts: QuestionPart[]; about: QuestionAbout; secret?: boolean } | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined
   const rec = raw as { ask?: unknown; about?: unknown }
@@ -233,11 +217,6 @@ function nestedQuestionsOf(rec: Record<string, unknown>): unknown[] | undefined 
   return undefined
 }
 
-/**
- * Recovers the complete question set and choices from structured `pendingRequests` exposed by a provider.
- * Returns undefined whenever any pending request or sub-question is missing, unreadable, or an approval,
- * so the caller explicitly surfaces an unread request rather than silently showing a partial set.
- */
 export function parsePendingRequests(
   raw: unknown,
   expectedMinParts = 1,
@@ -297,7 +276,6 @@ export function parsePendingRequests(
   return finalizeParsedAsk(parts, markedSecret(raw) ? "keys" : rawAbout, raw)
 }
 
-/** True when a parsed JSON turn holds an unread ask and not a finished role answer (a finished answer beats an ask). */
 export function hasUnreadAsk(who: QuestionWho, raw: unknown): boolean {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false
   const a = raw as Record<string, unknown>
@@ -311,7 +289,6 @@ export function hasUnreadAsk(who: QuestionWho, raw: unknown): boolean {
   return !!parseAsk(a)
 }
 
-/** Normalizes pending question request ids for crash-safe comparison. */
 export function normalizeRequestIds(ids: readonly string[] | null | undefined): string[] {
   if (!Array.isArray(ids)) return []
   return [...new Set(ids.filter((x): x is string => typeof x === "string" && x.trim().length > 0).map(x => x.trim()))].sort()
@@ -322,12 +299,10 @@ export function sameRequestIds(a: readonly string[] | undefined, b: readonly str
   return a.every((x, i) => x === b[i])
 }
 
-/** Total words ever added to a quest, including old ones cut off at the front of Quest.words. */
 export function wordsTotal(q: Pick<Quest, "words" | "wordsCut">): number {
   return (q.wordsCut ?? 0) + (q.words?.length ?? 0)
 }
 
-/** Stored quest words added after run.heard. A run without heard (stored before this change) counts as told everything. */
 export function unheard(q: Pick<Quest, "words" | "wordsCut">, run?: Pick<Run, "heard">): string[] {
   if (run?.heard === undefined) return []
   const words = q.words ?? []
@@ -336,14 +311,12 @@ export function unheard(q: Pick<Quest, "words" | "wordsCut">, run?: Pick<Run, "h
   return words.slice(from)
 }
 
-/** Advances run.heard to n; can only make heard larger, never smaller. */
 export function hear<T extends Pick<Run, "heard">>(run: T, n: number): T {
   const target = Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0
   const next = run.heard === undefined ? target : Math.max(run.heard, target)
   return run.heard === next ? run : { ...run, heard: next }
 }
 
-/** Formats the one short chat message for an open agent question (no link, no "T3 Code", no "thread"). */
 export function questionMessageText(q: Quest, question: Question): string {
   const title = cleanText(q.title, 120) || "Quest"
   const head = question.kind === "asked"
@@ -358,7 +331,6 @@ export function questionMessageText(q: Quest, question: Question): string {
   return `${head}\n${body}${secretLine}`
 }
 
-/** Posts the chat message `ask-${question.id}` once when the question is open. */
 export function ensureQuestionMessage(q: Quest, question: Question, now = Date.now()): Message | undefined {
   if (question.state !== "open" || !currentQuestion(q, question)) return undefined
   const id = `ask-${question.id}`
@@ -384,12 +356,10 @@ export function ensureQuestionMessage(q: Quest, question: Question, now = Date.n
   })
 }
 
-/** Revalidates an unsent repeat and immediately reopens it through the normal owner path if invalid. */
 export function reconcileRepeat(questId: string, questionId: string): boolean {
   return reconcileRepeatWith(questId, questionId, validOwnerAnswer, ensureQuestionMessage)
 }
 
-/** Ensures chat messages exist for every open question and every settled repeat of a quest. */
 export function ensureOpenMessages(q: Quest, now = Date.now()) {
   if (q.state === "delivered" || q.state === "stopped") return
   if (get("project", q.project)?.archived) return
@@ -399,7 +369,6 @@ export function ensureOpenMessages(q: Quest, now = Date.now()) {
   ensureRepeatMessages(q, now)
 }
 
-/** Lists all open questions, for one workspace or across all workspaces when `project` is omitted. */
 export function openQuestions(
   project?: string,
   opts?: { now?: number },
@@ -428,7 +397,6 @@ export function unsentAnswers(q: Pick<Quest, "questions">): KeptQuestion[] {
   return ((q.questions as KeptQuestion[] | undefined) ?? []).filter(x => x.state === "answered" && !x.sent)
 }
 
-/** Records a new open question (or atomically accepts a verified bounded repeat), posts its chat message, and avoids transient owner notifications on accepted repeats. */
 export function recordQuestion(
   q: Quest,
   x: {
@@ -494,10 +462,6 @@ export function recordQuestion(
 
 const normChoice = (s: string) => s.trim().replace(/[.!?]+$/, "").replace(/\s+/g, " ").toLowerCase()
 
-/**
- * Validates and canonicalizes an answer at the shared boundary for restricted question kinds
- * (unread, approval, secret). Rejects empty text, secret-looking values, and disallowed choices.
- */
 export function allowedAnswer(
   question: Pick<Question, "kind" | "secret" | "about"> & Partial<Pick<Question, "parts">>,
   text: string,
@@ -525,11 +489,6 @@ export function allowedAnswer(
   return { ok: true, text: trimmed }
 }
 
-/**
- * Stores an authenticated owner answer to an open question (or overrides/corrects an automatic repeat)
- * and triggers delivery when the quest is not paused.
- * Rejects bare owner attribution, direct God calls, late/double answers, secrets, and disallowed choices.
- */
 export function answerQuestion(
   questId: string,
   questionId: string,
@@ -572,7 +531,6 @@ export function answerQuestion(
 
   const source = noteId ? get("message", noteId) : undefined
   if (source?.media?.length && verifiedOwnerNote(source.id, q.project)) {
-    // Avoid loading the worker transport when parsing a question or accepting plain text.
     const { answerMediaProblem }: typeof import("./party-input.ts") = require("./party-input.ts")
     const problem = answerMediaProblem(q, question, source.media)
     if (problem) return { ok: false, why: problem.message }
@@ -585,7 +543,6 @@ export function answerQuestion(
   }
 
   if (!noteId && /\bdelete\b/i.test(allowed.text)) {
-    // The engine installs its answer handler while loading. Defer that dependency until dispatch.
     const { deleteFromAnswer }: typeof import("./god/delete-quest.ts") = require("./god/delete-quest.ts")
     const deletion = deleteFromAnswer(q, question, allowed.text, actionId)
     if (deletion) return deletion
@@ -606,7 +563,6 @@ export function answerQuestion(
   return { ok: true }
 }
 
-/** Closes open questions on a quest (optionally filtered) and cancels unsent answer deliveries for matching questions. */
 export function closeQuestions(quest: Quest | string, why: string, filter?: (q: Question) => boolean): number {
   const id = typeof quest === "string" ? quest : quest.id
   const cur = get("quest", id)
@@ -633,7 +589,6 @@ export function closeQuestions(quest: Quest | string, why: string, filter?: (q: 
   return closed
 }
 
-/** Marks an answered question as sent. */
 export function markQuestionSent(questId: string, questionId: string) {
   const cur = get("quest", questId)
   if (!cur || !uniqueQuestion(cur, questionId) || get("project", cur.project)?.archived) return
@@ -648,7 +603,6 @@ export function markQuestionSent(questId: string, questionId: string) {
   return changed
 }
 
-/** True when a quest currently has open questions and no other active or ready work left. */
 export function onlyQuestions(q: Quest, tasks = all("task").filter(t => t.quest === q.id)): boolean {
   const open = (q.questions ?? []).filter(x => x.state === "open")
   if (!open.length) return false
@@ -666,7 +620,6 @@ export function onlyQuestions(q: Quest, tasks = all("task").filter(t => t.quest 
         } else if (t.run && !t.run.ended) {
           if (!openThreads.has(t.run.thread)) return false
         } else {
-          // Ended builder waiting to start check or merge
           return false
         }
       }

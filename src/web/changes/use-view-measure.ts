@@ -1,7 +1,3 @@
-/**
- * Layout measurement (container width, scroll container) and persisted display preferences
- * for ChangesView.
- */
 import { useCallback, useEffect, useState, type MutableRefObject } from "react"
 import { findScrollContainer } from "./helpers.ts"
 import { loadPrefs, savePrefs, SPLIT_MIN_WIDTH, WIDE_TREE_WIDTH } from "./loader.ts"

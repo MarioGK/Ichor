@@ -9,8 +9,6 @@ import { resolveLanguage } from "./admin-language.ts"
 import { adminRequest, fallback } from "./admin-intent.ts"
 import { suggestedControl } from "./admin-discovery.ts"
 
-// Called lazily after the cheap lane check. A discussion may require a
-// clarification even when it deliberately has no executable interpretation.
 export function adminMessage(text: string) {
   if (adminRequest(text)) return true
   const subject = text.trim().replace(/^please +/i, "").replace(/[.!?]$/, "")
@@ -22,8 +20,6 @@ export function adminMessage(text: string) {
       /\b(?:models?|repository|live version|quiet hours|care at night|inbox priority|fallback|sounds?|volume|settings?)\b/i.test(text)
 }
 
-// Only static forward schemas and choice labels. Never include observations,
-// target IDs, restore values, session data or the text of the request.
 function guidance(e: Entry, value: unknown): string {
   const schema = value as { enum?: unknown[]; const?: boolean; type?: string; properties?: Record<string, unknown>; items?: unknown; pattern?: string;
     description?: string; minimum?: number; maximum?: number; oneOf?: object[] }
@@ -49,7 +45,6 @@ export function writerHints(c: Context, text: string) {
 function hints(c: Context, text: string, includeReads: boolean) {
   if (c.audience !== "private") return []
   const resolved = resolveLanguage(text, c)
-  // Only an independently resolved named quest can narrow discovery.
   const single = resolved.kind === "exact" && resolved.changes.length === 1 ? resolved.changes[0] : undefined
   const bound = single?.target && !c.quest && registry.some(e => e.id === single.id && e.scope === "quest")
     ? context(c.me, { project: c.project?.id, quest: single.target, audience: c.audience }, undefined, () => { reader(c) })
@@ -77,7 +72,6 @@ export function promptCatalog(note: Message) {
     const c = context(origin.me, { project: origin.project, quest: origin.quest, audience: origin.audience }, origin.socket)
     return { policy: c.me.owner && !c.quest, lines: hints(c, note.text, true) }
   } catch {
-    // A removed quest or expired account cannot supply private hints.
     return
   }
 }

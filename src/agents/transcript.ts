@@ -1,4 +1,3 @@
-/** Message normalization, turn assignment, result extraction, diff-safe splitting, and transcript building. */
 import { hide, hideAsync } from "../secret.ts"
 import * as t3 from "../t3.ts"
 import {
@@ -12,7 +11,6 @@ import {
   type StoredTranscript,
 } from "./types.ts"
 
-/** Assigns a turn ordinal to each raw message using `runId` (`ordinal:N`) with fallback for messages without `runId`. */
 export function assignTurns(raw: readonly t3.ThreadMessage[]): number[] {
   const explicit = raw.map(m => {
     const hit = typeof m.runId === "string" ? /ordinal:(\d+)$/.exec(m.runId) : null
@@ -37,10 +35,6 @@ export function assignTurns(raw: readonly t3.ThreadMessage[]): number[] {
   return out
 }
 
-/**
- * Extracts the JSON object of the last ```json fenced block (or a pure JSON object message) using `t3.answer`,
- * and returns the remaining text without repeating that JSON block.
- */
 export function splitResult(raw: string): { text: string; result?: Record<string, unknown> } {
   const trimmed = raw.trim()
   if (!trimmed) return { text: "" }
@@ -73,7 +67,6 @@ export function splitResult(raw: string): { text: string; result?: Record<string
   return { text: raw }
 }
 
-/** Finds all fenced ```diff blocks as [start, end] offsets in `text`. */
 function findDiffBlocks(text: string): [number, number][] {
   const blocks: [number, number][] = []
   const lines = text.split("\n")
@@ -109,11 +102,6 @@ function findDiffBlocks(text: string): [number, number][] {
   return blocks
 }
 
-/**
- * Splits a message's text deterministically into parts of ~`maxChars`.
- * Concatenating all parts yields the exact original text.
- * Short/medium ```diff blocks stay whole; huge ```diff blocks are cut at the end of a line.
- */
 export function splitParts(text: string, maxChars = PART_CHARS): string[] {
   if (text.length <= maxChars) return [text]
   const diffs = findDiffBlocks(text)
@@ -131,13 +119,10 @@ export function splitParts(text: string, maxChars = PART_CHARS): string[] {
     if (hit) {
       const [bStart, bEnd] = hit
       if (bEnd - pos <= maxChars + slack) {
-        // Keep this ```diff block whole in the current part.
         end = bEnd
       } else if (bStart > pos && bEnd - bStart <= maxChars + slack) {
-        // End right before the ```diff block so it stays whole in the next part.
         end = bStart
       } else {
-        // Huge diff block: cut at the end of a line inside the block.
         const nl = text.lastIndexOf("\n", end - 1)
         if (nl >= pos) end = nl + 1
       }
@@ -157,7 +142,6 @@ export function splitParts(text: string, maxChars = PART_CHARS): string[] {
   return parts
 }
 
-/** Cuts a single message to at most `maxChars`, cutting at a line end inside ```diff blocks. */
 export function trimMessageText(text: string, maxChars = MAX_MESSAGE_CHARS): { text: string; cut: boolean } {
   if (text.length <= maxChars) return { text, cut: false }
   const diffs = findDiffBlocks(text)
@@ -204,7 +188,6 @@ function extractQuestion(
   return { text: "The agent is waiting for your answer.", count }
 }
 
-/** Builds a redacted, size-bounded transcript from raw `t3 thread show` output. */
 export async function buildTranscript(
   shown: t3.ThreadShown,
   opts: { isGod?: boolean; ordinal?: number; ownerHashes?: Set<string>; reduced?: boolean } = {},
@@ -258,7 +241,6 @@ export async function buildTranscript(
     })
   }
 
-  // Enforce 2 MB total text limit: keep the first message and the newest ones.
   let totalBytes = 0
   for (const m of allMsgs) totalBytes += messageBytes(m)
   let kept = allMsgs

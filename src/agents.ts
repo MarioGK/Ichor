@@ -1,11 +1,3 @@
-/**
- * Remembers every agent of a quest and every turn of a workspace's God, keeps their redacted transcripts gzipped
- * outside of the documents, refreshes running ones, and serves them to the owner over /agents/*.
- *
- * Also holds Ichor's side of the small agent that runs on each machine: one-time join codes, per-machine keys (stored
- * only as hashes), the lasting join log, WebSocket connections, the chunked never-twice command protocol, and
- * self-updates under /agent/*.
- */
 export {
   MAX_AGENTS,
   MAX_MESSAGE_CHARS,

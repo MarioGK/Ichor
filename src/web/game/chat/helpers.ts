@@ -1,7 +1,3 @@
-/**
- * Pure helpers for the game-HUD chat: state line parsing, smart wish folding,
- * ETA formatting, progress estimation, and internal link guards.
- */
 import { steps } from "../../../status.ts"
 import type { Message as MessageDoc, Project, Quest, Run, Task } from "../../../types.ts"
 import { isBehind } from "../../promises.tsx"
@@ -32,7 +28,6 @@ export function hashSigil(id: string): number {
   return (Math.abs(h) % 24) + 1
 }
 
-/** Normalizes UI-generated status labels to "Angel" (never applied to stored old messages). */
 export function asAngel(s: string): string {
   if (!s || !/judg/i.test(s)) return s
   return s
@@ -43,7 +38,6 @@ export function asAngel(s: string): string {
     .replace(/\b[Jj]udge\b/g, "Angel")
 }
 
-/** Formats ETA using `mid` / `at most` from glance.ts v2 via kit's formatEtaParts. */
 export function formatEtaBrief(eta: Eta): string {
   return formatEtaParts(eta).main
 }
@@ -71,7 +65,6 @@ const QUEST_FRAME_PREFIX =
 
 const OWNER_WORDS_PREFIX = /^the\s+owner(?:'|’)s\s+(?:words|goal)\s*:\s*/i
 
-/** Finds the end of the first real sentence without splitting on abbreviations (etc., e.g., i.e.) or decimals. */
 function takeFirstSentence(text: string): string {
   const abbr = /\b(?:etc|e\.g|i\.e|vs|mr|mrs|dr|no|fig|approx)\.$/i
   let idx = 0
@@ -83,9 +76,7 @@ function takeFirstSentence(text: string): string {
       if (atBoundary) {
         const candidate = text.slice(0, idx + 1)
         const prev = text[idx - 1]
-        // Avoid breaking on numbered list markers ("1.") or common abbreviations ("etc.")
         if (!(ch === "." && ((prev && /\d/.test(prev) && idx < 4) || abbr.test(candidate)))) {
-          // Include closing quote/bracket if immediately attached
           let end = idx + 1
           while (end < text.length && /["”’)\]]/.test(text[end]!)) end++
           return text.slice(0, end).trim()
@@ -97,24 +88,18 @@ function takeFirstSentence(text: string): string {
   return text.trim()
 }
 
-/**
- * Extracts a crisp, readable first sentence for folding long owner wishes (1,000–4,000 chars).
- * For "One small quest: <goal>. The owner's words: ..." returns what is wanted cleanly.
- */
 export function firstSentenceOf(text: string, maxChars = 155): string {
   const lines = text.replace(/\r/g, "").split("\n").map(s => s.trim()).filter(Boolean)
   const firstRaw = lines.find(l => !l.startsWith("```")) ?? lines[0] ?? ""
   let cleaned = cleanLine(firstRaw)
   if (!cleaned) return ""
 
-  // Strip framing boilerplate like "One small, urgent quest: ..." so the preview leads with what is wanted.
   if (QUEST_FRAME_PREFIX.test(cleaned)) {
     cleaned = cleaned.replace(QUEST_FRAME_PREFIX, "").trim()
   } else if (OWNER_WORDS_PREFIX.test(cleaned)) {
     cleaned = cleaned.replace(OWNER_WORDS_PREFIX, "").replace(/^["“]|["”]$/g, "").trim()
   }
 
-  // If the stripped first sentence itself is just empty or meta ("The owner's words: ..."), grab the quoted wish.
   let sentence = takeFirstSentence(cleaned)
   if (OWNER_WORDS_PREFIX.test(sentence)) {
     sentence = sentence.replace(OWNER_WORDS_PREFIX, "").replace(/^["“]|["”]$/g, "").trim()
@@ -189,7 +174,6 @@ export function serverSummary(p?: Project, activeRun?: Run): { label: string; ti
   return { label: "Any", tip: "Runs on whichever connected server has room." }
 }
 
-/** Validates an optional internal Ichor agent link. Never allows external links. */
 export function safeInternalAgentHref(href?: string): string | undefined {
   if (!href) return undefined
   return href.startsWith("#") || href.startsWith("/") ? href : undefined

@@ -20,7 +20,6 @@ type Incident = {
 
 const limit = 3
 const incidents = privateTable<Incident>("repair_ledger")
-// Ichor has one engine. Only that process can still be delivering a pending intent.
 const active = new Map<string, { id: string; token: string; snapshot: Quest }>()
 const digest = (value: string) => new Bun.CryptoHasher("sha256").update(value).digest("hex")
 const identity = (q: Quest, d: RepairDiagnosis) => digest(JSON.stringify([q.project, q.id, d.key]))
@@ -33,8 +32,6 @@ function progressOf(q: Quest) {
     e.what === "passed" || e.what === "delivered" ? Math.max(at, e.at) : at, 0)
 }
 
-// The short log and reason totals describe the same attempts. A reconnect was
-// historically written as an "error" wait, even with a transport diagnosis.
 function legacyHistory(q: Quest, d: RepairDiagnosis, row: Incident) {
   const help = q.help
   if (!help) return row.legacy
@@ -45,7 +42,6 @@ function legacyHistory(q: Quest, d: RepairDiagnosis, row: Incident) {
     t.key ? matches(t.key) : help.reasons.length === 1 && reasons.length === 1
   ))
   const recent = tried.filter(t => !row.progress || t.at > row.progress)
-  // A repair may also have been logged by the existing wake handler.
   const mirrored = new Set(row.attempts.map(a => a.wake))
   const actions = recent.filter(t => !mirrored.has(t.n)).map(t => safe([t.do, t.text].join(" ")))
   const total = reasons.reduce((n, r) => n + r.tries, 0)
@@ -89,8 +85,6 @@ export function reserveRepair(q: Quest, d: RepairDiagnosis, token: string): bool
   return true
 }
 
-// The question writer replaces the quest exactly once to persist its intent.
-// Keep every later write (including a racing answer) invalidating the send.
 export function bindRepairQuestion(before: Quest, saved: Quest, d: RepairDiagnosis, token: string): boolean {
   const request = saved.questions?.find(x => x.state === "closed" && x.why === "System repair pending")
   if (!request || request.sent || request.answer !== undefined || !("atRunCount" in request)
@@ -104,13 +98,10 @@ export function bindRepairQuestion(before: Quest, saved: Quest, d: RepairDiagnos
 
 export function pendingRepair(q: Quest, d: RepairDiagnosis, token: string): boolean {
   const row = current(q, d)
-  // A fresh lookup after an owner answer cannot authorize the old send either.
   return active.get(q.id)?.snapshot === q && !!row?.attempts.some(a => a.outcome === "pending" && a.token === digest(token))
 }
 
 export function finishRepair(q: Quest, d: RepairDiagnosis, token: string, outcome: Outcome): void {
-  // Delivery can itself replace the quest. Finalize only the original intent,
-  // never write the caller's old snapshot back over a newer record.
   const id = identity(q, d)
   const hash = digest(token)
   const owner = active.get(q.id)

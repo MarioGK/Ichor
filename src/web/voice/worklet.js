@@ -1,12 +1,6 @@
-// Plain JS AudioWorkletProcessor served at /voice-worklet.js (CSP script-src 'self').
-// Accepts microphone audio at the AudioContext's native sample rate (e.g. 44100 or 48000 Hz),
-// mixes down to mono, applies a DC blocker and anti-aliasing low-pass filter,
-// resamples to 16 kHz, and posts 20 ms (320-sample) Float32Array frames.
-
 const TARGET_RATE = 16000
-const FRAME_SAMPLES = 320 // 20 ms at 16 kHz
+const FRAME_SAMPLES = 320
 
-/** Computes 2nd-order Butterworth low-pass biquad coefficients for cutoff fc at rate fs. */
 function lowpassCoeffs(fc, fs, q) {
   const w0 = (2 * Math.PI * fc) / fs
   const cos = Math.cos(w0)
@@ -43,12 +37,10 @@ class IchorVoiceProcessor extends AudioWorkletProcessor {
     this.step = fs / TARGET_RATE
     this.stopped = false
 
-    // 1st-order DC blocker (~30 Hz cutoff): exact 0 input -> exact 0 output.
     this.dcAlpha = 1 / (1 + (2 * Math.PI * 30) / fs)
     this.dcX = 0
     this.dcY = 0
 
-    // 4th-order Butterworth anti-aliasing LPF (two cascaded biquads at 7000 Hz) when downsampling.
     if (fs > TARGET_RATE + 100) {
       const fc = Math.min(7000, fs * 0.42)
       this.lp1 = makeBiquad(lowpassCoeffs(fc, fs, 0.5411961))

@@ -1,4 +1,3 @@
-/** The engine of quests, one file for each step: src/quests.ts → src/engine/. Run: bun deploy/moves/run.ts engine */
 import type { Move } from "./move.ts"
 
 const at = (list: Record<string, [what: string, names: string]>): Move["to"] =>

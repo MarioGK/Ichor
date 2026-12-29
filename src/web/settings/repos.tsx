@@ -1,4 +1,3 @@
-/** Manage all repositories on a multi-repo workspace (primary overview, GitHub picker, add/edit/remove). */
 import { useEffect, useMemo, useRef, useState } from "react"
 import type { Project, ProjectRepo } from "../../types.ts"
 import { MAX_EXTRA_REPOS, normalizeRepoUrl, primaryRepo, projectRepos, repoNameFromUrl } from "../../repos.ts"
@@ -62,7 +61,6 @@ export function ReposSection({ p, s }: { p: Project; s: Named }) {
     if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
   }, [])
 
-  // Lazily fetch GitHub App repositories only when the owner opens "Add repository".
   useEffect(() => {
     if (!adding || fetchedPickerRef.current) return
     fetchedPickerRef.current = true

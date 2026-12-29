@@ -1,7 +1,3 @@
-/**
- * bun deploy/types.ts: the types while you edit. It checks the whole program of this folder, and keeps what it learned in a cache
- * of its own, so the next run only checks what changed. Never a proof for a release: that starts without a cache (deploy/ship-check.ts).
- */
 import { join } from "node:path"
 import { compile } from "./compiler.ts"
 import { refuseInWriter } from "./writer.ts"

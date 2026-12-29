@@ -1,4 +1,3 @@
-/** Reusable, quest-independent list of verified human attribution entries. */
 import type { QuestAttribution, User } from "../../../types.ts"
 
 export type QuestAttributionListProps = {
@@ -20,12 +19,10 @@ const FULL_TIME_OPTIONS: Intl.DateTimeFormatOptions = {
   minute: "2-digit",
 }
 
-/** Format an epoch timestamp with full local date and time. */
 export function formatAttributionTime(at: number): string {
   return new Date(at).toLocaleString([], FULL_TIME_OPTIONS)
 }
 
-/** Render verified human attribution rows resolved exclusively from visible users. */
 export function QuestAttributionList({ rows, users }: QuestAttributionListProps) {
   if (!rows?.length || !users.length) return null
 

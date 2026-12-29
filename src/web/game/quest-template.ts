@@ -1,4 +1,3 @@
-/** Pure helpers for reusing a delivered quest as a fresh editable Plan first draft. */
 import { makeId } from "../outbox.ts"
 import type { Project, Quest, User } from "../../types.ts"
 
@@ -31,7 +30,6 @@ function defaultStorage(): TemplateStorage | null {
   try { return typeof localStorage === "undefined" ? null : localStorage } catch { return null }
 }
 
-/** Whether the current viewer can duplicate this delivered quest into a private Plan first draft. */
 export function canUseQuestTemplate(q: Quest, opts: {
   me?: User
   guest?: boolean
@@ -47,7 +45,6 @@ export function canUseQuestTemplate(q: Quest, opts: {
   return true
 }
 
-/** Parse the private `brainstorm` template ticket payload (`{ brief, checks }`). */
 export function parseQuestTemplateResponse(output: string | undefined): QuestTemplatePayload {
   if (typeof output !== "string" || !output.trim()) {
     throw new Error("No template reply. Try again.")
@@ -73,7 +70,6 @@ export function parseQuestTemplateResponse(output: string | undefined): QuestTem
   return { brief, checks }
 }
 
-/** Build editable plain text containing the brief and a single ordered `Proof required` section when present. Never truncates. */
 export function formatQuestTemplate(payload: QuestTemplatePayload): string {
   const brief = payload.brief.replace(/\r\n?/g, "\n").trim()
   const checks = payload.checks.map(c => c.replace(/\r\n?/g, "\n").trim()).filter(Boolean)
@@ -86,12 +82,10 @@ export function templateExceedsLimit(text: string): boolean {
   return text.length > MAX_PLAN_TEXT
 }
 
-/** Isolated recovery key scoped to account, workspace and source quest. Disjoint from ordinary Plan first keys. */
 export function templateRecoveryKey(userId: string, projectId: string, questId: string): string {
   return JSON.stringify(["plan", userId, "template", projectId, questId])
 }
 
-/** Fallback isolated recovery key when Brainstorm is mounted directly with a `template` prop. */
 export function templateIdRecoveryKey(userId: string, projectId: string | undefined, templateId: string): string {
   return JSON.stringify(["plan", userId, "template-id", projectId ?? "", templateId])
 }
@@ -124,7 +118,6 @@ export function saveTemplateDraft(key: string, draft: SavedTemplateDraft, storag
   }
 }
 
-/** Remove a template recovery entry only when it still points to `expectedId` (when given). */
 export function clearTemplateDraft(key: string, expectedId?: string, storage: TemplateStorage | null = defaultStorage()): boolean {
   if (!storage) return false
   try {
@@ -139,11 +132,6 @@ export function clearTemplateDraft(key: string, expectedId?: string, storage: Te
   }
 }
 
-/**
- * Choose what to open after a successful duplication:
- * - If unsent edits already exist for this account/workspace/source, keep them untouched and offer a fresh copy.
- * - Otherwise record a brand-new unseeded template ID ready for one-time seeding on mount.
- */
 export function openTemplateDraft(opts: {
   key: string
   freshText: string
@@ -184,7 +172,6 @@ export function openTemplateDraft(opts: {
   }
 }
 
-/** Switch the recovery key to an explicitly accepted fresh duplicate (ready for one-time seeding). */
 export function replaceTemplateDraft(
   key: string,
   fresh: PlanTemplate,
@@ -194,10 +181,6 @@ export function replaceTemplateDraft(
   saveTemplateDraft(key, { id: fresh.id, text: fresh.text, seeded: false, updated: now }, storage)
 }
 
-/**
- * Seed a template draft into the composer field exactly once per template ID.
- * Never overwrites existing text/files or re-seeds a draft that was already seeded (even if cleared to "").
- */
 export function seedTemplateDraft(opts: {
   recoveryKey: string
   template: PlanTemplate

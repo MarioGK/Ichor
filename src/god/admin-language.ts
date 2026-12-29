@@ -48,12 +48,9 @@ function subjects(e: Entry) {
     return [name, name + " model", "model for " + name, "model for the " + name, name + " model route"]
   }
   const names = aliases[e.id] ?? []
-  // Bare "Name", "From" and "To" do not identify a control.
   return /^(name|from|to)$/i.test(e.title) ? names : [...names, e.title.toLowerCase()]
 }
 
-// Only the static action phrases of the Enter preference. A phrase with an
-// extra instruction or value stays unmatched, so it asks for clarification.
 const enterChoices: Readonly<Record<string, "send" | "line">> = {
   send: "send",
   "send it": "send",
@@ -112,8 +109,6 @@ function address(raw: string, live = false) {
   return raw
 }
 
-// A replacement list must name each repository and its branch. Only the
-// deterministic storage slug is derived, never a branch or a hidden record.
 function repositories(raw: string) {
   if (/^none$/i.test(raw)) return []
   const rows = raw.split(/,\s*| and /i)
@@ -198,7 +193,6 @@ function explicit(s: string): Resolution {
     if (!/^[\w./:-]+$/.test(raw!)) return clarify
     value = raw
   }
-  // JSON is an alternative spelling, never a way to submit inverse fields.
   if (id === "setting.god.models.voiceDelivery" && (!value || typeof value !== "object" ||
       !isDeepStrictEqual(Object.keys(value).sort(), ["mode", "model"]))) return clarify
   if (id === "setting.god.general.repos" && (!Array.isArray(value) || value.some(row =>
@@ -243,8 +237,6 @@ export function resolveLanguage(text: string, c?: Context): Resolution {
     if (/["'“”‘’«»`<>;{}]/.test(s)) return none
     const local = setting(s)
     const scoped = resolveScoped(text, c)
-    // A word such as "server" inside a literal is not a second target.
-    // Only complete, independently resolved candidates can compete.
     if (local.kind === "exact" && scoped.kind === "exact" && !isDeepStrictEqual(local.changes, scoped.changes)) return clarify
     if (local.kind === "exact") return checked(local, c)
     if (scoped.kind === "exact") return checked(scoped, c)

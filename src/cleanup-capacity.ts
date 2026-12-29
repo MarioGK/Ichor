@@ -1,5 +1,3 @@
-/** FIFO admission across quests. Never hold a settlement slot during Git or
- * while waiting for another host's results. */
 function capacity(limit: number) {
   let running = 0
   const waiting: (() => void)[] = []

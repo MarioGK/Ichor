@@ -1,10 +1,7 @@
-/** Shared viewer state without the page-specific attachment renderers. */
 import { useEffect, useRef, useSyncExternalStore } from "react"
 import { Button } from "./game/kit.tsx"
 import type { ViewerFile } from "./viewer.tsx"
 import "./filecard.css"
-
-// --- Lazy viewer host (`<Files />` mounted once in app.tsx beside `<Share />`) ---
 
 type ViewerModule = typeof import("./viewer.tsx")
 
@@ -48,7 +45,6 @@ function cancelPending() {
   if (target?.isConnected) requestAnimationFrame(() => { if (target.isConnected) target.focus() })
 }
 
-/** Opens a file in the in-chat viewer, loading the viewer module on first use. */
 export function openViewer(file: ViewerFile): void {
   if (host.mod) {
     host.mod.openFile(file)
@@ -78,12 +74,10 @@ export function openViewer(file: ViewerFile): void {
   })
 }
 
-/** Mounted once in `app.tsx` beside `<Share />`. Loads `viewer.tsx` only when a file is opened. */
 export function Files() {
   const { mod, pending, error } = useSyncExternalStore(subscribeHost, snapshotHost, snapshotHost)
   const fallbackRef = useRef<HTMLDivElement>(null)
 
-  // While the viewer module itself is still loading (or failed), capture Escape so the page behind never moves.
   useEffect(() => {
     if (!pending) return
     const onKey = (e: KeyboardEvent) => {

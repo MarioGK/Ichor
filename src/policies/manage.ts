@@ -49,7 +49,6 @@ export function managePolicy(binding: AdminBinding, command: PolicyCommand): Pro
   return dispatchPolicy(binding, command)
 }
 
-/** A page can receive the normal private confirmation sheet alongside the typed reply. */
 export async function dispatchPolicy(binding: AdminBinding, input: PolicyCommand,
   receipt?: (result: AdminResult, stillCurrent: () => void) => void): Promise<PolicyReply> {
   try {

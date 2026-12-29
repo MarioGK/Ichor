@@ -1,19 +1,9 @@
-/**
- * When a file of Ichor was split (deploy/moves), a branch that still has the old file joins through deploy/moves/join.ts, which brings it
- * into the new shape first. This is where Ichor's own joining learns of it. While both sides have the same shape it is Git and nothing
- * else, and it only looks at Ichor's own repository.
- */
 import { repoOf } from "./github.ts"
 import type { Project } from "./types.ts"
 
 const isOwn = (p: Pick<Project, "url">) => { const own = process.env.ICHOR_REPO ?? "https://github.com/MarioGK/Ichor"; return p.url === own || !!repoOf(own) && repoOf(p.url) === repoOf(own) }
-/** The workspaces whose main branch has a split, as its last Git step saw it. */
 const split = new Set<string>()
 
-/**
- * Bash, run in a copy after the fetch. `git merge` and `git merge-tree --write-tree` of two versions of different shape go through the
- * script, of whichever side has the split; everything else is Git itself. What a look gave is kept, because the same is asked often.
- */
 const SHAPES = `[ -z "$(git ls-tree --name-only "origin/$MAIN" deploy/moves/ 2>/dev/null | grep '\.done$' || true)" ] || echo @split
 exec 8>&2
 ichor_shape() { command git ls-tree --name-only "$1" deploy/moves/ 2>/dev/null | grep '\.done$' | sort || true; }
@@ -62,10 +52,8 @@ git() {
 }
 `
 
-/** What Git steps of this workspace begin with. */
 export const shapes = (p: Pick<Project, "url">) => isOwn(p) ? SHAPES : ""
 
-/** Takes the word about a split out of what a step printed, and remembers it. */
 export function heardShape(p: Pick<Project, "id" | "url">, out: string): string {
   if (!isOwn(p) || !/^@ready$/m.test(out)) return out
   if (!/^@split$/m.test(out)) { split.delete(p.id); return out }
@@ -73,7 +61,6 @@ export function heardShape(p: Pick<Project, "id" | "url">, out: string): string 
   return out.replace(/^@split\n/m, "")
 }
 
-/** An agent that is asked to join by hand hears which command does it while a split is on its way. Otherwise the message stays as it is. */
 export function tellShape(text: string, p?: Pick<Project, "id">): string {
   if (!(p ? split.has(p.id) : split.size) || !/\b[Mm]erge origin\//.test(text)) return text
   return `${text}
@@ -82,7 +69,6 @@ A large file was split on the main branch. If your branch still has the old file
 It ends as git merge does: solve what clashes and commit. Never bring back code into the old file.`
 }
 
-// Both preview and confirmation reverse exactly the same patch, keeping the original IDs for history.
 export const undoRange = (tip: "tip_sha" | "commit_sha") => `patch_from="$from_sha"
 patch_tip="$${tip}"
 if declare -F ichor_shape >/dev/null && [ "$(ichor_shape "$patch_tip")" != "$(ichor_shape HEAD)" ] &&

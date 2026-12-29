@@ -1,4 +1,3 @@
-/** The planner has its own scroll position, text field and private delivery path. */
 import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react"
 import { protectedQuestionText, restrictedMetadata } from "../../answer-suggestion.ts"
 import type { PlanReply, PlanTurn } from "../../plan-draft.ts"
@@ -15,15 +14,11 @@ export function PlanAuthor({ being, grand }: { being: string; grand: boolean }) 
   </span>
 }
 
-// An unfinished draft can end with the author's words and no reply yet.
 function currentTurn(el: HTMLElement) {
   return el.querySelector<HTMLElement>("[data-plan-latest]") ??
     el.querySelector<HTMLElement>(".brain-turns > .brain-message:last-child")
 }
 
-/** Land at the new question, including the preceding answer when it fits.
- * A review acknowledgement, typing, or an update while reading earlier turns
- * must not pull the reader away. Only the timeline moves, never the sheet. */
 export function usePlanScroll(round: string, waiting: boolean) {
   const stream = useRef<HTMLDivElement>(null)
   const [away, setAway] = useState(false)
@@ -42,15 +37,11 @@ export function usePlanScroll(round: string, waiting: boolean) {
     let shift = target ? target.getBoundingClientRect().top - bounds.top - gap : -el.scrollTop
     const action = el.querySelector(".gask-suggestion:not([data-choice]) button")
     if (action && question) {
-      // Leave room for the action above the keyboard. On long answers keep
-      // the question first until the author selects the suggested words.
       const bottom = action.getBoundingClientRect().bottom
       const field = document.activeElement
       const selected = field instanceof HTMLTextAreaElement && field.id === action.getAttribute("aria-controls")
         && field.selectionStart !== field.selectionEnd
       const fits = bottom - question.getBoundingClientRect().top <= el.clientHeight - 8
-      // If only the action fits, anchor at the end so the next keyboard
-      // resize still follows it. The question returns when space permits.
       if (!fits && selected) {
         el.scrollTop = el.scrollHeight
         return
@@ -66,8 +57,6 @@ export function usePlanScroll(round: string, waiting: boolean) {
     let height = el.clientHeight
     let width = el.clientWidth
     const measure = () => {
-      // The browser may dispatch its resize-induced scroll before ResizeObserver.
-      // Keep the last *visible* question as the anchor while the keyboard moves.
       if (!el.clientHeight || height !== el.clientHeight) return
       const current = currentTurn(el)
       const bounds = el.getBoundingClientRect()
@@ -138,8 +127,6 @@ export function useReplyHeight(area: RefObject<HTMLTextAreaElement | null>, fiel
   }, [field, visible])
 }
 
-/** Use only an explicitly marked, ordinary answer. The same protected-topic
- * checks and reversible edits apply as in a God chat question. */
 export function planRecommendation(reply?: PlanReply, turns?: readonly PlanTurn[]) {
   if (!reply?.question || reply.phase === "review" || restrictedMetadata(reply)) return
   const choices = reply.choices ?? []

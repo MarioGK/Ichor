@@ -1,4 +1,3 @@
-/** Orders of the page: leader. */
 import * as v from "valibot"
 import type { Orders } from "../orders.ts"
 import { AVATARS } from "../level.ts"

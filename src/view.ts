@@ -1,4 +1,3 @@
-/** Cached safe file reading (`view`) and cheap ZIP-aware file kind detection (`kindOfFile`). */
 import { mkdirSync, readFileSync } from "node:fs"
 import { open, readFile, rename, rm } from "node:fs/promises"
 import { kindOfFile, type ReadRange } from "./file-kind.ts"
@@ -25,14 +24,12 @@ function isReadableShape(x: unknown): x is Readable {
   return typeof r.kind === "string" && typeof r.text === "string" && Array.isArray(r.missing)
 }
 
-/** Applying a reply is synchronous. Only verify against the view prepared at dispatch. */
 export function preparedText(id: string): string | undefined {
   if (!VALID_ID.test(id)) return
   try {
     const value: unknown = JSON.parse(readFileSync(`${cacheDir}/${id}.json`, "utf8"))
     if (isReadableShape(value)) return value.text
   } catch {
-    // A missing view cannot substantiate a quote.
   }
 }
 
@@ -45,7 +42,6 @@ async function readCache(path: string): Promise<Readable | undefined> {
       parsed.missing.includes("Programs are kept as files and are never opened or run.")) return undefined
     return parsed
   } catch {
-    // Missing or unreadable cache file: recompute.
   }
   return undefined
 }
@@ -108,10 +104,6 @@ async function computeView(m: Media, cacheFile: string, opts?: ReadableOptions):
   return res
 }
 
-/**
- * Returns the Readable view of a stored Media file, caching non-transient results
- * on disk at `${home}/media-view/<id>.json` and deduplicating concurrent reads.
- */
 export function view(m: Media, opts?: ReadableOptions): Promise<Readable> {
   if (!VALID_ID.test(m.id)) {
     return Promise.resolve({ kind: m.kind ?? "unknown", text: "", missing: ["Invalid file id."] })

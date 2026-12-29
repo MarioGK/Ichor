@@ -1,9 +1,3 @@
-/**
- * Pure container inspection for video files (shared between browser and server, zero runtime imports).
- * Detects container kind (mp4, webm, quicktime, ogg) and whether an audio track exists from container metadata,
- * without guessing from decode errors.
- */
-
 export type SliceReader = {
   size: number
   slice(start: number, end: number): Promise<Uint8Array>
@@ -30,7 +24,6 @@ function u64be(b: Uint8Array, off: number): number {
   return u32be(b, off) * 4294967296 + u32be(b, off + 4)
 }
 
-/** Creates a SliceReader over an in-memory Uint8Array. */
 export function bytesReader(bytes: Uint8Array): SliceReader {
   return {
     size: bytes.byteLength,
@@ -40,7 +33,6 @@ export function bytesReader(bytes: Uint8Array): SliceReader {
   }
 }
 
-/** Inspects a video's container type and audio track presence directly from container boxes/tracks. */
 export async function probeVideo(reader: SliceReader): Promise<VideoProbe> {
   if (reader.size < 12) return { container: "unknown", audio: "corrupt" }
   const head = await reader.slice(0, Math.min(32, reader.size))
@@ -60,7 +52,6 @@ export async function probeVideo(reader: SliceReader): Promise<VideoProbe> {
   return { container: "unknown", audio: "unknown" }
 }
 
-/** Walks top-level ISO BMFF boxes (skipping mdat) to inspect moov -> trak -> mdia -> hdlr. */
 async function probeIsoBmff(reader: SliceReader): Promise<AudioTrackState> {
   let off = 0
   let boxes = 0
@@ -82,7 +73,6 @@ async function probeIsoBmff(reader: SliceReader): Promise<AudioTrackState> {
       size = reader.size - off
     }
     if (!Number.isFinite(size) || size < hdrLen || off + size > reader.size) {
-      // Truncated/corrupt box after ftyp (such as broken.mp4).
       return foundMoov && tracks > 0 ? (hasAudio ? "audio" : "none") : "corrupt"
     }
     if (type === "moov") {
@@ -134,7 +124,6 @@ function inspectMoov(buf: Uint8Array): { tracks: number; hasAudio: boolean; corr
       } else if (type === "mdia" && depth === 1) {
         walk(bodyStart, boxEnd, 2)
       } else if (type === "hdlr" && depth === 2) {
-        // FullBox: 4 bytes version+flags, 4 bytes pre_defined, 4 bytes handler_type.
         if (bodyStart + 12 <= boxEnd) {
           const handler = ascii(buf, bodyStart + 8, 4)
           if (handler === "soun") hasAudio = true
@@ -147,8 +136,6 @@ function inspectMoov(buf: Uint8Array): { tracks: number; hasAudio: boolean; corr
   walk(0, buf.byteLength, 0)
   return { tracks, hasAudio, corrupt }
 }
-
-// --- EBML / WebM / Matroska ---
 
 function readVintId(buf: Uint8Array, pos: number, end: number): { id: number; len: number } | undefined {
   if (pos >= end) return
@@ -188,15 +175,12 @@ const EBML_TRACK_ENTRY = 0xae
 const EBML_TRACK_TYPE = 0x83
 const EBML_CLUSTER = 0x1f43b675
 
-/** Inspects EBML/WebM Tracks -> TrackEntry -> TrackType (1=video, 2=audio). */
 async function probeEbml(reader: SliceReader): Promise<AudioTrackState> {
-  // Read the first chunk (almost all WebM files place Tracks within the first few KB before Cluster).
   const initialLen = Math.min(reader.size, 256 * 1024)
   const buf = await reader.slice(0, initialLen)
   const res = scanEbmlBuffer(buf, buf.byteLength, reader.size)
   if (res !== "need-more") return res
 
-  // Tracks wasn't in the first 256 KB; walk Segment children directly via slices (skipping Clusters).
   let pos = 0
   const hdr = await reader.slice(0, Math.min(reader.size, 64))
   const eId = readVintId(hdr, 0, hdr.byteLength)
@@ -304,8 +288,6 @@ function inspectEbmlTracks(buf: Uint8Array, start: number, end: number): AudioTr
   return hasAudio ? "audio" : "none"
 }
 
-// --- Ogg BOS stream inspection ---
-
 async function probeOgg(reader: SliceReader): Promise<AudioTrackState> {
   const buf = await reader.slice(0, Math.min(reader.size, 65536))
   let pos = 0
@@ -323,7 +305,6 @@ async function probeOgg(reader: SliceReader): Promise<AudioTrackState> {
     const bodyStart = pos + 27 + segCount
     const bodyEnd = bodyStart + bodyLen
     if (bodyEnd > buf.byteLength) break
-    // Beginning-Of-Stream (BOS) page declares a logical stream codec.
     if ((headerType & 0x02) !== 0 && bodyLen >= 8) {
       streams++
       const sig = ascii(buf, bodyStart, Math.min(8, bodyLen))

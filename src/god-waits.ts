@@ -1,8 +1,3 @@
-/**
- * Durable God wait lifecycle: tracks one uninterrupted outage per workspace across
- * all eligible queued and carried open notes, survives restarts, retries due notices
- * deterministically, and retires actionable notices when the wait changes or recovers.
- */
 import { ownerOnlyMessage } from "./member.ts"
 import { hide } from "./secret.ts"
 import { get, save } from "./store.ts"
@@ -12,7 +7,6 @@ import { tellChat, waitTiming } from "./waits.ts"
 const MISSES = 3
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim()
 
-/** Clean, safe plain explanation without raw failures or excessive length. */
 function safeWhy(why: string): string {
   const s = oneLine(hide(why))
     .replace(/\b(?:https?|t3(?:code)?):\S+/gi, "(hidden)")
@@ -56,10 +50,6 @@ function waitText(why: string, count: number): string {
   return `${lead} ${base}${/[.!?]$/.test(base) ? "" : "."} ${tail}`
 }
 
-/**
- * Records or continues a God wait episode covering all eligible open notes.
- * Temporary waits post after `waitTiming.delayMs`; owner-only waits post immediately with `asks: true`.
- */
 export function recordGodWait(
   project: string,
   notes: readonly Message[],
@@ -107,7 +97,6 @@ export function recordGodWait(
     save("project", { ...freshP, godWait: gw, godWaitSeq: seq })
   }
 
-  // Keep an already-posted actionable notice pointed at a still-open affected note.
   if (gw.notice) {
     const existing = get("message", gw.notice)
     if (existing) {
@@ -122,14 +111,12 @@ export function recordGodWait(
     }
   }
 
-  // Temporary waits stay silent until `waitTiming.delayMs` has elapsed without a break.
   if (!owner && now - gw.since < waitTiming.delayMs) return
 
   const curP = get("project", project)
   if (!curP || curP.archived || curP.godWait?.seq !== gw.seq || curP.godWait.key !== reasonKey) return
 
   const msgId = gw.notice ?? `waits-${covered[0]!}-${gw.seq}`
-  // Persist the notice ID BEFORE writing the chat message so crashes retry the same ID.
   if (!gw.notice) {
     gw = { ...gw, notice: msgId }
     save("project", { ...curP, godWait: gw })
@@ -141,7 +128,6 @@ export function recordGodWait(
   })
 }
 
-/** Ends the current God wait episode and retires its actionable notice while keeping historical text. */
 export function clearGodWait(project: string): void {
   const p = get("project", project)
   if (!p?.godWait) return

@@ -1,9 +1,6 @@
-/** 16-bit mono PCM WAV encoding and decoding for 16 kHz voice audio. Pure, no browser globals. */
-
 export const SAMPLE_RATE = 16_000
-export const FRAME_SAMPLES = 320 // 20 ms at 16 kHz
+export const FRAME_SAMPLES = 320
 
-/** Converts normalized [-1, 1] Float32 samples into signed 16-bit PCM samples. */
 export function floatToInt16(samples: Float32Array): Int16Array {
   const out = new Int16Array(samples.length)
   for (let i = 0; i < samples.length; i++) {
@@ -14,7 +11,6 @@ export function floatToInt16(samples: Float32Array): Int16Array {
   return out
 }
 
-/** Converts signed 16-bit PCM samples into normalized [-1, 1] Float32 samples. */
 export function int16ToFloat(samples: Int16Array): Float32Array {
   const out = new Float32Array(samples.length)
   for (let i = 0; i < samples.length; i++) {
@@ -23,19 +19,16 @@ export function int16ToFloat(samples: Int16Array): Float32Array {
   return out
 }
 
-/** Encodes mono 16-bit PCM WAV bytes from Float32Array or Int16Array samples. */
 export function encodeWav(samples: Float32Array | Int16Array, sampleRate = SAMPLE_RATE): Uint8Array<ArrayBuffer> {
   const pcm = samples instanceof Int16Array ? samples : floatToInt16(samples)
   const dataBytes = pcm.length * 2
   const buf = new ArrayBuffer(44 + dataBytes)
   const view = new DataView(buf)
 
-  // RIFF chunk descriptor
   writeAscii(view, 0, "RIFF")
   view.setUint32(4, 36 + dataBytes, true)
   writeAscii(view, 8, "WAVE")
 
-  // fmt sub-chunk (PCM = 1, mono = 1, 16-bit)
   writeAscii(view, 12, "fmt ")
   view.setUint32(16, 16, true)
   view.setUint16(20, 1, true)
@@ -45,7 +38,6 @@ export function encodeWav(samples: Float32Array | Int16Array, sampleRate = SAMPL
   view.setUint16(32, 2, true)
   view.setUint16(34, 16, true)
 
-  // data sub-chunk
   writeAscii(view, 36, "data")
   view.setUint32(40, dataBytes, true)
 
@@ -63,7 +55,6 @@ export type DecodedWav = {
   channels: number
 }
 
-/** Decodes a 16-bit PCM (or 32-bit float) WAV buffer into mono Float32 samples. */
 export function decodeWav(input: Uint8Array | ArrayBuffer): DecodedWav {
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input)
   if (bytes.byteLength < 44) throw new Error("WAV file is too short.")
@@ -137,7 +128,6 @@ function readAscii(view: DataView, offset: number, len: number): string {
 
 export const PEAKS_COUNT = 64
 
-/** Computes up to `count` (default 64) integer waveform peaks from 0 to 100 matching server wavMetrics. */
 export function computePeaks(samples: Float32Array, count = PEAKS_COUNT): number[] {
   if (!samples.length || count <= 0) return []
   const bars = Math.min(count, samples.length)
@@ -176,10 +166,6 @@ export type ChosenRecording = {
   peaks?: number[]
 }
 
-/**
- * Chooses 16 kHz mono WAV from kept PCM whenever the AudioWorklet ran (`!whole`);
- * falls back to the browser's original MediaRecorder blob only when `whole` is true (or PCM is empty).
- */
 export function chooseRecording(opts: {
   whole: boolean
   pcm?: Float32Array
@@ -236,15 +222,11 @@ export type WavPieceRange = {
   overlapped: boolean
 }
 
-export const MEDIA_PIECE_MAX_SAMPLES = 120 * SAMPLE_RATE // 120 s = ~3.66 MiB (< 4 MiB server limit & < 24 MB)
-export const MEDIA_PIECE_OVERLAP_SAMPLES = Math.round(0.6 * SAMPLE_RATE) // 0.6 s overlap for clean seam joining
-export const MEDIA_PIECE_MIN_SAMPLES = Math.round(0.15 * SAMPLE_RATE) // >= 0.1 s server minimum
+export const MEDIA_PIECE_MAX_SAMPLES = 120 * SAMPLE_RATE
+export const MEDIA_PIECE_OVERLAP_SAMPLES = Math.round(0.6 * SAMPLE_RATE)
+export const MEDIA_PIECE_MIN_SAMPLES = Math.round(0.15 * SAMPLE_RATE)
 export const MEDIA_PIECE_MAX_COUNT = 200
 
-/**
- * Plans ordered 16 kHz mono WAV pieces for POST /media/<id>/words, each safely under the
- * server's 4 MiB / 130 s piece limit and <= 200 pieces total.
- */
 export function planWavPieces(
   totalSamples: number,
   opts?: { maxSamples?: number; overlapSamples?: number; minSamples?: number; maxPieces?: number },
@@ -270,7 +252,6 @@ export function planWavPieces(
     pos = end
   }
 
-  // Merge a tiny trailing tail (< minSamples) into the previous piece when it fits under 128 s.
   if (pieces.length >= 2) {
     const last = pieces[pieces.length - 1]!
     const prev = pieces[pieces.length - 2]!

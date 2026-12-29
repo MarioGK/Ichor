@@ -1,4 +1,3 @@
-/** Deleting an archived project into the trash, and putting it back. */
 import * as v from "valibot"
 import { parse, vId, vText } from "../asked.ts"
 import type { Orders } from "../orders.ts"

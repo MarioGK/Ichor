@@ -1,6 +1,3 @@
-/**
- * Plain wait, paused, and queue-position sentences for quest status.
- */
 import { RECOVERY_REVIEW_WAIT } from "../recovery-hold.ts"
 import { can } from "../rights.ts"
 import type { Quest, QuestState, WaitCause } from "../types.ts"
@@ -106,7 +103,6 @@ export function behindSentence(nums: number[] | undefined, stuckNums?: number[],
   const ownerSet = new Set((ownerNums ?? []).filter(n => unique.includes(n) && !stuckSet.has(n)))
   const stuck = unique.filter(n => stuckSet.has(n))
   const owner = unique.filter(n => ownerSet.has(n))
-  // Keep under 115 chars so line(say) stays under 160 chars together with `next`.
   const budget = 115
   let text: string
   if (unique.length === 1) {
@@ -214,8 +210,6 @@ export function movedUpPlaceSentence(forN: number): string {
   return clip(`Moved up for quest ${forN}. Gets the next free place.`, 115)
 }
 
-/** A stuck quest keeps the original wait link for delivery verification.
- * Its current blockers can change while that saved link stays the same. */
 export function recoveryWaitLine(q: Quest) {
   const h = q.help
   if (h?.after === undefined) return

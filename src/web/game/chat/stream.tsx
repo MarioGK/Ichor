@@ -1,6 +1,3 @@
-/**
- * Stream builder, gold-item collector, and StreamRows renderer for the God chat.
- */
 import { memo, type ReactNode } from "react"
 import { parseBlocks } from "../../../blocks.ts"
 import { isOwner } from "../../../rights.ts"
@@ -35,14 +32,12 @@ export type GoldItem = {
   detail: string
   targetId: string
   targetType: "msg" | "quest"
-  /** Optional cross-surface route (e.g. a God question living in a quest's dedicated chat). */
   route?: string
   url?: string
   quest?: Quest
   message?: MessageDoc
 }
 
-/** The ids of the owner, when it is the owner who looks. */
 export const ownerIds = (me: Pick<User, "role"> | undefined, users: readonly User[]): ReadonlySet<string> | undefined =>
   isOwner(me) ? new Set(users.filter(u => u.role === "owner").map(u => u.id)) : undefined
 const OWNER: ReadonlySet<string> = new Set(["owner"])
@@ -180,7 +175,6 @@ export function buildChatStream(opts: {
   tasks?: readonly Task[]
   users?: readonly User[]
   settings?: Settings
-  /** The "Fresh start" lines that show. */
   fresh?: readonly Fresh[]
   since?: number
   freshView?: FreshView
@@ -279,8 +273,6 @@ export function buildChatStream(opts: {
     base.push({ kind: "quest", at: latestAt, id: q.id, quest: q, history, latestLine: latest })
   }
 
-  // Carried decisions follow the divider. Only grouping and ordering use its
-  // date, so read marks and the cards themselves keep their original times.
   const placedAt = (b: Base) => Math.max(cut, b.at)
   base.sort((a, b) => placedAt(a) - placedAt(b) || Number(b.kind === "fresh") - Number(a.kind === "fresh")
     || a.at - b.at || a.id.localeCompare(b.id))
@@ -299,7 +291,6 @@ export function buildChatStream(opts: {
   for (const b of base) {
     const dayStr = b.at !== Number.MAX_SAFE_INTEGER ? new Date(placedAt(b)).toDateString() : ""
     if (b.kind === "fresh") {
-      // The line says its own time, so the first day after it needs no header.
       if (!out.length && dayStr) prevDay = dayStr
       out.push({ kind: "fresh", key: `fresh-${b.id}`, at: b.at, line: b.line })
       prevBubble = undefined
@@ -312,7 +303,6 @@ export function buildChatStream(opts: {
     }
 
     if (b.kind === "todo-line") {
-      // A to-do change line must not break bubble grouping.
       out.push({ kind: "todo-line", key: b.message.id, at: b.at, message: b.message })
     } else if (b.kind === "todo-wake") {
       out.push({ kind: "todo-wake", key: b.message.id, at: b.at, message: b.message })
@@ -372,7 +362,6 @@ export function buildChatStream(opts: {
     }
   }
 
-  // A quest has one full line in the chat. A message that names it again shows only a small link.
   const full = new Set(out.flatMap(e => (e.kind === "quest" ? [e.quest.id] : [])))
   const questByN = new Map(quests.map(q => [`${q.project}:${q.n}`, q]))
   for (const e of out) {
@@ -390,7 +379,6 @@ export function buildChatStream(opts: {
   return { stream: out, gold, cut, localBefore: !!view?.localBefore, decisionJump: !!view?.decisionJump }
 }
 
-/** All rows of the chat, in the normal flow of the page: nothing can overlap, and what somebody opened or wrote in a row stays. */
 export const StreamRows = memo(function StreamRows({ entries, renderEntry }: {
   entries: readonly ChatStreamEntry[]
   renderEntry: (entry: ChatStreamEntry) => ReactNode

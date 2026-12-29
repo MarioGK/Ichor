@@ -1,10 +1,3 @@
-/**
- * Trophy Hall (Round 2): a gallery hall of sculpted Relics — NOT a list of cards.
- * Relics come from src/web/game/sigil/relics.ts (base, core by kind of work, crown by first try).
- * The newest relic stands large and lit red in the middle; older relics rest on monthly shelves,
- * several per row even on a phone; tapping any relic lifts it into a Sheet with what it brought,
- * proof, and "Try it". Filters stay on one quiet line; head stays <= 120px on phone.
- */
 import { memo, useCallback, useMemo, useState } from "react"
 import type { Leader, Project, Quest } from "../../types.ts"
 import { feel } from "../effects/feel.ts"
@@ -32,9 +25,7 @@ export type Relic = {
   spec: RelicSpec
   workKind: string
   treasureName: string
-  /** One plain sentence describing what this quest brought to the owner. */
   brought: string
-  /** Campaign name derived from leader field, or Solo. */
   campaign: string
   monthKey: string
   monthLabel: string
@@ -74,13 +65,6 @@ const CORE_RULES: readonly [RegExp, RelicCore][] = [
 
 const CORE_META_BY_ID = new Map(RELIC_CORES_META.map(c => [c.id, c]))
 
-/**
- * Deterministically composes a final Trophy Hall Relic treasure from real quest facts:
- * - core: 1 of 10 large sculptural treasures matching the kind of work.
- * - size: small / medium / large base from quest hardness or real duration.
- * - crown: ONLY for special quests ("streak" for 3+ first-try streak, "great-size" for large, "first-try" when Angel passed at round 1, else "none").
- * - metal: "glass" for streak / standout relics, "steel" for heavy forged quests, "silver" for clean builds.
- */
 export function relicSpecForQuest(
   q: Quest,
   leader: Leader | undefined,
@@ -114,7 +98,6 @@ export function relicSpecForQuest(
   return { core, size, crown, metal }
 }
 
-/** Extracts one crisp sentence without truncating mid-word. */
 export function oneSentence(raw?: string): string {
   const clean = (raw ?? "").replace(/\s+/g, " ").trim()
   if (!clean) return "Delivered and verified live."
@@ -177,7 +160,6 @@ export function buildRelics(opts: {
     })
     .sort((a, b) => (b.ended ?? b.at) - (a.ended ?? a.at) || b.n - a.n)
 
-  // Walk oldest -> newest to compute real consecutive first-try streaks honestly.
   const streakIds = new Set<string>()
   let runStreak = 0
   for (let i = delivered.length - 1; i >= 0; i--) {
@@ -412,7 +394,6 @@ export const TrophyHallView = memo(function TrophyHallView({
 
   return (
     <div className="gt-wrap">
-      {/* Compact Ground Header (<= 112px on phone) + One Quiet Filter Line */}
       <header className="gt-topbar">
         <div className="gt-topbar-row">
           <div className="gt-topbar-left">
@@ -433,7 +414,6 @@ export const TrophyHallView = memo(function TrophyHallView({
           )}
         </div>
 
-        {/* Filters in ONE quiet horizontal line */}
         {allRelics.length > 0 && (campaigns.length > 1 || months.length > 1) && (
           <div className="gt-filter-line">
             {campaigns.length > 1 && (
@@ -482,7 +462,6 @@ export const TrophyHallView = memo(function TrophyHallView({
         )}
       </header>
 
-      {/* Empty Hall */}
       {!filtered.length ? (
         <div className="gt-empty">
           <img className="gt-empty-art" src={emptyUrl} alt="" width={160} height={96} draggable={false} />
@@ -500,7 +479,6 @@ export const TrophyHallView = memo(function TrophyHallView({
         </div>
       ) : (
         <>
-          {/* CENTERPIECE ALTAR — the newest relic stands large and lit red in the middle */}
           {latest && (
             <section className="gt-altar-stage" aria-label="Latest relic">
               <div className="gt-altar-flank" aria-hidden="true" />
@@ -570,7 +548,6 @@ export const TrophyHallView = memo(function TrophyHallView({
             </section>
           )}
 
-          {/* MONTHLY RELIC SHELVES — small sculpted relics, several per row even on phone, tap lifts into Sheet */}
           {groupedByMonth.map(group => (
             <section key={group.monthKey} className="gt-shelf-section" aria-label={group.monthLabel}>
               <header className="gt-shelf-head">
@@ -623,7 +600,6 @@ export const TrophyHallView = memo(function TrophyHallView({
         </>
       )}
 
-      {/* Lifted Relic Sheet: large Relic + what it brought + leader Being + Proof + Try it */}
       <Sheet
         open={!!liftedRelic}
         onClose={() => setLiftedRelic(null)}
@@ -718,7 +694,6 @@ export const TrophyHallView = memo(function TrophyHallView({
   )
 })
 
-/** Live-connected Trophy Hall page drop-in. */
 export function TrophyHall({ project, onBack }: { project: Project; onBack?: () => void }) {
   const { quest, leader, guest } = useLiveSlice(s => ({ quest: s.quest, leader: s.leader, guest: s.me?.role === "guest" }))
   const moreOnServer = useMoreQuests(project.id)

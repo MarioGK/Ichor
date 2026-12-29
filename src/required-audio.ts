@@ -12,8 +12,6 @@ const formats: Record<string, [string, ...string[]]> = {
   webm: ["audio/webm"],
 }
 
-/** Apply the same provider limits before copying and again before MCP upload.
- * Hearing is checked separately against the recipient's actual probe. */
 export function requireAudioFormat(file: SoundFileSpec, model: string, usedCount: number, usedBytes: number) {
   const ext = /\.([a-z0-9]+)$/i.exec(file.name)?.[1]?.toLowerCase()
   const types = ext && Object.hasOwn(formats, ext) ? formats[ext] : undefined

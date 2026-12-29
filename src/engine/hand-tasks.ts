@@ -1,5 +1,3 @@
-/** Store recovery references before settling tasks. A crash must never leave a
- * delivered quest without those references or with a worker still running. */
 import { isDeepStrictEqual } from "node:util"
 import { reserveCheckouts, uncertainCheckout } from "../delivery-retention.ts"
 import { confirmWrite, isUnsaved, save } from "../store.ts"
@@ -20,8 +18,6 @@ export const stopProofs = (list?: Proof[]) => list?.map(pr => active(pr)
 
 export const handChanged = () => new Error("This quest changed while it was being handed over.")
 
-/** Re-read after each storage wait. If another writer removed a reservation
- * while we were waiting, never treat its replacement as proof of our save. */
 export async function saveHandTasks(full: string, current: () => Kept) {
   const deadline = performance.now() + 15_000
   for (;;) {
@@ -50,7 +46,6 @@ export async function saveHandTasks(full: string, current: () => Kept) {
           state: "done", why: undefined, commit: uncertain.includes(t) ? t.commit : full,
           summary: "Finished by hand, together with the rest.", run: finishRun(t.run), check: finishRun(t.check) })
       } else if (quiet) save("task", { ...t, proofs: stopProofs(t.proofs) })
-      // A previous worker may already have marked the task done locally.
       if (isUnsaved("task", t.id)) pending.push(t.id)
     }
     await Promise.all(pending.map(id => confirmWrite("task", id)))

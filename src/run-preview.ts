@@ -21,7 +21,6 @@ function explain(run: ReturnType<typeof nextRunDetails>, days: number[]): string
   return notes.join(" ")
 }
 
-/** Chain the same calculation as nextRun, retaining the winning civil minute for each explanation. */
 export function previewRuns(when: When, tz: string, after: number): { at: number; note?: string }[] {
   const runs = []
   for (let i = 0; i < 3; i++) {

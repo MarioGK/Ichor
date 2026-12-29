@@ -1,5 +1,3 @@
-/* Scoped dark styles for proactive God notices on existing chat text rows. */
-
 .gchat-msg[data-notice] {
   min-width: 0;
   max-width: 100%;

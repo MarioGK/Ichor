@@ -10,7 +10,6 @@ const namespace = "first_eta"
 const observations = () => privateTable<FirstEta>(namespace)
 const positive = (n: number) => Number.isSafeInteger(n) && n > 0
 
-// Copy only presentation fields, including when reading an older estimator's record.
 function observation(value: FirstEta | undefined, id: string): FirstEta | undefined {
   if (!value || value.quest !== id) return
   const { middleMin, upperMin, start, target, version, at, source } = value
@@ -35,7 +34,6 @@ function exists(id: string) {
     && !deletedQuests().has(id) && get("quest", id)?.id === id
 }
 
-/** Trusted audit only. Never infer historical evidence from the current quest. */
 export function firstEta(quest: string): FirstEta | undefined {
   if (exists(quest)) return observation(observations().get(quest), quest)
 }
@@ -59,7 +57,6 @@ export async function recordFirstEta(value: FirstEta): Promise<FirstEta | undefi
     const winner = await createPrivateOnce(namespace, id, candidate)
     if (exists(id)) return observation(winner, id)
   } finally {
-    // Permanent deletion may have found no row while the create was in flight.
     forgetDeletedEta(id)
   }
 }

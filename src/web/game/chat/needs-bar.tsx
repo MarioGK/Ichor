@@ -1,6 +1,3 @@
-/**
- * Viewport-aware NeedsBar, DayMark calendar boundary, and Attachment wrapper.
- */
 import { memo, useEffect, useMemo, useState, type RefObject } from "react"
 import type { Media } from "../../../types.ts"
 import { needsLabel } from "../../counts.ts"
@@ -11,11 +8,6 @@ import type { QuestRunEntry } from "../../voice-message.tsx"
 import { Glyph } from "../kit.tsx"
 import type { GoldItem } from "./stream.tsx"
 
-/**
- * Tracks which gold items are currently NOT visible on screen inside `scrollRef` using native IntersectionObserver
- * (zero forced getBoundingClientRect reflows during scroll).
- * NeedsBar receives only off-screen items so it disappears whenever the gold question/quest itself is in view.
- */
 export function useOffscreenGold(
   scrollRef: RefObject<HTMLDivElement | null>,
   items: readonly GoldItem[],
@@ -63,7 +55,6 @@ export function useOffscreenGold(
     )
 
     const attach = () => {
-      // Remove disconnected targets first so unmounted windowed items count as offscreen.
       for (const [el, id] of byEl) {
         if (!el.isConnected) {
           io.unobserve(el)
@@ -106,7 +97,6 @@ export function useOffscreenGold(
   return useMemo(() => items.filter(it => !visibleIds.has(it.id)), [items, visibleIds])
 }
 
-/** Self-contained viewport-aware NeedsBar: isolates IntersectionObserver state so scrolling never re-renders the chat stream. */
 export const OffscreenNeedsBar = memo(function OffscreenNeedsBar({
   scrollRef,
   items,
@@ -116,7 +106,6 @@ export const OffscreenNeedsBar = memo(function OffscreenNeedsBar({
 }: {
   scrollRef: RefObject<HTMLDivElement | null>
   items: readonly GoldItem[]
-  /** Total needs-you count for this chat from src/web/counts.ts (scope.needsYou). */
   total?: number
   onJump: (item: GoldItem) => void
   className?: string
@@ -127,7 +116,6 @@ export const OffscreenNeedsBar = memo(function OffscreenNeedsBar({
 
 export type NeedsBarProps = {
   items: readonly GoldItem[]
-  /** Shared total from src/web/counts.ts (scope.needsYou) so the gold badge always matches every other page even when some items are on screen. */
   total?: number
   onJump: (item: GoldItem) => void
   className?: string

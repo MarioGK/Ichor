@@ -16,8 +16,6 @@ ul, ol { list-style: none }
 .dim { color: var(--dim) } .ask { color: var(--ask) }
 .icon { flex: none }
 
-/* --- What can be pressed and written in --- */
-
 button, .button, input, select, textarea {
   font: inherit; color: inherit; background: var(--plate-2); border: 1px solid var(--seam-2);
   border-radius: var(--round); padding: var(--space-2) var(--space-3); min-height: var(--tap)
@@ -40,7 +38,6 @@ button:disabled, .go:disabled { background: var(--plate-2); border-color: var(--
 .field-saved { position: absolute; right: 10px; top: 50%; translate: 0 -50%; pointer-events: none; font-size: var(--size-1); font-weight: 600; color: var(--done); background: var(--plate); padding: var(--space-hair) var(--space-2); border-radius: var(--round) }
 .field-wrap[data-lines] .field-saved { top: auto; bottom: 8px; translate: none }
 [data-armed] { border-color: var(--bright) !important; color: var(--bright) }
-/* Keep the entire tap area, including when only the glyph is visible. */
 button:is(.icon-button, .send), button:is(.icon-button, .send):disabled {
   background: transparent; border: 0; box-shadow: none; color: var(--text-2);
   width: var(--tap); height: var(--tap); min-height: var(--tap); padding: 0; flex: none;
@@ -73,8 +70,6 @@ fieldset { border: 0; display: flex; flex-wrap: wrap; gap: var(--space-1) var(--
 .why { color: var(--ask); font-size: var(--size-3); overflow-wrap: anywhere }
 .count { display: inline-grid; place-items: center; min-width: 19px; height: 19px; padding: 0 var(--space-1); border-radius: var(--round); background: var(--ask); color: var(--gold-ink); font-size: var(--size-1); font-weight: 750; font-variant-numeric: tabular-nums }
 
-/* --- The frame --- */
-
 .app { position: relative; display: grid; grid-template-columns: clamp(222px, 17vw, 264px) minmax(0, 1fr) clamp(370px, 32vw, 488px); grid-template-rows: minmax(0, 1fr); height: 100dvh }
 .app:not([data-page=chat]), .app[data-view=quest] { grid-template-columns: clamp(222px, 17vw, 264px) minmax(0, 1fr) }
 .rail, main, aside { display: flex; flex-direction: column; min-width: 0; min-height: 0 }
@@ -88,8 +83,6 @@ aside { border-left: 1px solid var(--seam) }
 .back.always { display: inline-flex }
 .page, .panel { flex: 1; overflow-y: auto; padding: var(--space-4); overscroll-behavior: contain }
 .panel { padding: var(--space-3) }
-
-/* --- The menu --- */
 
 .rail > header { display: flex; align-items: center; justify-content: space-between; min-height: 48px; padding: env(safe-area-inset-top) var(--space-3) 0 var(--space-2) }
 .wordmark { display: flex } .wordmark img { height: auto }
@@ -127,8 +120,6 @@ aside { border-left: 1px solid var(--seam) }
 .logo-tile[data-plate=light] { background: var(--text); border: 1px solid var(--text-2); padding: max(var(--space-half), calc(var(--logo-s, calc(var(--space-6) + var(--space-2))) * .12)) }
 .logo-tile[data-plate=dark] { background: var(--plate-2); border: 1px solid color-mix(in srgb, var(--ground) 18%, transparent); padding: max(var(--space-half), calc(var(--logo-s, calc(var(--space-6) + var(--space-2))) * .12)) }
 .board-brand { flex: none; display: inline-flex; align-items: center; justify-content: center }
-
-/* --- The chat --- */
 
 .scroller { position: relative; flex: 1; min-height: 0 }
 .chat { position: absolute; inset: 0; overflow-y: auto; overscroll-behavior: contain }
@@ -182,7 +173,6 @@ aside { border-left: 1px solid var(--seam) }
 .note-open { color: var(--ask) } .note-failed { color: var(--bright); font-weight: 650 } .note-failed::before { content: ""; display: inline-block; width: 9px; height: 9px; background: currentColor; clip-path: polygon(14% 0%, 50% 36%, 86% 0%, 100% 14%, 64% 50%, 100% 86%, 86% 100%, 50% 64%, 14% 100%, 0% 86%, 36% 50%, 0% 14%); margin-right: 5px; vertical-align: -0.05em }
 
 .md { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); width: 100%; min-width: 0; max-width: 100%; overflow-wrap: anywhere; justify-items: stretch }
-/* As large as this device wants to read it (device.ts). */
 .md { font-size: calc(1em * var(--read, 1)) }
 .md p { white-space: pre-wrap } .md ul { list-style: none; display: grid; gap: var(--space-1) } .md ul li { position: relative; padding-left: var(--space-4) } .md ul li::before { content: ""; position: absolute; left: 2px; top: .62em; width: 5px; height: 5px; background: var(--blood); rotate: 45deg }
 .md ol { list-style: decimal; padding-left: var(--space-5); display: grid; gap: var(--space-1) }
@@ -190,8 +180,6 @@ aside { border-left: 1px solid var(--seam) }
 .md pre { background: var(--plate); border: 1px solid var(--seam); border-radius: var(--round); padding: var(--space-2) var(--space-3); overflow-x: auto; max-width: 100% } .md pre code { background: none; padding: 0; overflow-wrap: normal; white-space: pre; font-size: var(--size-2) }
 [data-from=me] .md code, [data-from=them] .md code { background: color-mix(in srgb, var(--ground) 22%, transparent) }
 .mention { color: var(--bright); font-weight: 650 }
-
-/* --- Rich chat blocks: tables, charts, quest cards, pictures and workspace logo --- */
 
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0 }
 
@@ -256,8 +244,6 @@ a.md-quest-ref:hover { border-color: var(--seam-2); background: var(--raise) }
 .hello .archive-list { width: min(100%, 420px); text-align: left; margin-top: 6px }
 .center { overflow-y: auto; grid-column: 2 / -1 }
 
-/* --- The composer --- */
-
 .say { position: relative; flex: none; width: min(712px, calc(100% - 28px)); margin: 0 auto 14px; display: grid; gap: var(--space-1) }
 .write { display: flex; align-items: flex-end; gap: var(--space-1); border-top: 1px solid var(--seam-2); padding-block: var(--space-1); transition: border-color var(--move); contain: layout style }
 .write:focus-within { border-color: var(--bright) }
@@ -273,9 +259,6 @@ button.send:enabled { color: var(--bright) }
 .mentions { position: absolute; bottom: calc(100% + 6px); left: 0; min-width: 210px; max-width: 100%; background: var(--raise); border: 1px solid var(--seam-2); border-radius: var(--round); padding: var(--space-1); box-shadow: 0 10px 28px var(--shadow); z-index: 5 }
 .mentions button { width: 100%; justify-content: flex-start; background: none; border-color: transparent } .mentions [aria-selected=true] button { background: var(--blood); color: var(--text) }
 .drop { position: fixed; inset: 10px; z-index: 30; display: grid; place-items: center; background: color-mix(in srgb, var(--ground) 82%, transparent); border: 2px dashed var(--blood); border-radius: var(--round); font-size: var(--size-5); font-weight: 650; pointer-events: none }
-
-/* --- Quests --- */
-
 
 .board-quests { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3) }
 .board-quests > .quest { content-visibility: auto; contain-intrinsic-size: auto 300px }
@@ -293,7 +276,6 @@ button.send:enabled { color: var(--bright) }
 .quest[data-chosen][data-needs] { border-color: var(--ask); box-shadow: 0 0 0 2px var(--ask), 0 10px 26px -14px color-mix(in srgb, var(--ask) 65%, transparent) }
 .chat .quest { width: min(100%, 480px); align-self: flex-start }
 
-/* Distinct look for each quest state: shape, surface, border, colour and words. */
 .quest[data-state=posted] { border-style: dashed; border-color: var(--seam-2) }
 
 .quest[data-state=planning] { border-color: color-mix(in srgb, var(--blood) 38%, var(--seam-2)) }
@@ -312,7 +294,6 @@ button.send:enabled { color: var(--bright) }
 
 .quest[data-state=stopped] { background: color-mix(in srgb, var(--plate) 65%, var(--ground)); border-color: var(--seam) }
 
-/* The owner-action states stand out most. */
 .quest[data-state=asking], .quest[data-state="push?"], .quest[data-state=stuck] { border-color: color-mix(in srgb, var(--ask) 62%, var(--seam)) }
 .quest[data-needs] { border-width: 1.5px; border-color: var(--ask); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ask) 28%, transparent), 0 10px 26px -16px color-mix(in srgb, var(--ask) 55%, transparent) }
 .quest[data-state=stuck] { box-shadow: inset 4px 0 0 var(--blood) }
@@ -359,8 +340,6 @@ button.send:enabled { color: var(--bright) }
 .agent-open:hover { color: var(--text); text-decoration: underline; text-underline-offset: 2px }
 .quiet-open { opacity: .82 }
 .quiet-open:hover { opacity: 1 }
-
-/* --- The Way --- */
 
 .way { background: var(--ground); border: 1px solid var(--seam); border-radius: var(--round); padding: var(--space-2) var(--space-3); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2) }
 .way[data-large] { background: var(--ground); border-radius: var(--round); padding: var(--space-3); gap: var(--space-2) }
@@ -448,8 +427,6 @@ button.send:enabled { color: var(--bright) }
 .way-hint { font-size: var(--size-2); color: var(--dim); overflow-wrap: anywhere; white-space: pre-wrap }
 .way-hint b { color: var(--text); font-weight: 600 }
 
-/* --- The Party & Judge Rounds --- */
-
 .party-box { display: grid; gap: var(--space-1) }
 .section-label { display: flex; justify-content: space-between; align-items: baseline; font-size: var(--size-1); font-weight: 650; letter-spacing: .05em; text-transform: uppercase; color: var(--dim); padding: 0 var(--space-half) }
 .section-label small { font-size: var(--size-1); text-transform: none; letter-spacing: 0; font-weight: 500 }
@@ -497,8 +474,6 @@ button.send:enabled { color: var(--bright) }
 .rounds[data-large] .round-detail { background: var(--plate); padding: var(--space-3); font-size: var(--size-3) }
 .rounds[data-large] .round-reasons li { background: var(--plate); padding: var(--space-2) var(--space-3) }
 
-/* --- One quest page --- */
-
 .questpage { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column }
 .agentpage { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden }
 .qp-back { display: inline-flex; align-items: center; gap: var(--space-1); padding: var(--space-1) var(--space-2) var(--space-1) var(--space-2); min-height: 36px; margin-left: -6px; font-size: var(--size-3); font-weight: 600; color: var(--text) }
@@ -526,8 +501,6 @@ button.send:enabled { color: var(--bright) }
 .qp-commit-link, .quest-commit-link, .task-commit-link { text-decoration: none; color: inherit }
 .qp-commit-link:hover code, .quest-commit-link:hover code, .task-commit-link:hover code { border-color: var(--blood); color: var(--bright) }
 
-/* --- Leaders --- */
-
 .leader > header { display: flex; gap: var(--space-3); align-items: center } .leader > header > div { flex: 1; min-width: 0; display: grid }
 .leader header input { background: none; border-color: transparent; padding: var(--space-hair) var(--space-2); min-height: 0; margin-left: -6px; text-overflow: ellipsis } .leader header input:hover, .leader header input:focus { border-color: var(--seam-2) }
 .leader header .field-wrap:first-child input { font-weight: 650; font-size: var(--size-4) } .leader header .field-wrap + .field-wrap input { font-size: var(--size-4); color: var(--dim) }
@@ -535,8 +508,6 @@ button.send:enabled { color: var(--bright) }
 .xp { height: 6px; border-radius: var(--round); background: var(--seam); overflow: hidden } .xp i { display: block; height: 100%; background: linear-gradient(90deg, var(--blood-deep), var(--blood), var(--blood-bright)); transition: width var(--move) }
 .known summary, .rent summary, .tier summary { cursor: pointer; font-size: var(--size-2); color: var(--dim); min-height: 28px; padding-top: var(--space-1) } .known summary span { margin-left: var(--space-1) }
 .known li { display: flex; gap: var(--space-2); align-items: flex-start; justify-content: space-between; border-top: 1px solid var(--seam); padding: var(--space-2) 0 } .known li > div { display: grid; gap: var(--space-half); min-width: 0; font-size: var(--size-3) } .known li button { font-size: var(--size-2); min-height: 30px; padding: var(--space-half) var(--space-2) }
-
-/* --- Servers and settings --- */
 
 .column { max-width: 860px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-6); padding-bottom: var(--space-4) }
 .column.form { max-width: 620px }
@@ -562,8 +533,6 @@ button.send:enabled { color: var(--bright) }
 .chips li { display: flex; align-items: center; gap: var(--space-half); background: var(--raise); border-radius: var(--round); padding: var(--space-hair) var(--space-1) var(--space-hair) var(--space-3); font-size: var(--size-2); overflow-wrap: anywhere } .chips .icon-button { width: 26px; height: 26px }
 .people { display: grid; gap: var(--space-2) } .people li { display: flex; align-items: center; gap: var(--space-3) } .people li > span:nth-child(2) { display: grid; flex: 1; min-width: 0 } .people b { font-weight: 600 } .people small { overflow-wrap: anywhere }
 
-/* --- Before there is anything, and what comes over everything --- */
-
 .gate { height: 100dvh; display: grid; align-content: center; justify-items: center; gap: var(--space-4); padding: var(--space-5); text-align: center; overflow-y: auto }
 .gate h1 { font-size: var(--size-6); font-weight: 600; letter-spacing: .34em; margin-right: -.34em } .gate p { color: var(--dim); max-width: 34ch } .gate .button { min-height: 46px; padding: 0 var(--space-5); font-size: var(--size-4) }
 .notices { position: fixed; z-index: 35; left: 50%; translate: -50%; top: calc(68px + env(safe-area-inset-top)); width: max-content; max-width: min(460px, calc(100vw - 20px)); display: grid; gap: var(--space-1); justify-items: center; pointer-events: none }
@@ -581,7 +550,6 @@ button.send:enabled { color: var(--bright) }
 .share-pics img { width: 52px; height: 52px; object-fit: cover; border-radius: var(--round); border: 1px solid var(--seam) }
 .share-list { flex: 1; min-height: 0; overflow-y: auto; display: grid; gap: var(--space-half) }
 .share .orders { justify-content: flex-end }
-/* --- Not so wide: the board takes the place of the chat --- */
 
 @media (max-width: 1179px) {
   .app, .app:not([data-page=chat]), .app[data-view=quest] { grid-template-columns: clamp(208px, 24vw, 246px) minmax(0, 1fr) }
@@ -590,8 +558,6 @@ button.send:enabled { color: var(--bright) }
   [data-view=board] aside { display: flex } [data-view=board] > main { display: none }
   aside .back { display: inline-flex }
 }
-
-/* --- A phone: one thing at a time --- */
 
 @media (max-width: 759px) {
   .app, .app:not([data-page=chat]), .app[data-view=quest] { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto }
@@ -610,14 +576,9 @@ button.send:enabled { color: var(--bright) }
 
   .tabbar .count { position: absolute; top: 3px; left: calc(50% + 6px) }
   .tabbar .tab-dot { position: absolute; top: 8px; left: calc(50% + 10px); width: 7px; height: 7px; rotate: 45deg; background: var(--ask); box-shadow: 0 0 8px color-mix(in srgb, var(--ask) 70%, transparent) }
-  /* WebKit can report zero or the pre-keyboard height for 100dvh while typing. */
   .app:has(.gchat textarea:focus) { height: var(--vv-height, 100dvh); max-height: 100% }
-  /* The folder editor fits the visible rectangle, including Safari's pan.
-     Keep its outer page sized to the layout viewport throughout the edit. */
   .app:has(.folder-editor) { height: 100% }
   .app:has(.write:focus-within, input:not([type=checkbox], [type=radio], [type=range]):focus, textarea:focus) .tabbar { display: none }
-  /* Keep the same grid row when focus leaves a field. Otherwise WebKit
-     moves Save and Cancel between touchend and the click at that spot. */
   .app:has(.folder-editor :is(textarea, input):focus) .tabbar { display: grid; visibility: hidden }
   .rail footer { padding-bottom: var(--space-2) }
   .stream { padding: var(--space-3) var(--space-3) var(--space-3) }
@@ -648,8 +609,6 @@ button.send:enabled { color: var(--bright) }
   .saved-line a { display: inline-flex; align-items: center; min-height: 44px; padding: var(--space-2) var(--space-half); vertical-align: middle; max-width: 100% }
 }
 
-/* --- Outbox and calm notices --- */
-
 .notices .calm { border-color: var(--seam-2) }
 .outbox { display: grid; gap: var(--space-1); min-width: 0; max-width: 100%; max-height: min(220px, 30dvh); overflow-y: auto; overflow-x: hidden }
 .outbox li { display: flex; align-items: center; gap: var(--space-2); min-width: 0; max-width: 100%; background: var(--plate); border: 1px solid var(--seam); border-radius: var(--round); padding: var(--space-2) }
@@ -665,8 +624,6 @@ button.send:enabled { color: var(--bright) }
   .outbox li[data-wrong] { flex-wrap: wrap }
   .outbox-actions { margin-left: auto }
 }
-
-/* --- Open notes, archived spaces and God memory --- */
 
 .open-notes-section { display: grid; gap: var(--space-3) }
 .open-notes-section:not(:first-child) > .group-head { margin-top: var(--space-3) }
@@ -713,8 +670,6 @@ button.send:enabled { color: var(--bright) }
   .chatpane > .outbox { width: calc(100% - 16px); margin-bottom: 6px }
 }
 
-/* --- Workspace logo settings --- */
-
 .logo-previews { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2) }
 .logo-preview { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3); border-radius: var(--round); border: 1px solid var(--seam); min-width: 0 }
 .logo-preview[data-ground=light] { background: var(--text); color: var(--raise); border-color: var(--text-2) }
@@ -747,13 +702,10 @@ button.send:enabled { color: var(--bright) }
   .logo-previews { grid-template-columns: 1fr }
 }
 
-/* --- Notifications on this device --- */
-
 .notify-section .switch, .notify-section .orders button { min-height: var(--tap) }
 .notify-section .two > label { min-width: 0 }
 .notify-section input[type=time] { font-size: var(--size-4); min-height: var(--tap); min-width: 0 }
 
-/* Touch targets of at least 44 px and >= 16 px inputs on phones and touch devices. */
 @media (max-width: 759px), (pointer: coarse) {
   input, textarea, select, .write textarea, .leader header input, .leader header .field-wrap + .field-wrap input { font-size: var(--size-4) }
   button, .button, select, input:not([type=checkbox], [type=radio], [type=range]), .write textarea { min-height: var(--tap) }
@@ -762,7 +714,6 @@ button.send:enabled { color: var(--bright) }
   .qp-back, .row-page, .more-btn, .round-mark, .logo-upload-bar button, .leader-archive button, .known li button, .outbox-actions button, .notices button, .quest .open { min-height: var(--tap) }
   .quest-title-link, .archive-list a { display: inline-flex; align-items: center; min-height: var(--tap) }
   .way-close, .chips .icon-button, .notices .notice-dismiss { width: var(--tap); height: var(--tap); min-height: var(--tap) }
-  /* Not flex, which would take away the triangle that says it opens. */
   .known summary, .rent summary, .tier summary, .archived-fold > summary { min-height: var(--tap); padding-block: var(--space-3) }
   .leader header input { min-height: var(--tap); padding-top: var(--space-2); padding-bottom: var(--space-2) }
 }

@@ -1,4 +1,3 @@
-/** Health reports are diagnostic only. A worker cannot use them to claim capacity or release work. */
 export type MachineMetrics = {
   at: number
   roundTripMs: number

@@ -1,5 +1,3 @@
-/** Only reuse final proxy answers when the uploaded WAV contains the same speech.
- * A take id locates candidates, never authorizes text supplied by the page. */
 import { createHash } from "node:crypto"
 import { joinParts } from "./seam.ts"
 import { hide } from "./secret.ts"
@@ -17,7 +15,6 @@ export function rememberPiece(by: string, project: string | undefined, take: str
   const id = key(by, project, take)
   const pieces = results.get(id)?.pieces ?? new Map<number, Piece>()
   pieces.set(n, { start, length: (bytes.length - 44) / 2, digest: digest(bytes), text })
-  // Evict an unusually large take as a whole. The stored file can always be transcribed again.
   let chars = 0
   for (const piece of pieces.values()) chars += piece.text.length
   if (chars > 500_000) { results.delete(id); return }
@@ -29,7 +26,6 @@ export function recordingWords(by: string, project: string | undefined, take: st
   const entry = results.get(key(by, project, take))
   if (!entry || Date.now() - entry.at > 30 * 60_000 || bytes.length < 44 || bytes.length % 2 || bytes.byteOffset % 2) return
   const pcm = new Int16Array(bytes.buffer, bytes.byteOffset + 44, (bytes.length - 44) / 2)
-  // Only the recorder's canonical 16 kHz WAV. The cutter can leave quiet gaps and pad the last frame.
   if (digest(encodeWav(pcm)) !== digest(bytes)) return
   const parts = []
   let end = 0

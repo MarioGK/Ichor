@@ -343,8 +343,6 @@ export const AnswerHistory = memo(function AnswerHistory({ turns, updated, proje
 }) {
   const [full, setFull] = useState(false)
   let seenReviews = 0
-  // Earlier exchanges are already in reading order. Expand in place for the
-  // full explanations, sources and old proposals, without duplicating turns.
   const history = <div className="brain-turns">
     {full && <small>Last saved · {short(updated)}</small>}
     {turns.map((turn, i) => {

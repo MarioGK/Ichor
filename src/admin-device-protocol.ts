@@ -33,7 +33,6 @@ export function deviceValue(field: DeviceField, value: unknown): value is Device
   return Object.hasOwn(choices, field) && choices[field].includes(value)
 }
 
-// Content revision for one enabled field. Sibling preferences never cross the socket.
 export const deviceRevision = (field: DeviceField, value: DeviceValue) => JSON.stringify([field, value])
 export function deviceRequest(x: unknown): x is DeviceRequest {
   if (!x || typeof x !== "object" || Array.isArray(x)) return false
@@ -89,8 +88,6 @@ export function quietRequest(x: unknown): x is QuietRequest {
     r.kind === "apply" && quietRevisionMatches(r.expectedRevision) && quietPair(r.value)
 }
 
-// JSON.parse silently keeps the last occurrence of a repeated key. Count member
-// separators outside strings before and after parsing, including nested objects.
 export function repeatedKeys(raw: string, parsed: object) {
   const members = (json: string) => json.replace(/"(?:[^"\\]|\\.)*"/g, "").split(":").length
   return members(raw) !== members(JSON.stringify(parsed))

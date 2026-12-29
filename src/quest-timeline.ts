@@ -1,4 +1,3 @@
-/** Pure quest timeline builder and passage matcher shared by the server and the quest page (no store or React imports). */
 import { isTechnicalHold } from "./recovery-hold.ts"
 import { visibleMarkdown } from "./cite.ts"
 import { overAt } from "./clock.ts"
@@ -10,19 +9,12 @@ export type DecisionAction = QuestDecision["action"]
 export type DecisionRoleKey = "global-owner" | "project-owner" | "member"
 
 export type TimelineDecision = {
-  /** Saved display name recorded at acceptance (never derived from a raw ID). */
   name: string
-  /** Role recorded at acceptance, when known. */
   role?: string
-  /** Stable role key for styling and assertions. */
   roleKey?: DecisionRoleKey
-  /** Plain-English label for the accepted decision action. */
   action: string
-  /** Raw decision action key for styling and assertions. */
   rawAction: DecisionAction
-  /** Accepted event timestamp (server epoch ms). */
   at: number
-  /** Deterministic readable server date/time string in UTC. */
   timeLabel: string
 }
 
@@ -59,7 +51,6 @@ const SERVER_TIME_FORMAT = new Intl.DateTimeFormat("en-US", {
   timeZone: "UTC",
 })
 
-/** Format an epoch timestamp as a deterministic, readable server date and time in UTC. */
 export function formatServerTime(at: number): string {
   const date = new Date(at)
   if (!Number.isFinite(at) || Number.isNaN(date.getTime())) return ""
@@ -133,10 +124,6 @@ function parseDecision(raw: RawDecision | undefined, at: number): TimelineDecisi
   }
 }
 
-/**
- * Return the decision action key that a lifecycle milestone duplicates at the same timestamp.
- * Publication (`pushing`) and deployment (`delivered`) never collapse into release approval (`push`).
- */
 function milestoneDecisionActions(what: TimelineEvent["what"]): readonly DecisionAction[] {
   switch (what) {
     case "go": return ["go"]
@@ -258,7 +245,6 @@ export function buildTimeline(
             : e.cause === "git" && isTechnicalHold(e.why) ? "Repair on hold"
             : e.cause === "git" ? "Waiting for the project storage"
             : "Waiting"
-          // The heading already describes the owner wait without assuming who is reading.
           if (e.cause !== "owner") plainWhy = eventReason(e as Happened, tasks)
           break
         case "on": text = "Wait is over"; break
@@ -269,8 +255,6 @@ export function buildTimeline(
         default: text = "Quest updated"; break
       }
 
-      // Collapse a decision event with its matching lifecycle milestone at the same timestamp
-      // so each accepted decision appears once.
       if (decision) {
         const dupIdx = items.findIndex(prev =>
           prev.at === e.at && !prev.decision && decisionMatchesMilestone(decision.rawAction, prev.kind),
@@ -366,7 +350,6 @@ export function buildTimeline(
 const CUT_SPLIT = /(?:\r?\n\[\.\.\.\]\r?\n| \[\.\.\.\] )/
 const normSpace = (s: string) => s.replace(/\s+/g, " ").trim()
 
-/** Matches a cited passage against one already-rendered visible entry, supporting whitespace normalization and `[...]` cuts. */
 function matchesVisible(passage: string, visible: string): boolean {
   const trimmed = passage.trim()
   const hay = normSpace(visible)
@@ -385,7 +368,6 @@ function matchesVisible(passage: string, visible: string): boolean {
   return false
 }
 
-/** Visible text of one rendered timeline row, keeping plain text literal and converting Markdown reasons via visibleMarkdown. */
 function timelineItemVisible(item: TimelineItem): string {
   const parts: string[] = []
   if (item.decision?.timeLabel) parts.push(item.decision.timeLabel)
@@ -400,7 +382,6 @@ function timelineItemVisible(item: TimelineItem): string {
   return parts.filter(p => p.trim().length > 0).join("\n")
 }
 
-/** True when `passage` matches a visible timeline item or legacy undated finding (arguments are already member-filtered). */
 export function matchesTimeline(
   passage: string,
   q: Quest,

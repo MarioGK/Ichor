@@ -1,9 +1,3 @@
-/**
- * Game-HUD History page: answers "are we getting faster?", "where does the time go?",
- * "what goes wrong most?", and "what could be better?" with interactive SVG charts + tooltips,
- * followed by the full accessible single-quest table below.
- * Drop-in compatible with src/web/history.tsx (HistoryPage, HistoryView, HistoryTable, TimeBar).
- */
 import { passedFirstTry } from "./glance.ts"
 import historyCss from "./history.css" with { type: "text" }
 import attributionCss from "./quest/attribution.css" with { type: "text" }
@@ -46,7 +40,6 @@ const groupLabel: Record<Exclude<CountGroup, "done">, string> = {
   you: "Needs you",
 }
 
-/** User-facing phase name: the owner renamed judging to "With the Angel". */
 function partLabel(p: Part): string {
   return p === "judging" ? "With the Angel" : partWords[p]
 }
@@ -60,7 +53,6 @@ function angelWords(s: string): string {
 
 const isFinished = (state: QuestState) => state === "delivered" || state === "stopped"
 
-/** Short readable form of provider/model:effort, e.g. "opus (high)". */
 export function formatModelName(model?: string): string {
   if (!model) return ""
   const slash = model.indexOf("/")
@@ -130,10 +122,6 @@ function whoLabel(who: Who, n?: number): string {
 export type PartEntry = { part: Part; minutes: number; raw: number; pct: number }
 export type PartBreakdown = { total: number; scale: 1 | 10; entries: PartEntry[] }
 
-/**
- * Allocates displayed minutes across active parts using largest-remainder rounding so the parts
- * in the bar's text always add up to the quest's total minutes, and small real parts stay visible.
- */
 export function allocateParts(p: Past): PartBreakdown {
   const nonNoise = PARTS.filter(k => p.parts[k] >= 0.01)
   const active = nonNoise.length ? nonNoise : PARTS.filter(k => p.parts[k] > 0)
@@ -185,15 +173,10 @@ export function allocateParts(p: Past): PartBreakdown {
   return { total: totalTicks / scale, scale, entries }
 }
 
-/** Plain-text minute breakdown for screen readers and checks: the parts add up to the whole. */
 export function barSummaryText(bd: PartBreakdown): string {
   const list = bd.entries.map(e => `${partLabel(e.part)} ${fmtExactMin(e.minutes)}`).join(", ")
   return `Total ${fmtExactMin(bd.total)}: ${list}.`
 }
-
-// ==========================================================================
-// REAL ANALYTICS HELPERS (speed verdict, time shares, actionable insights)
-// ==========================================================================
 
 type SpeedVerdict = {
   tone: Tone
@@ -301,7 +284,6 @@ function computeImprovements(data: History, split: { sampleCount: number; totalM
   const ideas: ImprovementIdea[] = []
   if (!data.quests.length) return ideas
 
-  // 1. Biggest non-building time sink in the last 10 quests
   const waitParts: Part[] = ["owner", "room", "quest", "repairing", "other"]
   const topSink = split.slices
     .filter(s => waitParts.includes(s.part) && s.pct >= 8)
@@ -348,7 +330,6 @@ function computeImprovements(data: History, split: { sampleCount: number; totalM
     }
   }
 
-  // 2. Top recurring retry/loss cause
   const topReason = data.reasons[0]
   if (topReason && topReason.count >= 1) {
     const causeHint: Record<Reason["cause"], string> = {
@@ -366,7 +347,6 @@ function computeImprovements(data: History, split: { sampleCount: number; totalM
     })
   }
 
-  // 3. Multi-round Angel overhead
   if (data.last && data.last.count > 0) {
     const avgRounds = data.last.rounds / data.last.count
     if (avgRounds >= 1.5) {
@@ -393,10 +373,6 @@ function computeImprovements(data: History, split: { sampleCount: number; totalM
 
   return ideas.slice(0, 3)
 }
-
-// ==========================================================================
-// SVG PATTERNS & SWATCHES (accessible across dark, light, greyscale, high-contrast)
-// ==========================================================================
 
 function PatternDefs({ prefix }: { prefix: string }) {
   return (
@@ -450,10 +426,6 @@ function Swatch({ part, prefix }: { part: Part; prefix: string }) {
   )
 }
 
-// ==========================================================================
-// CHART 1: ARE WE GETTING FASTER? (Interactive SVG duration trend + medians)
-// ==========================================================================
-
 function SpeedTrendChart({
   data,
   selectedId,
@@ -463,7 +435,6 @@ function SpeedTrendChart({
   selectedId?: string
   onPickQuest: (q: Past) => void
 }) {
-  // Oldest -> newest across the last 20 finished quests so the eye reads time left-to-right.
   const series = useMemo(() => [...data.quests.slice(0, 20)].reverse(), [data.quests])
   const lastCount = Math.min(10, series.length)
   const splitIndex = Math.max(0, series.length - lastCount)
@@ -506,7 +477,6 @@ function SpeedTrendChart({
           role="img"
           aria-label={`Quest duration trend for the last ${series.length} finished quests. ${data.last ? `Recent median ${fmtDuration(data.last.medianMinutes)}.` : ""}`}
         >
-          {/* Horizontal grid lines + minute ticks */}
           {ticks.map(t => {
             const y = yOf(t)
             return (
@@ -519,7 +489,6 @@ function SpeedTrendChart({
             )
           })}
 
-          {/* Earlier vs Last 10 divider */}
           {splitX !== null && (
             <g>
               <line x1={splitX} x2={splitX} y1={padT - 4} y2={padT + plotH} className="ghist-split" />
@@ -532,7 +501,6 @@ function SpeedTrendChart({
             </g>
           )}
 
-          {/* Bars for each quest */}
           {series.map((q, idx) => {
             const isRecent = idx >= splitIndex
             const isSel = q.id === selectedId
@@ -575,7 +543,6 @@ function SpeedTrendChart({
             )
           })}
 
-          {/* Earlier median line */}
           {beforeY !== null && splitX !== null && (() => {
             const lbl = fmtDuration(data.before!.medianMinutes)
             const w = Math.max(30, Math.round(lbl.length * 6.2 + 12))
@@ -597,7 +564,6 @@ function SpeedTrendChart({
             )
           })()}
 
-          {/* Last-10 usual time line */}
           {lastY !== null && (() => {
             const lbl = `usually ${fmtDuration(data.last!.medianMinutes)}`
             const w = Math.max(64, Math.round(lbl.length * 6.0 + 12))
@@ -620,7 +586,6 @@ function SpeedTrendChart({
           })()}
         </svg>
 
-        {/* Accessible, touch-friendly transparent hit targets over each bar for kit Tip tooltips & click-to-inspect */}
         <div
           className="ghist-hit-row"
           style={{
@@ -678,10 +643,6 @@ function SpeedTrendChart({
   )
 }
 
-// ==========================================================================
-// CHART 2: WHERE DOES THE TIME GO? (Proportional SVG bar + ranked phase list)
-// ==========================================================================
-
 function TimeSplitChart({
   split,
   prefix,
@@ -695,7 +656,6 @@ function TimeSplitChart({
 
   return (
     <div className="ghist-split-wrap">
-      {/* Stacked proportional SVG bar */}
       <div className="ghist-stack-bar" role="img" aria-label={`Time distribution across last ${split.sampleCount} finished quests`}>
         {split.slices.map(s => (
           <span key={s.part} className="ghist-stack-slot" style={{ flex: `${s.pct} 1 0%` }}>
@@ -710,7 +670,6 @@ function TimeSplitChart({
         ))}
       </div>
 
-      {/* Ranked phase rows */}
       <ul className="ghist-phase-list">
         {split.slices.map(s => {
           const tip = s.beforeMedian !== null
@@ -744,10 +703,6 @@ function TimeSplitChart({
     </div>
   )
 }
-
-// ==========================================================================
-// TIME BAR & TABLE (100% compatible with existing HistoryTable & SSR tests)
-// ==========================================================================
 
 export function TimeBar({ past: p, prefix }: { past: Past; prefix: string }) {
   const bd = useMemo(() => allocateParts(p), [p])
@@ -846,7 +801,6 @@ export type HistoryTableProps = {
   onToggleRow?: (id: string) => void
 }
 
-/** Real table of quests (not finished first, then finished newest first), ten at a time with expandable details. */
 export function HistoryTable({
   projectId,
   rows,
@@ -873,7 +827,6 @@ export function HistoryTable({
 
   const expanded = controlledExpanded ?? localExpanded
 
-  // Ensure selected row from chart click is visible in the paginated slice.
   const effectiveShown = useMemo(() => {
     if (!selectedId) return shown
     const idx = rows.findIndex(r => r.id === selectedId)
@@ -1176,10 +1129,6 @@ function ReasonCard({
   )
 }
 
-// ==========================================================================
-// HISTORY VIEW & PAGE (4-question cockpit + single quests table below)
-// ==========================================================================
-
 export type HistoryViewProps = {
   projectId: string
   data: History
@@ -1189,7 +1138,6 @@ export type HistoryViewProps = {
   now?: number
   initialExpanded?: string[]
   guest?: boolean
-  /** Quests that the Angel passed at the first try. */
   firstTry?: ReadonlySet<string>
   notes?: readonly Tavern[]
   leaders?: readonly Leader[]
@@ -1203,7 +1151,6 @@ export type HistoryViewProps = {
   older?: OlderPages
 }
 
-/** Pure body of the History page: 4-question SVG cockpit + notes without a quest + single quests table. */
 export const HistoryView = memo(function HistoryView({
   projectId,
   data,
@@ -1343,7 +1290,6 @@ export const HistoryView = memo(function HistoryView({
     <div className="ghist-column">
       <PatternDefs prefix={patPrefix} />
 
-      {/* Compact ground header (<= 112px on phone): plain human summary, zero extra frames, zero gold */}
       <header className="ghist-topbar" aria-labelledby="hist-changes-head">
         <div className="ghist-topbar-row">
           <h2 id="hist-changes-head" className="ghist-hero-title">{speed.headline}</h2>
@@ -1370,10 +1316,8 @@ export const HistoryView = memo(function HistoryView({
         </a>
       </header>
 
-      {/* 4-Question Strategy Cockpit on clean hairline ground (zero nested boxes) */}
       {data.quests.length > 0 ? (
         <div className="ghist-cockpit">
-          {/* Q1: Are we getting faster? */}
           <section className="ghist-panel" aria-labelledby="ghist-q1">
             <header className="ghist-panel-head">
               <div>
@@ -1387,7 +1331,6 @@ export const HistoryView = memo(function HistoryView({
             <SpeedTrendChart data={data} selectedId={selectedQuestId} onPickQuest={pickQuestFromChart} />
           </section>
 
-          {/* Q2: Where does the time go? */}
           <section className="ghist-panel" aria-labelledby="ghist-q2">
             <header className="ghist-panel-head">
               <div>
@@ -1399,7 +1342,6 @@ export const HistoryView = memo(function HistoryView({
             <TimeSplitChart split={split} prefix={patPrefix} />
           </section>
 
-          {/* Q3: What goes wrong most? (Silver & dim red — NEVER gold) */}
           <section className="ghist-panel" aria-labelledby="hist-reasons-head">
             <header className="ghist-panel-head">
               <div>
@@ -1426,7 +1368,6 @@ export const HistoryView = memo(function HistoryView({
             )}
           </section>
 
-          {/* Q4: What could be better? + What changed sentences */}
           <section className="ghist-panel" aria-labelledby="ghist-q4">
             <header className="ghist-panel-head">
               <div>
@@ -1462,7 +1403,6 @@ export const HistoryView = memo(function HistoryView({
         </section>
       )}
 
-      {/* Notes without a quest (closed fold directly above Single quests, owner only) */}
       <details
         ref={notesFoldRef}
         className="gn-fold ghist-notes-fold"
@@ -1500,7 +1440,6 @@ export const HistoryView = memo(function HistoryView({
         )}
       </details>
 
-      {/* Single quests below */}
       <section className="hist-section" aria-labelledby="hist-quests-head">
         <div className="ghist-quests-head">
           <h2 id="hist-quests-head" ref={questsHeading} tabIndex={-1}>Single quests</h2>
@@ -1589,7 +1528,6 @@ export type HistoryPageProps = {
   guest?: boolean
 }
 
-/** Full routed page `w/<project>/history` for the owner. Computes history() live with useMemo. */
 export function HistoryPage({
   project,
   quests,

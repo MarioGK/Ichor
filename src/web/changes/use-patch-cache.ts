@@ -1,7 +1,3 @@
-/**
- * Patch cache, IntersectionObserver near-viewport tracking, LRU eviction, whole-file text cache,
- * and 5-second live polling for uncommitted ("Not saved yet") views.
- */
 import { useCallback, useEffect, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react"
 import type { LoadDiffFiles } from "../diff-lazy.tsx"
 import { defaultFolded } from "./helpers.ts"
@@ -101,7 +97,6 @@ export function usePatchCache({
     setFileStates(new Map())
   }, [])
 
-  // IntersectionObserver tracking which file cards are near the viewport
   useEffect(() => {
     if (typeof IntersectionObserver === "undefined") {
       if (summary) setNearPaths(new Set(summary.files.map(f => f.path)))
@@ -154,7 +149,6 @@ export function usePatchCache({
     }
   }, [])
 
-  // Evict far-away loaded patches so memory stays bounded
   const evictFarAway = useCallback((
     map: Map<string, FilePatchState>,
     keepPaths: ReadonlySet<string>,
@@ -191,7 +185,6 @@ export function usePatchCache({
     return next
   }, [])
 
-  // Fetch one file's patch (part 0 or next part)
   const fetchFilePart = useCallback(async (
     file: ChangeFile,
     partCursor?: string,
@@ -285,7 +278,6 @@ export function usePatchCache({
     }
   }, [questId, loader, evictFarAway, matchedTargetFile, summaryRef])
 
-  // Trigger lazy loading for unfolded text files near the viewport (except unclicked large files)
   useEffect(() => {
     if (!summary) return
     for (const file of visibleFiles) {
@@ -301,7 +293,6 @@ export function usePatchCache({
     }
   }, [summary, visibleFiles, foldedMap, nearPaths, requestedLarge, matchedTargetFile?.path, isFileFolded, fetchFilePart])
 
-  // Touch near files & periodically evict far-away files after scrolling settles
   useEffect(() => {
     if (!summary) return
     const timer = setTimeout(() => {
@@ -315,7 +306,6 @@ export function usePatchCache({
     return () => clearTimeout(timer)
   }, [nearPaths, summary?.mark, matchedTargetFile?.path, evictFarAway])
 
-  // Auto-refresh uncommitted ("Not saved yet") view every 5 seconds while page is visible
   useEffect(() => {
     if (!isOpenView || initial?.summary) return
     let active = true

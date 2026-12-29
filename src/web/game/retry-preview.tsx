@@ -1,4 +1,3 @@
-/** Accessible dark retry preview dialog shown before every quest `what: "again"` action. */
 import { useCallback, useEffect, useId, useRef, useState } from "react"
 import { questConfirmation } from "../../quest-confirmation.ts"
 import { can } from "../../rights.ts"
@@ -84,7 +83,6 @@ function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every(item => typeof item === "string")
 }
 
-/** Validates and parses the ticketed `quest.retryPreview` JSON payload. */
 export function parseRetryPreview(output: string | undefined): RetryPreview {
   if (!output) throw new Error(BAD_PREVIEW_MESSAGE)
   let raw: unknown
@@ -114,7 +112,6 @@ export function parseRetryPreview(output: string | undefined): RetryPreview {
   }
 }
 
-/** Formats additional retry cost so unknown (`null`) and zero (`0`) are distinct visually and to screen readers. */
 export function formatRetryCost(extraUsd: number | null): RetryCostInfo {
   if (extraUsd === null) {
     return {
@@ -161,7 +158,6 @@ function matchesHelpContext(quest: Quest, helpWake?: number, helpQuestion?: stri
   return true
 }
 
-// A preview contains the caller's projected task titles. The same quest may be visible to other readers.
 function previewReader(me: State["me"], project: Project) {
   if (!me?.id || me.role === "guest" || ("trying" in me && me.trying)) return
   return JSON.stringify([me.id, me.role, project.id, !!project.projectOwner])
@@ -271,7 +267,6 @@ export type RetryPreviewDialogProps = {
   portalTarget?: HTMLElement | null
 }
 
-/** Pure presentational dark dialog for previewing a quest retry before sending. */
 export function RetryPreviewDialog({
   open,
   target,
@@ -416,7 +411,6 @@ export function RetryPreviewDialog({
   )
 }
 
-/** Global host mounted once in src/web/app.tsx; intercepts every quest `what: "again"` order/change. */
 export function RetryPreviewHost() {
   const [req, setReq] = useState<PendingRequest>()
   const [status, setStatus] = useState<RetryPreviewStatus>("loading")
@@ -428,7 +422,6 @@ export function RetryPreviewHost() {
   const connectionState = useConnectionState()
   const online = connectionState === "open"
   const activeId = req?.target.id
-  // Subscribe to the active quest/project slice so live updates immediately catch staleness.
   const watched = useLiveSlice(s => {
     if (!activeId) return undefined
     const q = s.quest.find(item => item.id === activeId)
@@ -543,12 +536,10 @@ export function RetryPreviewHost() {
       resolve?.({ ok: false, why: STALE_MESSAGE })
       return false
     }
-    // Avoid stacking or double-opening a preview for the same active quest.
     if (activeRef.current?.target.id === ctx.quest.id && !activeRef.current.settled) {
       resolve?.({ ok: false, why: "", cancelled: true })
       return false
     }
-    // Cancel any previous pending preview cleanly before opening the new one.
     if (activeRef.current) {
       settleRequest(activeRef.current, { ok: false, why: "", cancelled: true })
     }
@@ -580,7 +571,6 @@ export function RetryPreviewHost() {
     return true
   }, [fetchPreview])
 
-  // Register global interception in src/web/live.ts and dismiss on navigation/unmount.
   useEffect(() => {
     const handler = {
       order: (raw: object) => {
@@ -605,7 +595,6 @@ export function RetryPreviewHost() {
     }
   }, [openPreview, closeAndSettle])
 
-  // Track disconnect while open so a pre-disconnect preview cannot be confirmed blindly after reconnect.
   useEffect(() => {
     if (!req) return
     if (!online) {
@@ -620,7 +609,6 @@ export function RetryPreviewHost() {
     }
   }, [req, online, lostConnection, status])
 
-  // Detect live quest changes while the preview is open.
   useEffect(() => {
     if (!req || submittingRef.current) return
     if (status !== "loading" && status !== "ready") return

@@ -1,5 +1,3 @@
-/** Loads file summaries for committed Git views (quest, task, commit). */
-
 import { randomBytes } from "node:crypto"
 import { gitRead } from "../git.ts"
 import type { Project } from "../types.ts"
@@ -20,8 +18,6 @@ import {
   type FullSummary,
   type GitMark,
 } from "./types.ts"
-
-// --- Summary loading: committed Git views ---
 
 const GIT_SUMMARY_SCRIPT = MERGE_TREE_PREAMBLE + `
 W=$(mktemp -d)
@@ -289,7 +285,6 @@ export async function loadGitSummary(
       kind = "submodule"
     } else if (hiddenByName || hiddenByKey) {
       kind = "hidden"
-      // Remove hidden file line counts from totals so even line counts of secret files are not leaked.
       totalAdded = Math.max(0, totalAdded - ns.added)
       totalRemoved = Math.max(0, totalRemoved - ns.removed)
     } else {

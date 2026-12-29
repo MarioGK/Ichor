@@ -1,6 +1,3 @@
-// On the controller with the joined quest sources and normal worker-store environment:
-// bun deploy/repair-collision-audit.ts --project 01a2aa13fb9b396f1200307f --quest 100 --task 11
-// A separate process cannot see live send reservations. This never authorizes a launch.
 import { inspectCollision } from "../src/engine/historical-collision.ts"
 import type { Kept, KeptTask } from "../src/engine/kept.ts"
 import { pickupAllowed } from "../src/engine/parked-pickup.ts"

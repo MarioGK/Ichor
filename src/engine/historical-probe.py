@@ -1,11 +1,8 @@
-"""Read-only worker evidence. Only fixed gate names and a digest leave this process."""
 import hashlib, json, os, re, sqlite3, subprocess, sys
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
-# Invalid rows may contain private identifiers in exception messages. The
-# last fixed gate and a nonzero exit are the entire failure protocol.
 sys.excepthook = lambda *_: None
 env = os.environ
 home, root = Path(sys.argv[1]), Path.cwd()
@@ -16,24 +13,19 @@ work = Path(env["WORK"])
 repair = bool(env["SOURCE_PARK"])
 gitdir = root / ".git"
 
-
 def gate(name):
     print("@gate", name, flush=True)
-
 
 def require(ok):
     if not ok:
         sys.exit(1)
 
-
 def digest(data):
     return hashlib.sha256(json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
-
 
 def identity(path):
     st = path.stat()
     return st.st_dev, st.st_ino
-
 
 def absent(path):
     try:
@@ -41,7 +33,6 @@ def absent(path):
     except FileNotFoundError:
         return
     sys.exit(1)
-
 
 def entries(path):
     try:
@@ -51,21 +42,17 @@ def entries(path):
     require(path.resolve(strict=True) == path)
     return list(path.iterdir())
 
-
 def git(*args):
     r = subprocess.run(["git", "-c", "core.fsmonitor=false", *args], capture_output=True, check=True)
     require(not r.stderr)
     return r.stdout.decode()
 
-
 def related(value):
     return value is not None and (prefix in value or prefix.replace("/", "-") in value)
-
 
 def stamp(value):
     require(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z", value))
     return datetime.fromisoformat(value[:-1] + "+00:00")
-
 
 def unique(pairs):
     result = {}
@@ -74,17 +61,14 @@ def unique(pairs):
         result[key] = value
     return result
 
-
 def record(raw):
     value = json.loads(raw, object_pairs_hook=unique, parse_constant=lambda _: require(False))
     require(isinstance(value, dict))
     return value
 
-
 def identifier(value):
     require(isinstance(value, str) and value.strip())
     return value
-
 
 def idle(data):
     for name in ("pendingBackgroundTasks", "queuedMessages", "pendingMessages", "pendingRequests",
@@ -96,7 +80,6 @@ def idle(data):
         require(data.get(name, False) is False)
     require(data.get("activeRunId") is None)
 
-
 gate("origin")
 require(git("status", "--porcelain", "--untracked-files=normal") == "")
 require(git("rev-parse", "--is-shallow-repository") == "false\n")
@@ -105,7 +88,6 @@ size = {"sha1": 40, "sha256": 64}[git("rev-parse", "--show-object-format").strip
 oid = "[0-9a-f]{%d}" % size
 original = "refs/heads/" + target
 main = env["MAIN"]
-
 
 def refs(remote):
     data = git("ls-remote", "--refs", "origin") if remote else git("for-each-ref", "--format=%(objectname)%09%(refname)%09%(symref)")
@@ -121,7 +103,6 @@ def refs(remote):
             require(not remote and repair and name == original and sym == [""])
         result[name] = sha
     return result
-
 
 gate("refs")
 local, remote = refs(False), refs(True)
@@ -206,10 +187,8 @@ db.execute("PRAGMA query_only=ON")
 db.execute("BEGIN")
 P = "orchestration_v2_projection_"
 
-
 def rows(sql, *args):
     return db.execute(sql, args).fetchall()
-
 
 (project,), = rows("""SELECT project_id FROM projection_projects WHERE workspace_root=?
     AND COALESCE(deleted_at,'')='' AND COALESCE(archived_at,'')=''""", str(root))
@@ -240,8 +219,6 @@ for owner, tid, name, deleted, archived, payload in rows("SELECT project_id,thre
 require(match and len(members) <= 10000 and len({tid for tid, _ in members}) == len(members))
 gate("membership")
 if digest(sorted(members)) != env["MEMBERS"]:
-    # The CLI hides provider-created, zero-run children. Account for the entire
-    # difference, including direct shows, never accept an arbitrary subset.
     hidden = {d["id"] for d in omitted}
     require(hidden and digest(sorted(m for m in members if m[0] not in hidden)) == env["MEMBERS"])
     for d in omitted:
@@ -300,13 +277,10 @@ for table in (P + "runtime_requests", "workflow_steps", "pending_settle_scripts"
     require(not rows("SELECT 1 FROM " + table + " WHERE thread_id=?", thread))
 effects = rows("SELECT status FROM orchestration_v2_effect_outbox WHERE thread_id=?", thread)
 require(all(state == "succeeded" for state, in effects))
-# Check currency inside this snapshot. Unrelated events may advance the global
-# sequence between reads, so only worker-specific rows enter the fingerprint.
 def watermark(name):
     (version, sequence), = rows("SELECT schema_version,last_sequence FROM " + P + "metadata WHERE projection_name=?", name)
     require(version == 2 and type(sequence) is int and sequence >= 0)
     return sequence
-
 
 latest = watermark("thread-projections")
 pruned = watermark("event-log-pruned-through")
@@ -317,8 +291,6 @@ require(match["pullRequests"] == [] and all(match.get(k) is None for k in
 (active, instance), = rows("SELECT active_provider_thread_id,provider_instance_id FROM " + P + "threads WHERE thread_id=?", thread)
 require(identifier(active) == match["activeProviderThreadId"] and identifier(instance) == match["providerInstanceId"])
 
-# Match both sides of each binding. A row indexed under another thread must
-# not disappear if its payload or provider reference belongs to this worker.
 providers = rows("""SELECT provider_thread_id,thread_id,provider_instance_id,driver,provider_session_id,
     owner_node_id,status,updated_at,first_run_ordinal,last_run_ordinal,payload_json FROM """ + P + """provider_threads
     WHERE thread_id=? OR json_extract(payload_json,'$.appThreadId')=? ORDER BY provider_thread_id""", thread, thread)
@@ -330,7 +302,6 @@ for pid, tid, iid, driver, sid, owner, status, updated, first, last, payload in 
     require(identifier(sid) == provider["providerSessionId"] and sid not in sessions)
     require(owner is None and provider["ownerNodeId"] is None and status == provider["status"] == "idle")
     require(provider["updatedAt"] == updated and stamp(env["CREATED"]) <= stamp(updated) <= stamp(env["UPDATED"]))
-    # T3 decodes an absent optional roster as []. No other sentinel is valid.
     if "pendingBackgroundTasks" in provider:
         require(provider["pendingBackgroundTasks"] == [])
     idle(provider)
@@ -341,9 +312,6 @@ for pid, tid, iid, driver, sid, owner, status, updated, first, last, payload in 
     sessions[sid] = (driver, iid)
 require(bindings[active] == instance)
 
-# provider_sessions is keyed by session, not by worker. T3 can share one
-# ready Codex session across thousands of threads. Attach/detach events
-# maintain the separate binding table. No binding may remain for this worker.
 require(not rows("SELECT 1 FROM " + P + "provider_session_bindings WHERE thread_id=?", thread))
 evidence = []
 for sid, expected in sorted(sessions.items()):
@@ -358,10 +326,7 @@ for sid, expected in sorted(sessions.items()):
     idle(session)
     evidence.append([sid, driver, iid, status, raw])
 
-
 def associated(table):
-    # Use T3's thread/run indexes and partial active-work indexes. Scanning
-    # every historical tool output by provider ID alone can time out on Husk.
     params = [thread]
     sql = "SELECT * FROM " + P + table + " WHERE thread_id=?"
     if table in ("turn_items", "run_attempts"):
@@ -382,7 +347,6 @@ def associated(table):
         require(row["thread_id"] == thread)
         evidence.append(row)
         yield row
-
 
 for table in ("provider_session_runtime", "projection_thread_sessions"):
     require(not rows("SELECT 1 FROM " + table + " WHERE thread_id=?", thread))
@@ -426,7 +390,6 @@ for row in associated("nodes"):
     nid, rid = identifier(row["node_id"]), row["run_id"]
     require(nid == data["id"] and nid not in nodes and rid in intervals and rid == data["runId"])
     require(data["threadId"] == thread and data["status"] == row["status"] in terminal)
-    # The writer can leave the SQL provider columns null on nodes.
     require(row["provider_thread_id"] in (None, data["providerThreadId"]))
     require(row["provider_turn_id"] in (None, data["providerTurnId"]))
     require((rid, data["providerThreadId"]) in attempt_providers.values())

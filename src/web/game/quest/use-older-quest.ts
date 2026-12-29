@@ -13,7 +13,6 @@ export type QuestLookup =
 export const isQuest = (q: Quest, project: string | undefined, questId: string, n?: number) =>
   q.project === project && (q.id === questId || (n !== undefined && q.n === n))
 
-/** Loads a quest that is not on this page: once for each connection, and again when somebody asks. */
 export function useOlderQuest(found: boolean, project: string | undefined, questId: string, n?: number): QuestLookup {
   const connected = useConnectionState() === "open"
   const opening = useLiveStore(s => s.state === "opening")
@@ -46,7 +45,6 @@ export function useOlderQuest(found: boolean, project: string | undefined, quest
   }, [])
 
   const known = settled?.subject === subject ? settled : undefined
-  // What Ichor confirmed stays true while the connection is away.
   if (known?.result === "missing" && (!connected || known.round === round)) return { state: "missing" }
   if (opening) return { state: "loading", again: false }
   if (!connected) return { state: "failed", why: failureWords(undefined, false, reason), connected, retry }

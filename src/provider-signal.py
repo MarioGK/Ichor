@@ -1,9 +1,7 @@
-"""Shared by the change feed and the existing thread-show request. Only fixed labels and numbers leave the worker."""
 import datetime, json, os, re, sqlite3
 
 PROJECTION = "orchestration_v2_projection_"
 BACKOFF, SKEW = 1_800_000, 1_000
-
 
 def epoch(value):
     if isinstance(value, str):
@@ -14,19 +12,14 @@ def epoch(value):
         return value
     raise ValueError("missing timestamp")
 
-
 def provider_signal(db, thread, runs):
     try:
         return current_signal(db, thread, runs)
     except (sqlite3.Error, TypeError, ValueError, AttributeError, OverflowError, OSError, RecursionError):
-        # Older workers need not have the provider projections.
         return None
-
 
 def current_signal(db, thread, runs):
     p = PROJECTION
-    # Keep unmatched active runs and attempts in the ambiguity check. A queued
-    # follow-up has a newer ordinal but does not own the provider turn.
     current = db.execute(f"""
         SELECT r.run_id, t.provider_turn_id, a.provider_turn_id, r.ordinal,
                (SELECT MAX(ordinal) FROM {p}runs WHERE thread_id=r.thread_id AND status!='queued')
@@ -42,12 +35,10 @@ def current_signal(db, thread, runs):
     run, turn, recorded, ordinal, latest = current[0]
     if ordinal != latest or not turn or (recorded is not None and recorded != turn):
         return None
-    # Bound work on a busy feed. Never load tool output, user input or assistant text.
     rows = db.execute(f"""
         SELECT type, status, updated_at, CASE WHEN type='error' THEN payload_json END
         FROM {p}turn_items WHERE thread_id=? AND run_id=? AND provider_turn_id=?
         ORDER BY ordinal DESC LIMIT 32""", (thread, run, turn))
-    # Streaming items can be updated after an error with a higher ordinal.
     recent = sorted(rows, key=lambda row: epoch(row[2]), reverse=True)
     waits = []
     safe_int = 9_007_199_254_740_991
@@ -62,8 +53,6 @@ def current_signal(db, thread, runs):
                 continue
             if not waits or at >= waits[0][0]:
                 return dict(kind="progress", at=at, runCount=runs)
-            # A counter spanning earlier errors and resumed work cannot prove
-            # how many waits occurred since that work. Count distinct rows only.
             if (at >= retry_started if retry_started is not None else
                     any(row[0] == "error" for row in recent[index + 1:])):
                 counter = 1
@@ -108,16 +97,12 @@ def current_signal(db, thread, runs):
                 signal["maxAttempts"] = None
             elif max_valid:
                 signal["maxAttempts"] = max_attempts
-            # An explicit quota deadline wins for display, never as evidence
-            # of repeated stalls when the delay and timestamp disagree.
             if reset is None and due and due > at and failure_class == "usage_limit":
                 until = due
             if until and until > at:
                 signal["retryAt"] = until
             if not long_wait:
                 return signal
-            # T3 overwrites one error item. Its counter includes any earlier
-            # samples, so never add the row count to it.
             counter = attempt if valid_delay and delay <= BACKOFF else 1
             if status == "running" and item.get("startedAt"):
                 retry_started = epoch(item["startedAt"])
@@ -133,7 +118,6 @@ def current_signal(db, thread, runs):
         if signal["repeats"] > 1:
             signal["kind"] = "stalled"
         return signal
-
 
 def direct_signal(thread):
     home = os.environ.get("T3CODE_HOME") or os.path.expanduser("~/.t3")

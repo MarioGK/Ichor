@@ -1,8 +1,3 @@
-/**
- * Pure routing decision for one audio file, model and server:
- * sends sound directly ONLY when a real test on that server proved the model hears sound
- * and the file's type and size fit that provider's limits; otherwise sends words with a short plain reason.
- */
 import { splitModel } from "./model-list.ts"
 
 export const MiB = 1024 * 1024
@@ -52,18 +47,14 @@ export type DecideSoundInput = {
   model: string
   server: string
   hearing?: HearingState
-  /** Bytes of audio already chosen as direct sound in this same message. */
   usedBytes?: number
-  /** Count of audio attachments already chosen as direct sound in this same message. */
   usedCount?: number
-  /** When true (e.g. after a previous non-limit failed sound turn), force words-only. */
   forceWords?: boolean
 }
 
 export type SoundDecision = {
   way: "sound" | "words"
   why: string
-  /** True when this model/server has not been tested yet and the caller should start a background probe. */
   shouldTry?: boolean
 }
 
@@ -76,7 +67,6 @@ function baseMime(type: string): string {
   return type.split(";")[0]!.trim().toLowerCase()
 }
 
-/** Decides whether one audio file should be sent directly as sound or as transcribed words. */
 export function decideSound(input: DecideSoundInput): SoundDecision {
   const { hearing, forceWords } = input
 
@@ -129,7 +119,6 @@ export function soundLimits({ file, model, usedBytes = 0, usedCount = 0 }: Pick<
     return { way: "sound", why: "Sent as sound" }
   }
 
-  // Other ACP providers accept only .wav and .m4a by name, at most 10 MiB together.
   if (!OTHER_ACP_EXTS.has(ext) || !OTHER_ACP_MIMES.has(mime)) {
     return { way: "words", why: "Only WAV and M4A can be sent directly to this model" }
   }
@@ -139,7 +128,6 @@ export function soundLimits({ file, model, usedBytes = 0, usedCount = 0 }: Pick<
   return { way: "sound", why: "Sent as sound" }
 }
 
-/** Runs decideSound across a list of audio files in order, enforcing per-message total byte and count caps. */
 export function decideSounds(
   files: readonly SoundFileSpec[],
   opts: { model: string; server: string; hearing?: HearingState; forceWords?: boolean },

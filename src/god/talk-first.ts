@@ -1,8 +1,3 @@
-/**
- * The God talks before it makes quests. The rule in talk-rule.ts tells it when to give feedback and ask; the check here reads only the
- * person's own words, and hands an answer back once when it turns a thought, a question or a bare idea into quests.
- * It leans towards letting work through: whatever it does not recognise is an ordinary request.
- */
 import type { Message, Project } from "../types.ts"
 import { all, get } from "../store.ts"
 import { ordinary } from "./coverage-recovery.ts"
@@ -20,17 +15,14 @@ const CREATE = /\b(?:create|open|start|post|make|file|cria|crie|criar|abra|abre|
 
 const EXPLORE = /^(?:what if|what about|how about|how (?:could|should|can|would|might) (?:we|i|you|this|that|it)\b|what (?:could|should|can|would|else)\b|what do you (?:think|suggest|recommend)|what(?:'s| is| would be) the best (?:way|approach|option)|what are (?:some|the|our|my) (?:options|ways|ideas)|should (?:we|i|this|it)\b|would it (?:be|make|help)|is it (?:worth|a good idea|better)|does it make sense|do you think|any (?:ideas|thoughts|suggestions|feedback)|thoughts on|i(?:'m| am| was|'ve been| have been) (?:just |still |also )?(?:thinking|wondering|considering|curious|not sure|unsure|torn)|i wonder|i (?:don't|do not) know (?:if|whether|how|what|which)|(?:maybe|perhaps)\b|(?:i|we) might\b|help me (?:think|decide|choose|figure|understand|plan)|let's (?:think|talk|discuss|brainstorm|explore)|brainstorm|discuss|e se\b|que tal|o que (?:voce )?(?:acha|sugere|recomenda)|o que (?:poderiamos|podemos|podia)|como (?:poderiamos|podemos|voce faria)|sera que|talvez\b|(?:estou|estava|tava) pensando|me ajud[ae] a (?:pensar|decidir|escolher|entender)|vale a pena|(?:deveriamos|devemos)\b|alguma (?:ideia|sugestao)|nao sei se)/
 const INFORM = /^(?:i(?:'d like| want| would like) to (?:know|understand|see how)\b|explain|describe|tell me|walk me through|show me|teach me|summari[sz]e (?:this|that|the|what|how|it|our)\b|compare\b|visuali[sz]e (?:this|that|the|what|how|it|our)\b|give me (?:(?:your|an?|some|more|the|\d+|two|three|four|five|six|seven|eight|nine)\s+)*(?:[\w-]+\s+){0,2}(?:feedback|opinion|overview|summary|explanation|ideas?|options|alternatives|examples|names|details|information|info)\b|(?:what|why|who|where|how)(?:'s| is| are| does| do| did| was| were| has| have)\b|how (?:many|much|long|often|far)\b|expli(?:ca|que)|me (?:explica|mostra|mostre|conta|diz|diga)|o que (?:e|sao|faz)\b|por que\b|como (?:funciona|esta|estao)\b)/
-/** These also begin a report such as “When I save it crashes”, so only a question mark makes them a question. */
 const ASKED = /^(?:what|which|who|when|where|why|how|is|are|was|were|does|do|did|has|have|qual|quais|quando|onde|quem|como|tem)\b.*\?$/
 const DIRECT = /^(?:i (?:want|need)|we (?:want|need|must|should)|it (?:should|must|needs)|let's (?!think|talk|discuss|brainstorm|explore)|add|allow|build|change|clean|connect|convert|copy|create|delete|deploy|disable|drop|enable|ensure|export|extend|fix|hide|implement|import|include|increase|limit|make|merge|move|open|prevent|publish|put|reduce|release|remove|rename|repair|replace|restore|retry|revert|run|save|send|set|ship|show (?!me\b)|sort|split|start|stop|support|switch|test|translate|turn|undo|update|upgrade|use|write|quero|preciso|adicion\w+|arrum\w+|conserte?|corrig\w+|cri(?:a|e|ar)|exclu\w+|faca|faz|mud[ae]|remov\w+|troque|troca)\b/
 
 const BARE = /^(?:improve|enhance|optimi[sz]e|redesign|rework|revamp|moderni[sz]e|polish|rethink|melhor(?:a|e|ar)|otimi[sz](?:a|e|ar)|redesenh(?:a|e|ar))((?: (?:the|our|my|this|that|a|an|o|os|as|meu|minha|nosso|nossa))? [\p{L}'-]+(?: [\p{L}'-]+)?)?$/u
 const BETTER = /^make (?:[\w'-]+ ){1,4}(?:better|nicer|cooler|prettier|great|awesome|more (?:fun|modern|useful|intuitive|professional|friendly))$/
 const THING = /^(?:(?:i (?:want|need)|we need)|build|create|make|add)(?: me| us)? (?:an?|some) (?:new )?(?:app|website|site|dashboard|landing page|game|tool|feature|page|report|integration|bot)$/
-/** A measure, a quote or a reason tells what is wanted. */
 const DETAIL = /\d|["“”`:]|\b(?:so that|because|by|from|under|below|without|like|when|instead|para que|porque|sem|como)\b/
 
-/** What the words alone say. Undefined for an ordinary request. */
 export function talkKind(text: string): Talk | undefined {
   const all = fold(text)
   if (!all) return
@@ -40,7 +32,6 @@ export function talkKind(text: string): Talk | undefined {
   let kind: Talk | undefined
   for (const s of sentences) {
     if (EXPLORE.test(s)) {
-      // “I'm thinking about exports, add CSV” asks for work. A question may list verbs without asking for them.
       if (!s.endsWith("?") && s.split(/[,;:–—]\s*/).slice(1).some(part => DIRECT.test(part.replace(PREFIX, "")))) return
       kind = "explore"
     } else if (INFORM.test(s) || ASKED.test(s)) kind ??= "inform"
@@ -55,7 +46,6 @@ export function talkKind(text: string): Talk | undefined {
   if (BARE.test(only) && !DETAIL.test(only)) return "vague"
 }
 
-/** Whether these words answer what the God asked, by its Reply button or as the next thing said. */
 function answering(p: Project, m: Note): boolean {
   const mine = (q: Message | undefined) => q?.project === p.id && q.from === "god" && q.asks === true && (!q.to || q.to === m.by)
   if (m.re?.message) return mine(get("message", m.re.message))
@@ -68,16 +58,13 @@ function answering(p: Project, m: Note): boolean {
   return mine(last)
 }
 
-/** How a note should be talked about first, or undefined when quests may come of it at once. */
 export function talkFirst(p: Project, m: Note, notes: readonly Note[]): Talk | undefined {
   if (!ordinary(m) || m.coverage || m.projectAnswerTo || m.quest || m.re?.quest) return
   const kind = talkKind(m.text)
-  // “Update Q42, don't create a new quest” names where the change goes.
   if (!kind || refinement(m.text, []).kind !== "new") return
   if (kind === "hold") return kind
   if (kind === "vague" && (m.media?.length || m.cites?.length)) return
   if (answering(p, m)) return
-  // “What if we add CSV?” and then “Go ahead” can arrive together.
   if (notes.some(o => o !== m && o.by === m.by && o.at >= m.at && GO.test(fold(o.text)) && !HOLD.test(fold(o.text)))) return
   return kind
 }
@@ -89,7 +76,6 @@ const WHAT: Record<Talk, string> = {
   hold: "says that no quest may be made yet. Talk it through here",
 }
 
-/** One line for each such note, beside the open notes. */
 export function talkHints(p: Project, notes: readonly Note[]): string[] {
   return notes.flatMap(m => {
     const kind = talkFirst(p, m, notes)
@@ -99,7 +85,6 @@ export function talkHints(p: Project, notes: readonly Note[]): string[] {
 
 const rows = (x: unknown): Record<string, unknown>[] => Array.isArray(x) ? x.filter(v => v && typeof v === "object" && !Array.isArray(v)) : []
 
-/** The notes that this answer makes quests of although they should be talked about first. Reads the answer, applies nothing. */
 export function tooSoon(p: Project, notes: readonly Note[], a: Answer, noteOf: (id: unknown) => Note | undefined): { ask: string[]; forbidden: boolean } {
   const quests = rows(a.quests).filter(q => q.title || q.goal)
   const items = rows(a.coverage?.items)

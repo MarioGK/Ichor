@@ -1,4 +1,3 @@
-/* Local Git lives in both the full page and the selected Settings tab. */
 .st-main[data-tab="folder"] .st-grid { columns: auto }
 .st-main[data-tab="folder"] .god-files { margin-bottom: var(--space-3) }
 .page > .god-files { min-height: 100% }
@@ -142,7 +141,6 @@
 .god-file-preview, .god-file-surface { flex: 1 1 0; min-height: clamp(12rem, 33dvh, 24rem); background: var(--ground) }
 .god-file-preview { overflow: auto; padding: var(--space-4) }
 
-/* Use identical type metrics, wrapping and spacing in both layers, including empty and trailing lines. */
 .god-file-surface { position: relative; overflow: hidden }
 .god-file-surface textarea, .god-file-source {
   position: absolute;

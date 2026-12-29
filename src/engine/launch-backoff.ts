@@ -1,9 +1,5 @@
-/** Bounded in-memory backoff for launches cancelled before sending. Repeated validation failures
- * escalate to the owner. Unanswered storage only waits: no answer from the owner could repair it. */
 import type { Wait } from "../models.ts"
 
-// First two cancellations stay immediate so multi-step recovery/restart checks run cleanly;
-// repeated deterministic failures back off and then escalate to the owner instead of spinning.
 const CANCEL_BACKOFF_MS = [0, 0, 2_000, 5_000, 15_000, 30_000] as const
 export const LAUNCH_CANCEL_LIMIT = CANCEL_BACKOFF_MS.length
 
@@ -16,7 +12,6 @@ type LaunchBackoff = {
 
 const launchBackoffs = new Map<string, LaunchBackoff>()
 
-// Each failed confirmation has already waited for its own deadline.
 const UNSAVED_BACKOFF_MS = [2_000, 5_000, 15_000, 30_000] as const
 type UnsavedLaunch = { count: number; nextAt: number; why: string; unsaved: () => boolean }
 const unsavedLaunches = new Map<string, UnsavedLaunch>()
@@ -53,8 +48,6 @@ export function activeLaunchBackoff(key: string, now = Date.now()): Wait | undef
   return undefined
 }
 
-/** Waits for the earlier save as well as the pause, so an outage prepares no launch and holds no place.
- * Kept apart from the cancellations: it neither spends nor clears their budget. */
 export function recordLaunchUnsaved(key: string, why: string, unsaved: () => boolean, now = Date.now()): Wait {
   const count = (unsavedLaunches.get(key)?.count ?? 0) + 1
   const waitMs = UNSAVED_BACKOFF_MS[Math.min(count, UNSAVED_BACKOFF_MS.length) - 1]!

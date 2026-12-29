@@ -1,9 +1,3 @@
-/**
- * Proof evidence validation, cache provenance checks, and dual-log formatting for `src/proving.ts`.
- * Rejects inconclusive old-side runs (timeouts, null exits, checkout/infrastructure errors),
- * validates comparison provenance before cache reuse, clones cached runs without mutation,
- * and exposes separately labelled sanitized old and new logs in `proofText` and `formatProofs`.
- */
 import { hide } from "./secret.ts"
 import type { Proof, ProofCache, ProofFile, ProofRun, Prove } from "./types.ts"
 
@@ -23,23 +17,16 @@ const INFRA_EXIT_REASONS: Readonly<Record<number, string>> = {
   143: "was terminated (exit 143)",
 }
 
-/** A summary that counts nothing, or a test whose name only speaks of errors. */
 const NO_FAILURE = /^\s*(?:PASS|ok|✓|✔)\b|^\s*[✓✔]|\b0 (?:failed|failures|errors)\b|^\s*(?:FAIL|Failed)\s*:?\s*0\b/
 
 const TRIAL_TIMEOUT = /^(?:FAIL\s+.*?:\s*|error:\s*)?Timed out waiting for:/i
 
-// Use the same expression for the complete worker log and the retained excerpt.
 export const MISSING_RUNTIME_TOOL = "Required (chromium|Xvfb|nats-server|mailpit) not found|configured executable cannot run"
 const missingRuntimeTool = new RegExp(MISSING_RUNTIME_TOOL, "i")
 const INFRA_LINE = /\b(?:could not be checked out|is not in the new commit|no base commit was given|invalid test file path|command not found|mise ERROR|No space left on device|Cannot allocate memory|No scenario matched|fatal:\s*(?:pathspec|bad revision|reference is not a tree|invalid reference|not a git repository)|error:\s*pathspec|git\s+(?:checkout|worktree)\s+failed)\b|^\s*(?:bash|sh|zsh):\s+.*:\s+(?:No such file or directory|not found|Permission denied)\b/i
 
 const STARTUP_IMPORT_LINE = /\b(?:Cannot find module|Cannot find package|ERR_MODULE_NOT_FOUND|ERR_PACKAGE_PATH_NOT_EXPORTED|ModuleNotFoundError|ImportError|ModuleNotFound|Module not found|Failed to resolve import|Could not resolve(?: module| import)?|Script not found|Export named\s+['"`][^'"`]+['"`]\s+not found in module|No matching export in\s+['"`][^'"`]+['"`]\s+for import|does not provide an export named|Cannot use import statement outside a module|error TS(?:2307|2305|2724):)\b|(?:^|\b)SyntaxError:\s*(?!.*JSON)(?:Export named|Import\b|Cannot use import|The requested module|Unexpected (?:token|identifier|keyword|end of input)|Expected\b)/i
 
-/**
- * Classifies trial timeouts, infrastructure, checkout, missing-import, missing-export, missing-script, or module
- * startup failures from captured output before reducing it to `run.last`. Returns the sanitized
- * matching failure line, or undefined when the output looks like a normal test run.
- */
 export function classifyBeforeOutputFailure(output: string): string | undefined {
   if (!output) return undefined
   for (const raw of output.split(/\r?\n/)) {
@@ -53,7 +40,6 @@ export function classifyBeforeOutputFailure(output: string): string | undefined 
   return undefined
 }
 
-/** Explains why a `before` run is inconclusive (timeout, null exit, checkout/missing-file, startup/import or infrastructure failure), or undefined if it completed normally. */
 export function inconclusiveBeforeReason(run: ProofRun, mins: number, expected = 0): string | undefined {
   if (run.error) {
     return `The check on the code from before failed to run: ${hide(run.error)}`
@@ -77,7 +63,6 @@ export function inconclusiveBeforeReason(run: ProofRun, mins: number, expected =
   return undefined
 }
 
-/** True when a ProofRun is inconclusive (error, timeout, null exit, startup/import or infrastructure failure) and must never be reused as proof. */
 export function isInconclusiveRun(run: ProofRun, expected = 0): boolean {
   if (run.error || run.late || run.code === null || !Number.isInteger(run.code)) return true
   if (run.code !== expected) {
@@ -87,7 +72,6 @@ export function isInconclusiveRun(run: ProofRun, expected = 0): boolean {
   return false
 }
 
-/** Pure verdict for a proof run (and optional run on the code from before). */
 export function verdict(what: Prove, now: ProofRun, before?: ProofRun): { state: "ok" | "bad"; why?: string } {
   const expected = what.exit ?? 0
   const mins = clampMinutes(what.minutes)
@@ -117,7 +101,6 @@ export function verdict(what: Prove, now: ProofRun, before?: ProofRun): { state:
   return { state: "ok" }
 }
 
-/** True when `actual` copied file manifest exactly matches `expected` paths and blob IDs. */
 export function matchesProofManifest(
   actual: readonly ProofFile[] | undefined,
   expected: readonly ProofFile[],
@@ -130,11 +113,6 @@ export function matchesProofManifest(
   return true
 }
 
-/**
- * True when a `before` ProofRun carries enough comparison provenance (actual & requested checkout,
- * tree, copied file manifest with blob IDs, and candidate commit when files were copied) to establish
- * the corrected comparison. Legacy runs without these fields return false and are invalidated.
- */
 export function hasBeforeProvenance(
   run: ProofRun,
   expected?: { tree?: string; files?: readonly ProofFile[] },
@@ -150,7 +128,6 @@ export function hasBeforeProvenance(
   return true
 }
 
-/** True when a cached ProofRun may be reused for `spec` without risking inconclusive or legacy comparison results. */
 export function canReuseCachedRun(
   run: ProofRun,
   spec: { role: "now" | "before"; tree: string; files: readonly ProofFile[]; expectedExit?: number },
@@ -163,7 +140,6 @@ export function canReuseCachedRun(
   return true
 }
 
-/** Clones a cached ProofRun with updated reuse metadata without mutating the shared cached object. */
 export function cloneProofRun(
   run: ProofRun,
   over: { requested?: string; reused: boolean; cache: ProofCache; cacheFrom?: string },
@@ -180,11 +156,8 @@ export function cloneProofRun(
   return copy
 }
 
-// --- Failure line extraction and dual-log formatting ---
-
 const FAILED = /^\s*(?:FAIL|FAILED|Failed|Error|error|ERROR|fatal|panic|Traceback|AssertionError|TypeError|ReferenceError|SyntaxError|Uncaught|not ok|✗|✖|✘|×|\(fail\))\b|^\s*[✗✖✘×]|\berror (?:TS\d+|CS\d+|\[E\d+\])|: error:|^E\s{2,}\S|\b(?:ERROR|FATAL)\b|\bTimed out\b|\bdid not (?:arrive|start)\b/
 
-/** The lines of an output that say what failed, each once and in order, in at most `most` characters. */
 export function failedLines(output: string, most: number): string {
   const seen = new Set<string>(), out: string[] = []
   let left = most
@@ -268,7 +241,6 @@ function clipList(items: readonly string[], maxLen: number): string {
   return kept.join(", ").slice(0, maxLen)
 }
 
-/** Reads the stored output body for a ProofRun (stripping the 2-line storage header), falling back to `last`/`error`, sanitized via `hide()`. */
 export async function readRunBody(run: ProofRun | undefined, readMedia?: MediaReader): Promise<string> {
   if (!run) return ""
   let body = ""
@@ -285,7 +257,6 @@ export async function readRunBody(run: ProofRun | undefined, readMedia?: MediaRe
   return hide(body).trimEnd()
 }
 
-/** Fits a sanitized log body into `avail` characters, prioritizing failure lines before the tail. */
 export function excerptBody(body: string, avail: number): string {
   if (avail <= 0 || !body) return ""
   if (body.length <= avail) return body
@@ -325,7 +296,6 @@ function formatDualLogs(beforeBody: string, nowBody: string, avail: number): str
   return `${oldLabel}${oldEx}${newLabel}${newEx}`.slice(0, avail)
 }
 
-/** Formats command, exit codes, comparison provenance and separately labelled sanitized old/new logs for sending back to an agent. */
 export async function formatProofText(proof: Proof, most = 3_000, readMedia?: MediaReader): Promise<string> {
   const limit = Math.max(0, Math.floor(most))
   if (!limit) return ""
@@ -398,7 +368,6 @@ function compactDiagnosisLine(pr: Proof, maxLen: number): string {
   return line.length <= maxLen ? line : `${line.slice(0, Math.max(0, maxLen - 1))}…`
 }
 
-/** Formats proofs made by Ichor for the Judge or helper check (at most `maxEach` chars per proof), exposing both old and new logs with provenance. */
 export async function formatProofsList(proofs?: readonly Proof[], maxEach = 600, readMedia?: MediaReader, summaryOnly = false): Promise<string> {
   if (!proofs?.length) return ""
   const blocks = await Promise.all(proofs.map(async pr => {

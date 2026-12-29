@@ -38,8 +38,6 @@ function entry(q: Kept, t: KeptTask, r: KeptRun, kind: Kind, attempt: number, au
   return turn
 }
 
-// Called only for a direct launch acknowledgement with the persisted submission token.
-// Adoption after an uncertain start deliberately carries no new evidence.
 export function launchedBuilder(q: Kept, t: KeptTask, r: KeptRun, token: string, message: SentMessage): KeptRun {
   const pending = (get("task", t.id) as KeptTask | undefined)?.workerStart
   const server = get("server", r.server), project = get("project", q.project)
@@ -89,8 +87,6 @@ function authority(q: Kept, t: KeptTask, r: KeptRun, source: TurnSource) {
     return digest([kind, x.id, x.at, revision, x.ownerAction, x.parts, x.answer, x.correction])
 }
 
-// Snapshot the authorized slot before transport. The same source must still own
-// it at acknowledgement, before the keeper consumes a retry or marks an answer sent.
 export function pendingTurnEvidence(source: TurnSource, r: KeptRun, look: Look) {
   const turns = r.repairTurns
   if (!Array.isArray(turns)) return
@@ -125,8 +121,6 @@ export function pendingTurnEvidence(source: TurnSource, r: KeptRun, look: Look) 
         user?.role !== "user" || user.runId !== id || typeof user.text !== "string" ||
         digest(user.text) !== last.request || answer?.role !== "assistant" || answer.runId !== id || answer.text !== look.text ||
         last.seal !== seal(last, turns.at(-2))) return
-    // Close the previous send with the worker's exact id, without changing the
-    // earlier task's copy. The terminal id is checked by the checkout probe.
     const closed = { ...last, runId: id }
     closed.seal = seal(closed, turns.at(-2))
     const attempt = slot.t.tries + Number(source.kind === "repair")
@@ -135,8 +129,6 @@ export function pendingTurnEvidence(source: TurnSource, r: KeptRun, look: Look) 
   }
 }
 
-/** Pure verification of the private send chain. Worker history and the final
- * checkout must be independently reconciled before sealing a failure. */
 export function verifiedRepairTurns(q: Kept, t: KeptTask, r: KeptRun, owner: KeptTask): readonly Readonly<RepairTurn>[] | undefined {
   const a = owner.run, prefix = a?.repairTurns, turns = r.repairTurns
   const f = t.failedRepair, resume = f?.resume

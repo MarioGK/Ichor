@@ -1,7 +1,3 @@
-/**
- * Quest wait tracking, grouping, delayed notification to the conversation,
- * archived-room fallback, rented-server blocks, and persistent step-error counters.
- */
 import type { Kept, KeptTask } from "./engine/kept.ts"
 import { updateQuestWait } from "./engine/waits.ts"
 import { WORKER_QUEUE, workerChecking, workshopWaitKey } from "./status/shared.ts"
@@ -31,16 +27,11 @@ import type {
   WaitCause,
 } from "./types.ts"
 
-/** Wait thresholds and step-error retry timings; replaceable in trials. */
 export const waitTiming = {
-  /** How long a non-owner wait must stand without a break before telling the conversation (10 minutes). */
   delayMs: 10 * 60_000,
-  /** Base delay for step-error backoff: retryBaseMs * 2^n, capped at retryCapMs. */
   retryBaseMs: 2_000,
   retryCapMs: 60_000,
-  /** Consecutive errors in a quest or task step before ending in stuck(). */
   stepTries: 6,
-  /** Consecutive errors in finish() cleanup before stopping and telling the conversation. */
   finishTries: 30,
 }
 
@@ -74,12 +65,10 @@ function cutWord(text: string, max: number): string {
   return `${(sp > 0 ? head.slice(0, sp) : head).trimEnd()}…`
 }
 
-/** Rooms are gone; kept as a helper returning undefined so callers route to the God's conversation. */
 export function liveRoom(_roomId?: string): string | undefined {
   return undefined
 }
 
-/** A message of Ichor in the God's chat, once for each `id`. No model is needed for it. */
 export function tellChat(
   id: string,
   project: string,
@@ -91,12 +80,10 @@ export function tellChat(
   save("message", { id, project, from: "god", text, at: Math.max(Date.now(), lineAt), ...x })
 }
 
-/** Exponential backoff in ms for step error retry #n. */
 export function failBackoffMs(n: number): number {
   return Math.min(waitTiming.retryCapMs, waitTiming.retryBaseMs * 2 ** n)
 }
 
-/** Persisted failure counter on a Quest document (survives restarts). */
 export function questFailStore(questId: string, field: "stepFails" | "finishFails"): FailStore {
   return {
     read: () => get("quest", questId)?.[field],
@@ -109,7 +96,6 @@ export function questFailStore(questId: string, field: "stepFails" | "finishFail
   }
 }
 
-/** Persisted failure counter on a Task document (survives restarts). */
 export function taskFailStore(questId: string, taskId: string): FailStore {
   return {
     read: () => taskForQuest(questId, taskId)?.stepFails,
@@ -122,7 +108,6 @@ export function taskFailStore(questId: string, taskId: string): FailStore {
   }
 }
 
-/** Posts one informational message when post-delivery or post-stop cleanup gives up after repeated errors. */
 export function tellCleanupStopped(q: Quest, tries = waitTiming.finishTries) {
   tellChat(`wait-${q.id}-clean-${tries}`, q.project, cleanupGiveUpLine(q), { quest: q.id })
 }
@@ -167,7 +152,6 @@ function rentBlockFor(settings: Settings | undefined, needsAsleepRented: boolean
   return undefined
 }
 
-/** Classifies a quest wait into a stable reason key, owner flag, cause, and optional workspace group. */
 export function classifyWait(
   q: Pick<Quest, "behind" | "behindStuck" | "behindOwner" | "anyway">,
   w: Pick<Wait, "wait" | "cause" | "owner" | "wants">,
@@ -219,8 +203,6 @@ export function classifyWait(
     if (workerChecking(w.wait)) return { key: "worker:checking", cause: "room", owner: false }
     if (w.wait === WORKER_QUEUE) return { key: "worker:queue", cause: "room", owner: false }
     if (w.wait === WAIT_PLACE) return { key: "place", cause: "room", owner: false }
-    // A specific workshop wait still clears when an owned worker opens.
-    // A genuinely sleeping worker is handled separately by waitsTick.
     const workshop = workshopWaitKey(w.wait)
     if (workshop) return { key: workshop, cause: "room", owner: false, group: workshop }
     const rb = rentBlockFor(settings, false)
@@ -247,15 +229,12 @@ export function classifyWait(
   return { key: "error", owner: false }
 }
 
-/** Computes the stored `wait` and monotonic `waitSeq` for a quest, preserving start time and `told` across restarts. */
 export function nextQuestWait(
   q: Pick<Quest, "wait" | "waitSeq" | "why">,
   info: WaitInfo,
   now = Date.now(),
 ): { wait: QuestWait; waitSeq: number; changed: boolean } {
   const prev = q.wait
-  // Correct a previously misclassified workshop wait in place. It is the
-  // same ongoing queue entry, including any reminder already delivered.
   const correction = prev?.cause === "room" && (prev.key.startsWith("rent:") || prev.key === "server:full")
     && workshopWaitKey(q.why) === info.key
   if (prev && (prev.key === info.key || correction)) {
@@ -290,7 +269,6 @@ export function nextQuestWait(
   }
 }
 
-/** Timestamp of the currently open `waits` event on `q`, if any. */
 export function openWaitAt(q: Pick<Quest, "events" | "at">): number {
   const events = q.events ?? []
   for (let i = events.length - 1; i >= 0; i--) {
@@ -327,7 +305,6 @@ function waitsOnlyOnQuestions(q: Quest, tasks: readonly Task[]): boolean {
   return false
 }
 
-/** Returns an asleep rented server that an active run or unsent answer of `q` currently needs, if any. */
 export function asleepRentedServerFor(q: Quest, tasks: readonly Task[]): Server | undefined {
   const openThreads = new Set((q.questions ?? []).filter(x => x.state === "open").map(x => x.thread))
   const serverIds: string[] = []
@@ -387,11 +364,6 @@ function isActiveWaitState(state: Quest["state"]): boolean {
   return state === "posted" || state === "planning" || state === "working" || state === "judging" || state === "pushing"
 }
 
-/**
- * Refreshes dynamic waits (rented-server blocks, blocker status, archived-room fallback)
- * and posts due wait messages — immediately for owner waits, after `waitTiming.delayMs` for others,
- * grouped across quests of one workspace that share a server, storage, or rent wait.
- */
 export function waitsTick(now = Date.now()) {
   const settings = get("settings", "main")
   const allQuests = all("quest")
@@ -415,10 +387,8 @@ export function waitsTick(now = Date.now()) {
     let q = get("quest", initial.id) ?? initial
     const qTasks = tasksByQuest.get(q.id) ?? []
 
-    // A quest that waits only on an open question is no silent wait.
     if (waitsOnlyOnQuestions(q, qTasks)) continue
 
-    // 1. Dynamic blocker status for quests behind another quest.
     if (!q.anyway && q.behind?.length) {
       const blockers = q.behind
         .map(n => questByProjectN.get(`${q.project}:${n}`))
@@ -439,8 +409,6 @@ export function waitsTick(now = Date.now()) {
       }
     }
 
-    // Rebuild a launch wait before an old capacity notice can reach chat.
-    // Adoption normally closes it immediately, but a crash can split the two writes.
     const pending = q.state === "planning" ? (q as Kept).workerStart
       : q.state === "working" && qTasks.some(t => t.state === "waiting" && (t as KeptTask).workerStart)
     const rental = q.wait?.key === "owner:rent-off" || q.wait?.key.startsWith("rent:")
@@ -450,7 +418,6 @@ export function waitsTick(now = Date.now()) {
       q = get("quest", q.id) ?? q
     }
 
-    // 2. Asleep rented machine needed by an active run or unsent answer when renting is not allowed.
     const recovering = q.wait?.key === "worker:checking" || q.wait?.key === "worker:queue"
     const asleep = !recovering && asleepRentedServerFor(q, qTasks)
     if (asleep) {
@@ -476,8 +443,6 @@ export function waitsTick(now = Date.now()) {
         q = save("quest", { ...q, why: undefined, wait: undefined, ...(ev !== q.events && { events: ev }) })
       }
     } else if (q.wait && (q.wait.key === "owner:rent-off" || q.wait.key.startsWith("rent:"))) {
-      // No asleep rented run: if the wait came from an asleep rented server (why matches rent text), clear it;
-      // otherwise the quest is still waiting on own servers (cause "room") — reclassify with current rent state.
       const ow = openWait(q)
       const fromAsleep = q.wait.key === "owner:rent-off" || (!!q.wait.rentWhy && q.why === q.wait.rentWhy)
       if (fromAsleep) {
@@ -491,7 +456,6 @@ export function waitsTick(now = Date.now()) {
         }
       }
     } else {
-      // 3. Reclassify room waits if renting just became blocked, or hydrate legacy/seeded open waits.
       const ow = openWait(q)
       if (ow.open && ow.cause === "room" && q.why !== WAIT_PLACE) {
         const info = classifyWait(q, { wait: q.why ?? "All servers are full.", cause: "room" }, settings)
@@ -512,7 +476,6 @@ export function waitsTick(now = Date.now()) {
       }
     }
 
-    // Clear server-down wait as soon as an allowed own server answers again, so an in-flight git/start never posts a stale outage.
     if (q.wait?.key === "server:down" && all("server").some(s => !s.rented && s.on && allowed(p, s) && s.load?.online)) {
       const ow = openWait(q)
       const ev = ow.open ? appendEvents(q, [{ what: "on" }], now) : q.events
@@ -522,7 +485,6 @@ export function waitsTick(now = Date.now()) {
     if (q.wait) candidates.push(q)
   }
 
-  // 4. Group shared waits (server / git / rent / shared owner server-or-git blocks) by (project, group, key).
   const grouped = new Map<string, Quest[]>()
   const singles: Quest[] = []
   for (const q of candidates) {
@@ -579,7 +541,6 @@ export function waitsTick(now = Date.now()) {
   }
 
   for (const q of singles) {
-    // A protected repair is a record in the quest, not a message to anybody.
     if (!q.wait || q.wait.told || q.wait.key === TECHNICAL_WAIT_KEY) continue
     if (!q.wait.owner && now - q.wait.at < waitTiming.delayMs) continue
     const p = get("project", q.project)

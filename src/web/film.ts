@@ -1,9 +1,3 @@
-/**
- * Browser-side video preparation: picks upright JPEG stills shortly after visual changes (including
- * localized changes like a small dialog), fills long quiet stretches, handles Infinity-duration WebM
- * recordings, detects audio tracks from the file container itself, and extracts 16 kHz mono WAV parts
- * only when needed (>25 MB or non-MP4/WebM formats like .mov).
- */
 import { probeVideo, type SliceReader } from "../film-probe.ts"
 import { MOST } from "../limits.ts"
 import type { Media } from "../types.ts"
@@ -15,7 +9,7 @@ const DEFAULT_MAX_STILLS = 8
 const DEFAULT_MAX_SIDE = 1024
 const DEFAULT_MAX_STEPS = 96
 const DEFAULT_MAX_MS = 25_000
-const DEFAULT_WAV_PART_SECONDS = 240 // 4 min @ 16 kHz mono 16-bit = ~7.68 MB, well under 25 MB
+const DEFAULT_WAV_PART_SECONDS = 240
 const SAMPLE_RATE = 16_000
 
 const SCAN_LONG_SIDE = 96
@@ -69,7 +63,6 @@ async function seekTo(video: HTMLVideoElement, target: number, signal?: AbortSig
   await pending
 }
 
-/** Compares two RGBA scan frames using a 6x6 block grid so localized changes (like a corner dialog) stand out. */
 function frameDiff(a: Uint8ClampedArray, b: Uint8ClampedArray, w: number, h: number): number {
   const blocks = GRID_COLS * GRID_ROWS
   const blockSum = new Float64Array(blocks)
@@ -107,7 +100,6 @@ function frameDiff(a: Uint8ClampedArray, b: Uint8ClampedArray, w: number, h: num
 
 type ScanSample = { t: number; diff: number }
 
-/** Picks up to `maxStills` timestamps: first frame, shortly after each strong steady change, and quiet-stretch fills. */
 function pickTimestamps(samples: ScanSample[], duration: number, maxStills: number): number[] {
   if (!samples.length) return []
   const candidates: { t: number; strength: number }[] = []
@@ -116,7 +108,6 @@ function pickTimestamps(samples: ScanSample[], duration: number, maxStills: numb
     if (samples[i]!.diff < CHANGE_THRESH) continue
     let peak = samples[i]!.diff
     let endIdx = i
-    // Walk through multi-step transitions (fades/slides) until the scene settles, capped to 1.5 s / 5 steps.
     while (
       endIdx + 1 < samples.length &&
       samples[endIdx + 1]!.diff >= STEADY_THRESH &&
@@ -126,7 +117,6 @@ function pickTimestamps(samples: ScanSample[], duration: number, maxStills: numb
       endIdx++
       if (samples[endIdx]!.diff > peak) peak = samples[endIdx]!.diff
     }
-    // Prefer the first verified steady frame shortly AFTER the change.
     const pickIdx = endIdx + 1 < samples.length && samples[endIdx + 1]!.diff < STEADY_THRESH ? endIdx + 1 : endIdx
     candidates.push({ t: samples[pickIdx]!.t, strength: peak })
     i = endIdx
@@ -142,7 +132,6 @@ function pickTimestamps(samples: ScanSample[], duration: number, maxStills: numb
   }
   selected.sort((a, b) => a - b)
 
-  // Fill long quiet stretches evenly by splitting the longest gap while it exceeds the quiet threshold.
   const quietThreshold = Math.max(4, duration / 4)
   const endCap = Math.max(0, duration - 0.15)
   while (selected.length < maxStills) {
@@ -193,7 +182,6 @@ async function extractStills(
 
     let duration = video.duration
     if (!Number.isFinite(duration) || duration <= 0) {
-      // Recordings in WebM often report duration === Infinity until we seek to the end.
       await seekTo(video, 1e7, signal, 8_000).catch(() => {})
       if (Number.isFinite(video.duration) && video.duration > 0) {
         duration = video.duration
@@ -210,7 +198,6 @@ async function extractStills(
     const hasLength = Number.isFinite(duration) && duration > 0
     const length = hasLength ? Math.round(duration * 100) / 100 : undefined
 
-    // Full-size output canvas (upright: browser applies video rotation metadata on drawImage).
     const outScale = Math.min(1, opts.maxSide / Math.max(vw, vh))
     const outW = Math.max(1, Math.round(vw * outScale))
     const outH = Math.max(1, Math.round(vh * outScale))
@@ -221,13 +208,11 @@ async function extractStills(
     if (!outCtx) throw new Error("The pictures could not be made in this browser.")
 
     if (!hasLength) {
-      // Duration could not be resolved at all; still return the first frame.
       outCtx.drawImage(video, 0, 0, outW, outH)
       const blob = await canvasToJpeg(outCanvas)
       return { stills: [{ at: 0, blob }], length: undefined }
     }
 
-    // Step through the video at a small size and compare neighbouring frames by blocks.
     const scanScale = Math.min(1, SCAN_LONG_SIDE / Math.max(vw, vh))
     const scanW = Math.max(16, Math.round(vw * scanScale))
     const scanH = Math.max(16, Math.round(vh * scanScale))
@@ -289,7 +274,6 @@ async function extractStills(
   }
 }
 
-/** Encodes a slice of decoded multi-channel AudioBuffer samples as a 16 kHz mono 16-bit PCM WAV Blob. */
 function encodeMonoWav(channels: Float32Array[], start: number, count: number, sampleRate: number): Blob {
   const dataBytes = count * 2
   const buf = new ArrayBuffer(44 + dataBytes)
@@ -335,7 +319,6 @@ async function extractSoundParts(file: File, signal: AbortSignal | undefined, pa
   checkAborted(signal)
   if (!decoded.length) return []
 
-  // Resample explicitly if a browser's decodeAudioData returned the source rate instead of 16 kHz.
   if (decoded.sampleRate !== SAMPLE_RATE) {
     const targetLen = Math.max(1, Math.ceil(decoded.duration * SAMPLE_RATE))
     const resample = new Ctx(1, targetLen, SAMPLE_RATE)
@@ -371,11 +354,6 @@ function fallbackContainer(file: File): string {
   return ""
 }
 
-/**
- * Prepares a video in the browser: extracts upright JPEG stills at visual changes and,
- * when the server cannot transcribe the file directly (>25 MB or non-MP4/WebM), decodes
- * the audio to 16 kHz mono WAV parts. Each half runs independently and records plain `missing` notes.
- */
 export async function prepareFilm(file: File, signal?: AbortSignal, opts: PrepareFilmOpts = {}): Promise<PreparedFilm> {
   checkAborted(signal)
   const directAudioLimit = opts.directAudioLimit ?? DIRECT_AUDIO_LIMIT
@@ -391,7 +369,6 @@ export async function prepareFilm(file: File, signal?: AbortSignal, opts: Prepar
   let stills: FilmStill[] = []
   let length: number | undefined
 
-  // 1. Stills (independent from sound).
   try {
     const res = await extractStills(file, signal, stillOpts)
     stills = res.stills
@@ -404,7 +381,6 @@ export async function prepareFilm(file: File, signal?: AbortSignal, opts: Prepar
     missing.push(msg)
   }
 
-  // 2. Sound (independent from stills).
   let sound: Blob[] | undefined
   let silent: boolean | undefined
   try {
@@ -412,7 +388,6 @@ export async function prepareFilm(file: File, signal?: AbortSignal, opts: Prepar
     const probe = await probeVideo(fileReader(file))
     const kind = probe.container !== "unknown" ? probe.container : fallbackContainer(file)
     if (probe.audio === "none") {
-      // Confirmed from container headers: no sound track is not an error.
       silent = true
     } else if (probe.audio === "corrupt") {
       if (!missing.length) missing.push("The sound could not be read from the video.")
@@ -453,7 +428,6 @@ async function readError(r: Response): Promise<string> {
   return `The server answered with status ${r.status}.`
 }
 
-/** Uploads prepared stills and optional WAV sound parts to `POST /media/<id>/film`, reporting step progress. */
 export async function sendFilm(
   id: string,
   film: PreparedFilm,

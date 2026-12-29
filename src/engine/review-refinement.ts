@@ -5,8 +5,6 @@ import { type Kept, highestTask, tasksOf } from "./kept.ts"
 import { added, addTask } from "./orders.ts"
 import { closeWait, writeQuest } from "./record.ts"
 
-/** The quest and tasks are separate documents. Keep the assignment with the
- * invalidation so a restart between writes cannot skip the new work. */
 export function restoreReviewTask(q: Kept) {
   if (!q.reviewAddition || q.reviewTask === undefined) return
   if ((q.state === "paused" ? q.before : q.state) !== "working") return
@@ -23,7 +21,6 @@ export function reopenReview(q: Kept, text: string) {
   const next = writeQuest(q, {
     ...(q.state === "paused" ? { before: "working" } : { state: "working" }),
     reviewTask: highestTask(q, tasksOf(q)) + 1, reviewAddition: text,
-    // Burn even an unrecorded launch's branch so recovery cannot rediscover it.
     starts: (q.starts ?? 0) + 1,
     ...(launch && { voiceLaunch: undefined }),
     ...(ended && { review: ended.review }),

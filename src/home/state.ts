@@ -1,7 +1,3 @@
-/**
- * Pending private-store queue (`home_pending`), in-memory cache state, listeners, overlay, and local save queueing.
- * Contents are never stored in store.ts.
- */
 import { privateTable } from "../private-store.ts"
 import { get, listen, newId } from "../store.ts"
 import { hasSecretInSave, parseSkill, sanitizeWho, sanitizeWhy, validateOps } from "./paths.ts"
@@ -16,8 +12,6 @@ import {
   type PendingRow,
   type QueuedOp,
 } from "./types.ts"
-
-// --- Pending private-store queue (never in store.ts) ---
 
 const pendingTable = privateTable<PendingRow>("home_pending")
 const pendingKey = (url: string, id: string) => `${url}\0${id}`
@@ -76,8 +70,6 @@ export const qMarkDead = {
 export const address = (): string => get("settings", "main")?.home?.trim() ?? ""
 export const backoffMs = (tries: number) => Math.min(homeTiming.backoffMaxMs, homeTiming.backoffBaseMs * 2 ** Math.max(0, Math.min(tries - 1, 10)))
 
-// --- In-memory cache of the synced remote repository ---
-
 export const state = {
   cache: undefined as Cache | undefined,
   lastUrl: "",
@@ -94,14 +86,12 @@ export const state = {
 
 const homeListeners = new Set<() => void>()
 
-/** Subscribe to folder state changes (syncs, saves, offline state, take-backs). */
 export const listenHome = (f: () => void) => (homeListeners.add(f), () => void homeListeners.delete(f))
 export function notifyHome() {
   state.homeRev++
   for (const f of homeListeners) try { f() } catch {}
 }
 
-/** Resets in-memory cache when Settings.home changes and asks for a sync on the next tick. */
 export function onAddressChange() {
   const url = address()
   if (url !== state.lastUrl) {
@@ -133,14 +123,11 @@ export function resetIfUrlChanged(): string {
   return url
 }
 
-/** Runs one serialized step so ticks, direct saves, and takeBacks never race on pending rows. */
 export function serialized<T>(fn: () => Promise<T>): Promise<T> {
   const next = state.stepChain.catch(() => {}).then(fn)
   state.stepChain = next.catch(() => {})
   return next
 }
-
-// --- Overlay: cached remote files + queued pending saves ---
 
 function applyOpMemory(files: Map<string, OverlayEntry>, op: ChangeOp, meta: { at: number; who: string; why: string }) {
   const cur = files.get(op.path)?.text
@@ -184,9 +171,6 @@ export function overlaidFiles(url: string): Map<string, OverlayEntry> {
   return out
 }
 
-// --- Local validation, queueing, and status ---
-
-/** Validates a save synchronously without writing to the pending queue. Catches bad paths, secrets, and invalid SKILL.md early. */
 export function checkSave(
   ops: ChangeOp[],
   why: string,
@@ -237,7 +221,6 @@ const runQueueTx = (id: string, url: string, ops: ChangeOp[], why: string, who: 
         const matching = parsedRows.filter(r => r.ops.some(ro => ro.path === op.path))
         const anyFlushing = matching.some(r => state.flushingUrl === url && state.flushingId === r.row.id)
         if (matching.length && !anyFlushing) {
-          // A save made on top of pending saves replaces them and inherits their original base commit.
           let inheritedBase: string | undefined
           let inheritedBaseText: string | undefined
           const supersedes: string[] = []
@@ -282,7 +265,6 @@ const runQueueTx = (id: string, url: string, ops: ChangeOp[], why: string, who: 
   return { ok: true, id, inserted: true }
 }
 
-/** Queues a save synchronously in private-store without waiting for Git. Never stores secrets. */
 export function queueSave(
   ops: ChangeOp[],
   why: string,
@@ -300,7 +282,6 @@ export function queueSave(
   return res
 }
 
-/** Returns the current push/error status of a queued save id (used when a multi-step God turn posts its final reply later). */
 export function saveState(saveId: string): { pushed?: boolean; error?: string } {
   const url = address()
   if (!url) return {}
@@ -310,7 +291,6 @@ export function saveState(saveId: string): { pushed?: boolean; error?: string } 
   return {}
 }
 
-/** Synchronous status of the God's folder: off, ok, or offline with reason and pending count. */
 export function status(): HomeStatus {
   const url = resetIfUrlChanged()
   if (!url) return { state: "off", pending: 0, failed: [] }

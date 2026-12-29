@@ -1,4 +1,3 @@
-/** Step 5: onto main, and told to the chat. */
 import { isDeepStrictEqual } from "node:util"
 import type { QuestDecision } from "../quest-decision.ts"
 import { collectingRelease, lastAttempt, releaseAttempts, releaseGroup } from "./release-order.ts"
@@ -53,7 +52,6 @@ import { recoverRelease } from "./release-inclusion.ts"
 import { goingState } from "./live.ts"
 import { busy, fails, once } from "../quests.ts"
 
-/** Marks a quest delivered, tells its chat and any God that asked for it. */
 export function deliver(p: Project, q: Quest, verified?: "live" | "repository", decision?: QuestDecision): Kept | undefined {
   const now = fresh(q)
   if (!now || now.state === "delivered") return
@@ -83,18 +81,17 @@ export function deliver(p: Project, q: Quest, verified?: "live" | "repository", 
     void recordEtaReceipt(done, kind).catch(e => console.error("ETA receipt:", e))
   closeQuestions(done, "The quest is delivered.")
   const pic = (done.shots?.find(s => s.by === "judge" && s.pair !== "before") ?? done.shots?.find(s => s.by === "judge") ?? done.shots?.find(s => s.by === "builder"))?.id
-  // Optional findings stay on the quest until the owner chooses to start a follow-up.
+
   about(done, "done", deliveryMessage(done, tasks, { live: p.live }), done.commit ?? "", times(done, "delivered"), pic ? [pic] : undefined)
-  // Another God asked for it: its chat hears it too, without the picture.
+
   reportRequesters(done, "delivered", deliveryMessage(done, tasks, { from: p.name, live: p.live }))
   return done
 }
 
-/** It is on the main branch, whatever was pressed meanwhile. `base`: main right before, so that what each quest changed can still be shown later. */
 export function landed(p: Project, group: Kept[], commit?: string, base?: string, joined?: Joined) {
   const proj = get("project", p.id) ?? p
   const on: Kept[] = []
-  // Read before the loop, which clears who led and who rode, one by one.
+
   const trains = trainsOf(group.map(q => fresh(q) ?? q))
   for (const q of group) {
     const now = fresh(q)
@@ -110,10 +107,6 @@ export function landed(p: Project, group: Kept[], commit?: string, base?: string
   if (!proj.live) for (const q of on) deliver(proj, q, commit ? "repository" : undefined)
 }
 
-/**
- * Brings every quest that the Angel passed to the main branch, several at once. Exactly the version that goes live was compiled and
- * tested before: the one the Angel saw when nothing else reached main since, else the new one that they make together with main.
- */
 async function landMultiRepoQuest(p: Project, q: Kept) {
   const tasks = tasksOf(q)
   const touched = questTouchedRepos(p, tasks, q)
@@ -152,7 +145,7 @@ async function landMultiRepoQuest(p: Project, q: Kept) {
     plans.push({ repo: r, joined: j, pushed: false })
   }
   const unpushed = plans.filter(x => !x.pushed)
-  // Verify every unpushed repository BEFORE pushing any of them.
+
   const primaryCoverage = (cur: Kept, joined: Joined) => validAdminCoverage(cur.proofs, joined,
     collectQuestProofs(tasks.filter(t => taskRepo(p, t).primary), cur.proofs, cur.scope).runWants)
   const covered = (cur: Kept, { repo, joined }: typeof unpushed[number]) => {
@@ -201,7 +194,7 @@ async function landMultiRepoQuest(p: Project, q: Kept) {
   }
   const beforePush = fresh(q)
   if (!beforePush || !same(q)) return
-  // Retain evidence from unchanged repositories when only part of the release needed a new check.
+
   if (collected.length) for (const repo of touched) {
     if (collected.some(item => item.repo.id === repo.id)) continue
     const proofs = beforePush.proofs?.filter(pr => pr.repo ? pr.repo === repo.id : repo.primary)
@@ -210,7 +203,7 @@ async function landMultiRepoQuest(p: Project, q: Kept) {
   save("quest", { ...beforePush, repos: nextRepos, ...(collected.length ? { proofs: combineRepoProofs(collected) } : {}) } as Kept)
   const checked = fresh(q)
   if (!checked || !same(q) || !unpushed.every(item => covered(checked, item))) return
-  // Push each unpushed repository in deterministic order, recording durable pushed state after each.
+
   for (const item of unpushed) {
     const cur = fresh(q)
     if (!cur || !same(q)) return
@@ -270,7 +263,7 @@ export async function land(p: Project, scheduled = false): Promise<boolean> {
   } catch (e) {
     if (!scheduled) throw e
     landWaits.delete(p.id)
-    // A broken secondary repository cannot consume another batch's retries.
+
     const why = message(e)
     for (const [i, q] of group.entries()) {
       const cur = current(q, i)
@@ -286,7 +279,7 @@ export async function land(p: Project, scheduled = false): Promise<boolean> {
 
 async function landGroup(p: Project, group: Kept[]) {
   const ichor = needsIchorTypecheck(p)
-  // A different passenger or a replacement tip invalidates the candidate, even when the count is unchanged.
+
   const train = (q: Kept) => JSON.stringify(riding(q).map(o => [o.id, o.commit, o.passed, o.tip]))
   const trains = new Map(group.map(q => [q.id, train(q)]))
   const same = (q: Kept) => {
@@ -301,7 +294,7 @@ async function landGroup(p: Project, group: Kept[]) {
     for (const q of members) {
       if (!same(q)) continue
       const current = fresh(q)!
-      // The join already verified this saved range against the freshly fetched branch.
+
       const attempt = released?.includes(q.n) ? q.landing : undefined
       const range = attempt && attempt.tip === (current.tip ?? current.passed ?? current.commit)
         ? { commit: attempt.head, base: attempt.base, tip: attempt.tip }
@@ -318,17 +311,15 @@ async function landGroup(p: Project, group: Kept[]) {
       if (on.length) landed(p, on, commit, base, joined?.head === commit ? joined : undefined)
     }
   }
-  // What the Angel has passed and Git joins cleanly lands at once and waits for nobody, not even for one that has the turn: that one is
-  // joined once more, which costs less than finished quests that stand still (25 December 2026: five of them, one for 27 minutes).
+
   for (const q of group) stepEvent(q, "send")
   const j = await joinAll(p, group)
   if ("wait" in j) { for (const q of group) if (same(q)) wait(fresh(q), j); return }
-  // Ichor was started again right after the push.
+
   const there = group.filter(q => j.there.includes(q.n))
   if (there.length) await reconcile(there, undefined, j.released)
   for (const q of group) if (j.clash.has(q.n) && same(q)) clashed(p, q, j)
-  // A clean tip can conflict only with another member of this batch. Give
-  // it its own turn even if the competing release is interrupted again.
+
   for (const q of group) if (j.later.includes(q.n) && same(q)) move(q, { alone: true })
   const inside = group.filter(q => j.in.includes(q.n))
   if (!inside.length || !inside.every(same)) return
@@ -337,17 +328,16 @@ async function landGroup(p: Project, group: Kept[]) {
     (!ichor || (validIchorTypecheck(q.proofs, j.head, j.tree) && validAdminCoverage(q.proofs, j,
       collectQuestProofs(tasksOf(q), q.proofs, q.scope).runWants)))
   if (!inside.every(checked) && !(await testLanding(p, inside, j, same))) return
-  // Somebody stopped or paused one of them meanwhile: the others go without it, the next time.
+
   if (!inside.every(same) || !inside.every(q => checked(fresh(q)!))) return
   for (const q of inside) {
     const cur = fresh(q)
     if (cur && (cur.wait || cur.why)) move(cur, { why: undefined }, ...closeWait(cur))
   }
   const cars = inside.flatMap(riding)
-  // One that rode with them was stopped or got new words: turnTick() takes it out first.
+
   if (cars.length !== inside.reduce((n, q) => n + ((fresh(q) ?? q).turn?.with?.length ?? 0), 0)) return
-  // Even when a previous tree passed, this join can have a different commit.
-  // Save the exact attempted range before a push can restart the engine.
+
   for (const q of inside) save("quest", { ...fresh(q)!, landing: { tip: q.commit!, head: j.head, base: j.main }, tested: {
     commit: j.head, base: j.main, tree: j.tree, ref: j.ref, with: inside.map(o => o.n),
   } } as Kept)
@@ -363,8 +353,7 @@ echo @refused; exit 9`, { COMMIT: j.head, BASE: j.main })
     if (on.length) landed(p, [...on, ...on.flatMap(riding)], j.head, j.main, j)
     return
   }
-  // A lost acknowledgement or a competing push can leave only part of the
-  // group on the branch. Rejoin the remaining members if the branch moved.
+
   await reconcile(inside, j)
   if (/^@moved$/m.test(r.out)) return
   for (const q of inside) if (same(q)) {
@@ -373,7 +362,6 @@ echo @refused; exit 9`, { COMMIT: j.head, BASE: j.main })
   }
 }
 
-/** The last test, on exactly the version that goes live. True when it passed. */
 export async function testLanding(p: Project, group: Kept[], j: Joined, same: (q: Kept) => boolean): Promise<boolean> {
   const nums = group.map(q => q.n)
   const merged = j.newer || group.some(q => q.joinedMain)
@@ -381,12 +369,10 @@ export async function testLanding(p: Project, group: Kept[], j: Joined, same: (q
   const planned = group.some(q => collectQuestProofs(tasksOf(q), q.proofs, q.scope).runWants.length)
   const ichor = needsIchorTypecheck(p)
   if (ichor || j.starts || extra || planned) {
-    // That it starts takes seconds, so it waits for no workshop.
+
     const shop = !ichor && j.starts && !(merged && (extra || planned)) ? { server: undefined, leave: () => {} } : takeReleaseShop(p, `Going live: ${numbers(nums)}`)
     if (!shop) {
-      // The Git probe alone must not spend the first workshop turn or
-      // freeze a singleton while compatible approvals arrive. Preserve
-      // any previously attempted cohort and its exact build handoff.
+
       for (const q of group) if (same(q)) {
         const cur = fresh(q)!
         if (!lastAttempt(q) && !("releaseBuilds" in cur && cur.releaseBuilds) && lastAttempt(cur)) move(cur, { releaseTurn: undefined })
@@ -395,8 +381,7 @@ export async function testLanding(p: Project, group: Kept[], j: Joined, same: (q
       return false
     }
     landWaits.delete(p.id)
-    // A concurrent Ichor compiler and a rented workshop keep their own
-    // reservations. Only an owned release can hand its slot to a peer.
+
     const release = shop.server && !shop.server.rented && !ichor
       ? { current: { server: shop.server, leave: shop.leave } } : undefined
     try {
@@ -408,7 +393,7 @@ export async function testLanding(p: Project, group: Kept[], j: Joined, same: (q
       if ("wait" in proofs) { for (const q of group) if (same(q)) wait(fresh(q), proofs); return false }
       if (group.some(q => proofs.get(q.id)!.some(pr => pr.state === "bad"))) {
         if (group.length === 1) { if (same(group[0]!)) await testFailed(p, fresh(group[0]!)!, proofs.get(group[0]!.id)!, true, j.newer, () => same(group[0]!)); return false }
-        // The others go live first. Each of these is tried by itself after that.
+
         const [likely] = halves(group, await suspectsOf(proofs, group, j.files))
         for (const q of group) if (same(q)) save("quest", { ...fresh(q)!, proofs: q.proofs, ...(likely.includes(q) && { alone: true }) } as Kept)
         return false
@@ -427,9 +412,9 @@ export async function testLanding(p: Project, group: Kept[], j: Joined, same: (q
 }
 
 export const WHOLE = "The whole check of what is live"
-/** Bounds on waiting for a workshop. A running retry has its own command limit. */
+
 export const afterTiming = { waitMs: 10 * 60_000, retryWaitMs: 10 * 60_000 }
-/** The whole check of what is live. Failures are reported privately. */
+
 export function afterTick(project: Project, run = prove, read = readAfterAttempt, cancel = endProof) {
   if (manualOnly) return
   const p = get("project", project.id)
@@ -440,7 +425,6 @@ export function afterTick(project: Project, run = prove, read = readAfterAttempt
   const retry = a.interrupted
   const failed = (why: string) => console.error("The whole check after going live:", why)
 
-  // Reading an existing receipt takes no workshop and must precede even the expiry check.
   const reconcile = async (head: After, wait?: { wait: string; executionTimeout?: boolean }) => {
     const attempt = head.attempt!
     const server = get("server", attempt.server)
@@ -454,10 +438,10 @@ export function afterTick(project: Project, run = prove, read = readAfterAttempt
     const expired = Date.now() >= attempt.started + attempt.limitSec * 1000 + afterTiming.retryWaitMs
     const label = `$ ${head.run.run}\n${attempt.server}: `
     if (receipt?.state === "absent") {
-      // An execution transport failure is different from prepRepo returning a wait.
+
       const execution = wait?.executionTimeout || wait?.wait === "Waiting for the worker's post-release result."
       if (cur.after.yielding && !suite && !attempt.retry) {
-        // Ordinary background checks resume after yielding their workshop.
+
         save("project", { ...cur, after: { ...cur.after, attempt: undefined, yielding: undefined, on: undefined } })
         return
       }
@@ -465,7 +449,7 @@ export function afterTick(project: Project, run = prove, read = readAfterAttempt
         return interruptedAfter(p, head, suite, null, label + (execution && wait ? wait.wait : "Interrupted for a waiting quest."))
       }
       if (wait && !attempt.retry && !expired) {
-        // Preparation did not reach the worker command. Preserve normal scheduler backoff.
+
         save("project", { ...cur, after: { ...cur.after, attempt: undefined, on: undefined } })
         throw new Error(wait.wait)
       }
@@ -480,7 +464,7 @@ export function afterTick(project: Project, run = prove, read = readAfterAttempt
     }
   }
   if (a.attempt) return once(key, () => reconcile(a), failed)
-  // An old started retry has no attempt identity. Never mint another retry for it.
+
   if (retry) {
     const deadline = retry.started === undefined ? retry.at : retry.started + Math.min(30, a.run.minutes ?? 30) * 60_000
     if (Date.now() > deadline + afterTiming.retryWaitMs) {
@@ -523,7 +507,7 @@ export function afterTick(project: Project, run = prove, read = readAfterAttempt
         return
       }
       submitted = true
-      // A transport promise may outlive its worker. Only the receipt can settle it after the deadline.
+
       const remaining = started + attempt.limitSec * 1000 + afterTiming.retryWaitMs - Date.now()
       let timer: ReturnType<typeof setTimeout> | undefined
       const res = await Promise.race([
@@ -593,10 +577,6 @@ export function landTick(p: Project) {
   if (!busy.has(key)) finish()
 }
 
-/**
- * The work of a quest is on the main branch already, put there by hand and not by its agents: they stop, and the quest goes on
- * from there as if Ichor had pushed it. So nothing is built twice, and what waited for it starts.
- */
 export async function byHand(quest: Quest, commit: string, gets = ""): Promise<void> {
   const open = () => { const q = fresh(quest); return q && !["delivered", "stopped", "going", "pushing"].includes(q.state) ? q : undefined }
   const p = get("project", quest.project)
@@ -633,7 +613,6 @@ export async function byHand(quest: Quest, commit: string, gets = ""): Promise<v
   await confirmWrite("quest", q.id)
 }
 
-/** After a quest ended: the Leader is free, threads and safe worktrees are cleared away, and then the branches are handled. */
 export async function finish(q: Kept) {
   const p = get("project", q.project)
   if (p?.archived) return
@@ -675,7 +654,7 @@ export async function finish(q: Kept) {
     ])]
     const held = retainedWork(now)
     for (const branch of retained) held.branches.add(branch)
-    // Distinct thread IDs and branch fallbacks can map to the very same Git ref.
+
     const reserved = new Set([...held.threads, ...held.branches, ...[...held.snapshots].map(sha => "writer-" + sha)]
       .map(thread => t3.parkedRef({ thread })))
     const parked = threadIds.map(thread => t3.parkedRef({ thread })).filter(ref => !reserved.has(ref)).join(" ")
@@ -697,7 +676,6 @@ ${t3.DROP_PARKED}`
   await cleanQuest(cur, { after: dropBranches })
 }
 
-/** Reads the real changes once for a quest waiting in `push?`. Never moves state, sends live, writes `why`, or marks stuck. */
 export async function readQuestNotice(p: Project, q: Kept) {
   if (get("project", p.id)?.archived) return
   const commit = q.commit

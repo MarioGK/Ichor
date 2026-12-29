@@ -1,6 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 
-/** Associate a write with the async call that made it. No marker travels in a document. */
 type Capture = { store: "public" | "private"; collection: string; id: string; revision?: number }
 const capture = new AsyncLocalStorage<Capture>()
 

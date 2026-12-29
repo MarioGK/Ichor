@@ -1,6 +1,3 @@
-/**
- * File tree filter and navigation list shared between the wide sidebar and phone drawer.
- */
 import { ChangeCount } from "../diff-lazy.tsx"
 import { stateInfo } from "./helpers.ts"
 import { SmallIcon } from "./parts.tsx"

@@ -1,12 +1,8 @@
-/**
- * Tested once, together: which part or quest a failure belongs to, and the Git step that joins several finished quests. No store, no engine.
- */
 import { CHECK_TARGETS, readChecks } from "./merged-checks.ts"
 import { failedLines } from "./proving.ts"
 
 export type Owner = { n: number; files: readonly string[] }
 
-/** How well a line of an output names one of these files: the length of the longest path or file name in it, or 0. */
 function names(line: string, files: readonly string[]): number {
   let best = 0
   for (const f of files) {
@@ -20,7 +16,6 @@ function names(line: string, files: readonly string[]): number {
   return best
 }
 
-/** The one whose files a text names best. */
 export function bestOwner(text: string, owners: readonly Owner[]): Owner | undefined {
   let who: Owner | undefined, best = 0
   for (const o of owners) {
@@ -30,7 +25,6 @@ export function bestOwner(text: string, owners: readonly Owner[]): Owner | undef
   return who
 }
 
-/** The lines that say what failed, given to the one whose files they name. What names nobody stands under 0. */
 export function blame(output: string, owners: readonly Owner[], most = 6_000): Map<number, string[]> {
   const out = new Map<number, string[]>()
   for (const line of failedLines(output, most).split("\n").filter(l => l.trim())) {
@@ -46,7 +40,6 @@ export function blame(output: string, owners: readonly Owner[], most = 6_000): M
   return out
 }
 
-/** Splits those that failed together in two: the ones that seem to have done it, and the others. Without a hint it is cut in the middle. */
 export function halves<T>(all: readonly T[], suspects: readonly T[]): [likely: T[], others: T[]] {
   if (suspects.length && suspects.length < all.length) return [all.filter(x => suspects.includes(x)), all.filter(x => !suspects.includes(x))]
   const half = Math.ceil(all.length / 2)
@@ -64,10 +57,6 @@ for part in \${PROOF_PARTS:-}; do
   fi
 done`
 
-/**
- * Joins the commits of LIST ("number commit [release base]" on each line) on top of the newest main. One that is on main already is @there, one that
- * clashes with main is @clash with its files, and one that only clashes with another of the list waits for the next time (@later).
- */
 export const JOIN_ALL = `git checkout -q -B together "origin/$MAIN"
 while read -r n c release base; do
   [ -n "$n" ] || continue
@@ -104,7 +93,6 @@ echo "@main $comparison"
 echo "@head $head $(git rev-parse "HEAD^{tree}") $ref"
 printf '@subj %s\\n' "$(git log -1 --format='%s' "origin/$MAIN" 2>/dev/null | head -n 1)"`
 
-/** The same words about one quest as it is, without joining anything. Its old code is where it began. */
 export const OWN = `git cat-file -e "$COMMIT^{commit}" 2>/dev/null || git fetch -q origin "$COMMIT"
 for f in deploy/starts.ts scripts/starts.sh; do
   if git cat-file -e "$COMMIT:$f" 2>/dev/null; then echo "@starts $f"; break; fi
@@ -118,7 +106,7 @@ ${PROOF_PARTS}
 echo "@main $comparison"
 echo "@head $COMMIT $(git rev-parse "$COMMIT^{tree}") "`
 
-export type Joined = { forks?: ReadonlyMap<string, string>; included?: ReadonlySet<string>; newer?: boolean; checks?: string[]; checkScript?: string; head: string; /** What Git said, to go on with it after a restart. */ said?: string; main: string; /** The command that says whether this version starts, when the repository has one. */ starts?: string; /** Main has a start test, and this version is from before it. */ older?: boolean; tree: string; ref?: string; subject: string; in: number[]; there: number[]; released?: number[]; later: number[]; clash: Map<number, string[]>; files: Map<number, string[]> }
+export type Joined = { forks?: ReadonlyMap<string, string>; included?: ReadonlySet<string>; newer?: boolean; checks?: string[]; checkScript?: string; head: string;  said?: string; main: string;  starts?: string;  older?: boolean; tree: string; ref?: string; subject: string; in: number[]; there: number[]; released?: number[]; later: number[]; clash: Map<number, string[]>; files: Map<number, string[]> }
 
 export function readJoin(out: string): Joined | undefined {
   const head = /^@head ([0-9a-f]{40,64}) ([0-9a-f]{40,64}) ?(\S*)$/m.exec(out)

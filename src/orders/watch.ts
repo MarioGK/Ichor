@@ -1,4 +1,3 @@
-/** Orders of the page: subscription-gated live telemetry for the Servers page. */
 import { strictObject } from "valibot"
 import { parse, vFlag } from "../asked.ts"
 import { isMember } from "../member.ts"

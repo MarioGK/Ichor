@@ -32,9 +32,6 @@ export function capacity(f: Forecast, tasks: readonly Task[]) {
   return f.slots ?? Math.max(2, running)
 }
 
-// Event simulation in minutes. Running turns already occupy their workers.
-// A retry releases a waiting task, independently of its predecessors and the
-// quest's admission time. A failed poll of a live turn only delays observing it.
 export function schedule(
   open: readonly Task[], durations: ReadonlyMap<number, Range>, slots: number,
   now: number, field: keyof Range, gate?: Admission, retryUntil = 0,
@@ -72,7 +69,7 @@ export function schedule(
       available--
     }
     for (const job of jobs) if (job.state === "running") next = Math.min(next, job.end)
-    if (!Number.isFinite(next)) return undefined // malformed cycle, retain the old bounded fallback
+    if (!Number.isFinite(next)) return undefined
     clock = next
   }
 }

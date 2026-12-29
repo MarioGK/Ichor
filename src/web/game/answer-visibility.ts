@@ -2,8 +2,6 @@ function shift(top: number, bottom: number, start: number, end: number) {
   return top < start ? top - start : bottom > end ? bottom - end : 0
 }
 
-// Textarea contents have no DOM Range. Lay out the same wrapped text at the
-// usable width, without touching the live value or moving either selection end.
 function caretLine(field: HTMLTextAreaElement) {
   const css = getComputedStyle(field)
   const mirror = document.createElement("div")
@@ -24,7 +22,6 @@ function caretLine(field: HTMLTextAreaElement) {
   return { top, bottom: top + rect.height }
 }
 
-/** Keep the active line inside its scrolling pane and the visible keyboard viewport. */
 export function revealEditor(box: HTMLDivElement, field: HTMLElement, button?: DOMRect): void {
   const viewport = window.visualViewport
   const pane = box.getBoundingClientRect()
@@ -45,8 +42,6 @@ export function revealEditor(box: HTMLDivElement, field: HTMLElement, button?: D
     }
   }
   const delta = shift(top, bottom, start, end)
-  // WebKit can truncate a fractional scroll offset. Keep the focus ring
-  // inside the pane when space permits, even on a fractional grid track.
   const margin = Math.min(4, Math.max(0, (end - start - (bottom - top)) / 2))
   if (delta) box.scrollTop += delta < 0 ? Math.floor(delta - margin) : Math.ceil(delta + margin)
 }

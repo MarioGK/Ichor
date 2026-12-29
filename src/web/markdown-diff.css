@@ -1,5 +1,3 @@
-/* --- Markdown diff fence --- */
-
 .md-diff {
   display: grid;
   gap: var(--space-1);

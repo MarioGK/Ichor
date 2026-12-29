@@ -1,5 +1,3 @@
-// Only the composer in this tab knows that a send was deliberate. Neither a
-// server echo nor an outbox replay (even from this reader) signals navigation.
 const listeners = new Set<(chat: string) => void>()
 
 export function localChatSend(chat: string) {

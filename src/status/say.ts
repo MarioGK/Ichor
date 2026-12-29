@@ -1,6 +1,3 @@
-/**
- * Guest status handlers, main say() entry, single-line and grouped wait formatters.
- */
 import { proofWaitSentences } from "../proof-waits.ts"
 import { needsYou } from "../needs.ts"
 import { confirmedDelivery } from "../live-proof.ts"
@@ -155,7 +152,6 @@ const guestHandlers: Record<QuestState, GuestFn> = {
   }),
 }
 
-/** A quest that was taken back is over until the owner has it repaired. Only the owner may ask for that. */
 function takenBackSay(q: Quest, opts: SayOpts): Status {
   const now = "This quest was taken back. It is not live any more."
   if (opts.guest || !can(q, "back")) {
@@ -300,10 +296,8 @@ function sayAll(q: Quest, tasks: Task[], opts: SayOpts): Status {
   return out
 }
 
-/** One place that turns stored quest state into what happens now, what comes next, and what you have to do. */
 export function say(q: Quest, tasks: Task[] = [], opts: SayOpts = {}): Status {
   if (opts.guest || opts.archived || !q.may) return sayAll(q, tasks, opts)
-  // A member reads the same as the owner, but what only others may do waits for the owner.
   const s = sayAll(q, tasks, opts)
   if (s.group === "you" && !needsYou(q, opts.now)) {
     const g = guestHandlers[q.state](q, opts)
@@ -321,14 +315,12 @@ export function say(q: Quest, tasks: Task[] = [], opts: SayOpts = {}): Status {
   return rest
 }
 
-/** One short line for the command line, chat and notifications. */
 export function line(s: Status): string {
   if (s.needs) return clip(`${s.now} ${s.you}`, MAX_SENTENCE)
   if (s.group === "done") return clip(s.now, MAX_SENTENCE)
   return clip(`${s.now} ${s.next}`, MAX_SENTENCE)
 }
 
-/** One plain wait sentence for a single quest, shared by conversation, card and notification. */
 export function waitLine(q: Quest, tasks: Task[] = [], opts: SayOpts = {}): string {
   const s = say(q, tasks, opts)
   if (!opts.guest && !q.anyway && q.behind?.length) return clip(`${s.now} ${s.you}`, MAX_SENTENCE)
@@ -361,7 +353,6 @@ const groupWaitSentences: Record<Exclude<GroupWaitKind, "rent">, string> = {
 
 const MAX_GROUP_LINE = 200
 
-/** One plain message naming several quests of one workspace that share a server, storage, or rent wait. */
 export function groupWaitLine(
   quests: readonly Pick<Quest, "n" | "title">[],
   kind: GroupWaitKind,
@@ -392,7 +383,6 @@ export function groupWaitLine(
   return clip(`${compactHead}${sentence}`, MAX_GROUP_LINE)
 }
 
-/** Plain message when post-delivery or post-stop cleanup stops retrying after repeated errors. */
 export function cleanupGiveUpLine(q: Pick<Quest, "n" | "title">): string {
   const sentence = "Cleanup could not finish after several tries, so Ichor stopped trying."
   const head = `Quest ${q.n}: `

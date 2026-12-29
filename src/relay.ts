@@ -1,8 +1,3 @@
-/**
- * What a rented machine reaches through Ichor: the models and the repositories. A machine holds only a token of its own,
- * which is worth something here and nowhere else. The key of the model proxy and the token of GitHub are put in on the
- * way, and nothing of the caller's own headers that could speak for somebody goes on. Nothing of it is ever logged.
- */
 import { timingSafeEqual } from "node:crypto"
 import { sha, token, tooMany } from "./auth.ts"
 import { forget, NoToken, repoOf, tokenFor, type Given } from "./github.ts"
@@ -13,24 +8,17 @@ import { all, get, secret } from "./store.ts"
 import type { Server } from "./types.ts"
 
 const GITHUB = (process.env.ICHOR_GITHUB_URL ?? "https://github.com").replace(/\/+$/, "")
-/** The largest request to a model, and the largest push. Bun.serve has to take as much. */
 const MODEL_MOST = 64 * 1024 * 1024
 export const MOST = 256 * 1024 * 1024
 const AT_ONCE = 16
-/** A connection over which nothing went for this long is cut. */
 const QUIET_MS = 15 * 60_000
-/** A token ends by itself after this, when nobody says that its machine is still awake. */
 const LIFE_MS = 60 * 60_000
 
-// --- Tokens: private store, and only the hash of each ---
-
-/** "machine" lives as long as the machine is awake. "park" only saves the work before a sleep, also when all else is refused. "git" is for the home of the Gods, which is an own server without a login at GitHub: it reaches repositories and no models. */
 type Use = "machine" | "park" | "git"
 type Token = { hash: string; instance: string; use: Use; made: number; until: number }
 
 const tokensTable = privateTable<Token>("relay_tokens")
 
-/** A new token for a machine. The one before of the same use ends. */
 export function issue(instance: string, use: Use = "machine", ms = LIFE_MS) {
   const t = token(), now = Date.now(), hash = sha(t)
   tokensTable.delWhere(x => x.until < now || (x.instance === instance && x.use === use))
@@ -42,12 +30,10 @@ export function revoke(instance: string, use?: Use) {
   tokensTable.delWhere(x => x.instance === instance && (use === undefined || x.use === use))
   sweep()
 }
-/** For "Stop and sleep all": no machine has a token from this moment on. */
 export function revokeAll() {
   tokensTable.delWhere(x => x.use === "machine")
   sweep()
 }
-/** The machine is still awake. A token that has ended stays ended. */
 export function keep(instance: string) {
   const now = Date.now()
   for (const [id, x] of tokensTable.entries()) {
@@ -57,9 +43,7 @@ export function keep(instance: string) {
   }
 }
 
-/** An own server has no instance, and a name that no instance can have. */
 export const homeKey = (s: Server) => `own:${s.id}`
-/** Whether this is still the token of the server. Then it lives on for as long again. */
 export function same(instance: string, use: Use, hash: string, ms: number) {
   const now = Date.now()
   const x = tokensTable.get(hash)
@@ -68,7 +52,6 @@ export function same(instance: string, use: Use, hash: string, ms: number) {
   return true
 }
 
-/** The machine of this token, if the token is worth something at this moment. */
 function machine(t: Token): Server | undefined {
   if (t.until <= Date.now()) return
   if (t.use === "git") return all("server").find(s => s.on && forGods(s) && homeKey(s) === t.instance)
@@ -91,8 +74,6 @@ function find(given: string) {
   return found
 }
 
-// --- The requests that run ---
-
 type Kind = "model" | "git"
 type Call = { token: Token; kind: Kind; abort: AbortController; quiet?: ReturnType<typeof setTimeout> }
 const calls = new Set<Call>()
@@ -105,17 +86,14 @@ function cut(c: Call) {
   end(c)
   c.abort.abort()
 }
-/** Something went over the connection. */
 function touch(c: Call) {
   clearTimeout(c.quiet)
   if (calls.has(c)) c.quiet = setTimeout(() => cut(c), QUIET_MS)
 }
-/** Waits briefly for active /relay/ model or git streams to finish cleanly during a graceful deploy restart. */
 export async function drainRelay(ms = 5_000) {
   for (const end = Date.now() + ms; calls.size > 0 && Date.now() < end;) await Bun.sleep(25)
 }
 
-/** Cuts what runs with a token that is worth nothing any more. */
 export function sweep() {
   for (const c of calls) {
     const t = tokensTable.get(c.token.hash)
@@ -132,9 +110,6 @@ function begin(r: Request, t: Token, kind: Kind): Call | undefined {
   return c
 }
 
-// --- What both ways share ---
-
-/** A refusal in the form that the caller reads: JSON for a coding CLI, plain words for Git. */
 function no(kind: Kind, status: number, why: string, headers: Record<string, string> = {}) {
   if (kind === "git") return new Response(`Ichor: ${why}\n`, { status, headers: { "content-type": "text/plain; charset=utf-8", ...headers } })
   const type = status === 401 ? "authentication_error" : status === 429 ? "rate_limit_error" : status === 404 ? "not_found_error" : "api_error"
@@ -142,7 +117,6 @@ function no(kind: Kind, status: number, why: string, headers: Record<string, str
 }
 const tooMuch = (kind: Kind) => no(kind, 413, "That is too much at once.")
 
-/** Passes a body on and ends it when it is larger than `most`. */
 function counted(body: ReadableStream<Uint8Array>, most: number, c: Call, over: () => void) {
   let size = 0
   return body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
@@ -156,7 +130,6 @@ function counted(body: ReadableStream<Uint8Array>, most: number, c: Call, over: 
 }
 
 const HIDDEN = Buffer.from("[hidden]")
-/** Takes the key out of a part of an answer. What could be the beginning of the key waits for the next part. */
 function scrub(data: Buffer, key: Buffer): [out: Buffer, rest: Buffer] {
   const parts: Buffer[] = []
   let from = 0
@@ -171,7 +144,6 @@ function scrub(data: Buffer, key: Buffer): [out: Buffer, rest: Buffer] {
   return [Buffer.concat(parts), Buffer.from(left.subarray(left.length - n))]
 }
 
-/** The answer of the far side as it comes, part by part, and only as fast as the machine takes it. */
 function passOn(c: Call, from: Response, headers: Headers, key?: string): Response {
   if (!from.body) {
     end(c)
@@ -180,7 +152,6 @@ function passOn(c: Call, from: Response, headers: Headers, key?: string): Respon
   const reader = from.body.getReader(), hide = key ? Buffer.from(key) : undefined
   let held: Buffer = Buffer.alloc(0)
   return new Response(new ReadableStream<Uint8Array>({
-    // Without a reason Bun ends the connection and prints nothing.
     start(out) { c.abort.signal.addEventListener("abort", () => { try { out.error() } catch {} }) },
     async pull(out) {
       try {
@@ -206,7 +177,6 @@ function passOn(c: Call, from: Response, headers: Headers, key?: string): Respon
   }), { status: from.status, headers })
 }
 
-/** Only these headers of the caller go on. */
 function chosen(from: Headers, names: RegExp) {
   const to = new Headers()
   from.forEach((value, name) => { if (names.test(name)) to.set(name, value) })
@@ -214,13 +184,9 @@ function chosen(from: Headers, names: RegExp) {
 }
 
 function send(url: string, method: string, headers: Headers, body: ReadableStream<Uint8Array> | null, c: Call) {
-  // Without `timeout: false` Bun ends a quiet connection after five minutes.
   return fetch(url, { method, headers, body, signal: c.abort.signal, redirect: "manual", timeout: false, duplex: "half" } as RequestInit)
 }
-/** Only the kind of a fault is written down, never what was sent. */
 const fault = (what: string, e: unknown) => console.error(`Relay: ${what} did not answer (${(e as { code?: string }).code ?? (e as Error).name}).`)
-
-// --- The models ---
 
 const PATHS: Record<string, string> = { "/v1/messages": "POST", "/v1/messages/count_tokens": "POST", "/v1/models": "GET", "/v1/responses": "POST", "/v1/chat/completions": "POST" }
 const ASKS = /^(content-type|content-encoding|accept|user-agent|x-app|session_id|session-id|conversation_id|thread-id|originator)$|^(anthropic|openai|x-stainless|x-claude|x-codex)-/
@@ -238,9 +204,7 @@ async function model(r: Request, url: URL, t: Token): Promise<Response> {
   const headers = chosen(r.headers, ASKS)
   if (r.headers.has("x-api-key")) headers.set("x-api-key", key)
   else headers.set("authorization", `Bearer ${key}`)
-  // Compressed answers would arrive in lumps.
   headers.set("accept-encoding", "identity")
-  // Another way to name a key.
   const query = new URLSearchParams(url.search)
   query.delete("key")
   query.delete("auth_token")
@@ -255,7 +219,6 @@ async function model(r: Request, url: URL, t: Token): Promise<Response> {
     if (!r.signal.aborted) fault("the model proxy", e)
     return no("model", 502, "The model proxy did not answer.")
   }
-  // A refusal of the key is Ichor's fault, not the machine's, and its words may name the key.
   if (from.status === 401 || from.status === 403 || (from.status >= 300 && from.status < 400)) {
     cut(c)
     return no("model", 502, `The model proxy refused Ichor (${from.status}). Look at MODEL_URL and MODEL_KEY.`)
@@ -265,15 +228,12 @@ async function model(r: Request, url: URL, t: Token): Promise<Response> {
   return passOn(c, from, back, key)
 }
 
-// --- The repositories ---
-
 const RESULT = { "content-type": "application/x-git-receive-pack-result" }
 const RULE = "A rented machine may push only to branches that begin with ichor/."
 const OWN_REF = /^refs\/(heads\/ichor|ichor\/parked)\/[\x21-\x7e]+$/
 const BAD_REF = /\.\.|\/\/|@\{|[~^:?*[\\]|\/\.|\.lock(\/|$)|[/.]$/
 const mine = (ref: string, use: Use) => OWN_REF.test(ref) && !BAD_REF.test(ref) && (use !== "park" || ref.startsWith("refs/ichor/parked/"))
 
-/** The commands at the start of a push, as pkt-lines up to the first flush. Nothing means that they cannot be read. */
 async function commands(reader: ReadableStreamDefaultReader<Uint8Array>) {
   let data: Buffer = Buffer.alloc(0), at = 0
   const refs: string[] = [], can: string[] = []
@@ -297,7 +257,6 @@ async function commands(reader: ReadableStreamDefaultReader<Uint8Array>) {
     const nul = line.indexOf("\0")
     const text = nul < 0 ? line.replace(/\n$/, "") : line.slice(0, nul)
     if (!refs.length && /^shallow ([0-9a-f]{40}|[0-9a-f]{64})$/.test(text)) continue
-    // Anything else, such as a signed push that hides its commands in a certificate, is refused.
     const m = /^([0-9a-f]{40}|[0-9a-f]{64}) ([0-9a-f]{40}|[0-9a-f]{64}) ([^ ]{1,1000})$/.exec(text)
     if (!m || m[1]!.length !== m[2]!.length) return
     if (nul >= 0) can.push(...line.slice(nul + 1).trim().split(" "))
@@ -311,10 +270,6 @@ function pkt(x: string | Buffer) {
   return Buffer.concat([Buffer.from((b.length + 4).toString(16).padStart(4, "0")), b])
 }
 
-/**
- * Git shows no words of an HTTP error that answers a push, only the number. So a Git that can hear it is told in its own
- * language that every ref is rejected, and why. Anything else gets the 403.
- */
 function rejected(refs: string[], can: string[], use: Use) {
   if (!can.includes("report-status") && !can.includes("report-status-v2")) return no("git", 403, RULE)
   const why = (ref: string) => mine(ref, use) ? "Ichor: refused together with the others" : `Ichor: ${RULE}`
@@ -325,30 +280,25 @@ function rejected(refs: string[], can: string[], use: Use) {
   return new Response(Buffer.concat([...parts, FLUSH]), { headers: RESULT })
 }
 
-/** Reads the commands of a push before anything goes on. Returns the answer, or the body that goes to GitHub. */
 async function checked(r: Request, c: Call, headers: Headers): Promise<Response | ReadableStream<Uint8Array>> {
   const packed = r.headers.get("content-encoding")?.toLowerCase() ?? "identity"
   if (!["identity", "gzip", "x-gzip"].includes(packed)) return no("git", 415, "A push is sent plain or with gzip.")
   let over = false
   let body = counted(r.body!, MOST, c, () => { over = true })
-  // What is read here is exactly what is sent on, so it goes on unpacked.
   if (packed !== "identity") {
     body = counted(body.pipeThrough(new DecompressionStream("gzip") as unknown as TransformStream<Uint8Array, Uint8Array>), MOST, c, () => { over = true })
     headers.delete("content-encoding")
   }
   const reader = body.getReader()
-  // A push that stands still, or whose token ends, is not waited for.
   c.abort.signal.addEventListener("abort", () => void reader.cancel().catch(() => {}))
   try {
     const x = await commands(reader)
     if (!x) return over ? tooMuch("git") : no("git", 400, "This push cannot be read, so it is not passed on.")
     const { data, refs, can } = x
     if (!refs.length) {
-      // Before a large push Git tries the way with a flush and nothing else.
       return data.length === 4 && (await reader.read()).done ? new Response(null, { headers: RESULT }) : no("git", 400, "This push names no ref.")
     }
     if (!refs.every(ref => mine(ref, c.token.use))) {
-      // Git reads the answer only after it has sent everything.
       while (!(await reader.read()).done);
       return rejected(refs, can, c.token.use)
     }
@@ -382,7 +332,6 @@ async function git(r: Request, url: URL, t: Token, s: Server): Promise<Response>
   } catch (e) {
     return no("git", 503, e instanceof NoToken ? e.message : "GitHub is not set up.")
   }
-  // While GitHub was asked, the machine may have been stopped.
   if (!tokensTable.get(t.hash) || !machine(t)) return no("git", 403, "This token is not good here now.")
   const c = begin(r, t, "git")
   if (!c) return no("git", 429, `This machine has ${AT_ONCE} requests at work already.`, { "retry-after": "2" })
@@ -409,7 +358,6 @@ async function git(r: Request, url: URL, t: Token, s: Server): Promise<Response>
   const go = () => send(`${GITHUB}/${name}.git/${what}${what === "info/refs" ? `?service=${service}` : ""}`, r.method, headers, body, c)
   try {
     from = await go()
-    // A token can end before its hour, such as after a change of the installation. What was sent once cannot be sent again, a question can.
     if (from.status === 401 && way.by === "app") {
       forget(name)
       if (!body) {
@@ -427,14 +375,11 @@ async function git(r: Request, url: URL, t: Token, s: Server): Promise<Response>
   }
   if (from.status !== 200) {
     cut(c)
-    // The words say which way was tried: the Ichor app, or the personal key and why the app could not be used.
     const why = from.status === 401 && way.by === "key" ? `GitHub does not know Ichor's key any more (401). ${way.why ?? ""}` : `GitHub refused ${name} (${from.status}). ${way.why ?? "Try again, or look at GitHub in the settings of Ichor."}`
     return no("git", from.status === 404 ? 404 : from.status === 401 || from.status === 403 ? 403 : 502, why)
   }
   return passOn(c, from, chosen(from.headers, /^content-type$/))
 }
-
-// --- The door ---
 
 function given(r: Request, kind: Kind) {
   const [how = "", what = ""] = (r.headers.get("authorization") ?? "").split(" ")
@@ -442,19 +387,13 @@ function given(r: Request, kind: Kind) {
   return how.toLowerCase() === "basic" ? Buffer.from(what, "base64").toString().split(":").slice(1).join(":") : ""
 }
 
-/**
- * Everything under /relay/. `ip` is the caller's address, for the limit on wrong tokens. `patient` lifts the idle limit
- * of the server, which only somebody with a good token gets: a model may think for long without a word.
- */
 export async function relay(r: Request, url: URL, ip: string, patient: () => void): Promise<Response> {
   const kind: Kind = url.pathname.startsWith("/relay/git/") ? "git" : "model"
   const word = given(r, kind)
-  // Git asks without a password first, and sends it only when it is asked for it.
   if (!word) return no(kind, 401, "Send the token of your machine.", kind === "git" ? { "www-authenticate": 'Basic realm="Ichor"' } : {})
   const t = find(word), s = t && machine(t)
   if (!t || !s || (kind === "model" && t.use !== "machine")) {
     if (tooMany(`relay ${ip}`, 20)) return no(kind, 429, "Too many tries. Wait a minute.", { "retry-after": "60" })
-    // Git throws its stored password away after a 401, and keeps it after a 403. It may be good again later.
     return no(kind, kind === "git" ? 403 : 401, "This token is not good here now.")
   }
   patient()

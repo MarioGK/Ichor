@@ -1,15 +1,11 @@
-// --- Plain-language sanitization & programmer-word detection ---
 import { MAX_LINE } from "./shared.ts"
 
 const NEEDS_CLEAN = /[/`\\_]|\.[a-z]|[a-z0-9]\(|\b(?:[0-9a-f]{7,64}|lines?\s+\d|branch|c(?:ommit|onflict)|git|helper\s+check|judg|main|merg|nan|origin|p(?:rompts?|roxy|ush)|rebas|stt|thread|undefined|worktree)/i
 
-/** Remaining patterns in NEEDS_CLEAN not already excluded by hasCodeWords. */
 export const NEEDS_CLEAN_REST = /[_]|\.[a-z]|[a-z0-9]\(|\b(?:conflict|judg(?:e|ing|ed)|main|nan|undefined)\b/i
 
-/** Fast non-backtracking camelCase (`namesNote`) and SCREAMING_SNAKE (`BUILDS_ON`) detector. */
 const CODE_CASE = /[a-z][A-Z]|[A-Z]_[A-Z]/
 
-/** Fast trie-factored programmer/code terminology detector. */
 const CODE_WORDS = /[/\\`]|\(\)|\.(?:tsx?|jsx?|css|html|md|json|sh|sql|toml|ya?ml)\b|\b(?:[0-9a-f]{7,64}|lines?\s+\d|a(?:pi|ria)|b(?:aseline|enchmark|ranch(?:es)?|uffer)|c(?:aches?|ached|dp|hromium|li|ommits?|omponent|onfig|sp|ss)|d(?:aemon|atabase|iffs?|om)|e(?:ndpoints?|ngine|nv)|f(?:irefox|lag|unction)|git|h(?:andler|eic|elper\s+checks?|ook|tml|ttp)|i(?:dempotent|ndex)|j(?:son|wt)|l(?:azy-loaded|ibrary|inter)|m(?:arkdown|erg(?:es?|ed|ing)|ethod|odule)|origin|p(?:arsers?|ayload|rocess|rompts?|rops|roxy|ush(?:es|ed|ing)?)|query|r(?:ebase|efactor|egex|outes?)|s(?:chema|cripts?|ockets?|ql|se|sr|tore|tt|vg)|t(?:hreads?|okens?)|variable|w(?:av|ebhook|ebkit|ebsocket|orker|orktrees?))\b/i
 
 export const hasCodeWords = (s: string) => CODE_CASE.test(s) || CODE_WORDS.test(s)
@@ -166,10 +162,6 @@ export function hasMultipleClauses(s: string): boolean {
   return firstComma >= 0 && s.indexOf(",", firstComma + 1) >= 0
 }
 
-/**
- * Turns arbitrary text into a complete sentence of at most `max` chars without cutting mid-sentence.
- * Returns empty string if no clean sentence fits when `strict` is true.
- */
 export function fitCompleteSentence(raw: string, max = MAX_LINE, strict = false, checkedNoCode = false): string {
   const cleaned = checkedNoCode
     ? (NEEDS_CLEAN_REST.test(raw) ? cleanPlain(raw) : oneLine(raw))
@@ -200,7 +192,6 @@ export function fitCompleteSentence(raw: string, max = MAX_LINE, strict = false,
     let idx = base.indexOf(sep)
     while (idx !== -1) {
       const cand = base.slice(0, idx).trim()
-      // Avoid cutting an Oxford/comma list ("A, B, and C") before "and", which leaves a comma splice ("A, B.").
       const isAndBreak = sep === ", and " || sep === " and "
       const listSplice = isAndBreak && cand.includes(",") && !/\band\b/i.test(cand)
       if (!listSplice && cand.length >= 16 && cand.length + 1 <= max && cand.length > best.length) {
@@ -221,7 +212,6 @@ export function fitCompleteSentence(raw: string, max = MAX_LINE, strict = false,
   return endPunct((sp > 16 ? cut.slice(0, sp) : cut).trim())
 }
 
-/** Short label (no trailing period required) for inline slots like "A builder works on: <label>". */
 export function fitLabel(raw: string, max = MAX_LINE): string {
   const s = stripEndDots(cleanPlain(raw))
   if (!s) return ""

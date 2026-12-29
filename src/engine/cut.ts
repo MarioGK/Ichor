@@ -1,4 +1,3 @@
-/** A wish that is too big is cut into several quests, and what is left of one becomes the next. */
 import type { QuestDecision } from "../quest-decision.ts"
 import { questName } from "../member-privacy.ts"
 import { isOpenQuest } from "../absent.ts"
@@ -17,19 +16,15 @@ import { post } from "./orders.ts"
 import type { Plan } from "./plan.ts"
 import { canAutoCut, nextQuest } from "./hour.ts"
 
-/** The open quest that this one is the rest of. Without its code there is nothing to go on with, whatever anybody presses. */
 export const restOf = (q: Quest): Kept | undefined => (all("quest") as Kept[]).find(o => o.project === q.project && o.rest?.quest === q.n && isOpenQuest(o))
 
-/** True when this quest is a "Rest of quest" follow-up, even after its parent is delivered or stopped. */
 export const isRestChild = (q: Pick<Quest, "project" | "n" | "title">): boolean =>
   isRestTitle(q.title) || (all("quest") as Kept[]).some(o => o.project === q.project && o.rest?.quest === q.n)
 
 export const campaignSiblings = (q: Quest) =>
   q.campaign ? all("quest").filter(o => o.project === q.project && o.id !== q.id && o.campaign?.id === q.campaign!.id) : []
 
-/** Cuts a quest into 2–5 campaign parts synchronously (crash-safe: creates other parts first, updates original last). */
 export function applySplit(p: Project, now: Kept, r: Run, a: Plan, split: ParsedSplit): boolean {
-  // The plan belongs to this exact stored revision and Leader turn.
   if (now.project !== p.id || fresh(now) !== now || get("project", p.id)?.archived) return false
   if (now.state !== "planning" || !now.leader || now.leader.ended || !unchanged(now.leader, r)) return false
   const doneCount = tasksOf(now).filter(t => t.state === "done").length
@@ -41,7 +36,6 @@ export function applySplit(p: Project, now: Kept, r: Run, a: Plan, split: Parsed
   const campName = existingCamp?.name ?? split.campaign
   const baseOrder = now.campaign?.order ?? 1
 
-  // Check the whole list before moving even the first sibling.
   const shifts: Quest[] = []
   if (now.campaign) {
     for (const s of orderShifts(projectQuests, campId, baseOrder, split.parts.length, now.id)) {
@@ -121,7 +115,6 @@ export function applySplit(p: Project, now: Kept, r: Run, a: Plan, split: Parsed
   return true
 }
 
-/** One quest out of what these left over. */
 export function makeLeft(p: Project, from: Pick_<Kept>[], creator?: string, decision?: QuestDecision) {
   if (decision && from.some(({ q }) => fresh(q) !== q || q.project !== p.id || q.laterQuest !== undefined)) return
   const made = post(p, { title: leftTitle(from), goal: leftGoal(from, questName), words: leftWords(from), by: from[0]!.q.by, hero: from[0]!.q.hero }, creator)
@@ -158,7 +151,6 @@ export function applyCut(p: Project, q: Kept, cut: Deferred, done: string[]) {
   const { parent, notice, added, newWait } = deferred(now, cut, child, linked)
   if (!notice && !cut.moved.length && (!child || child.after?.includes(now.n))) return child
   if (child) save("quest", extend(child, now.n, existing ? added : undefined, newWait))
-  // What is required stays as it was. An accepted smaller plan puts its own scope over this.
   const kept = { ...parent, scope: now.scope ?? unchangedScope() }
   if (notice) writeQuest(now, kept, { what: "step", step: "cut", why: notice })
   else writeQuest(now, kept)

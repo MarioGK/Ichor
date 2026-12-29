@@ -51,8 +51,6 @@ import {
 } from "./shared.ts"
 import { FreshChanged, otherWork, starting, waits } from "./start.ts"
 
-// The clock already coalesces its ticks. Direct and recovery callers must also
-// share the same claim from launch preparation through answer application.
 const stepping = new Set<string>()
 export async function godStep(project_: Project) {
   if (stepping.has(project_.id)) return
@@ -73,7 +71,6 @@ async function advanceGod(project_: Project) {
   return after.reading?.length ? reading(after) : starting(after, project_)
 }
 
-/** The God has nobody to ask: stop and carry on without turn.missed + 1, at most twice per turn, then fail with a message. */
 function handleGodAsking(
   p: Kept,
   lane: string,
@@ -147,7 +144,6 @@ function failTurn(
     return
   }
 
-  // Keep the turn record with the open/waiting notes so the next try continues from it.
   setTurn(p, theirs, nextRun, undefined, { lane, turn: cleanTurn })
 }
 
@@ -281,12 +277,10 @@ async function reading(p: Kept) {
     || turn.pending?.notes.some(id => !turn.notes.includes(id)))) {
     return void setTurn(p, theirs, { ...run, ended: Date.now() }, undefined)
   }
-  // Fresh turns read only open notes; follow-up turns keep notes that closed as quest/steer while waiting for their answer.
   const notes = run.turn ? rawNotes : rawNotes.filter(m => m.note === "open")
   if (!notes.length) return void setTurn(p, theirs, { ...run, ended: Date.now() }, undefined)
   const lane = turnLane(p, run.turn, (run.turn?.notes[0] ? (get("message", run.turn.notes[0]) as Note | undefined) : undefined) ?? notes[0]!)
 
-  // Never resume a pending follow-up on a former worker or in a different conversation.
   const scope = run.told?.questChat
   if (run.server !== GOD_HOME || rawNotes.some(m => m.questChat !== scope)) {
     const turn = run.turn && { ...run.turn, pending: undefined }
@@ -303,8 +297,6 @@ async function reading(p: Kept) {
   }
   const waitForResult = () => {
     recordGodWait(p.id, notes, "routine:read", "Check the original routine thread on beta. I will wait for its result.", true)
-    // The note keeps its launch, so the same thread is found again later and never sent twice.
-    // Meanwhile it gives its place to other work.
     const cur = project(p.id), note = tracked && get("message", tracked.id)
     const sent = note?.routineLaunch
     if (!cur || !note || note.note !== "open" || run!.turn || !sent || sent.submitted === false || !otherWork(cur, [note.id])) return
@@ -341,7 +333,6 @@ async function reading(p: Kept) {
       return
     }
     if (look.state === "busy") {
-      // Follow-up already reached T3 before restart and is currently running; clear pending without sending again.
       const clearedTurn: RunTurn = { ...run.turn, follow: pending.follow, pending: undefined }
       setTurn(now, theirs, { ...run, link: look.link || run.link, started: Date.now(), ended: undefined, seen: pending.seen, seenCount: pending.runCount, turn: clearedTurn }, pending.notes, { lane, turn: clearedTurn })
       return
@@ -349,7 +340,6 @@ async function reading(p: Kept) {
     const sentAlready = (pending.runCount !== undefined && look.runCount !== undefined && look.runCount > pending.runCount)
       || (look.state === "done" && !!look.text && (!pending.seen || shortHash(look.text) !== pending.seen))
     if (look.state === "done" && !sentAlready) {
-      // Previous answer is still the latest in T3: send the persisted follow-up without applying the first answer again.
       await sendFollowUp(now, run, look.link || run.link, lineAtStart)
       return
     }
@@ -368,7 +358,6 @@ async function reading(p: Kept) {
       failTurn(now, lane, { ...run.turn, follow: pending.follow }, notes, look.why ?? (look.gone === "agent" ? "The agent is gone." : "The agent failed."), undefined)
       return
     }
-    // Follow-up already ran and finished before restart: clear pending and process its answer directly.
     const clearedTurn: RunTurn = { ...run.turn, follow: pending.follow, pending: undefined }
     run = { ...run, link: look.link || run.link, turn: clearedTurn }
     setTurn(now, theirs, run, pending.notes, { lane, turn: clearedTurn })
@@ -377,7 +366,6 @@ async function reading(p: Kept) {
     l = await patient(run)
   }
 
-  // Load the registry only after startup and before the post-await identity check.
   const candidates = l.state === "done" ? notes.filter(isAdminNote) : []
   const requested = candidates.length ? await import("./admin-catalog.ts").then(({ adminMessage }) =>
     candidates.filter(m => mixedRequest(m.text) || adminMessage(m.text))) : []
@@ -390,7 +378,6 @@ async function reading(p: Kept) {
     if (same.ended || now.reading?.length !== 1 || now.reading[0] !== tracked.id
       || current?.note !== tracked.note || current?.routineLaunch !== launch || current?.retrySeq !== tracked.retrySeq
       || current?.routineRequestedModel !== tracked.routineRequestedModel || same.model !== run.model || same.server !== run.server) return
-    // A lost connection or an overdue turn cannot prove that the request failed.
     if (l.lost || l.gone === "server" || l.state === "unknown" || (l.state === "busy" && Date.now() - run.started > TURN_MS)) {
       return waitForResult()
     }
@@ -399,7 +386,6 @@ async function reading(p: Kept) {
     }
   }
   const done: Run = { ...run, link: l.link, ended: Date.now() }
-  // A retry needs a full prompt. Losing the scope here would let ordinary notes reuse a private thread.
   const resetTold = run.told?.questChat ? { ...run.told, recoveryOnly: true as const } : undefined
   if (l.state === "busy") {
     if (Date.now() - run.started > TURN_MS) {
@@ -416,7 +402,6 @@ async function reading(p: Kept) {
     if (l.link && l.link !== run.link && !awaitingAdminTurn(same)) setTurn(now, theirs, { ...run, link: l.link }, now.reading)
     return
   }
-  // A model with nothing left and a server that is gone are not the fault of the notes.
   const failure = recordModelFailure(limitModelOf(run), l)
   if (failure) {
     noteGodEnd(now.id, run.started, "failed", failure.why)
@@ -440,8 +425,6 @@ async function reading(p: Kept) {
     const why = scrubEngineText(l.why ?? "my answer could not be read")
     noteGodEnd(now.id, run.started, "failed", scrubEngineText(l.why ?? "The answer could not be read."))
     if (run.went?.some(w => w.way === "sound")) markSoundFailed(notes)
-    // Even malformed JSON can be the only answer for a long source. Record
-    // its numbered gaps before miss() hands it back to the normal retry lane.
     if (l.state === "done" && !requested.length) {
       const affected = notes.filter(m => ordinary(m) && (m.coverage || m.text.length > 8000 || m.media?.length
         || numbered(m.text).length || /"coverage"\s*:/.test(l.text)))
@@ -462,7 +445,6 @@ async function reading(p: Kept) {
     return
   }
 
-  // Wake turns only consider "fix" and "reply"; every other field is ignored so agent text cannot steer the God.
   const wakeNote = notes.length === 1 && notes[0]!.wake ? notes[0]! : undefined
   if (wakeNote) {
     const res = applyWakeAnswer(now, wakeNote, a)
@@ -475,13 +457,9 @@ async function reading(p: Kept) {
     return
   }
 
-  // Never apply model prose, classifications or side effects alongside an
-  // administrative decision. An omitted decision cannot become a coding quest.
   const explicit = Object.hasOwn(a, "admin")
   if (explicit || requested.length) {
     if (same !== run || now.reading !== (turn?.pending?.notes ?? p.reading)) return
-    // A forged admin answer to ordinary work must not acknowledge any wish.
-    // Preserve follow-up guards and use the usual bounded retry path.
     const recovering = notes.some(m => m.coverage)
     if (recovering || !requested.length) {
       const why = recovering ? "A recovery answer cannot authorize a setting change" : "I received an unrelated administration answer."
@@ -497,8 +475,6 @@ async function reading(p: Kept) {
     const result = await handleAdminTurn(same, only ? a.admin ?? null : null)
     const current = project(now.id)
     if (changed() || !current || current.archived || runOf(current, theirs) !== same || current.reading !== now.reading) return
-    // Older retained turns can predate per-note lanes. Return siblings to
-    // normal dispatch with their original IDs and already-applied work.
     if (run.turn) {
       const siblings = run.turn.notes.map(id => get("message", id))
         .filter((m): m is Note => !!m && !requested.some(r => r.id === m.id))
@@ -532,7 +508,6 @@ async function reading(p: Kept) {
 
   const res = applyStep(now, notes, a, run, true, undefined, visuals)
   if (res.follow) {
-    // Store the turn and pending follow-up synchronously with the applied actions before anything is awaited.
     const pending: PendingFollow = {
       follow: res.follow,
       notes: res.nextNotes.map(m => m.id),
@@ -564,7 +539,6 @@ async function reading(p: Kept) {
   }
 
   noteGodEnd(now.id, run.started, "done")
-  // After a left-out note, keep dedup guards on open notes and clear `told` so the next turn sends everything in full again.
   if (res.left.length) saveNoteGuards(res.left, res.turn.done)
   const nextRun: Run = res.left.length
     ? { ...done, told: resetTold, heardNews: undefined, heardMissed: undefined, turn: undefined }

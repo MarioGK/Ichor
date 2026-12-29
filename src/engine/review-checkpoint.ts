@@ -1,4 +1,3 @@
-/** A checkpoint identifies work that may be recompiled. It is never a compiler receipt. */
 import { createHash } from "node:crypto"
 import { ICHOR_TSC_ID, needsIchorTypecheck, sameGitObjectFormat, validIchorTypecheck } from "../ichor-typecheck.ts"
 import { read } from "../media.ts"
@@ -11,7 +10,6 @@ import { all, get, lookupMedia } from "../store.ts"
 import type { Media, Project, Proof, ProofRun } from "../types.ts"
 import { fresh, tasksOf, type Kept } from "./kept.ts"
 
-// Object field order can change in storage. Array order (especially the join order) matters.
 function digest(value: unknown) {
   return createHash("sha256").update(JSON.stringify(value, (_, v) =>
     v && typeof v === "object" && !Array.isArray(v)
@@ -39,7 +37,6 @@ function reusable(pr: Proof, t: Tested) {
   const { what, now, before } = pr
   if (pr.state === "bad" || pr.state === "runs") return false
   if (!what.run) return what.picture ? !!pr.shot : !!what.page && pr.status !== undefined && pr.status >= 200 && pr.status < 300
-  // startFirst explicitly defers the full suite to after delivery.
   if (pr.state === "waits") return checksAll(what.run) && !now && !before && pr.why === "It runs as soon as this is live."
   if (pr.state !== "ok" || !now || verdict(what, now, before).state !== "ok") return false
   const prefix = proofCachePrefix(proofShell(what.run))
@@ -81,7 +78,6 @@ function identity(p: Project, q: Kept, t: Tested, discover = false) {
 
 export type ReviewCheckpoint = { version: 1; local: string; group: string; receipt: string }
 
-// Called only by sift, with the actual successful participants, before publishing them.
 export function checkpoints(p: Project, inside: Kept[], riders: Kept[]): Map<string, ReviewCheckpoint> {
   const result = new Map<string, ReviewCheckpoint>()
   const t = inside[0]?.tested
@@ -107,8 +103,6 @@ function matchesCheckpoint(q: Kept, discover: boolean) {
     c?.version === 1 && !!c.local && c.receipt === digest(compiler(q)) && c.local === identity(p, q, q.tested, discover)
 }
 
-/** Resolve immutable membership independently of queue priority. Never reconstruct a
- * checkpoint from a stale receipt or borrow one from a sibling. */
 function checkedGroup(q: Kept, reviewing: boolean, discover = false) {
   const t = q.tested, c = q.reviewCheckpoint, p = get("project", q.project)
   if (!p || !needsIchorTypecheck(p) || !matchesCheckpoint(q, discover) || !c || !t || !Array.isArray(t.with) || !t.with.includes(q.n)) return
@@ -121,8 +115,6 @@ function checkedGroup(q: Kept, reviewing: boolean, discover = false) {
     const found = quests.filter(o => o.n === n)
     const o = found[0]
     if (!o || found.length !== 1) return
-    // A sibling that already passed can still corroborate the original checkout,
-    // but must never be enlisted in a new worker job.
     if (o.state !== "judging" && !(reviewing && o.passed === o.commit && (o.state === "push?" || o.state === "pushing"))) return
     if (t.with.includes(n)) {
       if (o.ride || !matchesCheckpoint(o, discover) || o.reviewCheckpoint?.group !== c.group ||
@@ -135,15 +127,12 @@ function checkedGroup(q: Kept, reviewing: boolean, discover = false) {
   }
   const ids = [...inside.map(o => o.reviewCheckpoint!.local), ...riders.map(o => identity(p, o, t, discover))]
   if (!inside.some(o => o.id === q.id) || ids.some(id => !id) || digest(ids) !== c.group) return
-  // Unlike the persisted group, this identity also binds the live decisions
-  // that may change while the store or compiler is answering.
   const work = digest([p.id, p.rule, p.servers, p.models, p.allowed, p.routing, p.teach, p.fallback, p.push,
     c.group, c.receipt, [...inside, ...riders].map(o =>
     [o.id, o.state, o.starts, o.judge, o.passed, o.reviewCheckpoint, o.resuming, o.undo, o.clash, o.words, o.godNote])])
   return { inside, riders, tested: t, checkpoint: c, work }
 }
 
-// Discovery is only permission to fetch evidence. It never admits a review.
 export const discoverGroup = (q: Kept, reviewing: boolean) => checkedGroup(q, reviewing, true)
 export const refreshGroup = (q: Kept) => checkedGroup(q, false)
 export const matchesReviewGroup = (q: Kept) => !!checkedGroup(q, true)

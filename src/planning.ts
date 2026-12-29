@@ -1,4 +1,3 @@
-/** A draft is a private conversation. No note, to-do, quest or shared message is created by a turn. */
 import { belongs, myGod } from "./access.ts"
 import { sha, tooMany, type Me } from "./auth.ts"
 import { launchPlan, planLaunched, planReleased, reviewed } from "./engine/plan-launch.ts"
@@ -23,7 +22,6 @@ function allowed(d: Stored, me: Me) {
     && d.projects.every(id => belongs(me, id))
 }
 
-// A malformed saved review must still open so the author can request a correction.
 function canReview(d: Stored) {
   try { reviewed(d); return true } catch { return false }
 }
@@ -44,7 +42,6 @@ function current(d: Stored, reader?: Me): PlanDraft {
   return view
 }
 
-// Do not let a review survive a change of repository, release policy or audience.
 function scope(projects: string[], me: Me) {
   if (!projects.length || new Set(projects).size !== projects.length) throw new Error("Choose the projects to plan with.")
   if (!me.owner && projects.length !== 1) throw new Error("Only the global owner can plan across projects.")
@@ -55,7 +52,6 @@ function scope(projects: string[], me: Me) {
   })))
 }
 
-// Reading or acknowledging a review must not change its Start key.
 function approvalKey(d: Stored, me: Me) {
   return sha(JSON.stringify([d.id, d.version, d.turns.at(-1)?.reply, scope(d.projects, me)]))
 }
@@ -93,7 +89,6 @@ async function answer(d: Stored, me: Me, context: string, interview: Interview) 
     validSize(next)
     drafts.set(id, next)
   } catch (e) {
-    // Provider diagnostics can contain private addresses and arguments. Never return those on the wire.
     if (drafts.get(id)?.version === d.version) {
       const error = e instanceof PlanningIssue ? e.message : e instanceof Error && e.message === stale
         ? stale : "The God couldn’t finish this turn. Your reply is saved. Try again or send another message."
@@ -113,7 +108,6 @@ async function start(d: Stored, me: Me, scopeKey: string): Promise<PlanDraft> {
       if (drafts.get(d.id) !== locked || !allowed(d, me) || approvalKey(d, me) !== scopeKey) throw new Error(stale)
     }
     recheck()
-    // Recheck once before reserving IDs. An interrupted Start must always finish the same set.
     if (d.evidenceKeys && !planLaunched(d.id)) await checkEvidence(d, me, d.evidenceKeys)
     const quests = await launchPlan(current(locked), me, recheck)
     const done = { ...locked, starting: false, quests, updated: Date.now() }
@@ -147,7 +141,6 @@ function pendingQuestions(reply: PlanTurn["reply"]) {
   }
 }
 
-/** A reservation alone is recoverable. Only the release receipt or a saved completion ends a plan. */
 function unfinished(me: Me): PlanSummary[] {
   const results: PlanSummary[] = []
   for (const d of drafts.all()) {
@@ -164,7 +157,6 @@ function unfinished(me: Me): PlanSummary[] {
   return results.sort((a, b) => b.updated - a.updated || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
 }
 
-/** Request identity and version are checked before any asynchronous work. Retrying Start joins the same launch. */
 export function planning<T extends PlanRequest>(req: T, me: Me, interview?: Interview): Promise<PlanResult<T>>
 export async function planning(req: PlanRequest, me: Me, interview: Interview = brainstorm): Promise<PlanResult<PlanRequest>> {
   if (me.trying) throw new Error("This session can only look.")
@@ -194,7 +186,6 @@ export async function planning(req: PlanRequest, me: Me, interview: Interview = 
     await confirmPrivate(namespace, id)
     const latest = drafts.get(id)
     if (!latest || !allowed(latest, me)) throw new Error(unavailable)
-    // A shortcut always names its workspace. History can also open already released plans.
     if (req.project !== undefined && (!latest.projects.includes(req.project) || !latest.turns.length ||
         latest.projects.length > 12 || new Set(latest.projects).size !== latest.projects.length ||
         latest.projects.some(p => get("project", p)?.archived) || latest.quests || planReleased(id))) {
@@ -220,7 +211,6 @@ export async function planning(req: PlanRequest, me: Me, interview: Interview = 
     reviewed(d)
     scope(d.projects, me)
     const index = d.turns.length - 1
-    // Replace synchronously before yielding. A later send or Start inherits both indices.
     if (d.reviewedTurn !== index) drafts.set(id, { ...d, compareTurn: d.reviewedTurn, reviewedTurn: index })
     await confirmPrivate(namespace, id)
     const latest = drafts.get(id)

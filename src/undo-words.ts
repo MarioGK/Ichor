@@ -1,4 +1,3 @@
-/** The words of "Take it back", for the page. Pure: no store, no page. No Git words, no file names. */
 import type { Quest, UndoFound } from "./types.ts"
 
 export type UndoPreviewRisk = {
@@ -25,19 +24,15 @@ export type UndoSection = {
 export type UndoView = {
   title: string
   lines: string[]
-  /** What stands before the lines: what the owner should know before they answer. */
   warns: string[]
-  /** Structured preview sections, present when `found.preview` is provided. */
   sections?: UndoSection[]
   yes?: string
   no?: string
   busy?: boolean
   repair?: string
-  /** The button that asks for a quest to take this one out. */
   make?: string
 }
 
-/** Long names are cut, so that the question and both answers stay on a phone's screen. */
 const NAME_MAX = 40
 const NAMES_MAX = 5
 
@@ -46,7 +41,6 @@ const short = (s: string) => {
   return one.length <= NAME_MAX ? one : `${one.slice(0, NAME_MAX - 1).trimEnd()}…`
 }
 
-/** "quest 15 (title), quest 16 (title) and 2 more"; empty when there is nobody to name. */
 function questNames(list: UndoFound["newer"], unnamed = 0): string {
   const names = list.slice(0, NAMES_MAX).map(x => {
     const title = short(x.title)
@@ -61,7 +55,6 @@ function questNames(list: UndoFound["newer"], unnamed = 0): string {
 
 const newerNames = (found: UndoFound) => questNames(found.newer, found.more)
 
-/** The line under a question that can be answered with yes: who went live with it stays. */
 function staysLine(mates: NonNullable<UndoFound["with"]>): string {
   const names = questNames(mates)
   return `${names.charAt(0).toUpperCase()}${names.slice(1)} went live together with it and ${mates.length === 1 ? "stays" : "stay"}.`
@@ -221,7 +214,6 @@ function previewWarnings(found: UndoFound, preview: UndoPreview): string[] {
   return out
 }
 
-/** A quest that went live together with others and does not come out alone: who they are, why, and the way on. */
 function trainView(found: UndoFound, mates: NonNullable<UndoFound["with"]>, made: number | undefined, warns: string[]): UndoView {
   const newer = found.can === "clash" ? newerNames(found) : ""
   const preview = previewOf(found)
@@ -253,7 +245,6 @@ function warnings(found: UndoFound): string[] {
   return out
 }
 
-/** What the card says for the state the quest is in; nothing when nobody asked to take it back. */
 export function undoView(q: Pick<Quest, "n" | "undo">, opts: { live?: boolean }): UndoView | undefined {
   const u = q.undo
   if (!u) return undefined

@@ -1,4 +1,3 @@
-/** Colour text without converting any part of the owner's file to HTML. */
 import { memo, type ReactNode } from "react"
 
 const languages: Record<string, string> = {

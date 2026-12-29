@@ -1,11 +1,3 @@
-/* ==========================================================================
-   QUEST PAGE — Stage progress, next action and work in flight
-   - Unified head + zero repetition + quiet frameless developer line.
-   - Repairs are arterial crimson with silver stitch; gold strictly for "You".
-   - The decision and current work share two columns below a full-width heading.
-   - 390x844 phone: crisp first sight without scrolling, controls at the bottom.
-   ========================================================================== */
-
 .gq-page {
   container: quest-page / inline-size;
   display: flex;
@@ -37,8 +29,6 @@
   min-width: 0;
 }
 
-/* File references stay inline. Give each one its own line-box height so
-   taps near the top or bottom cannot pick the reference on the next line. */
 .gq-page .md :is(p, li) a[href^="#"][href*="/changes/"] {
   display: inline-block;
   vertical-align: baseline;
@@ -102,10 +92,6 @@
   font-size: var(--size-3);
 }
 
-/* ==========================================================================
-   Quest and supporting details
-   ========================================================================== */
-
 .gq-board {
   display: grid;
   grid-template-columns: minmax(0, 1.4fr) minmax(360px, 1fr);
@@ -137,10 +123,6 @@
 .gq-timing:empty {
   display: none;
 }
-
-/* ==========================================================================
-   UNIFIED HEAD (Back, Sigil, Workspace · #N, State once, single ETA once)
-   ========================================================================== */
 
 .gq-page .gq-hud {
   padding: var(--space-3);
@@ -352,7 +334,6 @@
   background: var(--gold-soft);
 }
 
-/* The percentage weights work by task. Each segment shows the actual stage state. */
 .gq-journey {
   grid-column: 1 / -1;
   display: grid;
@@ -419,10 +400,6 @@
   font-size: var(--size-1);
   color: var(--dim);
 }
-
-/* ==========================================================================
-   NOW & LEFT (Sculptural beings, red-with-stitch repairs, zero gold)
-   ========================================================================== */
 
 .gq-sec-mini {
   font-family: var(--mono);
@@ -539,7 +516,6 @@ button.gq-now-row:hover {
   white-space: nowrap;
 }
 
-/* Left lines: repairs are RED WITH STITCH, never gold! */
 .gq-line {
   display: grid;
   grid-template-columns: 18px minmax(0, 1fr) auto;
@@ -557,7 +533,6 @@ button.gq-now-row:hover {
   min-width: 0;
 }
 
-/* Future stages without a destination use quiet text. */
 .gq-lines > div.gq-line[data-state="next"] {
   min-height: 0;
   padding-block: var(--space-1);
@@ -606,7 +581,6 @@ button.gq-line:hover {
   white-space: nowrap;
 }
 
-/* The disclosure is the single tap target for technical details. */
 .gq-dev-details > .gq-fold-head {
   flex-wrap: wrap;
   row-gap: var(--space-1);
@@ -626,10 +600,6 @@ button.gq-line:hover {
 
 .gq-dev-chip { overflow-wrap: anywhere; }
 .gq-dev-dot { user-select: none; }
-
-/* ==========================================================================
-   QUIET CONTROLS ROW & COMPOSER (at the end of the first screen; Stop quiet!)
-   ========================================================================== */
 
 .gq-orders-wrap {
   display: grid;
@@ -728,10 +698,6 @@ button.gq-line:hover {
 .gq-addition-link:hover {
   color: var(--blood-bright);
 }
-
-/* ==========================================================================
-   SECTION HEADS, PARTS MAP, STEPS, FOLDS, TIMELINE
-   ========================================================================== */
 
 .gq-sec-head {
   display: flex;
@@ -1027,7 +993,6 @@ button.gq-line:hover {
 .gq-tried-list { list-style: decimal; }
 .gq-file-list code { font-size: var(--size-1); overflow-wrap: anywhere; }
 
-/* Steps & minutes */
 .gq-steps-card,
 .gq-asked,
 .gq-side-card { display: grid; gap: var(--space-2); min-width: 0; }
@@ -1069,7 +1034,6 @@ button.gq-line:hover {
 .gq-step[data-state="done"] .gq-step-label { color: var(--dim); }
 .gq-step-time { font-size: var(--size-2); color: var(--dim); white-space: nowrap; }
 
-/* Folds & details */
 .gq-fold { border: 1px solid var(--seam-2); border-radius: var(--round); background: var(--plate); min-width: 0; }
 .gq-fold[data-flash="true"] { outline: 2px solid var(--blood-bright); outline-offset: 2px; }
 .gq-fold-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: 44px; padding: 0 var(--space-3); cursor: pointer; list-style: none; user-select: none; }
@@ -1107,7 +1071,6 @@ button.gq-line:hover {
 .gq-better { display: grid; gap: var(--space-1); min-width: 0; overflow-wrap: anywhere; }
 .gq-dim, .gq-partial-note { font-size: var(--size-2); color: var(--dim); }
 
-/* Timeline */
 .gq-timeline { display: grid; gap: var(--space-1); min-width: 0; }
 .gq-tl-day { font-size: var(--size-1); font-weight: 740; text-transform: uppercase; letter-spacing: 0.06em; color: var(--dim); margin: 6px 0 2px; }
 .gq-tl-row { display: grid; grid-template-columns: 12px minmax(0, 1fr); gap: var(--space-2); align-items: start; }
@@ -1147,10 +1110,6 @@ button.gq-line:hover {
 .gq-tl-plain { color: var(--blood-bright); overflow-wrap: anywhere; }
 .gq-tl-why, .gq-tl-note { color: var(--dim); overflow-wrap: anywhere; }
 
-/* ==========================================================================
-   Stack the decision before supporting evidence on narrow screens.
-   ========================================================================== */
-
 @container quest-content (width < 1000px) {
   .gq-board,
   .gq-board:not([data-has-battle="true"]) {
@@ -1182,7 +1141,6 @@ button.gq-line:hover {
     font-size: var(--size-5);
   }
 
-  /* Leave room for the three release answers without clipping long titles. */
   .gq-page[data-state="push?"] .gq-title {
     font-size: var(--size-4);
   }
@@ -1227,10 +1185,8 @@ button.gq-line:hover {
   }
 }
 
-/* The kept plan, as a link that looks and taps like the other quiet buttons. */
 .gq-plan-link { align-self: flex-start; min-height: 44px; text-decoration: none; }
 
-/* Use all the available space for the permitted destinations. */
 .gq-page .qp-tabs-bar {
   flex: 1;
   min-width: 0;
@@ -1346,7 +1302,6 @@ button.gq-line:hover {
   .gq-page .qp-tabs .gk-tab { padding-inline: var(--space-1); }
 }
 
-/* Keep destination labels legible even for large diffs. Counts are also in Changes. */
 @container quest-page (width < 1000px) {
   .gq-page .qp-tabs .chg-count { display: none; }
 }

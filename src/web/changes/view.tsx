@@ -1,9 +1,3 @@
-/**
- * Standalone view of changes for a quest, task, saved step (commit), or running builder's uncommitted work.
- * Uses @pierre/diffs lazily through ../diff-lazy.tsx for all diff lines, word marks, syntax colours,
- * virtualization, and context expansion; draws the surrounding file list, folding, search, preferences,
- * and before/after image views in Ichor's style.
- */
 import {
   useCallback,
   useEffect,
@@ -87,7 +81,6 @@ export function ChangesView({
     }
   }, [initial, cachedEntry])
 
-  // Data state
   const [viewsData, setViewsData] = useState<ChangesViews | null>(() => effectiveInitial?.views ?? null)
   const [summary, setSummary] = useState<ChangesSummary | null>(() => effectiveInitial?.summary ?? null)
   const [loadingSummary, setLoadingSummary] = useState<boolean>(() => !effectiveInitial?.summary && !effectiveInitial?.error)
@@ -95,7 +88,6 @@ export function ChangesView({
   const [openEndedNote, setOpenEndedNote] = useState<string | null>(null)
   const [reloadTick, setReloadTick] = useState(0)
 
-  // File UI state
   const [foldedMap, setFoldedMap] = useState<Record<string, boolean>>(() => cachedEntry?.foldedMap ?? {})
   const [requestedLarge, setRequestedLarge] = useState<Set<string>>(() =>
     path ? new Set([path]) : new Set(),
@@ -122,7 +114,6 @@ export function ChangesView({
     }
   }, [])
 
-  // Load views catalog for questId
   useEffect(() => {
     if (initial?.views && reloadTick === 0) return
     const ac = new AbortController()
@@ -249,7 +240,6 @@ export function ChangesView({
     fetchFilePart,
   })
 
-  // Load summary when questId or view changes
   useEffect(() => {
     if (skipInitialLoadRef.current) {
       skipInitialLoadRef.current = false
@@ -287,7 +277,6 @@ export function ChangesView({
     return () => ac.abort()
   }, [questId, view, cacheKey, loader, reloadTick, resetForNewSummary, clearCiteState, search.setHitIndex, useCache])
 
-  // Persist summary and loaded patches to bounded LRU cache across tab switches (Quest -> Changes -> Proof -> Changes).
   useEffect(() => {
     if (!useCache || !summary || summaryKeyRef.current !== cacheKey) return
     changesCache.set(cacheKey, {
@@ -313,7 +302,6 @@ export function ChangesView({
     }
   }, [useCache, cacheKey, fileStatesRef])
 
-  // Ensure target path is unfolded, requested, and scrolled into view
   useEffect(() => {
     if (!matchedTargetFile) return
     const p = matchedTargetFile.path
@@ -336,7 +324,6 @@ export function ChangesView({
     return () => cancelAnimationFrame(raf)
   }, [matchedTargetFile?.path, line, summary?.mark, fileElMapRef])
 
-  // Actions
   const toggleFile = useCallback((file: ChangeFile) => {
     const nextFolded = !isFileFolded(file)
     setFoldedMap(prev => ({ ...prev, [file.path]: nextFolded }))
@@ -399,7 +386,6 @@ export function ChangesView({
     void fetchFilePart(file, partCursor, force)
   }, [fetchFilePart])
 
-  // View picker options
   const questView = useMemo(() => (viewsData?.views ?? []).find(v => v.id === "quest"), [viewsData])
   const repoViews = useMemo(() => (viewsData?.views ?? []).filter(v => v.id.startsWith("repo-")), [viewsData])
   const openViews = useMemo(() => (viewsData?.views ?? []).filter(v => v.id.startsWith("open-")), [viewsData])

@@ -1,4 +1,3 @@
-/** Thinking-level column for the model picker. */
 import { ProviderLogo } from "./brand/provider-logo.tsx"
 import { Button } from "./game/kit.tsx"
 import type { KeyboardEvent } from "react"

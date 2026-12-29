@@ -1,5 +1,3 @@
-/** Splits disjoint Angel findings into parallel repair tasks without splitting conflicts,
- * unknown-scope findings, command outputs or media paths, and without reusing one thread twice. */
 import { cleanPath, touches } from "../leaders.ts"
 import { bestOwner, type Owner } from "../together.ts"
 import { ROUNDS, type Kept, type KeptTask, tasksOf } from "./kept.ts"
@@ -93,7 +91,6 @@ function extractScope(text: string, tagRepo: string, known: readonly KnownFile[]
   const scoped = tagRepo ? known.filter(k => k.repo === tagRepo) : known
   let lower = masked.toLowerCase()
 
-  // 1. Exact known full paths first so nested basenames do not match inside them.
   for (const k of scoped) {
     let from = 0
     for (;;) {
@@ -110,7 +107,6 @@ function extractScope(text: string, tagRepo: string, known: readonly KnownFile[]
     }
   }
 
-  // 2. Known bare basenames (all matches kept when ambiguous).
   const byBase = new Map<string, KnownFile[]>()
   for (const k of scoped) {
     if (!k.base || (!k.base.includes(".") && k.base.length < 6)) continue
@@ -134,7 +130,6 @@ function extractScope(text: string, tagRepo: string, known: readonly KnownFile[]
     }
   }
 
-  // 3. Explicit path-like tokens with known source/config/doc extensions.
   for (const m of masked.matchAll(PATH_TOKEN_PATTERN)) {
     const raw = m[1]!
     const path = cleanPath(raw)
@@ -146,7 +141,6 @@ function extractScope(text: string, tagRepo: string, known: readonly KnownFile[]
     add({ repo: tagRepo, path, bare: !path.includes("/") })
   }
 
-  // 4. Explicit directory scopes ending in "/".
   for (const m of masked.matchAll(DIR_TOKEN_PATTERN)) {
     const dir = cleanPath(m[1]!)
     if (!dir || dir === "." || dir.includes("..")) continue
@@ -168,8 +162,6 @@ function refsConflict(a: PathRef, b: PathRef): boolean {
   return touches(a.path.toLowerCase(), b.path.toLowerCase())
 }
 
-/** Splits disjoint file-scoped Angel findings into parallel repair entries.
- * Falls back to `shareOut` whenever any finding has unknown scope so conflicts are never split. */
 export function splitAngelFixes(
   q: Kept,
   problems: readonly string[],
@@ -197,10 +189,8 @@ export function splitAngelFixes(
     return { text, tag, refs }
   })
 
-  // Any unknown-scope finding could touch the same files as another finding.
   if (entries.some(e => e.refs.length === 0)) return fallback()
 
-  // Group overlapping or transitively overlapping findings into connected components.
   const parent = entries.map((_, i) => i)
   const find = (i: number): number => {
     while (parent[i] !== i) { parent[i] = parent[parent[i]!]!; i = parent[i]! }
@@ -243,7 +233,6 @@ export function splitAngelFixes(
     return { index, problems: compProblems, files: compFiles, repo, owner }
   })
 
-  // Reuse each author thread at most once, preferring the largest component for that thread.
   const assigned = new Set<number>()
   if (again) {
     const byThread = new Map<string, typeof components>()

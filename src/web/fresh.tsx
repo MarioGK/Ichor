@@ -1,4 +1,3 @@
-/** Start fresh controls: head actions (with phone menu), confirmation dialog, divider line with Undo, and settings section. */
 import { Button } from "./game/kit.tsx"
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react"
 import { cancelControlMotion, controlMotion } from "./effects/control-motion.ts"
@@ -11,12 +10,10 @@ import css from "./fresh.css" with { type: "text" }
 
 injectStyleOnce("fresh", css)
 
-/** Formats the time shown on a Fresh start line: always includes the clock time. */
 export function freshTime(at: number): string {
   return day(at) === "Today" ? clock(at) : `${short(at)}, ${clock(at)}`
 }
 
-/** Confirmation dialog for starting fresh, using native <dialog> and holding back page reloads while open. */
 export function FreshDialog({
   open,
   onClose,
@@ -97,7 +94,6 @@ export function FreshDialog({
 
   const ids = open && project ? freshNoteIds(project.id, openNotes) : []
   const openCount = ids.length
-  // Only drop messages that were already here when the owner checked the box.
   const drop = selected ? ids.filter(id => selected.has(id)) : []
   const tooMany = !dropFits(drop)
   const showMemory = factCount > 0
@@ -156,7 +152,6 @@ export function FreshDialog({
   </dialog>
 }
 
-/** Head controls for the chat of a God: desktop shows Start fresh + settings; phone folds both into one menu button. */
 export function FreshHeadActions({
   project,
   guest,
@@ -304,7 +299,6 @@ export function FreshHeadActions({
   </>
 }
 
-/** The "Fresh start" divider line in the stream. Guests see only the line and its time. */
 export function FreshLine({ line, routine, guest }: { line: Fresh; routine?: Routine; guest: boolean }) {
   const owner = useOwner()
   const canUndo = owner && !guest && routine?.state === "done" && !!routine.undo?.length

@@ -9,7 +9,6 @@ import type { Project, Quest, RunTurn } from "../types.ts"
 import { explicitRefs, refinement, startsWork } from "./refinement.ts"
 import { guest, noteMedia, otherGodNote, type Note } from "./shared.ts"
 
-// Compare whole requirements, never fuzzy titles or a substring of a negated instruction.
 function covered(q: Quest, requirement: string) {
   const normalize = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ").replace(/^also /, "").replace(/[.!]+$/, "")
   const key = normalize(requirement)
@@ -26,8 +25,6 @@ function covered(q: Quest, requirement: string) {
 
 type Resolution = { kind: "skip" } | { kind: "ask" } | { kind: "refused"; q: Quest; why: string } | { kind: "same" | "steer" | "quest"; q: Quest }
 
-// “This one” can name the owner's attached picture. Never infer a quest
-// target from a model's title or from a stale attachment count.
 function pictureResize(m: Note) {
   if (!m.re?.message || m.re.files !== 1 || m.media?.length || m.cites?.length || m.quest || m.projectAnswerTo ||
     !/^(?:please\s+)?make\s+(?:this one|it)\s+(?:bigger|larger|smaller|wider|taller|narrower|shorter)[.!]?$/i.test(m.text)) return false
@@ -40,7 +37,6 @@ function pictureResize(m: Note) {
     (image.kind ?? kindOf({ name: image.name, type: image.type, head: new Uint8Array() }).kind) === "picture"
 }
 
-/** Whether the God joined this note with an earlier one of the same person that names the work itself. */
 export function followsWork(m: Note, joined: readonly Note[]) {
   if (joined.length !== 2 || !joined.includes(m) || m.text.includes("?")) return false
   const earlier = joined.find(o => o.id !== m.id)
@@ -54,7 +50,6 @@ export function followsWork(m: Note, joined: readonly Note[]) {
   return startsWork(earlier.text)
 }
 
-// A model proposal supplies the note ID only. Re-read the source and target even on a continued turn.
 export function applyRefinement(p: Project, note: Note, turn: RunTurn, words: (m: Note) => string, newQuestOnly: boolean, afterSibling = false): Resolution | undefined {
   const m = get("message", note.id)
   const project = get("project", p.id)
@@ -76,13 +71,11 @@ export function applyRefinement(p: Project, note: Note, turn: RunTurn, words: (m
   const request = refinement(m.text, [...context])
   if (request.kind === "new") return
   if (!isOwnerNote(m)) {
-    // Members keep the normal proposal and steer checks. Never infer owner authority.
     if (guest(m) && project.members?.includes(m.by!)) return
     return { kind: "skip" }
   }
   if (m.note !== "open") return { kind: "skip" }
   if (request.kind === "ask" && !context.size && newQuestOnly && pictureResize(m)) return
-  // “Change the button colour”, then “Make it red”: “it” is the message just before, not a quest to look for.
   if (request.kind === "ask" && !context.size && afterSibling && !m.re && !m.about && !m.quest && !m.cites?.length && !explicitRefs(m.text).length) return
   if (request.kind === "ask" || context.size > 1) return { kind: "ask" }
   const quests = all("quest").filter(q => q.project === p.id)
@@ -93,14 +86,12 @@ export function applyRefinement(p: Project, note: Note, turn: RunTurn, words: (m
   const cited = new Set(m.cites?.flatMap(c => c.quest ? [c.quest] : []))
   if (cited.size === 1 && !cited.has(q.id)) return { kind: "ask" }
 
-  // The write and note closure are separate. Recover the first write even if the quest has since shipped.
   if (q.better?.some(b => b.notes?.includes(m.id))) return { kind: "steer", q }
   const posted = quests.find(other => other.notes?.includes(m.id))
   if (posted) return { kind: "quest", q: posted }
   if (turn.done.steers?.some(d => d.do === "add" && d.quest === q.n && d.notes.includes(m.id))) return { kind: "steer", q }
   const at = refinementStage(q)
   if (at !== "stopped" && covered(q, request.requirement)) return { kind: "same", q }
-  // A fresh note can repeat the change after it moved to a linked follow-up.
   if (at !== "open") {
     const matches = quests.filter(next => next.n > q.n && next.state !== "stopped"
       && buildsOnNumbers(next).includes(q.n) && covered(next, request.requirement))
@@ -108,7 +99,6 @@ export function applyRefinement(p: Project, note: Note, turn: RunTurn, words: (m
     if (matches[0]) return { kind: "same", q: matches[0] }
   }
 
-  // Private changes must use the exact source, never a derived public instruction.
   const privateSource = ownerOnlyMessage(m)
   const text = words(m)
   const result = tryImprove(q, {

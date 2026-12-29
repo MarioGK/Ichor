@@ -1,4 +1,3 @@
-/** Orders about a workspace. */
 import type { Orders } from "../orders.ts"
 import { godModelChanged } from "../god.ts"
 import { invalidateHome } from "../gods-home.ts"

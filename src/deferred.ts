@@ -18,7 +18,6 @@ export function uniqueItems(items: string[]) {
 const resume = "Resume when: "
 const reasons = (why = "") => why.split("\n").filter(line => line.startsWith(resume))
 
-/** Closed findings are valid only for a replay of the cut that moved them. */
 export function replayedMove(q: Quest & { rest?: Rest }, work: string, wait: string, numbers: unknown[]) {
   const rest = q.rest
   if (!rest || !numbers.length || new Set(numbers).size !== numbers.length) return false
@@ -29,7 +28,6 @@ export function replayedMove(q: Quest & { rest?: Rest }, work: string, wait: str
       q.findings?.some(f => f.n === n && !f.open && f.weight === "must")))
 }
 
-/** Keep a page finding's number and history when only its prerequisite changes. */
 function onPage(q: Quest, items: string[], waitsFor: (item: string) => string[]) {
   const findings = [...(q.findings ?? [])]
   let n = Math.max(0, ...findings.map(f => f.n))
@@ -48,7 +46,6 @@ function onPage(q: Quest, items: string[], waitsFor: (item: string) => string[])
   return { findings, changed }
 }
 
-/** Only an open child can receive work. A delivered prefix stays in scope without reopening it. */
 export function deferred(q: Quest & { rest?: Rest }, cut: Deferred, child?: Quest, linked?: Quest) {
   const old = q.rest
   const prior = old?.quest || old?.pageOnly ? old.what : []
@@ -63,7 +60,6 @@ export function deferred(q: Quest & { rest?: Rest }, cut: Deferred, child?: Ques
   const inherited = uniqueItems([...(old?.waits ?? []), ...reasons(linked?.why)])
   const newWait = reason && !contains(inherited, reason) ? reason : ""
   const waits = newWait ? [...inherited, newWait] : inherited
-  // A child's banner combines waits. Keep the individual associations even when two items share a wait.
   const assigned = old?.waitsByItem?.flat() ?? []
   const shared = inherited.filter(line => !contains(assigned, line))
   const byItem = new Map<string, string[]>()
@@ -95,7 +91,6 @@ export function deferred(q: Quest & { rest?: Rest }, cut: Deferred, child?: Ques
   return { parent: { rest, findings, left }, notice, added, newWait }
 }
 
-/** A newly posted quest already contains its goal. Resume existing quests where they paused. */
 export function extend(child: Quest, parent: number, added: string[] | undefined, newWait: string): Quest {
   const paused = child.state === "paused"
   const why = [paused && child.why, newWait].filter(Boolean).join("\n")

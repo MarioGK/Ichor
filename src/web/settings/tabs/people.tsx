@@ -226,7 +226,6 @@ export function PeopleView({
   const here = hereUsers ?? []
   const viewRole: Role = globalOwner ? "owner" : liveMe?.role ?? "guest"
   const roleKnown = globalOwner || p.projectOwner === true || Array.isArray(p.owners)
-  // The owner may be signed in in more than one way, and is one person.
   const owners = users.filter(u => u.role === "owner")
   const globalOwnerIds = new Set(owners.map(u => u.id))
   const primaryOwner = owners.find(u => u.id === liveMe?.id) ?? owners.find(u => here.includes(u.id)) ?? owners[0]

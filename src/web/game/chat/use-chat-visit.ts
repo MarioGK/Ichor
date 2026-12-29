@@ -1,6 +1,3 @@
-/**
- * Visit lifecycle, in-order seen tracking, `look` flushing, and unread divider placement for Chat.
- */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react"
 import type { Fresh, User } from "../../../types.ts"
 import { currentMark, liveSnapshot, onLive, onMark, onOlder, order } from "../../live.ts"
@@ -26,7 +23,6 @@ import { where } from "../../where.ts"
 import { JUMP_TIMEOUT_MS, type ActiveVisit, type JumpTarget } from "./types.ts"
 import { UnreadHistory, unreadLook, unreadSince } from "./unread-history.ts"
 
-// One active/suspended visit across mounts (survives visiting a quest page and returning within 5 min).
 let activeVisit: (ActiveVisit & { reader: string; divider?: string }) | undefined
 
 export function useChatVisit(opts: {
@@ -92,8 +88,6 @@ export function useChatVisit(opts: {
   const [, refresh] = useState(0)
   const reader = JSON.stringify([me?.id, me?.role, chatKey])
   const divider = JSON.stringify([latestFresh?.id, latestFresh?.at, cut])
-  // A first-ever visit has no divider, but after its first look a reconnect
-  // still has to cover everything since that initial snapshot.
   const since = unreadSince(visitMark ?? currentMark(chatKey), cut)
   const history = useMemo(() => new UnreadHistory(), [
     reader, scopeKey, visitKeys, divider, liveHellos, liveState, pageVisible, chatVisible,
@@ -188,11 +182,9 @@ export function useChatVisit(opts: {
     const b = scrollRef.current
     if (!b || b.clientHeight <= 0 || b.clientWidth <= 0) return
 
-    // Fast path: when called directly from IntersectionObserver with already-computed rects, avoid forced getBoundingClientRect().
     if (verifiedVisibleKeys) {
       for (const k of verifiedVisibleKeys) av.seenKeys.add(k)
     } else {
-      // An observer batch may still describe the position before a jump or wake.
       const viewport = b.getBoundingClientRect()
       for (const k of currentlyIntersectingRef.current) {
         if (av.seenKeys.has(k)) continue
@@ -200,14 +192,11 @@ export function useChatVisit(opts: {
         if (rect && rect.height > 0 && rect.bottom > viewport.top && rect.top < viewport.bottom) av.seenKeys.add(k)
       }
     }
-    // Automatic placement can skip a whole page. Only an intentional return
-    // to the end permits seenInOrder to cross an unseen gap.
     if (intentionalEnd && !av.reachedEnd) {
       av.reachedEnd = true
       setReachedEndInVisit(true)
     }
     const serverMark = currentMark(chatKey)
-    // Only the initial snapshot of a first-ever visit has no backlog.
     const baseline = av.visit.mark ?? serverMark ?? lookStateRef.current.wanted
     if (baseline === undefined) {
       if (newestAtRef.current > 0) requestLook(newestAtRef.current)
@@ -226,7 +215,6 @@ export function useChatVisit(opts: {
     }
   }, [archived])
 
-  // Keep server-known mark in sync without re-rendering Chat on `look` echoes.
   useEffect(() => {
     lookStateRef.current = noteLookKnown(lookStateRef.current, currentMark(chatKey))
     return onMark(chatKey, serverMark => {
@@ -234,7 +222,6 @@ export function useChatVisit(opts: {
     })
   }, [chatKey, reader])
 
-  // Track real on-screen visibility of `.chat`.
   useLayoutEffect(() => {
     const b = scrollRef.current
     if (!b) return
@@ -253,7 +240,6 @@ export function useChatVisit(opts: {
     return () => io.disconnect()
   }, [scrollRef])
 
-  // Track page visibility (background / wake-up) and pagehide flushing.
   useEffect(() => {
     const onVisibility = () => {
       const vis = !document.hidden
@@ -297,7 +283,6 @@ export function useChatVisit(opts: {
     }
   }, [newestNonOwnAt, chatKey])
 
-  // After a reconnect (`hello`), re-send any unsent/unconfirmed `look`.
   useEffect(() => {
     if (unreadReady && readyRef.current && liveHellos !== prevHellosRef.current) {
       prevHellosRef.current = liveHellos
@@ -307,7 +292,6 @@ export function useChatVisit(opts: {
     }
   }, [unreadReady, liveHellos, chatKey, applyLookAction, visitKeys])
 
-  // Leaving chat when hidden behind mobile menu/board while still mounted, and on unmount.
   useEffect(() => {
     const wasVisible = prevChatVisibleRef.current
     prevChatVisibleRef.current = chatVisible
@@ -341,7 +325,6 @@ export function useChatVisit(opts: {
     }
   }, [reader, chatKey, guest, projectId, flushLookNow])
 
-  // Visit start / wake-up decision.
   useLayoutEffect(() => {
     readyRef.current = false
     coverageRef.current = status === "ready" && liveState === "open" && !!visitKeys
@@ -381,7 +364,6 @@ export function useChatVisit(opts: {
     setVisitKeys(av.seenKeys)
     setVisitMark(av.visit.mark)
     setReachedEndInVisit(av.reachedEnd)
-    // A direct jump owns placement, but never establishes history coverage.
     const ready = unreadReady && visitKeys === av.seenKeys
     setPlacingUnread(!ready && !activeJump && !unreadFailed)
     if (!ready) {
@@ -400,8 +382,6 @@ export function useChatVisit(opts: {
   }, [chatVisible, pageVisible, visibilitySeq, liveState, liveHellos, reader, chatKey, activeJump,
     seenEntries, me, users, newestNonOwnAt, visitKeys, status, unreadReady, unreadFailed, divider, setPlacingUnread])
 
-  // The jump hook sends first. Resolve the backlog independently, even if a
-  // link keeps focus for the rest of the visit.
   useEffect(() => {
     if (!chatVisible || !pageVisible || liveState !== "open" || !visitKeys ||
         activeVisit?.seenKeys !== visitKeys || since === undefined || status !== "pending") return
@@ -430,7 +410,6 @@ export function useChatVisit(opts: {
     }
   }, [history, chatVisible, pageVisible, liveState, visitKeys, since, status, scopeKey, projectId, historyBefore])
 
-  // Observe seenEntries inside `.chat` for in-order seen tracking.
   const itemObserverRef = useRef<IntersectionObserver | undefined>(undefined)
   const observedElsRef = useRef(new Map<string, HTMLElement>())
 
@@ -505,8 +484,6 @@ export function useChatVisit(opts: {
     retryUnread,
     visitLineKey,
     visitMark,
-    // Keep the visit divider fixed. After acknowledgement (or a clean open),
-    // later arrivals can still accumulate while the reader browses again.
     countAfter: visitLineKey && !reachedEndInVisit ? visitMark
       : readThrough === undefined ? visitMark : Math.max(visitMark ?? 0, readThrough),
     reachedEndInVisit,

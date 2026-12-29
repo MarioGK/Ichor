@@ -1,6 +1,3 @@
-/**
- * Child-process worker dispatch and JSON output budgeting for src/readable.ts --worker.
- */
 import { readFileSync, statSync } from "node:fs"
 import { scriptSource, type Kind, type Readable } from "../kinds.ts"
 import { MOST } from "../limits.ts"
@@ -103,7 +100,6 @@ function fitReadableJson(res: Readable): string {
   let json = JSON.stringify(finalize(res))
   if (Buffer.byteLength(json, "utf8") <= MAX_CHILD_JSON_BYTES) return json
 
-  // Final safety net: tighten text, then sheets/entries, so stdout never trips the parent's 4 MB cap
   if (res.text.length > 0) {
     const shrunk = sliceToJsonBudget(res.text, MAX_TEXT_CHARS, Math.floor(MAX_TEXT_BYTES / 2))
     if (shrunk.cutByBytes || shrunk.cutByChars) {

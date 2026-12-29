@@ -1,4 +1,3 @@
-/** Shared by the server and the question card, including for older stored questions. */
 import type { Question, QuestionPart } from "./types.ts"
 
 export const SECRET_CHOICES = ["It is in the settings now", "Go on without it"] as const
@@ -8,13 +7,10 @@ const foldLatin = (text: string) => text.normalize("NFD").replace(/[\u0300-\u036
 
 const NON_SECRET_KEY = /\b(?:primary|foreign|composite|sort|partition|cache|object|json|map|dict|shortcut|hot|arrow|enter|escape|tab|shift|ctrl|alt|meta|keyboard|unique|lookup|index|hash|group|react|query|storage|translation|i18n|locale|config|setting|option|column|row|field|property|attribute|entry|item|node|route|path|id|name|function|modifier|return|delete|backspace|space|command|windows|super)\s+keys?\b|\bkey[-_ ]?(?:value|binding|map|code|press|board|word|frame|pad|stroke|cap)s?\b|\b(?:max|context|input|output|prompt|completion|design|colou?r|style|css|theme|spacing|typography|font|ui)\s+tokens?\b|\btoken\s+(?:limit|count|budget|size|length|usage|cost|window|rate|bucket)\b|\b(?:map|location|push|bowling|gpio|header|sidebar|tab|board|safety|hair|rolling|cotter)\s+pins?\b|\b(?:clave|chave)\s+(?:primaria|foranea|estrangeira|composta|de\s+ordenacao|de\s+cache)\b|\bcle\s+(?:primaire|etrangere|composite|de\s+tri|de\s+cache)\b|\b(?:primar|fremd)schl(?:u|ue)ssel[ns]?\b|\b(?:palabra\s+clave|palavras?[- ]?chave)\b/gi
 
-// Credential nouns used as modifiers for ordinary UI, policy, or design concepts (not requests for a secret's value).
 const NON_SECRET_FEATURE = /\b(?:passwords?|passcodes?|passphrases?|api[-_ ]?keys?|secret[-_ ]?keys?|private[-_ ]?keys?|access[-_ ]?keys?|ssh[-_ ]?keys?|webhook[-_ ]?secrets?|client[-_ ]?secrets?|access[-_ ]?tokens?|refresh[-_ ]?tokens?|session[-_ ]?tokens?|auth[-_ ]?tokens?|oauth[-_ ]?tokens?|api[-_ ]?tokens?|session[-_ ]?cookies?|auth[-_ ]?cookies?|credentials?|login|sign[- ]?in|2fa|mfa|otp|totp|recovery[-_ ]?(?:codes?|phrases?)|backup[-_ ]?(?:codes?|phrases?)|seed[-_ ]?phrases?|verification[-_ ]?codes?)\s+(?:reset(?:\s+(?:link|email|flow|page|token|form|endpoint|url|timeout|expiry|expiration))?|link|email|expiry|expiration|lifetime|ttl|timeout|length|min(?:imum)?\s+length|max(?:imum)?\s+length|policy|policies|rules?|requirements?|strength(?:\s+meter)?|meter|validation|validator|error(?:\s+message)?|message|field|input|form|toggle|visibility|mask(?:ing)?|placeholder|label|icon|button|dialog|modal|screen|page|view|flow|onboarding|setup|settings?|config(?:uration)?|header(?:\s+name)?|prefix|format|scheme|algorithm|hash(?:ing)?|encryption|storage|rotation|interval|rate|limit|quota|attempts?|lockout|retry|retries|endpoint|route|middleware|guard|check|manager|hint|help(?:\s+text)?|wording)\b/gi
 
-// Policy or implementation questions about what the app/team should do rather than asking the owner to supply a credential.
 const POLICY_OPEN_RE = /^[¿¡\s]*(?:should\b|shall\b|do\s+we\s+(?:need\s+to|want\s+to|want)\b|would\s+you\s+like\s+(?:me|us|the\s+app|it|to)\b|(?:how|where|when)\s+(?:long\s+)?should\b|how\s+many\b|deberia[ns]?\b|debemos\b|devemos\b|deveriamos\b|faut[- ]il\b|devons[- ]nous\b|soll(?:en|te[ns]?)?\b)/i
 
-// Credential nouns across Latin-script languages; only trigger when paired with a request to supply or reveal their value.
 const CRED_NOUN_LATIN = [
   String.raw`pass[-_ ]?codes?`,
   String.raw`passwords?`,
@@ -47,7 +43,6 @@ const CRED_NOUN_LATIN = [
   String.raw`tokens?`,
   String.raw`secrets?`,
   String.raw`pin(?!\s+(?:the|a|an|this|that|these|those|it|them|my|your|our|to)\b)`,
-  // Multilingual Latin credential nouns
   String.raw`contrasenas?`,
   String.raw`claves?(?:\s+(?:de\s+api|api|privadas?|secretas?|de\s+acceso|ssh|maestras?|de\s+firma|de\s+cifrado))?`,
   String.raw`llaves?`,
@@ -116,7 +111,6 @@ const VALUE_ASK_RE = new RegExp([
   String.raw`\bwhat\s+do\s+you\s+(?:log|sign)\s+in\s+with\b`,
 ].join("|"), "i")
 
-// Case-sensitive PAT requests (avoids lowercase English "pat" while catching "Your PAT?" / "Paste your PAT").
 const PAT_WORD_RE = /\bPATs?\b/
 const PAT_REQUEST_RE = new RegExp([
   String.raw`(?:${SUPPLY_VERB}|\bwhat(?:['’]s|\s+is|\s+are)\b)[^.?!\n]{0,35}\bPATs?\b`,
@@ -125,7 +119,6 @@ const PAT_REQUEST_RE = new RegExp([
 
 const NON_PROMPT_START = /^[¿¡\s]*(?:should|shall|would|could|can|do|does|did|will|may|might|what|where|when|why|how|which|who|whether|if|require|use|add|enable|disable|support|allow|keep|store|save|hash|encrypt|decrypt|rotate|refresh|expire|validate|verify|check|generate|create|make|build|read|load|fetch|get|set|mask|hide|show|prompt|ask|enforce|skip|omit|remove|delete|block|reject|prefer|pick|choose|accept|handle|return|include|expect|send|write|refactor|fix|edit|update|review|debug|move|test|pin|seed)\b/i
 
-// Remove only the policy phrase. A request for a credential elsewhere still wins.
 const CREDENTIAL_POLICY = new RegExp([
   String.raw`\b(?:passwords?|api[-_ ]?keys?)[- ](?:polic(?:y|ies)|requirements?|length|complexity|rotation|expiry|expiration|lifetime|duration|ttl)\b`,
   String.raw`\bpassword[- ]reset(?:[- ](?:links?|tokens?|codes?))?[- ](?:expire|remain valid|stay valid|be valid|expiry|expiration|lifetime|duration|timeout|ttl|validity)\b`,
@@ -152,7 +145,6 @@ function clauseAsksForSecret(raw: string): boolean {
   const scrubbed = foldLatin(trimmed)
     .replace(NON_SECRET_KEY, " ")
     .replace(CREDENTIAL_POLICY, " ")
-    // A reset link or code carries a token. Keep it visible to the request checks.
     .replace(/\bpassword[- ]reset[- ](?:tokens?|links?|codes?|urls?)\b/gi, "token")
     .replace(NON_SECRET_FEATURE, " ").trim()
   if (!scrubbed) return false
@@ -167,10 +159,8 @@ function clauseAsksForSecret(raw: string): boolean {
   return false
 }
 
-/** True when a question asks the person to supply a key, password, token, or secret in any supported language. */
 export function asksForSecret(text: string): boolean {
   if (!text) return false
-  // Normalize only the classification input. Keep the displayed question intact.
   const normalized = text.normalize("NFKC").replace(/\p{Default_Ignorable_Code_Point}/gu, "")
   for (const clause of normalized.split(/(?<=[.?!？。])\s+|[;\n]+/)) {
     if (clauseAsksForSecret(clause)) return true

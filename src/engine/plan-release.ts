@@ -1,5 +1,3 @@
-/** Dependency edges stay in private storage. Public quests never contain the
- * other projects' names, numbers, IDs, briefs or the planning conversation. */
 import { privateTable } from "../private-store.ts"
 import { all, get } from "../store.ts"
 import type { Kept } from "./kept.ts"
@@ -10,7 +8,6 @@ export const planRelease = (key: string) => privateTable<PlanRelease>("plan_rele
 export const staging = (q: Kept) => !!q.planHold && !planRelease(q.planHold)
 export const stagingMessage = "Wait for the complete plan to be saved before changing this quest."
 
-/** A pending dependency is by global ID. Local quest numbers can coincide across workspaces. */
 export function planNeeds(q: Kept) {
   return (all("quest") as Kept[]).some(other => {
     if (!other.planHold || other.id === q.id) return false

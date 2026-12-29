@@ -1,8 +1,3 @@
-/**
- * After it is live: every required whole-project check of a repository runs once in the background against its delivered commit,
- * in declaration order and only while no quest waits for the workshop. Failures are reported privately. No engine here, only
- * what to run and to say.
- */
 import type { AfterAttempt } from "./after-attempt.ts"
 import { proveKey } from "./proof-scope.ts"
 import type { Project, Prove } from "./types.ts"
@@ -14,31 +9,21 @@ export type AfterItem = {
 }
 
 export type After = {
-  /** The version on the main branch that still has to be checked, or was. */
   commit: string
   run: Prove
   at: number
   state: "waits" | "ok" | "bad"
-  /** Further checks waiting in order, for this version or a newer one that landed meanwhile. */
   pending?: AfterItem[]
-  /** Whether an earlier check of the current commit already failed. */
   failed?: boolean
-  /** This suite did not finish. Only the head can wait for a fresh owned run. Never store private logs here. */
   interrupted?: { at: number; server: string; code: number | null; started?: number }
-  /** Legacy link to an existing repair. New checks never create quests. */
   quest?: number
-  /** Durable worker ownership. Only a matching result can settle this head. */
   attempt?: AfterAttempt
-  /** A quest requested cancellation of this attempt. */
   yielding?: boolean
-  /** Transient workshop display, independent of ownership. */
   on?: { server: string; since: number }
 }
 
-/** Retry grace window for an interrupted head with no active owned attempt. */
 export const INTERRUPTED_STALE_MS = 10 * 60_000
 
-/** Drops older duplicate checks, keeping the latest item for each check key in order. */
 function coalesceChecks(queue: AfterItem[], key: (what: Prove) => string): AfterItem[] {
   const last = new Map<string, number>()
   queue.forEach((item, i) => last.set(key(item.run), i))
@@ -50,7 +35,6 @@ function cleanRun(run: Prove): Prove {
   return only
 }
 
-/** What stands on the project once new work is on its main branch. */
 export function afterLanding(
   p: Pick<Project, "after">,
   commit: string,
@@ -60,7 +44,6 @@ export function afterLanding(
 ): After | undefined {
   const prev = p.after
   const declared = checks.filter(w => !!w.run?.trim())
-  // Without a whole check in these quests, the one that is known goes on.
   const incoming = declared.length ? declared : prev?.run?.run?.trim() ? [prev.run] : []
   const queue: AfterItem[] = []
   const seen = new Map<string, Set<string>>()
@@ -86,7 +69,6 @@ export function afterLanding(
   for (const item of prev?.pending ?? []) push(item)
   for (const run of incoming) push({ commit, run, at: now })
 
-  // An interrupted head with no active owned attempt must not stall newer commits behind it.
   let activeQueue = queue
   const canDropHead = Boolean(
     keptHead && prev?.interrupted && !prev.attempt && !prev.on && prev.interrupted.started === undefined,
@@ -123,7 +105,6 @@ export function afterLanding(
   }
 }
 
-/** Records one check result and advances atomically to the next waiting item, clearing `on`. */
 export function finishAfter(a: After, result: "ok" | "bad", quest?: number): After {
   const anyFailed = Boolean(a.failed || result === "bad")
   const remaining = a.pending ?? []

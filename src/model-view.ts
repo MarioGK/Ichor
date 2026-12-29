@@ -1,4 +1,3 @@
-/** The list of models as the one who asks may see it: the owner all of it, a member only the servers that work for their Gods. */
 import { modelList } from "./catalog.ts"
 import { soundSummary } from "./hearing.ts"
 import { inside, isMember, seen, seesServer } from "./member.ts"
@@ -12,7 +11,6 @@ const soundIds = (servers: readonly ModelServer[]) => servers.filter(s => s.list
 export function modelsFor(me: { id: string; owner: boolean }): OwnerModelList | undefined {
   const list = modelList()
   if (me.owner) {
-    // Read only recorded answers. Calling answers() here would schedule probes for untried models.
     for (const model of list.models) {
       if (model.maker.toLowerCase() !== "deepseek") continue
       let changed = false

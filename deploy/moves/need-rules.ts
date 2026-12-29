@@ -1,4 +1,3 @@
-/** Split exhaustive need decision tables from the need builder entry point. Run: bun deploy/moves/run.ts need-rules */
 import type { Move } from "./move.ts"
 
 export const move: Move = {

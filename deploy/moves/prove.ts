@@ -1,8 +1,3 @@
-/**
- * Everything the engine is tried with, on the split version of the newest main, before it goes live: bun deploy/moves/prove.ts engine [--jobs 5] [--at COMMIT] [--quick: without the scenarios]
- * In a work tree of its own: the moves, the start, the types, all scenarios. What fails is played once more alone, and on main without the move:
- * only what fails there too was not the move.
- */
 import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs"
 import { join } from "node:path"
 
@@ -24,7 +19,6 @@ const tree = async (name: string) => {
   symlinkSync(join(root, "node_modules"), join(to, "node_modules"))
   return to
 }
-/** The scenarios of a tree, by their names, and which of them failed. */
 const failedIn = async (tree: string, text: string) => {
   const files = ["deploy/trial.ts", ...[...new Bun.Glob("deploy/trials/*.ts").scanSync(tree)]]
   const names = (await Promise.all(files.map(f => Bun.file(join(tree, f)).text()))).flatMap(s => [...s.matchAll(/^\s*await scenario\("([^"]+)"/gm)].map(m => m[1]!))

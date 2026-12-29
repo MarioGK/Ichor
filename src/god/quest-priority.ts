@@ -9,7 +9,6 @@ import type { Message, Quest, QuestPriority } from "../types.ts"
 
 export const PRIORITY_RULE = 'Choose quests[].priority (critical|high|normal|low) by urgency and importance. Explicit owner instructions take precedence. Use normal when uncertain. Give quests[].priorityReason for non-normal levels. Update with "steer":[{"quest":N,"do":"priority","priority":"high","priorityReason":"Release blocked"}] and mark the note steer for N. Reasons must be public, one line, at most 160 characters. Only use first if explicitly requested.'
 
-/** Only direct, still-open wishes from one current project Owner carry local queue authority. */
 export function projectFirstAuthor(project: string, notes: Message[]) {
   return notes.every(m => m.note === "open") ? projectOwnerAuthor(project, notes) : undefined
 }

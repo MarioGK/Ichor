@@ -1,4 +1,3 @@
-/** Compact entry to the same private, newest-first index as All Gods. */
 import { useEffect, useRef, useState } from "react"
 import { planLinkId } from "../../address.ts"
 import type { PlanSummary } from "../../plan-draft.ts"
@@ -29,7 +28,6 @@ export function PlanShortcuts({ route, project, onNew }: Props) {
     if (!project && last.current !== route.raw && (route.at === "home" || route.at === "menu")) refresh()
     last.current = route.raw
   }, [project, route.at, route.raw, refresh])
-  // A close, browser Back or a workspace switch may leave a changed plan behind.
   useEffect(() => {
     if (linked) return refresh
   }, [linked, refresh])

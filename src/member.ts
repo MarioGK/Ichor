@@ -1,5 +1,3 @@
-/** What a member of a God gets of each document. Every field is named, so a new one stays unseen until somebody decides.
- *  What they may do is in `rights.ts`; who is a member is in `access.ts`. */
 import { createHash } from "node:crypto"
 import { answerEligible } from "./answer-blockers.ts"
 import { godsOf } from "./access.ts"
@@ -24,14 +22,11 @@ import type { Cite, Docs, Kind, LogoFile, Media, Message, Project, Quest, Questi
 type Me = { id: string }
 export const OTHER_AWAY = "This server does not answer."
 
-/** Takes the named fields that are there. */
 function pick<T extends object, const K extends keyof T>(x: T, ...keys: K[]): Pick<T, K> {
   const out = {} as Pick<T, K>
   for (const k of keys) if (x[k] !== undefined) out[k] = x[k]
   return out
 }
-
-// --- Words: no key, no address of a machine, and no path to a secret ---
 
 const LOGIN_AT = /\b[a-z_][\w.-]{0,31}@(?:\d{1,3}(?:\.\d{1,3}){3}|[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)*\.(?:local|lan|internal|ts\.net))(?![\w-])/gi
 const INNER_IP = /\b(?:10|127|192\.168|172\.(?:1[6-9]|2\d|3[01])|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7]))(?:\.\d{1,3}){2,3}(?::\d{1,5})?\b/g
@@ -46,7 +41,6 @@ export function clean(text: string): string {
   }
   return out
 }
-/** Cleans every text in a value. */
 function deep<T>(v: T): T {
   if (typeof v === "string") return clean(v) as T
   if (Array.isArray(v)) return v.map(deep) as T
@@ -61,15 +55,12 @@ const wentOf = (w: Went[] | undefined): Went[] | undefined => w?.map(x => ({
   ...(x.why && { why: clean(x.why) }),
 }))
 
-/** An agent at work, without its thread in T3 Code: only a mark that keeps two of them apart. */
 const agent = (r: Run | undefined): Run | undefined => r && {
   ...pick(r, "server", "model", "branch", "started", "ended"),
   ...(r.went && { went: wentOf(r.went) }),
   thread: createHash("sha256").update(r.thread).digest("hex").slice(0, 12), link: "",
 } as Run
 const file = (f: LogoFile): LogoFile => pick(f, "id", "type", "size", "w", "h", "path")
-
-// --- Each kind of document. The same for every member, so it is made once for each version of a document. ---
 
 const made = new WeakMap<object, Map<string, unknown>>()
 let questMade = new WeakMap<object, Map<string, unknown>>()
@@ -231,7 +222,6 @@ const OPAQUE_KEYS = new Set([
   "only", "named", "media", "files", "members", "reading", "was", "done",
   "afterId", "hero", "to", "about", "habit", "thread", "link",
 ])
-/** Takes the names of Gods that are not theirs out of every text. */
 export function unname<T>(s: Seen, v: T): T {
   return replaceText(v, s.unnamed, "another God", OPAQUE_KEYS)
 }
@@ -281,11 +271,9 @@ function questOf(q: Quest): Quest {
       "after", "anyway", "pushed", "replanned", "shots", "hero", "plan", "built", "look", "round", "merges", "evidence", "proofs", "asked", "files", "learned",
       "helped", "found", "findings", "left", "laterQuest", "report", "tries", "starts", "closed", "cleaned", "at", "ended")),
     ...deep(text),
-    // Asking and answering events repeat private question text.
     ...(events && { events: deep(events.filter(e => e.what !== "asks" && e.what !== "answered" && (e.what !== "decision" || e.decision))) }),
     ...pick(q, "commit"),
     ...(q.liveProof && { liveProof: pick(q.liveProof, "commit", "at", "target") }),
-    // Of a quest that is taken back, only that it is out. What was found and asked is the owner's.
     ...((q.undo?.state === "taken" || q.undo?.state === "bringing") && { undo: pick(q.undo, "state", "at", "seen", "bad") }),
     ...(q.help && { help: helpOf(q.help) }),
     ...(q.leader && { leader: agent(q.leader) }), ...(q.judge && { judge: agent(q.judge) }),
@@ -293,7 +281,6 @@ function questOf(q: Quest): Quest {
   } as Quest
 }
 
-/** Member-safe quest projection without private owner/to-do source text (reused by member God prompts). */
 export function publicQuest(q: Quest): Quest {
   const base = questOf(q)
   const mask = maskWith(copiedTitles(q.project), COPIED_TITLE)
@@ -307,7 +294,6 @@ const taskOf = (t: Task): Task => ({
   ...(t.run && { run: agent(t.run) }), ...(t.check && { check: agent(t.check) }),
 }) as Task
 
-/** How many agents of Gods that are not theirs work on a server. Only the number: no name, no quest. */
 function otherWork(server: string, gods: ReadonlySet<string>): number {
   const own = new Set<Run>()
   const add = (r?: Run) => { if (r) own.add(r) }
@@ -317,7 +303,6 @@ function otherWork(server: string, gods: ReadonlySet<string>): number {
   return running(server).filter(r => !own.has(r)).length
 }
 
-/** A machine rented for another God never works for theirs, so it is not there for them. */
 export const seesServer = (s: Server, gods: ReadonlySet<string>) => !s.rented?.project || gods.has(s.rented.project)
 const serverOf = (s: Server, gods: ReadonlySet<string>): Server => ({
   id: s.id, ssh: null, on: s.on, ...(s.only && { only: s.only }), other: otherWork(s.id, gods),
@@ -325,7 +310,6 @@ const serverOf = (s: Server, gods: ReadonlySet<string>): Server => ({
   ...(s.rented && { rented: { instance: "", state: s.rented.state, made: s.rented.made } }),
 })
 
-/** What a God is called: its name, also written apart ("TerraScale" as "terra scale"), and its repositories. */
 const namesOf = (p: Project) => [
   p.name.trim().replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").toLowerCase(),
   ...(p.url ? [p.url.toLowerCase().replace(/\/+$/, "").split(/[/:]/).at(-1)!.replace(/\.git$/, "")] : []),
@@ -335,15 +319,13 @@ const namesOf = (p: Project) => [
   ]),
 ].filter((n, i) => n.length > (i ? 3 : 1))
 
-export type Seen = { me: Me; gods: ReadonlySet<string>; owned?: ReadonlySet<string>; people: ReadonlySet<string>; /** Finds the names of the Gods that are not theirs in a text. */ unnamed?: RegExp }
-/** Finds the names of all Gods but these. */
+export type Seen = { me: Me; gods: ReadonlySet<string>; owned?: ReadonlySet<string>; people: ReadonlySet<string>;  unnamed?: RegExp }
 function notNamed(own: readonly Project[]): RegExp | undefined {
   const gods = new Set(own.map(p => p.id)), mine = new Set(own.flatMap(namesOf))
   const full = [...new Set(all("project").filter(p => !gods.has(p.id)).flatMap(namesOf).filter(n => ![...mine].some(m => m.includes(n))))]
   const word = (n: string) => { const w = n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/[\s_-]+/g, "[\\s_-]*"); return n.length < 6 ? `(?<![\\p{L}\\p{N}])${w}(?![\\p{L}\\p{N}])` : w }
   return full.length ? new RegExp(full.sort((a, b) => b.length - a.length).map(word).join("|"), "giu") : undefined
 }
-/** Whose Gods these are, who else is in them, and what the others are called. */
 export function seen(me: Me): Seen {
   const own = godsOf({ id: me.id, owner: false }).filter(p => !p.archived), gods = new Set(own.map(p => p.id))
   const owners = gods.size ? all("user").filter(u => u.role === "owner").map(u => u.id) : []
@@ -354,26 +336,20 @@ export function seen(me: Me): Seen {
     me, gods, people: new Set([...own.flatMap(p => p.members ?? []), ...owners]),
   }
 }
-/** What the God may be told, or show, in a turn with a member's words: nothing by which it could tell of another God, of machines or of keys. */
 export function onlyOf<T>(p: Project, v: T): T {
   const unnamed = notNamed([p])
   return withoutCopiedTitles(p.id, replaceText(deep(v), unnamed, "another God", OPAQUE_KEYS))
 }
-/** What others and the God said, as a member may read it. One's own words stay as they are. */
 export const heard = <T extends { by?: string }>(s: Seen, m: T): T => !s.gods.size || m.by === s.me.id ? m : unname(s, deep(m))
-/** What is inside a file of a God, as a member may read it: the outputs of proofs name machines, paths and other Gods too. */
 export function inside<T>(me: Me, v: T): T {
   const s = seen(me)
   let value = unname(s, deep(v))
   for (const id of s.gods) value = withoutCopiedTitles(id, value)
   return value
 }
-/** What somebody is for the page. */
 export const roleOf = (me: Me & { owner: boolean }) => me.owner ? "owner" as const : isMember(me) ? "member" as const : "guest" as const
-/** Whether somebody is a member of any God. */
 export const isMember = (me: Me) => seen(me).gods.size > 0
 const names = (s: Seen, text: string) => !!s.unnamed && text.search(s.unnamed) >= 0
-/** Somebody who wrote: a person, or one of their Gods. Another God stays unnamed. */
 const writer = (s: Seen, by: string | undefined) => by && get("project", by) && !s.gods.has(by) ? undefined : by
 
 const citeOf = (c: Cite): Cite => ({
@@ -388,7 +364,6 @@ listen(c => {
   }
 })
 
-/** True for owner-only media and any derived media whose source (`of`) is owner-only. */
 export function ownerOnlyMedia(m: Media): boolean {
   const visited = new Set<string>()
   let cur: Media | undefined = m
@@ -434,9 +409,7 @@ function visibleOptions(raw: Message["options"], labels: string[], safe: (value:
   return options.some(o => o.detail || o.preview || o.sample || o.image || o.pros || o.cons) ? options : undefined
 }
 
-/** The words of a message, for whoever may read it. What the owner is asked about settings stays a line without its buttons. */
 function messageOf(s: Seen, m: Message): Message {
-  // A reply must survive both privacy filters unchanged, even when an earlier choice disappears.
   const offered = godChoices(m.text, m, m.from === "god" && !!m.asks && !m.question && !m.notice)
   const safe = (a: string) => unname(s, clean(a))
   const answers = (offered.answers ?? []).filter(a => m.answers?.includes(a) && safe(a) === a)
@@ -454,7 +427,6 @@ function messageOf(s: Seen, m: Message): Message {
   } as Message
 }
 
-/** Only open prompts cross this boundary. Never copy agent delivery or answer metadata. */
 function openPrompt(s: Seen, project: string, item: Question): Question {
   const safe = (text: string) => withoutCopiedTitles(project, unname(s, clean(scrubEngineText(text))))
     .replace(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi, "(hidden)")
@@ -474,7 +446,6 @@ function openPrompt(s: Seen, project: string, item: Question): Question {
   }
 }
 
-/** A document as a member may see it, or undefined for nothing. */
 export function member(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undefined {
   const shown = memberDoc(s, kind, doc)
   const project = kind === "project" ? doc.id : kind === "task" ? get("quest", (doc as Task).quest)?.project
@@ -489,7 +460,6 @@ function memberDoc(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undef
     case "project": {
       if (!s.gods.has(doc.id)) return
       const p = once(s, "project", doc as Project, () => projectOf(doc as Project))
-      // A note that is about another God is left out as a whole.
       const kept = new Set((doc as Project).memory?.filter(m => !names(s, m.text)).map(m => m.id))
       const base = p.memory && kept.size !== p.memory.length ? { ...p, memory: p.memory.filter(m => kept.has(m.id)) } : p
       if (!s.owned?.has(p.id)) return base
@@ -516,7 +486,6 @@ function memberDoc(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undef
       const questions = projectOwner ? q.questions?.filter(x => x.state === "open").map(x => openPrompt(s, q.project, x)) : undefined
       const impact = projectOwner && (questions?.length || q.behind?.length)
         && answerEligible(q, all("task").filter(t => t.quest === q.id))
-      // The shared text cache has no viewer identity. Resolve each row after access checks.
       const project = get("project", q.project)
       const canRead = (m: Message) => m.project === q.project && !m.questChat && !m.habit && !m.notice
         && visibleConversationEntry(s, m) && knownNote(m.id, q.project)
@@ -565,10 +534,7 @@ function memberDoc(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undef
     }
     case "message": {
       const m = doc as Message
-      // What two Gods say to each other is only for who belongs to both. What Ichor tells the God about a stuck quest never leaves the server.
-      // Rule and skill cards quote the owner's private instructions and folder skills, so neither they nor replies quoting them go to members.
       if (m.question && m.quest && m.from === "god" && s.owned?.has(m.project)) {
-        // The stored card can quote a private quest title. Rebuild it only from the open prompt.
         const q = get("quest", m.quest)
         if (!q || q.project !== m.project || !visibleMessage(s, { ...m, question: undefined })) return
         const item = q.questions?.find(x => x.id === m.question && x.state === "open")
@@ -577,13 +543,10 @@ function memberDoc(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undef
         return { ...pick(m, "id", "project", "from", "quest", "question", "at"), asks: true, text } as Message
       }
       if (!visibleConversationEntry(s, m)) return
-      // One's own words stay as one wrote them.
       const base = m.by === s.me.id ? messageOf(s, m) : once(s, "message", m, () => messageOf(s, m), m.re?.quest || m.cites?.length ? questMade : made)
-      // Evidence and question visibility can change independently of this cached message.
       const answer = conversationAnswerOf(m)
       const ask = answer && m.re?.message && get("message", m.re.message)
       let shown = base
-      // The attempt number belongs only to this sender. Never cache it on a shared projection.
       if (m.by === s.me.id && s.owned?.has(m.project) && m.from === "you" && m.note === "open" && m.state === "failed"
         && !m.habit && !m.todo && !m.wake && !m.hops && !m.back && !m.other && !m.ownerOnly && !m.questChat)
         shown = { ...shown, retrySeq: m.retrySeq ?? 0 }
@@ -592,14 +555,12 @@ function memberDoc(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undef
         shown = { ...shown, conversationAnswer: { name, role: answer.role } }
       }
       if (m.projectAnswerTo && s.owned?.has(m.project)) shown = { ...shown, projectAnswerTo: m.projectAnswerTo }
-      // Check the target outside the shared projection cache, including after access changes.
       if (!shown.became?.replyId) return shown
       const reply = get("message", shown.became.replyId)
       if (reply?.from === "god" && reply.project === m.project && visibleMessage(s, reply)) return shown
       const { replyId, ...became } = shown.became
       return { ...shown, became } as Message
     }
-    // Money, schedules, care runs, routines, to-dos, the God's folder and the models at their limit are the owner's.
     case "settings": case "room": case "schedule": case "routine": case "habit": case "todo": return
     default: return undecided(kind)
   }

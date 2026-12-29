@@ -1,5 +1,4 @@
 import { reviewed } from "../quest-confirmation.ts"
-/** A quest as a card: title with Leader sigil, NowNext, StepLine, one main button, quiet other actions, link to the quest, and closed Details. */
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { sends } from "./device.ts"
 import { canRejectPlan } from "../reject-quest.ts"
@@ -31,12 +30,6 @@ export type QuestAddition =
   | { id: string; kind: "sorting"; text: string }
   | { id: string; kind: "next"; text: string; quest?: Quest; href?: string }
 
-/**
- * Status lines for additions to quest `q` (live messages with `about === q.id` plus optional optimistic pending text).
- * - Open addition note -> "sorting" with the words.
- * - Settled as another quest (next quest or follow-up) -> "next" linking to that quest.
- * - Settled into THIS quest -> omitted (the words are now in the quest).
- */
 export function questAdditions(
   q: Pick<Quest, "id" | "words">,
   messages: readonly Message[] = [],
@@ -75,7 +68,6 @@ export function questAdditions(
   return out
 }
 
-/** Opens an agent's page inside Ichor (never a new window, never needs Run.link, hidden from guests). */
 export function Thread({
   run,
   questId,
@@ -139,7 +131,6 @@ export type QuestCardViewProps = {
   now?: number
 }
 
-/** Pure card view so tests can render every state directly without browser globals. */
 export const QuestCardView = memo(function QuestCardView({
   q,
   tasks,
@@ -243,7 +234,6 @@ export const QuestCardView = memo(function QuestCardView({
   </article>
 })
 
-/** Raw text, agent links and commit stay reachable under "Details", closed at first (owner only). */
 function CardDetails({ q, tasks }: { q: Quest; tasks: Task[] }) {
   const scope = questScope(q)
   const hasWhy = !!q.why?.trim()
@@ -283,7 +273,6 @@ function CardDetails({ q, tasks }: { q: Quest; tasks: Task[] }) {
 const EMPTY_QUESTS: Quest[] = []
 const EMPTY_TASKS: Task[] = []
 
-/** `full` is the card on the board. In the chat it is smaller and leads to the quest page. */
 export const QuestCard = memo(function QuestCard({
   q,
   full,
@@ -437,7 +426,6 @@ export function Orders({
   const submit = () => {
     const text = draftRef.current.trim()
     const what = showWrite === "change" && q.state === "asking" ? "change" : "say"
-    // Only a plan that waits for a Go can be changed; everywhere else the words are added to the quest.
     if (showWrite && text && tell(what, text)) {
       if (what === "say" && sortsThroughGod(q) && q.help?.state !== "asked" && !q.help?.question) setPending(p => [...p, hide(text).trim()])
       notifySent(activeField, text)
@@ -489,7 +477,6 @@ export function Orders({
   </>
 }
 
-/** Everybody who stands in the party now: Leader with picture, running tasks, and active Judge. */
 export const Party = memo(function Party({ q, tasks, hero, large, now, scope }: { q: Quest; tasks: Task[]; hero?: Leader; large?: boolean; now?: number; scope?: PlaceScope }) {
   if (over(q)) return null
   const effectiveScope = scope ?? questScope(q)
@@ -636,7 +623,6 @@ export function extractRounds(q: Quest, agents?: readonly AgentRun[]): RoundMark
     return list
   }
 
-  // Fallback for older quests without q.events judge entries.
   const legacy: RoundMark[] = []
   for (let i = 0; i < (q.found?.length ?? 0); i++) {
     const raw = q.found![i]!

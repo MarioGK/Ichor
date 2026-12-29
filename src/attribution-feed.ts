@@ -1,5 +1,3 @@
-/** A source write can change quest previews without a quest write. Track even missing targets
- * (a reply can become readable when its parent arrives). Never cache a viewer's rows here. */
 import type { Kept } from "./engine/kept.ts"
 import { all, get } from "./store.ts"
 import type { Change, Quest } from "./types.ts"
@@ -59,7 +57,6 @@ export function affectedQuests(c: Change): Quest[] {
     ready = true
   }
   if (c.kind === "user") {
-    // Presence writes do not change identity visibility.
     if ("gone" in c) accounts.delete(id)
     else if (accounts.get(id) === c.doc.role) return []
     else accounts.set(id, c.doc.role)
@@ -68,7 +65,6 @@ export function affectedQuests(c: Change): Quest[] {
   const affected = new Set(readers.get(c.kind + " " + id))
   if (c.kind === "quest") affected.delete(id)
   if (c.kind === "message") for (const qid of affected) index(qid)
-  // A cut inherits the original quest's sources.
   for (const qid of affected) {
     for (const child of readers.get("quest " + qid) ?? []) {
       if (get("quest", child)?.part?.from === qid && !(c.kind === "quest" && child === id)) affected.add(child)

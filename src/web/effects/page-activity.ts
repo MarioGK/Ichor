@@ -1,9 +1,3 @@
-/**
- * Pauses active CSS/WAAPI animations via Web Animations API whenever the page
- * is hidden, and resumes only those animations when visible again.
- * Avoids adding any universal `:root[data-page-hidden] *` CSS selector cost
- * during visible frames while eliminating background animation/style CPU.
- */
 const pausedByHidden = new Set<Animation>()
 
 function syncPageHidden() {
@@ -15,7 +9,6 @@ function syncPageHidden() {
           anim.pause()
           pausedByHidden.add(anim)
         } catch {
-          // Ignore animations that cannot be paused.
         }
       }
     }
@@ -24,7 +17,6 @@ function syncPageHidden() {
       try {
         if (anim.playState === "paused") anim.play()
       } catch {
-        // Ignore animations whose target was disconnected.
       }
     }
     pausedByHidden.clear()

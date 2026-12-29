@@ -1,4 +1,3 @@
-/** Keep the old owner mutation path available only to tests of pre-upgrade state. */
 import type { Move } from "./move.ts"
 
 export const move: Move = {

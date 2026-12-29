@@ -1,4 +1,3 @@
-/** Composer attachment tray: unified file kind chips, plain progress, phone upload visibility, retry, cancel, viewer, and Mark. */
 import { Button } from "./game/kit.tsx"
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { label } from "../kinds.ts"
@@ -180,7 +179,6 @@ export function Tray({
     }
   }, [])
 
-  // Keep a live deploy reload from closing the drawing surface while marking an attached picture.
   useEffect(() => {
     if (!marking) return
     const hold = () => true
@@ -188,7 +186,6 @@ export function Tray({
     return () => { holds.delete(hold) }
   }, [!!marking])
 
-  // Track coarse state transitions: announce to screen readers and reveal the card on state changes (never on every percent).
   useLayoutEffect(() => {
     const prev = prevPhasesRef.current
     const next = new Map<string, { phase: Phase; error?: string }>()
@@ -236,7 +233,6 @@ export function Tray({
     syncOffscreen()
   }, [files, activeKey, revealKey, syncOffscreen])
 
-  // Keep the followed active/waiting/failed card in view across viewport/keyboard resizes when the user hasn't scrolled away.
   useEffect(() => {
     const ul = listRef.current
     if (!ul) return
@@ -348,7 +344,6 @@ export function Tray({
             ? (f.preview && f.previewKind === "video" ? f.preview : mediaUrl)
             : undefined
 
-          // Any ready file that is not picture, sound or video opens in the in-chat viewer on tap.
           const canOpen = Boolean(isReady && (blocked || (kind !== "picture" && kind !== "sound" && kind !== "video")))
           const markable = Boolean(displayablePic && imgSrc)
           const canRetry = Boolean(f.error && f.retry !== false && f.source && f.target)

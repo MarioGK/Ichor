@@ -1,6 +1,3 @@
-/**
- * High-level write operations (`save`, `takeBack`, `saveSkill`, `refresh`), quest plan recording, and background tick.
- */
 import { CUT_PATH, CUT_SKILL } from "../cut.ts"
 import { homeGit } from "../git.ts"
 import { hide, looksSecret } from "../secret.ts"
@@ -38,11 +35,6 @@ import {
   type SkillInputFile,
 } from "./types.ts"
 
-/**
- * Validates, queues safely in private-store, and immediately attempts to commit and push.
- * When offline, stays queued in private-store and is immediately readable via the cache overlay.
- * Refuses anything matching looksSecret without storing or logging it.
- */
 export async function save(
   ops: ChangeOp[],
   why: string,
@@ -56,7 +48,6 @@ export async function save(
   if (!url) return { ok: false, error: "The God's folder is turned off." }
 
   return serialized(async (): Promise<SaveResult> => {
-    // Ensure older ready saves flush before this one so FIFO order is kept.
     for (;;) {
       const row = qReadyForUrl.get(url, Date.now())
       if (!row) break
@@ -80,10 +71,6 @@ export async function save(
 
 const resOut = (r: { out: string }) => r.out
 
-/**
- * Makes a new commit that undoes exactly one earlier save.
- * When later changes are in the way, changes nothing and returns a plain-English explanation.
- */
 export async function takeBack(version: string, who = "the owner"): Promise<{ ok: true; commit: string } | { ok: false; error: string }> {
   const url = resetIfUrlChanged()
   if (!url) return { ok: false, error: "The God's folder is turned off." }
@@ -131,11 +118,6 @@ export async function takeBack(version: string, who = "the owner"): Promise<{ ok
   })
 }
 
-/**
- * Commits and pushes an entire new skill folder under skills/<name>/ in one commit for "Take into the library".
- * Allows >20 files (up to 200 files, 100 KB each, 2 MB total) and executable bits, checking looksSecret on every file.
- * Does NOT widen validWritePath for God saves.
- */
 export async function saveSkill(
   name: string,
   files: readonly SkillInputFile[],
@@ -226,7 +208,6 @@ export async function saveSkill(
   })
 }
 
-/** Triggers an immediate sync and flushes any waiting pending saves immediately. */
 export async function refresh(): Promise<HomeStatus> {
   const url = resetIfUrlChanged()
   if (!url) return status()
@@ -237,7 +218,6 @@ export async function refresh(): Promise<HomeStatus> {
   return status()
 }
 
-/** The same redacted document for local Git and the optional shared library. */
 export function planText(q: Quest, tasks: Task[]): string {
   const date = new Date(q.ended ?? q.at).toISOString().slice(0, 10)
   const sections: string[] = [
@@ -294,16 +274,9 @@ export function planText(q: Quest, tasks: Task[]): string {
     ? `${hidden.trimEnd()}\n\n> Note: text that looked like a secret was hidden when recording this plan.\n`
     : hidden
   body = truncateUtf8(body, MAX_PLAN_BYTES)
-  // Re-run hide after truncation in case a cut changed boundary context.
   return hide(body)
 }
 
-// --- Quest delivery plan records ---
-
-/**
- * Formats and queues plans/<workspace>/<n>-<name>.md for a delivered quest with fixed id `plan-<quest id>`.
- * Synchronous and non-blocking: never holds up finish(). Returns the relative path if queued, or undefined if off.
- */
 export function recordPlan(project: Project, q: Quest, tasks: Task[]): string | undefined {
   const url = resetIfUrlChanged()
   if (!url) return undefined
@@ -320,8 +293,6 @@ export function recordPlan(project: Project, q: Quest, tasks: Task[]): string | 
   }
   return path
 }
-
-// --- Background tick (hooked into quests.ts tick()) ---
 
 function needsCutSeed(url: string): boolean {
   if (!state.cache || state.cache.url !== url || state.cache.offline || state.cache.hadCut || state.cache.files.has(CUT_PATH)) return false
@@ -341,10 +312,6 @@ function queueCutSeedIfNeeded(url: string) {
   )
 }
 
-/**
- * One non-blocking step of the God's folder engine with its own pauses.
- * Returns immediately when the folder is off or idle.
- */
 export function homeTick() {
   const url = resetIfUrlChanged()
   if (!url || state.stepping) return

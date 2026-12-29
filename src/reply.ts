@@ -1,12 +1,7 @@
-/** Pure helpers for replies and unread marks. Shared by the server and the page (no server or React imports). */
-
-/** Storage key in `User.looked` for the "Since you left" mark. */
 export const NEWS_KEY = "news"
 
-/** Storage key in `User.looked` for the chat of a workspace. */
 export const lookKey = (project: string): string => `w:${project}`
 
-/** One plain line of at most `max` characters (default 160), cut at a word boundary. */
 export function snippet(text: string, max = 160): string {
   const s = text.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim()
   if (!s || max <= 0) return ""
@@ -35,10 +30,6 @@ function cutTail(text: string, limit: number): string {
   return (m && m[1]!.trim().length > 0 ? m[1]! : slice).trimStart()
 }
 
-/**
- * The raw text as written, and when longer than `max` (default 1500), about the first 1100
- * and last 300 characters (scaled proportionally for other limits) cut at words with "[...]" between them.
- */
 export function exact(text: string, max = 1500): string {
   if (max <= 0) return ""
   if (text.length <= max) return text

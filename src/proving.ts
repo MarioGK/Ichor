@@ -1,4 +1,3 @@
-/** Runs task and quest proofs on an own server in a fresh checkout, hides secrets, and keeps the real output. */
 import { createHash } from "node:crypto"
 import { cleanBuild } from "./compile-failure.ts"
 import { usesWarmDotnet, warmDotnetAcquire, warmDotnetCheckout } from "./dotnet-build-cache.ts"
@@ -43,7 +42,6 @@ import type { Project, Proof, ProofFile, ProofRun, Prove, Quest, Server, Task, W
 export { checksAll, collectQuestProofs, mergeProve, mergeQuestProofs, OLD_MAIN, planProveAll, proveKey, startFirst, type QuestProofPlan } from "./proof-comparison.ts"
 export { classifyBeforeOutputFailure, failedLines, hasBeforeProvenance, inconclusiveBeforeReason, isInconclusiveRun, verdict } from "./proof-evidence.ts"
 
-/** Commands of one job that run side by side: three, and more on a server with very many cores. On a rented machine bounded by both cores and memory (2.5 GB/slot) to avoid OOM kills. */
 export const perServer = (id: string) => {
   if (typeof timing.slots === "number" && Number.isFinite(timing.slots) && timing.slots >= 1) return Math.floor(timing.slots)
   const s = get("server", id), cores = s?.load?.cores ?? 0
@@ -54,21 +52,14 @@ export const perServer = (id: string) => {
   return Math.max(3, Math.floor(cores / 12))
 }
 const OUT_MAX = 8_000
-/** A command that ran longer than this is tried again side by side with others. */
 const SLOW_MS = 45_000
 const SERVER_CAP = 102_400
 
-/** Timing defaults; tests may set `seconds` to shorten the command time limit. */
 export const timing = {
-  /** Overrides `Prove.minutes` when set (in seconds). */
   seconds: undefined as number | undefined,
-  /** Seconds per minute for `Prove.minutes`. */
   minuteSeconds: 60,
-  /** Leftover checkouts older than this many hours are removed at the next run. */
   pruneHours: 2,
-  /** How often it looks whether a workshop is free, and for how long. */
   shopMs: 500, shopWaitMs: 20 * 60_000,
-  /** Test-only override for commands allowed side by side on one server. */
   slots: undefined as number | undefined,
 }
 
@@ -84,7 +75,6 @@ function limitSeconds(what: Prove): number {
   return Math.max(1, Math.round(clampMinutes(what.minutes) * timing.minuteSeconds))
 }
 
-/** Validates a relative file path for `before` runs: no leading `/`, no `..`, no options, no control chars. */
 function checkFilePath(raw: string): { ok: true; path: string } | { ok: false; why: string } {
   if (!raw || /[\0\r\n\\]/.test(raw)) return { ok: false, why: `Invalid test file path: ${raw.slice(0, 120)}` }
   if (raw.startsWith("/") || raw.startsWith("-") || raw.startsWith(":(")) {
@@ -109,7 +99,6 @@ function repoId(projectId: string): string {
 
 const GIT_AUTH = /permission denied|authentication failed|could not read username|repository not found/i
 
-// The commands running side by side on a server, bounded by perServer(id).
 type CompilerHold = { started: number; freeGb: number; totalGb: number; build: Build; cpus: number; candidate?: string }
 type BuildAdmission = CompilerHold | "pressure" | "stale"
 type BuildGuard = {
@@ -129,15 +118,12 @@ type QueueWait = BuildGuard & { lowSince?: number }
 type ServerSlot = { active: number; compiling: Set<CompilerHold>; queue: ProofQueue<BuildAdmission> }
 const serverSlots = new Map<string, ServerSlot>()
 
-/** Rented machines with <= 12 GB (or unmeasured memory) serialize independent TypeScript compiler runs to avoid OOM kills. */
 function isSmallRented(s: Server | undefined): boolean {
   if (!s?.rented) return false
   const totalGb = s.load?.totalGb ?? 0
   return totalGb <= 0 || totalGb <= 12
 }
 
-/** A shared build uses one compiler, even when it also checks HEAD.
- * Placement only estimates room. Admission rechecks it at execution. */
 export function buildSlots(s: Server) {
   const headroom = compilerHeadroom(s)
   if (!s.load || headroom === undefined) return 0
@@ -146,12 +132,10 @@ export function buildSlots(s: Server) {
   return Math.max(0, Math.min(cores, perServer(s.id), Math.floor(headroom / COMPILER_GB)) - active)
 }
 
-/** Whether a rented machine can run one command more than its base slots, without oversubscribing past cores or running short of memory. */
 export function roomForMore(s: Server | undefined, active: number): boolean {
   const l = s?.load
   return !!s?.rented && !!l?.online && !pressured(l) && active < l.cores && l.load1 < l.cores * 0.75 && l.freeGb > 2.5 && memoryHeadroom(l) > 0
 }
-/** One more every two seconds, so that the next look already sees what the last one costs. */
 let looking: ReturnType<typeof setInterval> | undefined
 function lookForRoom() {
   looking ??= setInterval(() => {
@@ -167,11 +151,8 @@ function lookForRoom() {
   }, 2_000)
 }
 
-/** No await between reading the worker, charging it and waking the caller. */
 function reserveCompiler(id: string, slot: ServerSlot, build: Build, candidate?: string, wait?: QueueWait): BuildAdmission | undefined {
   const server = get("server", id)
-  // A fresh pressure report can arrive after placement or while queued.
-  // Give the workshop back so another eligible worker can take the check.
   if (wait && !wait.current()) return "stale"
   if (pressured(server?.load)) return "pressure"
   if (wait && slot.compiling.size) wait.lowSince = undefined
@@ -186,8 +167,6 @@ function reserveCompiler(id: string, slot: ServerSlot, build: Build, candidate?:
   if (active.length >= budget.concurrent) return
   const settled = active.filter(h => h.totalGb === load.totalGb && measured(id, load, h.started, started))
   if (!compilerFits(headroom, load.freeGb, slot.compiling.size, settled.map(h => h.freeGb))) {
-    // The checkout is prepared but this command has never run. Wait
-    // through teardown and fresh measurements before returning the job.
     if (wait?.alternate && !active.length && server.rented) {
       wait.lowSince ??= started
       if (measured(id, load, wait.lowSince, started) && wait.alternate()) {
@@ -228,9 +207,6 @@ function drainServerSlot(id: string, slot: ServerSlot) {
   syncQueue(id, slot)
 }
 
-/** A missing heartbeat cannot admit a compiler. Even behind an occupied
- * slot a fresh submission may return an unstarted command to the scheduler.
- * Never detach from an active compiler for this candidate. */
 function queuedBuild(id: string, slot: ServerSlot, candidate: string, guard: BuildGuard): QueueWait {
   if (!guard.staleAlternate) return { ...guard }
   return { ...guard, current: () => {
@@ -303,7 +279,6 @@ type RunSpec = {
   comparisonMain?: string
 }
 
-// History-sensitive checks can change even when two commits share a tree.
 const comparisonKey = (p: Project, checkout: string, main?: string, repo?: string | WorkspaceRepo) => {
   const t = repoTarget(p, repo)
   return main ? [t.branch, main, checkout, ...(t.repo.primary ? [] : [t.id])] : []
@@ -314,7 +289,6 @@ function executionKey(inputs: unknown[], command: string, seconds: number, histo
   return proofCachePrefix(program) + sha256(JSON.stringify([...inputs, program, seconds, ...history]))
 }
 
-/** Looks up a reusable finished `ProofRun` with the same key and valid provenance already stored on a task or quest of this project. */
 function findCachedRun(
   projectId: string,
   resumed: readonly Pick<Quest, "id" | "proofs">[] | undefined,
@@ -335,8 +309,6 @@ function findCachedRun(
     }
   }
   const questIds = new Set(quests.map(q => q.id))
-  // The progress callback replaces the store's proofs with "runs" before
-  // lookup. Check its pre-update snapshot with the same provenance rules.
   for (const q of resumed ?? []) if (questIds.has(q.id)) {
     for (const pr of q.proofs ?? []) {
       const run = spec.role === "before" ? pr.before : pr.now
@@ -359,8 +331,6 @@ type ProofWait = { missingCandidate?: boolean; wait: string; cause?: WaitCause; 
 type RunResult = { run: ProofRun; failure?: string } | ProofWait | { bad: string }
 const inflight = new Map<string, Promise<RunResult>>()
 
-// --- Output sanitization, secret hiding and middle cut ---
-
 const END_PRIVATE_KEY = /^[^\n]*-----END [A-Z ]{0,40}PRIVATE KEY(?: [A-Z ]{0,20})?-----*[^\n]*(?:\n|$)/m
 const BEGIN_PRIVATE_KEY = /-----BEGIN [A-Z ]{0,40}PRIVATE KEY(?: [A-Z ]{0,20})?-*/
 
@@ -374,7 +344,6 @@ function cleanText(raw: string): string {
     .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "")
 }
 
-/** Drops everything up to an END private key line when an END line appears before any BEGIN line. */
 function dropLeadingKeyTail(text: string): string {
   let out = text
   for (;;) {
@@ -406,7 +375,6 @@ function trimTailLine(s: string, budget: number): string {
   return t.startsWith("\n") ? t.slice(1) : t
 }
 
-/** Cuts the middle of already-hidden output to at most `max` characters at line ends. */
 function cutMiddle(head: string, tail: string | undefined, extraOmitted = 0, max = OUT_MAX): string {
   if (tail === undefined && extraOmitted === 0 && head.length <= max) return head
   const headSrc = head
@@ -452,11 +420,8 @@ function lastNonEmptyLine(text: string): string {
   return ""
 }
 
-// --- Remote server scripts ---
-
 const GIT_ENV = `export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=gc.auto GIT_CONFIG_VALUE_0=0 GIT_CONFIG_KEY_1=maintenance.auto GIT_CONFIG_VALUE_1=false GIT_CONFIG_KEY_2=commit.gpgsign GIT_CONFIG_VALUE_2=false`
 
-/** Ensures the bare clone exists, fetches needed commits under flock, prunes old checkouts, and resolves trees/files. */
 const PREP_SCRIPT = `set -e
 ${GIT_ENV}
 root="$HOME/ichor/proofs"
@@ -598,7 +563,6 @@ if [ -n "\${TRIAL_SCAN:-}" ]; then
 fi
 printf '@prep-ok\\n'`
 
-/** Runs one command in its own fresh detached worktree with timeout, ICHOR_PROOF cleanup, and capped output. */
 const RUN_SCRIPT = (agent: boolean, strict = false, checkHead = false, source = false) => `set -e
 ${GIT_ENV}
 root="$HOME/ichor/proofs"
@@ -1171,7 +1135,6 @@ async function makeErrorRun(
   }
 }
 
-/** The caller holds the workshop or a separate owned retry slot. Never use the ordinary tree cache or retry policies. */
 export async function independentTypecheck(p: Project, server: Server, commit: string, tree: string, cmd: string, coverage: string, beside = false): Promise<RunResult> {
   if (!sameGitObjectFormat(commit, tree) || !coverage.trim() || !cmd.trim()) return { wait: "Incomplete TypeScript request.", cause: "room" }
   if (!worker(server) || !worker(get("server", server.id) ?? server)) return { wait: "TypeScript needs a worker.", cause: "room" }
@@ -1195,8 +1158,6 @@ export type TypecheckReason =
   | "nonempty-zero"
   | `bad-exit:${number}`
 
-// Bind both stages to this invocation. Reject duplicate, missing and cached fields,
-// including an empty exit code (Number("") would silently turn it into success).
 export function completeTypecheck(
   answer: string,
   spec: Pick<RunSpec, "key" | "requested" | "checkout" | "tree" | "limitSec">,
@@ -1234,9 +1195,6 @@ export function completeTypecheck(
   return match[1] !== "0" || match[4] === "" ? "ok" : "nonempty-zero"
 }
 
-/** A native build can wait for memory while the workshop is retired,
- * reassigned or removed from the workspace. A new reading under the same
- * server ID must never authorize the old submission. */
 function assignedBuild(p: Project, on: Server) {
   const project = get("project", p.id), s = get("server", on.id)
   if (!project || project.archived || !s || !sameWorker(on, s) || !takes(project, s)) return false
@@ -1252,24 +1210,16 @@ async function executeRun(
   p: Project,
   spec: RunSpec,
   job: string,
-  /** What was found out before does not count. */
   anew = false,
-  /** Another job works on that server, and this one neither waits for it nor ends it. */
   beside = false,
   repo?: string | WorkspaceRepo,
 ): Promise<RunResult> {
-  // Explicit standalone runners have no fleet telemetry. Every held workshop
-  // and every independent compiler shares the registered worker's budget.
-  // The generated comparison includes both branches and may define an
-  // unused startup helper. Reserve for what this checkout actually runs.
   const checkHead = !!spec.comparisonBuild && spec.role === "now"
   const build = spec.coverage ? "independent" : checkHead || !(server.load || get("server", server.id)) ? undefined
     : spec.comparisonBuild ?? plannedBuild(spec.cmd)
   const target = repoTarget(p, repo)
   const candidate = build === "dotnet"
     ? sha256(JSON.stringify([target.id, spec.checkout])) : undefined
-  // A controller restart can lose the answer while the worker completes
-  // and caches the run. Reading it needs no compiler, even under pressure.
   const request = spec.guard
   const release = candidate ? request?.dispatch?.(spec) : undefined
   const guard = candidate && (request || server.rented || get("project", p.id)) ? { ...request,
@@ -1294,7 +1244,6 @@ async function executeRun(
       ignoreCache = !!cached.out
       if (buildReceiptMatches(cached.out, spec, same?.started)) {
         const result = await parseAnswer(server, p, spec, cached)
-        // The same attempt already used up its time there. It stays unproven, exactly as if the reply had arrived.
         const cutoff = "run" in result && spec.role === "now" && !!same && !!spec.bounded && !!result.run.late
         if ("run" in result && !result.failure && result.run.out && (cutoff || canReuseCachedRun(result.run,
             { role: spec.role, tree: spec.tree, files: spec.fileManifest, expectedExit: spec.expectedExit }) &&
@@ -1308,14 +1257,10 @@ async function executeRun(
   }
   const earlier = release?.source ? [release.source] : !anew && guard?.resume ? guard.earlier : undefined
   if (candidate && guard && earlier?.length) {
-    // A controller restart can move a pending build while its original
-    // worker still holds the exact command lock. Read only, in parallel.
     const replies = await Promise.all(earlier.map(async ({ on, started }) => {
       const until = started + (spec.limitSec + 300) * 1000
       const valid = () => guard.current() && Date.now() >= started && Date.now() < until && assignedBuild(p, on)
       if ((!release && on.id === server.id) || !valid()) return
-      // A former owned worker can still own this command's lock. A lock
-      // probe cannot grant proof, even if the worker returns a receipt.
       const lockOnly = !release && !on.rented
       const receipt = await run(on, readBuildReceipt, {
         READ_PROOF: spec.key, ROLE: spec.role, SAME_ATTEMPT: "0", LOCK_LIFETIME: String(spec.limitSec + 300),
@@ -1361,9 +1306,7 @@ async function executeRun(
       LIMIT: String(spec.limitSec),
       EXPECT: String(spec.expectedExit ?? 0),
       ...(spec.bounded ? { BOUNDED: "1" } : {}),
-      // Several jobs may run on a rented machine at once, so there none waits for another.
       JOB: server.rented || beside ? "light" : job,
-      // Its cores are all for tests, so the whole check may use every one of them.
       ...(server.rented && { ICHOR_RENTED: "1" }),
       PROOF_OF: spec.afterAttempt ? afterOwner(server, p, spec.checkout, spec.afterAttempt.id) : job,
       AFTER_CHECK: spec.afterAttempt ? "1" : "",
@@ -1400,7 +1343,6 @@ async function parseAnswer(server: Server, p: Project, spec: RunSpec, r: Awaited
     if (!r.ok || !/^@proof-done$/m.test(r.out)) {
       const badExit = spec.coverage ? /^@bad-exit (\d+)$/m.exec(r.out)?.[1] : undefined
       const detail = r.err || "The connection ended before the command finished."
-      // Preparation and execution can return the same error. Only the latter spent a suite attempt.
       return {
         wait: `Server ${server.id} failed: ${detail}`,
         cause: "room",
@@ -1541,8 +1483,6 @@ async function parseAnswer(server: Server, p: Project, spec: RunSpec, r: Awaited
     }
     if (spec.guard?.sourceFailure && spec.role === "now" && !r.lost && !fromServerCache &&
         !failure && outId && rawAll && ms < spec.limitSec * 1000 && assignedBuild(p, server)) {
-      // The ordinary parser tolerates legacy headers. A portable failure needs
-      // the complete direct reply and the actual observed checkout.
       const prefix = `@clean-build ${spec.key}\n@prov 3\n@commit ${spec.checkout}\n@tree ${spec.tree}\n@code 1\n@late 0\n@ms ${ms}\n`
       const bytes = Buffer.from(rawAll)
       if (r.out.trimEnd() === prefix + `@size ${bytes.length}\n@all ${bytes.toString("base64")}\n@proof-done`)
@@ -1560,12 +1500,9 @@ function runOrReuse(
   repo?: string | WorkspaceRepo,
 ): Promise<RunResult> {
   if (agentProof(p, spec.cmd)) return executeRun(server, p, spec, job, true, false, repo)
-  // Compare the key produced by executionKey after preparation. A compiler
-  // failure is never a successful cache hit or a substitute for the old side.
   if (spec.guard?.sourceFailure && spec.role === "now" && !spec.comparisonBuild && !spec.afterAttempt &&
       !spec.expectedExit && spec.guard.current() && assignedBuild(p, server)) {
     const run = spec.guard.sourceFailure.previous()
-    // What a rental said counts only there. Another worker has other tools and compiles it itself.
     const source = run && get("server", run.server)
     if (run?.code === 1 && source?.on && (source.id === server.id || (!server.rented && !source.rented)) &&
         run.key === spec.key && run.commit === spec.checkout && run.requested === spec.requested &&
@@ -1605,7 +1542,6 @@ function nowFailed(what: Prove, now: ProofRun): boolean {
 }
 
 export const lightServers = (p: Project) => {
-  // It takes seconds and somebody waits for it, so it goes where the least is going on, rented or not.
   const part = (s: Server) => (s.load?.load1 ?? 0) / Math.max(1, s.load?.cores ?? 1)
   return shopServers(p).sort((a, b) => part(a) - part(b))
 }
@@ -1615,7 +1551,6 @@ export const lightShop = (p: Project): Shop | { wait: string; cause?: WaitCause;
   return server ? { server, leave: () => {} } : shopWait(p)
 }
 
-/** Inspect the assigned worker without preparing a checkout, waking a rental or submitting a command. */
 export async function readAfterAttempt(server: Server, p: Project, commit: string, what: Prove, attempt: AfterAttempt):
   Promise<{ state: "running" | "absent" | "unknown" } | { state: "done"; proof: Proof }> {
   const key = afterKey(server, p, commit, what, attempt)
@@ -1638,7 +1573,6 @@ export async function readAfterAttempt(server: Server, p: Project, commit: strin
   return { state: "done", proof: { id: "P1", what: { ...what, run: hide(what.run!) }, now, ...verdict(what, now) } }
 }
 
-/** Cancel only this submission when an attempt ID is supplied, including a delayed launch. */
 export const endProof = (server: Server, p: Project, commit: string, attemptId?: string) => run(server, `if [ "$SCOPED" = 1 ]; then
   mkdir -p "$HOME/ichor/proofs/after"
   touch "$HOME/ichor/proofs/after/$END.cancel"
@@ -1651,23 +1585,19 @@ for i in 1 2 3 4 5; do
 done`, { END: attemptId === undefined ? `${repoId(p.id)}:${commit}` : afterOwner(server, p, commit, attemptId),
   SCOPED: attemptId === undefined ? "0" : "1" }, "", 30_000).catch(() => undefined)
 
-/** Whether two runs failed with the same words. Numbers such as times and ports may differ. */
 export async function sameFault(a: ProofRun, b: ProofRun): Promise<boolean> {
   if (a.late || b.late) return !!a.late && !!b.late
   const text = async (run: ProofRun) => { const got = run.out ? await read(run.out).catch(() => undefined) : undefined; return got ? new TextDecoder().decode(got.bytes).split("\n\n").slice(1).join("\n\n") : "" }
   const words = async (run: ProofRun) => (failedLines(await text(run), 2_000) || run.last || "").replace(/\d+(?:\.\d+)?/g, "#").trim()
   const [x, y] = [await words(a), await words(b)]
-  // A test that main does not have yet fails there too, but for another reason.
   return !!x && x === y && !/not found|no such file|no scenario/i.test(x)
 }
 
-/** Whether a run failed for want of time, or of the network. */
 async function slowly(run: ProofRun): Promise<boolean> {
   const got = run.out ? await read(run.out).catch(() => undefined) : undefined
   return /time[d]?[ -]?out|too (?:long|slow)|took \d|\d ?ms\b|fps|ECONN|ENOTFOUND|could not read Username|rate limit/i.test(`${run.last ?? ""}\n${got ? failedLines(new TextDecoder().decode(got.bytes), 4_000) : ""}`)
 }
 
-/** Waits for a free workshop, or with `own` for a place to try again what failed on a rented machine. */
 async function shopFor(p: Project, what: string, own = false): Promise<Shop | { wait: string; cause?: WaitCause; owner?: boolean }> {
   for (const end = Date.now() + timing.shopWaitMs; ;) {
     const shop = own ? takeAgain(p) : takeShop(p, what)
@@ -1678,14 +1608,9 @@ async function shopFor(p: Project, what: string, own = false): Promise<Shop | { 
   }
 }
 
-/**
- * Runs all `run` wants side by side in one workshop; picture and page wants come back with state `none`.
- * `bases` names the old code for each want, else `base` counts for all. Wants in `first` run before the others, and when one of them fails the others need not run.
- * `on` is a workshop that the caller already holds.
- */
 export async function prove(
   p: Project,
-  x: { guard?: BuildGuard; comparisons?: ReadonlyMap<string, ComparisonBuild>; afterAttempt?: AfterAttempt; resumed?: readonly Pick<Quest, "id" | "proofs">[]; freshChecks?: ReadonlySet<number>; freshRun?: string; quest?: string; repo?: string | WorkspaceRepo; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; previous?: readonly Proof[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; /** Longer than this many seconds no command holds up the quest: then it is not proven, and no fault. */ most?: number; /** Explicit limits for checks the Angel needs on a solo retry. */ fullMinutes?: ReadonlySet<string>; /** The version of the main branch. What fails there in the same way is no fault of this one. */ main?: string; /** Those of `wants` that show something new. They fail on the main branch by nature, so that excuses nothing. */ news?: number[]; /** What fails on a rented machine is tried again there, not on an own server. */ stay?: boolean; /** After delivery the first completed result counts, even if a retry would pass. */ noRetry?: boolean; onUpdate?: (proofs: Proof[]) => void },
+  x: { guard?: BuildGuard; comparisons?: ReadonlyMap<string, ComparisonBuild>; afterAttempt?: AfterAttempt; resumed?: readonly Pick<Quest, "id" | "proofs">[]; freshChecks?: ReadonlySet<number>; freshRun?: string; quest?: string; repo?: string | WorkspaceRepo; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; previous?: readonly Proof[]; on?: Server;  light?: boolean;  most?: number;  fullMinutes?: ReadonlySet<string>;  main?: string;  news?: number[];  stay?: boolean;  noRetry?: boolean; onUpdate?: (proofs: Proof[]) => void },
 ): Promise<ProofWait | { proofs: Proof[] }> {
   const wants = x.wants ?? []
   const rTarget = repoTarget(p, x.repo)
@@ -1721,8 +1646,6 @@ export async function prove(
   const probes = wants.map(w => agentProof(p, w.run))
   const onlyAgents = wants.every((w, i) => !w.run?.trim() || probes[i])
   const label = qn ? `Quest ${qn}` : "proof"
-  // An explicitly held workshop bypasses shopServers. Recheck the assignment
-  // before preparing a checkout, including after a machine changed roles.
   if (x.on && (!worker(x.on) || !worker(get("server", x.on.id) ?? x.on))) {
     return { wait: "Tests need a worker. Beta is reserved for Gods and Angels.", cause: "room" }
   }
@@ -1732,10 +1655,8 @@ export async function prove(
   if ("wait" in shop) return shop
   const server = shop.server
   let extra: Shop | undefined
-  // `on` and `light` together: that server is chosen already, and it waits for nobody there.
   const job = x.light ? "light" : `${repoId(rTarget.id)}:${x.commit}`
   try {
-    // Validate `files` paths up front and gather unique valid paths to resolve in `commit`.
     const pathErrors = new Map<number, string>()
     const cleanFilesByWant = new Map<number, string[]>()
     const uniqueFiles = new Set<string>()
@@ -1766,8 +1687,6 @@ export async function prove(
       return { wait: "Waiting for the verified main commit for this comparison.", cause: "git" }
     }
 
-    // A mixed batch keeps its ordinary workshop. Acquire at most one other
-    // reservation, and only if the live check actually reaches its turn.
     const prepareAgent = async () => {
       const selected = await agentWorkshop(p, label, server)
       if ("wait" in selected) return selected
@@ -1803,7 +1722,6 @@ export async function prove(
     const cutoff = (w: Prove) => extended(w) ? Infinity : x.most ?? Infinity
     const bounded = (w: Prove) => cutoff(w) <= limitSeconds(w)
     const tooLong = (w: Prove, ...runs: (ProofRun | undefined)[]) => bounded(w) && runs.some(o => o?.late)
-    // A workshop cutoff cannot establish that the old code fails, even if a retry now passes.
     const assess = (what: Prove, now: ProofRun, before?: ProofRun) =>
       !nowFailed(what, now) && tooLong(what, before)
         ? { state: "none" as const, why: "Not proven: the workshop stopped the check on the code from before." }
@@ -1857,8 +1775,6 @@ export async function prove(
         const recheck = !!attempt || x.freshChecks?.has(i) || x.freshRun === cmd
         const check = (spec: RunSpec) => {
           const guarded = x.guard ? { ...spec, guard: x.guard } : spec
-          // A revised review bypasses all ordinary caches. Only its own
-          // completed sibling may resume after checking this new checkout.
           if (recheck && !attempt && x.quest && x.guard?.current() && x.guard.revisedProofs?.length) {
             const prior = x.guard.revisedProofs.find(pr => {
               const r = pr[spec.role]
@@ -1878,7 +1794,6 @@ export async function prove(
         const comparisonBuild = x.comparisons?.get(cmd)
         const nowSpec: RunSpec = {
           role: "now", comparisonBuild,
-          // A fresh retry still belongs to this quest and must respect an active key lock.
           guard: x.guard && { current: x.guard.current, resume: x.guard.resume },
           comparisonMain,
           key: attemptKey || nowKey,
@@ -1966,7 +1881,6 @@ export async function prove(
           const resolvedWhat: Prove = files.length ? { ...whatNoFiles, files } : whatNoFiles
           const fileEntries = files.map(f => [f, blobOf(f)!] as const)
           const fileManifest: ProofFile[] = fileEntries.map(([path, blob]) => ({ path, blob }))
-          // Earlier store and server entries may hide a trial timeout behind its summary.
           const beforeKey = executionKey(["before-v2", rTarget.id, baseTree, fileEntries], cmd, lim, comparisonKey(p, actualBase, comparisonMain, x.repo))
           const beforeSpec: RunSpec = {
             role: "before", comparisonBuild,
@@ -1987,8 +1901,6 @@ export async function prove(
             check(nowSpec),
             check(beforeSpec),
           ])
-          // A lost connection on one side need not discard the other side.
-          // This is progress only. The verdict still needs both results.
           if ("wait" in nowRes || "wait" in beforeRes) {
             publish(i, { id, ...taskN, what: resolvedWhat, state: "runs",
               ...("run" in nowRes && !nowRes.failure && { now: nowRes.run }),
@@ -2054,7 +1966,6 @@ export async function prove(
     const first = new Set((x.first ?? []).filter(i => !!wants[i]?.run?.trim()))
     const rest = wants.map((_, i) => i).filter(i => !first.has(i))
     if (!x.light && !probes.some(Boolean)) orderProofs(p.id, wants, rest, perServer(server.id), x.previous)
-    // What failed the last time runs before the rest: while it still fails, the others say nothing new.
     for (const part of first.size ? [[...first], rest] : [rest]) {
     const results: EntryResult[] = await Promise.all(part.map(i => one(wants[i]!, i)))
     const waited = results.find(r => "wait" in r)
@@ -2065,27 +1976,14 @@ export async function prove(
       .map(r => (r as { proof: Proof; retry?: RetrySpec }).retry)
       .filter((r): r is RetrySpec => !!r)
 
-    // A failing proof gets one more fresh try without locking other work off the server.
-    // A rented machine is not quite like our servers (its fonts, its speed). Most of what fails there is only unsteady, so it is tried
-    // again there at once. What fails twice counts only when an own server says the same.
     const slow = (r: RetrySpec) => (proofs[r.index]?.now?.ms ?? 0) > SLOW_MS
-    // From the image it has the same tools as our servers. So the same words twice are a fault of the work, and no own server has to say it
-    // again: on 26 December most of what failed waited minutes for that, and the machine stood idle. What was only too slow is still asked.
     const alike = !!server.rented?.from && server.rented.from !== "agent37-base"
-    // An own server can confirm rented-machine failures unless the caller asked to stay on this machine or no own server is available.
     const canConfirmOwn = !!server.rented && !x.stay && all("server").some(s => s.on && !s.rented && takes(p, s))
-    // On another one what ran for long is not run a second time: with four slow trials that failed, one test took half an hour (quest 14).
-    // A matching image does not imply matching memory. Q36 spent 23 minutes
-    // compiling before csc was killed. Confirm a slow Angel retry elsewhere.
-    // A recovered failure on a rental already consumed a whole shared build.
-    // Confirm it on a free owned compiler when one can start without waiting.
     const prior = retries.length === 1 && x.guard?.attempt?.server === server.id && x.guard.resume
       ? proofs[retries[0]!.index]?.now : undefined
     const spare = canConfirmOwn && prior?.code === 1 && prior.cache === "server" && x.guard?.current()
       ? takeAgain(p, s => buildSlots(s) > 0) : undefined
     const onOwn = spare ? retries : canConfirmOwn ? retries.filter(r => slow(r) && (!alike || extended(r.what))) : []
-    // A matching rental would only compile the same tracked source errors again.
-    // Everything less certain, and what an own server has to confirm, keeps its retry.
     const certain = x.guard?.sourceFailure?.certain
     if (server.rented && alike && !spare && certain) retries = retries.filter(r => {
       const proof = proofs[r.index]!
@@ -2109,7 +2007,6 @@ export async function prove(
         fileManifest: [],
       }, job, false, beside, x.repo)
     }
-    /** On a full server a page test failed on main too, and a finished quest was sent out of its train for it (quest 42, 25 December 2026). */
     const alsoOnMain = async (r: RetrySpec, run_: ProofRun, there: Promise<RunResult>) => {
       const got = await there
       if (!("run" in got) || !nowFailed(r.what, got.run) || !await sameFault(run_, got.run)) return false
@@ -2139,7 +2036,6 @@ export async function prove(
     }
     if (retries.length) {
     const judged = canConfirmOwn
-    // An own server may be busy for long. Until it has an answer the place here is free for other tests.
     const finish = async (): Promise<{ wait: string; cause?: WaitCause } | undefined> => {
     const again = spare ?? (judged ? await shopFor(p, qn ? `Quest ${qn}, once more` : "proof, once more", true) : undefined)
     if (again && "wait" in again) return again
@@ -2183,7 +2079,6 @@ export async function prove(
       proofs[r.index] = proof
       publish(r.index, proof)
     }
-    // Keep ordinary retries serial, but let slow retries use the remaining command slots.
     const many = retries.filter(slow), few = retries.filter(r => !slow(r))
     const ordinary = async () => {
       for (const r of few) {
@@ -2211,10 +2106,7 @@ export async function prove(
   }
 }
 
-/** Formats command, exit code, provenance and separately labelled sanitized old/new output for sending back to an agent. */
 export const proofText = (proof: Proof, most = 3_000) => formatProofText(proof, most, read)
-
-// --- Parsing, validation, merging and prompt formatting of proofs ---
 
 const PROOF_MAX = 6
 
@@ -2261,7 +2153,6 @@ function parseProveEntry(raw: unknown): { ok: true; entry: Prove } | { ok: false
   return { ok: true, entry }
 }
 
-/** Reads at most 6 proof entries through clean(), clamping minutes to 30 and keeping valid entries. */
 export function readProve(raw: unknown, max = PROOF_MAX): Prove[] {
   if (!Array.isArray(raw)) return []
   const out: Prove[] = []
@@ -2272,7 +2163,6 @@ export function readProve(raw: unknown, max = PROOF_MAX): Prove[] {
   return out
 }
 
-// Only omit whole, literal arguments of a plain search. Keep separators inside quotes inert.
 function withoutSearchLiterals(cmd: string): string {
   if (/[\\`]|\$\(/.test(cmd) || cmd.replace(/['"]/g, "").includes("--pre")) return cmd
   const search = /^[ \t]*(?:[ef]?grep|rg|git[ \t]+grep)[ \t]/
@@ -2289,25 +2179,19 @@ function withoutSearchLiterals(cmd: string): string {
     }
     return part
   })
-  // Keep the original checks if another argument could affect HOME, even inside quotes.
   return uncertain || /\b(?:HOME|env|unset)\b/.test(checked) ? cmd : checked
 }
 
-/** True when a shell command assigns, appends to, unsets, or clears HOME (which breaks mise shims such as bun). */
 export function changesHome(cmd: string): boolean {
   if (!cmd) return false
   const raw = withoutSearchLiterals(cmd)
   const plain = raw.replace(/'([^\s'";|&()`\n]*)'|"([^\s'";|&()`\n$]*)"/g, "$1$2")
-  // HOME=... or HOME+=... (excluding == comparisons and variables ending in HOME like ICHOR_HOME=)
   if (/(?:^|[\s;|&(`'"\n])HOME(?:\+=|=(?!=))/.test(raw) || /(?:^|[\s;|&(`'"\n])HOME(?:\+=|=(?!=))/.test(plain)) return true
-  // unset ... HOME
   if (/(?:^|[\s;|&(`'"\n])unset\s+(?:(?:-[a-zA-Z]+|--)\s+)*(?:[A-Za-z_][A-Za-z0-9_]*\s+)*HOME(?=$|[\s;|&)'"`\n])/.test(plain)) return true
-  // env [opts] -u HOME / --unset=HOME / --unset HOME / - / -i / --ignore-environment / attached -S / --split-string=
   if (/(?:^|[\s;|&(`'"\n])env\s+(?:(?:(?:-u|--unset|-C|-S)\s+(?:'[^']*'|"[^"]*"|\S+)|-[a-zA-Z]+|--[a-zA-Z-]+(?:=\S+)?)\s+)*(?:(?:-u\s*|--unset(?:=|\s+))HOME|(?:-S|--split-string=)(?:HOME(?:\+=|=(?!=))\S*|-|-[a-zA-Z]*i|--ignore-environment|-u\s*HOME|--unset(?:=|\s+)HOME)|-|-[a-zA-Z]*i|--ignore-environment)(?=$|[\s;|&)'"`\n])/.test(plain)) return true
   return false
 }
 
-/** Validates proof entries (and optional plan test commands) in a raw Leader plan. Returns one complaint line per problem. */
 export function planProofProblems(rawTasks: unknown, maxTasks = 20, rawTests?: unknown): string[] {
   const problems: string[] = []
   const validTasks = Array.isArray(rawTasks)
@@ -2360,7 +2244,6 @@ export function planProofProblems(rawTasks: unknown, maxTasks = 20, rawTests?: u
         problems.push(`task ${num}: tester needs a proof command (run)`)
       }
     } else if (!good.some(e => !!e.run) && !good.some(e => !!e.why)) {
-      // A command without a word about it is good enough: asking the Leader again for that cost minutes.
       problems.push(`task ${num}: builder proof needs a command, or why with a picture or page`)
     }
   }
@@ -2376,12 +2259,10 @@ export function planProofProblems(rawTasks: unknown, maxTasks = 20, rawTests?: u
   return problems
 }
 
-/** True when a self-made task's agent-supplied proof meets the rule (before: true command, or why with picture/page). */
 export function hasRequiredTaskProof(entries: readonly Prove[]): boolean {
   return entries.some(e => (!!e.run && e.before === true) || (!!e.why && (!!e.picture || !!e.page)))
 }
 
-/** Splits the proofs of a part: what runs now, and what a later part or the whole quest runs anyway. A test that must fail on the old code always runs now. */
 export function splitProve(wants: readonly Prove[], laterParts: readonly Pick<Task, "prove">[] = []): { now: Prove[]; later: Prove[] } {
   const ahead = new Set(laterParts.flatMap(t => t.prove ?? []).filter(w => w.run).map(w => proveKey(w)))
   const now: Prove[] = [], later: Prove[] = []
@@ -2389,7 +2270,6 @@ export function splitProve(wants: readonly Prove[], laterParts: readonly Pick<Ta
   return { now, later }
 }
 
-/** Short bullet list of planned proofs to show a builder/tester what Ichor will run. */
 export function formatProveList(wants?: readonly Prove[]): string {
   if (!wants?.length) return ""
   return wants.map(w => {
@@ -2407,5 +2287,4 @@ export function formatProveList(wants?: readonly Prove[]): string {
   }).join("\n")
 }
 
-/** Formats proofs made by Ichor for the Judge or helper check (at most `maxEach` chars per proof). */
 export const formatProofs = (proofs?: readonly Proof[], maxEach = 600) => formatProofsList(proofs, maxEach, read)

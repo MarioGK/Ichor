@@ -1,10 +1,3 @@
-/**
- * Pure plain-English wording for the pre-"Go live" card:
- * 1. What will customers notice?
- * 2. Does it touch payments, taxes, signing in or stored data?
- * 3. Can it be taken back?
- * Plus one short summary line (<=110 chars). No store, no DOM; usable on server and browser.
- */
 import type { Quest, Shot, TakeBackAnswer, TouchArea } from "./types.ts"
 
 const AREA_ORDER: readonly TouchArea[] = ["payments", "taxes", "signin", "data"]
@@ -16,7 +9,6 @@ const AREA_LABEL: Record<TouchArea, string> = {
   data: "stored data",
 }
 
-/** Shared by the owner status, Inbox, board, chat and quest approval cards. */
 export function releaseMove(live: boolean) {
   return {
     id: "push",
@@ -33,24 +25,17 @@ const READING = "Ichor is still reading the changes."
 const CUSTOMERS_UNSURE = "Ichor is not sure what customers will notice."
 const NOTHING_TOUCHED = "Ichor found no change to payments, taxes, signing in or stored data."
 
-/** Forbidden phrasing: never promise "safe", "safely" or "no risk". */
 const FORBIDDEN = /\bsafe\w*|\bno\s+risk\b/i
 
 export type NoticeView = {
-  /** True when `q.notice` exists and matches `q.commit`. */
   ready: boolean
-  /** Plain answer to: What will customers notice? */
   customers: string
-  /** Plain answer to: Does it touch payments, taxes, signing in or stored data? */
   touches: string
-  /** Plain answer to: Can it be taken back? */
   takeBack: string
-  /** One short summary line, <= 110 characters. */
   line: string
   touched: TouchArea[]
   unsure: TouchArea[]
   takeBackState: TakeBackAnswer | "reading"
-  /** Before/after picture pair from `q.shots`, present only when both exist. */
   pair?: { before: Shot; after: Shot }
 }
 
@@ -114,7 +99,6 @@ function extractPair(shots?: readonly Shot[]): { before: Shot; after: Shot } | u
   return before && after ? { before, after } : undefined
 }
 
-/** Turns a quest into the three plain answers and one short line (<=110 chars). */
 export function noticeOf(
   q: Pick<Quest, "commit" | "customers" | "built" | "notice" | "shots">,
 ): NoticeView {

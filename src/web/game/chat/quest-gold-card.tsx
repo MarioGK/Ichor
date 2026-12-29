@@ -1,7 +1,3 @@
-/**
- * Tier-3 Needs-you gold card for QuestLineView: GoLiveCard for `push?`,
- * forged gold Plate for asking/wants/stuck/other owner actions.
- */
 import type { MouseEvent, PointerEvent, ReactNode, RefObject } from "react"
 import type { ActionWhat, Status } from "../../../status.ts"
 import { releaseMove } from "../../../notice.ts"

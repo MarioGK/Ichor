@@ -16,8 +16,6 @@ const open = (q: Quest) => ["asking", "working", "judging", "push?", "pushing", 
 const delays = [2_000, 5_000, 15_000, 30_000, 60_000, 120_000]
 const reconcileDelay = 5 * 60_000
 
-/** Installed only after the store has loaded. Index the existing backlog once, then
- * follow changes to its owners, reservations and workers, never the engine clock. */
 export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
   if (automationPaused || manualOnly) return () => {}
   let stopped = false, scheduled = false
@@ -85,9 +83,6 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
     const suffix = "\0" + thread
     for (const k of observedSettled.keys()) if (k.endsWith(suffix)) observedSettled.delete(k)
   }
-  // A successful receipt needs no more probes unless a newer completion ended
-  // after that receipt (reused repair thread). A worker lock, a running
-  // descendant or a delayed T3 completion may have no store event of its own.
   function retryNeeded(questId: string, snap: StoreThreads) {
     const keep = new Set(get("schedule", "threads")?.keep)
     const settledAt = new Map<string, number>()
@@ -109,8 +104,6 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
     }
     return false
   }
-  // This inexpensive index lookup is only a wake hint. The guarded sweep
-  // rebuilds ownership and all repair evidence before touching the worker.
   function recorded(q: Kept, server?: string, legacy = false) {
     const ids = new Set<string>()
     if ((!legacy && q.state !== "delivered" && !(q.state === "stopped" && q.cleaned)) ||
@@ -154,8 +147,6 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
       if (terminal(q)) {
         const now = Date.now()
         let cleanup = q.cleanup
-        // Bring forward only the recorded portion of an existing ordinary
-        // deadline. Newly charged attempts are never legacy backlog.
         if (enabled && !q.cleaned && q.closed && cleanup?.next && cleanup.next > now && !cleanup.repairDue) {
           const legacy = recorded(q, undefined, true)
           const threads = cleanup.left.flatMap(item => item.kind === "thread" && legacy.has(item.thread) &&
@@ -328,8 +319,6 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
         t.collisionRetry?.original?.branch, t.failedRepair, t.agentProve?.length])
       if (evidence(old) === evidence(next)) return
       for (const t of [old, next]) if (t) {
-        // A parked or otherwise retained task can release an agent that ended
-        // earlier, with no further change to its private history.
         const q = prior.get(t.quest)
         if (completed.has(t.quest) || hasOpenEligible(q) || (q && pending(q))) changed(t.quest)
         affected(t.run?.thread, t.run?.branch)
@@ -357,7 +346,6 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
         prior.set(id, q)
         track(q, true)
       }
-      // Exclude progress, notice and report writes from the trigger.
       const evidence = (x?: Kept) => x && JSON.stringify([x.state, x.project, x.n, x.round, x.ended, x.commit, x.passed, x.undo?.state,
         x.resuming, x.workerStart, x.voiceHold, x.voiceLaunch, x.backWanted, x.broke,
         x.questions?.map(a => [a.thread, a.state, a.sent, a.correction?.sent, a.why]),
@@ -396,8 +384,6 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
       const old = routines.get(id)
       if ("doc" in c) routines.set(id, c.doc)
       else routines.delete(id)
-      // A pending receipt needs only a single-thread confirmation. Do not
-      // wake the quest on our own intent or successful confirmation.
       const now = routines.get(id)
       const before = old?.lifecyclePending?.length ?? 0
       const after = now?.lifecyclePending?.length ?? 0
@@ -471,8 +457,6 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
     if (!enabled) return
     const state = word(r)?.state
     if (state !== "done" && state !== "ended") return
-    // Hearing an end only prompts a fresh, guarded inspection. Match the
-    // worker as well as the thread, and leave unrelated retry timers alone.
     const matches = (run?: { server: string; thread: string }) => run?.server === r.server && run.thread === r.thread
     for (const id of owners.get(r.thread) ?? []) {
       const t = tasks.get(id)

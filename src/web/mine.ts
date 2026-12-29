@@ -1,10 +1,8 @@
-/** One's own message stands in the chat at once, with the id that it keeps. What takes longer than a second is in the outbox, which says so. */
 import { useEffect, useMemo, useState } from "react"
 import type { Cite, Message } from "../types.ts"
 import type { State } from "./live.ts"
 import { useOutbox } from "./outbox.ts"
 
-/** The outbox shows a message from this age on. */
 const SOON_MS = 1_000
 
 export function useWithMine(live: State): Message[] {
@@ -23,7 +21,6 @@ export function useWithMine(live: State): Message[] {
     const there = new Set(live.message.map(m => m.id))
     const mine = fresh.filter(m => !there.has(m.id))
     if (!mine.length) return live.message
-    // The clock of a phone can be behind: one's own newest message still stands last.
     const last = live.message.reduce((n, m) => Math.max(n, m.at), 0)
     return [...live.message, ...mine.map((m, n): Message => ({
       id: m.id, project: m.target.project ?? "", ...(m.target.questChat ? { questChat: m.target.questChat } : {}), from: "you", by: m.person, text: m.text, at: Math.max(m.at, last + 1 + n),

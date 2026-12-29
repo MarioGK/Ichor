@@ -1,4 +1,3 @@
-/** Injects mark.css once on demand so it stays out of the first-load stylesheet. */
 import css from "./mark.css" with { type: "text" }
 
 let mounted = false

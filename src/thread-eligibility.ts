@@ -13,7 +13,6 @@ function open(q: Kept) {
     q.undo?.state !== "taking" && q.undo?.state !== "bringing"
 }
 
-/** Only the final saves in part.ts and part-join.ts count. A pushed branch alone may still need a retry. */
 function completed(q: Kept, t: KeptTask, immediate: boolean): Completion | undefined {
   const r = t.run
   if ((!immediate && q.state !== "working") || q.state === "asking" || q.resuming || q.workerStart || t.state !== "done" || !r?.ended ||
@@ -37,7 +36,6 @@ function completed(q: Kept, t: KeptTask, immediate: boolean): Completion | undef
   }
 }
 
-/** A title is a reservation or a consistency check, never evidence of ownership. */
 export function eligibility(docs: {
   projects: readonly Project[]
   quests: readonly Kept[]
@@ -125,10 +123,6 @@ export function eligibility(docs: {
         continue
       }
       if (a.state !== "done" || !a.ended || !(a.started <= a.ended)) blocked.add(a.thread)
-      // A current Angel is reserved through judging, including gaps between
-      // turns. Only a saved pass for this exact review can release that slot.
-      // A current Leader is reserved during planning and until its exact ended
-      // run is recorded with no pending turn or prompt.
       if (!a.ended || !a.server || !a.branch?.startsWith(`ichor/q${q.n}-`) ||
           !q.threads?.includes(a.thread) || q.short?.by?.thread === a.thread) continue
       const leader = q.leader?.thread === a.thread ? q.leader : undefined
@@ -149,8 +143,6 @@ export function eligibility(docs: {
         ...(review && { passedReview: true as const, commit: q.passed }),
       })
     }
-    // Also admit an ended q.leader before agents/sync.ts appends a matching
-    // q.agents row (provided no conflicting q.agents record exists for it).
     if (immediate && q.leader && !completions.has(q.leader.thread) && !blocked.has(q.leader.thread) &&
         q.state !== "planning" && !!q.leader.ended && Number.isFinite(q.leader.ended) &&
         q.leader.started <= q.leader.ended && !q.leader.turn && !q.leader.toolAsking &&
@@ -173,8 +165,6 @@ export function eligibility(docs: {
       for (const r of [lost.run, lost.check]) if (r && !(terminal && !!r.ended && Number.isFinite(r.ended))) blocked.add(r.thread)
     }
   }
-  // Index once. Only repeated task runs can qualify, never a check or a
-  // claim from another quest. All independent protections still accumulate.
   const repairReuses = new Map<string, NonNullable<ReturnType<typeof completedRepairReuse>>>()
   const openRepairReuses = new Map<string, NonNullable<ReturnType<typeof completedRepairReuse>>>()
   for (const id of repeated) {

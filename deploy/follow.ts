@@ -1,8 +1,3 @@
-/**
- * Runs Ichor and puts every commit of main live: gets it, tries that it starts, switches to it, and goes back when it does not answer.
- * Nothing is built. The old version runs until the new one is checked, so the pause is only the restart.
- * What storage has not taken yet exists only in the old version, so a deployment waits until that is saved (`src/leave.ts`).
- */
 import { $ } from "bun"
 import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { resolve } from "node:path"
@@ -12,11 +7,8 @@ const repo = process.env.ICHOR_REPO ?? "https://github.com/MarioGK/Ichor", branc
 const root = resolve(process.env.ICHOR_RELEASES ?? `${process.env.HOME}/.local/share/ichor-releases`), port = process.env.ICHOR_PORT ?? "4100"
 const mirror = `${root}/repo.git`, depsRoot = `${root}/deps`, cacheDir = `${root}/cache`
 const againMs = 600_000, soonMs = Number(process.env.ICHOR_FOLLOW_SOON_MS ?? 60_000)
-/** Minimum run time before the next version restarts Ichor (0 = deploy immediately). */
 const gapMs = Number(process.env.ICHOR_FOLLOW_GAP_MS ?? 0)
 const commitLike = /^[0-9a-f]{40,64}$/
-// The directory that launched this follower ages out of the retained releases.
-// Compare with what actually started, even after cleanup has removed that file.
 const runningSource = readFileSync(import.meta.path, "utf8")
 await $`mkdir -p ${root}`
 const say = (text: string) => console.log(`${new Date().toISOString()} ${text}`)
@@ -35,9 +27,7 @@ function pruneDeps(keep: Set<string>) {
   for (const old of hashes.slice(room)) rmSync(`${depsRoot}/${old}`, { recursive: true, force: true })
 }
 
-/** What runs reads these from no version: tests, texts and tools for people. All else needs a restart. */
 const QUIET = /^(?:docs\/|[^/]+\.md$|deploy\/(?!follow\.ts$|boot\.sh$|Containerfile$|rent\/))/
-/** True when the version that runs and this one differ only in what does not run. */
 async function quiet(from: string, to: string) {
   const files = async (c: string) => {
     const out = existsSync(`${root}/${c}/.git`)
@@ -50,14 +40,10 @@ async function quiet(from: string, to: string) {
     return a.size > 0 && b.size > 0 && [...new Set([...a.keys(), ...b.keys()])].every(f => a.get(f) === b.get(f) || QUIET.test(f))
   } catch { return false }
 }
-/** The folder that the running Ichor was started from. It stays while it runs, also when a quiet version came after it. */
 let from = ""
 let app: Bun.Subprocess | undefined, runs = "", ending = false, startedAt = 0, quick = 0
-/** A power cut right after a version was written leaves its files empty, and an empty program ends at once and without an error. */
 const whole = (commit: string) => ["src/main.ts", "src/web/index.html", "deploy/follow.ts", "package.json"].every(f => { try { return statSync(`${root}/${commit}/${f}`).size > 0 } catch { return false } })
-/** The newest other version that is whole. */
 const lastGood = (not: string) => readdirSync(root).filter(d => commitLike.test(d) && d !== not && whole(d)).sort((a, b) => statSync(`${root}/${b}`).ctimeMs - statSync(`${root}/${a}`).ctimeMs)[0]
-// Probe only our own child. An intentional container stop takes the follower down too.
 const healthMs = Math.max(400, Number(process.env.ICHOR_FOLLOW_HEALTH_MS) || 10_000)
 let nextProbe = 0, failures = 0, answered = false
 async function look() {
@@ -67,7 +53,6 @@ async function look() {
   } catch { return undefined }
 }
 const health = async () => (await look())?.version
-/** Recheck a slow handoff. A timer alone cannot establish that writes have reached storage. */
 const leaveMs = Math.max(100, Number(process.env.ICHOR_FOLLOW_LEAVE_MS) || 300_000), askMs = 3_000
 let canAsk = false, hear: ((answer: LeaveAnswer) => void) | undefined, saidAt = 0
 function start(commit: string) {
@@ -95,7 +80,6 @@ async function stop() {
 function ask(old: Bun.Subprocess) {
   const until = Date.now() + askMs
   return new Promise<LeaveAnswer | undefined>(done => {
-    // Retain one listener, even if a conflict holds this process for hours.
     const receive = (answer: LeaveAnswer) => { if (answer.until === until && Date.now() < until) finish(answer) }
     const finish = (answer?: LeaveAnswer) => {
       clearTimeout(timer)
@@ -107,10 +91,6 @@ function ask(old: Bun.Subprocess) {
     try { old.send({ leave: until } satisfies LeaveQuestion) } catch { finish() }
   })
 }
-/**
- * True when the version that runs has gone, or may be stopped, without losing a write. Only an automatic change asks. One that has
- * ended or never answered holds nothing up, and one that has fallen silent is left to the health checks.
- */
 async function leaves(next: string) {
   const old = app
   if (!old || old.exitCode !== null || old.signalCode) return !ending
@@ -118,7 +98,6 @@ async function leaves(next: string) {
   if (canAsk) {
     const answer = await ask(old)
     if (answer?.leaving === true) {
-      // It stays our child until it has ended, so that a stop of the container still reaches it.
       let missed = 0, wake: (() => void) | undefined
       void old.exited.then(() => wake?.())
       while (!ending && app === old && old.exitCode === null && !old.signalCode) {
@@ -146,7 +125,6 @@ async function leaves(next: string) {
     }
     if (answer) why = `${answer.pending} unsaved ${answer.pending === 1 ? "write" : "writes"}, oldest ${Math.round(answer.oldestMs / 1000)} s`
   } else {
-    // A version from before this question. Its health says whether a write has failed.
     const seen = await look()
     if (seen ? seen.store?.ok !== false : !answered) return !ending
     if (seen) why = "storage has not taken its writes"
@@ -218,7 +196,6 @@ async function get(commit: string) {
   rmSync(dir, { recursive: true, force: true })
   rmSync(part, { recursive: true, force: true })
   await checkout(commit, part)
-  // It starts beside the live version, with an empty home, and must not see the secrets. All other tests run elsewhere and hold up nobody.
   const env = { PATH: process.env.PATH!, HOME: process.env.HOME!, TMPDIR: "/tmp", ICHOR_CACHE: cacheDir, ICHOR_VERSION: commit }
   await installDeps(part, env)
   if (existsSync(`${part}/src/bundle.ts`)) {
@@ -235,22 +212,16 @@ if (first) {
   start(first); say(`${first.slice(0, 9)} runs`)
 }
 
-/**
- * GitHub tells Ichor when main has moved, and Ichor writes the commit into this file (`src/moved.ts`). Once that has worked, GitHub is asked
- * only once a minute, to be sure. When main moved and nobody told, it is asked every two seconds again, until something is told.
- */
 const told = () => { try { return readFileSync(`${root}/moved`, "utf8").trim() } catch { return "" } }
 const OFTEN_MS = 1_000, SELDOM_MS = Number(process.env.ICHOR_SELDOM_MS ?? 60_000)
 let heard = told(), hears = false, looked = 0, newest = "", soon = 0
 const bad = new Map<string, number>()
-/** A new follower takes over. The one that calls it starts it from the live version. That stops Ichor too, so it also waits for the writes. */
 let handover = false, nextHandover = 0
 async function handOver() {
   nextHandover = Date.now() + OFTEN_MS
   handover = !!process.env.ICHOR_RELEASES && !sameFollower(`${root}/${current()}/deploy/follow.ts`)
   if (handover && await leaves("The new follower")) { await stop(); process.exit(0) }
 }
-/** A version that does not start is written down for the Ichor that runs on: after the second time it takes the change back. */
 class NoStart extends Error {}
 function failed(commit: string) {
   const file = `${root}/failed.json`
@@ -280,16 +251,13 @@ for (;; await Bun.sleep(50)) {
   }
   if (handover && !ending && Date.now() >= nextHandover) await handOver()
   const word = told(), news = word !== heard
-  // GitHub may need a moment until it also shows what it has told.
   if (news) { heard = word; hears = true; soon = Date.now() + 20_000 }
-  // A version that did not start gets its second try as soon as before.
   const often = !hears || !newest || newest !== runs || (Date.now() < soon && newest !== heard)
   if (!news && Date.now() - looked < (often ? OFTEN_MS : SELDOM_MS)) continue
   looked = Date.now()
   const commit = (await $`git ls-remote ${repo} ${`refs/heads/${branch}`}`.nothrow().quiet().text()).split("\t")[0] ?? ""
   if (newest && commit && commit !== newest && commit !== heard && told() === heard) hears = false
   newest = commit
-  // Something outside can be the reason, so a commit gets another try after ten minutes.
   if (commitLike.test(commit) && commit !== runs && Date.now() - (bad.get(commit) ?? 0) > againMs) {
     const began = Date.now(), before = runs
     try {
@@ -297,7 +265,6 @@ for (;; await Bun.sleep(50)) {
       const still = app?.exitCode === null && !!from && await quiet(from, commit)
       if (!still && app?.exitCode === null && Date.now() - startedAt < gapMs) continue
       if (still) {
-        // Ichor says this version from now on, and goes on without a pause.
         writeFileSync(`${root}/same.new`, `${from} ${commit}`); renameSync(`${root}/same.new`, `${root}/same`)
         runs = commit
       } else if (!(await leaves(commit.slice(0, 9)))) continue
@@ -311,10 +278,8 @@ for (;; await Bun.sleep(50)) {
       pruneDeps(keepDeps)
       await handOver()
     } catch (e) {
-      // The second try comes soon: only then is it sure that the version itself is the reason.
       bad.set(commit, e instanceof NoStart && failed(commit) < 2 ? Date.now() - againMs + soonMs : Date.now()); rmSync(`${root}/${commit}.part`, { recursive: true, force: true }); say(`${commit.slice(0, 9)} is not live: ${e instanceof Error ? e.message : e}`)
     }
-    // While Ichor was away nobody could tell it anything.
     looked = 0
   }
 }

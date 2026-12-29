@@ -19,7 +19,6 @@ const S = items({
 type ViewProps = { owner: boolean; state: PushState; tz: string; iosNeedsInstall: boolean; onToggle: (want: boolean) => void; onPrefs: (patch: Partial<PushPrefs>) => Promise<Answer> | void; onTest: () => void }
 const fine: Answer = { ok: true }
 
-/** Without the live state, so that a check can draw it for anybody. */
 export function NotificationsView({ owner, state: s, tz, iosNeedsInstall, onToggle, onPrefs, onTest }: ViewProps) {
   const id = useId()
   const no = iosNeedsInstall ? "In Safari, use Share to add Ichor to the home screen. Open that icon to turn on notifications."
@@ -32,7 +31,6 @@ export function NotificationsView({ owner, state: s, tz, iosNeedsInstall, onTogg
   const row = <K extends "needs" | "live" | "called" | "quiet">(k: K, usual: boolean) => <Switch s={k === "live" && !owner ? { ...S.live, name: "When what I wished for is live" } : S[k]} value={s.prefs[k]} usual={usual} save={async v => await onPrefs({ [k]: v }) ?? fine} />
   return <>
     <Section>
-      {/* Only the browser and Ichor together can confirm this switch. Keep it out of optimistic settings saves. */}
       <Own s={S.on} id={id} side={<span className="st-switch switch">
         <input type="checkbox" role="switch" id={id} aria-describedby={`${id}-w`} checked={s.on} disabled={!!pending || s.testing} onChange={e => onToggle(e.target.checked)} />
       </span>}>

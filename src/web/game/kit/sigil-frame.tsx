@@ -1,8 +1,3 @@
-/**
- * Lightweight Glyph & SigilFrame renderer for the first-load entry chunk.
- * Heavy sigil packs (catalogue/quest/subjects, relics, world scenes/angels) are lazy-loaded
- * on first mount of a frame that actually needs them.
- */
 import { memo, useEffect, useMemo, useState } from "react"
 import { svgUrl, useBeing, useSubject } from "../art.tsx"
 import { frames, type FrameKind } from "../../frames.ts"
@@ -28,7 +23,6 @@ import type { Doing, QuestGlance, Tone } from "../types.ts"
 
 export const svgToDataUrl = svgUrl
 
-// Filtering a board unmounts whole rows. Reuse their finished drawings on remount.
 const drawings = new Map<string, string>()
 function drawn(key: string, render: () => string) {
   const hit = drawings.get(key)
@@ -39,7 +33,6 @@ function drawn(key: string, render: () => string) {
   return url
 }
 
-/** Ichor is always dark. */
 export const useThemeMode = (): "dark" | "light" => "dark"
 
 export type QuestSigilSpec = {
@@ -58,8 +51,6 @@ export function toneToSigilState(tone?: Tone, stateText?: string): SigilQuestSta
   }
   return "building"
 }
-
-// --- Lazy-loaded sigil packs ---
 
 type QuestPack = typeof import("./sigil-quest-pack.ts")
 type RelicsPack = typeof import("../sigil/relics.ts")
@@ -82,7 +73,6 @@ function useLazyPack<T>(pack: { get: () => T | undefined; ensure: () => Promise<
   const current = pack.get()
   const [, setReady] = useState(0)
   useEffect(() => {
-    // A sibling can finish loading between this frame's render and effect.
     if (!enabled || current) return
     let alive = true
     pack.ensure().then(() => { if (alive) setReady(n => n + 1) }, () => {})
@@ -228,7 +218,6 @@ export const SigilFrameView = memo(function SigilFrameView({
   const art = useMemo<{ url: string; w: number; h: number; isLive?: boolean } | null>(() => {
     if (src || vacant) return null
     if (needsQuest) {
-      // Keep the quest visible on slow or failed downloads without loading the catalogue up front.
       if (!qPack || !spec || !subjectReady) return { url: glyphUrl("quests", theme, true, size), w: size, h: size }
       const url = drawn(`q|${spec.subject}|${spec.act}|${spec.ground}|${spec.state}|${theme}|${size}`,
         () => qPack.questSigil(spec.subject, spec.act, spec.ground, spec.state, { theme, size }))

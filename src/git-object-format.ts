@@ -1,4 +1,3 @@
-/** A single checkout uses one Git object format, including its tree. */
 export function sameGitObjectFormat(...ids: (string | undefined)[]): boolean {
   const width = ids[0]?.length
   return (width === 40 || width === 64)

@@ -3,8 +3,6 @@ import type { NewEntries } from "../../seen.ts"
 
 type Batch = { visit: Set<string> | undefined; keys: string; seq: number }
 
-// The visit's seen set is only an identity here. Dismissing a shortcut must
-// never advance the reader's mark or release the jump hold.
 export function useUnreadShortcut(
   visit: Set<string> | undefined,
   unread: NewEntries | undefined,
@@ -36,7 +34,6 @@ export function useUnreadShortcut(
   useLayoutEffect(() => {
     const box = scroll.current
     if (!dismissed || !target || !box) return
-    // Ignore temporarily missing rows during history replay.
     const check = () => {
       const current = exposure(target)
       if (current && current.visible <= 0) setHidden(undefined)
@@ -60,8 +57,6 @@ export function useUnreadShortcut(
       const batch = pending.current
       if (!batch || batch.seq !== seq || batch.visit !== visit || batch.keys !== keys || key !== target) return
       pending.current = undefined
-      // Scroll has already centered and anchored the row. This also runs
-      // when the browser clamps to the same position and emits no event.
       const current = exposure(key)
       if (canPlace() && current && current.visible > 0 && current.visible >= current.required - 1) setHidden(batch)
     },

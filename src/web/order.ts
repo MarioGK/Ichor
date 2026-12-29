@@ -1,4 +1,3 @@
-/** Pure ordering for Gods in the menu, plus steady-order holding and Alt+1..9 lookup. */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEventHandler, type MouseEventHandler, type PointerEventHandler, type TouchEventHandler, type UIEventHandler } from "react"
 import { isOwner } from "../rights.ts"
 import { isStateLine } from "../status.ts"
@@ -54,7 +53,6 @@ function orderCounts(state: OrderState) {
   })
 }
 
-/** Summarises urgent quests, running work, and latest messages for one workspace. */
 export function projectSummary(p: Project, state: OrderState): SpaceSummary {
   const quests = p.archived ? [] : state.quest.filter(q => q.project === p.id && !isArchivedQuest(q))
   const reading = readingCount(p)
@@ -77,14 +75,8 @@ function compareEntries(
     || a.id.localeCompare(b.id)
 }
 
-/**
- * Pure ordering for Gods: needs the owner first, then work running (busy quests or God reading),
- * then the rest; within each group newest message first, ties by name, then id.
- * Guests see no Gods. Archived workspaces are excluded.
- */
 export function orderProjects(state: OrderState): Project[] {
   if (state.me?.role === "guest") return []
-  // Sorting only needs the latest timestamp, not every workspace’s full history.
   const activity = new Map<string, number>()
   for (const m of state.message) {
     if (m.project && !m.todos && m.at > (activity.get(m.project) ?? -Infinity)) activity.set(m.project, m.at)
@@ -100,10 +92,6 @@ export function orderProjects(state: OrderState): Project[] {
   return rows.map(x => x.item)
 }
 
-/**
- * Keeps existing ids in their held order while removing gone ones and appending new ones at the end,
- * so rows never shift under a finger or pointer while the order is held.
- */
 export function reconcileOrder(heldIds: readonly string[], freshIds: readonly string[]): string[] {
   if (!heldIds.length) return [...freshIds]
   const freshSet = new Set(freshIds)
@@ -124,15 +112,12 @@ export function reconcileOrder(heldIds: readonly string[], freshIds: readonly st
   return kept
 }
 
-// --- Shared on-screen order for Rail and App (Alt+1..9) ---
-
 let shownProjectIds: readonly string[] | undefined
 
 export function setShownProjects(ids: readonly string[] | undefined): void {
   shownProjectIds = ids ? [...ids] : undefined
 }
 
-/** Returns the God currently shown at 0-based index in the rail (used by Alt+1..9). */
 export function shownProject(index: number, state: OrderState): Project | undefined {
   if (state.me?.role === "guest" || index < 0) return undefined
   const active = new Map(state.project.filter(p => !p.archived).map(p => [p.id, p]))
@@ -143,8 +128,6 @@ export function shownProject(index: number, state: OrderState): Project | undefi
   }
   return orderProjects(state)[index]
 }
-
-// --- Steady rail hook ---
 
 function matchesFocusVisible(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false
@@ -172,11 +155,6 @@ export type RailListProps = {
   onBlur: FocusEventHandler<HTMLDivElement>
 }
 
-/**
- * Keeps the shown order of Gods steady while interacted with on desktop
- * (mouse over, pointer/finger down, scrolling, keyboard focus, Alt held),
- * and freezes the phone menu while it stays open (refreshing on open and foreground return).
- */
 export function useRailOrder(live: State, route: Route): {
   projects: Project[]
   listProps: RailListProps
@@ -224,7 +202,6 @@ export function useRailOrder(live: State, route: Route): {
     const releaseDown = () => {
       if (!flags.current.down) return
       clearTimeout(downTimer.current)
-      // Keep the row in place briefly so a click right after touchend/pointerup lands on the same row.
       downTimer.current = setTimeout(() => {
         flags.current.down = false
         syncDesktopHold()

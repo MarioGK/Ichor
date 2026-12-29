@@ -2,8 +2,6 @@ import type { Task } from "../types.ts"
 
 type Step = Pick<Task, "n" | "state" | "after">
 
-/** If worker slots are scarce, start the longest chain of dependent edits first.
- * Never drop a declared dependency or a file lock. For equal chains, prefer scarce workers, then plan order. */
 export function readyTasks<T extends Step>(tasks: readonly T[], slots?: (task: T) => number): T[] {
   const done = new Set(tasks.filter(t => t.state === "done").map(t => t.n))
   const ready = tasks.filter(t => t.state === "waiting" && t.after.every(n => done.has(n)))
@@ -19,7 +17,7 @@ export function readyTasks<T extends Step>(tasks: readonly T[], slots?: (task: T
   const depths = new Map<number, number>()
   function depth(n: number): number {
     if (depths.has(n)) return depths.get(n)!
-    depths.set(n, 0) // Bound recursion even for a malformed saved plan.
+    depths.set(n, 0)
     let length = 1
     for (const child of children.get(n) ?? []) length = Math.max(length, 1 + depth(child))
     depths.set(n, length)

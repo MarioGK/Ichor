@@ -1,4 +1,3 @@
-/** Keep schedule wording independent of server-only owner projections. */
 import type { Move } from "./move.ts"
 
 export const move: Move = {

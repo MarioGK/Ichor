@@ -1,8 +1,3 @@
-/**
- * Strictly read-only store & media snapshot loader for `deploy/proof-audit.ts`.
- * Never calls `openStore()`, `createCollection()`, `createBucket()`, `subscribe()`,
- * `transaction()`, `upsert()`, `delete()`, `mkdirSync()`, or writable SQLite opens.
- */
 import { existsSync, readFileSync } from "node:fs"
 import { createClient, type SdkError } from "@terrascale/sdk"
 import { collections } from "../src/schema.ts"
@@ -77,10 +72,6 @@ async function loadFromTerraScale(home: string, apiKey: string): Promise<AuditSn
   }
 }
 
-/**
- * Loads a genuinely read-only in-memory snapshot of projects, quests, tasks, and media reader
- * using read-only TerraScale queries (requires `TS_KEY` / `TS_KEY_FILE`).
- */
 export async function loadReadOnlySnapshot(): Promise<AuditSnapshot> {
   const home = process.env.ICHOR_HOME ?? `${process.env.HOME}/.local/share/ichor`
   const apiKey = readSecret("TS_KEY")

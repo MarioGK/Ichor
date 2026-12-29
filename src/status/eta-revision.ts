@@ -47,13 +47,10 @@ export function compareEta(previous: EtaSnapshot, current: EtaSnapshot): EtaRevi
     const currentMin = b[bound]
     if (!numeric(previousMin) || !numeric(currentMin) || previousMin === currentMin) continue
 
-    // Round the difference between displayed finishes once, with half minutes away from zero.
     const shift = (currentMin - previousMin) * minute + elapsed
     const deltaMin = Math.sign(shift) * Math.round(Math.abs(shift) / minute)
     if (!deltaMin) continue
 
-    // Crossing a rounding boundary during countdown can move the displayed finish
-    // by several minutes. Require real movement in the same direction.
     const key = bound === "middleMin" ? "middleMs" : "highMs"
     const movement = current[key] - previous[key] + elapsed
     if (!Number.isFinite(movement) || Math.sign(deltaMin) * movement < minute / 2) continue

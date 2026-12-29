@@ -17,11 +17,9 @@ import type { Project, Quest, Task } from "./types.ts"
 
 type TaskRoute = Pick<Task, "rule" | "stands" | "modelSource" | "modelWhy"> & { model: string; exactParty?: true }
 
-// Resolve the saved ID again at dispatch. Reordering cards cannot redirect pending work.
 export function routeTask(p: Project, t: Partial<Task> & Preference, q: Partial<Quest> = {}, pool?: PartyPool): TaskRoute | Wait {
   if (p.partyOrder === "configured") return configuredPartyRoute(p, t, q)
   const own = q.own?.party
-  // Known paths can rule out the fast lane before launch. The full diff is checked again before review.
   const paths = [...new Set([...(q.files ?? []), ...(t.files ?? [])])]
   const narrow = q.small === true && paths.length <= SMALL_MAX_FILES && paths.every(safeFlashPath)
   const rules = !own && (narrow || t.rule) ? rulesOf(p) : []
@@ -37,14 +35,11 @@ export function routeTask(p: Project, t: Partial<Task> & Preference, q: Partial<
   const id = t.rule?.id
   const named = !q.small && t.role !== "repair" && id && id !== "everyday" ? rules.find(r => r.id === id) : undefined
   const allowed = allow(p, "party", named?.model)
-  // A stale mark cannot supply the scope that a current, authorized card can.
   const task = t.rule && !allowed ? { ...t, rule: undefined } : t
-  // Only voice delivery depends on the recipient. Classify plain text just once.
   let textRoutine: boolean | undefined
   const routine = (model: string) => !q.small && (q.media?.length
     ? flashWork(task, flashScope(p, q, model)) : (textRoutine ??= flashWork(task, q)))
   const planned = allowed && (!deepSeek(allowed) || (isFlash(allowed) && routine(allowed))) ? allowed : undefined
-  // Keep the saved account (including effort) as pick's primary even during a limit.
   const savedFlash = isFlash(p.models.party)
   const instead = q.instead?.party ?? t.limitAlternative
   const adaptive = !q.small && !own && !id && !instead && p.fallback === "auto"

@@ -1,4 +1,3 @@
-/** Confirm that every same-title thread is accounted for or predates this wish. */
 import { all, get } from "./store.ts"
 import { openQuestionForThread, unsentAnswerForThread } from "./ask.ts"
 import { unsentCorrectionForThread } from "./answer-delivery.ts"
@@ -13,7 +12,6 @@ import type { Project, Quest } from "./types.ts"
 type Identity = { title: string; branch: string; questId?: string; key?: string; phase?: string; token?: string }
 
 function questFor(p: Project, x: Identity) {
-  // New starts carry the quest ID directly. Durable attempts carry it in attemptKey.
   let id = x.questId
   if (!id && x.key) {
     try {
@@ -35,17 +33,12 @@ function earlierBranch(n: number, wanted: string, prior?: string | null) {
 
 const empty = (x: unknown) => x === 0 || (Array.isArray(x) && x.length === 0)
 
-// T3 can omit these fields in either view. A reported queue must be empty.
 function noMessages(record: object) {
   const r = record as Record<string, unknown>
   return ["queuedMessageCount", "pendingMessageCount"].every(k => !(k in r) || r[k] === 0) &&
     ["queuedMessages", "pendingMessages"].every(k => !(k in r) || (Array.isArray(r[k]) && !r[k].length))
 }
 
-/** A failed provider turn can share the title of an unsent replacement.
- * This exception can clear only an empty lookup. It never adopts a failed
- * writer, releases a submission, or grants permission to use the saved files.
- * Pickup will verify the worker, checkout and saved revision all over again. */
 function failedPreflight(q: Kept, x: Identity, row: Listed, details: ThreadShown, server?: string) {
   const d = details.thread, id = row.threadId
   if (!server || x.phase !== "lookup" || !x.key || !x.token || q.state !== "working" || q.resuming || q.wait?.owner ||
@@ -70,7 +63,6 @@ function failedPreflight(q: Kept, x: Identity, row: Listed, details: ThreadShown
   if (prior?.length !== 1 || !agent || agent.thread !== id || agent.n !== t.n || agent.role !== (t.role ?? "builder") ||
       agent.state !== "done" || agent.server !== server || agent.branch !== r.branch || agent.started !== r.started ||
       agent.ended !== r.ended || agent.model !== r.model || agent.repo !== r.repo) return false
-  // A creation time is optional, but cannot contradict the other view or the recorded start.
   const created = row.createdAt === undefined ? d.createdAt : row.createdAt
   if (created !== undefined && (typeof created !== "string" || !(Date.parse(created) <= r.started) ||
       (d.createdAt !== undefined && d.createdAt !== created))) return false
@@ -83,7 +75,6 @@ function failedPreflight(q: Kept, x: Identity, row: Listed, details: ThreadShown
       (details.latestRun.runId === run && details.latestRun.status === "failed"))
 }
 
-/** An incomplete or running candidate still needs normal reconciliation. */
 export async function onlyEarlierWorkers(p: Project, x: Identity, list: Listed[],
   inspect: (id: string) => Promise<ThreadShown | undefined>, server?: string) {
   const rows = list.filter(row => row?.title === x.title)
@@ -111,8 +102,6 @@ export async function onlyEarlierWorkers(p: Project, x: Identity, list: Listed[]
       if (!q.threads.includes(row.threadId)) return false
       continue
     }
-    // A settled thread already verified above as completed with no active run,
-    // pending requests, or background tasks on an earlier branch of this quest.
     const id = row.threadId
     const claimed = q.threads.includes(id)
     const tasks = (all("task") as KeptTask[]).filter(a => a.quest === q.id)
@@ -134,8 +123,6 @@ export async function onlyEarlierWorkers(p: Project, x: Identity, list: Listed[]
       if (t.queuedMessageCount || t.pendingMessageCount || t.queuedMessages?.length || t.pendingMessages?.length) return false
       continue
     }
-    // After a reset a different wish can reuse a task number and title.
-    // Require agreement through the last run and no claim by this quest.
     if (claimed || q.agents?.some(a => a.thread === id || a.branch === t.branch) ||
         q.lostTasks?.some(a => a.run?.thread === id || a.run?.branch === t.branch) ||
         tasks.some(a => a.run?.thread === id || a.run?.branch === t.branch ||

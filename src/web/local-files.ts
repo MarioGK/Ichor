@@ -6,7 +6,6 @@ let sequence = 0
 export async function requestLocal(project: string, request: LocalRequest): Promise<LocalResult> {
   const ask = ++sequence
   let result: LocalResult | undefined
-  // The server sends the private reply on this socket before acknowledging the order.
   const off = onFolder(reply => {
     if (reply.ask === ask && reply.localFile) result = reply.localFile
   })

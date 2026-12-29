@@ -4,8 +4,6 @@ export function flashImageFailure(look: { diagnostic?: string; why?: string }): 
   return !!(look.diagnostic?.includes(rejection) || look.why?.includes(rejection))
 }
 
-// Follow provider error envelopes only. Request bodies, prompts and tool results
-// can quote the very error the Angel is investigating.
 function rejected(value: unknown, run: string | null | undefined, depth = 0): boolean {
   if (depth > 12 || !value) return false
   if (typeof value === "string") {
@@ -25,8 +23,6 @@ function rejected(value: unknown, run: string | null | undefined, depth = 0): bo
 
 export type ErrorActivity = { type?: string; runId?: string; text?: unknown; error?: unknown }
 
-/** thread show projects the latest run's last error activity into error.
- * For activity supplied directly, require the same attribution as the CLI. */
 export function flashImageDiagnostic(shown: {
   thread: { latestRunId?: string | null }
   error?: unknown

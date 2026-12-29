@@ -1,4 +1,3 @@
-/** Plain-language explanation of why a model was chosen for a task or try part. */
 import { label } from "../../model-words.ts"
 import type { Project, RuleMark, Stands, Task } from "../../types.ts"
 import { useOwner } from "../live.ts"
@@ -31,7 +30,6 @@ function standsLabel(raw: string, name: (model: string) => string): string {
   return MODEL_SPEC.test(trimmed) ? modelLabel(trimmed, name) : trimmed
 }
 
-/** Explains which rule picked the model, or which model stood in when the rule's model could not run. */
 export function ruleWords(
   x: { rule?: RuleMark; stands?: Stands; model?: string },
   name: (model: string) => string = label,
@@ -65,11 +63,9 @@ export function ruleWords(
 export type TaskRuleProps = {
   t: Pick<Task, "rule" | "stands" | "model" | "run" | "role">
   project?: Pick<Project, "id" | "teach">
-  /** Optional override for SSR tests. */
   owner?: boolean
 }
 
-/** Recorded reasons for a task’s model, with a "Change" link for the owner. */
 export function TaskRule({ t, project, owner }: TaskRuleProps) {
   const liveOwner = useOwner()
   const isOwner = owner ?? liveOwner

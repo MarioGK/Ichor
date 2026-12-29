@@ -1,7 +1,3 @@
-/**
- * Lazy pack p11 (10 jury-approved beings) — approved from origin/art/leaders-c.
- */
-
 import type { BeingPack } from "../types.ts"
 import sibyl from "../portraits/sibyl.png" with { type: "dataurl" }
 import gauze from "../portraits/gauze.png" with { type: "dataurl" }

@@ -17,21 +17,16 @@ export { HOPS }
 export const MISSES = 3
 export const MAX_READ_TURNS = 2
 export const MAX_SAVE_RETRIES = 1
-/** A turn of the God is short. One that hangs would hold up every later message. */
 export const TURN_MS = 20 * 60_000
 export const NOTES_CHARS = 50_000
 export const GOD_ASKS = 2
 export const OWNER_ONLY_FIRST = "Only an Owner can put a quest first."
 
-/** Timings for settling old God threads after a fresh start; replaceable in trials. */
 export const freshTiming = { retryMs: 10 * 60_000, giveUpMs: 24 * 60 * 60_000 }
-/** How long an addition note (`Message.about`) may stay open before Ichor falls back to add(); replaceable in trials. */
 export const aboutTiming = { waitMs: 10 * 60_000 }
-/** Timings for retrying temporary send failures on an existing God run; replaceable in trials. */
 export const retryTiming = { baseMs: 1_500, maxMs: 15_000, timeoutMs: TURN_MS }
 
 export type Kept = Project
-/** `back` is the answer of another God, which is not answered to it again. */
 export type Note = Message & { inferredSender?: boolean; back?: boolean; soundFailed?: boolean; soundUnknown?: string; soundCheck?: import("../voice-receipt.ts").VoiceReceipt; transcriptFailedAtRetry?: number }
 
 export const heldTranscript = (m: Note) => m.state === "failed" && m.transcriptFailedAtRetry === (m.retrySeq ?? 0)
@@ -57,7 +52,6 @@ export type TurnCarry = {
   saveStopped?: boolean
   fixableSave?: boolean
   allClosed?: boolean
-  /** What Ichor held back and still wants an answer to. */
   near?: string[]
 }
 
@@ -77,7 +71,6 @@ export type Answer = {
     complete: boolean
     remaining?: string[]
   }
-  /** Untrusted proposals, including optional items: string[] of coverage keys alongside notes. */
   quests?: unknown
   steer?: unknown
   answer?: unknown
@@ -108,15 +101,12 @@ export const SCHEDULE_NAMES: Record<ScheduleId, string> = {
 }
 
 export const project = (id: string) => get("project", id) as Kept | undefined
-/** The short name of a note, which the God says back. */
 export const tag = (id: string) => id.slice(-6)
 export const guest = (m: Message) => !!m.by && get("user", m.by)?.role === "guest"
 export const otherGodNote = (m: Note) => !!(m.by && project(m.by)) || !!m.back
-// Replays use the restriction saved at dispatch, even if the routine was edited.
 export const isGodTidy = (m: Message) => !!m.habit && m.tidyOnly === true
 export const isAdminNote = (m: Note) =>
   !m.habit && !m.todo && !m.wake && !m.other && !m.questChat && !m.about && !m.hops && !m.back && !otherGodNote(m) && adminCandidate(m.text)
-/** Notes of members, of each project Owner, of the owner, of another God, of a routine, admin candidates and wake notes get turns of their own, and never share one. */
 export const noteLane = (m: Note) => m.routineModel !== undefined || isGodTidy(m) ? `habit:${m.id}` : m.questChat ? `quest-chat:${m.questChat}:${m.id}` : m.wake ? `wake:${m.id}` : m.todo ? `todo:${m.id}` : m.habit ? `habit:${m.id}` : otherGodNote(m) ? "god" : isAdminNote(m) ? `admin:${m.id}` : guest(m) ? (noteRole(m) === "project" ? `project-owner:${m.by}` : "member") : m.ownerOnly ? "owner-private" : isOwnerNote(m) ? "owner" : "member"
 export const privateNote = (m: Note) => !!m.ownerOnly || ownerOnlyMessage(m)
 export const privateTurn = (notes: readonly Note[]) => notes.some(privateNote)
@@ -139,7 +129,6 @@ export function affectedWaitNotes(p: Kept, extra: readonly Note[] = []): Note[] 
   }
   return [...byId.values()]
 }
-/** Preserves the stored lane key for a carried turn until it finishes. */
 export function turnLane(p: Kept, turn: RunTurn | undefined, fallback: Note): string {
   if (turn && p.turns) {
     for (const [k, t] of Object.entries(p.turns)) {
@@ -148,10 +137,8 @@ export function turnLane(p: Kept, turn: RunTurn | undefined, fallback: Note): st
   }
   return noteLane(fallback)
 }
-/** Whether a turn holds the words of a member. Such a turn has a thread of its own, so that nothing of the folder or of other Gods can be asked out of it. */
 export const ofMembers = (notes: readonly Note[]) => notes.some(guest)
 export const runOf = (p: Kept, theirs: boolean) => (theirs ? p.memberGod : p.god) as (Run & { told?: RunTold; heardNews?: Record<string, string>; heardMissed?: string[]; went?: Went[] }) | undefined
-/** Whether somebody besides the owner reads this chat. */
 export const isShared = (p: Project) => !!project(p.id)?.members?.length
 export const inOrder = (a: Message, b: Message) => a.at - b.at || a.id.localeCompare(b.id)
 export const shortHash = (s: string) => Bun.hash(s).toString(36)
@@ -207,19 +194,14 @@ export function noSavePromptLine(notes: Note[], folderOn?: boolean): string | un
   return `Folder files only: this turn may not ${action} (${why}).${rememberHint}${questHint}`
 }
 
-/** In a chat with several people the folder shows only what is general or belongs to this God. */
 export const folderOf = (p: Project) => isShared(p) ? home.workspaceFolder(p) : undefined
 
-/** Another God hears from here only when the owner names it: in a shared chat the God has read words of members too. */
 export const mayTell = (p: Project, notes: Note[], other: Project) =>
   !ofMembers(notes) && (!isShared(p) || notes.some(m => m.text.toLowerCase().includes(other.name.trim().toLowerCase())))
 
-/** Keep queued wakeups intact until automatic work is enabled again. */
 export const heldWake = (m: Message) => manualOnly && !!(m.wake || m.todo || (m.habit && !m.manualHabit))
 export const openNotes = (p: Project) => all("message").filter(m => m.project === p.id && m.note === "open" && !heldWake(m)).sort(inOrder) as Note[]
 
-/** Only a pickup at the front of the chronological queue yields its slot.
- * Scheduled reminders and other lanes keep their usual precedence. */
 export function nextFreshNote(p: Project, open: Note[]): Note | undefined {
   const claimed = new Set(Object.values(p.turns ?? {}).flatMap(t => t.notes))
   const pickups: (Todo & { note: Note })[] = []
@@ -261,7 +243,6 @@ export const setTurn = (p: Project, theirs: boolean, run: Run | undefined, readi
   save("project", { ...now, ...(theirs ? { memberGod: run } : { god: run }), reading, turns })
 }
 
-/** Who wrote it. Where several people write, also their role in this project now. */
 export function who(m: Message): string {
   if (m.wake || m.todo) return "Ichor"
   if (m.from === "god") return "You"
@@ -275,8 +256,6 @@ export const stamp = (at?: number) => at ? `${new Date(at).toISOString().replace
 
 export function replyOrigin(p: Project, re: ReplyRef, memberVisible = false) {
   const rawMsg = re.message ? get("message", re.message) : undefined
-  // Keep the owner's saved preview of a removed local message for display.
-  // Applying a turn still requires the live source.
   const preview = !memberVisible && re.project === p.id && re.message && !rawMsg && !re.quest
   if ((!preview && !localReference(p.id, re)) || (memberVisible && rawMsg && ownerOnlyMessage(rawMsg))) {
     return { origMsg: undefined, origQuest: undefined, who: "Unavailable", shortWho: "Unavailable", when: undefined, rawText: "", mediaIds: [], fileNames: [] }

@@ -15,10 +15,6 @@ export function freshServerCatalog(read: ServerCatalog | undefined, now: number)
   return goodAt !== undefined && goodAt > 0 && now - goodAt < CATALOG_FRESH_MS
 }
 
-/**
- * Positive current catalog evidence on an approved server, required for every DeepSeek selection.
- * `canRun` alone permits unknown providers and unlisted models, so it is insufficient on its own.
- */
 export function positiveCatalogServers(spec: string, servers: readonly Server[], env: EligibilityEnv, now: number): Server[] {
   const { key } = splitModel(spec)
   if (!key) return []

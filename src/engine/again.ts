@@ -1,4 +1,3 @@
-/** A quest or a task starts again and keeps what is finished. */
 import type { QuestDecision } from "../quest-decision.ts"
 import { closeQuestions } from "../ask.ts"
 import { nextHour } from "../clock.ts"
@@ -26,15 +25,11 @@ import { attemptKey } from "./worker-start.ts"
 
 export type ResetTaskOpts = {
   dependency?: { quest: Kept; starts: number }
-  /** Continue from the task's own pushed branch or parked work. */
   parkWork?: boolean
-  /** Guidance appended under OVERRIDE_LINE when not already in the brief. */
   repairText?: string
-  /** Allowed alternative if the selected builder reaches a limit. */
   model?: string
 }
 
-/** Shared reset for one task: tries 0, waiting, optionally keeping its pushed/parked work, override text and model. */
 export function resetTaskForRetry(task: KeptTask, opts: ResetTaskOpts = {}): KeptTask {
   const t = (get("task", task.id) as KeptTask | undefined) ?? task
   const step = retryTask(t, t.state === "running" && get("quest", t.quest)?.state === "stuck", opts.parkWork)
@@ -43,8 +38,6 @@ export function resetTaskForRetry(task: KeptTask, opts: ResetTaskOpts = {}): Kep
     ? save("task", { ...t, state: step.state, stepFails: undefined } as KeptTask) as KeptTask
     : t
   const { interrupted, parked } = step
-  // The terminal capture owns settlement and its storage barrier. A concurrent
-  // dependency reset must not bypass that barrier or settle the turn again.
   if (t.run && !interrupted && !t.repairEvidence && !t.failedRepair) void settle(t.run)
   if (t.check) void (t.check.ended ? settle(t.check) : halt(t.check))
   taskWaits.delete(t.id)
@@ -99,7 +92,6 @@ export function resetTaskForRetry(task: KeptTask, opts: ResetTaskOpts = {}): Kep
 export type ReopenOpts = {
   dependencyResume?: boolean
   decision?: QuestDecision
-  /** A pre-dispatch failure never invalidates pending tasks or their evidence. */
   afterDispatchRepair?: boolean
   clearHelp?: boolean
   keepReplanned?: boolean
@@ -112,11 +104,9 @@ export type ReopenOpts = {
   help?: QuestHelp
 }
 
-/** Shared reopening logic used by both owner Try again and the God's stuck-quest repairs. */
 export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
   const q = fresh(quest)
   if (!q || (opts.decision && q !== quest)) return
-  // Only the owner’s explicit retry resets provider and capacity limits.
   if (opts.clearHelp) clearLimits()
   for (const t of tasksOf(q)) taskWaits.delete(t.id)
   goingState.delete(q.id)
@@ -127,7 +117,6 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
     stepFails: undefined,
     finishFails: undefined,
   }
-  // Whoever starts it again gives it a new hour. With the old one it would end again at once.
   const set = (change: Partial<Kept>, ...events: Event[]) => writeQuest(q, { clock: nextHour(q.clock), ...change }, ...events)
 
   const resumed: Event = { what: "resumed", decision: opts.decision }
@@ -177,7 +166,6 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
   }
 
   const tasks = tasksOf(q) as KeptTask[]
-  // The start counter is part of every saved worker's attempt key.
   const { starts, review, leftTexts, openTasks } = retryWork(q, tasks)
   const cause = opts.cause ?? inferStuckCause(q)
   const repairText = opts.repairText?.trim() || ""

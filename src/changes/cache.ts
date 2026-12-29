@@ -1,5 +1,3 @@
-/** Bounded LRU+TTL cache, signed change marks, and per-project concurrency slots for open worktree reads. */
-
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
 import {
   CACHE_MAX_BYTES,
@@ -9,8 +7,6 @@ import {
   SHA_RE,
   type MarkData,
 } from "./types.ts"
-
-// --- Bounded LRU + TTL cache (at most 8 MB total and 60 seconds) ---
 
 type CacheEntry = { value: unknown; bytes: number; until: number }
 
@@ -69,8 +65,6 @@ export const cache = new ByteCache()
 export const clearChangesCache = () => cache.clear()
 export const changesCacheStats = () => cache.stats()
 
-// --- Signed `mark` binding (questId, view) to exact commits/worktree snapshot ---
-
 const markSecret = randomBytes(32)
 
 export function signMark(questId: string, view: string, data: MarkData): string {
@@ -115,8 +109,6 @@ export function verifyMark(questId: string, view: string, mark: string): MarkDat
   } catch {}
   return undefined
 }
-
-// --- Per-project read slot for open-<n> worktree reads ---
 
 type OpenSlot = { active: number; waiters: (() => void)[] }
 const openSlots = new Map<string, OpenSlot>()

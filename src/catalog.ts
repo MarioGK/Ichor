@@ -1,4 +1,3 @@
-/** Reads the real model catalog and usage limits from each server over T3 Code's MCP endpoint, and caches the last good list. */
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { soundSummary } from "./hearing.ts"
 import {
@@ -30,7 +29,6 @@ import type { Server } from "./types.ts"
 const INITIAL_WAIT_MS = 10_000
 const SEARCH_TERMS = "gpt claude gemini glm deepseek kimi minimax qwen grok llama mistral o3 o4 free"
 
-/** Stored per-model info from one server. Contains no secrets, emails, or raw errors. */
 type CachedModel = {
   id: string
   key: string
@@ -58,7 +56,6 @@ type ServerSnapshot = {
   ok: boolean
   more: number
   why?: string
-  /** Last successful provider/model data, retained across failed reads. */
   goodAt?: number
   providers: CachedProvider[]
 }
@@ -123,7 +120,6 @@ function saveCache() {
 
 loadModelCache()
 
-/** Run beside T3. Only validated base and search results cross SSH, in request order. */
 const readClient = String.raw`
 const { execFile } = require("node:child_process")
 const token = require("node:fs").readFileSync(0, "utf8")
@@ -261,8 +257,6 @@ collect().catch(e => {
 })
 `
 
-// Reserve time inside cli's 90 seconds for usage limits and revocation. The token
-// travels on stdin only. A fresh MCP handshake never issues a second credential.
 function sessionScript(client: string, seconds: number) {
   return `set -u
 SECONDS=0
@@ -311,7 +305,6 @@ if [ -n "$lim" ]; then
 fi
 `
 
-// Only pass/fail flags leave the worker. No project names, model data or usage calls.
 export const gatewayScript = sessionScript(String.raw`
 async function probe() {
   const session = await initialize()
@@ -339,7 +332,6 @@ type RawCapabilities = { providers?: RawProvider[] }
 type ParsedLimitWindow = { id: string; usedPercent: number; resetsAt?: number }
 type ParsedAccountLimits = { driver: string; windows: ParsedLimitWindow[] }
 
-/** Parses `t3 usage limits` JSON and drops email, displayName, plan, account id, and sourceLabel immediately. */
 export function parseLimits(raw: string): ParsedAccountLimits[] {
   let data: unknown
   try {
@@ -509,7 +501,6 @@ async function readServer(s: Server): Promise<ServerSnapshot> {
   return buildSnapshot(s.id, caps, limits, now)
 }
 
-/** Whether a server may be queried right now: must be on, not a sleeping/unready rented machine, and not known offline. */
 export function queryable(s: Server, requireMeasured: boolean): boolean {
   if (!s.on) return false
   if (s.rented && s.rented.state !== "awake") return false
@@ -518,7 +509,6 @@ export function queryable(s: Server, requireMeasured: boolean): boolean {
   return true
 }
 
-/** A new worker needs its own T3 listing before catalog-checked tasks can start. */
 export async function refreshRental(id: string) {
   const s = get("server", id)
   if (!s?.on || s.rented?.state !== "awake") return
@@ -531,7 +521,6 @@ export async function refreshRental(id: string) {
   saveCache()
 }
 
-/** Refreshes the catalog from all online, enabled servers. Concurrent calls share one refresh. */
 export function refreshModels(opts: { requireMeasured?: boolean } = {}): Promise<ModelList> {
   if (inflight) return inflight
   const run = (async () => {
@@ -546,7 +535,6 @@ export function refreshModels(opts: { requireMeasured?: boolean } = {}): Promise
       snapshots.set(snap.id, snap)
       changed = true
     }
-    // Drop cached snapshots for servers removed from the store.
     const liveIds = new Set(all("server").map(s => s.id))
     for (const id of [...snapshots.keys()]) {
       if (!liveIds.has(id)) { snapshots.delete(id); changed = true }
@@ -558,9 +546,7 @@ export function refreshModels(opts: { requireMeasured?: boolean } = {}): Promise
   return run
 }
 
-/** Background loop: refreshes soon after startup, then every 30 minutes. */
 export async function watchCatalog(signal?: AbortSignal): Promise<void> {
-  // Wait briefly for watchServers to complete its first measurement pass.
   for (const end = Date.now() + INITIAL_WAIT_MS; !signal?.aborted && Date.now() < end;) {
     const active = all("server").filter(s => s.on && (!s.rented || s.rented.state === "awake"))
     if (active.length && active.every(s => !!s.load)) break
@@ -572,7 +558,6 @@ export async function watchCatalog(signal?: AbortSignal): Promise<void> {
   }
 }
 
-/** Builds the public ModelList from cached snapshots and the owner's star settings. */
 export function modelList(now = Date.now(), providerDefaults = false): ModelList {
   const settings = providerDefaults ? undefined : get("settings", "main")
   const ownerStars = Array.isArray(settings?.stars) ? new Set(settings.stars) : undefined
@@ -608,7 +593,7 @@ export function modelList(now = Date.now(), providerDefaults = false): ModelList
   for (const snap of activeSnaps) {
     for (const prov of snap.providers) {
       for (const m of prov.models) {
-        if (!modelRouteAllowed(m.key)) continue // Also applies to older on-disk snapshots.
+        if (!modelRouteAllowed(m.key)) continue
         const until = m.until && m.until > now ? m.until : undefined
         const ms: ModelServer = {
           id: snap.id,
@@ -644,8 +629,6 @@ export function modelList(now = Date.now(), providerDefaults = false): ModelList
     }
   }
 
-  // If another server explicitly reports a model's provider as disabled/not-signed-in (with an empty model list),
-  // surface that server with can: false and its plain reason so the selector can show why.
   for (const snap of activeSnaps) {
     for (const prov of snap.providers) {
       if (prov.canRun) continue
@@ -675,12 +658,6 @@ export function modelList(now = Date.now(), providerDefaults = false): ModelList
   return { at, models, servers }
 }
 
-/**
- * Option id and known levels for a model on a server.
- * Falls back to another server's catalog entry if present, else by provider:
- * claudeAgent -> effort, antigravity -> thought_level, opencode -> variant, codex -> reasoningEffort, else effort.
- * `levels` is `undefined` when the model is not in the catalog (so typed levels pass through unchanged).
- */
 export function optionFor(server: string | Pick<Server, "id">, modelStr: string): { id: LevelOptionId; levels?: string[] } {
   const serverId = typeof server === "string" ? server : server.id
   const { key, provider } = splitModel(modelStr)
@@ -695,16 +672,10 @@ export function optionFor(server: string | Pick<Server, "id">, modelStr: string)
   return { id: defaultOptionId(provider) }
 }
 
-/**
- * False when the route is excluded, the provider cannot run on `server`,
- * or another server lists the model while `server`'s list for that provider is complete (`more === 0`) and lacks it;
- * unknown or unlisted models can be tried wherever their provider can run.
- */
 export function canRun(server: string | Pick<Server, "id">, modelStr: string): boolean {
   const serverId = typeof server === "string" ? server : server.id
   if (!modelRouteAllowed(modelStr)) return false
   const at = get("server", serverId)
-  // A rented machine has the model when it has seen it answer, whatever a list says.
   if (at?.rented) return answers(at, modelStr) === true
   if (at?.proxied) return rentedCan(modelStr)
   const { key, provider } = splitModel(modelStr)
@@ -718,12 +689,10 @@ export function canRun(server: string | Pick<Server, "id">, modelStr: string): b
     const listedElsewhere = [...snapshots.values()].some(s => s.id !== serverId && s.providers.some(p => p.id === provider && p.models.some(m => m.key === key)))
     return !listedElsewhere
   }
-  // If another server knows this provider and this server's snapshot has a full provider list without it, it cannot run here.
   const providerKnownElsewhere = [...snapshots.values()].some(s => s.id !== serverId && s.providers.some(p => p.id === provider))
   return !providerKnownElsewhere
 }
 
-/** Shared by the order and read-only favorite previews. */
 export function changedStars(base: readonly string[], key: string, on: boolean, position?: number): string[] {
   if (on && !modelRouteAllowed(key)) throw new Error(OPEN_CODE_CHOICE)
   const next = on ? [...new Set([...base, key])] : base.filter(k => k !== key)
@@ -737,7 +706,6 @@ export function changedStars(base: readonly string[], key: string, on: boolean, 
   return next
 }
 
-/** Undo the first favorite edit only if no other route would change. */
 export function inheritedStars(base: readonly string[], key: string, on: boolean) {
   const next = changedStars(base, key, on)
   const defaults = modelList(Date.now(), true).models.filter(m => m.star).map(m => m.key)
@@ -746,7 +714,6 @@ export function inheritedStars(base: readonly string[], key: string, on: boolean
   return defaults
 }
 
-/** Updates the owner's starred models in settings. Seeds from current server favourites on first edit. */
 export function setStar(key: string, on: boolean, inherit = false, position?: number): string[] {
   if (on && !modelRouteAllowed(key)) throw new Error(OPEN_CODE_CHOICE)
   const cur = get("settings", "main")

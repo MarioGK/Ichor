@@ -1,4 +1,3 @@
-/** Takes a quest back from main with a new commit (never force) and brings its work back onto the quest branch. */
 import { undoRange } from "./shapes.ts"
 import { git, type Git } from "./git.ts"
 import { needsIchorTypecheck, runIchorTypecheck, sameGitObjectFormat, validIchorTypecheck } from "./ichor-typecheck.ts"
@@ -216,10 +215,6 @@ printf '%s\\n' "$push_err" >&2
 echo "@failed"
 `
 
-/**
- * Reverses `from..commit` on `origin/<main>` with a new commit carrying `Ichor-Takes-Back: <commit>`,
- * pushing without force (retrying up to 5 times if main moves). Idempotent across restarts.
- */
 export async function takeBack(p: Project, input: TakeBackInput & { repo?: string }): Promise<TakeBackResult> {
   const from = input.from?.trim() ?? ""
   const commit = input.commit?.trim() ?? ""
@@ -228,10 +223,8 @@ export async function takeBack(p: Project, input: TakeBackInput & { repo?: strin
   const env = { EXPECTED_MAIN: input.expectedMain ?? "", FROM: from, COMMIT: commit, N: String(input.n), TITLE: cleanTitle(input.title) }
   if (input.repo || !needsIchorTypecheck(p)) return taken(await git(p, TAKE_BACK, { ...env, VERIFY: "no" }, false, input.repo))
 
-  // Keep the unpushed commit and both detached proof checkouts on the same worker.
   const shop = takeShop(p, `Take back quest ${input.n}`, "own")
   if (!shop) {
-    // A previous push may already have succeeded. Recover it even while all workshops are busy.
     const g = await git(p, TAKE_BACK, { ...env, VERIFY: "wait" })
     return /^@wait$/m.test(g.out) ? { why: "waits", err: shopWait(p).wait } : taken(g)
   }
@@ -245,8 +238,6 @@ export async function takeBack(p: Project, input: TakeBackInput & { repo?: strin
       const [, back, tree, url] = candidate
       if (!back || !tree || !url || !sameGitObjectFormat(back, tree)) return { why: "waits", err: "Incomplete rollback commit." }
 
-      // Fetch from the worker's Git clone into its proof repository. The compiler can
-      // then check the same object without publishing an unchecked branch.
       const run = "bun run starts"
       const startup = await prove({ ...worker, url }, { on, commit: back, wants: [{ run }], freshRun: run })
       if ("wait" in startup) return { why: "waits", err: startup.wait }
@@ -289,10 +280,6 @@ function taken(g: Git): TakeBackResult {
   return { why: "failed", err: g.err || g.out || "Could not take the quest back." }
 }
 
-/**
- * Puts a taken-back quest's work back on its quest branch by reverting `back` on top of `back` itself
- * with `Ichor-Brings-Back: <back>`, pushing without force. Idempotent across restarts.
- */
 export async function bringBack(p: Project, input: BringBackInput): Promise<BringBackResult> {
   const branch = input.branch?.trim() ?? ""
   const back = input.back?.trim() ?? ""
@@ -332,7 +319,6 @@ git commit -q -m "Quest $N alone: $TITLE" -m "Ichor-Apart: $BACK"
 git push -q origin "HEAD:refs/heads/$BRANCH" && echo "@head $(git rev-parse HEAD)"
 `
 
-/** Of several that were taken back together, puts only the work of this quest on its branch again, on top of the taking back. Never force. */
 export async function apart(p: Project, x: { branch: string; base?: string; tip?: string; back: string; n: number; title: string }): Promise<BringBackResult> {
   const g = await git(p, APART, { BRANCH: x.branch, BASE: x.base ?? "", TIP: x.tip ?? "", BACK: x.back, N: `${x.n}`, TITLE: cleanTitle(x.title) })
   if (!g.ready) return { why: "waits", err: g.err || undefined }

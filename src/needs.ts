@@ -1,7 +1,3 @@
-/**
- * Pure rule for what needs the owner: work stands still until the owner answers, decides or repairs.
- * No store, no DOM; usable on the server and in the browser. Used by the page, icon badge, notifications and inbox.
- */
 import { secretQuestion } from "./ask-risk.ts"
 import { parseBlocks, plain } from "./blocks.ts"
 import { citePreview } from "./cite.ts"
@@ -41,7 +37,6 @@ const inboxUrl = (id: string) => `/#inbox/${encodeURIComponent(id)}`
 
 export function settlesAsk(answer: Message, ask: Message, byId: ReadonlyMap<string, Message>): boolean {
   if (answer.project !== ask.project) return false
-  // Private requests never use the shared project-answer receipt or implicit chat settlement.
   if (ask.notice) {
     return ask.notice.kind === "request" && answer.from === "you" && !answer.projectAnswerTo
       && !answer.hops && !answer.other && answer.at > ask.at && answer.re?.from === "god"
@@ -61,7 +56,6 @@ const TITLE_MAX = 90
 const BODY_MAX = 300
 const ANSWER_MAX = 30
 const NOTICE_PREFIXES = Object.keys(RULE.notice).sort((a, b) => b.length - a.length) as (keyof typeof RULE.notice)[]
-
 
 function clipWord(text: string, max: number): string {
   const s = oneLine(text)
@@ -158,7 +152,6 @@ export function questNeedKind(
 }
 
 const NEEDED = { plan: "go", ready: "push", stuck: "again", model: "model" } as const
-/** Whether this quest waits for the one who looks: for the owner, or for a member only when they may do what it waits for. */
 export function needsYou(
   q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "events" | "anyway" | "behind" | "behindStopped" | "questions" | "help" | "may">>,
   now = Date.now(),
@@ -188,13 +181,11 @@ function questNeedAt(q: Quest, kind: QuestNeedKind, messageById?: Map<string, Me
   return q.events?.findLast(e => e.what === want)?.at ?? q.at
 }
 
-// Only an explicit end (as in openWait) proves time spent clear. Retries keep the last return marker.
 function ownerCycle(q: Quest): string {
   let owner = false, cycle = ""
   let ended: number | undefined
   for (const e of q.events ?? []) {
     if (e.what === "waits") {
-      // A change of cause continues the same wait until it explicitly ends.
       if (e.cause !== "owner") continue
       owner = true
       if (ended !== undefined && e.at - ended >= 8 * 60 * 60_000) cycle = `:${e.at}`
@@ -266,14 +257,9 @@ export type OpenNeedsInput = {
   projects: readonly Project[]
   users: readonly User[]
   settings?: Settings
-  /** Somebody who is not the owner: then only what waits for them, their own wishes and what the God asks them. */
   member?: string
 }
 
-/**
- * All open items that currently need the owner, or with `member` that one, oldest first.
- * Excludes archived workspaces, and what the God asks a member. Reads every yes/no decision from RULE.
- */
 export function openNeeds(x: OpenNeedsInput): Need[] {
   const out: Need[] = []
   const projectById = new Map(x.projects.map(p => [p.id, p]))
@@ -287,7 +273,6 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
     m.from === "you" && !m.wake && !m.habit && !m.todo && !m.back && !(m.by && projectById.has(m.by))
   const wsName = (projectId: string) => oneLine(projectById.get(projectId)?.name ?? "") || "Ichor"
 
-  // 1. Quests: plan, ready, stuck, model, owner
   const roomWaitQuestAts: number[] = []
   const roomWaitOf = new Map<string, number>()
   const titleMaps = new Map<string, Map<number, string>>()
@@ -385,7 +370,6 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
     }
   }
 
-  // 2. Money: rented servers need owner action while renting is on, not halted, and a quest waits for a server
   if (!x.member && RULE.doc.settings.yes && x.settings?.rent.on && !x.settings.rent_state?.halted && x.settings.rent_state?.owner === true && roomWaitQuestAts.length > 0) {
     const rs = x.settings.rent_state
     const why = oneLine(rs.why ?? "")
@@ -403,7 +387,6 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
     })
   }
 
-  // The same for one workspace: its own limit of a month, or its own key that Agent 37 refuses.
   if (!x.member && RULE.doc.settings.yes && x.settings?.rent.on && !x.settings.rent_state?.halted) {
     for (const [project, at] of roomWaitOf) {
       const s = x.settings.rents?.[project]?.state
@@ -421,9 +404,7 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
     }
   }
 
-  // 3. Messages: open God questions (asks === true) and unread notes (failed open notes + owner waits with about)
   if (RULE.doc.message.yes && x.messages.length > 0) {
-    // Group person messages per chat in chronological order for fast settling & last-person checks.
     const personByChat = new Map<string, Message[]>()
     for (const m of messageById.values()) {
       const status = messageById.get("status-" + m.id)
@@ -444,9 +425,7 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
       if (m.notice && (m.from !== "god" || m.ownerOnly !== true || m.notice.kind !== "request"
         || m.asks !== true || m.to || m.about || m.other)) continue
 
-      // The God read a complete wish. Linking it to saved work is a technical task.
       if (awaitingLink(m)) continue
-      // Unread failed person note
       if (isPerson(m) && m.note === "open" && m.state === "failed") {
         if (x.member && m.by !== x.member) continue
         const ws = wsName(m.project), whose = x.member || isOwnerUser(m.by) ? "your message" : "a message"
@@ -470,7 +449,6 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
       const ruleNotice = noticeEntry(m.id)
       if (ruleNotice && !ruleNotice.yes) continue
 
-      // Unread owner wait about an open note
       if (m.about) {
         if (x.member) continue
         const target = messageById.get(m.about)
@@ -487,11 +465,9 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
         continue
       }
 
-      // Start fresh retires ordinary questions, while open notes above still need attention.
       const fresh = projectById.get(m.project)?.fresh?.at(-1)?.at
       if (fresh !== undefined && m.at < fresh) continue
       const chatPeople = personByChat.get(m.project) ?? []
-      // What the God asks a member waits for that member. A scoped answer remains accepted across role changes.
       const to = m.to && !isOwnerUser(m.to) ? m.to : undefined
       if (to ? to !== x.member : x.member && !projectById.get(m.project)?.projectOwner) continue
       if (chatPeople.some(o => settlesAsk(o, m, messageById) && (to ? o.by === to : o.projectAnswerTo === m.id || isOwnerUser(o.by)))) continue

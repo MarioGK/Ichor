@@ -14,7 +14,6 @@ export function validCiteTime(at: unknown): at is number {
   return typeof at === "number" && Number.isInteger(at) && Math.abs(at) <= 8_640_000_000_000_000
 }
 
-/** A legacy card can borrow the source time for display and navigation, never for storage. */
 export function messageSourceAt(c: TimedCite, messages?: CiteMessages): number | undefined {
   if (!c.message) return
   if (validCiteTime(c.sourceAt)) return c.sourceAt
@@ -23,7 +22,6 @@ export function messageSourceAt(c: TimedCite, messages?: CiteMessages): number |
   return validCiteTime(at) ? at : undefined
 }
 
-/** Keep the saved words (including UTC in prompts) separate from the viewer's clock. */
 export function citeLabel(c: TimedCite, messages?: CiteMessages): string {
   const label = c.where ?? ""
   if (!label) return label

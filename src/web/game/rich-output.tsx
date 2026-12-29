@@ -24,8 +24,6 @@ function StaticPreview({ text }: { text: string }) {
   </div>
 }
 
-/** Keep both views local to their message. Closing a fetched report or
- * losing access also unmounts its expanded sheet. */
 export default function RichOutput({ format, code, children }: OutputProps) {
   const id = useId()
   const [view, setView] = useState("preview")

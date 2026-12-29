@@ -1,6 +1,3 @@
-/**
- * Private workspace priorities and decision-first quest summary for the Quest Board.
- */
 import { isOwner } from "../../../rights.ts"
 import { eta, say, shownQuestions, usual, type QuestEta } from "../../../status.ts"
 import { isDue, openTodos } from "../../../todowords.ts"
@@ -37,7 +34,6 @@ function shortEtaSeenInfo(est: QuestEta | undefined, questId: string) {
 
 function priorityGroupRank(q: Quest, hasQuestion: boolean, needsDecision: boolean): number {
   if (hasQuestion) return 0
-  // Model, plan and release decisions share one group, newest quest number first.
   if (needsDecision) return 1
   if (q.state === "stuck") return 6
   if (q.state === "judging") return 7
@@ -48,11 +44,6 @@ function priorityGroupRank(q: Quest, hasQuestion: boolean, needsDecision: boolea
   return 10
 }
 
-/**
- * Selects up to `limit` open quests for `project` in decision-first order:
- * open questions, needs-you decisions (model pick, plan ready, ready for live),
- * stuck, running, waiting, then planned. Excludes delivered, stopped, and other workspaces.
- */
 export function importantQuests(
   project: Project,
   quests: readonly Quest[],
@@ -206,7 +197,6 @@ export type WorkspacePrioritiesViewProps = WorkspacePrioritiesProps & {
   now?: number
 }
 
-/** Pure view (props in, no live store) for SSR verification and board rendering. */
 export function WorkspacePrioritiesView({
   project,
   quests,

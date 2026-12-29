@@ -1,4 +1,3 @@
-/** Keep the shipped stylesheet ready for Bun, including in development. */
 import { compile } from "tailwindcss"
 
 export const iconStyles = Bun.file(new URL("../src/web/icons.css", import.meta.url))

@@ -1,8 +1,3 @@
-/**
- * Compact persistent journal of feed sequence numbers, changed keys and deletions.
- * Stored at `$ICHOR_HOME/feed-log.json` when `ICHOR_HOME` is set; otherwise purely in memory.
- * Keeps `epoch` stable across restarts so returning pages get small deltas instead of full resyncs.
- */
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { kinds } from "./schema.ts"
@@ -46,7 +41,6 @@ export const emptyFeedLog = (epoch = newEpoch()): FeedLogState => ({
   hashes: new Map(),
 })
 
-/** Returns the journal path when explicitly given a dir or when `ICHOR_HOME` is set. */
 export function feedLogPath(dir?: string): string | undefined {
   const base = dir ?? process.env.ICHOR_HOME
   if (!base || !base.trim()) return undefined
@@ -123,7 +117,6 @@ function parsePersisted(raw: unknown): FeedLogState | undefined {
   return { epoch, seq, forgotten: floor, changed: keptChanged, gone: keptGone, hashes }
 }
 
-/** Loads and validates `$ICHOR_HOME/feed-log.json`, falling back safely to a fresh ephemeral state. */
 export function loadFeedLog(dir?: string): FeedLogState {
   const path = feedLogPath(dir)
   if (!path) return emptyFeedLog()
@@ -136,7 +129,6 @@ export function loadFeedLog(dir?: string): FeedLogState {
   }
 }
 
-/** Produces a compact, capped snapshot safe to write to disk while keeping `missed()` sound. */
 export function serializeFeedLog(state: FeedLogState): PersistedFeedLog {
   let floor = state.forgotten
   const gone = state.gone.length > GONE_CAP ? state.gone.slice(-GONE_CAP) : state.gone.slice()
@@ -177,7 +169,6 @@ export function serializeFeedLog(state: FeedLogState): PersistedFeedLog {
   }
 }
 
-/** Atomically writes the snapshot to disk (`tmp` + `renameSync`). Returns false if skipped or failed. */
 export function writeFeedLog(state: FeedLogState, dir?: string): boolean {
   const path = feedLogPath(dir)
   if (!path) return false
@@ -193,8 +184,6 @@ export function writeFeedLog(state: FeedLogState, dir?: string): boolean {
     return false
   }
 }
-
-// --- Debounced persistence for the active process feed ---
 
 let source: (() => FeedLogState) | undefined
 let dirty = false
@@ -217,7 +206,6 @@ export function markFeedLogDirty(dir?: string) {
   if (typeof timer === "object") (timer as { unref?(): void }).unref?.()
 }
 
-/** Immediately writes any pending feed-log changes to disk (safe for graceful shutdown). */
 export function flushFeedLog(dir?: string): boolean {
   if (timer) {
     clearTimeout(timer)

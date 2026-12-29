@@ -1,4 +1,3 @@
-/** Step 4, side by side: the queue of checks that Seraphim work off while the Angel of the quest leads. Only free room is used. */
 import { FLASH_BRANCH, FLASH_CORRECTION, FLASH_REVIEW_MINUTES, FLASH_REVIEW_NOW } from "../angel-review.ts"
 import { unheard } from "../ask.ts"
 import { HOUR } from "../clock.ts"
@@ -26,27 +25,23 @@ import { reviewed, reviewScope, verifiedObservations, type Reviewed } from "./re
 import { answersCheck, CHECKS_MOST, leadText, nextText, plan, readCheck, seraphText, verdictText } from "./seraph-plan.ts"
 import { agent, groupReview, halt, over, patientAnswer, runSince, tellRun } from "./threads.ts"
 
-/** So often a start with an unknown end is looked for again. */
 const LAUNCHES = 3
-/** After this the Angel does not wait for it any more. */
+
 const UNKNOWN_MS = 10 * 60_000
-/** How many checks a review may have, and how long a refused start waits. A trial compares both ends. */
+
 export const seraphLimit = { most: CHECKS_MOST, againMs: 5_000 }
 
-/** The same version, round and added work. For Ichor itself also the same proof. */
 export function reviewKey(p: Project, q: Kept): string | undefined {
   if (!q.commit) return
   if (needsIchorTypecheck(p)) return candidate(q)
   return JSON.stringify([q.id, q.round, q.commit, q.reviewTask, reviewCommits(q)])
 }
 
-/** The review of exactly this version, with at least one check beside the Angel. */
 export function liveReview(p: Project, q: Kept): Review | undefined {
   const r = reviewOf(q)
   return r && !r.over && r.checks.length && r.key === reviewKey(p, q) ? r : undefined
 }
 
-/** Only what this review of this version found may still change the quest: while it is judged, or while its own repair runs. */
 export function reviewCounts(p: Project, q: Kept, r: Review): boolean {
   if (p.archived || r.over || r.reviewTask !== q.reviewTask) return false
   if (q.state === "judging") return r.key === reviewKey(p, q)
@@ -54,9 +49,6 @@ export function reviewCounts(p: Project, q: Kept, r: Review): boolean {
     && JSON.stringify(reviewCommits(q)) === JSON.stringify(r.commits)
 }
 
-// --- The plan ---
-
-/** What changed since the base, and since the last review when that is still part of the branch. */
 async function measure(p: Project, q: Kept) {
   const multi = isMultiRepoQuest(p, tasksOf(q), q)
   const repos = multi ? questTouchedRepos(p, tasksOf(q), q) : [undefined]
@@ -91,7 +83,6 @@ printf '@end'`, { COMMIT, PRIOR }, false, r)
   return { full: got.flatMap(g => g?.full ?? []), since: !multi ? got[0]?.since : undefined, same: !multi && !!got[0]?.same, measured: !multi ? !!got[0] : got.some(Boolean), missing }
 }
 
-/** Makes the plan of this review once and keeps it, also when the Angel is replaced. A short look and a look at a join have none. */
 export async function openReview(p: Project, q: Kept): Promise<{ lead?: string }> {
   const key = reviewKey(p, q), had = liveReview(p, q)
   if (had) return { lead: leadText(had, had.notes ?? []) }
@@ -109,7 +100,7 @@ export async function openReview(p: Project, q: Kept): Promise<{ lead?: string }
   const done = new Set(last?.areas), fresh_ = new Set((delta ?? []).map(f => f.path))
   const made = plan({
     wishes, known, changed: delta ?? full, most: seraphLimit.most,
-    // An area that no check finished last time is still open, also where the repair did not touch it.
+
     also: last ? full.filter(f => !fresh_.has(f.path) && !done.has(areaOf(f.path) ?? "")) : [],
     repos: multi ? questTouchedRepos(p, tasksOf(now), now).sort((a, b) => Number(!!b.primary) - Number(!!a.primary)).map(r => r.id) : [],
   })
@@ -123,14 +114,12 @@ export async function openReview(p: Project, q: Kept): Promise<{ lead?: string }
   save("quest", { ...now, ...(!multi && measured && now.reviewed && !last && { reviewed: undefined }), review: {
     key, commit: now.commit!, round: now.round, ...(now.reviewTask !== undefined && { reviewTask: now.reviewTask }), mine: made.mine,
     commits: reviewCommits(now), notes, reuse: !!last,
-    // Never a number that an older review used: its thread would be found again with its old answer.
+
     first: Math.max(((now.starts ?? 0) + 1) * 100, (before?.first ?? 0) + 100),
     started: Date.now(), files: made.files, lines: made.lines, checks: made.checks,
   } } as Kept)
   return { lead: leadText(made, notes) }
 }
-
-// --- What is kept ---
 
 const put = (id: string, key: string, change: (r: Review, q: Kept) => Partial<Kept> | undefined) => {
   const q = get("quest", id) as Kept | undefined, r = q && reviewOf(q)
@@ -144,7 +133,6 @@ const putCheck = (id: string, key: string, check: string, to: Partial<Check> | (
     return next && { ...more, review: { ...r, checks: r.checks.map(x => x.id === check ? { ...x, ...next } : x) } }
   })
 
-/** Ends what still checks. Nothing of it counts any more. */
 export function stopReview(q: Quest) {
   const now = fresh(q), r = now && reviewOf(now)
   if (!now || !r || r.over) return
@@ -157,9 +145,9 @@ export const checkFindings = (a: CheckAnswer, model: string) =>
   (isFlash(model) ? flashFindings(a) : [...readRawFindings(a), ...readMissingAsked(a.asked)]) ?? []
 const musts = (c: Check) => c.state === "done" && c.answer && c.run ? checkFindings(c.answer, c.run.model).filter(f => f.weight === "must") : []
 const blocked = (r: Review) => r.checks.some(c => !c.taken && musts(c).length > 0)
-/** One of them saw a blocker that no repair has yet. No new Angel is needed for that. */
+
 export const blockerWaits = (p: Project, q: Kept) => { const r = liveReview(p, q); return !!r && blocked(r) }
-/** The repairs are done, but a blocker that came in last has no task yet. */
+
 export const lateBlocker = (p: Project, q: Kept) => { const r = reviewOf(q); return !!r && reviewCounts(p, q, r) && blocked(r) }
 
 function references(raw: unknown): string[] {
@@ -167,14 +155,13 @@ function references(raw: unknown): string[] {
   return Array.isArray(raw) && raw.every(id => typeof id === "string") ? raw : [""]
 }
 
-/** What was seen in this review, for the Angel that looks at the next version. */
 export function seenIn(q: Kept, r: Review): Reviewed | undefined {
   const wishes = prompts.wishesOf(q)
   const good = r.checks.filter(c => c.kind !== "lead" && !c.repo && c.state === "done" && c.answer?.passed === true &&
     !c.answer.unsure.length && answersCheck(c, c.answer) && !musts(c).length)
   type Row = { of?: unknown; there?: unknown; saw?: unknown; proof?: unknown; proofs?: unknown }
   const lead = (r.part?.passed === true && !r.part.unsure.length ? r.part.asked : []) as Row[]
-  // Only the wishes assigned to a check (or to the lead part) can be answered by it. A check's extra rows are not evidence.
+
   const rows: Row[] = [
     ...lead.filter(x => typeof x?.of === "number" && r.mine.includes(x.of as number)),
     ...good.flatMap(c => (c.answer!.asked as Row[]).filter(x => typeof x?.of === "number" && c.wishes.includes(x.of as number))),
@@ -188,7 +175,7 @@ export function seenIn(q: Kept, r: Review): Reviewed | undefined {
   const prior = q.reviewed && (q.reviewed.commit === r.commit || r.reuse !== false) ? q.reviewed : undefined
   const same = prior?.commit === r.commit
   const old = same ? prior : undefined
-  // On a newer commit, carry an earlier wish observation only while its cited proof still verifies for this version.
+
   const carried = prior && !same ? [...verifiedObservations({ ...q, reviewed: prior }, wishes).values()].filter(x => x.proofs.length > 0) : []
   const seen: Reviewed["seen"] = []
   const addSeen = (x: Reviewed["seen"][number]) => { if (!seen.some(y => y.wish === x.wish)) seen.push(x) }
@@ -198,12 +185,9 @@ export function seenIn(q: Kept, r: Review): Reviewed | undefined {
   return { ...now, seen, areas: [...new Set([...(prior?.areas ?? []), ...good.flatMap(c => c.areas)])] }
 }
 
-// --- The queue ---
-
 const starting = new Set<string>(), refused = new Map<string, number>()
 const slot = (id: string, c: Pick<Check, "id">) => `${id} ${c.id}`
 
-/** A Seraph for a check that waits. It takes no place that the next Angel or builder of anybody would need. */
 async function begin(p: Project, q: Kept, r: Review, c: Check) {
   const key = r.key, ichor = needsIchorTypecheck(p)
   const current = () => {
@@ -216,18 +200,17 @@ async function begin(p: Project, q: Kept, r: Review, c: Check) {
     base: reviewBase(p, q), media: q.media, noteText: (q.words ?? []).join("\n"), forceWords: true,
     review: async model => {
       const flash = isFlash(model), proofs = await reviewProofs(p, q, flash)
-      // Kept before it is sent: after a crash the same branch finds the thread again.
+
       putCheck(q.id, key, c.id, x => ({ launch: (x.launch ?? 0) + 1 }))
       const scope = [seraphText(c, r.commit, r.commits), reviewScope(q, prompts.wishesOf(q), isMultiRepoQuest(p, tasksOf(q), q))].filter(Boolean).join("\n")
       return { branch: `${branchOf(q)}${flash ? FLASH_BRANCH : "-judge-"}${r.first + Number(c.id.slice(1)) * 10 + c.tries}`, message: files => reviewPrompt(p, q, { model, files, proofs, scope, seraph: true }) }
     },
   })
-  // No room says nothing about an earlier start.
+
   if ("wait" in run) { putCheck(q.id, key, c.id, { launch: c.launch }); refused.set(q.id, Date.now()); return }
   if (!current() || !putCheck(q.id, key, c.id, { state: "busy", run, launch: undefined }, { threads: withThread(fresh(q), run.thread) })) void t3.retireReview(run)
 }
 
-/** The heaviest check that waits goes on in the thread of a Seraph that has just finished: it knows the change already. */
 async function goOn(p: Project, id: string, key: string, run: Run) {
   const q = get("quest", id) as Kept | undefined, r = q && reviewOf(q)
   if (!q || !r || r.key !== key || r.verdict || !reviewCounts(p, q, r)) return
@@ -260,7 +243,6 @@ function dispatch(p: Project, q: Kept, r: Review) {
   }
 }
 
-/** Every quest with a review, whatever step it is in: a stopped or changed quest ends its checks here. */
 export function seraphTick(once: (key: string, f: () => unknown) => void) {
   for (const q of all("quest") as Kept[]) {
     const r = reviewOf(q)
@@ -290,7 +272,7 @@ async function look(p: Project, q: Kept, r: Review, c: Check) {
   const seen = await patientAnswer(run, {
     flashReview: flash, requireFresh: true, correctionGuard: current,
     followUp: flash ? `${FLASH_CORRECTION}${lead ? "" : ` Keep "tried" and "unsure".`}` : undefined,
-    // An answer that says what is unsure is complete. The Angel settles it.
+
     answer: text => {
       const a = t3.answer<Record<string, unknown>>(text), got = a && readCheck(a)
       if (!a || !got) return false
@@ -316,21 +298,18 @@ async function look(p: Project, q: Kept, r: Review, c: Check) {
   const must = !!answer && checkFindings(answer, run.model).some(f => f.weight === "must")
   const complete = !!answer && answersCheck(c, answer)
   if (answer && (must || complete || answer.unsure.length || lead)) {
-    // A wish that was left out is open, never there.
+
     const unsure = must || complete || lead || answer.unsure.length ? answer.unsure : [`Check ${c.id} is not complete.`]
     if (set({ state: "done", answer: { ...answer, unsure }, run: ended })) await goOn(p, q.id, r.key, ended)
     return
   }
-  // Another one tries it once. What nobody can answer goes to the Angel.
+
   const why = seen.lost || seen.gone ? "The Seraph is gone." : "It gave no usable answer."
   if (c.tries < 1 && !lead) set({ state: "waiting", tries: c.tries + 1, run: undefined, told: undefined, why, past: [...(c.past ?? []), ended] })
   else set({ state: "lost", why, run: ended })
   if (seen.state !== "done") void t3.retireReview(run)
 }
 
-// --- What they found ---
-
-/** A blocker starts its repair at once. The others go on looking at the version that they have. */
 async function use(p: Project, id: string) {
   for (;;) {
     const q = get("quest", id) as Kept | undefined, r = q && reviewOf(q)
@@ -350,16 +329,16 @@ async function use(p: Project, id: string) {
       if (!await addLate(p, q, checkFindings(c.answer!, c.run!.model), r.round, take, current("working"))) return
       continue
     }
-    // While the Angel talks with the owner, or has words to hear, nothing is taken from it.
+
     const lead = q.judge
     if (q.questions?.some(x => x.state === "open") || (lead && (lead.ended || unheard(q, lead).length))) return
-    // The Angel has not given its verdict, so no earlier blocker is closed by this.
+
     const applied = applyFindings(q.findings, checkFindings(c.answer!, c.run!.model), q.round, new Set(), false)
     if (!applied.musts.length) return
     const answered = lead && r.part?.thread === lead.thread && r.part.started === lead.started
     const note = (now: Kept): Partial<Kept> => {
       const next = take(now), live = next.review!
-      // It goes on with its own part as one of the others.
+
       if (lead && !answered) live.checks = [...live.checks, { id: "A", kind: "lead", what: "the whole", wishes: r.mine, areas: [], files: [], weight: 0, tries: 0, state: "busy", run: lead }]
       return next
     }
@@ -371,20 +350,16 @@ async function use(p: Project, id: string) {
   }
 }
 
-// --- The one verdict ---
-
-/** The Angel is done with its own part. Keeps what it saw, so that a restart does not ask again. */
 export function partDone(p: Project, q: Kept, run: Run, a: Record<string, unknown>): boolean {
   const r = liveReview(p, q), answer = readCheck(a)
   return !!r && !!answer && !!put(q.id, r.key, now => ({ review: { ...now, part: { ...answer, thread: run.thread, started: run.started } } }))
 }
 
-/** `wait` while checks run, `ask` once the Angel can be given all evidence, nothing when it has to be read. */
 export function leadStep(p: Project, q: Kept): "wait" | "ask" | undefined {
   const r = liveReview(p, q), run = q.judge
   if (!r || !run || r.part?.thread !== run.thread || r.part?.started !== run.started || unheard(q, run).length) return
   if (blocked(r) || r.checks.some(c => c.state === "busy" || starting.has(slot(q.id, c)))) return "wait"
-  // Somebody may still take what waits. When there was no room for anybody, the Angel does it itself.
+
   if (r.checks.some(c => c.state === "waiting" && (c.launch ? Date.now() - r.started < UNKNOWN_MS : !refused.has(q.id)))) return "wait"
   return "ask"
 }
@@ -401,7 +376,7 @@ export async function askVerdict(p: Project, q: Kept, guard: () => boolean) {
       })
       if (!ok) void halt(next)
     }, { guardAsk: "judge", guard })
-    // Its thread says something else now. It is read again.
+
     if (!told) forget()
   } catch (e) {
     console.warn(`Quest ${q.n}: the Angel did not get the evidence:`, message(e))
@@ -409,7 +384,6 @@ export async function askVerdict(p: Project, q: Kept, guard: () => boolean) {
   }
 }
 
-/** Set when the Angel has been given all evidence: only then its answer can be the verdict. */
 export function verdictOf(p: Project, q: Kept, run: Run): Review | undefined {
   const r = liveReview(p, q)
   return r?.verdict?.thread === run.thread ? r : undefined

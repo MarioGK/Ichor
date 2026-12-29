@@ -15,5 +15,4 @@ function View() {
     <Own s={S.deleted}><TrashList trash={trash} /></Own>
   </Section>
 }
-// Always there for the owner: with the last archived project deleted, this is the way to put it back.
 export const archived: Tab = { id: "archive", place: "ichor", name: "Archive", what: "Gods that rest, and deleted projects.", icon: "archive", who: "owner", items: S, now: s => `${away(s).length} there`, View }

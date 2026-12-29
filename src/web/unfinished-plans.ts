@@ -1,4 +1,3 @@
-/** One private directory request for all mounted plan shortcuts. Never add the result to shared documents. */
 import { useSyncExternalStore } from "react"
 import type { PlanSummary } from "../plan-draft.ts"
 import type { Project, User } from "../types.ts"
@@ -49,7 +48,6 @@ function visible(rows: PlanSummary[], scope: Scope): PlanSummary[] {
         (!scope.owner && d.projects.length !== 1) || new Set(d.projects).size !== d.projects.length ||
         !d.projects.every(id => scope.projects.has(id))) continue
     const question = typeof d.question === "string" ? d.question.trim() : ""
-    // An older server may ignore the opt-in field during a rolling update.
     const status = d.status ?? (question ? "question" : undefined)
     const title = (typeof d.title === "string" && d.title.trim()) || question
     if (!title || !status || !Object.hasOwn(planStatus, status) ||
@@ -80,15 +78,12 @@ function load(force = false, background = false) {
   if (!scope) return publish(empty)
   const clean = { ...empty, contextKey: scope.key }
   if (!background || view.contextKey !== scope.key) publish({ ...clean, loading: true })
-  // Coalesce same-turn mounts and invalidations, including React's development remount.
   queueMicrotask(async () => {
     if (request !== generation) return
     try {
       const rows = await planRequest({ action: "resume", include: "unfinished" })
       if (request === generation && planScope(useLiveStore.getState())?.key === scope.key) {
         const plans = visible(rows, scope)
-        // A turn can finish after the editor closes. Share one read across all shortcuts,
-        // keeping the open list and focus in place while the same account waits.
         if (!document.hidden && plans.some(p => p.status === "busy" || p.status === "starting")) {
           followUp = setTimeout(() => {
             if (!document.hidden) load(true, true)

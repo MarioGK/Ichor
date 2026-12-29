@@ -1,4 +1,3 @@
-/** Fill a missing Angel choice without changing a saved reviewer or its alternatives. */
 import { modelList } from "./catalog.ts"
 import { validateAngelModels } from "./angel-choice.ts"
 import { FLASH_ANGEL } from "./model-sets.ts"
@@ -11,7 +10,6 @@ export function defaultAngelModels() {
   }
 }
 
-/** Only check new choices, so a catalog change cannot block unrelated settings edits. */
 export function checkAngelModels(choices: string[]) {
   if (!choices.length) return
   validateAngelModels(choices, modelList())

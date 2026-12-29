@@ -1,5 +1,3 @@
-/** Small texts of what needs the owner. Pure, no store. */
-
 export const oneLine = (s: string) => s.replace(/\s+/g, " ").trim()
 
 export function moneyTitle(why: string): string {

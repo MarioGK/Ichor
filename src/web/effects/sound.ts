@@ -1,4 +1,3 @@
-/** Web Audio sound engine for quest moments and small UI moves: sub, tone, noise and dark room through a soft limiter. */
 import { prefs, subscribePrefs } from "./prefs.ts"
 import type { MomentName, MoveFeel, Strength } from "./types.ts"
 
@@ -15,7 +14,6 @@ function curve(k: number): Float32Array<ArrayBuffer> {
 
 const loudness = (vol: number) => (Math.min(100, Math.max(0, vol)) / 100) ** 1.6
 
-/** Deterministic PRNG so offline analysis and room IR are repeatable and never harsh. */
 function mulberry32(seed: number) {
   let a = seed >>> 0
   return () => {
@@ -35,7 +33,6 @@ export type AudioChain = {
   hiss: AudioBuffer
 }
 
-/** Builds the shared warm chain (limiter, soft saturation, warm lowpass, dark room) on any BaseAudioContext. */
 export function createChain(ctx: BaseAudioContext, volume: number): AudioChain {
   const limit = ctx.createDynamicsCompressor()
   limit.threshold.value = -9
@@ -50,7 +47,6 @@ export function createChain(ctx: BaseAudioContext, volume: number): AudioChain {
   soft.curve = curve(2.0)
   soft.oversample = "4x"
 
-  // Gentle warm shelf/lowpass keeps distortion harmonics silky and prevents anything shrill above ~2.5 kHz.
   const warm = ctx.createBiquadFilter()
   warm.type = "lowpass"
   warm.frequency.value = 2200
@@ -119,14 +115,10 @@ export const MOVE_SOUND_LENGTH: Record<MoveSound, number> = {
 }
 
 export type ActiveSound = {
-  /** AudioContext timestamp when the sound finishes naturally. */
   endAt: number
-  /** Disconnects all nodes created for this sound. If `fade` is true, ramps to 0 quickly first. */
   stop: (fade?: boolean) => void
 }
 
-// A small pitch step between repeats, shared by every voice so the chord stays in tune.
-// Keep the diagnostic renders reproducible and independent of what was just played.
 const reference = { cents: 0, color: 1, attack: 1, offset: 0 }
 const previous = new Map<MoveSound | MomentName, number>()
 function variation(name: MoveSound | MomentName, range: number) {
@@ -141,7 +133,6 @@ function variation(name: MoveSound | MomentName, range: number) {
   }
 }
 
-/** Schedules a moment sound and returns a handle that cleans up every node it created. */
 export function scheduleMomentSound(
   chain: AudioChain,
   name: MomentName,
@@ -169,7 +160,6 @@ export function scheduleMomentSound(
     if (t > maxEnd) maxEnd = t
   }
 
-  // Deep sub drop with warm waveshaped harmonics so phone speakers feel it too.
   function sub(t: number, from: number, end: number, len: number, v = 0.85, dirt = 2.8) {
     const o = ctx.createOscillator()
     o.detune.value = voice.cents
@@ -194,7 +184,6 @@ export function scheduleMomentSound(
     trackEnd(t + len + 0.04)
   }
 
-  // Warm filtered sawtooth / triangle voice.
   function tone(
     t: number,
     f: number,
@@ -226,7 +215,6 @@ export function scheduleMomentSound(
     trackEnd(t + len + 0.04)
   }
 
-  // Shaped bandpassed or lowpassed noise burst from the shared noise buffer.
   function noise(
     t: number,
     len: number,
@@ -257,7 +245,6 @@ export function scheduleMomentSound(
 
   switch (name) {
     case "posted": {
-      // The blade sweeps down, strikes at 220 ms and rings as the wings open.
       noise(at, 0.22, 420, 0.26, 1560, "bandpass", true)
       sub(at + 0.22, 138, 46, 0.47, 0.58, 2.2)
       noise(at + 0.22, 0.12, 1450, 0.26, 360, "lowpass")
@@ -267,7 +254,6 @@ export function scheduleMomentSound(
       break
     }
     case "taken": {
-      // Silver blades sliding shut into a firm forged seal.
       noise(at, 0.2, 420, 0.34, 1180, "bandpass", true, 0.2)
       sub(at + 0.17, 128, 42, 0.65, 0.78, 2.8)
       tone(at + 0.17, 146.8, 0.68, 0.11, 146.8, 1080, 0.012)
@@ -276,14 +262,12 @@ export function scheduleMomentSound(
       break
     }
     case "task": {
-      // Short, quiet crimson stream into a small liquid pop.
       noise(at, 0.15, 280, 0.16, 860, "bandpass", true, 0.3)
       sub(at + 0.13, 138, 66, 0.22, 0.26, 1.4)
       tone(at + 0.13, 261.6, 0.26, 0.075, 293.7, 980, 0.01, "triangle")
       break
     }
     case "judge": {
-      // Stern solemn bronze chime & low gavel sweep.
       noise(at, 0.3, 620, 0.34, 240, "bandpass", false, 0.12)
       sub(at + 0.04, 104, 46, 0.92, 0.74, 2.5)
       tone(at + 0.04, 110, 1.1, 0.09, 108.5, 980, 0.016)
@@ -292,7 +276,6 @@ export function scheduleMomentSound(
       break
     }
     case "back": {
-      // Brittle metallic crack, descending dissonance and heavy recoil.
       noise(at, 0.14, 1320, 0.68, 360, "bandpass", false, 0.5)
       sub(at + 0.01, 138, 31, 0.9, 0.86, 3.8)
       tone(at + 0.02, 220, 0.88, 0.11, 155.6, 1180, 0.01)
@@ -302,7 +285,6 @@ export function scheduleMomentSound(
       break
     }
     case "asks": {
-      // Warm double heartbeat (lub-dub x 2) with gentle amber resonance.
       sub(at + 0.04, 86, 42, 0.3, 0.66, 2.0)
       sub(at + 0.24, 70, 38, 0.38, 0.46, 1.8)
       tone(at + 0.04, 196, 0.54, 0.085, 196, 820, 0.022, "triangle")
@@ -315,7 +297,6 @@ export function scheduleMomentSound(
       break
     }
     case "passed": {
-      // Clean rising sweep into warm open major-fifth resolution.
       noise(at, 0.25, 240, 0.24, 780, "bandpass", true, 0.35)
       sub(at + 0.14, 116, 44, 0.9, 0.7, 2.2)
       for (const [i, f] of [146.8, 220, 293.7, 369.99].entries()) {
@@ -324,7 +305,6 @@ export function scheduleMomentSound(
       break
     }
     case "delivered": {
-      // Full feast: warm rise -> deep chime chord -> resonant boom.
       tone(at + 0.04, 44, 0.78, 0.22, 110, 380, 0.42)
       noise(at + 0.04, 0.78, 160, 0.28, 860, "bandpass", true, 0.18)
 
@@ -344,7 +324,6 @@ export function scheduleMomentSound(
       break
     }
     case "level": {
-      // Ascending forged arpeggio with deep bass lift and resonant landing.
       sub(at + 0.02, 73.4, 110, 0.44, 0.54, 2.2)
       noise(at + 0.04, 0.42, 360, 0.26, 1180, "bandpass", true, 0.28)
       const notes = [146.8, 220, 293.7, 369.99, 440]
@@ -358,7 +337,6 @@ export function scheduleMomentSound(
       break
     }
     case "stuck": {
-      // Two dull, heavy downward-sagging thuds with dark minor-second groan.
       sub(at + 0.02, 98, 38, 0.52, 0.78, 3.2)
       noise(at + 0.02, 0.18, 260, 0.5, 75, "lowpass", false, 0.42)
       sub(at + 0.36, 76, 28, 0.86, 0.76, 3.6)
@@ -368,7 +346,6 @@ export function scheduleMomentSound(
       break
     }
     case "wound": {
-      // Sharp forged fracture: crisp steel nick + tight crimson drop.
       noise(at, 0.09, 1380, 0.48, 420, "bandpass", false, 0.33)
       sub(at + 0.01, 134, 42, 0.48, 0.68, 3.4)
       tone(at + 0.015, 233.1, 0.46, 0.085, 174.6, 980, 0.008)
@@ -376,7 +353,6 @@ export function scheduleMomentSound(
       break
     }
     case "healed": {
-      // Forged suture sealing shut: ascending silver draw into warm resonant fifth.
       noise(at, 0.16, 320, 0.22, 920, "bandpass", true, 0.21)
       sub(at + 0.09, 108, 55, 0.58, 0.56, 1.9)
       tone(at + 0.09, 196, 0.66, 0.08, 220, 1040, 0.014, "triangle")
@@ -384,7 +360,6 @@ export function scheduleMomentSound(
       break
     }
     case "vein": {
-      // Arterial surge filling a channel: rising liquid rush + firm seal pulse.
       noise(at, 0.22, 240, 0.26, 980, "bandpass", true, 0.41)
       sub(at + 0.15, 126, 52, 0.42, 0.54, 2.1)
       tone(at + 0.15, 164.8, 0.44, 0.078, 220, 1020, 0.012, "triangle")
@@ -392,7 +367,6 @@ export function scheduleMomentSound(
       break
     }
     case "live": {
-      // Beacon ignition: forge swell + deep iron lock + bright sustained fifth chord.
       noise(at, 0.34, 210, 0.3, 1040, "bandpass", true, 0.16)
       sub(at + 0.22, 136, 36, 1.48, 0.88, 3.0)
       for (const [i, f] of [110, 164.8, 220, 329.6].entries()) {
@@ -404,7 +378,6 @@ export function scheduleMomentSound(
       break
     }
     case "streak": {
-      // First-try streak: three crisp chained forged strikes ascending in a major triad.
       const triad = [196, 246.9, 293.7, 392]
       for (const [i, f] of triad.entries()) {
         const t0 = at + i * 0.11
@@ -461,7 +434,6 @@ export function scheduleMomentSound(
   }
 }
 
-/** Schedules a short forged UI move sound on the shared warm chain. */
 export function scheduleMoveSound(
   chain: AudioChain,
   kind: MoveSound,
@@ -529,48 +501,39 @@ export function scheduleMoveSound(
 
   switch (kind) {
     case "god":
-      // A brief gate bell. The second strike carries on small speakers.
       puff(at, 0.09, 380, 1120, 0.14)
       click(at, 156, 98, 0.18, 0.31, "sine", 490)
       click(at + 0.035, 312, 322, 0.19, 0.18, "triangle", 1250)
       break
     case "press":
-      // Crisp iron detent.
       click(at, 138, 62, 0.07, 0.34, "sine", 420)
       puff(at, 0.045, 760, 280, 0.2, 0.14)
       break
     case "switch":
-      // Tight two-step forged latch.
       click(at, 185, 240, 0.06, 0.22, "triangle", 980)
       puff(at, 0.04, 920, 460, 0.14, 0.31)
       break
     case "open":
-      // Unlatching stone/metal slide up.
       puff(at, 0.11, 280, 860, 0.2, 0.22)
       click(at + 0.02, 128, 196, 0.14, 0.24, "triangle", 920)
       break
     case "close":
-      // Seating slide down.
       puff(at, 0.09, 680, 220, 0.16, 0.44)
       click(at + 0.01, 165, 84, 0.11, 0.22, "sine", 540)
       break
     case "tick":
-      // Checklist item forge-tick.
       click(at, 260, 392, 0.09, 0.2, "triangle", 1180)
       click(at, 120, 68, 0.07, 0.24, "sine", 380)
       break
     case "send":
-      // Decisive forged dispatch impulse.
       puff(at, 0.09, 340, 1120, 0.24, 0.52)
       click(at + 0.015, 164.8, 246.9, 0.16, 0.28, "sawtooth", 960)
       click(at + 0.015, 116, 54, 0.18, 0.42, "sine", 360)
       break
     case "count":
-      // Ultra-short dry metallic tick for counting numbers.
       click(at, 310, 220, 0.045, 0.12, "triangle", 900)
       break
     case "arm":
-      // Warning metallic half-cock for two-tap danger confirm.
       click(at, 196, 138.6, 0.12, 0.26, "sawtooth", 840)
       click(at + 0.06, 146.8, 98, 0.14, 0.32, "sine", 420)
       puff(at, 0.07, 1080, 420, 0.22, 0.67)
@@ -617,7 +580,6 @@ function shortSound(ctx: BaseAudioContext, to: GainNode, nodes: AudioNode[], sou
   }
 }
 
-/** One crossing at a time. The stage owns the clock, including Wild's brief pause. */
 export function scheduleImpactCue(
   chain: AudioChain, index: number, hit: number, at: number, strength: Strength = prefs().strength,
 ): ActiveSound {
@@ -688,8 +650,6 @@ export function scheduleImpactCue(
   return shortSound(ctx, to, nodes, sources, endAt)
 }
 
-// --- Live shared chain (created lazily ONLY after sound is enabled AND a tap/key arrived) ---
-
 let shared: (AudioChain & { ctx: AudioContext }) | undefined
 let gestureSeen = false
 let unlockAttached = false
@@ -722,8 +682,6 @@ function ensureChain(): (AudioChain & { ctx: AudioContext }) | undefined {
       ctx = new AudioContext()
       shared = createChain(ctx, prefs().volume) as AudioChain & { ctx: AudioContext }
       detachUnlock()
-      // The lazy loader can unlock on pointerdown before our pointerup listener.
-      // Let a cue claim the new context, then suspend an unused one either way.
       queueMicrotask(suspendAudio)
     } catch {
       void ctx?.close().catch(() => {})
@@ -733,7 +691,6 @@ function ensureChain(): (AudioChain & { ctx: AudioContext }) | undefined {
   return shared
 }
 
-/** Call inside a direct user click/key handler (Settings toggle, Offer button, sample click). */
 export function noteUserGesture() {
   gestureSeen = true
   if (prefs().sound) ensureChain()
@@ -760,7 +717,6 @@ if (typeof document !== "undefined") {
   document.addEventListener("visibilitychange", () => { if (document.hidden) stopAllSounds() })
 }
 subscribePrefs(syncSoundPrefs)
-// Only attach unlock listener at startup if sound was already saved as ON in localStorage.
 if (prefs().sound) attachUnlock()
 
 const lastMomentAt = new Map<MomentName, number>()
@@ -768,15 +724,12 @@ const lastMoveAt = new Map<MoveSound, number>()
 let soundPlayedCount = 0
 let soundCoalescedCount = 0
 
-/** Coalescing window (ms): multiple triggers of the same kind in one burst play as one sound. */
 const MOMENT_COALESCE_MS = 140
 const MOVE_COALESCE_MS = 75
 const RESUME_LIMIT_MS = 140
 
-/** Capture this before waiting for the stage, its place or an earlier scene. */
 export const soundEligible = () => gestureSeen && prefs().sound && prefs().volume > 0 && (typeof document === "undefined" || !document.hidden)
 
-/** A resume is only good for this instant. In particular, Safari can leave it pending until another tap. */
 function playNow(chain: AudioChain & { ctx: AudioContext }, length: number, schedule: (at: number) => ActiveSound, countPlayback = true) {
   const { ctx } = chain
   let inner: ActiveSound | undefined
@@ -803,7 +756,6 @@ function playNow(chain: AudioChain & { ctx: AudioContext }, length: number, sche
     chain.loud.gain.value = loudness(prefs().volume)
     inner = schedule(ctx.currentTime)
     if (countPlayback) soundPlayedCount++
-    // Also release sounds without a stage (the return lights on other pages).
     timer = setTimeout(() => handle.stop(), Math.ceil((length + .08) * 1000))
   }
   activeSounds.add(handle)
@@ -819,7 +771,6 @@ export function playImpactCue(index: number, hit: number): ActiveSound | undefin
   if (!soundEligible()) return
   const chain = ensureChain()
   if (!chain) return
-  // Keep the diagnostic count in moments. Each stroke group still gets its own cancellation handle.
   const length = hit === 0 ? .22 : hit === 2 ? .15 : .575
   return playNow(chain, length, at => scheduleImpactCue(chain, index, hit, at), hit === 0)
 }
@@ -837,7 +788,6 @@ export function playMomentSound(name: MomentName, scale = 1): ActiveSound | unde
   return playNow(chain, SOUND_LENGTH[name], at => scheduleMomentSound(chain, name, at + .015, scale))
 }
 
-/** Plays a short forged UI move sound, coalesced per kind so ten at once sound like one. */
 export function playMoveSound(kind: MoveSound, scale = 0.72, god = ""): ActiveSound | undefined {
   if (!soundEligible()) return
   const nowMs = performance.now()
@@ -849,7 +799,6 @@ export function playMoveSound(kind: MoveSound, scale = 0.72, god = ""): ActiveSo
   if (!chain) return
   lastMoveAt.set(kind, nowMs)
   const voice = variation(kind, kind === "god" ? 30 : 80)
-  // A consistent pitch for each workspace, with a small variation on each visit.
   if (god) {
     let seed = 0
     for (const ch of god) seed = (seed * 31 + ch.charCodeAt(0)) >>> 0
@@ -858,7 +807,6 @@ export function playMoveSound(kind: MoveSound, scale = 0.72, god = ""): ActiveSo
   return playNow(chain, MOVE_SOUND_LENGTH[kind], at => scheduleMoveSound(chain, kind, at + .008, scale, voice))
 }
 
-/** Plays a quick preview sound from a direct user gesture (e.g. turning sound on or adjusting volume). */
 export function playPreviewSound(name: MomentName = "taken") {
   noteUserGesture()
   if (!prefs().sound) return
@@ -880,7 +828,6 @@ export function suspendAudio() {
   }
 }
 
-/** Diagnostic snapshot used in browser checks. */
 export function audioState() {
   return {
     created: !!shared,
@@ -898,7 +845,6 @@ export function resetAudioCounters() {
   lastMoveAt.clear()
 }
 
-/** Offline render helper for verifying peak, length, and frequency distribution with OfflineAudioContext. */
 export async function renderOfflineSound(name: MomentName, volume = 100, sampleRate = 44100): Promise<Float32Array> {
   const duration = SOUND_LENGTH[name] + 0.35
   const offline = new OfflineAudioContext(2, Math.ceil(duration * sampleRate), sampleRate)
@@ -912,7 +858,6 @@ export async function renderOfflineSound(name: MomentName, volume = 100, sampleR
   return mono
 }
 
-/** Offline render helper for verifying move sounds with OfflineAudioContext. */
 export async function renderOfflineMoveSound(kind: MoveFeel, volume = 100, sampleRate = 44100): Promise<Float32Array> {
   const duration = MOVE_SOUND_LENGTH[kind] + 0.25
   const offline = new OfflineAudioContext(2, Math.ceil(duration * sampleRate), sampleRate)

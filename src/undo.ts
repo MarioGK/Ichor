@@ -1,4 +1,3 @@
-/** Looks what taking a live quest back would do. It only reads: it never commits, never pushes and leaves the clone clean. */
 import { undoRange } from "./shapes.ts"
 import { git } from "./git.ts"
 import type { Project, UndoFound } from "./types.ts"
@@ -10,14 +9,11 @@ export type UndoQuest = {
   built?: string; customers?: string; delivered?: boolean; privateSource?: boolean
 }
 export type UndoRange = { base: string; tip: string }
-/** taken: it was taken back since then; it is handed over only so that its commits are known, is never named and covers no file. */
 export type UndoLater = UndoQuest & { earlier?: UndoRange[]; builds?: boolean; taken?: boolean }
-/** One that went live together with it and stays. `tip`: its own last commit, or the joined one when that is not known. */
 export type UndoKeep = { base?: string; tip?: string; joined: boolean }
 export type UndoLook = { wait: string } | { taken: string } | { found: UndoFound; from?: string; tip?: string }
 
 const NEWER = 5
-/** A value of the environment must stay small, so only the newest later quests are compared by their files. */
 const COMPARED = 800
 const FILES = 200
 const FILE_BYTES = 16 * 1024
@@ -29,15 +25,12 @@ const rev = (x: string | undefined) => {
   return /^[0-9a-f]{7,64}$/i.test(s) ? s : ""
 }
 
-/** Keep only complete ranges. A tip alone could include unrelated work on main. */
 export function rememberRange(q: UndoLater): UndoRange[] | undefined {
   const base = rev(q.base), tip = rev(q.tip)
   if (!base || !tip || base === tip || q.earlier?.some(r => r.base === base && r.tip === tip)) return q.earlier
   return [...(q.earlier ?? []), { base, tip }]
 }
 
-// Only Git's object names and numbers come in; only object names, numbers, words and base64 go out, so that
-// no file name and no line of a diff can look like an answer of the script.
 const LOOK = `export GIT_LITERAL_PATHSPECS=1
 git clean -fdq 2>/dev/null || true
 tmp=$(mktemp -d)
@@ -209,7 +202,6 @@ echo "@done"
 
 const text = (x: string) => Buffer.from(x, "base64").toString("utf8")
 
-/** The added and removed lines of one file's diff, without their + or -. */
 function changed(diff: string): string[] {
   const lines: string[] = []
   let inside = false
@@ -230,7 +222,6 @@ export async function lookUndo(p: Project, q: UndoQuest, later: readonly UndoLat
     .filter(x => x.base && x.tip)
     .slice(-COMPARED)
 
-  // Keep a separate bounded value so repairs never displace a current file comparison.
   const repairs = later.flatMap(x => x.earlier ?? [])
   const earlier = repairs
     .map(x => ({ base: rev(x.base), tip: rev(x.tip) }))
@@ -277,7 +268,6 @@ export async function lookUndo(p: Project, q: UndoQuest, later: readonly UndoLat
   const found: UndoFound = {
     main,
     can,
-    // A change made outside of a quest has no number and comes last; it must not fall off the list unseen.
     newer: newer.length > NEWER && !newer.at(-1)!.n ? [...newer.slice(0, NEWER - 1), newer.at(-1)!] : newer.slice(0, NEWER),
     ...(newer.length > NEWER && { more: newer.length - NEWER }),
     ...undoTouches(files, whole),

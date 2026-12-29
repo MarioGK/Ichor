@@ -1,7 +1,3 @@
-/**
- * Drop-in Chat coordinator component using granular Zustand selectors,
- * React 19 `useTransition`, and modular hooks under `./use-chat-*.ts`.
- */
 import {
   useCallback,
   useLayoutEffect,

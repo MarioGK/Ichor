@@ -1,4 +1,3 @@
-/** Read only the turn's authorized snapshot. Nothing here imports the order handlers or the worker runtime. */
 import { AGENT_GB, memoryHeadroom } from "../agent-memory.ts"
 import { effectiveRental, globalRental, rentFields, workspaceRental } from "../fleet-change.ts"
 import { hourly, SHAPES, TYPES } from "../rent-sizes.ts"

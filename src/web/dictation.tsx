@@ -1,5 +1,3 @@
-/** One lasting dictation button for each field. The composer places it beside Send
- * and can ask the current take to finish before submitting the message. */
 import { Button } from "./game/kit.tsx"
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react"
 import { isOwner } from "../rights.ts"
@@ -16,26 +14,16 @@ import { drop, level, markTextHandled, start, stop, taken, undo, useVoice, useWa
 export type RecordingMeta = { takeId: string; seconds?: number; peaks?: number[] }
 export type RecordingResult = { ok: boolean; text?: string; aborted?: boolean } | void
 export type DictationProps = {
-  /** Stable key for this field (e.g. chat key, "quest <id> change", "tavern <project>"). */
   field: string
-  /** Workspace used for vocabulary, /voice, and /voice/right. */
   target: Target | (() => Target)
-  /** Current text in the field. */
   value: string
-  /** Updates the field text. */
   onChange: (text: string) => void
-  /** Ref to the field's textarea so new words go to the cursor without overwriting. */
   textarea: RefObject<HTMLTextAreaElement | null>
-  /** Resolve Send only while this recording is still attached and ready. */
   sendForTake?: (takeId: string) => (() => void) | undefined
   around?: (button: ReactNode, voiceBusy: boolean) => ReactNode
-  /** Offer a separate voice message action when automatic recognition must wait. */
   recordingOnly?: boolean
-  /** Optional attachment handler for fields that hold files (such as Composer). */
   onRecording?: (blob: Blob, name: string, voice: "done" | "later" | "audio" | undefined, meta?: RecordingMeta) => Promise<RecordingResult> | RecordingResult
-  /** True on the primary message composer so desktop shortcut targets it when no field has focus. */
   primary?: boolean
-  /** When true, the caller renders <VoiceOffer field={field} /> outside a closing form. */
   hideOffer?: boolean
 }
 
@@ -47,8 +35,6 @@ const RIGHT_TIMEOUT_MS = 6_000
 
 const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || "")
 const SHORTCUT_TEXT = IS_MAC ? "Cmd+Shift+Space" : "Ctrl+Shift+Space"
-
-// --- Refused word-list offers (persisted per device) ---
 
 function readRefused(): Set<string> {
   try {
@@ -75,8 +61,6 @@ function refusePair(heard: string, word: string) {
     localStorage.setItem(REFUSED_KEY, JSON.stringify(list))
   } catch {}
 }
-
-// --- Per-target vocabulary cache (loaded early via GET /voice/words) ---
 
 type WordsEntry = { words: Word[]; ver: number; pending?: Promise<Word[]> }
 const wordsCache = new Map<string, WordsEntry>()
@@ -126,8 +110,6 @@ async function fetchWords(t: Target): Promise<Word[]> {
   wordsCache.set(key, { words: cur?.words ?? [], ver, pending })
   return pending
 }
-
-// --- Active word offers per field (survives submit / form close) ---
 
 export type ActiveOffer = { heard: string; word: string; key: string }
 const offersByField = new Map<string, ActiveOffer>()
@@ -187,8 +169,6 @@ export function VoiceOffer({ field }: { field: string }) {
   </div>
 }
 
-/** The spoken side of "Change something" and "Add something", the same wherever a quest shows them.
- *  A recording that still waits opens its form again. */
 export function useQuestVoice(q: Quest, write: "change" | "add" | null | undefined, open: (mode: "change" | "add") => void, changes: boolean, adds: boolean) {
   const meId = useLiveStore(s => s.me?.id)
   const changeField = `quest ${q.id} change`, addField = `quest ${q.id} add`
@@ -201,8 +181,6 @@ export function useQuestVoice(q: Quest, write: "change" | "add" | null | undefin
   }, [write, changes, adds, change, add])
   return { field: write === "change" ? changeField : addField, target, offers: <><VoiceOffer field={changeField} /><VoiceOffer field={addField} /></> }
 }
-
-// --- Mounted field registry for keyboard shortcut, open-field tracking, send-early, and notifySent ---
 
 type FieldEntry = {
   id: number
@@ -236,12 +214,10 @@ function isFieldOpen(field: string): boolean {
 function onGlobalKeyDown(e: KeyboardEvent) {
   if (!entries.size) return
 
-  // Escape cancels an active recording (capture phase so it doesn't close forms or navigate away).
   if (e.key === "Escape") {
     for (const entry of entries.values()) {
       if (entry.isRecording()) {
         e.preventDefault()
-        // Sheet dismissal also listens on window in capture, so stop this key here.
         e.stopImmediatePropagation()
         entry.cancel()
         return
@@ -250,11 +226,9 @@ function onGlobalKeyDown(e: KeyboardEvent) {
     return
   }
 
-  // Ctrl+Shift+Space (Cmd+Shift+Space on Mac) toggles dictation for the focused field, else primary message field.
   const mod = IS_MAC ? (e.metaKey && !e.ctrlKey) : (e.ctrlKey && !e.metaKey)
   if (!mod || !e.shiftKey || e.altKey || (e.code !== "Space" && e.key !== " ")) return
 
-  // If any field is currently recording, stop it.
   for (const entry of entries.values()) {
     if (entry.isRecording()) {
       e.preventDefault()
@@ -264,7 +238,6 @@ function onGlobalKeyDown(e: KeyboardEvent) {
   }
 
   const activeEl = document.activeElement
-  // A modal editor owns its shortcut, even when focus is on a control in the dialog.
   const dialog = activeEl?.closest('[role="dialog"][aria-modal="true"]')
   let chosen: FieldEntry | undefined
   if (activeEl) {
@@ -305,7 +278,6 @@ function syncShortcutListener() {
   }
 }
 
-/** True if this take owns the Send press, including a second press to skip the wait. */
 export function sendWhenSpoken(field: string, unchanged: (takeId: string) => boolean): boolean {
   for (const entry of entries.values()) {
     if (entry.field === field) return entry.sendWhenSpoken(unchanged)
@@ -313,7 +285,6 @@ export function sendWhenSpoken(field: string, unchanged: (takeId: string) => boo
   return false
 }
 
-/** Call when a field sends its text: clears fileless takes via taken() and keeps any hand-correction offer visible. */
 export function notifySent(field: string, sentText?: string) {
   let handled = false
   for (const entry of entries.values()) {
@@ -327,8 +298,6 @@ export function notifySent(field: string, sentText?: string) {
     baselineByField.delete(field)
   }
 }
-
-// --- Helpers ---
 
 function cleanDictated(raw: string): string {
   const clean = hide(raw)
@@ -348,8 +317,6 @@ function waitingSentence(why?: string): string {
   return /safe|kept/i.test(base) ? base : `${base} Your sound is safe.`
 }
 
-// --- A used-up speech service: one sentence, counted down in minutes ---
-
 function useMinutesLeft(until?: number): number {
   const [, tick] = useState(0)
   useEffect(() => {
@@ -366,8 +333,6 @@ function laterSentence(minutes: number, place?: ReactNode) {
   const about = minutes === 1 ? "1 minute" : `${minutes} minutes`
   return <>Your recording{place && <> for {place}</>} is safe, and the text comes by itself in about {about}.</>
 }
-
-// --- Moving level line drawn on <canvas> without React re-rendering per frame ---
 
 function VoiceWave({ active }: { active: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -461,8 +426,6 @@ function VoiceWave({ active }: { active: boolean }) {
 
   return <canvas ref={canvasRef} className="voice-wave" width={112} height={24} aria-hidden="true" />
 }
-
-// --- Session state for non-overwriting live text insertion & post-stop repair ---
 
 type TextSession = {
   takeId: string
@@ -572,7 +535,6 @@ export function Dictation({ field, target, value, onChange, textarea, sendForTak
     }
   }, [])
 
-  // Preload vocabulary early and refresh when owner settings words or socket hello change.
   const settingsWordsKey = useMemo(() => (settingsWords ? JSON.stringify(settingsWords) : ""), [settingsWords])
 
   useEffect(() => {
@@ -581,7 +543,6 @@ export function Dictation({ field, target, value, onChange, textarea, sendForTak
     if (!recordingOnly) void fetchWords(resolveTarget())
   }, [speech, seen, recordingOnly, hellos, settingsWordsKey, field, resolveTarget])
 
-  // Track cursor position inside the field's textarea so dictated words go where the cursor was.
   useEffect(() => {
     const el = textarea.current
     if (!el) return
@@ -602,7 +563,6 @@ export function Dictation({ field, target, value, onChange, textarea, sendForTak
     }
   }, [textarea, field, speech])
 
-  // Detect manual edits by the user (protects against overwriting & triggers word-list offer).
   useEffect(() => {
     const s = sessionRef.current
     if (s && value !== s.lastWritten) {
@@ -766,7 +726,6 @@ export function Dictation({ field, target, value, onChange, textarea, sendForTak
       }
     }
 
-    // Call POST /voice/right for fast-model polish; only apply if untouched, unsent, and same take.
     rightAbortRef.current?.abort()
     const controller = new AbortController()
     rightAbortRef.current = controller
@@ -843,7 +802,6 @@ export function Dictation({ field, target, value, onChange, textarea, sendForTak
     setUploaded(s)
   }, [runUpload, applyPostStopRepair, resolveTarget])
 
-  // Sync voice engine snapshots into field text, live screen-reader announcements, post-stop repair, and uploads.
   useEffect(() => {
     if (!voice) {
       setRetryUpload(false)
@@ -919,8 +877,6 @@ export function Dictation({ field, target, value, onChange, textarea, sendForTak
         const newlyFirm = voice.parts.slice(s.appliedFirmCount).map(p => p.text).join(" ").trim()
         if (newlyFirm) setFirmSpeak(cleanDictated(newlyFirm))
         applyPostStopRepair(voice, s, rawParts, t)
-        // Teach keeps edits independently of Send. Replaying a handled take would
-        // duplicate saved words or retry an insertion that exceeded the field limit.
         if (field.startsWith("teach ") || field === "teach.try" || field.startsWith("teach.try ")) markTextHandled(voice.id)
       } else if (!hasWords && voice.recording && voice.recording.size > 0 && onRecordingRef.current) {
         setNote("The recording is attached. No speech was heard.")
@@ -930,8 +886,6 @@ export function Dictation({ field, target, value, onChange, textarea, sendForTak
     }
   }, [voice, makeSession, resolveTarget, attachRecording, applyPostStopRepair])
 
-  // The upload removes the take from useVoice before its promise resolves. Keep
-  // the request on the session until both the attachment and final render exist.
   useEffect(() => {
     if (!pending) return
     const s = pending.session
@@ -940,7 +894,6 @@ export function Dictation({ field, target, value, onChange, textarea, sendForTak
       setPending(null)
       return
     }
-    // A press only covers the draft at that moment and its incoming speech.
     if (pending.edits !== edits.current || !pending.unchanged(s.takeId)) {
       setPending(null)
       setNote("Draft changed. Review it and press Send again.")
@@ -960,13 +913,11 @@ export function Dictation({ field, target, value, onChange, textarea, sendForTak
       return
     }
     if (voice.recordingOnly || voice.whole || !voice.recording || !voice.name) return
-    // The recorder handles speech timeouts. Only a second Send skips an in-flight request.
     if (voice.state !== "waits" && !(pending.early && voice.state === "ending")) return
     s.sentEarly = true
     void attachRecording(voice, s)
   }, [pending, voice, uploaded, tidying, attachRecording, canRecord, value])
 
-  // Actions: start, stop, cancel, undo, retry upload, toggle Raw/Tidied.
   const startRecording = useCallback((audio = false) => {
     if (!person || pending || (!audio && !speech)) return
     const current = voiceRef.current
@@ -1040,7 +991,6 @@ export function Dictation({ field, target, value, onChange, textarea, sendForTak
     if (v && s && s.takeId === v.id && s.uploadFailed) void attachRecording(v, s)
   }, [attachRecording])
 
-  // Register this field for keyboard shortcuts, open-field tracking, send-early, and notifySent.
   useEffect(() => {
     if (!canRecord) return
     const id = nextEntryId++
@@ -1071,9 +1021,7 @@ export function Dictation({ field, target, value, onChange, textarea, sendForTak
         const s = sessionRef.current
         if (v?.recordingOnly && s?.uploadFailed) return true
         if (!s || s.uploadFailed || v?.state === "failed") return false
-        // After taken(), only the upload callback or the final text may still be outstanding.
         if (!v && (!s.uploadStarted || (uploaded === s && !tidying && !pending))) return false
-        // Removing the recording cancels the earlier request, but a fresh press sends the remaining draft.
         if (!v && uploaded === s && !sendForTakeRef.current(s.takeId)) return false
         const revision = edits.current
         const early = pending?.session === s && pending.edits === revision && pending.unchanged(s.takeId)
@@ -1090,7 +1038,6 @@ export function Dictation({ field, target, value, onChange, textarea, sendForTak
         setToggleView(null)
         setNote("")
         rightAbortRef.current?.abort()
-        // Fileless fields (quest, tavern) keep sound on device until their text was sent, then taken().
         const v = voiceRef.current
         if (v && !onRecordingRef.current) {
           taken(v.id)
@@ -1108,7 +1055,6 @@ export function Dictation({ field, target, value, onChange, textarea, sendForTak
     }
   }, [canRecord, field, primary, owner, textarea, startRecording, stopRecording, cancelRecording, pending, uploaded, tidying])
 
-  // Pointer gestures: tap to start/stop, hold to talk, slide away to cancel; system pointercancel keeps the sound.
   const isRecording = voice?.state === "asking" || voice?.state === "on"
   const isEnding = voice?.state === "ending"
   const isWaiting = voice?.state === "waits"
@@ -1129,7 +1075,6 @@ export function Dictation({ field, target, value, onChange, textarea, sendForTak
 
   const shouldCancel = (e: ReactPointerEvent<HTMLButtonElement>, start: { startX: number; startY: number }) => {
     if (Math.hypot(e.clientX - start.startX, e.clientY - start.startY) >= SLIDE_CANCEL_PX) return true
-    // Pointer capture keeps the mic as the target even over the nearer Send button.
     const send = e.currentTarget.nextElementSibling
     if (!send?.matches("button.send")) return false
     const r = send.getBoundingClientRect()
@@ -1167,13 +1112,11 @@ export function Dictation({ field, target, value, onChange, textarea, sendForTak
   const onPointerCancel = (e: ReactPointerEvent<HTMLButtonElement>) => {
     const g = gestureRef.current
     if (!g || g.pointerId !== e.pointerId) return
-    // A pointer cancelled by the system (call, OS gesture) must NEVER lose the sound.
     gestureRef.current = null
     setSlidingCancel(false)
   }
 
   const onButtonClick = (e: React.MouseEvent<HTMLButtonElement>) => {
-    // Handle keyboard activation (Enter/Space) cleanly; pointer interactions are already handled in pointer events.
     if (e.detail !== 0) return
     if (isRecording) stopRecording()
     else startRecording()
@@ -1206,7 +1149,6 @@ export function Dictation({ field, target, value, onChange, textarea, sendForTak
     className={isRecording ? "voice-btn voice-stop" : "voice-btn"}
     ref={isRecording ? button => {
       if (!button) return
-      // Stop runs on pointerup. Suppress the synthetic click as the controls change.
       const preventClick = (e: TouchEvent) => e.preventDefault()
       button.addEventListener("touchstart", preventClick, { passive: false })
       return () => button.removeEventListener("touchstart", preventClick)
@@ -1282,8 +1224,6 @@ export function Dictation({ field, target, value, onChange, textarea, sendForTak
   </div>
 }
 
-// --- One small line in app.tsx when a waiting dictation belongs to another field ---
-
 export function WaitingVoiceBanner({ route, project, view }: { route: Route; project?: Project; view: string }) {
   const { person, speech, quests, projects } = useLiveSlice(s => ({
     person: s.me?.id ?? "",
@@ -1292,14 +1232,12 @@ export function WaitingVoiceBanner({ route, project, view }: { route: Route; pro
     projects: s.project,
   }))
   const waitingList = useWaiting(person)
-  // Re-evaluate whenever any Dictation component mounts or unmounts.
   useSyncExternalStore(
     fn => { mountedListeners.add(fn); return () => { mountedListeners.delete(fn) } },
     () => mountedVersion,
     () => 0,
   )
 
-  // Pick the first waiting/ready/ending take whose field is NOT currently open.
   const other = waitingList.find(v => {
     if (!speech && !v.recordingOnly) return false
     if (v.state === "asking" || v.state === "on") return false
@@ -1334,14 +1272,12 @@ export function WaitingVoiceBanner({ route, project, view }: { route: Route; pro
     href = p ? `#w/${p.id}/chat` : "#"
   }
 
-  // Silence unused route/view lint while keeping them as reactive triggers when navigating.
   void route
   void view
 
   const ready = other.state === "done"
   return <div className="voice-waiting-bar" role="status">
     {!ready && minutes
-      // One sentence, and all of it is the way there.
       ? <a className="voice-waiting-later" href={href}>{laterSentence(minutes, <b>{label}</b>)}</a>
       : <>
         <span>{ready ? "Something you said is ready in" : "Something you said is waiting in"}</span>

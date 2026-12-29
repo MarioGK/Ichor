@@ -1,5 +1,3 @@
-/** Workshop waits can clear on an owned machine while rentals are stopped.
- * Only fixed messages may surface verbatim, never arbitrary worker output. */
 import { PRESSURE_WAIT } from "./proof-pressure.ts"
 
 export const proofWaitSentences = {

@@ -1,4 +1,3 @@
-/* Compact dark preview of the next three proposed schedule runs inside WhenFields. */
 .run-preview {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

@@ -1,16 +1,11 @@
-/** What Ichor itself knows of the quota: how much of each kind of model is left. Pure, for the server and the page. All else is on quota.mariogk.com. */
-
 export const PROVIDERS = ["claude", "codex", "antigravity", "xai", "zai"] as const
 export type Provider = (typeof PROVIDERS)[number]
 const NAMES: Record<Provider, string> = { claude: "Claude", codex: "Codex", antigravity: "Antigravity", xai: "xAI", zai: "GLM" }
 
-/** Percent that is left, when it is full again, and how long the whole time is. */
 export type Room = { left: number; reset: number; hours: number }
-/** `key` is a hash. There is no name, no mail and no plan. */
 export type Account = { key: string; provider: Provider; off?: boolean; now?: Room; week?: Room }
 
-export type LeftOf = { /** Percent that is left, over all accounts together. */ left: number; /** When the next part comes back. */ more?: number }
-/** No account, no key, no name, no number of accounts, no plan and no money: only these fields go out. */
+export type LeftOf = {  left: number;  more?: number }
 export type MemberQuota = { at?: number; models: { id: Provider; name: string; now?: LeftOf; week?: LeftOf }[] }
 
 export function memberQuota(accounts: readonly Account[], at?: number): MemberQuota {
@@ -27,10 +22,8 @@ export function memberQuota(accounts: readonly Account[], at?: number): MemberQu
   return { ...(at !== undefined && { at }), models }
 }
 
-/** Used up before there is more, at the pace since the last time it was full. */
-export type RunsOut = { name: string; /** When nothing is left. */ at: number; more: number }
+export type RunsOut = { name: string;  at: number; more: number }
 
-/** The kind of model that ends first, or nothing when all last. It is silent when it cannot know: too early in the time, or one account that lasts. */
 export function runsOut(accounts: readonly Account[], now = Date.now()): RunsOut | undefined {
   let soonest: RunsOut | undefined
   for (const id of PROVIDERS) for (const which of ["now", "week"] as const) {
@@ -51,7 +44,5 @@ export function runsOut(accounts: readonly Account[], now = Date.now()): RunsOut
   return soonest
 }
 
-/** The one line above the frame, and whether Ichor's own login still works. */
 export type OwnerLine = { reads: boolean; spent: { name: string; until: number }[]; out?: RunsOut; last?: MemberQuota }
-/** The owner's page. The address of the frame goes to nobody else. */
-export type OwnerQuota = { url: string; /** Why the page cannot stand in the frame now. */ why?: "away" | "refused"; line: OwnerLine }
+export type OwnerQuota = { url: string;  why?: "away" | "refused"; line: OwnerLine }

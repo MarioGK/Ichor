@@ -1,4 +1,3 @@
-/* Only the dictionary loads these rules. Keep one scrolling surface on phones. */
 .st-main[data-tab="voice"] .st-grid { columns: auto }
 .st-main[data-tab="voice"] .st-row { container-type: inline-size }
 .st-main[data-tab="voice"] .st-head > h3 { font-size: var(--size-5); font-weight: 700 }

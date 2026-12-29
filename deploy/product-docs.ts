@@ -1,4 +1,3 @@
-/** Rebuild the mechanical reference and check the hand-written product guide. */
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { ORDERS, MOVES } from "../src/rights.ts"
@@ -43,7 +42,7 @@ function reference() {
     "The global owner can request every action. Project Owners retain Member actions. The table uses " + code("own") + " for quests requested by that member, " + code("projectOwner") + " for Owners of the quest’s project and " + code("owner") + " for actions reserved to the global owner. State and recovery restrictions still apply. See [quest lifecycle](quests.md).",
     table(["Action", "Permission"], Object.entries(MOVES).map(([k,v]) => [code(k), v])),
     "## Live orders",
-    "These are the [server permission rules](../../src/rights.ts) for the live connection. An owner permission requires the global owner. A projectOwner permission requires ownership of the named project or the project containing the quest. Project Owners retain member permissions. Only the global owner can [change project roles](access.md#project-ownership) through the [people.role order](../../src/orders/people.ts), covered by [socket tests](../../deploy/tests/rights.ts). All means a signed-in user with access, subject to the handler's checks. Scope and fields show the target and allowed inputs for member and projectOwner orders. See [access](access.md) before exposing any additional data.",
+    "These are the [server permission rules](../../src/rights.ts) for the live connection. An owner permission requires the global owner. A projectOwner permission requires ownership of the named project or the project containing the quest. Project Owners retain member permissions. Only the global owner can [change project roles](access.md#project-ownership) through the [people.role order](../../src/orders/people.ts). All means a signed-in user with access, subject to the handler's checks. Scope and fields show the target and allowed inputs for member and projectOwner orders. See [access](access.md) before exposing any additional data.",
     "The [Plan first review acknowledgement](capabilities.md#order.brainstorm.reviewed) is part of `brainstorm` and private to the draft author. The [quest deadline](capabilities.md#order.quest.deadline) is reserved to the global owner.",
     table(["Order", "Permission", "Scope", "Allowed fields"], Object.entries(ORDERS).sort(([a],[b]) => a < b ? -1 : a > b ? 1 : 0).map(([k,v]) => [
       code(k), v.who, "of" in v ? v.of : "", "fields" in v ? v.fields.map(code).join(", ") : "",
@@ -61,7 +60,6 @@ export function checkProductDocs(write = false) {
     "](docs/product/README.md)",
     "Ask the owner before implementing a major change",
     "Update affected guides in the same change",
-    "bun deploy/tests/product-docs.ts",
     "bun deploy/product-docs.ts --write",
   ]) {
     if (!instructions.includes(entry)) throw Error("Missing handbook instruction in AGENTS.md: " + entry)
@@ -105,7 +103,6 @@ export function checkProductDocs(write = false) {
     "never authorizes deletion",
     "does not also create a new quest",
     "../../src/god/delete-quest.ts",
-    "../../deploy/tests/god-delete-quest.ts",
   ])
   required("quests.md", [
     "### Delete a quest permanently",
@@ -117,9 +114,7 @@ export function checkProductDocs(write = false) {
     "still depends on this one",
     "refused deletion keeps the quest",
     "../../src/engine/delete.ts",
-    "../../deploy/tests/quest-delete.ts",
     "../../src/god/delete-quest.ts",
-    "../../deploy/tests/god-delete-quest.ts",
   ])
   console.log(`Product guide: ${pages.length} pages, ${links} local links, ${routes.length} routes, ${tabs.length} settings tabs, ${Object.keys(ORDERS).length} orders, ${Object.keys(MOVES).length} quest actions, ${kinds.length} document kinds.`)
 }

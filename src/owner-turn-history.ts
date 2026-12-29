@@ -1,8 +1,5 @@
 import type { repairHistoryProbe } from "./repair-history-probe.ts"
 
-/** A retry can share a builder's thread only after each turn has been
- * attributed to its recorded task. Read the provider's start in the same
- * snapshot as the thread, its pending work and its ordered run history. */
 export function ownerTurnHistory(...args: Parameters<typeof repairHistoryProbe>) {
   const [{ env, P, stamp }, { id, check, record }, rows, , history] = args
   const thread = id(env.THREAD), count = Number(env.BUILDER_TURNS)
@@ -22,8 +19,6 @@ export function ownerTurnHistory(...args: Parameters<typeof repairHistoryProbe>)
     check(previous <= asked && asked <= done && (began === undefined || (asked <= began && began <= done)))
     for (const [key, value] of Object.entries({ threadId: thread, runId: run, ordinal, status, requestedAt: requested, completedAt: completed }))
       check(!(key in data) || data[key] === value)
-    // tellRun records the time T3 acknowledged the send. Registration can
-    // precede that receipt, but the provider must start within the repair.
     if (n <= count) check(start <= (n === 1 ? done : asked) && done <= end)
     else check(end <= asked && repair <= (began ?? asked) && done <= repaired)
     previous = done

@@ -1,20 +1,15 @@
-/** Fixed rules for dictated text and one-tap word-list offers. Pure, without imports except secret.ts, for page and server. */
 import { looksSecret } from "./secret.ts"
 
 export type Word = { word: string; heard: string[] }
 export type Part = { text: string; lang?: string }
 
-/** Lowercase, ASCII-folded (diacritics stripped), whitespace-collapsed key for comparisons. */
 export function fold(s: string): string {
   return s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, " ").trim()
 }
 
 const compact = (s: string) => fold(s).replace(/[^\p{L}\p{N}]/gu, "")
 
-// High-frequency English and Portuguese words (folded) that must never be near-matched into a name
-// or treated as distinctive names or typo-offers.
 const COMMON = new Set([
-  // English function & core words
   "the", "and", "for", "that", "this", "with", "from", "have", "has", "had", "not", "but", "are", "was", "were",
   "been", "being", "will", "would", "could", "should", "shall", "can", "may", "might", "must", "need", "needs",
   "want", "wants", "like", "just", "only", "also", "very", "much", "more", "most", "some", "many", "such", "into",
@@ -109,7 +104,6 @@ const COMMON = new Set([
   "chips", "rings", "waves", "water", "drank", "drink", "echo", "apple", "bread", "coffee", "sugar", "chair",
   "core", "eco", "eye", "eyes", "ico", "intel",
 
-  // Portuguese function & core words (folded: accents stripped)
   "que", "nao", "com", "uma", "para", "por", "mais", "como", "mas", "foi", "sao", "tem", "seu", "sua", "seus", "suas",
   "dos", "das", "nos", "nas", "pelo", "pela", "pelos", "pelas", "isso", "isto", "esse", "essa", "esses", "essas",
   "este", "esta", "estes", "estas", "aquele", "aquela", "aquilo", "aqui", "ali", "onde", "quando", "porque", "quem",
@@ -168,13 +162,11 @@ const COMMON = new Set([
   "sotaque", "acento", "espaco", "virgula", "portugues", "ingles", "idioma", "lingua", "terra", "escala",
 ])
 
-/** True when `s` looks like an ordinary English or Portuguese word (including simple inflections). */
 export function isCommonWord(s: string): boolean {
   const f = fold(s).replace(/^['’]+|['’]+$/g, "")
   if (!f) return true
   if (f.length <= 2) return true
   if (COMMON.has(f)) return true
-  // Simple English / Portuguese plural & verb inflections of common words.
   if (f.length >= 5 && f.endsWith("s") && COMMON.has(f.slice(0, -1))) return true
   if (f.length >= 6 && f.endsWith("es") && COMMON.has(f.slice(0, -2))) return true
   if (f.length >= 6 && f.endsWith("ed") && (COMMON.has(f.slice(0, -2)) || COMMON.has(f.slice(0, -1)))) return true
@@ -183,24 +175,20 @@ export function isCommonWord(s: string): boolean {
   return false
 }
 
-/** True when a word is distinctive enough for near-matching or quest-title extraction. */
 export function isDistinctive(word: string): boolean {
   const trimmed = word.trim()
   if (!trimmed || looksSecret(trimmed)) return false
   const letters = compact(trimmed)
   if (letters.length < 3 || /^\d+$/.test(letters)) return false
-  // CamelCase / PascalCase with internal capital (e.g. TerraScale, OpenTofu, WebSocket) or all-caps acronym (e.g. STT, PWA)
   const hasInternalCap = /[a-z][A-Z]/.test(trimmed) || /[A-Z]{2,}[a-z]/.test(trimmed)
   if (hasInternalCap) return true
   if (/^[A-Z]{2,8}$/.test(trimmed) && !COMMON.has(trimmed.toLowerCase())) return true
   if (isCommonWord(trimmed)) return false
-  // Multi-word phrase: distinctive if at least one token is non-common
   const tokens = fold(trimmed).split(/[\s_-]+/).filter(Boolean)
   if (tokens.length > 1) return tokens.some(t => t.length >= 3 && !isCommonWord(t))
   return true
 }
 
-/** Extracts distinctive names and technical terms from a title (such as an open quest title). */
 export function distinctiveNames(title: string): string[] {
   const out: string[] = []
   const seen = new Set<string>()
@@ -212,12 +200,10 @@ export function distinctiveNames(title: string): string[] {
     if (looksSecret(clean)) continue
     const f = fold(clean)
     if (seen.has(f)) continue
-    // Skip ordinary words unless they have internal capitals or are an unknown uppercase acronym
     const hasInternalCap = /[a-z][A-Z]/.test(clean) || /[A-Z]{2,}[a-z]/.test(clean)
     const isAcronym = /^[A-Z]{2,6}$/.test(clean) && !COMMON.has(f)
     if (!hasInternalCap && !isAcronym) {
       if (isCommonWord(clean)) continue
-      // Keep capitalized non-common words (skip plain lowercase words unless hyphenated/dotted technical names or >= 6 non-common)
       if (!/^[A-ZÀ-Ý]/.test(clean) && !/[.-]/.test(clean)) continue
     }
     seen.add(f)
@@ -226,9 +212,6 @@ export function distinctiveNames(title: string): string[] {
   return out
 }
 
-// --- Edit distance and phonetic similarity ---
-
-/** Damerau-Levenshtein (optimal string alignment) distance. */
 function editDistance(a: string, b: string): number {
   const m = a.length, n = b.length
   if (m === 0) return n
@@ -257,7 +240,6 @@ function editDistance(a: string, b: string): number {
   return prev[n]!
 }
 
-/** Coarse English+Portuguese phonetic skeleton for similarity checks. */
 function phonetic(s: string): string {
   let x = compact(s)
   if (!x) return ""
@@ -279,7 +261,6 @@ function phonetic(s: string): string {
   return x
 }
 
-/** Splits CamelCase and separators into folded words: "TerraScale" -> ["terra", "scale"]. */
 function splitName(word: string): string[] {
   const spaced = word
     .replace(/([\p{Ll}\d])([\p{Lu}])/gu, "$1 $2")
@@ -287,8 +268,6 @@ function splitName(word: string): string[] {
     .replace(/[_-]+/g, " ")
   return fold(spaced).split(/\s+/).filter(Boolean)
 }
-
-// --- Language cues for the Portuguese "um" trap ---
 
 const EN_CUES = new Set([
   "the", "and", "so", "that", "this", "with", "for", "is", "are", "was", "were", "we", "you", "they", "it",
@@ -328,8 +307,6 @@ function normLang(lang?: string): "en" | "pt" | "" {
   return ""
 }
 
-// --- Tokenization ---
-
 type Tok = { kind: "word"; raw: string; folded: string; pos: number } | { kind: "sep"; raw: string; pos: number }
 
 const WORD_RE = /[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu
@@ -355,16 +332,13 @@ function isFiller(tok: Tok, partLang: "en" | "pt" | "", toks: Tok[], idx: number
   if (tok.kind !== "word") return false
   const raw = tok.raw
   const f = tok.folded
-  // Never strip a single "é" (Portuguese "is"), "há" ("there is"), or single "a"/"e".
   if (raw === "é" || raw === "É" || f === "e" || f === "a") return false
   if (MULTI_E_ACUTE.test(raw) || TILDE_HA_FILLER.test(raw)) return true
   if (ALWAYS_FILLER.test(raw)) return true
-  // "er": filler unless all-caps "ER" in the middle of a sentence (e.g. "the ER")
   if (f === "er") {
     if (raw === "ER") return false
     return true
   }
-  // "hum": Portuguese hesitation filler; never strip English noun/verb ("hum a tune")
   if (f === "hum") {
     const prevWord = nearestWord(toks, idx, -1)
     const nextWord = nearestWord(toks, idx, 1)
@@ -376,9 +350,7 @@ function isFiller(tok: Tok, partLang: "en" | "pt" | "", toks: Tok[], idx: number
     if (hasPauseBefore && hasPauseAfter && !!(prevWord || nextWord)) return true
     return false
   }
-  // "um" trap: Portuguese article/number "a/one" vs English hesitation filler!
   if (f === "um") {
-    // Explicit English part -> strip "um" (unless clearly inside a Portuguese phrase with "de um", "com um", etc.)
     const prevWord = nearestWord(toks, idx, -1)
     const nextWord = nearestWord(toks, idx, 1)
     const prevSep = idx > 0 && toks[idx - 1]!.kind === "sep" ? toks[idx - 1]!.raw : ""
@@ -387,12 +359,10 @@ function isFiller(tok: Tok, partLang: "en" | "pt" | "", toks: Tok[], idx: number
     const hasCommaAfter = /[,;…—-]|(?:\.\.\.)/.test(nextSep) || !nextWord
     const standaloneBetweenCommas = hasCommaBefore && hasCommaAfter && !!(prevWord || nextWord)
 
-    // Never strip "um" if immediately preceded by a Portuguese preposition/verb without a comma (e.g. "de um", "faz um")
     if (prevWord && !hasCommaBefore && PT_BEFORE_UM.has(prevWord.folded) && !EN_CUES.has(prevWord.folded)) return false
 
     if (partLang === "en") return true
     if (partLang === "pt") {
-      // In Portuguese, ONLY strip "um" if it clearly stands alone between commas surrounded by English words!
       if (!standaloneBetweenCommas) return false
       const prevEn = prevWord ? EN_CUES.has(prevWord.folded) && !PT_CUES.has(prevWord.folded) : false
       const nextEn = nextWord ? EN_CUES.has(nextWord.folded) && !PT_CUES.has(nextWord.folded) : false
@@ -400,7 +370,6 @@ function isFiller(tok: Tok, partLang: "en" | "pt" | "", toks: Tok[], idx: number
       const nextPt = nextWord ? PT_CUES.has(nextWord.folded) : false
       return (prevEn || nextEn) && !prevPt && !nextPt
     }
-    // No explicit lang on this part:
     if (partIsEnglish) return true
     if (standaloneBetweenCommas) {
       const prevEn = prevWord ? EN_CUES.has(prevWord.folded) && !PT_CUES.has(prevWord.folded) : false
@@ -426,7 +395,6 @@ function detectEnglishPart(toks: Tok[]): boolean {
   for (const t of toks) {
     if (t.kind !== "word") continue
     if (t.folded === "um") continue
-    // Accented Portuguese letters (ã, õ, ç, ê, ô, á, é, í, ó, ú) are strong PT evidence
     if (/[ãõçêôáéíóúà]/i.test(t.raw)) pt += 2
     const isEn = EN_CUES.has(t.folded)
     const isPt = PT_CUES.has(t.folded)
@@ -436,7 +404,6 @@ function detectEnglishPart(toks: Tok[]): boolean {
   return en > 0 && pt === 0
 }
 
-/** Removes fillers from a single part while keeping surrounding punctuation sane. */
 function stripFillers(text: string, lang?: string): string {
   const toks = tokenize(text)
   if (!toks.length) return ""
@@ -449,7 +416,6 @@ function stripFillers(text: string, lang?: string): string {
   }
   if (!remove.size) return text
 
-  // Rebuild string, repairing punctuation adjacent to removed fillers.
   const out: string[] = []
   let i = 0
   while (i < toks.length) {
@@ -458,7 +424,6 @@ function stripFillers(text: string, lang?: string): string {
       i++
       continue
     }
-    // Consume consecutive fillers separated only by spaces/commas/ellipses
     const start = i
     while (i < toks.length) {
       if (remove.has(i)) { i++; continue }
@@ -474,21 +439,17 @@ function stripFillers(text: string, lang?: string): string {
     const beforeEndPunct = /^\s*[.!?;:]/.test(next)
 
     if (atStart) {
-      // Drop leading comma / ellipsis / dash right after the removed filler
       if (i < toks.length && toks[i]!.kind === "sep") {
         const cleaned = next.replace(/^[\s,;—-]+|^\s*\.{3}\s*/g, "")
         if (cleaned) out.push(cleaned)
         i++
       }
     } else if (beforeEndPunct) {
-      // Drop stray comma before a removed trailing filler (e.g. "fix it, uh." -> "fix it.")
       if (out.length) out[out.length - 1] = prev.replace(/,\s*$/, "")
     } else {
-      // Filler in the middle of a sentence
       const prevHasComma = /,\s*$/.test(prev)
       const nextHasComma = /^\s*,/.test(next)
       if (prevHasComma && nextHasComma) {
-        // Collapse ", um," -> ","
         if (i < toks.length && toks[i]!.kind === "sep") {
           const rest = next.replace(/^\s*,\s*/, " ")
           out[out.length - 1] = prev.replace(/,\s*$/, ",")
@@ -496,16 +457,13 @@ function stripFillers(text: string, lang?: string): string {
           i++
         }
       } else if (prevHasComma && !nextHasComma) {
-        // "so, um we" -> "so, we"
         if (i < toks.length && toks[i]!.kind === "sep") {
           out.push(next.replace(/^\s+/, " "))
           i++
         }
       } else if (!prevHasComma && nextHasComma) {
-        // "so um, we" -> "so, we" (strip trailing space before next comma)
         if (out.length) out[out.length - 1] = prev.replace(/\s+$/, "")
       } else {
-        // Space on both sides -> collapse to one space
         if (i < toks.length && toks[i]!.kind === "sep") {
           if (out.length && /\s$/.test(out[out.length - 1]!)) {
             const rest = next.replace(/^\s+/, "")
@@ -518,8 +476,6 @@ function stripFillers(text: string, lang?: string): string {
   }
   return out.join("")
 }
-
-// --- Vocabulary replacement ---
 
 const CONTRACTIONS = new Set(["it's", "that's", "what's", "who's", "there's", "here's", "let's", "he's", "she's", "where's", "when's", "how's", "it’s", "that’s", "what’s", "who’s", "there’s", "here’s", "let’s", "he’s", "she’s"])
 
@@ -541,7 +497,6 @@ function compileRules(words: Word[]) {
     if (tokens.length === 1) {
       const k = tokens[0]!
       const prev = single.get(k)
-      // Explicit "heard" or earlier entry wins over non-explicit
       if (!prev || (!prev.explicit && explicit)) single.set(k, { word, explicit })
     } else {
       const key = tokens.join(" ")
@@ -556,26 +511,21 @@ function compileRules(words: Word[]) {
     const word = entry.word?.trim()
     if (!word || looksSecret(word)) continue
     const explicit = (entry.heard?.length ?? 0) > 0
-    // Explicit "heard as" entries always apply
     for (const h of entry.heard ?? []) {
       const ht = h.trim()
       if (!ht || looksSecret(ht)) continue
       addPhrase(ht, word, true)
-      // Also allow joined form of multi-word heard entry if distinctive
       const c = compact(ht)
       if (ht.includes(" ") && c.length >= 6 && !isCommonWord(c)) addPhrase(c, word, true)
     }
-    // Canonical word itself: normalize capitalization/accents if distinctive or explicit
     const wf = fold(word)
     const wc = compact(word)
     if (explicit || isDistinctive(word)) {
       addPhrase(word, word, explicit)
-      // CamelCase split (e.g. "TerraScale" -> "terra scale") and space-joined (e.g. "Open Tofu" -> "opentofu")
       const split = splitName(word)
       if (split.length >= 2) {
         const joined = split.join("")
         if (joined.length >= 6 && !isCommonWord(joined)) addPhrase(joined, word, false)
-        // Only auto-split if not purely ordinary same-language words unless explicit or CamelCase
         if (/[a-z][A-Z]/.test(word)) {
           const key = split.join(" ")
           if (!seenPhrase.has(key)) {
@@ -585,9 +535,7 @@ function compileRules(words: Word[]) {
         }
       }
     }
-    // Careful near-match target: distinctive name with >= 6 letters, not a common word
     if (wc.length >= 6 && !isCommonWord(word) && !isCommonWord(wc) && !seenNear.has(wc)) {
-      // For multi-word targets, near-match only if it's CamelCase or single-token or explicit
       if (!wf.includes(" ") || explicit) {
         seenNear.add(wc)
         near.push({ word, compact: wc, phonetic: phonetic(wc) })
@@ -595,7 +543,6 @@ function compileRules(words: Word[]) {
     }
   }
 
-  // Longer multi-word phrases first so "terra scale" beats single words
   phrases.sort((a, b) => b.tokens.length - a.tokens.length || Number(b.explicit) - Number(a.explicit))
   return { phrases, single, near }
 }
@@ -619,7 +566,6 @@ function nearMatch(inputFolded: string, inputRaw: string, targets: NearTarget[])
     const d = editDistance(c, t.compact)
     const maxAllowed = t.compact.length >= 9 ? 2 : 1
     if (d === 0 || d > maxAllowed) continue
-    // Must share first letter OR have very close phonetic skeleton
     const sameStart = c[0] === t.compact[0]
     const phDist = editDistance(ph, t.phonetic)
     const sim = 1 - d / maxLen
@@ -644,7 +590,6 @@ function replaceWords(text: string, words: Word[]): string {
   const toks = tokenize(text)
   if (!toks.length) return text
 
-  // Collect indices of word tokens for multi-word phrase matching
   const wordIdx: number[] = []
   for (let i = 0; i < toks.length; i++) if (toks[i]!.kind === "word") wordIdx.push(i)
 
@@ -660,7 +605,6 @@ function replaceWords(text: string, words: Word[]): string {
       continue
     }
 
-    // 1. Try multi-word phrase matches starting at word index `wi`
     let matchedPhrase: { len: number; word: string; suffix: string } | undefined
     for (const rule of phrases) {
       if (wi + rule.tokens.length > wordIdx.length) continue
@@ -669,7 +613,6 @@ function replaceWords(text: string, words: Word[]): string {
       for (let k = 0; k < rule.tokens.length; k++) {
         const curIdx = wordIdx[wi + k]!
         if (k > 0) {
-          // Separator between phrase tokens must only be spaces or a single hyphen (no sentence punctuation)
           const sepIdx = wordIdx[wi + k - 1]! + 1
           if (sepIdx !== curIdx - 1) { ok = false; break }
           const sep = toks[sepIdx]!.raw
@@ -701,7 +644,6 @@ function replaceWords(text: string, words: Word[]): string {
       continue
     }
 
-    // 2. Try 2-word joined near-match for distinctive >= 7 letter names (e.g. "tera scale" -> "TerraScale")
     if (wi + 1 < wordIdx.length && near.length) {
       const nextIdx = wordIdx[wi + 1]!
       const sepIdx = ti + 1
@@ -721,7 +663,6 @@ function replaceWords(text: string, words: Word[]): string {
       }
     }
 
-    // 3. Try single-word exact / possessive match
     let replaced: string | undefined
     const exact = single.get(tok.folded)
     if (exact) {
@@ -739,7 +680,6 @@ function replaceWords(text: string, words: Word[]): string {
       }
     }
 
-    // 4. Careful single-word near-match (only distinctive names >= 6 letters, never common EN/PT words)
     if (!replaced) {
       replaced = nearMatch(tok.folded, tok.raw, near)
     }
@@ -752,30 +692,22 @@ function replaceWords(text: string, words: Word[]): string {
   return out.join("")
 }
 
-// --- Protection of file names, links, paths and code ---
-
 const MASK_OPEN = "\uE100"
 const MASK_CLOSE = "\uE101"
 const FILE_EXT = "ts|tsx|js|jsx|mjs|cjs|mts|cts|json|jsonc|jsonl|yaml|yml|toml|ini|cfg|conf|env|lock|md|mdx|txt|csv|tsv|xml|html|htm|css|scss|sass|less|svg|ico|png|jpg|jpeg|gif|webp|avif|heic|bmp|pdf|doc|docx|xls|xlsx|ppt|pptx|wav|mp3|ogg|opus|flac|m4a|aac|mp4|webm|mov|mkv|avi|zip|tar|gz|tgz|bz2|xz|7z|rar|sh|bash|zsh|fish|ps1|bat|cmd|py|rb|go|rs|java|kt|kts|swift|dart|c|h|cc|cpp|hpp|cs|php|lua|sql|db|sqlite|wasm|proto|graphql|gql|tf|tfvars|hcl|vue|svelte|astro|blood|ex|exs|erl|clj|scala|zig|nim|jl|dockerfile|makefile|gitignore|log|bak|tmp|pem|crt|key|pub|diff|patch|map"
 
 const PROTECTED_RE = new RegExp(
   [
-    // Fenced or inline code
     "```[\\s\\S]*?```",
     "`[^`\\n]+`",
-    // Full URLs and www links
     "\\b(?:https?|ftp|ssh|ws|wss):\\/\\/[^\\s<>()[\\]\"'`]+",
     "\\bwww\\.[^\\s<>()[\\]\"'`]+",
-    // Git SSH URLs and email addresses
     "\\b[\\w.+-]+@[\\w-]+(?:\\.[\\w-]+)+(?::[\\w./-]+)?",
-    // Rooted, relative, or multi-segment file paths
     "(?:(?<=^|[\\s([{\"'`]))(?:\\.{1,2}|~)?\\/[\\w./-]+",
     "\\b[\\w.-]+(?:\\/[\\w.-]+){2,}",
     `\\b[\\w.-]+\\/[\\w.-]+\\.(?:${FILE_EXT})\\b`,
-    // Dotfiles and file names with common extensions
     "(?:(?<=^|[\\s([{\"'`]))\\.[a-z][a-z0-9._-]*\\b",
     `\\b[\\w-]+(?:\\.[\\w-]+)*\\.(?:${FILE_EXT})\\b`,
-    // Function calls, snake_case identifiers, dotted code chains, and CLI flags
     "\\b[A-Za-z_$][\\w$]*(?:\\.[A-Za-z_$][\\w$]*)*\\([^)\\n]*\\)",
     "\\b[A-Za-z_]\\w*_\\w+\\b",
     "\\b[a-z_][\\w$]*\\.[a-z_][\\w$]*\\.[A-Za-z_][\\w$]*\\b",
@@ -821,7 +753,6 @@ function maskProtected(text: string, saved: string[]): string {
   return text.replace(PROTECTED_RE, match => {
     const [core, trail] = splitTrailingPunct(match)
     if (!core) return match
-    // Avoid swallowing mashed sentences like "Done.Go" or "Ready.Less" (TitleCase after a period) as filenames.
     if (!/[/:`@(_]/.test(core) && !core.startsWith(".") && !core.startsWith("--")) {
       const dot = core.lastIndexOf(".")
       if (dot > 0 && /^[A-Z][a-z]+$/.test(core.slice(dot + 1))) return match
@@ -840,8 +771,6 @@ function unmaskProtected(text: string, saved: string[]): string {
   })
 }
 
-// --- Punctuation, spaces and capitalization tidying ---
-
 function tidy(text: string, words: Word[]): string {
   let s = text
     .replace(/\r\n?/g, "\n")
@@ -850,34 +779,26 @@ function tidy(text: string, words: Word[]): string {
     .trim()
   if (!s) return ""
 
-  // Preserve intentional "..." ellipses with a placeholder while collapsing accidental double punctuation
   const ELLIPSIS = "\uE000"
   s = s.replace(/\.{3,}/g, ELLIPSIS)
-  // Remove spaces before punctuation and ellipses
   s = s.replace(/ +([,.;:!?\uE000])/g, "$1")
-  // Collapse double / mixed punctuation
   s = s.replace(/,{2,}/g, ",")
   s = s.replace(/\.{2,}/g, ".")
   s = s.replace(/!{2,}/g, "!")
   s = s.replace(/\?{2,}/g, "?")
   s = s.replace(/,\s*([.!?;:])/g, "$1")
   s = s.replace(/([.!?])\s*,/g, "$1")
-  // Leading stray punctuation
   s = s.replace(/^[,;:]+\s*/, "")
-  // Ensure single space after comma/semicolon/sentence punctuation when followed by a letter or masked token
   s = s.replace(/([,;:!?])([\p{L}\uE100])/gu, "$1 $2")
   s = s.replace(/([a-zà-ÿ0-9\uE101])\.([\p{Lu}])/gu, "$1. $2")
   s = s.replaceAll(ELLIPSIS, "...")
   s = s.replace(/[ \t]{2,}/g, " ").trim()
   if (!s) return ""
 
-  // Vocabulary words whose canonical spelling intentionally starts lowercase (e.g. "iPhone", "eBay", "macOS")
   const keepLower = new Set(words.map(w => w.word.trim()).filter(w => /^[a-z]/.test(w) && /[A-Z]/.test(w)))
 
-  // Capitalize first letter of text and after sentence-ending punctuation (. ! ? or newline)
   s = s.replace(/(^|(?:[.!?]|\n)\s+)([\p{L}][\p{L}\p{N}_'-]*)/gu, (m, pre: string, word: string) => {
     if (keepLower.has(word)) return m
-    // Don't touch URLs or camelCase code identifiers
     if (/^(?:https?|ftp|ssh|git|www)$/i.test(word) || /^[a-z]+[A-Z]/.test(word)) return m
     const first = word[0]!
     const upper = first.toLocaleUpperCase()
@@ -887,7 +808,6 @@ function tidy(text: string, words: Word[]): string {
   return s
 }
 
-/** Applies fixed deterministic rules to dictated parts: fillers out, vocabulary replacements, tidied spaces/punctuation/capitals. */
 export function right(parts: Part[], words: Word[]): string {
   if (!Array.isArray(parts) || !parts.length) return ""
   const saved: string[] = []
@@ -904,8 +824,6 @@ export function right(parts: Part[], words: Word[]): string {
   return unmaskProtected(tidy(replaced, words), saved)
 }
 
-// --- One-tap word-list offer ---
-
 function extractWords(text: string): string[] {
   return (text.match(WORD_RE) ?? []).filter(Boolean)
 }
@@ -914,10 +832,6 @@ function isNumericToken(s: string): boolean {
   return /^[\d.,:_/-]+$/.test(s)
 }
 
-/**
- * When a person changed 1 to 3 words by hand into something that sounds or is spelled alike and is not known yet,
- * returns `{ heard, word }` to offer adding to the word list; otherwise `undefined`.
- */
 export function offer(dictated: string, edited: string, words: Word[]): { heard: string; word: string } | undefined {
   if (!dictated || !edited) return
   if (looksSecret(dictated) || looksSecret(edited)) return
@@ -926,7 +840,6 @@ export function offer(dictated: string, edited: string, words: Word[]): { heard:
   const b = extractWords(edited)
   if (!a.length || !b.length) return
 
-  // Longest common exact prefix & suffix
   let pre = 0
   while (pre < a.length && pre < b.length && a[pre] === b[pre]) pre++
   let suf = 0
@@ -934,10 +847,8 @@ export function offer(dictated: string, edited: string, words: Word[]): { heard:
 
   const heardToks = a.slice(pre, a.length - suf)
   const wordToks = b.slice(pre, b.length - suf)
-  // Must be a 1..3 word replacement on both sides
   if (heardToks.length < 1 || heardToks.length > 3 || wordToks.length < 1 || wordToks.length > 3) return
 
-  // Guard against two separate edits far apart hiding an unchanged middle word
   if (heardToks.length === 3 && wordToks.length === 3 && heardToks[1] === wordToks[1]) return
 
   const heard = heardToks.join(" ").trim()
@@ -947,7 +858,6 @@ export function offer(dictated: string, edited: string, words: Word[]): { heard:
   if (looksSecret(heard) || looksSecret(word)) return
   if (heardToks.every(isNumericToken) || wordToks.every(isNumericToken)) return
 
-  // Reject if already known in `words`
   const wf = fold(word)
   const hf = fold(heard)
   for (const w of words) {
@@ -956,19 +866,15 @@ export function offer(dictated: string, edited: string, words: Word[]): { heard:
     if (w.heard.some(h => fold(h) === hf)) return
   }
 
-  // Reject plain typing mistakes / capitalization / inflection tweaks of ordinary common words
   const hasDistinctiveCasing = /[a-z][A-Z]/.test(word) || /[A-Z]{2,}[a-z]/.test(word) || (/^[A-Z]{2,6}$/.test(word) && !COMMON.has(wf))
   if (!hasDistinctiveCasing && wordToks.every(t => isCommonWord(t))) {
-    // Allow only if capitalized proper-name-like (not at sentence start!) AND not a common word — which `every(isCommonWord)` already excluded.
     return
   }
 
-  // Must sound or be spelled alike
   const hc = compact(heard)
   const wc = compact(word)
   if (!hc || !wc) return
   if (hc === wc) {
-    // Same letters: only offer if casing/spacing/accents changed into a distinctive form (e.g. "terra scale" -> "TerraScale")
     if (heardToks.length !== wordToks.length || hasDistinctiveCasing || !isCommonWord(word)) return { heard, word }
     return
   }

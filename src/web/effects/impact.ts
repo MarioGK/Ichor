@@ -1,4 +1,3 @@
-/** Shared pixel motion, overlay runner, cue clock and drawing primitives for Ichor Impact effects. */
 import { createImpactFrameCache, type ImpactFrameCache } from "./frame-cache.ts"
 import { IMPACT_COLORS } from "./palette.ts"
 import { prefs, reducedMotion } from "./prefs.ts"
@@ -6,17 +5,14 @@ import type { Strength } from "./types.ts"
 
 export { IMPACT_COLORS }
 
-/** Reference order 0–8 durations in ms: board (0–2), quest detail (3–5), God chat (6–8). */
 export const IMPACT_DURATIONS: readonly number[] = [
   1750, 2050, 2400, 1900, 2300, 2150, 1580, 2410, 1900,
 ] as const
 
-/** Wild hit-stop contact progress for each effect index 0–8. */
 export const IMPACT_CONTACTS: readonly number[] = [
   0.54, 0.65, 0.74, 0.43, 0.147, 0.52, 0.65, 0.63, 0.6,
 ] as const
 
-/** Zero-based cue crossing points for each effect index 0–8. */
 export const IMPACT_CUES: readonly (readonly number[])[] = [
   [0.17, 0.52, 0.7],
   [0.21, 0.64],
@@ -48,7 +44,6 @@ export type ImpactScene = {
   readonly boardCard?: HTMLElement
   draw: (f: ImpactFrame) => void
   cleanup: () => void
-  /** Optional tighter viewport bounds for local scenes to avoid full-pane canvas clears. */
   bounds?: (clip: RectLike) => RectLike | null
 }
 
@@ -113,13 +108,11 @@ const noise = (n: number) => {
   return f - Math.floor(f)
 }
 
-/** Normalized progress within [a, b], clamped to 0..1. */
 export function phase(t: number, a: number, b: number): number {
   if (b <= a) return t >= b ? 1 : 0
   return sat((t - a) / (b - a))
 }
 
-/** Viewport CSS pixel box for a connected, visible element. */
 export function box(el: Element | null): DOMRect | null {
   if (!el || !el.isConnected) return null
   const r = el.getBoundingClientRect()
@@ -127,7 +120,6 @@ export function box(el: Element | null): DOMRect | null {
   return r
 }
 
-/** Intersect two rectangles, returning null when there is no overlap. */
 export function intersectRects(a: RectLike, b: RectLike): RectLike | null {
   const left = max(a.left, b.left)
   const top = max(a.top, b.top)
@@ -139,7 +131,6 @@ export function intersectRects(a: RectLike, b: RectLike): RectLike | null {
   return { left, top, right, bottom, width, height }
 }
 
-/** Clamp a label center so its box stays inside `clip` with padding. */
 export function clampLabelCenter(
   x: number,
   y: number,
@@ -159,13 +150,6 @@ export function clampLabelCenter(
   return [cx, cy]
 }
 
-/**
- * Resolve visual flags and hit-stop for a strength setting and scene index.
- * - `none` or active `reduced`: no visual.
- * - `calm`: restrained (`big: false, wild: false`).
- * - `strong`: Arcade intensity for frequent task hits (0, 6); larger milestone wings/crests otherwise.
- * - `wild`: full treatment with 66 ms hit-stop.
- */
 export function impactMode(strength: Strength, reduced: boolean, index: number): ImpactMode {
   if (strength === "none" || reduced) {
     return { visual: false, big: false, wild: false, calm: false, hitStopMs: 0 }
@@ -185,11 +169,6 @@ function clampIndex(index: number): number {
   return min(IMPACT_DURATIONS.length - 1, max(0, round(index)))
 }
 
-/**
- * Deterministic timing clock for one impact effect (0–8).
- * Caps frame deltas at 70 ms, emits each cue crossing at most once,
- * and pauses progress during the 66 ms Wild hit-stop without repeating cues.
- */
 export function createImpactClock(index: number, opts?: { wild?: boolean; hitStopMs?: number }): ImpactClock {
   const safeIndex = clampIndex(index)
   const duration = IMPACT_DURATIONS[safeIndex]!
@@ -245,7 +224,6 @@ export function createImpactClock(index: number, opts?: { wild?: boolean; hitSto
   }
 }
 
-/** Clip rectangle for `root` intersected with the visual viewport and overflow-clipping ancestors. */
 export function resolveImpactClip(root: HTMLElement): RectLike | null {
   if (!root.isConnected) return null
   const r = root.getBoundingClientRect()
@@ -285,7 +263,6 @@ export function resolveImpactClip(root: HTMLElement): RectLike | null {
   return clip
 }
 
-// Track original inline `translate` values per active runner so `kick()` restores cleanly on cancellation.
 let activeTranslates: Map<HTMLElement, string> | null = null
 
 function setTempTranslate(el: HTMLElement, value: string) {
@@ -305,7 +282,6 @@ function restoreTempTranslate(el: HTMLElement) {
   el.style.translate = ""
 }
 
-// Bounded cache for stamped local artwork.
 const artCache = new Map<string, HTMLImageElement>()
 const MAX_ART_CACHE = 32
 
@@ -349,7 +325,6 @@ function cachedArt(src: string): HTMLImageElement | null {
   return img
 }
 
-/** Pixel drawing primitives in viewport CSS pixels bound to an `ImpactFrame`. */
 export function fx(f: ImpactFrame): ImpactFx {
   const C = f.ctx
   const isWild = f.wild
@@ -675,11 +650,6 @@ export function fx(f: ImpactFrame): ImpactFx {
   }
 }
 
-/**
- * Run one `ImpactScene` over a clipped, transparent, pointer-inert canvas overlay.
- * Returns an idempotent disposer that cancels RAF, restores temporary styles, removes
- * the overlay, and invokes `scene.cleanup()`.
- */
 export function startImpact(
   scene: ImpactScene,
   root: HTMLElement,
@@ -746,7 +716,6 @@ export function startImpact(
     for (const hit of step.cues) if (!disposed) onCue(clock.index, hit)
     return step
   }
-  // Still previews retain the cue clock without allocating a drawing surface.
   if (!mode.visual && preview) {
     const tick = (now: number) => {
       if (disposed) return
@@ -807,7 +776,6 @@ export function startImpact(
     ctx.clearRect(0, 0, clip.width, clip.height)
     ctx.save()
     ctx.translate(-clip.left, -clip.top)
-    // Measure protected text/control rects once per layout change (cached across frames).
     const measure = () => cache.masks(clip, scene.boardCard)
     const prevTranslates = activeTranslates
     activeTranslates = savedTranslates
@@ -820,7 +788,6 @@ export function startImpact(
       activeTranslates = prevTranslates
     }
     ctx.restore()
-    // Mask protected text, controls and writing areas in viewport CSS pixel coordinates.
     const masks = measure()
     if (masks.length) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
@@ -837,9 +804,6 @@ export function startImpact(
     raf = requestAnimationFrame(loop)
   }
 
-  // A tab returning to the foreground may defer its first animation frame.
-  // Start replay with the same visible 60 Hz sample as a local card reaction.
-  // The microtask lets the stage install its disposer before draw can cancel.
   if (scene.replay) queueMicrotask(() => {
     const now = performance.now()
     last = now - 1000 / 60

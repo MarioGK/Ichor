@@ -1,7 +1,3 @@
-/**
- * Pure pending-message progress model for God chat.
- * Scoped strictly to the signed-in sender and workspace; zero DOM, React, or browser globals.
- */
 import { hide } from "../../../secret.ts"
 import type { Message, Project, Quest } from "../../../types.ts"
 import type { OutboxItem } from "../../outbox.ts"
@@ -77,7 +73,6 @@ export function messageProgress(input: MessageProgressInput): MessageProgress[] 
     }
   }
 
-  // Quest updates can arrive before either the note or its acknowledgement.
   function add(source: { message: Message } | { queued: OutboxItem }) {
     const { id, at } = "message" in source ? source.message : source.queued
     const outcome = "message" in source ? source.message.became : undefined
@@ -100,7 +95,7 @@ export function messageProgress(input: MessageProgressInput): MessageProgress[] 
     else if ("queued" in source) stage = source.queued.wrong ? "failed" : sendingId === id ? "sending" : "waiting"
     else if (source.message.state === "failed") stage = "failed"
     else if (source.message.note === "open") stage = reading.has(id) ? "processing" : "waiting"
-    else return // No recorded outcome for this historical message.
+    else return
 
     const row: MessageProgress = { ...source, id, at, stage, quests: linked, preview: "", reply }
     if (stage === "failed") row.reason = "queued" in source ? "Could not send" : "Not answered"

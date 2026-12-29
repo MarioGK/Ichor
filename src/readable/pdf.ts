@@ -1,6 +1,3 @@
-/**
- * PDF reader using pdfjs-dist legacy build with console warnings silenced.
- */
 import { existsSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { pathToFileURL } from "node:url"

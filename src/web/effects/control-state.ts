@@ -1,9 +1,3 @@
-/**
- * Shared committed-state feedback for disclosures, toggles, and truthful local action outcomes.
- * Installed once from game/kit.tsx. Uses only scoped per-control observation (no broad DOM scans),
- * verifies committed state changes before animating, captures collapsing disclosures synchronously
- * before removal, and never infers success from clicks, busy endings, timeouts, or absent values.
- */
 import type { Tone } from "../game/types.ts"
 import type { Now } from "../settings/save.ts"
 import { cancelControlMotion, controlMotion } from "./control-motion.ts"
@@ -109,7 +103,6 @@ function findDisclosureContent(trigger: Element): Element | null {
 
 function resolveControl(rawTarget: EventTarget | null): Element | null {
   if (!(rawTarget instanceof Element)) return null
-  // Deduplicate label clicks: let the associated checkbox/radio handle its own click/change event.
   const label = rawTarget.closest("label")
   if (label && label.control instanceof HTMLInputElement && (label.control.type === "checkbox" || label.control.type === "radio")) {
     return null
@@ -277,7 +270,6 @@ function onDetailsToggle(e: Event) {
   if (isExcluded(target)) return
   const gestureAt = detailsGestureAt.get(target)
   if (gestureAt === undefined || performance.now() - gestureAt > GESTURE_TTL_MS) {
-    // Ignore initial-render toggles and unrelated live updates without a user gesture.
     return
   }
   detailsGestureAt.delete(target)
@@ -310,11 +302,6 @@ function detachSharedListeners() {
   for (const entry of [...activePendings]) clearPending(entry)
 }
 
-/**
- * Installs shared committed-state listeners for disclosures and toggles.
- * Multiple calls share a single set of DOM listeners. Returned cleanup is invocation-scoped
- * and idempotent: tearing down an older handle never removes a newer active installation.
- */
 export function installControlState(): () => void {
   if (typeof window === "undefined" || typeof document === "undefined") return () => {}
   const token = Symbol("control-state")
@@ -330,7 +317,6 @@ export function installControlState(): () => void {
   }
 }
 
-/** Maps a settings Keeper state to its truthful control-motion result phase and kind. */
 export function mapKeeperResult(state: KeeperState | undefined, prevState?: KeeperState): ResultMapping | null {
   switch (state) {
     case "saving":
@@ -354,12 +340,10 @@ export function mapKeeperResult(state: KeeperState | undefined, prevState?: Keep
     case "typing":
     case undefined:
     default:
-      // Never infer success from idle, typing, busy ending, timeout, or absent value.
       return null
   }
 }
 
-/** Plays truthful local result feedback for a committed Keeper state transition. */
 export function reportKeeperResult(
   el: HTMLElement | null | undefined,
   state: KeeperState | undefined,
@@ -377,7 +361,6 @@ export function reportKeeperResult(
   return mapped
 }
 
-/** Maps a kit Toast tone to its truthful control-motion result phase and kind. */
 export function mapToastResult(tone: Tone | undefined): ResultMapping {
   switch (tone) {
     case "done":
@@ -395,7 +378,6 @@ export function mapToastResult(tone: Tone | undefined): ResultMapping {
   }
 }
 
-/** Plays truthful local result feedback once per Toast identity using its supplied tone. */
 export function reportToastResult(
   el: HTMLElement | null | undefined,
   id: string,
@@ -414,7 +396,6 @@ export function reportToastResult(
   return mapped
 }
 
-/** Clears a Toast identity and cancels any active result motion on dismissal or unmount. */
 export function clearToastResult(id: string, el?: HTMLElement | null) {
   seenToasts.delete(id)
   if (el) cancelControlMotion(el)

@@ -1,8 +1,3 @@
-/**
- * Lazy quest-local Release Goal card and 7-day comparison view.
- * Loaded on demand by src/web/game/quest.tsx so first-page weight stays small.
- * Uses only component-local React state (never shared store or persistent storage).
- */
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import type { GoalSample, GoalView } from "../../release-metrics.ts"
 import { injectStyleOnce } from "../style-once.ts"
@@ -64,7 +59,6 @@ export type ReleaseGoalProps = {
   questState?: string
   deliveredAt?: number
   connected: boolean
-  /** Controllable current-time input for refresh scheduling (distinct from frozen completion clock). */
   now?: number
 }
 
@@ -195,11 +189,6 @@ function parseResponse(raw: unknown): ReleaseGoalResponse | null {
   return { options, goal, canAttach: raw.canAttach }
 }
 
-/**
- * Reconciles server `GoalView` and `GoalSample` with approved option metadata.
- * Resolves label and unit only from matching approved options and never derives
- * verdicts from dates, invents counts, or treats zero values as missing.
- */
 export function readGoalView(
   goal: GoalView,
   options: readonly ReleaseGoalOption[],
@@ -538,10 +527,8 @@ export function ReleaseGoal(props: ReleaseGoalProps) {
   activeKeyRef.current = identityKey
   storeRef.current = store
 
-  // Synchronously hide private state from any prior identity or lost access.
   const viewState: ReleaseGoalViewState = canRead && store.key === identityKey ? store : EMPTY_VIEW_STATE
 
-  // Abort in-flight work and clear private state whenever identity or read access changes.
   useEffect(() => {
     getAbortRef.current?.abort()
     getAbortRef.current = null
@@ -562,7 +549,6 @@ export function ReleaseGoal(props: ReleaseGoalProps) {
     }
   }, [identityKey])
 
-  // Fetch on mount and revalidate when delivery, connection, reconnectKey, or explicit retry changes.
   useEffect(() => {
     if (!canRead || !questId) return
     const key = identityKey
@@ -660,8 +646,6 @@ export function ReleaseGoal(props: ReleaseGoalProps) {
     }
   }, [canRead, identityKey, questId, revalidateKey, retryTick])
 
-  // Revalidate once when a scheduled goal reaches its due time, using the controllable clock.
-  // Never derives or displays a verdict locally before the server responds.
   const scheduledDueAt = viewState.goal?.verdict === "scheduled" ? viewState.goal.dueAt : undefined
   useEffect(() => {
     if (!canRead || typeof scheduledDueAt !== "number" || !Number.isFinite(scheduledDueAt)) return
@@ -720,7 +704,6 @@ export function ReleaseGoal(props: ReleaseGoalProps) {
     if (!metric || !current.options.some(o => o.id === metric)) return
 
     submittingRef.current = true
-    // Prevent any older GET in flight from overwriting this POST result.
     getAbortRef.current?.abort()
     reqSeqRef.current += 1
     const myPostSeq = ++postSeqRef.current
@@ -761,7 +744,6 @@ export function ReleaseGoal(props: ReleaseGoalProps) {
               message = body.error.trim()
             }
           } catch {
-            // Keep default message when response body is not JSON.
           }
           if (ac.signal.aborted || activeKeyRef.current !== key || postSeqRef.current !== myPostSeq) {
             return
@@ -770,7 +752,6 @@ export function ReleaseGoal(props: ReleaseGoalProps) {
             if (prev.key !== key || prev.status === "denied") return prev
             return { ...prev, submitting: false, submitError: message }
           })
-          // On conflict, refresh so the already-attached goal replaces the form.
           if (res.status === 409) {
             setRetryTick(n => n + 1)
           }
@@ -797,7 +778,6 @@ export function ReleaseGoal(props: ReleaseGoalProps) {
           return
         }
         const nextGoal = parsed.goal ? readGoalView(parsed.goal, parsed.options) : null
-        // Abort any GET that may have started while this POST was in flight.
         getAbortRef.current?.abort()
         reqSeqRef.current += 1
         setStore(prev => {

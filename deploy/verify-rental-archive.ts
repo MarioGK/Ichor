@@ -1,4 +1,3 @@
-/** Offline verifier. Inspect the redacted evidence first. Seal only after a separate review of this exact inventory. */
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
 import { tmpdir } from "node:os"
@@ -45,7 +44,6 @@ function bundle(bytes: Buffer, names: Map<string, string>, targets: Set<string>,
   } finally { rmSync(dir, { recursive: true, force: true }) }
 }
 
-/** Read only the named summaries and the ciphertext. No history rows, messages or keys enter the controller. */
 export function inventory(targetFile: string, reportPrefix: string, laptopLog: string, originOnly = false) {
   const target = readProof(snapshot, JSON.parse(text(targetFile)))
   const reports = dirname(reportPrefix), prefix = basename(reportPrefix), archive = dirname(laptopLog)

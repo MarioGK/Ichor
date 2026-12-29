@@ -1,4 +1,3 @@
-/** Keep the exact launch message used for dispatch and delivery receipts identical. */
 import { firecrawlEnabled } from "./god/firecrawl.ts"
 import { groupLine } from "./groups.ts"
 import { tellShape } from "./shapes.ts"

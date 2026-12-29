@@ -1,4 +1,3 @@
-/** Orders of the page: fresh. */
 import * as v from "valibot"
 import type { Orders } from "../orders.ts"
 import { startFresh } from "../god.ts"

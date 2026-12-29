@@ -1,5 +1,3 @@
-/* Dark-only standing policies UI using src/web/design/tokens.css tokens exclusively. */
-
 .pol-root {
   display: flex;
   flex-direction: column;

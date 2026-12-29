@@ -1,7 +1,5 @@
 import type { Evidence, OutcomeResult } from "./outcome-coverage.ts"
 
-// A numbered edit isn't necessarily a ticket. Read ticket markers from the
-// source (including the heading before a quote), never from model item keys.
 function tickets(e: Evidence) {
   const pattern = /\b(?:ticket|issue|chamado)\s*#?\s*(\d+)\b|(?:^|\s)#(\d+)\b|\b([A-Z][A-Z0-9]*-\d+)\b/gim
   const ids = (s: string) => [...s.matchAll(pattern)]
@@ -12,7 +10,6 @@ function tickets(e: Evidence) {
   return ids(e.text.slice(0, e.start)).slice(-1)
 }
 
-// These checks can only restrict grouping. They cannot approve an action.
 function boundary(e: Evidence) {
   const kinds = [
     /\b(?:spend|purchase|pay|buy|comprar|gastar|pagar)\b/i,

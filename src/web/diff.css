@@ -1,5 +1,3 @@
-/* Diff viewer theme and layout, built from Ichor's colour tokens in style.css. Loaded lazily with diff.tsx. */
-
 .ichor-diff {
   --diffs-font-family: var(--mono);
   --diffs-header-font-family: var(--mono);

@@ -1,11 +1,8 @@
-/** Decides whether a workspace logo needs a quiet plate behind it on a given ground. */
-
 export type RGB = readonly [number, number, number]
 export type PlateKind = "none" | "light" | "dark"
 export type Theme = "dark" | "light"
 export type Surface = "ground" | "plate" | "raise" | "dark" | "light"
 
-/** Theme grounds matching the CSS tokens in design/tokens.css. */
 export const GROUNDS: Record<Theme, Record<"ground" | "plate" | "raise", RGB>> = {
   dark: {
     ground: [0, 0, 0],
@@ -19,8 +16,8 @@ export const GROUNDS: Record<Theme, Record<"ground" | "plate" | "raise", RGB>> =
   },
 }
 
-const LIGHT_PLATE: RGB = [250, 248, 246] // --text
-const DARK_PLATE: RGB = [22, 22, 24] // --plate-2
+const LIGHT_PLATE: RGB = [250, 248, 246]
+const DARK_PLATE: RGB = [22, 22, 24]
 
 const ALPHA_MIN = 24
 const OPAQUE_ALPHA = 230
@@ -34,19 +31,16 @@ function srgb(channel: number): number {
   return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
 }
 
-/** WCAG relative luminance in [0, 1]. */
 export function luminance(rgb: RGB): number {
   return 0.2126 * srgb(rgb[0]) + 0.7152 * srgb(rgb[1]) + 0.0722 * srgb(rgb[2])
 }
 
-/** WCAG contrast ratio in [1, 21]. */
 export function contrast(l1: number, l2: number): number {
   const hi = Math.max(l1, l2)
   const lo = Math.min(l1, l2)
   return (hi + 0.05) / (lo + 0.05)
 }
 
-/** Which plate tone contrasts with `ground`: light behind a dark logo on dark, dark behind a light logo on light. */
 export function plateFor(ground: RGB): "light" | "dark" {
   return luminance(ground) < 0.5 ? "light" : "dark"
 }
@@ -62,13 +56,6 @@ function composite(r: number, g: number, b: number, a: number, bg: RGB): RGB {
   return [r * a + bg[0] * inv, g * a + bg[1] * inv, b * a + bg[2] * inv]
 }
 
-/**
- * Pure plate decision from RGBA pixels and ground RGB.
- * - Opaque pictures that fill their square need no plate unless their outer edge vanishes into the ground.
- * - Transparent-background logos get a plate when too few visible pixels stand out from the ground,
- *   provided the contrasting plate actually improves readability.
- * - Empty or unmeasurable inputs fall back to the contrasting plate for the ground.
- */
 export function needsPlate(
   pixels: Uint8ClampedArray,
   width: number,
@@ -138,8 +125,6 @@ export function needsPlate(
   return "none"
 }
 
-// --- Browser theme tracking and cached image measurement ---
-
 const plateCache = new Map<string, PlateKind>()
 let sampleCanvas: HTMLCanvasElement | undefined
 
@@ -151,7 +136,6 @@ export function cachedPlate(logoId: string, ground: RGB): PlateKind | undefined 
   return plateCache.get(cacheKey(logoId, ground))
 }
 
-/** Draws a loaded <img> onto a 32×32 canvas and decides + caches whether it needs a plate on `ground`. */
 export function measureLogoPlate(logoId: string, img: HTMLImageElement, ground: RGB): PlateKind {
   const key = cacheKey(logoId, ground)
   const hit = plateCache.get(key)
@@ -184,5 +168,4 @@ export function measureLogoPlate(logoId: string, img: HTMLImageElement, ground: 
   return result
 }
 
-/** Ichor is always dark. */
 export const useTheme = (): Theme => "dark"

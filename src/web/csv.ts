@@ -1,5 +1,3 @@
-/** Fast RFC-4180 CSV/TSV/semicolon parser for the browser file viewer. */
-
 export type ParsedTable = {
   rows: string[][]
   delimiter: string
@@ -9,13 +7,11 @@ export type ParsedTable = {
 
 const CANDIDATES = [",", ";", "\t"] as const
 
-/** Picks `,`, `;`, or `\t` by file extension and quote-aware sampling of the opening rows. */
 export function detectDelimiter(text: string, name?: string): string {
   if (name && /\.tsv$/i.test(name.trim())) return "\t"
   const src = text.startsWith("\uFEFF") ? text.slice(1) : text
   const limit = Math.min(src.length, 32_768)
 
-  // Split up to 10 logical lines outside quotes to score each candidate delimiter.
   const lineCounts: Record<string, number[]> = { ",": [], ";": [], "\t": [] }
   const cur: Record<string, number> = { ",": 0, ";": 0, "\t": 0 }
   let inQuote = false
@@ -62,7 +58,6 @@ export function detectDelimiter(text: string, name?: string): string {
     if (first === 0) continue
     const matching = counts.filter(n => n === first).length
     const total = counts.reduce((a, b) => a + b, 0)
-    // Consistency across rows matters most, then total column count.
     const score = matching * 1_000 + total + (c === "," ? 0.1 : 0)
     if (score > bestScore) {
       bestScore = score
@@ -72,10 +67,6 @@ export function detectDelimiter(text: string, name?: string): string {
   return best
 }
 
-/**
- * Parses CSV/TSV text with RFC-4180 quoting (`""` escapes), embedded newlines in quoted cells,
- * and `,`, `;`, or `\t` delimiters.
- */
 export function parseDelimited(
   raw: string,
   opts: { delimiter?: string; name?: string; maxRows?: number; maxCols?: number } = {},
@@ -111,7 +102,7 @@ export function parseDelimited(
 
     let cell: string
     const ch = text.charCodeAt(i)
-    if (ch === 34) { // '"'
+    if (ch === 34) {
       i++
       let parts = ""
       let segStart = i
@@ -134,7 +125,6 @@ export function parseDelimited(
         parts += text.slice(segStart, i)
       }
       cell = parts
-      // Skip any stray characters after closing quote until delimiter or newline.
       while (i < len) {
         const c = text.charCodeAt(i)
         if (c === sep || c === 10 || c === 13) break
@@ -162,7 +152,6 @@ export function parseDelimited(
     const next = text.charCodeAt(i)
     if (next === sep) {
       i++
-      // Trailing delimiter at end of input creates a final empty cell.
       if (i === len) {
         if (row.length < maxCols) row.push("")
         pushRow()

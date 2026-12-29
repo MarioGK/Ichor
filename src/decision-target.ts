@@ -1,8 +1,6 @@
 import { localNumber } from "./conversation-target.ts"
 import { get } from "./store.ts"
 
-// Only the digest goes in the existing private say receipt. Bind the pending
-// version as well as the number, which can be reused after permanent deletion.
 export function decisionTarget(project: string, text: string, reply?: string, quest?: string, about?: string, chat?: string) {
   const parent = reply ? get("message", reply) : undefined
   const words = parent?.asks ? text + " " + parent.text : text

@@ -3,14 +3,12 @@ import type { WorkerEvidence } from "./worker-evidence.ts"
 
 export type RepairRun = [number, string, string, string, string]
 
-/** Validate ordered repair messages inside the same read transaction as the terminal snapshot. */
 export function repairHistoryProbe(tools: WorkerProjection, evidence: WorkerEvidence, rows: ReturnType<WorkerEvidence["query"]>,
   row: Record<string, unknown>, history: RepairRun[]) {
   const { env, P, stamp } = tools, { check, sha, record, id, one, object } = evidence
   const thread = id(env.THREAD), runId = id(env.RUN_ID)
   const author = Number(env.AUTHOR), authorEnd = Number(env.AUTHOR_END), start = Number(env.START), end = Number(env.END)
   if (env.REPAIR_TURNS === undefined) {
-    // Preserve the original two-turn receipt bytes.
     const [first, second] = history
     check(history.length === 2 && first![0] === 1 && first![1] === runId.slice(0, -1) + "1" && first![2] === "completed" &&
       second![0] === 2 && second![1] === runId && second![2] === "completed" &&

@@ -1,4 +1,3 @@
-/* Shared by the page, the kit and standalone fixtures. */
 :root {
   color-scheme: dark;
   --ground: #000000;
@@ -17,14 +16,12 @@
   --silver: var(--text-2);
   --silver-bright: var(--text);
 
-  /* Only what waits for the owner. */
   --gold: #ffcf84;
   --ask: #ffcf84;
   --gold-soft: #2b1f0f;
   --gold-border: #95652e;
   --gold-ink: #211508;
 
-  /* Light text goes on blood. Live is only for lines and bars. */
   --blood: #cf1420;
   --live: #f52a35;
   --bright: #ff494d;
@@ -92,7 +89,6 @@
   --move-fast: 90ms linear;
   --move: 160ms ease-out;
 
-  /* Status indicators and highlights outlast an entrance. */
   --spin: 750ms linear;
   --pulse: 2s steps(2, end);
   --sweep: 1.2s ease-in-out;
@@ -106,7 +102,6 @@
   --saving-delay: 350ms;
 }
 
-/* None always wins, including when the device override was previously enabled. */
 :root[data-effects="none"] {
   &, *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important }
 }
@@ -116,8 +111,6 @@
     &, *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important }
   }
 }
-
-/* --- Forced colors (Windows High Contrast) --- */
 
 @media (forced-colors: active) {
   :root {

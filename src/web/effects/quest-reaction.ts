@@ -1,15 +1,3 @@
-/**
- * Crisp local pixel reactions on real quest components and named offscreen notices.
- *
- * Covers quest arrival plus the ten everyday state reactions:
- *   arrival, planning, assignment, status, progress, review, return,
- *   waiting, blocking, decision, delivery.
- *
- * Every reaction draws strictly on a clipped, transparent, pointer-inert canvas
- * overlay anchored to the caller's chosen element. Protects active editors,
- * text, controls, mobile tab bars, and truthful committed values (never mutates
- * counter text, fabricates progress fill, or draws a Live crest).
- */
 import {
   IMPACT_COLORS,
   IMPACT_MAX_DELTA_MS,
@@ -251,7 +239,6 @@ function escapeAttr(value: string): string {
     : value.replace(/["\\]/g, "\\$&")
 }
 
-/** Resolve visual/still/intensity parameters for a strength and reduced-motion flag. */
 export function reactionMode(strength: Strength, reduced: boolean, baseDuration = 850): ReactionMode {
   if (strength === "none") {
     return { visual: false, still: false, particles: 0, opacity: 0, kickScale: 0, wild: false, durationMs: 0 }
@@ -276,7 +263,6 @@ export function reactionMode(strength: Strength, reduced: boolean, baseDuration 
   return { visual: true, still: false, particles: 8, opacity: 0.9, kickScale: 1, wild: false, durationMs: baseDuration }
 }
 
-/** Select a distinct reaction kind from an explicit `reaction` hint (task 2) or `MomentDetail`. */
 export function classifyQuestReaction(detail: MomentDetail & { reaction?: string }): QuestReactionKind {
   if (typeof detail.reaction === "string" && REACTION_SET.has(detail.reaction)) {
     return detail.reaction as QuestReactionKind
@@ -324,10 +310,6 @@ export function classifyQuestReaction(detail: MomentDetail & { reaction?: string
   }
 }
 
-/**
- * Return the committed progress percentage interval (0..100) only when present and valid.
- * Preserves 0 values and returns null when missing or invalid so callers never fabricate fill.
- */
 export function resolveProgressSpan(detail: MomentDetail): { from: number; to: number } | null {
   const to = detail.impact?.toPct
   if (typeof to !== "number" || !Number.isFinite(to)) return null
@@ -353,7 +335,6 @@ function isHiddenOrInert(el: Element): boolean {
     try {
       if (!el.checkVisibility({ visibilityProperty: true })) return true
     } catch {
-      // Ignore environments with partial checkVisibility support.
     }
   }
   return false
@@ -373,7 +354,6 @@ function isActiveEditor(el: Element): boolean {
   return false
 }
 
-/** Verify whether `target` is eligible to host a reaction for `detail`. */
 export function isEligibleReactionTarget(
   target: HTMLElement | null | undefined,
   detail: MomentDetail,
@@ -384,15 +364,12 @@ export function isEligibleReactionTarget(
   if (isActiveEditor(target)) return false
 
   if (notice) {
-    // When notice=true, target must be a visible notice/caption element.
     const r = target.getBoundingClientRect()
     return r.width > 0 && r.height > 0
   }
 
-  // Non-notice reactions must not target caption containers.
   if (typeof target.closest === "function" && target.closest(CAPTION_SELECTOR)) return false
 
-  // Prevent recycled/mismatched quest anchors.
   const targetQuestId = anchorQuestIdOf(target)
   if (detail.questId && targetQuestId && targetQuestId !== detail.questId) return false
 
@@ -419,11 +396,6 @@ function isCounterVisible(el: HTMLElement): boolean {
   return r.width > 0 && r.height > 0
 }
 
-/**
- * Find visible counters matching the reaction and the target's actual group membership.
- * Returns `[]` for `notice=true` or when no valid numeric counter matches.
- * Never mutates counter text and preserves zero values while skipping missing/non-numeric ones.
- */
 export function findMatchingCounters(
   target: HTMLElement,
   detail: MomentDetail,
@@ -440,7 +412,6 @@ export function findMatchingCounters(
     else for (const g of spec.counterGroups) candidateGroups.add(g)
     candidateGroups.add("all")
   } else if (reaction === "delivery") {
-    // Only match live/done counters that match the row's actual group membership.
     if (rowGroup === "live" || rowGroup === "done") candidateGroups.add(rowGroup)
     else if (detail.impact?.confirmedLive) candidateGroups.add("live")
     else candidateGroups.add("done")
@@ -477,7 +448,6 @@ export function findMatchingCounters(
   return matched
 }
 
-/** Clip rectangle intersected with visual viewport, overflow ancestors, and mobile tab bars. */
 export function resolveReactionClip(target: HTMLElement): RectLike | null {
   let clip = resolveImpactClip(target)
   if (!clip) return null
@@ -590,10 +560,6 @@ export type ReactionDrawInput = {
   notice: boolean
 }
 
-/**
- * Pure frame renderer for one quest reaction.
- * Safe to invoke directly in deterministic unit tests with a recording canvas context.
- */
 export function drawQuestReactionFrame(input: ReactionDrawInput): void {
   const { ctx, reaction, t, mode, rect, sigil, progressTrack, progressSpan, notice } = input
   if (!mode.visual) return
@@ -611,7 +577,6 @@ export function drawQuestReactionFrame(input: ReactionDrawInput): void {
     height: max(2, rect.height - pad * 2),
   }
 
-  // Still emphasis for reducedMotion(): crisp static accent edge + leading bar, no motion.
   if (mode.still) {
     drawEdgeFrame(ctx, inset, color, alphaBase * 0.65, 2)
     drawPx(ctx, inset.left, inset.top, 3, inset.height, accent, alphaBase * 0.85)
@@ -619,8 +584,6 @@ export function drawQuestReactionFrame(input: ReactionDrawInput): void {
   }
 
   const env = span(t, 0.14, 0.72) * alphaBase
-  // A notice can have text right up to either edge, including the last
-  // line of a wrapped title. Keep the cue in the four-pixel border.
   if (notice) {
     const along = spec.direction
     const vertical = along === "down" || along === "up"
@@ -655,7 +618,6 @@ export function drawQuestReactionFrame(input: ReactionDrawInput): void {
 
   switch (spec.shape) {
     case "landing": {
-      // Top-down pixel landing + sigil ring + corner lock-on + real track glint (no fabricated fill).
       const drop = ease(phase(t, 0, 0.34))
       const lock = phase(t, 0.24, 0.78)
       const spread = round((1 - ease(sat(lock * 2.2))) * 8)
@@ -677,7 +639,6 @@ export function drawQuestReactionFrame(input: ReactionDrawInput): void {
     }
 
     case "scan": {
-      // Blueprint horizontal scanlines moving top-to-bottom.
       const scanP = smooth(phase(t, 0, 0.85))
       const y = mix(inset.top, inset.bottom - 2, scanP)
       drawPx(ctx, inset.left, y, inset.width, 2, color, env * 0.9)
@@ -687,7 +648,6 @@ export function drawQuestReactionFrame(input: ReactionDrawInput): void {
     }
 
     case "chevron": {
-      // Diagonal pixel chevrons snapping inward onto the leader/sigil area.
       const p = ease(phase(t, 0, 0.68))
       const alpha = bell(p) * alphaBase
       for (let i = 0; i < 3; i++) {
@@ -702,7 +662,6 @@ export function drawQuestReactionFrame(input: ReactionDrawInput): void {
     }
 
     case "glint": {
-      // Minimal horizontal shimmer tick across the top edge.
       const gx = mix(inset.left, inset.right - 14, smooth(t))
       drawPx(ctx, gx, inset.top, 14, 2, accent, env * 0.85)
       drawPx(ctx, inset.left, inset.top, inset.width, 1, color, env * 0.35)
@@ -710,7 +669,6 @@ export function drawQuestReactionFrame(input: ReactionDrawInput): void {
     }
 
     case "streak": {
-      // Red streak strictly bounded to the committed progress span when known.
       if (progressTrack && progressSpan && progressSpan.to > progressSpan.from) {
         const x0 = progressTrack.left + (progressTrack.width * progressSpan.from) / 100
         const x1 = progressTrack.left + (progressTrack.width * progressSpan.to) / 100
@@ -719,7 +677,6 @@ export function drawQuestReactionFrame(input: ReactionDrawInput): void {
         drawPx(ctx, tail, progressTrack.top, max(2, head - tail), max(2, progressTrack.height), color, env)
         drawPx(ctx, head - 2, progressTrack.top - 1, 4, max(4, progressTrack.height + 2), accent, env)
       } else {
-        // No fabricated filled bar: show a small red tick on the leading edge instead.
         const sx = mix(inset.left, inset.right - 12, smooth(phase(t, 0, 0.8)))
         drawPx(ctx, sx, inset.bottom - 2, 12, 2, color, env * 0.8)
       }
@@ -736,7 +693,6 @@ export function drawQuestReactionFrame(input: ReactionDrawInput): void {
     }
 
     case "sweep": {
-      // Descending silver Angel sweep + twin flanking diamond ticks.
       const sy = mix(inset.top, inset.bottom - 3, smooth(phase(t, 0.05, 0.72)))
       drawPx(ctx, inset.left, sy, inset.width, 2, color, env * 0.9)
       const tickA = bell(phase(t, 0.18, 0.82)) * alphaBase
@@ -746,7 +702,6 @@ export function drawQuestReactionFrame(input: ReactionDrawInput): void {
     }
 
     case "slash": {
-      // Right-to-left crimson recoil slash across the sigil/leading edge.
       const p = phase(t, 0, 0.58)
       const steps = 10
       const limit = round(steps * ease(p))
@@ -762,7 +717,6 @@ export function drawQuestReactionFrame(input: ReactionDrawInput): void {
     }
 
     case "bars": {
-      // Calm bottom-up stepped hourglass bars along the left seam.
       const steps = 4
       const active = Math.floor(t * steps * 1.5) % steps
       for (let i = 0; i < steps; i++) {
@@ -774,7 +728,6 @@ export function drawQuestReactionFrame(input: ReactionDrawInput): void {
     }
 
     case "brackets": {
-      // Tight inward crimson lock brackets.
       const snap = ease(phase(t, 0, 0.4))
       const gap = round((1 - snap) * 8)
       drawCorners(ctx, inset, color, env, 9, -gap, 2)
@@ -785,7 +738,6 @@ export function drawQuestReactionFrame(input: ReactionDrawInput): void {
     }
 
     case "diamond": {
-      // Gold perimeter edge + bouncing decision diamond ping.
       drawEdgeFrame(ctx, inset, color, env * 0.75, 2)
       const bounce = abs(sin(t * PI * 2)) * 3
       const dx = min(inset.right - 10, max(inset.left + 10, inset.right - 14))
@@ -796,7 +748,6 @@ export function drawQuestReactionFrame(input: ReactionDrawInput): void {
     }
 
     case "rise": {
-      // Rising mint seal and ascending sparks — deliberately NO winged LIVE crest.
       const rise = ease(phase(t, 0, 0.75))
       const sealY = mix(inset.bottom - 4, inset.top + 6, rise)
       drawDiamond(ctx, acx, sealY, 4, color, bell(phase(t, 0.05, 0.88)) * alphaBase)
@@ -820,11 +771,6 @@ function applyKick(el: HTMLElement, spec: ReactionSpec, t: number, mode: Reactio
   return spec.kickAxis === "x" ? `${d}px 0` : `0 ${d}px`
 }
 
-/**
- * Start a crisp local pixel reaction on `target` (a visible quest root or named notice).
- * Returns an idempotent cancellation function and self-cleans on finish, hidden tab,
- * resize/scroll loss, or recycled quest anchor.
- */
 export function startQuestReaction(
   detail: MomentDetail,
   target: HTMLElement,
@@ -899,7 +845,6 @@ export function startQuestReaction(
   const canvas = document.createElement("canvas")
   canvas.className = "quest-reaction-overlay"
   canvas.setAttribute("aria-hidden", "true")
-  // Match stage scene identity even when several reactions overlap.
   canvas.setAttribute("data-name", detail.name)
   if (anchorQuestId) canvas.setAttribute("data-quest-id", anchorQuestId)
   if (mode.still) canvas.setAttribute("data-still", "true")
@@ -977,7 +922,6 @@ export function startQuestReaction(
     drawQuestReactionFrame({ ctx, reaction, t, mode, rect, sigil, progressTrack: track, progressSpan, notice })
     ctx.restore()
 
-    // Mask active editors / writing areas so typing is never covered.
     if (masks.length) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
       for (const m of masks) {
@@ -1028,7 +972,6 @@ export function startQuestReaction(
     }
   }
 
-  // Reduced motion: single crisp still emphasis frame with bounded self-cleanup.
   if (mode.still) {
     if (!renderAt(1)) {
       dispose()
@@ -1038,8 +981,6 @@ export function startQuestReaction(
     return dispose
   }
 
-  // Paint the first 60 Hz sample on mount. At t=0 the return slash is
-  // transparent, and a tab coming to the foreground may defer its first RAF.
   let progress = (1000 / 60) / mode.durationMs
   let last = 0
   const loop = (now: number) => {

@@ -1,7 +1,3 @@
-/**
- * Shared limits, option types, text decoding, and JSON-size budgeting helpers
- * used by both the parent process pool and the isolated reader worker.
- */
 import type { Kind, Readable } from "../kinds.ts"
 
 export type ReadableOptions = {
@@ -44,27 +40,22 @@ export function finalize(res: Readable): Readable {
 
 export function decodeTextBytes(bytes: Uint8Array): string | undefined {
   if (bytes.length === 0) return ""
-  // UTF-16LE BOM (reject UTF-32LE BOM FF FE 00 00)
   if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
     if (!(bytes.length >= 4 && bytes[2] === 0x00 && bytes[3] === 0x00)) {
       const rest = bytes.subarray(2, bytes.length - ((bytes.length - 2) % 2))
       try {
         return new TextDecoder("utf-16le", { fatal: true }).decode(rest)
       } catch {
-        // fall through
       }
     }
   }
-  // UTF-16BE BOM
   if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
     const rest = bytes.subarray(2, bytes.length - ((bytes.length - 2) % 2))
     try {
       return new TextDecoder("utf-16be", { fatal: true }).decode(rest)
     } catch {
-      // fall through
     }
   }
-  // Reject NUL bytes in single-byte / UTF-8 text
   for (let i = 0; i < Math.min(bytes.length, 8192); i++) {
     if (bytes[i] === 0x00) return undefined
   }
@@ -72,7 +63,6 @@ export function decodeTextBytes(bytes: Uint8Array): string | undefined {
     const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes)
     return text.startsWith("\uFEFF") ? text.slice(1) : text
   } catch {
-    // Windows-1252 fallback
     try {
       return new TextDecoder("windows-1252").decode(bytes)
     } catch {
@@ -131,7 +121,7 @@ export function sliceToJsonBudget(
 }
 
 export function rowJsonBytes(row: string[]): number {
-  let total = 3 // "[],"
+  let total = 3
   for (let i = 0; i < row.length; i++) {
     if (i > 0) total += 1
     total += jsonStringBytes(row[i]!)
@@ -141,7 +131,7 @@ export function rowJsonBytes(row: string[]): number {
 
 export function trimRowToBudget(row: string[], budgetBytes: number): { row: string[]; bytes: number } {
   const out: string[] = []
-  let used = 3 // "[],"
+  let used = 3
   for (let i = 0; i < row.length; i++) {
     const sep = out.length > 0 ? 1 : 0
     const cell = row[i]!

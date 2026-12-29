@@ -2,8 +2,6 @@ import { useLayoutEffect, useRef, type RefObject } from "react"
 import { activeAnswer } from "../../answer-session.ts"
 import { useConnectionState, useLiveStore } from "../../live.ts"
 
-// The connection banner and composer can resize in separate layout passes.
-// WebKit can clamp the stream in between, before ResizeObserver sees it.
 export function useReplyPosition(box: RefObject<HTMLDivElement | null>, chatId: string) {
   const connection = useConnectionState()
   const saved = useRef<{ session: ReturnType<typeof activeAnswer>; top: number } | null>(null)

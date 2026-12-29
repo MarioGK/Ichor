@@ -1,4 +1,3 @@
-/** Owner-only, read-only dashboard. Never fetch a transcript or contact a worker. */
 import { createHash } from "node:crypto"
 import { godsOf } from "../access.ts"
 import type { Me } from "../auth.ts"
@@ -51,8 +50,6 @@ function heartbeat(s: Server, now: number): OverviewServer {
     freeGiB: online ? l!.freeGb : null, totalGiB: online ? l!.totalGb : null }
 }
 
-// A retained thread can span multiple attempts. Match failure evidence only within
-// this attempt and lane, never by quest number, free-form message or model alone.
 function failure(q: Quest, a: AgentRun) {
   const who = a.role === "judge" || a.role === "short" ? "judge"
     : a.role === "leader" || a.role === "check" ? a.role : "task"
@@ -62,8 +59,6 @@ function failure(q: Quest, a: AgentRun) {
 }
 
 function attempts(q: Quest, tasks: Task[]) {
-  // agentsOfQuest normally collapses by thread. Synthesize current runs separately
-  // so a retry on the same thread cannot erase a retained terminal outcome.
   const current = agentsOfQuest({ ...q, agents: [] }, [])
   const taskOnly = { ...q, agents: [], leader: undefined, judge: undefined, short: undefined }
   for (const task of tasks) current.push(...agentsOfQuest(taskOnly, [task]))
@@ -111,7 +106,6 @@ export function agentOverview(me: Me): AgentOverview {
     const state = !run ? "waiting" : run.state === "done" ? "completed" : run.state
     if (!states.has(state)) return
     const reason = state === "lost" ? "Server unavailable" : state === "failed" ? causes.get(cause ?? "") ?? null : null
-    // Quota is account-wide. Transcript size and message counts are not run usage.
     rows.push({ id, project, quest, task, role, state, model, provider: splitModel(model).provider || null,
       server: run && safeId(run.server) ? run.server : null, started, ended: stamp(run?.ended), reason, usage: [] })
   }

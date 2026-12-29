@@ -1,11 +1,8 @@
-/** Persist the turn independently of the proof timeline. A Git failure
- * before the workshop opens must let the next eligible batch proceed. */
 import type { Kept } from "./kept.ts"
 import { candidateCooling, pressureCooling } from "./candidate-backoff.ts"
 
 const FAST_LANE_MS = 5 * 60_000
 
-/** Age the current workshop wait, never the whole quest or an owner pause. */
 export function overdueWorkshop(q: Kept, now: number) {
   const w = q.wait
   return w?.cause === "room" && !w.owner && now - w.at >= FAST_LANE_MS ? w.at : now
@@ -13,8 +10,6 @@ export function overdueWorkshop(q: Kept, now: number) {
 
 const requested = (q: Kept) => q.events?.findLast(e => e.what === "pushing")?.at ?? q.at
 
-/** Merge dates describe the actual request, in UTC, across worker clocks.
- * Git still fetches, merges and resolves every input on each attempt. */
 export function releaseDate(group: readonly Kept[]) {
   if (!group.length || !group.every(q => q.state === "pushing")) return
   const stamp = Math.floor(Math.max(...group.map(requested)) / 1000)
@@ -28,7 +23,6 @@ export function lastAttempt(q: Kept) {
   return q.releaseTurn?.key === key(q) ? q.releaseTurn : undefined
 }
 
-/** Only the first turn can collect peers, and no later arrival or restart extends it. */
 export function collectingRelease(ready: readonly Kept[], windowMs: number, now = Date.now()) {
   return ready.length > 0 && ready.every(q => {
     if (!q.commit || q.small || q.alone || /^urgent\b/i.test(q.title) || lastAttempt(q)) return false
@@ -52,8 +46,6 @@ function lastTurn(q: Kept) {
   return Math.max(started?.at ?? requestedAt, lastAttempt(q)?.at ?? 0)
 }
 
-/** Keep batch membership stable while other batches get a turn. Rotating
- * individual members would force a different Git merge on every retry. */
 export function releaseGroup(ready: readonly Kept[], multi: (q: Kept) => boolean, limit: number, now = Date.now()) {
   const batches: Kept[][] = []
   let small: Kept[] = [], regular: Kept[] = []
@@ -68,8 +60,6 @@ export function releaseGroup(ready: readonly Kept[], multi: (q: Kept) => boolean
     parts.push(q)
     saved.set(turn.batch, parts)
   }
-  // A new arrival, pause or unrelated isolation must not reshuffle a
-  // previously attempted group. A changed member invalidates that group.
   for (const [batch, group] of saved) if (group.length <= limit && cohort(group) === batch) {
     batches.push(group)
     for (const q of group) held.add(q)

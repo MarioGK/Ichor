@@ -1,6 +1,4 @@
 #!/bin/bash
-# Makes the container of Ichor on beta, a Mac with Apple's `container`, or replaces it: `up.sh`. Data lives in the volume ichor-app, secrets in ~/ichor-app/secrets.
-# ~/ichor-app/settings holds ICHOR_LISTEN, ICHOR_ORIGIN, ICHOR_OWNER, ICHOR_SERVERS, and optionally TS_DATABASE and ICHOR_BRANCH.
 set -eu
 export PATH=/usr/local/bin:$PATH
 root=$HOME/ichor-app here=$(cd "$(dirname "$0")" && pwd)

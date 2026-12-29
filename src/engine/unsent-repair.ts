@@ -14,14 +14,11 @@ import { pickupAllowed } from "./parked-pickup.ts"
 import { attemptKey, type WorkerStart } from "./worker-start.ts"
 import { readableWorker, terminalRevision } from "./worker-terminal.ts"
 
-// A store round trip may reorder object keys.
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value, (_, v) =>
   v && typeof v === "object" && !Array.isArray(v)
     ? Object.fromEntries(Object.keys(v).sort().map(key => [key, v[key]])) : v)).digest("hex")
 const text = (v: unknown): v is string => typeof v === "string" && !!v.trim()
 
-// This is the persisted output of detachBorrowedRun, never a snapshot,
-// sleeping copy, sibling merge or a repair which already had a turn.
 export function detachedRepair(t: KeptTask) {
   const a = t.parked
   return t.role === "repair" && t.tries === 0 && a?.unsentRepair === true && text(a.thread) &&
@@ -37,8 +34,6 @@ export function detachedRepair(t: KeptTask) {
 export function repairSourceClaimed(p: Project, q: Kept, t: KeptTask, owner: KeptTask, first?: KeptTask) {
   const { thread, branch } = t.parked!
   const quests = all("quest") as Kept[], tasks = all("task") as KeptTask[]
-  // Omit the candidate and exact completed source turns. For an unsent
-  // borrowed offer the run and zero-attempt claim are copies of the owner.
   const index = collectStoreThreads({ projects: all("project"), routines: all("routine"),
     quests: quests.map(a => a !== q ? a : { ...a, threads: a.threads?.filter(id => id !== thread),
       agents: a.agents?.filter(r => r.thread !== thread) }),
@@ -54,8 +49,6 @@ export function repairSourceClaimed(p: Project, q: Kept, t: KeptTask, owner: Kep
       r?.thread === thread || (r?.branch === branch && (!projects.has(a.quest) || projects.get(a.quest) === p.id))))
 }
 
-// Reconstruct the lookup identity without substituting a synthetic task in
-// the store. Only the confirmed replacement may coexist with the receipt.
 function source(p: Project, q: Kept, t: KeptTask, x: WorkerStart) {
   const a = t.parked, retry = t.collisionRetry, repairs = t.workerRepairs
   const original = { ...t, branchRetry: undefined }, B = branchOf(q)
@@ -106,18 +99,14 @@ function source(p: Project, q: Kept, t: KeptTask, x: WorkerStart) {
       q.agents?.some(other => other.n === t.n || other.state === "running") || q.lostTasks?.some(l => l.n === t.n) ||
       q.events?.some(e => e.n === t.n && ["begun", "again", "lost"].includes(e.what)) || repairSourceClaimed(p, q, t, owner)) return
 
-  // Queue writes change the attempt key, count and wait explanation only.
   const { workerStart, workerRepairs, collisionRetry, branchRetry, modelWhy, ...inputs } = t
   const stamp = digest([originOf(s, p), q.id, q.at, q.wished, q.commit, q.words, q.proofs, inputs, owner, agent, x,
     (repairs?.count ?? 0) + (retry ? 0 : 1)])
-  // Parked fingerprints store the local stamp, source evidence and history
-  // in that order. Ordinary collisions retain their single history digest.
   if (retry && (!/^[a-f0-9]{64}(:[a-f0-9]{64}){2}$/.test(retry.fingerprint) ||
       !retry.fingerprint.startsWith(stamp + ":"))) return
   return { s, owner, stamp }
 }
 
-// Synchronous snapshot for the transport guard after the last awaited probe.
 export function repairStamp(p: Project, q: Kept, t: KeptTask, x: WorkerStart) {
   try { return source(p, q, t, x)?.stamp } catch { return undefined }
 }
@@ -127,8 +116,6 @@ export function currentRepair(p: Project, q: Kept, t: KeptTask) {
   return !!retry && !!repairStamp(p, q, t, retry.original)
 }
 
-// Use the source checkout directly. gitRead may fetch on a missing object.
-// Compare one authoritative advertisement including every repair suffix.
 const verify = `set -eo pipefail
 export GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 GIT_NO_REPLACE_OBJECTS=1 GIT_TERMINAL_PROMPT=0
 cd "$WORK"

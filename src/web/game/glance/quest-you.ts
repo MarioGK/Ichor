@@ -1,4 +1,3 @@
-// --- Quest owner actions (You), progress, and stats projections ---
 import type { ModelNames } from "../../../model-words.ts"
 import { noticeOf, releaseMove } from "../../../notice.ts"
 import { isRecoveryReviewWait, recoveryTaskNumber } from "../../../recovery-hold.ts"

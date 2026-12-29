@@ -1,9 +1,7 @@
-# One script serves the base image, earlier images and the current versioned tool image.
 set -e
 set +x
 umask 077
 export PATH="$HOME/.ichor/bin:$HOME/.npm-global/bin:$PATH"
-# An old login profile may export the previous credential. Never give either token to npm or probing tools.
 export -n ANTHROPIC_AUTH_TOKEN ICHOR_MODEL_KEY
 badInput() { echo "Invalid rental setup input." >&2; exit 3; }
 phase=direct
@@ -15,14 +13,12 @@ case "${ICHOR_SETUP_VERSION:-}" in
   *) badInput;;
 esac
 [ -d ~/.ichor ] && [ -d ~/.codex ] && [ -d ~/.config/opencode ] || mkdir -p ~/.ichor ~/.codex ~/.config/opencode
-# One at a time: after a new version of Ichor the setup of the old one may still run here.
 exec 9>~/.ichor/setup.lock; flock -w 240 9 || { echo "Another setup still runs on the machine." >&2; exit 6; }
 stage=$(mktemp -d "$HOME/.ichor/setup.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 { echo 'export PATH="$HOME/.ichor/bin:$HOME/.npm-global/bin:$PATH"'
 } > "$stage/env"
 
-# A partial npm install can leave executable symlinks and a marker. Confirm all five run before clearing it.
 have() { [ "$(command -v t3 claude codex opencode bun | wc -l)" = 5 ]; }
 tools=(t3 claude codex opencode bun)
 probeTools() {
@@ -61,7 +57,6 @@ fi
 [ ! -e ~/.ichor/installing ] || rm -f ~/.ichor/installing
 [ ! -d /opt/t3-runtime ] || [ -e ~/.t3/runtime ] || { mkdir -p ~/.t3; ln -s /opt/t3-runtime ~/.t3/runtime; }
 [ ! -d /opt/mergiraf ] || [ ~/ichor/bin/mergiraf -ef /opt/mergiraf ] || { mkdir -p ~/ichor/bin; ln -sfn /opt/mergiraf ~/ichor/bin/mergiraf; }
-# The one of npm is called bun.exe inside, and a program that looks for itself then finds no bun.
 badTools() { echo "The rental tool versions could not be verified." >&2; exit 4; }
 mapfile -t paths < <(type -P "${tools[@]}")
 [ "${#paths[@]}" = 5 ] || badTools
@@ -72,7 +67,6 @@ b=$(readlink -f "${paths[4]}"); [ "${b##*/}" = bun ] || {
   hash -r
 }
 
-# Read data only. Old images do not advertise versions, so probe their tools without assuming today's pins.
 kind=legacy; marker=; expected=()
 if [ -f /opt/ichor-tools ]; then
   IFS= read -r marker < /opt/ichor-tools || badTools
@@ -83,7 +77,6 @@ if [ -f /opt/ichor-tools ]; then
   fi
 fi
 if [ -n "$installed" ]; then kind=installed; fi
-# Bind the cache to the actual binary behind each symlink. Never cache credentials, model access or service health.
 files=$(stat -Lc '%n %d:%i %s %y %z' -- "${paths[@]}") || badTools
 printf '%s\n' "ichor-tools-v1" "$marker" "$files" | sha256sum > "$stage/tools"
 read -r digest _ < "$stage/tools"
@@ -104,7 +97,6 @@ else
   done
 fi
 if [ "$phase" = probe ]; then
-  # The controller sends no credentials on this pass. Authorization follows only after it checks the receipt.
   printf '@ichor-tools 1 %s %s %s %s\n' "$ICHOR_SETUP_CHALLENGE" "$kind" "$check" "$digest"
   exit 0
 fi
@@ -121,7 +113,6 @@ export ANTHROPIC_BASE_URL="$ICHOR_ORIGIN/relay/model"
 changed=; cmp -s "$stage/env" ~/.ichor/env || changed=1
 printf '%s://ichor:%s@%s\n' "${ICHOR_ORIGIN%%://*}" "$ICHOR_MODEL_KEY" "${ICHOR_ORIGIN#*://}" > "$stage/git"
 models="$stage/models"
-# A transfer can fail after HTTP 200. Require both results and keep last good files until validation succeeds.
 if ! code=$(printf 'Authorization: Bearer %s\n' "$ICHOR_MODEL_KEY" | curl -q -s --retry 2 --retry-delay 1 --retry-max-time 40 -m 20 \
     --max-filesize 8388608 -o "$models" -w '%{http_code}' -H @- "$ANTHROPIC_BASE_URL/v1/models") || [ "$code" != 200 ]; then
   [[ "$code" =~ ^[0-9]{3}$ ]] || code=000
@@ -185,7 +176,6 @@ elif ! up; then
   start=1
 fi
 if [ -n "$start" ]; then
-  # A rejected activation must never leave T3 serving with an unpublished credential.
   trap 'if [ "$?" != 0 ]; then stopT3; fi; rm -rf "$stage"' EXIT
   ( . "$stage/env"; cd ~; exec nohup setsid t3 serve --host 127.0.0.1 --port 3773 --no-browser ) >~/.ichor/t3.log 2>&1 </dev/null 9>&- &
   deadline=$((SECONDS + 90)); pause=0.025
@@ -199,7 +189,6 @@ timeout -k 2 20 t3 thread list --project "$HOME" --json >/dev/null 2>&1 || timeo
   echo "T3 Code could not open the home project." >&2; exit 5
 }
 grep -qs ichor/env ~/.profile || echo '. "$HOME/.ichor/env"' >> ~/.profile
-# Read the effective entries on every wake. An unchanged configuration needs no series of Git writes.
 urls=(https://github.com/ git@github.com: ssh://git@github.com/)
 gitReady() {
   local entry key value helper="" name="" email="" n=0
@@ -225,7 +214,6 @@ if ! gitReady; then
   git config --global user.email >/dev/null || git config --global user.email ichor@localhost
   gitReady || badInput
 fi
-# Check every target before publishing any of the new files. Keep old files available until the last rename succeeds.
 ICHOR_STAGE="$stage" bun -e '
 const fs = require("node:fs"), home = process.env.HOME, stage = process.env.ICHOR_STAGE
 const files = { tools: ".ichor/tools-v1", models: ".ichor/models.json", opencode: ".config/opencode/opencode.json",

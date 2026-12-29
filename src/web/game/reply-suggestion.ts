@@ -7,8 +7,6 @@ import { isOwner } from "../../rights.ts"
 import type { State } from "../live.ts"
 import type { DraftReply, Target } from "../outbox.ts"
 
-// Compare the request held by the answer session with the latest server documents.
-// A quest card alone does not identify which of its questions the writer meant.
 export function replySuggestion(s: Pick<State, "project" | "message" | "quest" | "user" | "me">, re: DraftReply, target: Target) {
   const m = s.message.find(item => item.id === re.message)
   if (!s.me || !isOwner(s.me) || !m || m.from !== "god" || !m.asks || m.notice ||
@@ -23,7 +21,6 @@ export function replySuggestion(s: Pick<State, "project" | "message" | "quest" |
       question.state !== "open" || question.parts.length !== 1) return
     const part = question.parts[0]!
     if (m.answers?.length || restrictedMetadata(m) || q.may) return
-    // A persisted chat card can predate the current question. Check the full message, including its heading.
     const body = questionPartText(part)
     if (m.text !== body && !m.text.endsWith("\n" + body)) return
     const suggestion = editableRecommendation(part, question, m.text)

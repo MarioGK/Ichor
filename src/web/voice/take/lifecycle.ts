@@ -1,8 +1,3 @@
-/**
- * Recording session lifecycle transitions and global browser listeners:
- * online/visibility recovery, fallback to MediaRecorder-only mode, interruption grace timer,
- * and graceful finalization of a recording session.
- */
 import { removeTake } from "../keep.ts"
 import { chooseRecording } from "../wav.ts"
 import {
@@ -24,8 +19,6 @@ import {
   WHY_UNSUPPORTED,
 } from "./types.ts"
 import { pump, reconcileState } from "./upload.ts"
-
-// --- Global online / visibility listeners (only kept alive while active or waiting) ---
 
 function needsGlobalListeners(): boolean {
   if (state.active) return true
@@ -85,13 +78,10 @@ function syncGlobalListeners() {
 
 onNotify(syncGlobalListeners)
 
-// --- Session state transitions ---
-
 export function switchToWholeFallback(sess: ActiveSession) {
   if (state.active !== sess || sess.stopping || sess.rec.whole) return
   teardownAudioGraph(sess)
   if (!sess.recorder || sess.recorder.state === "inactive") {
-    // Neither AudioWorklet nor MediaRecorder could record.
     abortActiveWithFailure(sess, WHY_UNSUPPORTED)
     return
   }
@@ -142,10 +132,8 @@ export async function finishSession(sess: ActiveSession, reasonWhy?: string) {
   teardownAudioGraph(sess)
   emitLevel(0)
 
-  // Keep the last moment of sound now: a joined piece may be read from it at once.
   void flushSessionPcm(sess)
 
-  // Flush final speech piece immediately so Stop finishes quickly.
   if (!rec.recordingOnly && !rec.whole) {
     const tailPieces = sess.cutter.flush()
     for (const cut of tailPieces) {
@@ -165,7 +153,6 @@ export async function finishSession(sess: ActiveSession, reasonWhy?: string) {
   touch(rec)
   pump()
 
-  // Stop MediaRecorder cleanly, wait for its final chunk, then stop mic tracks.
   await stopRecorderGracefully(sess)
   stopStreamTracks(sess.stream)
   if (sess.recorder) {
@@ -179,7 +166,6 @@ export async function finishSession(sess: ActiveSession, reasonWhy?: string) {
 
   if (!state.takes.has(rec.id)) return
 
-  // Build final recording Blob: 16 kHz mono WAV from kept PCM whenever worklet ran; original blob only when whole.
   const allPcm = sess.pcmAll.length > 0 ? concatFloat32(sess.pcmAll) : undefined
   const validMedia = !sess.recorderFailed && sess.mediaBlobs.length > 0 && sess.mediaBlobs.some(b => b.size > 0)
   const mediaBlob = validMedia ? new Blob(sess.mediaBlobs, { type: (rec.mediaType || sess.mediaBlobs[0]!.type || "audio/webm").split(";")[0]! }) : undefined

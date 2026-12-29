@@ -24,8 +24,6 @@ export function validSource(p: Project, m: Message) {
   return true
 }
 
-// Old entries only recorded the display number. Once an ID is recorded it must
-// still agree with the local lookup, even after a restart or a deletion.
 export function validTurn(p: Project, turn: Pick<RunTurn, "notes" | "done" | "held">) {
   const matches = (n: number, id?: string) => {
     const q = localNumber(p.id, n)

@@ -2,7 +2,6 @@ import { adminConnected, adminDisconnected, receiveAdmin } from "./admin-socket.
 import { watchRepairAnswer } from "./repair-presence.ts"
 import { isConstrainedNetwork, pingTimeoutMs, recordRtt, snapshotDeadlineMs } from "./rtt.ts"
 
-/** A WebSocket upgrade alone says nothing about whether the workspace is current. */
 export type Outage = { last?: number; status?: number; offline?: boolean }
 type Hooks = {
   mark: () => string
@@ -26,8 +25,6 @@ export function connect(hooks: Hooks) {
   const locked = () => outage?.status === 401 || outage?.status === 403
   const offline = () => typeof navigator !== "undefined" && navigator.onLine === false
 
-  // The gateway may take longer to answer than several socket retries. Keep one probe
-  // for the outage and discard it when the page has received fresh data.
   async function diagnose() {
     if (probe || offline()) return
     const request = probe = new AbortController()
@@ -35,7 +32,6 @@ export function connect(hooks: Hooks) {
     try {
       const r = await fetch("/live", { cache: "no-store", signal: request.signal })
       if (probe !== request || !outage) return
-      // An authenticated HTTP request without an upgrade normally gets 400.
       const wasLocked = locked()
       if (wasLocked && r.status >= 500) return
       outage = { last, status: r.status }
@@ -74,11 +70,7 @@ export function connect(hooks: Hooks) {
   function disconnect() {
     retire()
     outage = { ...outage, last, offline: offline() }
-    // On first load wait for the session check, so the sign-in screen never flashes offline.
     if (last || outage.offline || outage.status) hooks.report(outage)
-    // An upgraded socket can stay silent through the whole snapshot deadline.
-    // Give slow links one brief chance to recover without another request, but
-    // never depend on another disconnect to notice a gateway or access failure.
     if (outage.offline || probe || deferredProbe) return
     if (!last || !isConstrainedNetwork() || locked()) void diagnose()
     else deferredProbe = setTimeout(() => {
@@ -97,8 +89,6 @@ export function connect(hooks: Hooks) {
       disconnect()
       retry = setTimeout(open, Math.min(15_000, 400 * 2 ** tries++) * (0.8 + Math.random() * 0.4))
     }
-    // Keep the deadline through the upgrade, then refresh it once open so slow 3G separates
-    // TCP/TLS/WS handshake from the hello snapshot download.
     deadline = setTimeout(lost, snapshotDeadlineMs())
     socket.onopen = () => {
       if (current !== socket || !deadline) return

@@ -1,4 +1,3 @@
-/** What an agent has said until now, the newest last, for whoever goes on in its place. Nothing when it cannot be read. */
 import { all } from "./store.ts"
 import { fetchMessages } from "./t3.ts"
 import type { Run } from "./types.ts"

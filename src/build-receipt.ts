@@ -1,5 +1,3 @@
-/** A resumed native build may have finished after the connection closed.
- * This script only reads the worker's atomic result, never starts a build. */
 import type { Ran } from "./servers.ts"
 import type { ProofFile, Server } from "./types.ts"
 
@@ -17,9 +15,6 @@ export function sameWorker(on: Server, current?: Server) {
 
 const LOCK_SECONDS = 18
 
-/** A worker reports a held lock after one full read. Follow the exact original
- * attempt for at most five reads without starting another checkout or rewriting
- * the quest timeline. A lost follow-up is not evidence that the lock opened. */
 export async function followBuildReceipt(key: string, follow: boolean, current: () => boolean, read: () => Promise<Ran | undefined>) {
   let held: Ran | undefined
   for (let i = 0; i < 5 && current(); i++) {
@@ -28,7 +23,6 @@ export async function followBuildReceipt(key: string, follow: boolean, current: 
     if (!result?.ok || result.lost) return held ?? result
     if (!follow || result.out.trim() !== `@running ${key}`) return result
     held = result
-    // An early or malformed reply must never cause a tight polling loop.
     if (Date.now() - started < (LOCK_SECONDS - 1) * 1000) break
   }
   return held
@@ -77,8 +71,6 @@ cat "$f"`
 
 type PreparedBuild = { key: string; role: "now" | "before"; checkout: string; tree: string; fileManifest: ProofFile[]; bounded?: boolean; limitSec?: number }
 
-/** Check all fields before the ordinary parser can fill in missing checkout or file details.
- * A prior failure or cutoff must have started after the saved dispatch, even on the same revision. */
 export function buildReceiptMatches(out: string, spec: PreparedBuild, started?: number) {
   const label = /^@receipt (\S+) (\d+\.\d+)\n/.exec(out)
   if (!label) return false

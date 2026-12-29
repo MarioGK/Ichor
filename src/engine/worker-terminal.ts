@@ -1,4 +1,3 @@
-/** A deadline ends Ichor's wait. The remote worker may still own its checkout. */
 import { QUEUED_TURN, UNVERIFIED_SLEEP } from "../status/shared.ts"
 import type { Wait } from "../models.ts"
 import { disconnectedOnlyAgent, worker } from "../server-role.ts"
@@ -15,7 +14,6 @@ export const previousWorkerWait: Wait = {
   wait: "Waiting for the previous worker to finish and its work to be saved.", cause: "room", owner: false,
 }
 
-/** Draining stops new assignments. An existing connection can still report and preserve work. */
 export const readableWorker = (s: Server, p: Project) => worker(s) && !disconnectedOnlyAgent(s) && s.load?.online !== false &&
   (!s.rented || (s.rented.project === p.id && s.rented.state === "awake")) &&
   (s.rented?.drain ? !!s.load?.online && !!s.agent?.connected && !s.agent.revoked : s.on)
@@ -35,7 +33,6 @@ export function queuedWait(t: KeptTask): Wait | undefined {
   if (probe?.queued && probe.until > Date.now()) return { ...previousWorkerWait, wait: QUEUED_TURN }
 }
 
-/** The revision also names the pickup branch. A completed follow-up must not reuse an earlier snapshot. */
 export async function terminalRevision(p: Project, t: KeptTask, fresh = false): Promise<string | undefined> {
   const r = t.run, parked = t.parked
   if (!r?.branch || !r.thread || parked?.thread !== r.thread || parked.branch !== r.branch || parked.from !== r.server) return undefined

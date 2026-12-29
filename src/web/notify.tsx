@@ -1,4 +1,3 @@
-/** Web Push on this device: settings UI, background refresh, visibility heartbeats, badge and closing settled notifications. */
 import { isOwner } from "../rights.ts"
 import { useEffect, useMemo, useRef, useSyncExternalStore } from "react"
 import type { Need } from "../needs.ts"
@@ -29,7 +28,6 @@ export type PushState = {
 
 const SW_VERSION = 2
 
-/** What waits for the one who looks: for the owner all of it, for a member their own wishes and what the God asks them. */
 export function liveNeeds(
   live: Pick<State, "me" | "quest" | "task" | "message" | "project" | "user" | "settings">,
 ): Need[] {
@@ -48,7 +46,6 @@ export function liveNeeds(
   }).all.needs
 }
 
-/** Memoized list of open needs from live documents, computed once per document change. */
 export function useOpenNeeds(live: State): Need[] {
   return useMemo(
     () => liveNeeds(live),
@@ -90,7 +87,6 @@ function bytesToBase64Url(bytes: Uint8Array): string {
   return btoa(bin).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "")
 }
 
-// Browser push APIs do not accept an AbortSignal. Never leave the device switch locked.
 async function bounded<T>(task: Promise<T>, ms = 12_000): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
@@ -110,7 +106,6 @@ async function subscribeDevice(manager: PushManager, key: string) {
     if (!(e instanceof DOMException && ["AbortError", "NetworkError"].includes(e.name))) throw e
     await new Promise(resolve => setTimeout(resolve, 650))
     if (currentPerm() !== "granted" || navigator.onLine === false) throw e
-    // A delayed registration may already exist. Never prompt again on an automatic retry.
     return await bounded(manager.getSubscription()) ?? bounded(manager.subscribe(options), 50_000)
   }
 }
@@ -122,8 +117,6 @@ async function readError(r: Response, fallback: string) {
   } catch {}
   return fallback
 }
-
-// --- Shared external store so background sync and Settings stay in step ---
 
 let state: PushState = {
   checked: false,
@@ -165,7 +158,6 @@ async function postJson(path: string, body: object) {
   })
 }
 
-/** Syncs browser subscription with server after each `hello`, never asking for permission. */
 export async function syncAfterHello(owner: boolean, userId = "") {
   if (state.busy) return
   const seq = ++syncSeq
@@ -224,7 +216,6 @@ export async function syncAfterHello(owner: boolean, userId = "") {
   const defs = normalizePrefs(data.defaults, owner)
   const prefs = normalizePrefs(data.prefs, owner)
   if (!data.subscribed) {
-    // Subscription belongs to another user or was removed on the server: unsubscribe and show off.
     await bounded(sub.unsubscribe()).catch(() => {})
     if (seq !== syncSeq) return
     lastPushSyncAt = Date.now()
@@ -236,7 +227,6 @@ export async function syncAfterHello(owner: boolean, userId = "") {
   const rawKey = sub.options?.applicationServerKey
   const subKey = rawKey ? bytesToBase64Url(new Uint8Array(rawKey)) : ""
   if (subKey && data.key && subKey !== data.key) {
-    // VAPID key rotated: silently subscribe anew with `old`, else show off.
     const oldEndpoint = sub.endpoint
     try {
       await bounded(sub.unsubscribe())
@@ -272,14 +262,12 @@ export async function syncAfterHello(owner: boolean, userId = "") {
   set({ checked: true, on: true, endpoint: sub.endpoint, key: data.key, prefs, savedPrefs: prefs, permission: livePerm, error: "" })
 }
 
-/** Turns notifications on or off. Permission is requested synchronously inside the tap when turning on. */
 export async function toggle(want: boolean, owner: boolean) {
   if (state.busy) return
   if (want) {
     if (!supported()) { set({ permission: "unsupported" }); return }
     const nowPerm = Notification.permission
     if (nowPerm === "denied") { set({ permission: "denied", error: "" }); return }
-    // Must be called directly inside the tap gesture before any await.
     if (nowPerm === "default") {
       set({ busy: true, error: "", testMsg: "", testWrong: false })
       let perm: NotificationPermission
@@ -366,7 +354,6 @@ export async function toggle(want: boolean, owner: boolean) {
     return
   }
 
-  // Turning off
   const seq = ++syncSeq
   set({ busy: true, error: "", testMsg: "", testWrong: false })
   try {
@@ -394,7 +381,6 @@ export async function toggle(want: boolean, owner: boolean) {
 
 type ExpectedPush = { field?: "quietHours"; user: string; expires: number; revision: string }
 
-/** Read the existing subscription without repairing it, subscribing or asking for permission. */
 export async function existingPush(user: string, active: () => boolean) {
   return (await observePush(user, active, false))?.prefs
 }
@@ -410,8 +396,6 @@ export async function observePush(user: string, active: () => boolean, recheck =
   if (recheck && (await bounded(reg.pushManager.getSubscription()))?.endpoint !== endpoint) return
   if (!active() || seq !== saveSeq || !data.subscribed || !data.prefs || state.endpoint !== endpoint || !state.on || state.busy ||
     currentPerm() !== "granted" || JSON.stringify(state.prefs) !== JSON.stringify(state.savedPrefs)) return
-  // A verified read also reconciles a missing save response. Do not publish
-  // anything from an old account, a retired socket or over a manual edit.
   if (JSON.stringify(state.savedPrefs) !== JSON.stringify(data.prefs))
     set({ prefs: data.prefs, savedPrefs: data.prefs, error: "" })
   const current = () => seq === saveSeq && state.endpoint === endpoint && state.on && !state.busy &&
@@ -427,7 +411,6 @@ export async function updatePrefs(patch: Partial<PushPrefs>, owner: boolean, exp
   if (!expected) set({ prefs: { ...state.prefs, ...patch }, error: "" })
   try {
     const res = await postJson("/push/prefs", { endpoint, prefs: patch, ...(expected ? { expected } : { tz: timeZone() }) })
-    // The device handler publishes only the independent /status readback.
     if (expected?.field === "quietHours") {
       const saved = res.ok && await res.json() as { ok?: boolean; revision?: string }
       return saved && saved.ok === true && typeof saved.revision === "string" && seq === saveSeq && state.endpoint === endpoint
@@ -497,8 +480,6 @@ export async function sendTest() {
   }
 }
 
-// --- Closing settled notifications ---
-
 export type OpenView = { project?: string; quest?: string; chat?: string; servers?: boolean; inbox?: boolean }
 export type NotificationLike = { tag?: string; data?: unknown }
 
@@ -522,7 +503,6 @@ function placeIsOpen(url: string | undefined, open: OpenView): boolean {
   return false
 }
 
-/** Whether an open system notification should be closed right now. */
 export function shouldCloseNotification(
   n: NotificationLike,
   ctx: { needs: readonly Need[]; quests: readonly Quest[]; open: OpenView; visible: boolean },
@@ -530,10 +510,8 @@ export function shouldCloseNotification(
   const tag = n.tag || ""
   const data = (n.data && typeof n.data === "object" ? n.data : {}) as { url?: string; kind?: string; keys?: unknown }
 
-  // Notifications from before this change are closed once Ichor is open.
   if (tag.startsWith("quest-") || tag.startsWith("chat-")) return true
 
-  // Needs notifications: close when none of its keys is open any more, or when its place is open and visible.
   if (tag.startsWith("need-") || tag === "needs" || data.kind === "needs") {
     const openByKey = new Map(ctx.needs.map(item => [item.key, item]))
     const keys = Array.isArray(data.keys) ? data.keys.filter((k): k is string => typeof k === "string" && !!k) : []
@@ -550,7 +528,6 @@ export function shouldCloseNotification(
     return ctx.visible && placeIsOpen(data.url, ctx.open)
   }
 
-  // Live notifications: close when its quest or workspace is opened and visible.
   if (tag.startsWith("live-") || data.kind === "live") {
     if (!ctx.visible) return false
     const qid = tag.startsWith("live-") ? tag.slice(5) : ""
@@ -560,7 +537,6 @@ export function shouldCloseNotification(
     return matchesUrlSpace(data.url, ctx.open)
   }
 
-  // Call notifications: close when its chat is opened and visible.
   if (tag.startsWith("call-") || data.kind === "called") {
     if (!ctx.visible) return false
     const id = tag.startsWith("call-") ? tag.slice(5) : ""
@@ -586,7 +562,6 @@ async function clearSettled(needsList: readonly Need[], quests: readonly Quest[]
   }
 }
 
-/** Runs in App: background refresh after hello, visibility heartbeats, app badge, and closing settled notifications. */
 export function useNotify({ live, route, page, view, project, asks, chatShown }: {
   chatShown: boolean
   live: State
@@ -601,7 +576,6 @@ export function useNotify({ live, route, page, view, project, asks, chatShown }:
   const signedIn = live.seen && !!live.me && live.state === "open"
   const owner = isOwner(live.me)
 
-  // 1. Refresh subscription after `hello` only when user changed, previous sync failed, or > 5 min elapsed.
   useEffect(() => {
     if (live.state === "locked" || live.state === "nogod") {
       syncSeq++
@@ -617,7 +591,6 @@ export function useNotify({ live, route, page, view, project, asks, chatShown }:
     void syncAfterHello(owner, userId)
   }, [live.hellos, live.state, live.me?.id, owner])
 
-  // 2. Visibility heartbeats: `push.look` at once and every 30 s while visible, false on hide/pagehide.
   useEffect(() => {
     if (!signedIn || !push.on || !push.endpoint) return
     const endpoint = push.endpoint
@@ -637,7 +610,6 @@ export function useNotify({ live, route, page, view, project, asks, chatShown }:
     }
   }, [signedIn, push.on, push.endpoint, live.hellos])
 
-  // 3. App badge while the page is open.
   useEffect(() => {
     if (!live.seen && live.state !== "locked" && live.state !== "nogod") return
     const count = live.state === "locked" || live.state === "nogod" ? 0 : asks
@@ -648,7 +620,6 @@ export function useNotify({ live, route, page, view, project, asks, chatShown }:
     } catch {}
   }, [live.seen, live.state, asks])
 
-  // 4. Close settled notifications when visible or when live documents/open page change.
   const open: OpenView = page === "inbox" ? { inbox: true } : page === "servers"
     ? { servers: true }
     : page === "chat" && view !== "menu"

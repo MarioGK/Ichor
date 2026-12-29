@@ -1,7 +1,3 @@
-/**
- * Artist B Acts (`weigh`, `seal`) — morphology-driven forged arterial verbs matching `quest.ts`.
- * Kept in its own file for clean one-line join into `quest.ts` and `catalogue.ts`.
- */
 import type { SubjectForm, SubjectSockets } from "./subjects.ts"
 
 export type ActBId = "weigh" | "seal"
@@ -38,10 +34,6 @@ export interface ActBResult {
 const r1 = (n: number) => Math.round(n * 10) / 10
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v)
 
-/**
- * Micro-mode builder (size <= 28 px) for `weigh` and `seal`:
- * Keeps subject bold and expresses each Act as ONE unmistakable arterial forged cut/part (>= 3.5u thick).
- */
 export function buildMicroActB(
   act: ActBId,
   sub: ActBSubjectLike,
@@ -50,7 +42,6 @@ export function buildMicroActB(
 ): ActBResult {
   const pinch = g.wardPinch ?? 0
   if (act === "weigh") {
-    // Bold crimson balance beam + fulcrum apex + twin diamond weights beneath subject
     const w = clamp(16.5 - pinch * 1.25, 11.5, 16.5)
     const xL = r1(32 - w)
     const xR = r1(32 + w)
@@ -69,7 +60,6 @@ export function buildMicroActB(
     }
   }
 
-  // `seal`: ONE bold hexagonal arterial wax-clasp stamped onto the lower seam with crisp dark core
   const cy = 46
   const maskCut = `<path d="M22.5 ${r1(cy - 8.5)}H41.5L46 ${cy}L41.5 ${r1(cy + 8.5)}H22.5L18 ${cy}Z" fill="#000"/>`
   const front =
@@ -85,10 +75,6 @@ export function buildMicroActB(
   }
 }
 
-/**
- * Full-mode morphology-driven builder (size >= 32 px) for `weigh` and `seal`.
- * Adapts cleanly to `sub.form` ("flat" | "standing" | "round" | "open" | "long") and Ground pinch.
- */
 export function buildFullActB(
   act: ActBId,
   sub: ActBSubjectLike,
@@ -100,13 +86,11 @@ export function buildFullActB(
   const pinch = g.wardPinch ?? 0
 
   if (act === "weigh") {
-    // Forged crimson balance beam + central triangular fulcrum + twin suspended diamond tips
     const w = clamp(16.5 - pinch * 1.3, 11, 16.5)
     const xL = r1(32 - w)
     const xR = r1(32 + w)
 
     if (form === "long") {
-      // Tall shaft balanced cleanly atop a central forged fulcrum yoke with flanking diamond tips
       const yB = 44
       const front =
         `<path d="M${xL} ${r1(yB - 1.5)}H32V${r1(yB + 1.5)}H${xL}Z" fill="${p.aHi}"/>` +
@@ -125,7 +109,6 @@ export function buildFullActB(
     }
 
     if (form === "round") {
-      // Gentle forged yoke beam hugging lower contour + fulcrum apex + twin hanging diamonds
       const yB = 44
       const front =
         `<path d="M${xL} ${r1(yB - 2.2)}L32 ${r1(yB - 0.5)}V${r1(yB + 2)}L${xL} ${r1(yB + 0.4)}Z" fill="${p.aHi}"/>` +
@@ -143,7 +126,6 @@ export function buildFullActB(
       }
     }
 
-    // "standing", "flat", "open": horizontal forged balance beam beneath base + faceted fulcrum + twin diamond tips
     const yB = 44
     const front =
       `<path d="M${xL} ${r1(yB - 1.5)}H32V${r1(yB + 1.5)}H${xL}Z" fill="${p.aHi}"/>` +
@@ -161,14 +143,12 @@ export function buildFullActB(
     }
   }
 
-  // `seal`: Heavy hexagonal arterial wax-clasp stamped across the lower seam (`base`)
   const cy = form === "long" ? 41.5 : 44
   const barW = clamp(17.5 - pinch * 1.25, 11.5, 17.5)
   const xL = r1(32 - barW)
   const xR = r1(32 + barW)
 
   if (form === "long") {
-    // Horizontal iron seal-band clamping the lower shaft + hexagonal arterial signet boss
     const maskCut =
       `<rect x="${r1(xL - 1)}" y="${r1(cy - 3.8)}" width="${r1(barW * 2 + 2)}" height="7.6" fill="#000"/>` +
       `<path d="M24.5 ${r1(cy - 8.5)}H39.5L43.5 ${cy}L39.5 ${r1(cy + 8.5)}H24.5L20.5 ${cy}Z" fill="#000"/>`
@@ -189,7 +169,6 @@ export function buildFullActB(
   }
 
   if (form === "round") {
-    // Hexagonal crimson signet stamped onto the lower rim with angled clasp lugs so center stays open
     const maskCut =
       `<path d="M23.5 ${r1(cy - 8.5)}H40.5L44.5 ${cy}L40.5 ${r1(cy + 8.5)}H23.5L19.5 ${cy}Z" fill="#000"/>` +
       `<path d="M${r1(xL - 1)} ${r1(cy - 5)}L24 ${r1(cy - 2)}V${r1(cy + 3)}L${r1(xL - 1)} ${r1(cy)}Z" fill="#000"/>` +
@@ -209,7 +188,6 @@ export function buildFullActB(
     }
   }
 
-  // "flat", "standing", "open": heavy hexagonal wax-clasp stamped across lower seam + horizontal locking tangs
   const bx = clamp(s.base[0], 28, 36)
   const maskCut =
     `<rect x="${r1(xL - 1)}" y="${r1(cy - 3.4)}" width="${r1(barW * 2 + 2)}" height="6.8" fill="#000"/>` +

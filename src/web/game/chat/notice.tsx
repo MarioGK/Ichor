@@ -1,6 +1,3 @@
-/**
- * Proactive God notice banner and safe same-project quest link for existing God text rows.
- */
 import type { ReactNode } from "react"
 import type { Quest } from "../../../types.ts"
 import { Icon, type IconName } from "../../icons.tsx"
@@ -28,7 +25,6 @@ export function resolveNoticeMeta(kind: string): { label: string; icon: IconName
     : NOTICE_META.message
 }
 
-/** Resolve notice.quest strictly by ID against current quests in the same project. */
 export function resolveNoticeQuest(
   notice: MessageNotice | undefined,
   projectId: string,

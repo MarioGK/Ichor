@@ -1,5 +1,3 @@
-/** A missing verdict and checking a timed-out writer are engine work. Never turn
- * the question into instructions, an owner answer or permission to skip a check. */
 import { checkRepairQuestion, checkRepairAllowed, verifiedCheckRepair } from "./check-repair.ts"
 import { clearReposTransient } from "../engine/quest-repos.ts"
 import { missingMainRetry } from "./missing-main.ts"
@@ -17,8 +15,6 @@ import { logRepeatCause } from "./repeat-cause.ts"
 import { bumpReasons, caseReasonKey, reasonKey, sameReason, twiceResetMark } from "./reasons.ts"
 import { clearedCaseHelp, closeWakeNote, fixChatId, matchesWake, REASON_MAX_TRIES, slowHelp, stuckHelp, TOTAL_MAX_TRIES, wakeNoteId } from "./shared.ts"
 
-// Limit automatic handling to a single question about the recorded failure.
-// An unfamiliar choice (including a model change) stays with the owner.
 const workerWords = new Set(`can has is did are could you we confirm confirmed whether if task the original previous earlier
   helium worker on terminated terminal finished stopped and any all its edits changes unsaved or queued follow ups
   preserved safe saved parked before resuming retrying only with be s was work`.split(/\s+/))
@@ -26,8 +22,6 @@ const flashWords = new Set(`should can could we i quest remain stay on hold unti
   fixed or retry later s fix verified then mandatory angel with existing work preserved wait for verdict now again
   to be this a deepseek`.split(/\s+/))
 
-// Validate context too. Old chat cards can include a factual status line or
-// a clipped status after the question. Unknown text stays in the Inbox.
 const contextWords = new Set(`quest s angel failed three more times including the latest retry bringing total to six no specific
   cause was reported flash has five without returning a an verdict twice in review eight of nine tasks are saved task timed out
   pushed branch and its worker still busy four during confirmed helium quota with marked`.split(/\s+/))
@@ -54,8 +48,6 @@ function technicalQuestion(text: string, worker: KeptTask | undefined) {
     && /^(?:can|has|is|did|are|could)\b/.test(question)
 }
 
-// Legacy cards can paraphrase the saved retry question after a lost review.
-// Require both versions to request the same review of this checked revision.
 function proofReset(q: Kept) {
   const c = q.help?.case, e = q.events?.at(-1)
   return q.why === "The Angel needs current TypeScript proof and a fresh review." &&
@@ -141,13 +133,9 @@ export function technicalRecovery(q: Kept, text?: string, capacity = false, afte
     tried: [...h.tried ?? [], { n: h.n, do: "repair", key, at: Date.now(), text: reason }].slice(-12),
   }
   if (retry) {
-    // Keep the failed evidence and saved join. The normal proof gate must pass before the Angel can start.
     writeQuest(q, { state: "judging", mainProofRetry: retry, help, why: undefined, left: undefined, judge: undefined,
       provedCommit: undefined, tested: undefined, ended: undefined, clock: nextHour(q.clock) }, { what: "resumed", why: reason })
   } else if (worker || proof) {
-    // Normal retry keeps the exact thread and branch. Dispatch verifies the
-    // original writer and saves its work before allowing a replacement.
-    // The repaired revision needs fresh proof and a new Angel pass.
     const source = checked ? writeQuest(q, {
       passed: undefined, provedCommit: undefined, tested: undefined, trying: undefined, reviewCheckpoint: undefined,
       repos: clearReposTransient(q.repos, ["passed", "provedCommit", "tested"]),

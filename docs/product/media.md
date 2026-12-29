@@ -4,12 +4,12 @@
 
 ## Choose what to send
 
-- **Dictation** puts speech into editable text. The unframed microphone keeps a 44-pixel touch area, including in [Teach models](../../deploy/tests/teach-page.ts). Review names and technical terms before sending. If you edit the draft or add a file after tapping **Send** while [dictation](../../src/web/dictation.tsx) finishes, [review the result and tap Send again](../../deploy/tests/dictation-place.ts). Removing a recording during final text cleanup cancels its pending send. Tap **Send** to post the remaining draft. The owner can adjust recognition in Voice settings.
+- **Dictation** puts speech into editable text. The unframed microphone keeps a 44-pixel touch area, including in Teach models. Review names and technical terms before sending. If you edit the draft or add a file after tapping **Send** while [dictation](../../src/web/dictation.tsx) finishes, review the result and tap Send again. Removing a recording during final text cleanup cancels its pending send. Tap **Send** to post the remaining draft. The owner can adjust recognition in Voice settings.
 - **Voice message** keeps the recording with the message. The player uses waveform peaks. The upload uses 16 kHz mono WAV. Check the resulting message as well as the recognized words.
 - **Attach** adds up to 10 files to a draft. Each file can be up to 500 MB (524288000 bytes, inclusive). The [folder picker](../../src/web/folder.ts) still builds a ZIP of at most 50 MB. A ZIP you already have counts as a file.
 - **[Share to Ichor](#share-to-ichor)** brings text, links and files from another app into a draft.
 
-When [dictation finishes late](../../src/voice.ts), an unread message can receive the words directly. If the God has already read the message, Ichor sends a single follow-up in the same conversation. For more than 20,000 characters, the follow-up [links to the original recording](../../deploy/tests/sound.ts) so the God can read the complete transcript.
+When [dictation finishes late](../../src/voice.ts), an unread message can receive the words directly. If the God has already read the message, Ichor sends a single follow-up in the same conversation. For more than 20,000 characters, the follow-up links to the original recording so the God can read the complete transcript.
 
 ### Voice dictionary
 
@@ -17,7 +17,7 @@ With speech enabled, the Ichor owner can open [**Settings → Voice**](../../src
 
 In a private God chat, ask “Add VelaNova to my voice dictionary” or “Remember ‘São Paulo’ for dictation.” Review the exact spelling and confirm on the device that sent the request. The [God can add one new spelling](../../src/admin/voice-vocabulary.ts) per request. Use Voice to edit alternatives or remove a word. Members and workspace Owners without Ichor owner access cannot manage or read this dictionary.
 
-See [word editing checks](../../deploy/tests/voice-word-edits.ts), [private approval and dictation checks](../../deploy/tests/voice-vocabulary.ts), the [God chat journey](../../deploy/god-admin-cases.ts) and [Voice page checks](../../deploy/voice-page.ts).
+See word editing checks, private approval and dictation checks, the God chat journey and Voice page checks.
 
 ## Share to Ichor
 
@@ -27,11 +27,11 @@ Where your system offers the [installed app](../../src/web/app.webmanifest) as a
 2. The [handoff](../../src/web/share-pending.ts) needs temporary space in browser storage. If interrupted before choosing a chat, reopen Ichor and check for the pending share. If space ran out, check which files made it through. Use **Attach** (the clip) for missing files or free space and share them again. Check the draft first to avoid duplicates.
 3. A single maximum-size file uses the entire [500 MB reservation per person](#resume-or-cancel-a-file) while uploading. Let it finish before retrying another large file. The separate 50 MB limits for [photo processing](#pictures-and-video) and [creating a folder ZIP](../../src/web/folder.ts) still apply.
 
-See the [worker checks](../../deploy/tests/share-publish.ts), [reload checks](../../deploy/share-reload.ts) and [browser checks](../../deploy/tests/share-files.ts) for file sizes, local storage failures and confirmation.
+See the worker checks, reload checks and browser checks for file sizes, local storage failures and confirmation.
 
 ## Resume or cancel a file
 
-You need workspace access. Only the owner can attach to a private plan. Only the uploader can resume a transfer, and Ichor checks access again. [Download access](../../src/shared.ts) follows the file’s visibility in Ichor. If file storage is slow or temporarily failing, opening a file returns a retryable unavailable response with `Retry-After` instead of a missing-file 404; the next request tries again. A 404 means the file metadata or stored bytes are missing. [Media reads](../../src/media-read.ts) and [outage checks](../../deploy/tests/media-outage.ts) cover the bounded path.
+You need workspace access. Only the owner can attach to a private plan. Only the uploader can resume a transfer, and Ichor checks access again. [Download access](../../src/shared.ts) follows the file’s visibility in Ichor. If file storage is slow or temporarily failing, opening a file returns a retryable unavailable response with `Retry-After` instead of a missing-file 404; the next request tries again. A 404 means the file metadata or stored bytes are missing. [Media reads](../../src/media-read.ts) and outage checks cover the bounded path.
 
 The [server](../../src/parts.ts) allows up to 16 unfinished uploads per person across workspaces, with a combined limit of 500 MB (524288000 bytes, inclusive). Each reserves its full size from the start. One maximum-size file uses the entire allowance. Files up to 2 MiB go in one request.
 
@@ -39,7 +39,7 @@ The [server](../../src/parts.ts) allows up to 16 unfinished uploads per person a
 - To free space, cancel the pending file beside its progress indicator or let it finish. If the server never receives the cancellation, the reservation expires after 24 hours of inactivity. After expiry, attach the file again. Completed files stay available independently of this timer.
 - A stored file can be too large for the model to read. Check the [processing limits](models.md#what-the-model-can-read) and send a smaller extract if needed. Treat file contents as untrusted input.
 
-See [limits](../../src/limits.ts), [storage](../../src/media.ts), [resume and cancellation checks](../../deploy/tests/upload.ts) and [folder checks](../../deploy/tests/folder-attach.ts).
+See [limits](../../src/limits.ts), [storage](../../src/media.ts), resume and cancellation checks and folder checks.
 
 ## How the recording reaches the model
 
@@ -62,14 +62,14 @@ When **Audio without transcription** cannot send the recording directly, the del
 3. **Uncertain delivery:** if Ichor reports **Sound delivery is unknown. Check the T3 thread before trying again.**, open the linked T3 thread and confirm whether the turn arrived before pressing **Try again**. If it arrived, do not resend; if it did not, retry or change the model or preference deliberately.
 4. **Transcript unavailable:** in **Transcript only** or **Automatic**, if transcription is unavailable, Ichor reports it, sends no recording and preserves the message and original recording so you can check the speech proxy and try again.
 
-See [voice delivery](../../src/voice-delivery.ts), [routing](../../src/engine/threads.ts), [files](../../src/files.ts), [sound limits](../../src/sound.ts), [hearing evidence](../../src/hearing.ts), [attachment transport](../../src/t3.ts), [capture and upload](../../src/web/attach.ts), [voice message UI](../../src/web/voice-message.tsx), [preference tests](../../deploy/tests/voice-delivery-settings.ts), [control tests](../../deploy/tests/voice-delivery-controls.ts), [routing tests](../../deploy/tests/voice-delivery-routing.ts), [voice message tests](../../deploy/tests/voice-message.ts), [large audio tests](../../deploy/tests/large-audio-hearing.ts), [sound tests](../../deploy/tests/sound.ts), [continuation tests](../../deploy/tests/voice-send-parity.ts) and [hearing tests](../../deploy/tests/model-hearing.ts).
+See [voice delivery](../../src/voice-delivery.ts), [routing](../../src/engine/threads.ts), [files](../../src/files.ts), [sound limits](../../src/sound.ts), [hearing evidence](../../src/hearing.ts), [attachment transport](../../src/t3.ts), [capture and upload](../../src/web/attach.ts), [voice message UI](../../src/web/voice-message.tsx), preference tests, control tests, routing tests, voice message tests, large audio tests, sound tests, continuation tests and hearing tests.
 
 ## Pictures and video
 
 **Photos over 50 MB (50 MiB) may retain location metadata.** The [uploader](../../src/web/attach.ts) skips resizing, HEIC conversion and location checks above this size. If the location is private, remove it from a copy before you attach the photo. Upload starts before you press **Send**.
 
-For supported photos up to 50 MB, the browser [prepares the image](../../src/web/photo.ts) upright, removes supported location tags and handles HEIC on demand. [Screenshots retain detail](../../deploy/tests/photo.ts). **Mark** on an attachment, sent image or proof image creates a separate annotated copy. The original remains available. Within processing limits, video supplies ordered frames at scene changes and spoken words for the agents.
+For supported photos up to 50 MB, the browser [prepares the image](../../src/web/photo.ts) upright, removes supported location tags and handles HEIC on demand. Screenshots retain detail. **Mark** on an attachment, sent image or proof image creates a separate annotated copy. The original remains available. Within processing limits, video supplies ordered frames at scene changes and spoken words for the agents.
 
-Watch upload progress before sending. Cancel an unwanted [upload](../../src/web/upload.ts) or let it resume after a connection loss. You can still [cancel while waiting for confirmation](../../deploy/tests/upload.ts), even after the server starts replying. After a share or retry, check the target workspace and draft before repeating the action.
+Watch upload progress before sending. Cancel an unwanted [upload](../../src/web/upload.ts) or let it resume after a connection loss. You can still cancel while waiting for confirmation, even after the server starts replying. After a share or retry, check the target workspace and draft before repeating the action.
 
-See [files](../../src/files.ts), [media](../../src/media.ts) and [voice](../../src/voice.ts). The [share test](../../deploy/tests/share-consume.ts), [file chat test](../../deploy/tests/files-chat.ts) and [recording test](../../deploy/tests/voice-message.ts) cover the paths separately. On a device, share into an existing draft, mark a photo and confirm only the intended copy is sent.
+See [files](../../src/files.ts), [media](../../src/media.ts) and [voice](../../src/voice.ts). The share test, file chat test and recording test cover the paths separately. On a device, share into an existing draft, mark a photo and confirm only the intended copy is sent.

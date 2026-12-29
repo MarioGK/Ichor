@@ -12,8 +12,6 @@ export type DeepSeekWork = {
 
 export type OwnerModelList = ModelList & { deepseekWork?: DeepSeekWork[] }
 
-// Party writes begun after starting the run, and done after accepting its answer
-// (sometimes after a merge). A manual finish also ends runs but adds no task done.
 function completed(events: readonly Happened[], n: number, run: Run, ended: number) {
   let begun: Happened | undefined
   let done: Happened | undefined
@@ -40,7 +38,6 @@ function completed(events: readonly Happened[], n: number, run: Run, ended: numb
   return !!begun.model && splitModel(begun.model).key === key && (!done.model || splitModel(done.model).key === key)
 }
 
-/** Historical evidence is independent of today's catalog, limits and permissions. */
 export function deepSeekWork(tasks: readonly Task[], quests: readonly Quest[]): DeepSeekWork[] {
   const history = new Map(quests.map(q => [q.id, q.events]))
   const latest = new Map<string, DeepSeekWork>()

@@ -1,5 +1,3 @@
-/* Dark-only private administration surface using src/web/design/tokens.css tokens exclusively. */
-
 .gadm-trigger {
   position: relative;
   display: flex;

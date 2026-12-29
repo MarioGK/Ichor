@@ -1,4 +1,3 @@
-/** Explicit owner decision for one sleeping disk. No background consumer and no automatic retry. */
 import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import * as a37 from "./agent37.ts"
@@ -12,7 +11,6 @@ import { archivedDisk, archiveReceipt, recordArchive, recordRemoval } from "./re
 import { archiveState, originalSleep } from "./rental-archive-state.ts"
 import { confirmWrite, get, home, remove } from "./store.ts"
 
-// An owner order can name the digest but can neither supply nor install evidence.
 function approval(digest: string) {
   try {
     const fd = openSync(join(home, "rental-archive.json"), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
@@ -37,7 +35,6 @@ function owner(me: Me) {
   requireProof(current && current.owner && !current.trying && current.id === me.id, "Only the signed-in owner can check an archive.")
 }
 
-// Check the installation, account, server and workspace without the generic rediscovery fallback.
 function identity(d: Disk, row: a37.Instance, project: string, key: string | undefined) {
   const m = row?.metadata
   requireProof(row?.id === d.instance && (row.status === "sleeping" || row.status === "stopped") &&
@@ -68,7 +65,6 @@ export async function archiveRental(input: unknown, me: Me) {
       current()
       requireProof(row && identity(d, row, p.id, r.key) === listed &&
         before === stamp(archiveState(d, me.id)), changed)
-      // Include the provider's version/timestamps when present. Never retain raw metadata.
       const detail = row as a37.Instance & { version?: unknown; created_at?: unknown; updated_at?: unknown; last_active_at?: unknown }
       return stamp([listed, row.name, row.resources, detail.version, detail.created_at, detail.updated_at, detail.last_active_at])
     }
@@ -112,13 +108,11 @@ export async function archiveRental(input: unknown, me: Me) {
       same()
       requireProof(ticket.until > Date.now() && stamp(approval(d.digest)) === stamp(proof) &&
         receipt(d.digest).row.seal === request && !receipt(d.digest).result, changed)
-      // No await between the final evidence check and the single named request.
       const deleted = await a37.archiveRemove(r.key, d.instance).catch(() => false)
       same()
       requireProof(deleted, unknown)
     }
 
-    // An interrupted call can only be reconciled by reads. Never reissue DELETE.
     const inventory = await list().catch(() => undefined)
     same()
     requireProof(inventory && !inventory.some(i => i.id === d.instance || i.metadata?.server === d.id), unknown)
@@ -130,7 +124,6 @@ export async function archiveRental(input: unknown, me: Me) {
     same()
     const { result } = receipt(d.digest)
     requireProof(result?.request === request, unknown)
-    // Preserve all held task, checkout, thread and launch records across removal.
     remove("server", s.id)
     agents.revoke(s.id)
     relay.revoke(d.instance)

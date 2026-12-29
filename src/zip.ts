@@ -1,9 +1,3 @@
-/**
- * Safe central-directory ZIP reader using fflate streaming Inflate with strict byte limits.
- * Rejects traversal, absolute paths, backslash/drive tricks, control chars, symlinks/special
- * files, encrypted entries, duplicate paths (case-insensitive), file/folder conflicts, lying
- * headers, and size explosions using real unpacked bytes.
- */
 import { Inflate } from "fflate"
 
 export type ZipEntry = { path: string; size: number; bad?: string }
@@ -47,7 +41,6 @@ function safeUint64(view: DataView, at: number): number {
   return Number(n)
 }
 
-/** Inflates raw DEFLATE via fflate in small input steps, aborting as soon as output exceeds limit. */
 function inflateBounded(comp: Uint8Array, limit: number): Uint8Array {
   if (comp.length === 0) throw new Error("Compressed entry stream is empty.")
   const chunks: Uint8Array[] = []
@@ -176,7 +169,7 @@ function parseCentralDirectory(
         if (compSize === 0xffffffff && off + 8 <= dataEnd) { compSize = safeUint64(view, off); off += 8 }
         if (localOffset === 0xffffffff && off + 8 <= dataEnd) localOffset = safeUint64(view, off)
       } else if (id === 0x7075 && dataSize >= 5 && cdBuf[dataStart] === 1 && view.getUint32(dataStart + 1, true) === crc32(rawName)) {
-        try { unicodePath = utf8Fatal.decode(cdBuf.subarray(dataStart + 5, dataEnd)) } catch { /* fall back */ }
+        try { unicodePath = utf8Fatal.decode(cdBuf.subarray(dataStart + 5, dataEnd)) } catch {  }
       } else if (id === 0x9901) {
         hasAesExtra = true
       }
@@ -291,7 +284,6 @@ function readCdFromBytes(bytes: Uint8Array, maxEntries: number) {
   return parseCentralDirectory(bytes.subarray(eocd.cdOffset, eocd.cdOffset + eocd.cdSize), maxEntries)
 }
 
-/** Inspects a zip's central directory and returns entries (up to maxEntries) plus total count. */
 export function inspect(bytes: Uint8Array, maxEntries = DEFAULT_MAX_ENTRIES): InspectResult {
   const { entries, total, truncated } = readCdFromBytes(bytes, maxEntries)
   return {
@@ -301,12 +293,10 @@ export function inspect(bytes: Uint8Array, maxEntries = DEFAULT_MAX_ENTRIES): In
   }
 }
 
-/** Lists entries in a zip through its central directory, flagging unsafe entries with `bad`. */
 export function list(bytes: Uint8Array, maxEntries = DEFAULT_MAX_ENTRIES): ZipEntry[] {
   return inspect(bytes, maxEntries).entries
 }
 
-/** Unpacks safe entries from a zip archive while enforcing real-unpacked-byte limits. */
 export function unpack(bytes: Uint8Array, limits?: ZipLimits): UnpackResult {
   const maxEntries = limits?.maxEntries ?? DEFAULT_MAX_ENTRIES
   const maxEntryBytes = limits?.maxEntryBytes ?? DEFAULT_MAX_ENTRY_BYTES
@@ -380,7 +370,6 @@ export function unpack(bytes: Uint8Array, limits?: ZipLimits): UnpackResult {
   return { entries: good, bad, total, ...(truncated ? { truncated } : {}) }
 }
 
-/** Cheaply reads entry names from a large zip using only its tail bytes and an optional range reader. */
 export async function names(
   tail: Uint8Array,
   readRange?: (start: number, length: number) => Promise<Uint8Array> | Uint8Array,

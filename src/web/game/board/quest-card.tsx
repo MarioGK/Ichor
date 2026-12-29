@@ -1,9 +1,5 @@
 import { startEstimate } from "../../../status/eta.ts"
 import { reviewed } from "../../../quest-confirmation.ts"
-/**
- * Compact board row / expandable quest card (QuestCardView) and its live wrapper (QuestCard).
- * Drop-in replacement for src/web/quest.tsx's QuestCard.
- */
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { secretQuestion } from "../../../ask-risk.ts"
 import { canRejectPlan } from "../../../reject-quest.ts"
@@ -67,24 +63,19 @@ export type QuestCardViewProps = {
   titleOf?: (n: number) => string | undefined
   owner: boolean
   locked?: boolean
-  /** Optional direct hash destination to the existing delivery recovery page for a global owner. */
   deliveryRecoveryHref?: string
-  /** Overrides say().group when counts.ts classifies an archived-room quest as waiting. */
   groupOverride?: StatusGroup
   full?: boolean
   chosen?: boolean
   selected?: boolean
   changed?: boolean
   partDone?: boolean
-  /** When true (on the board), renders as a compact row that unfolds in place on click. */
   expandable?: boolean
   defaultExpanded?: boolean
   hideBuilt?: boolean
   connected?: boolean
   wrong?: string
-  /** Optional precomputed activeFirst from QuestsView so 60 cards do not recompute it individually. */
   activeFirst?: ReturnType<typeof resolveActiveFirst>
-  /** Optional precomputed status from QuestsView so collapsed cards do not re-run say(). */
   precomputedStatus?: Status
   tell?: (what: string, text?: string) => boolean
   onTell?: (id: string, what: string, text?: string) => boolean
@@ -94,7 +85,6 @@ export type QuestCardViewProps = {
   onSelect?: (q: Quest) => void
 }
 
-/** Share the release draft with the quest page, including after the row is filtered out. */
 function ReleaseChange({
   id, send, close,
 }: {
@@ -196,8 +186,6 @@ export const QuestCardView = memo(function QuestCardView({
     () => [...openQuestions, ...visibleQuestions.filter(x => x.state !== "open")],
     [openQuestions, visibleQuestions],
   )
-  // A plan has its own rejection. Give only one ordinary question the full
-  // quest needed for a guarded rejection, while keeping every answer editor.
   const planRejection = (full || canOrderSmall(q, tasks)) && canRejectPlan(q)
   const rejection = !planRejection && openQuestions.find(item => item.kind === "asked" && !secretQuestion(item))
   const questionContext = { id: q.id, n: q.n, title: q.title, project: q.project, may: q.may }
@@ -277,7 +265,6 @@ export const QuestCardView = memo(function QuestCardView({
     : []
   const rowTone: Tone = showNeeds ? "you" : rowKind === "run" ? "run" : rowKind === "wait" ? "wait" : glance.tone
   const showRecovery = canAct && !!deliveryRecoveryHref
-  // Keep other status messages, e.g. a delivery failure alongside a question.
   const answeringHere = expandable && canAct && openQuestions.length > 0 && status.you === ANSWER_HINT
 
   useEffect(() => {
@@ -571,7 +558,6 @@ export const QuestCardView = memo(function QuestCardView({
   )
 })
 
-/** Live drop-in replacement for src/web/quest.tsx's QuestCard. */
 export const QuestCard = memo(function QuestCard({
   q,
   full,

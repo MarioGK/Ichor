@@ -1,8 +1,3 @@
-/**
- * Batch 2 (Pack 4 — 12 New Beings: 6 Human + 6 Monster).
- * Worlds: Kings & Queens, Monks & Prophets, Children's Fears, Dead & Spirits.
- */
-
 import type { BeingPack } from "../types.ts"
 import widow from "../portraits/widow.png" with { type: "dataurl" }
 import cantor from "../portraits/cantor.png" with { type: "dataurl" }
@@ -13,14 +8,12 @@ import lull from "../portraits/lull.png" with { type: "dataurl" }
 export const PACK_P4: BeingPack = {
   portraits: { widow, cantor, flagel, doll, lull },
   specs: [
-    // 6 HUMAN
     { id: "midas", name: "Midas", archetype: "Sunburst Death-Mask", world: "kings-queens", group: "human", finish: "split", mood: "proud", role: "smith", pack: "p4", line: "Radiating solar crown over a blindfolded funeral mask; turns raw bronze into finished law." },
     { id: "widow", name: "Widow", archetype: "Veiled Mourner", world: "kings-queens", group: "human", finish: "crimson", mood: "calm", role: "seer", pack: "p4", line: "Draped mourning tiara and pleated crimson lace; watches quietly until the weak link shows." },
     { id: "cantor", name: "Cantor", archetype: "Twin-Mitre Singer", world: "monks-prophets", group: "human", finish: "silver", mood: "wise", role: "healer", pack: "p4", line: "Split bishop's mitre above an open chanting mouth; brings broken builds back into tune." },
     { id: "flagel", name: "Flagel", archetype: "Thorn-Crowned Ascetic", world: "monks-prophets", group: "human", finish: "crimson", mood: "grim", role: "warden", pack: "p4", line: "Gaunt hooded penitent bleeding under iron thorns; glares straight through brutal test suites." },
     { id: "doll", name: "Doll", archetype: "Porcelain Haunt", world: "childrens-fears", group: "human", finish: "silver", mood: "mad", role: "scout", pack: "p4", line: "Twin-braided porcelain face with one wide staring eye and one torn socket; grins while breaking UI." },
     { id: "lull", name: "Lull", archetype: "Crescent Moon-Face", world: "childrens-fears", group: "human", finish: "split", mood: "calm", role: "seer", pack: "p4", line: "Curved lunar profile peering from a dark hollow; spots night-shift bugs nobody else sees." },
-    // 6 MONSTER
     { id: "wight", name: "Wight", archetype: "Unhinged Screamer", world: "dead-spirits", group: "monster", finish: "silver", mood: "grim", role: "mason", pack: "p4", line: "Elongated hollow jaw unhinged in a silent howl; exposes rotting foundations immediately." },
     { id: "banshee", name: "Banshee", archetype: "Wind-Torn Spirit", world: "dead-spirits", group: "monster", finish: "split", mood: "mad", role: "scout", pack: "p4", line: "Razor hair-blades streaming hard to the right; sweeps through dead branches at storm speed." },
     { id: "scare", name: "Scare", archetype: "Knotted Scarecrow", world: "childrens-fears", group: "monster", finish: "split", mood: "sly", role: "healer", pack: "p4", line: "Tilted knotted burlap sack with X-stitched eyes and straw tufts; patches holes fast." },
@@ -29,7 +22,6 @@ export const PACK_P4: BeingPack = {
     { id: "lich", name: "Lich", archetype: "Nemes Pharaoh", world: "kings-queens", group: "monster", finish: "silver", mood: "wise", role: "mason", pack: "p4", line: "Flared striped pharaoh headcloth and cobra brow; builds architectures meant to last ages." },
   ],
   sculpts: {
-    // MIDAS (Upgraded after Batch 2 audit: Byzantine circular solar-disc nimbus with 4 cardinal rays instead of spiky crown like Vesper)
     midas: {
       lo: "M32 3L36 10A22 22 0 0 1 54 27L61 31L54 35A22 22 0 0 1 44 48L32 59L20 48A22 22 0 0 1 10 35L3 31L10 27A22 22 0 0 1 28 10Z",
       mid: "M32 18L44 25L43 47L32 59V40L39 34Z",
@@ -46,7 +38,6 @@ export const PACK_P4: BeingPack = {
       ],
     },
 
-    // WIDOW — Draped crimson mourning tiara + long pleated veil covering lower face with steady glowing eyes
     widow: {
       lo: "M32 6L41 13L52 19L55 57L43 53L32 59L21 53L9 57L12 19L23 13Z",
       mid: "M32 6L41 13L52 19L55 57L43 53L32 59V36L45 30Z",
@@ -63,7 +54,6 @@ export const PACK_P4: BeingPack = {
       ],
     },
 
-    // CANTOR — Tall twin-peaked split bishop's mitre (M-silhouette) above an open chanting mouth-oval
     cantor: {
       lo: "M18 5L32 16L46 5L49 27L46 47L32 58L18 47L15 27Z",
       mid: "M32 16L46 5L49 27L46 47L32 58V40L42 32Z",
@@ -80,7 +70,6 @@ export const PACK_P4: BeingPack = {
       ],
     },
 
-    // FLAGEL (Redrawn with fierce human will — gaunt sunken ascetic hood bound by a diagonal iron thorn-wreath & defiant glaring eyes)
     flagel: {
       lo: "M32 6Q44 10 47 21L56 17L48 27L54 32L46 35L42 49L32 59L22 49L18 35L10 32L16 27L8 17L17 21Q20 10 32 6Z",
       mid: "M32 6Q44 10 47 21L46 35L42 49L32 59V41L41 33Z",
@@ -97,7 +86,6 @@ export const PACK_P4: BeingPack = {
       ],
     },
 
-    // DOLL (Redrawn as a living eerie somebody — sculpted porcelain face with parted bangs, twin hanging braids, one huge staring eye & wicked smirk)
     doll: {
       lo: "M20 9Q32 5 44 9L52 17L58 43L49 52L46 37L44 48L32 58L20 48L18 37L15 52L6 43L12 17Z",
       mid: "M34 7L44 9L52 17L58 43L49 52L46 37L44 48L32 58V42L41 34Z",
@@ -114,7 +102,6 @@ export const PACK_P4: BeingPack = {
       ],
     },
 
-    // LULL — Classic creepy C-shaped crescent moon profile with one peering eye in the hollow & red nightcap
     lull: {
       lo: "M42 6Q13 8 10 33Q13 58 44 58Q29 50 32 42L43 36L33 29Q30 16 42 6Z",
       mid: "M42 6Q27 11 24 24L33 29L43 36L32 42Q29 50 44 58Q24 57 18 44L25 32Z",
@@ -131,7 +118,6 @@ export const PACK_P4: BeingPack = {
       ],
     },
 
-    // WIGHT — Elongated hollow skull-jaw unhinged wide open in a silent scream beneath a sunken brow-crown
     wight: {
       lo: "M32 6L46 14L49 29L42 39L45 55L32 60L19 55L22 39L15 29L18 14Z",
       mid: "M32 6L46 14L49 29L42 39L45 55L32 60V48L39 36Z",
@@ -148,7 +134,6 @@ export const PACK_P4: BeingPack = {
       ],
     },
 
-    // BANSHEE — Wild wind-whipped horizontal hair-blades streaming hard right from a gaunt screaming face
     banshee: {
       lo: "M10 16Q23 6 44 10L61 12L46 19L62 24L45 29L59 36L40 39L51 47L32 51L21 57L11 45L8 29Z",
       mid: "M24 11L44 10L61 12L46 19L62 24L45 29L59 36L40 39L51 47L32 51L31 32Z",
@@ -165,7 +150,6 @@ export const PACK_P4: BeingPack = {
       ],
     },
 
-    // SCARE — Slouched tilted burlap scarecrow sack tied at top with a ragged knot, X-eyes & jagged cheek-straw
     scare: {
       lo: "M21 5L33 10L41 6L37 16L49 23L56 36L47 39L54 46L41 56H22L10 47L17 39L8 35L16 22L26 16Z",
       mid: "M33 10L41 6L37 16L49 23L56 36L47 39L54 46L41 56H31V38L43 29Z",
@@ -182,7 +166,6 @@ export const PACK_P4: BeingPack = {
       ],
     },
 
-    // BOGEY — Wide hunched shadow-monster peering over two huge clawed hands gripping the bottom edge
     bogey: {
       lo: "M32 9Q51 11 54 31L51 44L59 41L56 59H41L38 45L26 45L23 59H8L5 41L13 44L10 31Q13 11 32 9Z",
       mid: "M32 9Q51 11 54 31L51 44L59 41L56 59H41L38 45L32 45Z",
@@ -199,7 +182,6 @@ export const PACK_P4: BeingPack = {
       ],
     },
 
-    // RIFT — Two floating skull-halves torn apart by a blazing vertical arterial rift running straight down the center
     rift: {
       lo: "M28 8L14 14L9 27L12 43L22 57L29 53L26 36L29 22ZM36 8L50 14L55 27L52 43L42 57L35 53L38 36L35 22Z",
       mid: "M36 8L50 14L55 27L52 43L42 57L35 53L38 36L35 22Z",
@@ -216,7 +198,6 @@ export const PACK_P4: BeingPack = {
       ],
     },
 
-    // LICH (Upgraded after Batch 2 audit: carved deep lappet separation notches to drop ink from 42.7% to ~30% and sharpen pharaoh silhouette)
     lich: {
       lo: "M29 3H35L37 12L49 16L58 34L51 57L43 57L46 39L42 40L39 51L32 58L25 51L22 40L18 39L21 57L13 57L6 34L15 16L27 12Z",
       mid: "M35 12L49 16L58 34L51 57L43 57L46 39L42 40L39 51L32 58V40L44 33Z",

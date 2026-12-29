@@ -1,4 +1,3 @@
-/** Snapshot durable worker history. No worker calls, launch reconciliation, fetch or checkout. */
 import { createHash } from "node:crypto"
 import type { Kept, KeptTask } from "../src/engine/kept.ts"
 import { hide } from "../src/secret.ts"
@@ -13,7 +12,6 @@ type Git = {
   contains(base: string, head: string): boolean | undefined
 }
 
-// Use only objects already present in a trusted workspace clone. Reject even a valid clone of another project.
 function repository(path: string, url: string): Git | undefined {
   const git = (...args: string[]) => Bun.spawnSync(["git", "--no-replace-objects", "-C", path, ...args], {
     env: { PATH: process.env.PATH, GIT_NO_LAZY_FETCH: "1", GIT_OPTIONAL_LOCKS: "0", GIT_ALLOW_PROTOCOL: "" },

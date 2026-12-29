@@ -94,7 +94,6 @@ const ActivityRow = memo(function ActivityRow({ row, index }: { row: OverviewRow
   )
 })
 
-/** Only the current page mounts portraits, clocks and disclosures, even on a full snapshot. */
 export const Activity = memo(function Activity({ rows, index, empty, showWeek }: {
   rows: OverviewRowView[]
   index: WorkIndex

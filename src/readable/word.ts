@@ -1,6 +1,3 @@
-/**
- * Word (.docx) reader extracting headings, lists, tables, footnotes, and endnotes.
- */
 import type { Readable } from "../kinds.ts"
 import { capText, finalize } from "./common.ts"
 import {
@@ -38,7 +35,6 @@ export function readWord(bytes: Uint8Array): Readable {
   try {
     const doc = parseXml(docXml)
 
-    // Heading styles map from word/styles.xml
     const headingStyles = new Map<string, number>()
     const stylesXml = partText(parts, "word/styles.xml")
     if (stylesXml) {
@@ -57,7 +53,6 @@ export function readWord(bytes: Uint8Array): Readable {
       }
     }
 
-    // List numbering formats from word/numbering.xml
     const numFmts = new Map<string, Map<number, string>>()
     const numberingXml = partText(parts, "word/numbering.xml")
     if (numberingXml) {
@@ -256,7 +251,6 @@ export function readWord(bytes: Uint8Array): Readable {
       }
     }
 
-    // Footnotes
     const footnotesXml = partText(parts, "word/footnotes.xml")
     if (footnotesXml) {
       const fnDoc = parseXml(footnotesXml)
@@ -282,7 +276,6 @@ export function readWord(bytes: Uint8Array): Readable {
       }
     }
 
-    // Endnotes
     const endnotesXml = partText(parts, "word/endnotes.xml")
     if (endnotesXml) {
       const enDoc = parseXml(endnotesXml)

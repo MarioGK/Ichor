@@ -1,7 +1,5 @@
-// Decodes one HEIC or HEIF photo with libheif, beside the page and in a worker of its own.
 import build from "./libheif.js"
 
-// 50 MP covers a 48 MP iPhone photo (8064x6048 = 48.77 MP).
 const MAX_SIDE = 16384
 const MAX_PIXELS = 50_000_000
 
@@ -12,7 +10,6 @@ onmessage = async e => {
     const bytes = e.data instanceof Uint8Array ? e.data : new Uint8Array(e.data)
     decoder = new lib.HeifDecoder()
     all = decoder.decode(bytes)
-    // Other pictures, such as tiles, can come before the photo itself.
     const photo = all.find(i => i.is_primary()) ?? all[0]
     if (!photo) throw Error("This is not a readable HEIC photo.")
     const width = photo.get_width(), height = photo.get_height()

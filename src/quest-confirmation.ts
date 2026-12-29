@@ -1,7 +1,5 @@
 import type { Project, Quest } from "./types.ts"
 
-/** Compare the view used by the control, including older plans without a planned event.
- * This is a concurrency check only. The server derives identity and permissions separately. */
 export function questConfirmation(q: Quest, project: Project) {
   const plan = q.events?.findLast(e => e.what === "planned")
   const passed = q.events?.findLast(e => e.what === "passed")
@@ -16,7 +14,6 @@ export function questConfirmation(q: Quest, project: Project) {
   ])
 }
 
-/** Keep unreviewed orders compatible. Capture the rendered documents, never a later socket snapshot. */
 export function reviewed(q: Quest | undefined, project: Project | undefined) {
   if (q && (q.state === "asking" || q.state === "push?")) {
     return { confirmation: project && project.id === q.project ? questConfirmation(q, project) : null }

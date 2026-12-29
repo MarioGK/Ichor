@@ -1,7 +1,3 @@
-/**
- * Pure projection and summarization for the owner-only Agents dashboard.
- * No React, no DOM, no fetch, no side effects.
- */
 import type { AgentOverview } from "../../agents/overview.ts"
 
 export type OverviewRow = AgentOverview["rows"][number]
@@ -214,10 +210,6 @@ function formatBucketLabel(ts: number, window: OverviewWindow): string {
   return `${hh}:${mm}`
 }
 
-/**
- * Deduplicate identical row IDs (keeping the latest timestamp) while keeping
- * distinct retry runs for the same quest/task as separate outcomes.
- */
 function dedupeRows(rows: readonly OverviewRow[]): OverviewRow[] {
   const byId = new Map<string, OverviewRow>()
   for (const row of rows) {
@@ -384,7 +376,6 @@ export function summarizeOverview(
     if (s.id) serverKeys.add(s.id)
   }
 
-  // Workload bars use visible role names. Resolve aliases on both sides (e.g. Angel).
   const facetRole = filters.role?.trim() ? roleLabel(filters.role).toLowerCase() : ""
 
   const matchesFacets = (row: OverviewRow) => {

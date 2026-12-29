@@ -1,4 +1,3 @@
-/** Shared model catalog hook and store, kept free of picker UI and CSS so callers like voice-message stay light. */
 import { useEffect, useMemo, useSyncExternalStore } from "react"
 import { modelChoices, type Model, type ModelList, type ModelServer, type ServerCatalog } from "../model-list.ts"
 import { splitModel } from "../model-words.ts"
@@ -21,9 +20,7 @@ const CHECK_MS = 60_000
 const RECOVERY_DELAYS_MS = [1_500, 2_500, 4_000, 6_000, 8_000, 10_000, 15_000]
 
 export type ModelLimit = {
-  /** Active limit across the model (from settings.limits or all runnable servers). */
   until?: number
-  /** Active limits on a subset of runnable servers when others are still free. */
   partial?: { id: string; until: number }[]
 }
 
@@ -170,7 +167,6 @@ export async function loadModels(): Promise<void> {
   return run
 }
 
-/** Retries fetching the model catalog when an owner opens the picker after an error or stale read. */
 export function reloadModelsIfStale(): void {
   if (ownerNow && (store.error || (store.fetchedAt > 0 && Date.now() - store.fetchedAt >= STALE_MS))) {
     void loadModels()
@@ -219,7 +215,6 @@ async function refreshModelsNow(): Promise<void> {
   return run
 }
 
-/** Resets shared model-list cache (for tests). */
 export function resetModelsStore() {
   cancelRecovery()
   store = INITIAL_STORE
@@ -229,9 +224,6 @@ export function resetModelsStore() {
   ownerNow = false
 }
 
-// --- Pure helpers for limits and catalog merging ---
-
-/** Computes the active limit for a model key from settings.limits (compared without level) and server limits. */
 export function limitFor(
   key: string,
   servers: readonly ModelServer[],
@@ -264,7 +256,6 @@ export function limitFor(
   return undefined
 }
 
-/** Merges server model list with live settings.stars and settings.limits (compared without level). */
 export function mergeModels(
   list: ModelList | undefined,
   settings: Settings | undefined,
@@ -282,7 +273,6 @@ export function mergeModels(
 
 const noSubscription = () => () => {}
 
-/** Ordinary quest cards need neither live updates nor a catalog request. */
 function useModelStore(enabled: boolean) {
   const live = useSyncExternalStore(enabled ? onLive : noSubscription, liveSnapshot, liveSnapshot)
   const sees = enabled && live.seen && !!live.me && live.me.role !== "guest" && live.state !== "locked" && live.state !== "nogod"
@@ -307,7 +297,6 @@ export function useModelNames(enabled: boolean) {
   return sees ? snap.list?.models : undefined
 }
 
-/** Shared model list with live stars and limits. A guest never fetches; only the owner reads the servers again or sets stars. */
 export function useModels(): ModelsHook {
   const { live, snap } = useModelStore(true)
 

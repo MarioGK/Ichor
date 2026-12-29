@@ -1,4 +1,3 @@
-/** What a quest waits for, and how it says so. */
 import type { Wait } from "../models.ts"
 import { WORKER_QUEUE, workerChecking } from "../status/shared.ts"
 import { isRecoveryReviewWait, isTechnicalHold } from "../recovery-hold.ts"
@@ -34,7 +33,6 @@ function hasDispatchingStart(q: Kept) {
   return false
 }
 
-/** A saved launch belongs to its original worker. Only fresh tasks need a model decision. */
 export function currentWait(p: Project, q: Kept): Wait | undefined {
   if ((!q.anyway && q.behind?.length) || q.resuming) return
   if (q.state === "planning") {
@@ -47,7 +45,6 @@ export function currentWait(p: Project, q: Kept): Wait | undefined {
   if (q.state !== "working") return
   const tasks = tasksOf(q) as KeptTask[]
   const done = (n: number) => tasks.find(t => t.n === n)?.state === "done"
-  // Missing evidence for one repair must not hide a decision another task needs.
   let technical: Wait | undefined
   const held = new Set<string>()
   const hold = (t: KeptTask, w: Wait) => { technical ??= w; held.add(t.id) }
@@ -125,9 +122,7 @@ export function currentWait(p: Project, q: Kept): Wait | undefined {
 export function wait(q: Quest | undefined, w: Wait | string, taskId?: string) {
   if (!q || get("project", q.project)?.archived) return
   const x: Wait = typeof w === "string" ? { wait: w, owner: false } : w
-  // Right after a start nothing is known yet, which is nothing to show.
   if (x.wait.endsWith(MEASURING)) return
-  // A check lives only as long as its saved intent, never in the transient cache.
   const check = x.wait.startsWith("Checking whether the agent started on ")
   if (taskId) {
     if (check) taskWaits.delete(taskId)
@@ -149,12 +144,8 @@ export function wait(q: Quest | undefined, w: Wait | string, taskId?: string) {
   move(now, { why: chosen.wait, wants: chosen.wants, wait: wState.wait, waitSeq: wState.waitSeq }, ...ev)
 }
 
-// --- Git ---
-// Git helpers live in src/git.ts and are re-exported above.
-
 export const GIT_AUTH = /permission denied|authentication failed|could not read username|repository not found/i
 
-/** A Git wait gets cause "owner" when the error is about rights, sign-in, or no allowed server; offline own servers become "room"; other Git errors stay "git". */
 export function gitWait(err: string): Wait {
   if (err === MEASURING) return { wait: MEASURING }
   if (/allows no server that is on/i.test(err)) return { wait: err, cause: "owner", owner: true }

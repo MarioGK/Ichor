@@ -1,6 +1,3 @@
-/**
- * Shell scripts executed on own servers via homeGit() for syncing, inspecting, merging, reading, committing, and reverting.
- */
 import { CUT_PATH } from "../cut.ts"
 import { hide } from "../secret.ts"
 import { MAX_FILE_BYTES, MAX_HISTORY, MAX_LIST_FILES, MAX_TOTAL_CACHE_BYTES } from "./types.ts"

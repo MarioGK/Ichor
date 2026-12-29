@@ -1,4 +1,3 @@
-/** Reads what the Leader planned, and says what is wrong with it. */
 import { fileOrder } from "./file-order.ts"
 import { readProve } from "../proving.ts"
 import { findRepo, isMultiRepo } from "../repos.ts"
@@ -23,8 +22,6 @@ export function readSigil(x: unknown): NonNullable<NonNullable<Quest["plan"]>["s
 }
 export const suggestions = (x: unknown) => list(x, 8).map(s => ({ title: clean(s?.title, 120), goal: clean(s?.goal, 2_000) })).filter(s => s.title && s.goal)
 
-// --- One step of a quest ---
-
 export type Plan = { campaign?: unknown; split?: unknown; summary?: unknown; gets?: unknown; sigil?: unknown; field?: unknown; hard?: unknown; tasks?: unknown; tests?: unknown; judge?: unknown; risks?: unknown; assumed?: unknown; ask?: unknown; tavern?: unknown; helped?: unknown; waits?: unknown; rest?: unknown; movedFindings?: unknown; restWait?: unknown; keep?: unknown }
 
 export const fmtNum = (n: number) => n.toLocaleString("en-US")
@@ -34,7 +31,6 @@ export const measuredLen = (x: unknown) => {
   return Math.max(t.length, hide(t).trim().length)
 }
 
-/** One line for each plan field, count or total over its limit. What it lets through is never cut later. */
 export function planLimits(a: Plan | undefined): string[] {
   if (!a) return []
   const lines: string[] = []
@@ -80,7 +76,6 @@ export function planLimits(a: Plan | undefined): string[] {
   return lines
 }
 
-/** The tasks of a plan, numbered anew (after `after`, keeping `done` numbers valid in `after`), without waits that could never end, ordered when they share a file. */
 export function readTasks(x: unknown, p?: Project, x2: { after?: number; done?: number[] } = {}) {
   const rules = p ? rulesOf(p) : []
   const offset = x2.after ?? 0
@@ -113,7 +108,6 @@ export function readTasks(x: unknown, p?: Project, x2: { after?: number; done?: 
   }
   for (const t of tasks) if (!can.has(t.n)) t.after = t.after.filter(n => can.has(n))
 
-  // Order tasks by what they wait for, ties by number, so adding edges from earlier to later can never make a circle.
   const placed = new Set<number>(done)
   const ordered: typeof tasks = []
   while (ordered.length < tasks.length) {

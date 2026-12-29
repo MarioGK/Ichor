@@ -1,11 +1,3 @@
-/**
- * Servers: machines as forges of the base (Round 2).
- * - Short <=64px head + one tabular line of numbers without boxes.
- * - Working machines sit on quiet steel (two meters + agents as beings with elapsed time).
- * - Red frame ONLY on a broken/away machine, said once.
- * - Rented machines follow the owned ones after a thin divider, with everything that runs on them: agents and tests.
- * - Orders of today have a tab of their own.
- */
 import { Usage } from "../settings/rent-parts.tsx"
 import { useEffect, useMemo, useRef, useState } from "react"
 import type { AgentJoinEntry } from "../../agents.ts"
@@ -42,7 +34,6 @@ export type TodayOrderItem = {
   undoRoutineId?: string
 }
 
-/** Collects today's real orders and events in plain human words. */
 export function buildTodayOrders(live: ServersLive, tasks: readonly Task[], now: number): TodayOrderItem[] {
   const out: TodayOrderItem[] = []
   const projectMap = new Map(live.project.map(p => [p.id, p]))
@@ -202,14 +193,12 @@ export type ServersProps = {
   onGo?: (to: string) => void
 }
 
-/** Never show placeholder `.invalid` SSH names in the UI. */
 export function visibleSsh(ssh: string | null | undefined): string | undefined {
   if (!ssh) return undefined
   if (ssh.toLowerCase().endsWith(".invalid")) return undefined
   return ssh.replace(/^ssh:\/\//, "")
 }
 
-/** Human-readable status of a machine's Ichor agent. */
 export function agentStatusText(s: Server, now: number): string | undefined {
   if (s.agent?.connected) return "Ichor agent connected"
   if (s.agent && (s.agent.joined > 0 || s.agent.seen)) {
@@ -391,7 +380,6 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
   const connStateRef = useRef(liveStore.state)
   connStateRef.current = liveStore.state
 
-  // Subscribe to live server & container telemetry only while this page is mounted and visible.
   useEffect(() => {
     if (propLive || typeof document === "undefined") return
     const send = (on: boolean) => {
@@ -472,7 +460,6 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
     ),
   )
 
-  // Drop the one-time code from memory as soon as the machine joins, and refresh the join log if open.
   useEffect(() => {
     if (!codeJoined) return
     setCodeSlot(cur => (cur && (cur.code || !cur.joined) ? { ...cur, code: undefined, loading: false, joined: true } : cur))
@@ -495,7 +482,6 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
   }
 
   const byName = (a: Server, b: Server) => a.id.localeCompare(b.id)
-  // Rented machines follow the owned group after a divider, and the ones that sleep come last.
   const rented = useMemo(() => live.server.filter(s => s.rented).sort((a, b) => rentRank(a) - rentRank(b) || byName(a, b)), [live.server])
 
   const allAgents = useMemo(() => liveCounts({ ...live, task: tasks }, tasks, now).all.agents, [live, tasks, now])
@@ -511,7 +497,6 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
   }, [allAgents])
 
   const testsOn = useMemo(() => testsByServer(live.quest, live.project), [live.quest, live.project])
-  // Rank by the same work shown on each card. Keep names stable within a group.
   const own = useMemo(() => {
     const rank = (s: Server) => {
       if (!s.on) return 3
@@ -532,7 +517,6 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
   return (
     <div className="sv-page" data-servers="true">
       <style>{serversCss}</style>
-      {/* Short calm head (<= 64px on desktop) */}
       <header className="sv-head">
         <div className="sv-head-left">
           <Button
@@ -563,7 +547,6 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
       </header>
 
       <div className="sv-body">
-        {/* One line of numbers without boxes */}
         <p className="sv-line">
           <span><strong>{awakeAll.length}/{live.server.length}</strong> awake</span>
           {owner && <span><strong>{connected}</strong> {connected === 1 ? "agent" : "agents"} connected</span>}
@@ -583,7 +566,6 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
 
         {tab === "orders" && <OrdersToday orders={buildTodayOrders(live, tasks, now)} onGo={nav} />}
         {tab === "servers" && <div className="sv-main">
-            {/* Add a server inline panel (Escape closes form without leaving Servers) */}
             {adding && owner && (
               <div
                 className="sv-form-box"
@@ -706,7 +688,6 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
             )}
 
             {owner && <ServersRentPanel live={live} />}
-            {/* ALL MACHINES, OWN AND RENTED */}
             <section className="sv-sec" aria-label="All servers">
               <div className="sv-sec-head">
                 <span className="sv-sec-title">
@@ -760,7 +741,6 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
               </div>
             </section>
 
-            {/* FOLDED: WHO JOINED WITH THE ICHOR AGENT */}
             {owner && (
               <details
                 className="sv-joins-fold"
@@ -810,9 +790,7 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
   )
 }
 
-/** Awake first, then what is being made, then what sleeps. */
 const rentRank = (s: Server) => s.rented?.state === "awake" ? 0 : s.rented?.state === "asleep" ? 2 : 1
-/** So many show on a card before the rest is folded. */
 const SHOWN = 6
 
 function ForgeCard({
@@ -923,7 +901,6 @@ function ForgeCard({
         </span>
       </div>
 
-      {/* Ichor agent status, note, and agent-only reachability warning */}
       {agentLine && (
         <p className="sv-agent-line" data-connected={s.agent?.connected ? "true" : undefined}>
           {agentLine}
@@ -938,7 +915,6 @@ function ForgeCard({
         </p>
       )}
 
-      {/* Two meters (CPU + Memory) + quiet disk readout */}
       {up && l && (
         <div className="sv-meters">
           <Meter
@@ -966,7 +942,6 @@ function ForgeCard({
         </div>
       )}
 
-      {/* Fault shown ONCE right here on the broken machine */}
       {l?.error && !r && !agentOnlyAway && <p className="sv-m-error">{l.error}</p>}
       {s.ill && s.on && <p className="sv-m-meta">{r ? "No new jobs. Ichor will try again." : <>It gets no new work now: {Object.values(s.ill)[0]?.why} Ichor tries it again by itself.</>}</p>}
       {s.quiet && up && !r && <p className="sv-m-meta">Not live now: Ichor looks every few seconds instead. {s.quiet}</p>}
@@ -978,7 +953,6 @@ function ForgeCard({
         </p>
       )}
 
-      {/* Agents as sculptural beings with what they do and since when */}
       {work.length > 0 && (
         <div className="sv-m-agents">
           <span className="sv-m-agents-head">

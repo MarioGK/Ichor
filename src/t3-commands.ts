@@ -1,4 +1,3 @@
-/** The worker's T3 CLI contract. Dispatch policy, ownership and retries live in t3.ts. */
 import { providerScript, providerSignal } from "./provider-signal.ts"
 import type { Ran } from "./servers.ts"
 import type { Listed, ThreadShown } from "./t3.ts"
@@ -35,7 +34,6 @@ function badArguments() {
 }
 
 function invalid(kind: "unreadable" | "invalid" = "invalid", err = "Invalid T3 thread response.") {
-  // Never include an unverified thread's messages in a diagnostic or match them as a CLI refusal.
   return { ok: false as const, kind, out: "", err }
 }
 
@@ -80,7 +78,6 @@ function capabilities(help: string): ThreadCapabilities | undefined {
   return Object.freeze(Object.fromEntries(commands.map(name => [name, names.has(name)]))) as ThreadCapabilities
 }
 
-/** Only named operations can build commands. Values are quoted variables or stdin, including messages. */
 export function createThreadCommands(cli: Transport, read: ReadJson) {
   async function invoke<T>(s: Server, script: string, env: Record<string, string>, ms: number,
     decode: (reply: Ran) => Reply<T>, input = ""): Promise<Reply<T>> {
@@ -105,7 +102,6 @@ export function createThreadCommands(cli: Transport, read: ReadJson) {
   const success = <T>(r: Ran, value: T) => ({ ...r, ok: true as const, value })
   const discovering = new WeakMap<Server, Promise<Reply<ThreadCapabilities>>>()
   return {
-    /** Optional diagnostics only. No help subprocess or cached permission check on a normal request. */
     capabilities(s: Server) {
       const current = discovering.get(s)
       if (current) return current
@@ -145,7 +141,6 @@ export function createThreadCommands(cli: Transport, read: ReadJson) {
             (d.messages !== undefined && (!Array.isArray(d.messages) || !d.messages.every(validMessage)))) return invalid()
         if (!same(d.thread.threadId, thread) || ("id" in d.thread && d.thread.id !== thread))
           return invalid("invalid", "Thread identity changed")
-        // T3 marks the old copy after a handoff. Its status and settlement are stale.
         if (d.thread.movedTo != null) return invalid("invalid", "The thread moved to another T3 environment.")
         const shown = d as ThreadShown
         delete shown.provider
@@ -165,7 +160,6 @@ export function createThreadCommands(cli: Transport, read: ReadJson) {
         : '"$T3" thread configure "$ID" --json'
       return invoke(s, script, { ID: thread, ...(x && selection(x)) }, ms, r => {
         const v = read(r.out)
-        // A write may return no selection. Its caller verifies with a separate read.
         if (x && (!r.out.trim() || (accepted(v) && same(v.threadId, thread) && !v.instanceId && !v.model))) return success(r, null)
         if (!accepted(v) || !same(v.threadId, thread) || !id(v.instanceId) || !id(v.model) ||
             (v.options != null && (!Array.isArray(v.options) || !v.options.every(o => object(o) && id(o.id))))) return invalid()
@@ -200,7 +194,6 @@ export function createThreadCommands(cli: Transport, read: ReadJson) {
       return invoke(s, script, { ID: thread }, 30_000, r => {
         const v = read(r.out)
         if (accepted(v) && v.threadId === thread && v.settled === settled) return success(r, settled)
-        // Legacy clients acknowledge by exit status, plain text or a bare success object.
         const plain = r.out.trim()
         if (!plain || plain === (settled ? "Settled." : "Unsettled.") ||
             (accepted(v) && Object.keys(v).every(key => key === "ok"))) return success(r, settled)

@@ -1,4 +1,3 @@
-/** What the owner may change about rented machines: the rules for all, those of one workspace, and its key. */
 import { Refused, tryKey } from "./agent37.ts"
 import { dropKey, formed, keyNow, older, setKey, keep } from "./rent-keys.ts"
 import { defaults, rentOf } from "./rent-money.ts"
@@ -10,7 +9,6 @@ import { get, save } from "./store.ts"
 
 const no = (why: string): never => { throw new Error(why) }
 
-/** The rules for all workspaces. */
 export function setRent(x: Record<string, unknown>) {
   const rent = globalRental(get("settings", "main")?.rent, x)
   save("settings", { ...get("settings", "main"), id: "main", rent })
@@ -18,7 +16,6 @@ export function setRent(x: Record<string, unknown>) {
 
 const named = (v: unknown) => (typeof v === "string" && !inTrash(v) ? get("project", v) : undefined) ?? no("There is no such workspace.")
 
-/** The rules of one workspace. */
 export function setRentOf(x: Record<string, unknown>) {
   const p = named(x.project)
   const own = workspaceRental(rentOf(), get("settings", "main")?.rents?.[p.id]?.own, x)
@@ -27,15 +24,12 @@ export function setRentOf(x: Record<string, unknown>) {
 }
 
 type Answer = { rentKey: { project: string; ok: boolean; why?: string; old?: number } }
-// One outstanding decision per workspace. A return to the shared key can leave the same key ID as before.
 const checking = new Map<string, symbol>()
 
-/** Tries the key once, and takes it only when Agent 37 knows it. Neither the answer nor an error ever holds it. */
 export async function setRentKey(x: Record<string, unknown>, me?: Me): Promise<Answer> {
   const p = named(x.project), key = typeof x.key === "string" ? x.key.trim() : ""
   const refuse = (why: string): Answer => ({ rentKey: { project: p.id, ok: false, why } })
   const authorized = () => {
-    // Direct service checks run inside the process. Page orders carry their authenticated actor.
     if (!me) return true
     const current = live(me.session)
     return me.owner && !me.trying && current?.owner && !current.trying && current.id === me.id
@@ -64,7 +58,6 @@ export async function setRentKey(x: Record<string, unknown>, me?: Me): Promise<A
   } finally {
     if (checking.get(p.id) === request) checking.delete(p.id)
   }
-  // Billing can answer after a sign-out, a project deletion or a newer credential decision.
   if (!authorized()) return refuse("Sign in again.")
   const project = get("project", p.id)
   if (!project || inTrash(p.id)) return refuse("There is no such workspace.")
@@ -75,7 +68,6 @@ export async function setRentKey(x: Record<string, unknown>, me?: Me): Promise<A
   setKey(p.id, key)
   return done(p.id)
 }
-/** Back to the shared key. Machines that still need the own one are ended first, then it is erased. */
 export function dropRentKey(x: Record<string, unknown>): Answer {
   const p = named(x.project)
   checking.delete(p.id)

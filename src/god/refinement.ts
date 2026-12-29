@@ -1,20 +1,6 @@
-/**
- * One wish, one quest. This reads only the message's own words and the quest
- * numbers around a reply or addition note. It never reads or writes the store
- * and never relies on wording a model proposed.
- *
- * - target: a clear update/addition for one known quest, with the requirement
- *   stripped of routing words so callers can compare it.
- * - ask: a refinement with unresolved or conflicting targets (or missing words).
- * - new: leave ordinary handling intact for independent work, explicit separate
- *   quests, incidental numbers, status questions, decisions and unrelated talk.
- */
-
 const NUM = String.raw`\d+`
 const REF_Q = String.raw`\bq\s*#?\s*${NUM}(?:\s*(?:,|&|/|\band\b|\bor\b)\s*(?:q\s*#?\s*|#)?\s*${NUM})*`
 const REF_QUEST = String.raw`\bquests?\s*(?:#|no\.?|number)?\s*${NUM}(?:\s*(?:,|&|/|\band\b|\bor\b)\s*(?:#|no\.?|number)?\s*${NUM})*`
-// A comparison or a noun qualified by a quest number belongs in the requirement.
-// Use the same boundary for finding targets and removing routing words.
 const REF = String.raw`(?<!\b(?:similar to|like|compared to|compared with|different from|same as) )(?:${REF_Q}|${REF_QUEST})\b(?!['’]s\b|\s+(?:results?|reports?|logs?|metrics|output|data|history)\b)`
 
 const IMPLICIT_LONG = String.raw`(?:the\s+current\s+quest|the\s+same\s+quest|this\s+quest|that\s+quest|the\s+quest|same\s+quest|current\s+quest|this\s+one|that\s+one)`
@@ -26,7 +12,6 @@ const UPDATE_VERB = String.raw`(?:update|change|amend|revise|refine|modify|adjus
 const ACTION_VERB = String.raw`(?:add|adjust|allow|amend|apply|avoid|build|cap|carry|change|check|clarify|clean|close|complete|convert|copy|cover|create|decrease|define|disable|display|document|drop|enable|enhance|ensure|expand|extend|export|filter|fix|focus|format|generate|guard|handle|hide|highlight|honor|honour|ignore|import|improve|include|increase|keep|label|limit|load|localize|log|lower|maintain|make|match|merge|move|offer|open|optimize|organize|preserve|prevent|protect|provide|raise|record|refine|remove|render|rename|replace|report|require|resize|respect|restore|return|revise|save|scroll|search|send|set|show|simplify|sort|split|store|style|support|switch|sync|test|translate|trim|turn|update|use|validate|verify|wait|work|write)`
 const MODAL = String.raw`(?:should|must|needs?\s+to|has\s+to|ought\s+to|can|could|will|would)`
 
-// Bare demonstratives can stand for a quest, but “this button” names its own object.
 const DEMONSTRATIVE = String.raw`(?:this|that)(?=$|[,;:.!?]|\s+(?:${MODAL}|to|also|${ACTION_VERB})\b)`
 const IMPLICIT_START = `(?:${IMPLICIT_LONG}|it|${DEMONSTRATIVE})`
 
@@ -57,12 +42,9 @@ function controlRequest(clause: string): boolean {
   const after = clause.slice(m[0].length).trim().replace(/^[\s,;:–—-]+/, "")
   if (!after) return true
   if (CONTROL_OBJECT.test(after)) return true
-  // A short command with no refinement action is a decision, not an edit.
   return after.split(/\s+/).length <= 3 && !CONTROL_WORK.test(after) && !/\w+ing\b/i.test(after)
 }
 
-// Remove only a complete routing instruction. Keep constraints such as
-// “don't create a new quest button” or “don't create a new quest on retry”.
 const NEGATION = String.raw`(?:do not|don['’]?t|never)`
 const CREATE = String.raw`(?:make|create|start|open|post|file|begin)`
 const ROUTING_START = String.raw`(?:^|[,;.!?]\s*(?:(?:and|but)\s+)?|\s+(?:and|but)\s+)(?:please\s+)?`
@@ -71,7 +53,6 @@ const NO_CREATION = new RegExp(String.raw`${ROUTING_START}${NEGATION}\s+(?:${CRE
 
 export function separateRequest(raw: string): boolean {
   return [
-    // The numbered quests in a repair request describe where the bug occurred.
     new RegExp(String.raw`(?<!\b${NEGATION} )\b${CREATE}\s+(?:a\s+)?(?:(?:new|separate|focused|dedicated|single)\s+)*(?:self[- ]?)?repair\s+quest\b${UI_AFTER}`, "i"),
     new RegExp(String.raw`(?<!\b${NEGATION} )\b(?:${CREATE}|add|track|log)\s+(?:me\s+)?(?:a\s+|an\s+)?(?:(?:brand[- ])?new|separate|another|different|second|independent|own|its\s+own)\s+(?:separate\s+|new\s+)?(?:quest|wish|request|ticket)\b${UI_AFTER}`, "i"),
     new RegExp(String.raw`(?:^|[.!?]\s*)(?:new|separate|another|different|second)\s+(?:quest|wish|request)\b${UI_AFTER}`, "i"),
@@ -173,7 +154,6 @@ function requirementText(raw: string): string {
     s = stripConnector(m[2] ?? "")
   }
 
-  // A target at the end or middle still leaves the requirement.
   s = s.replace(new RegExp(String.raw`\s*,?\s*(?:to|for|on|in|into|of|about)\s+${REF}`, "gi"), "")
   s = s.replace(new RegExp(REF, "gi"), "")
 
@@ -184,7 +164,6 @@ function requirementText(raw: string): string {
   } else if ((m = s.match(new RegExp(String.raw`^${IMPLICIT_START}\s+(?:${MODAL}\s+)?(?:also\s+)?(.*)$`, "i")))) {
     s = m[1] ?? ""
   } else {
-    // An update may name an ordinary subject in the requirement; keep it.
     s = s.replace(new RegExp(String.raw`^${UPDATE_VERB}\s+`, "i"), "")
   }
 
@@ -199,27 +178,22 @@ function requirementText(raw: string): string {
   return s
 }
 
-// These short Portuguese edits omit the object. A named object (“deixe o botão azul”) is independent work.
 const VISUAL_EDIT = /^(?:por favor,?\s+)?(?:deix[ae]|torn[ae])\s+(?:(?:el[ea]s?|isso)\s+)?(?:mais\s+|menos\s+)?(?:azul|azuis|verdes?|vermelh[oa]s?|pret[oa]s?|branc[oa]s?|amarel[oa]s?|clar[oa]s?|escur[oa]s?|leg[ií]ve(?:l|is)|maior(?:es)?|menor(?:es)?|larg[oa]s?|alt[oa]s?|fortes?|grandes?)\s*[.!]?$/iu
 
-// A named subject needs an actual change request. A description of a problem or progress alone is ambiguous.
 function subjectThenChange(clause: string) {
   if (!/^(?:the|these|those|our|my|o|a|os|as|esses?|essas?|estes?|estas?)\s+\p{L}/iu.test(clause)) return false
   if (/\bby now\b/i.test(clause)) return false
-  // “Should have shipped” reports progress. “Should have more padding” requests a change.
   if (/\b(?:needs?|(?:should|must) have)\s+(?:more|less|extra|wider|larger)\s+(?:space|spacing|room|padding|contrast|margins?|width|height|text|buttons?)\b/i.test(clause)
     || /\b(?:should|must|needs? to)\s+(?:be (?:more|less|easier|larger|smaller|wider|darker|brighter)|show|use|display|include)\b/i.test(clause)
     || /\b(?:precisam? de|devem? ter)\s+(?:mais|menos)\s+\p{L}/iu.test(clause)) return true
   return clause.split(/[,;:.!–—]+/).slice(1).some(part => {
     const edit = withoutRequestPrefix(part.replace(/^\s*por favor\s*/i, ""))
-    // “Give it a try” and “give it a minute” ask for no visual change.
     if (/^give (?:it|them)\s/i.test(edit)) return /\b(?:space|spacing|room|padding|contrast|margins?|width|height)\b/i.test(edit)
     return /^(?:make (?:it|them)|add|adjust|increase|decrease|reduce|move|resize|change|fix|aument[ae]|diminu[ai]|ajust[ae]|reduz[ae]|adicion[ae]|mud[ae]|troc[ae])\s+\S/i.test(edit)
       || VISUAL_EDIT.test(edit)
   })
 }
 
-/** True when a message by itself asks for work on something it names, so that “it” in the next one can mean that. */
 export function startsWork(text: string): boolean {
   const clause = withoutRequestPrefix(text.replace(/\s+/g, " ").trim())
   if (/\?|^no\b|\b(?:not|never|n[aã]o|nunca|jamais|[a-z]+n['’]t|dont|cant|wont|shouldnt)\b/iu.test(clause)
@@ -244,7 +218,6 @@ export function refinement(text: string, context: readonly number[]): { kind: "n
 
   const refs = explicitRefs(raw)
   if (refs.length) {
-    // In “Add XLSX and pause quest 2”, only the pause command names a quest.
     const named = raw.split(/\s+and\s+|[,;.!?]\s+/i).filter(part => explicitRefs(part).length)
     if (named.length && named.every(part => controlRequest(withoutRequestPrefix(part)))) return { kind: "new" }
     const numbers = [...new Set(refs.flatMap(r => r.numbers))]

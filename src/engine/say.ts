@@ -1,4 +1,3 @@
-/** The sentences of the engine: to the chat, on the card, when it is live and when it is stuck. */
 import { canCopyQuest } from "../member-privacy.ts"
 import { proofLine } from "../proven.ts"
 import { scrubEngineText } from "../owner-view.ts"
@@ -17,7 +16,6 @@ export function firstSentence(text: string): string {
   return (m ? m[0] : line).trim()
 }
 
-/** What was built, when the judge did not say: the first sentence of each done task that changed something. */
 export function builtFrom(tasks: Task[]): string | undefined {
   let out = ""
   for (const t of tasks) {
@@ -100,7 +98,6 @@ export const plainLine = (x: unknown) => fitSentences(clean(x), 90)
 
 export const cutText = (text: string, max: number) => text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`
 
-/** The last scout answers; what the others said stands beside it. */
 export function reportOf(tasks: Task[]): Quest["report"] {
   const done = tasks.filter(t => t.state === "done")
   const last = done.filter(t => !done.some(o => o.after.includes(t.n))).at(-1)
@@ -109,7 +106,6 @@ export function reportOf(tasks: Task[]): Quest["report"] {
   return { short: clean(last.result, 160) || cutText(firstSentence(last.summary ?? ""), 160), text: last.summary ?? "", suggests: last.suggests ?? [], ...(parts.length && { parts }) }
 }
 
-/** Delivery message: line 1 is what is new, line 2 is proofLine(), line 3 is where to try it (omitted if none). Each <= 200 chars. */
 export function deliveryMessage(
   q: Quest | Pick<Quest, "n" | "title" | "built" | "look" | "proofs" | "asked" | "report">,
   tasks: Task[] = [],
@@ -144,7 +140,6 @@ export function stuck(q: Quest, why: string, cause: StuckCause, change: Partial<
   if (!now || now.state !== q.state) return
   if (now.help?.case) clearQuestHelp(now.id)
   const trimmedWhy = scrubEngineText(why).slice(0, 2_000)
-  // What is live and broken is a question to the owner, and nothing for the God to repair.
   const help = stuckHelp.on && !change.voiceHold && !change.broke ? onQuestStuck({ ...now, ...change, state: "stuck", why: trimmedWhy }, cause) : undefined
   const next = move(q, { ...change, ...(help && { help }), godNote: undefined, state: "stuck", why: trimmedWhy }, ...before, { what: "stuck", cause, why: trimmedWhy })
   if (next && next.help?.state !== "looking" && next.help?.state !== "waiting") {
@@ -152,7 +147,6 @@ export function stuck(q: Quest, why: string, cause: StuckCause, change: Partial<
   }
 }
 
-/** Attributes a main-branch conflict to another quest when one moved main or delivered while this quest was open. */
 export function mainFrom(q: Kept): MergeFrom {
   if (/^Quest \d+\b/i.test(q.moved?.by ?? "")) return "quest"
   if (all("quest").some(o => o.project === q.project && o.id !== q.id && o.state === "delivered" && !o.report && (o.ended ?? o.pushed ?? o.at) >= q.at)) return "quest"

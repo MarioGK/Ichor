@@ -1,6 +1,3 @@
-/**
- * GOD HEAD — One compact row on phone, developer details in Sheet on tap.
- */
 import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { isMultiRepo, projectRepos } from "../../../repos.ts"
 import { eta, usual, type QuestEta, type Usual } from "../../../status.ts"
@@ -44,20 +41,16 @@ export type GodHeadProps = {
   countsScope?: ScopeCounts
   usualMap?: Usual
   thinking: { project: Project; run: Run }[]
-  /** Deprecated: counts come from src/web/counts.ts. Kept optional only for caller compatibility. */
   waiting?: number
   guest?: boolean
   archived?: boolean
   glance?: GodGlance
   onBack: () => void
   onBoard: () => void
-  /** Opens Plan first for this workspace. */
   onPlan?: () => void
-  /** Jumps to outstanding decisions in this workspace or opens Decisions. */
   onDecisions?: () => void
   onSettings?: () => void
   onSelectStat?: (stat: Stat) => void
-  /** Buttons at the end, instead of the settings button. */
   actions?: ReactNode
   now?: number
 }
@@ -154,7 +147,6 @@ export const GodHead = memo(function GodHead({
         ? "run"
         : "calm"
 
-  // Who else has this chat open. It stands beside the name, since the line below speaks of the work as soon as there is some.
   const others = members.filter(m => m.here && !m.isMe)
   const hereText = others.length ? `${others.map(m => m.name).join(", ")} ${others.length === 1 ? "is" : "are"} here too` : ""
 
@@ -174,7 +166,6 @@ export const GodHead = memo(function GodHead({
   const wideLine = mixed || !!nextLive
   const lineTone = archived || mixed ? undefined : tones[0] ?? (reading ? "run" : undefined)
 
-  // Developer numbers (inline on desktop, in Sheet on phone tap; hidden for guests).
   const devChips = useMemo(() => {
     if (guest) return []
     const primary = project ?? gods[0]

@@ -1,7 +1,3 @@
-/* Composer attachment tray and file chips.
- * Uses only CSS variables from style.css so dark and light themes stay consistent.
- * Higher selector specificity than `.tray` in style.css so it wins regardless of stylesheet order. */
-
 .say {
   grid-template-columns: minmax(0, 1fr);
 }
@@ -32,7 +28,6 @@
   }
 }
 
-/* Keep the phone tabbar hidden while focus moves between the writing box and tray buttons so taps never jump mid-touch. */
 @media (max-width: 759px) {
   .app:has(.say:focus-within) .tabbar {
     display: none;
@@ -386,7 +381,6 @@ button.chip-remove:focus-visible {
   overflow-wrap: anywhere;
 }
 
-/* Keep the tray comfortable even when an on-screen keyboard leaves little viewport height. */
 @media (max-height: 480px) {
   .say {
     margin-bottom: var(--space-1);

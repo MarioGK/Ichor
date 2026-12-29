@@ -1,7 +1,5 @@
 import type { Server } from "./types.ts"
 
-// Hand the slot directly to the oldest waiter. Never start a command after
-// its caller has given up waiting for admission.
 const lanes = new Map<string, Set<() => void>>()
 export async function checkout<T>(s: Server, project: string, work: () => Promise<T>): Promise<T | undefined> {
   const key = JSON.stringify([s.ssh ?? "@local", project])
@@ -24,8 +22,6 @@ export async function checkout<T>(s: Server, project: string, work: () => Promis
   }
 }
 
-// The ordinary finish clock and the event listener can both reach the same
-// document. Read it again after the previous writer commits its progress.
 const writers = new Map<string, Promise<void>>()
 export async function writeCleanup<T>(id: string, work: () => Promise<T>) {
   const before = writers.get(id)

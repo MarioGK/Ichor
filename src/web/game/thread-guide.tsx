@@ -37,7 +37,6 @@ export function action(entry: Entry) {
 
 export function callTitle(entry: Entry) {
   if (entry.kind !== "command_execution") return entry.title || action(entry)
-  // Keep a recorded human description ahead of raw shell syntax.
   const title = entry.title?.replace(/^Command(?: · )?/, "").replace(/ · exit \d+$/, "")
   const label = title && !/^exit \d+$/.test(title) ? title : command(entry) || action(entry)
   return snippet(label, 72) + (entry.title?.match(/ · exit \d+$/)?.[0] ?? "")

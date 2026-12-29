@@ -1,23 +1,16 @@
-/** Pure helpers for cited passages: limits, word-boundary cutting, readable formatting, and Markdown text matching.
- *  Shared by the server and the page (no server or React imports). */
 import { formatValue, parseBlocks } from "./blocks.ts"
 import { exact, snippet } from "./reply.ts"
 import type { Cite, CiteChange } from "./types.ts"
 
-/** At most 10 cites in a message. */
 export const MAX_CITES = 10
-/** At most 2,000 characters kept per cited passage. */
 export const MAX_CITE_CHARS = 2_000
-/** At most 12,000 characters for all cited passages together (T3 Code takes at most 120,000 characters in one message and one turn of the God holds many notes). */
 export const MAX_CITES_TOTAL = 12_000
-/** At most 500 characters for one citation's comment. */
 export const MAX_CITE_NOTE = 500
 
 export const CITE_HEADER = "Cited passages (quoted, not new wishes):"
 
 const fmtNum = (n: number) => n.toLocaleString("en-US")
 
-/** Keeps the beginning and end of `text`, cuts at words with a visible `[...]` between them, and reports full length `of` when cut. */
 export function cut(raw: string, max = MAX_CITE_CHARS, origLength?: number): { text: string; of?: number } {
   const cleaned = raw.replace(/\r\n?/g, "\n").trim()
   if (!cleaned) return origLength !== undefined && origLength > 0 ? { text: "", of: origLength } : { text: "" }
@@ -30,7 +23,6 @@ export function cut(raw: string, max = MAX_CITE_CHARS, origLength?: number): { t
   return { text, of: full }
 }
 
-/** Caps each passage to `perCap` and water-fills `total` across all passages so short passages stay uncut. */
 export function fitCites(cites: readonly Cite[], total = MAX_CITES_TOTAL, perCap = MAX_CITE_CHARS): Cite[] {
   if (!cites.length) return []
   const capped = cites.map(c => {
@@ -66,7 +58,6 @@ export function fitCites(cites: readonly Cite[], total = MAX_CITES_TOTAL, perCap
   })
 }
 
-/** Plain one-line description of a cited range of changed lines. */
 export function formatChangeWhere(change: CiteChange, quest?: { n: number }): string {
   const lines = change.to !== undefined && change.to !== change.line
     ? `lines ${change.line} to ${change.to}`
@@ -76,7 +67,6 @@ export function formatChangeWhere(change: CiteChange, quest?: { n: number }): st
   return `${change.path}, ${lines}${side}${q}`
 }
 
-/** Formats one or more cites into a readable block for the God and for agents. */
 export function formatCites(cites: readonly Cite[], opts?: { indent?: string }): string {
   if (!cites.length) return ""
   const indent = opts?.indent ?? ""
@@ -99,10 +89,6 @@ export function formatCites(cites: readonly Cite[], opts?: { indent?: string }):
   return lines.join("\n")
 }
 
-/**
- * Combines a person's exact words and cites within `maxTotal` (default 20,000),
- * shortening only the cited passages with `cut()` so the cut is visible and neither person words nor comments are cut.
- */
 export function formatMessageCites(personWords: string, cites: readonly Cite[], maxTotal = 20_000): string {
   const base = personWords.trim()
   if (!cites.length) return base
@@ -135,10 +121,6 @@ export function formatMessageCites(personWords: string, cites: readonly Cite[], 
 
 const CITE_HEAD_RE = /^(\d+)\. (.+?)(?: \(cut: ([\d,]+) of ([\d,]+) characters\))?:$/
 
-/**
- * Keeps `add()` within `max` characters (default 20,000): when `text` ends with a formatted cites block and
- * exceeds `max`, shortens only the passages via `cut()` instead of slicing off the person's words or comments.
- */
 export function fitAddText(text: string, max = 20_000): string {
   const trimmed = text.trim()
   if (trimmed.length <= max) return trimmed
@@ -202,14 +184,11 @@ export function fitAddText(text: string, max = 20_000): string {
   return formatMessageCites(prefix, parsed, max)
 }
 
-/** Short preview line for notifications and chat notices when a message has only cites and no text. */
 export function citePreview(cites: readonly Cite[] | undefined, max = 200): string {
   if (!cites?.length) return ""
   const first = snippet(cites[0]!.text, max)
   return first ? `Cited: ${first}` : "Cited passage"
 }
-
-// --- Markdown visible text extraction (mirrors src/web/markdown.tsx) ---
 
 const INLINE = /(?<!`)(`+)(?!`)([^\n]+?)(?<!`)\1(?!`)|\*\*([^\n]+?)\*\*|\[([^\]\n]{1,300})\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]*])|(?<![\w*])\*([^\s*](?:[^*\n]*[^\s*])?)\*(?![\w*])/g
 const ITEM = /^\s*(?:[-*•]|(\d{1,3})[.)])\s+(.*)$/
@@ -261,7 +240,6 @@ function textSegmentVisible(text: string): string {
   return out.join("\n")
 }
 
-/** Extracts the text that `src/web/markdown.tsx` renders, dropping link targets, https://, marks, list markers and fences. */
 export function visibleMarkdown(source: string): string {
   const blocks = parseBlocks(source, { brackets: false })
   const out: string[] = []
@@ -283,7 +261,6 @@ export function visibleMarkdown(source: string): string {
 
 const alnum = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "")
 
-/** True when `passage` (as seen on the page) stands in `source` written in Markdown, comparing only letters and digits. */
 export function standsInMarkdown(passage: string, source: string): boolean {
   const trimmed = passage.trim()
   if (!trimmed || !source.trim()) return false

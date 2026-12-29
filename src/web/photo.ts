@@ -1,14 +1,3 @@
-/**
- * Prepares photos in the browser before upload:
- * - Sniffs image format strictly from magic bytes (never name or MIME); ignores SVG, HTML and all non-photos.
- * - Keeps screenshots sharp (PNG stays PNG unless clearly a photo; JPEG/WebP screenshots are not shrunk).
- * - Keeps transparency (transparent images never become JPEG) and animated GIF/WebP/PNG/AVIF intact.
- * - Strips GPS/location metadata on the byte level for small files (JPEG, PNG, WebP) while preserving pixels and orientation.
- * - Shrinks large photos (> 2048 px long side) upright to <= 2048 px JPEG in high quality without jagged edges.
- * - Converts HEIC/HEIF in 3 steps: (1) phone already gave JPEG, (2) native browser decode, (3) on-demand module worker.
- * - Serializes work one photo at a time and releases bitmaps, object URLs, canvases, and workers promptly.
- */
-
 import { MOST } from "../limits.ts"
 import { sniffPhoto, type PhotoMime } from "./photo-sniff.ts"
 export { sniffPhoto, type PhotoMime } from "./photo-sniff.ts"
@@ -31,8 +20,6 @@ const HEIF_TIMEOUT_MS = 45_000
 
 const NOTE_UNREADABLE = "This photo could not be opened here. Send it as JPEG."
 const NOTE_TIMEOUT = "This photo took too long to open here. Send it as JPEG."
-
-// --- Abort and serialization helpers ---
 
 function abortError(signal?: AbortSignal): Error {
   if (signal?.reason instanceof Error) return signal.reason
@@ -72,8 +59,6 @@ async function serialized<T>(signal: AbortSignal | undefined, fn: () => Promise<
     release()
   }
 }
-
-// --- Byte reading and magic-byte sniffing ---
 
 function ascii(b: Uint8Array, at: number, len: number): string {
   if (at < 0 || at + len > b.length) return ""
@@ -119,13 +104,11 @@ function readFtypBrands(b: Uint8Array): { major: string; compat: string[] } | un
   return { major, compat }
 }
 
-// --- Animation and header inspection ---
-
 function isAnimatedGif(b: Uint8Array): boolean {
   if (b.length < 13) return false
   let p = 10
   const packed = b[p]!
-  p += 3 // packed, bgColor, pixelAspect
+  p += 3
   if (packed & 0x80) p += 3 * (1 << ((packed & 0x07) + 1))
   let frames = 0
   const skipSubBlocks = () => {
@@ -139,7 +122,7 @@ function isAnimatedGif(b: Uint8Array): boolean {
   }
   while (p < b.length) {
     const tag = b[p++]!
-    if (tag === 0x3b) break // Trailer
+    if (tag === 0x3b) break
     if (tag === 0x2c) {
       if (++frames >= 2) return true
       if (p + 9 > b.length) break
@@ -147,11 +130,11 @@ function isAnimatedGif(b: Uint8Array): boolean {
       p += 9
       if (lp & 0x80) p += 3 * (1 << ((lp & 0x07) + 1))
       if (p >= b.length) break
-      p++ // LZW minimum code size
+      p++
       if (!skipSubBlocks()) break
     } else if (tag === 0x21) {
       if (p >= b.length) break
-      p++ // extension label
+      p++
       if (!skipSubBlocks()) break
     } else {
       break
@@ -192,7 +175,6 @@ function isAnimatedAvif(b: Uint8Array): boolean {
   return ftyp.major === "avis" || (ftyp.major !== "avif" && ftyp.compat.includes("avis"))
 }
 
-/** Fast check for whether a PNG can possibly have non-opaque pixels based on IHDR + tRNS. */
 function pngMayHaveAlpha(b: Uint8Array): boolean {
   if (b.length < 26 || ascii(b, 12, 4) !== "IHDR") return true
   const colorType = b[25]!
@@ -217,8 +199,6 @@ function webpMayHaveAlpha(b: Uint8Array): boolean {
   if (first === "VP8X") return (b[20]! & 0x10) !== 0
   return true
 }
-
-// --- Byte-level GPS / location metadata stripping (EXIF TIFF + XMP across JPEG, PNG, WebP) ---
 
 const TIFF_TYPE_SIZE: Record<number, number> = {
   1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8, 13: 4,
@@ -265,10 +245,6 @@ function readJpegOrientation(b: Uint8Array): number {
   return 1
 }
 
-/**
- * Removes GPS IFD pointers (tag 0x8825) and zeroes GPS sub-IFD tables and values inside a TIFF block
- * while leaving Orientation and all other valid EXIF data intact. Never crashes on damaged EXIF.
- */
 export function stripExifGps(tiff: Uint8Array): { bytes: Uint8Array; changed: boolean } {
   if (tiff.length < 8) return { bytes: tiff, changed: false }
   const little = tiff[0] === 0x49 && tiff[1] === 0x49
@@ -354,7 +330,6 @@ export function stripExifGps(tiff: Uint8Array): { bytes: Uint8Array; changed: bo
     }
   }
 
-  // 1. Wipe every referenced GPS sub-IFD table and its out-of-line values.
   const wipedGps = new Set<number>()
   for (const rem of gpsRemovals) {
     const gOff = rem.gpsOffset
@@ -379,7 +354,6 @@ export function stripExifGps(tiff: Uint8Array): { bytes: Uint8Array; changed: bo
     zeroRange(gOff, gEnd)
   }
 
-  // 2. Remove the 0x8825 entry from each parent IFD in descending index order so offsets stay valid.
   const byIfd = new Map<number, typeof gpsRemovals>()
   for (const rem of gpsRemovals) {
     const arr = byIfd.get(rem.ifdOffset) ?? []
@@ -427,7 +401,6 @@ const XMP_LOCATION_PATTERNS: RegExp[] = [
   /\s+Iptc4xmpCore:Location\s*=\s*(?:"[^"]*"|'[^']*')/g,
 ]
 
-/** Strips GPS and IPTC location fields from an XMP XML string. */
 export function stripXmpLocation(xml: string): { text: string; changed: boolean } {
   let next = xml
   for (const re of XMP_LOCATION_PATTERNS) next = next.replace(re, "")
@@ -461,7 +434,6 @@ function stripJpegPlace(b: Uint8Array): { bytes: Uint8Array; changed: boolean } 
     }
     const marker = b[p++]!
     if (marker === 0xda || marker === 0xd9) {
-      // SOS or EOI: copy the entire image scan data verbatim.
       parts.push(b.subarray(segStart))
       break
     }
@@ -524,7 +496,7 @@ function stripJpegPlace(b: Uint8Array): { bytes: Uint8Array; changed: boolean } 
           const seg = new Uint8Array(b.subarray(segStart, segEnd))
           const bodyStart = seg.length - origBodyLen
           seg.set(xmlBytes, bodyStart)
-          seg.fill(0x20, bodyStart + xmlBytes.length) // pad with spaces to keep extended XMP offsets intact
+          seg.fill(0x20, bodyStart + xmlBytes.length)
           parts.push(seg)
         } else {
           parts.push(b.subarray(segStart, segEnd))
@@ -614,7 +586,7 @@ async function stripPngPlace(b: Uint8Array): Promise<{ bytes: Uint8Array; change
             const xmp = stripXmpLocation(textDec.decode(rawXml))
             if (xmp.changed) {
               const header = new Uint8Array(data.subarray(0, nul3 + 1))
-              header[nul1 + 1] = 0 // store uncompressed valid iTXt
+              header[nul1 + 1] = 0
               header[nul1 + 2] = 0
               const nextData = concatChunks([header, textEnc.encode(xmp.text)])
               replaced = makePngChunk("iTXt", nextData)
@@ -710,15 +682,12 @@ function stripWebpPlace(b: Uint8Array): { bytes: Uint8Array; changed: boolean } 
   return { bytes: out, changed: true }
 }
 
-/** Strips GPS / location metadata on the byte level for JPEG, PNG, and WebP without touching image pixels. */
 export async function stripPlace(bytes: Uint8Array, mime: PhotoMime): Promise<{ bytes: Uint8Array; changed: boolean }> {
   if (mime === "image/jpeg") return stripJpegPlace(bytes)
   if (mime === "image/png") return stripPngPlace(bytes)
   if (mime === "image/webp") return stripWebpPlace(bytes)
   return { bytes, changed: false }
 }
-
-// --- Decoding, classification, scaling, and encoding ---
 
 type DecodedImage = {
   source: ImageBitmap | HTMLImageElement
@@ -764,7 +733,6 @@ async function decodeNatively(blob: Blob, signal?: AbortSignal): Promise<Decoded
       bmp.close()
     } catch (e) {
       if (signal?.aborted) throw e
-      // Fall back to HTMLImageElement (e.g. Safari HEIC support via <img>).
     }
   }
   return decodeWithImg(blob, signal)
@@ -872,7 +840,6 @@ type TileMetrics = {
   height: number
 }
 
-/** Recognizes repeated sharp text strokes on a flat background inside one native 128x128 tile. */
 function isTextTile(t: TileMetrics): boolean {
   if (t.pairs <= 0 || t.hPairs <= 0 || t.vPairs <= 0) return false
   const exactEq = t.exactEq / t.pairs
@@ -893,7 +860,6 @@ function isTextTile(t: TileMetrics): boolean {
   )
 }
 
-/** Measures native 1:1 tiles across an image to distinguish crisp screenshots from continuous-tone photos. */
 function measurePixels(source: CanvasImageSource, width: number, height: number): PixelStats {
   const tile = 128
   const tw = Math.min(tile, width)
@@ -1050,10 +1016,6 @@ function canvasToBlob(canvas: HTMLCanvasElement, mime: string, quality?: number)
   return new Promise(resolve => canvas.toBlob(b => resolve(b), mime, quality))
 }
 
-/**
- * Draws `source` into a `dstW x dstH` canvas with high-quality filtering without jagged edges
- * (uses native high-quality `createImageBitmap` resize when available, falling back to stepped halving).
- */
 async function renderScaledCanvas(
   source: ImageBitmap | HTMLImageElement | ImageData,
   srcW: number,
@@ -1064,7 +1026,6 @@ async function renderScaledCanvas(
 ): Promise<HTMLCanvasElement> {
   checkAborted(signal)
 
-  // Fast, high-quality path via createImageBitmap resize (avoids large intermediate canvases on 48 MP photos).
   if ((srcW !== dstW || srcH !== dstH) && typeof createImageBitmap === "function") {
     try {
       const resized = await raceAbort(
@@ -1086,11 +1047,9 @@ async function renderScaledCanvas(
       }
     } catch (e) {
       if (signal?.aborted) throw e
-      // Fall back to stepped canvas downscaling.
     }
   }
 
-  // Direct draw or stepped halving on canvas.
   let cur: CanvasImageSource
   let curW = srcW
   let curH = srcH
@@ -1158,8 +1117,6 @@ function makeFile(data: BlobPart, name: string, type: string, lastModified: numb
   return new File([data], name, { type, lastModified })
 }
 
-// --- Main entry point ---
-
 async function prepareOne(file: File, signal?: AbortSignal): Promise<PreparedPhoto> {
   const was = file.size
   checkAborted(signal)
@@ -1168,10 +1125,8 @@ async function prepareOne(file: File, signal?: AbortSignal): Promise<PreparedPho
 
   const head = new Uint8Array(await raceAbort(file.slice(0, 512).arrayBuffer(), signal))
   const mime = sniffPhoto(head)
-  // Anything other than PNG, JPEG, WebP, GIF, AVIF, HEIC/HEIF (including SVG & HTML) stays untouched.
   if (!mime) return { file, changed: false, was }
 
-  // --- HEIC / HEIF (3-step pipeline: phone JPEG already handled above as image/jpeg -> native -> worker) ---
   if (mime === "image/heic") {
     let native: DecodedImage | undefined
     try {
@@ -1200,7 +1155,6 @@ async function prepareOne(file: File, signal?: AbortSignal): Promise<PreparedPho
       }
     }
 
-    // Step 3: On-demand HEIF module worker (fetched only here).
     let decoded: HeifWorkerResult
     try {
       decoded = await decodeHeicInWorker(file, signal)
@@ -1225,7 +1179,6 @@ async function prepareOne(file: File, signal?: AbortSignal): Promise<PreparedPho
     }
   }
 
-  // --- Non-HEIC pictures: read bytes once for animation, orientation, and byte-level GPS stripping ---
   const bytes = new Uint8Array(await raceAbort(file.arrayBuffer(), signal))
   checkAborted(signal)
 
@@ -1235,7 +1188,6 @@ async function prepareOne(file: File, signal?: AbortSignal): Promise<PreparedPho
     (mime === "image/webp" && isAnimatedWebp(bytes)) ||
     (mime === "image/avif" && isAnimatedAvif(bytes))
 
-  // Verify the photo actually decodes in the browser (catches broken.jpg etc.) and obtain upright size.
   let decoded: DecodedImage
   try {
     decoded = await decodeNatively(new Blob([file], { type: mime }), signal)
@@ -1258,12 +1210,10 @@ async function prepareOne(file: File, signal?: AbortSignal): Promise<PreparedPho
       return { file: next, changed: true, was }
     }
 
-    // Animated GIF / WebP / PNG / AVIF and static GIF stay untouched (strip GPS bytes only if present).
     if (animated || mime === "image/gif") {
       return await keepOriginalOrStripPlace()
     }
 
-    // Small files keep their pixels and turn; only GPS/location metadata is stripped on the byte level.
     const isSmall = mime === "image/png"
       ? longSide <= MAX_LONG_SIDE && was <= SMALL_PNG_BYTES
       : longSide <= MAX_LONG_SIDE && was <= SMALL_PHOTO_BYTES
@@ -1271,7 +1221,6 @@ async function prepareOne(file: File, signal?: AbortSignal): Promise<PreparedPho
       return await keepOriginalOrStripPlace()
     }
 
-    // Transparency check: pictures with see-through parts never become JPEG.
     const mayAlpha =
       mime === "image/jpeg" ? false
         : mime === "image/png" ? pngMayHaveAlpha(bytes)
@@ -1281,7 +1230,6 @@ async function prepareOne(file: File, signal?: AbortSignal): Promise<PreparedPho
       return await keepOriginalOrStripPlace()
     }
 
-    // Screenshot vs photo check at native 1:1 resolution.
     const stats = measurePixels(decoded.source, decoded.width, decoded.height)
     if (mime === "image/png") {
       if (!isClearlyPhotoPng(stats)) return await keepOriginalOrStripPlace()
@@ -1289,7 +1237,6 @@ async function prepareOne(file: File, signal?: AbortSignal): Promise<PreparedPho
       if (isLikelyScreenshot(stats)) return await keepOriginalOrStripPlace()
     }
 
-    // Large opaque photo: scale upright to <= 2048 px and encode as JPEG.
     const dst = targetSize(decoded.width, decoded.height)
     const canvas = await renderScaledCanvas(decoded.source, decoded.width, decoded.height, dst.width, dst.height, signal)
     let outBlob: Blob | null
@@ -1318,7 +1265,6 @@ async function prepareOne(file: File, signal?: AbortSignal): Promise<PreparedPho
   }
 }
 
-/** Prepares a photo in the browser before upload, serialized one photo at a time. */
 export function preparePhoto(file: File, signal?: AbortSignal): Promise<PreparedPhoto> {
   return serialized(signal, () => prepareOne(file, signal))
 }

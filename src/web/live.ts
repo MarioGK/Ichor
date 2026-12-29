@@ -1,4 +1,3 @@
-/** The documents of the server, live. */
 import { createStore } from "zustand"
 import { privateAdmin } from "./private-admin.ts"
 import type { WatchView } from "../quest-watch.ts"
@@ -34,11 +33,8 @@ type All = { [K in Kind]: Docs[K][] }
 export type Store = import("../store-status.ts").StoreStatus
 export type Here = { users: string[]; typing: string[] }
 export type State = All & {
-  /** "nogod" is somebody who is signed in but belongs to no God. */
   state: "opening" | "open" | "closed" | "locked" | "nogod"
-  /** A first `hello` came, so there is something to show even without a connection. */
   seen: boolean
-  /** A paused server or a preview session refuses planning orders. */
   readOnlySession?: true
   outage?: Outage
   wrong: string
@@ -49,28 +45,20 @@ export type State = All & {
   skillsWaiting?: number
   speech: boolean
   here: Record<string, Here>
-  /** A new version is live and the page waits for a good moment to load it. */
   update: boolean
-  /** Workspaces that have no older messages than the ones here. */
   first: Record<string, boolean>
-  /** Unloaded older finished quests remaining per workspace. */
   moreQuests?: Record<string, number>
-  /** Oldest timestamp reached without gaps, independent of pending messages. */
   historyStart?: Record<string, number>
   version: string
-  /** Increments on each socket `hello`. */
   hellos: number
 }
 export type LiveStore = State & {
-  /** Stable `State` snapshot excluding task-only, unread-mark, and `ownUse` updates. */
   snap: State
   tasksByQuest: Map<string, Task[]>
   allTasks: Task[]
   leaderById: Map<string, Leader>
   projectById: Map<string, Project>
-  /** Unread marks live apart from `user`/`me` so `look` never re-renders message lists. */
   marks: Map<string, number>
-  /** Ichor's own container usage, kept apart so 2-second updates only re-render its card. */
   ownUse?: OwnUse
 }
 export type LiveHello = {
@@ -110,9 +98,7 @@ export type SkillsReply = {
 }
 export type AgentCode = { server: string; line: string; until: number }
 export type AgentReply = { agentCode?: AgentCode; agents?: AgentJoinEntry[] }
-/** Only the fields that changed. */
 type Part = { kind: Kind; created?: true; id: string; set: Record<string, unknown>; drop?: string[] }
-/** With `more` only what this page missed, else everything. */
 type Hello = { hello: string; readOnlySession?: true; more?: true; gone?: { kind: Kind; id: string }[]; mark?: string; me?: User; docs: Partial<All>; moreQuests?: Record<string, number>; etaModels?: Record<string, WireEtaModel>; store?: Store; home?: HomeStatus; skillsWaiting?: number; speech?: boolean }
 type OlderQuestsPayload = { project?: string; id?: string; quests: Quest[]; tasks: Task[]; tavern: Tavern[]; media: Media[]; remainingByProject: Record<string, number> }
 type Incoming = { brainstorm: { ticket: string; output: string } } | { skillDraft: { ticket: string; output: string } } | { projectTrash: { ticket: string; output: string } } | { rentConsole: { ticket: string; output: string } } | { retryPreview: { ticket: string; output: string } } | Hello | Change | FolderReply | SkillsReply | AgentReply | { got: string } | { ack: string; watch?: WatchView; wrong?: string; again?: boolean; output?: string } | { wrong: string; id?: string; ask?: string; again?: boolean } | { here: Here & { project: string } } | { older: Message[]; media?: Media[]; ask?: string } | { olderQuests: OlderQuestsPayload } | { etaModel: { project: string; model: WireEtaModel } } | { found: Found } | { store: Store } | { role: User["role"] } | { saying: Piece } | { quota: OwnerLine } | { left: MemberQuota } | { own: OwnUse } | { mark: string } | Part
@@ -143,7 +129,6 @@ function recordFrontier(quests: Iterable<Quest>, reset: boolean) {
 
 const initialState: State = { ...lists(), state: "opening", seen: false, wrong: "", note: "", speech: false, here: {}, update: false, first: {}, moreQuests: {}, version: "", hellos: 0 }
 export const useLiveStore = answerView(createStore<LiveStore>((_set, get, api) => {
-  // Ichor is client-rendered only; let static-markup tests read the live store state.
   api.getInitialState = get
   return {
     ...initialState,
@@ -157,9 +142,7 @@ export const useLiveStore = answerView(createStore<LiveStore>((_set, get, api) =
 }))
 
 export const liveSnapshot = () => useLiveStore.getState().snap
-/** The quests as last heard, also when the page has not drawn them yet. */
 export const questsHeard = () => maps.quest.values()
-// Effects can arrive before the next React snapshot is published.
 export const projectHeard = (id: string) => maps.project.has(id)
 export const projectLiveHeard = (id: string) => maps.project.get(id)?.live
 export const questHeard = (id: string) => maps.quest.get(id)
@@ -182,7 +165,6 @@ export const useTasks = (questId: string) => useLiveStore(s => s.tasksByQuest.ge
 export const useLeader = (id?: string) => useLiveStore(s => (id ? s.leaderById.get(id) : undefined))
 export const useProjectArchived = (id?: string) => useLiveStore(s => !!(id && s.projectById.get(id)?.archived))
 export const useProjectLogoId = (id?: string) => useLiveStore(s => (id ? s.projectById.get(id)?.logo?.show?.id : undefined))
-/** Whether the owner looks. What only the owner may do is not shown to others. */
 export const useOwner = () => useLiveStore(s => isOwner(s.me))
 export const useRole = () => useLiveStore(s => s.me?.role)
 export const currentMark = (chatKey: string): number | undefined => useLiveStore.getState().marks.get(chatKey)
@@ -201,11 +183,9 @@ export const useMoreQuests = (projectId?: string) => useLiveStore(s => {
   return total
 })
 
-// Many changes in one moment render once.
 const dirty = new Set<Kind>()
 let pending: Partial<State> = {}, due: ReturnType<typeof setTimeout> | undefined
 function set(x: Partial<State>) { Object.assign(pending, x); due ??= setTimeout(flush, 4) }
-// Words of a God that are over. They go in the same moment as its message comes, so nothing jumps.
 let silent: string[] = []
 function flush() {
   due = undefined
@@ -266,8 +246,6 @@ function flush() {
   })
 }
 
-// --- Moment and unseen-delivery hooks ---
-
 let greeted = false
 let liveMe: User | undefined
 function channel<T>() {
@@ -282,7 +260,6 @@ const [onFolder, emitFolder] = channel<FolderReply>()
 const [onSkills, emitSkills] = channel<SkillsReply>()
 const [onAgent, emitAgent] = channel<AgentReply>()
 const [onOlder, emitOlder] = channel<OlderReply>()
-/** The quota, each time it is read anew. The first numbers come from `GET /quota`. */
 const [onQuota, emitQuota] = channel<{ quota: OwnerLine } | { left: MemberQuota }>()
 export { onMoment, onHello, onFeastUpdate, onFound, onFolder, onSkills, onAgent, onOlder, onQuota }
 
@@ -314,17 +291,14 @@ function refreshMarks() {
   if (nextMarks) useLiveStore.setState({ marks: nextMarks })
 }
 
-/** Reads the current user's feast watermark from the live user document first, then hello.me. */
 export function currentFeast(): number | undefined {
   if (!liveMe) return undefined
   const docFeast = maps.user.get(liveMe.id)?.feast
   return docFeast !== undefined ? docFeast : liveMe.feast
 }
 
-/** What else must not be cut off by loading a new version, such as a file on its way up. */
 export const holds = new Set<() => boolean>()
 
-/** Whether somebody is in the middle of writing, so that nothing may be taken from under their hands. */
 const writing = () => {
   if ([...holds].some(f => f())) return true
   const e = document.activeElement
@@ -337,7 +311,6 @@ function update() {
   waiting ??= setInterval(() => { if (!writing()) location.reload() }, 2000)
 }
 
-/** Up to where this page has heard everything. */
 let mark = ""
 let ws: WebSocket | undefined, version = ""
 type AskedOlder = { ask: string; token?: symbol; key: string; before?: number; to?: string; since?: number; timer?: ReturnType<typeof setTimeout> }
@@ -392,7 +365,6 @@ attach(payload => {
   if (ws?.readyState !== 1) return false
   try { ws.send(JSON.stringify(payload)); return true } catch { return false }
 }, notice, item => {
-  // A hello replaces the maps before React receives its next snapshot.
   const note = maps.message.get(item.re?.message ?? "")
   if (!note || !liveMe || liveMe.id !== item.person || note.project !== item.target.project || note.questChat !== item.target.questChat ||
       item.re?.question !== questionVersion(note)) return "stale"
@@ -410,8 +382,6 @@ function take(m: Incoming, ready?: () => void) {
   } else if ("quota" in m || "left" in m) emitQuota(m)
   else if ("own" in m) useLiveStore.setState({ ownUse: m.own })
   else if ("hello" in m) {
-    // A hello can include the final reply, followed immediately by resumed streams.
-    // Retire missing rows with the document batch so the reading position never sees an empty gap.
     if (m.me?.id !== liveMe?.id) forgetSaying()
     silent = sayingKeys()
     for (const doc of m.docs.message ?? []) {
@@ -475,7 +445,6 @@ function take(m: Incoming, ready?: () => void) {
           return prev?.project === q.project && prev.state !== "delivered"
         })
       : []
-    // Read the incoming access-filtered projects. React still has the previous snapshot.
     const newlyLive = new Set(newlyDelivered.filter(q => confirmedDelivery(q, maps.project.get(q.project)?.live)).map(q => q.id))
     emitHello({ reconnect, userId: liveMe?.id, feast: currentFeast(), delivered, newlyDelivered, newlyLive, previous: reconnect ? oldQuests : undefined })
   } else if ("rentConsole" in m) {
@@ -490,10 +459,8 @@ function take(m: Incoming, ready?: () => void) {
     answers.get(m.retryPreview.ticket)?.({ ok: true, output: m.retryPreview.output })
   } else if ("ack" in m) {
     const { ack, wrong, again, output } = m
-    // The change itself came just before, and shows after 4 ms. Its answer comes after that.
     setTimeout(() => answers.get(ack)?.(wrong === undefined ? { ok: true, ...(m.watch && { watch: m.watch }), ...(output !== undefined && { output }) } : { ok: false, why: wrong, offline: again }), 12)
   } else if ("got" in m) {
-    // The message itself came just before. It is drawn first, so that nothing blinks.
     if (due) { clearTimeout(due); flush() }
     onGot(m.got)
   } else if ("wrong" in m) {
@@ -561,12 +528,9 @@ function take(m: Incoming, ready?: () => void) {
     } else if (req && m.older.length) {
       const starts = pending.historyStart ?? cur.historyStart ?? {}
       const start = starts[req.key] ?? Infinity
-      // Targeted replies start near the hit. A capped reply can stop short of the loaded page.
       const gap = (req.before !== undefined && req.before < start && Number.isFinite(start))
         || (req.to && m.older.length === REACH_MAX && m.older.at(-1)!.at < start)
       const at = m.older[0]!.at
-      // A short since page includes context before the first hit. If even
-      // that context is newer than since, all earlier history is exhausted.
       if (!gap && req.token && req.since !== undefined && !req.to && m.older.length < REACH_MAX && at > req.since) {
         set({ first: { ...(pending.first ?? cur.first), [req.key]: true } })
       }
@@ -584,7 +548,6 @@ function take(m: Incoming, ready?: () => void) {
   else if ("kind" in m && kinds[m.kind]) {
     if ("set" in m) {
       const old = maps[m.kind].get(m.id)
-      // A part of something that is not here: this page has missed something, so it gets everything anew.
       if (!old) { mark = ""; ws?.close(); return }
       const doc = { ...old, ...m.set } as Record<string, unknown>
       for (const k of m.drop ?? []) delete doc[k]
@@ -619,7 +582,6 @@ function take(m: Incoming, ready?: () => void) {
       else if (m.kind === "project") projectMapDirty = true
       if (m.kind === "user") {
         if (liveMe && m.doc.id === liveMe.id) {
-          // A replacement (including a patch with a dropped field) can remove every reminder.
           liveMe = { ...liveMe, ...m.doc, role: liveMe.role, inboxSnoozes: m.doc.inboxSnoozes }
           set({ me: liveMe })
           if (typeof m.doc.feast === "number" && m.doc.feast !== (old as User | undefined)?.feast) emitFeast(m.doc.feast)
@@ -655,8 +617,6 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof W
     report: outage => {
       const state = outage.status === 401 ? "locked" : outage.status === 403 ? "nogod" : "closed"
       if (state !== "closed") {
-        // Access was revoked. Re-enter through the gate with a full snapshot, never replay
-        // against the previous person's documents.
         mark = ""
         liveMe = undefined
         forgetSaying()
@@ -672,7 +632,6 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof W
   })
 }
 
-/** Loads the next batch (or all remaining) older finished quests on demand. */
 export async function loadOlderQuests(opts: { project?: string; limit?: number; all?: boolean } = {}): Promise<Answer> {
   if (opts.project) {
     const frontier = questFrontier.get(opts.project)
@@ -690,7 +649,6 @@ export async function loadOlderQuests(opts: { project?: string; limit?: number; 
   return results.find(r => !r.ok) ?? { ok: true }
 }
 
-/** Loads a single older finished quest (and its tasks/tavern/media) on demand when opened by link. */
 export function loadQuestById(id: string, project?: string): Promise<Answer> {
   return change("quests.older", { id, ...(project && { project }) }, 10_000)
 }
@@ -698,7 +656,6 @@ export function loadQuestById(id: string, project?: string): Promise<Answer> {
 const HIDDEN_ORDERS = new Set(["quest", "tavern", "memory.add", "brainstorm"])
 const QUIET_ORDERS = new Set(["typing", "look", "push.look", "search", "quests.older", "home.list", "home.read", "home.history", "home.refresh", "skills.list", "skills.text", "skills.gateway", "agent.list", "watch.servers"])
 
-/** Takes keys out of what goes to a God or a leader, and says so. */
 function clean(name: string, x: object) {
   const body = x as Record<string, unknown>, field = HIDDEN_ORDERS.has(name) ? "text" : name === "project" ? "routing" : ""
   if (!field || typeof body[field] !== "string") return body
@@ -718,7 +675,6 @@ export function registerRetryPreview(handler: RetryPreviewIntercept | undefined)
 }
 const isRetryQuestOrder = (name: string, x: object) => name === "quest" && (x as { what?: unknown }).what === "again"
 
-// Local correlation only. Retain FIFO identity even after a caller times out.
 function sendOrder(name: string, x: object = {}, token?: symbol) {
   const action = x as { id?: string; what?: string; quest?: string; question?: string }
   if (name === "answer") {
@@ -762,7 +718,6 @@ function sendOrder(name: string, x: object = {}, token?: symbol) {
   return true
 }
 
-/** Sends an order. False when there is no connection or when a retry waits for preview confirmation. */
 export function order(name: string, x: object = {}, token?: symbol) {
   if (isRetryQuestOrder(name, x)) {
     if (ws?.readyState !== 1) { wrong("Ichor is not connected right now. Nothing was sent."); return false }
@@ -772,7 +727,6 @@ export function order(name: string, x: object = {}, token?: symbol) {
   return sendOrder(name, x, token)
 }
 
-/** What came of a change. `offline`: no answer, so it may have arrived or not, and sending the same again is safe. */
 export type Answer = { ok: true; output?: string; watch?: WatchView } | { ok: false; why: string; offline?: boolean; cancelled?: boolean }
 const answers = new Map<string, (a: Answer) => void>()
 let acks = 0
@@ -795,7 +749,6 @@ function sendChange(name: string, x: object = {}, ms = 8_000): Promise<Answer> {
   })
 }
 
-/** Sends an order and waits for what Ichor says to it. A refusal is told only here, not in the general notice. */
 export function change(name: string, x: object = {}, ms = 8_000): Promise<Answer> {
   if (isRetryQuestOrder(name, x)) {
     if (ws?.readyState !== 1) return Promise.resolve({ ok: false, why: "No connection.", offline: true })
@@ -805,13 +758,11 @@ export function change(name: string, x: object = {}, ms = 8_000): Promise<Answer
   return sendChange(name, x, ms)
 }
 
-/** Sends a quest retry order only after explicit confirmation in RetryPreviewHost. */
 export function confirmQuestRetryOrder(x: { id: string; what: "again"; confirmation: string; [key: string]: unknown }) {
   if (x.what !== "again" || typeof x.confirmation !== "string" || !x.confirmation.trim()) return false
   return sendOrder("quest", x)
 }
 
-/** Sends a quest retry change only after explicit confirmation in RetryPreviewHost. */
 export function confirmQuestRetryChange(
   x: { id: string; what: "again"; confirmation: string; [key: string]: unknown },
   ms = 8_000,
@@ -822,6 +773,5 @@ export function confirmQuestRetryChange(
   return sendChange("quest", x, ms)
 }
 
-// Keep the private sheet and its receipt adapter out of the initial page.
 export const { subscribeAdmin, sendAdmin } = privateAdmin(() => import("./admin-channel.ts"), onHello)
 export { subscribeAdminProgress, type AdminProgress } from "./admin-progress.ts"

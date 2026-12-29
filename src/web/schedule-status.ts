@@ -95,13 +95,9 @@ function orderChain(chain: ThreadRoutine[]): ThreadRoutine[] {
     ordered.push(r)
   }
   for (const r of base) visit(r)
-  // A cycle cannot establish precedence. Keep the newest attempt last.
   return cyclic ? base : ordered
 }
 
-// Pure projection over raw thread cleanup history. Never mutates input routines.
-// Uses exact predecessor (`resumes`) and root (`threadProgress.root`) identity first,
-// then conservative legacy matching by kind, project, explicit slot and manual flag.
 export function projectThreadHistory(
   routines: readonly ThreadRoutine[],
   schedule: Schedule | undefined,
@@ -112,12 +108,8 @@ export function projectThreadHistory(
   const ordered = [...runs].sort((a, b) =>
     b.at - a.at || resultAt(b) - resultAt(a) || b.id.localeCompare(a.id),
   )
-  // Keep quest receipts in Take back history as standalone entries. Only schedule
-  // attempts can share a slot, resume another attempt or consume a retry.
   const attempts = runs.filter(r => !r.lifecyclePending)
   const byRunId = new Map(attempts.map(r => [r.id, r]))
-  // As in recoveries(), a newer timed slot or a later success retires a wait.
-  // Neither establishes that the interrupted work itself was completed.
   let newestTimed = -1
   const lastSuccess = new Map<string, number>()
   for (const r of attempts) {
@@ -127,7 +119,6 @@ export function projectThreadHistory(
     }
   }
 
-  // Disjoint set keyed by routine id.
   const parent = new Map<string, string>()
   for (const r of runs) parent.set(r.id, r.id)
   const find = (id: string): string => {
@@ -147,14 +138,12 @@ export function projectThreadHistory(
     if (ra !== rb) parent.set(rb, ra)
   }
 
-  // 1. Exact predecessor identity (`resumes`).
   for (const r of attempts) {
     if (!r.resumes || r.resumes === r.id) continue
     const pred = byRunId.get(r.resumes)
     if (pred && pred.project === r.project) union(r.id, pred.id)
   }
 
-  // 2. Exact root identity (`threadProgress.root`).
   const firstByRoot = new Map<string, string>()
   for (const r of attempts) {
     const root = r.threadProgress?.root
@@ -167,8 +156,6 @@ export function projectThreadHistory(
     else firstByRoot.set(key, r.id)
   }
 
-  // 3. Conservative legacy matching by kind, project, explicit slot and manual identity.
-  // Runs without an explicit `slot` or with conflicting explicit roots stay separate.
   const legacyBySlot = new Map<string, ThreadRoutine>()
   for (const r of attempts) {
     if (r.slot === undefined) continue
@@ -184,7 +171,6 @@ export function projectThreadHistory(
     union(prev.id, r.id)
   }
 
-  // Group runs into connected chains.
   const chains = new Map<string, ThreadRoutine[]>()
   for (const r of runs) {
     const key = find(r.id)
@@ -334,8 +320,6 @@ export function projectThreadHistory(
   return { byId, ordered, summary }
 }
 
-// An attached agent can finish after a more recently started run. The schedule
-// summary is only a snapshot and may never have heard about that completion.
 export function scheduleStatus(
   id: ScheduleId,
   schedule: Schedule | undefined,
@@ -383,7 +367,6 @@ export function scheduleStatus(
   const failed = !pending && (result
     ? result.state === "failed" || result.state === "interrupted"
     : !!summary?.startsWith("Failed"))
-  // A successful run in one workspace should not hide another workspace's failure.
   const workspaceFailures = id === "threads" ? [] : [...byWorkspace.values()].filter(r =>
     (!paused || !!r.manual) && !busyWorkspaces.has(r.project) && (r.state === "failed" || r.state === "interrupted")
     && recoveryTime(r, routines, schedule, byId.get(r.project)) === undefined,

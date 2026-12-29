@@ -1,7 +1,3 @@
-/**
- * Restoring voice takes: resuming unfinished takes from IndexedDB on next page load,
- * and restoring a recently dropped recording within the 10 s undo window.
- */
 import { Cutter } from "../cut.ts"
 import { appendMedia, appendPcm, isMemoryOnly, listTakes, MEMORY_ONLY_NOTE, readMedia, readPcm, removeTake } from "../keep.ts"
 import { chooseRecording, floatToInt16, SAMPLE_RATE } from "../wav.ts"
@@ -32,7 +28,6 @@ async function loadPersonTakes(person: string): Promise<void> {
   for (const st of storedList) {
     if (state.takes.has(st.id) || st.textHandled) continue
     if (st.failed && st.pieces.every(p => p.done)) continue
-    // If another live tab currently owns this take (recording or uploading), do not steal or delete it.
     if (await isLockedByOtherTab(st.id)) continue
     holdTabLock(st.id)
 
@@ -58,7 +53,6 @@ async function loadPersonTakes(person: string): Promise<void> {
           : undefined,
       }))
 
-    // Cut any uncut audio saved before a reload/crash.
     if (!st.recordingOnly && !st.whole && !st.finished && pcm.length > 0) {
       const tailStart = pieces.length > 0 ? pieces[pieces.length - 1]!.endSample : 0
       if (pcm.length > tailStart) {
@@ -99,7 +93,6 @@ async function loadPersonTakes(person: string): Promise<void> {
     const mediaType = chosen.type || st.mediaType
     const peaks = chosen.peaks
 
-    // Nothing usable was saved before the crash: remove orphan record.
     if (!recording && pieces.length === 0) {
       releaseTabLock(st.id)
       void removeTake(st.id)
@@ -158,7 +151,6 @@ export function undo(): boolean {
   if (Date.now() - snap.at >= UNDO_WINDOW_MS) return false
 
   const rec = snap.rec
-  // Re-cut any uncut tail of PCM captured before drop().
   if (!rec.recordingOnly && !rec.whole && snap.pcm.length > 0) {
     const tailStart = rec.pieces.length > 0 ? rec.pieces[rec.pieces.length - 1]!.endSample : 0
     if (snap.pcm.length > tailStart) {
@@ -216,7 +208,6 @@ export function undo(): boolean {
   state.takes.set(rec.id, rec)
   holdTabLock(rec.id)
 
-  // Re-persist to IndexedDB so a reload won't lose the restored take.
   if (snap.pcm.length > 0) {
     void appendPcm(rec.id, 0, floatToInt16(snap.pcm))
   }

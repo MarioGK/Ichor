@@ -5,8 +5,6 @@ import type { Project, Server } from "./types.ts"
 
 type Permission = "enabled" | "disabled" | "unknown"
 
-// T3 0.1.19 resolveProjectProviderInstanceEnabled: project overrides precede
-// instance and config flags. Read both files there, returning only the decision.
 const lookup = `python3 -I -S - "\${T3CODE_HOME:-$HOME/.t3}/userdata" "$HOME/ichor/projects/$ID" "$INSTANCE" 2>/dev/null <<'PY'
 import json, sqlite3, sys
 from pathlib import Path
@@ -83,7 +81,6 @@ function target(s: Server, p: Project, model: string) {
 type Read = { until: number; result: Promise<Permission> }
 const reads = new Map<string, Read>()
 
-/** Share only concurrent reads. A completed positive answer cannot outlive a settings change. */
 export async function projectProvider(s: Server, p: Project, model: string): Promise<Permission> {
   const at = target(s, p, model)
   if (!at) return "unknown"
@@ -99,7 +96,6 @@ export async function projectProvider(s: Server, p: Project, model: string): Pro
     }).catch((): Permission => "unknown")
   const read: Read = { until: now + 10_000, result }
   read.result = result.then((answer): Permission => {
-    // A launch refusal or newer lookup supersedes even an answer already on the wire.
     if (reads.get(at.key) !== read) return "unknown"
     reads.delete(at.key)
     return Date.now() < read.until ? answer : "unknown"
@@ -108,7 +104,6 @@ export async function projectProvider(s: Server, p: Project, model: string): Pro
   return read.result
 }
 
-/** Allow time for a launch refusal to reach the settings file before checking again. */
 export function refuseProvider(s: Server, p: Project, model: string): void {
   const at = target(s, p, model)
   if (at) reads.set(at.key, { until: Date.now() + 15_000, result: Promise.resolve("disabled") })

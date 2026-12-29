@@ -1,5 +1,3 @@
-/** Shared types and world taxonomy for Ichor Leader & Hero Beings. */
-
 export type SpeciesGroup = "human" | "monster"
 export type FinishKind = "silver" | "split" | "crimson"
 export type Mood = "calm" | "sly" | "proud" | "grim" | "mad" | "wise"
@@ -42,34 +40,23 @@ export type BeingSpec = {
 }
 
 export type BeingOptions = {
-  /** Stable identity for clothing, kept out of the SVG. */
   wearer?: string
   theme?: BeingTheme
   size?: number
   title?: string
 }
 
-/** Per-being additive path delta for one level step (Lv 5, Lv 10, or Lv 20). */
 export type GrowthStep = {
-  /** Base silhouette extensions painted behind the head. */
   lo?: string
-  /** Mid-tone extensions painted behind the head. */
   mid?: string
-  /** Lit silver plane extensions. */
   hi?: string
-  /** Arterial crimson extensions (crown blood, rising mane, rivers of tears, etc.). */
   red?: string
-  /** Additional dark cavities/cuts (bared maw, split brow, etc.). */
   voids?: string
-  /** Override or additive eye geometry (e.g. Ash opening the third eye wider). */
   eye?: string
-  /** Extra hot eye/core sparks. */
   spark?: string
 }
 
-/** Hand-sculpted 64×64 vector mask with wandering upper-left planes and bespoke level growth. */
 export type Sculpt = {
-  /** Native 128px face painted for this character and bundled only with its pack. */
   portrait?: string
   lo: string
   mid: string
@@ -78,9 +65,7 @@ export type Sculpt = {
   voids: string
   eye: string
   spark: string
-  /** Calm/closed eye geometry used in the "won" state (if omitted, falls back to calm dimmed eye). */
   wonEye: string
-  /** Bespoke level evolutions: [Lv 5, Lv 10, Lv 20]. Each step builds on the previous. */
   grow: readonly [GrowthStep, GrowthStep, GrowthStep]
 }
 

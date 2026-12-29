@@ -1,5 +1,3 @@
-/** Cited passages: sources (`data-cite`), page-wide selection listener, chips with comments, sent cite cards, and `openCite`.
- *  Kept free of chat internals so other pages (quest pages, findings, tasks, changes) reuse the same parts directly. */
 import { readerKey } from "./reply-draft.ts"
 import { where } from "./where.ts"
 import { activeAnswer } from "./answer-session.ts"
@@ -33,8 +31,6 @@ let failures = 0
 
 function loadUI(): Promise<CiteUI> {
   if (loading) return loading
-  // A failed import can stick in the browser's module map. Retry only the
-  // bundled entry URL so the controls still share React and the draft store.
   const url = failures && importUI.toString().match(/import\s*\(\s*["']([^"']+)/)?.[1]
   const request: Promise<CiteUI> = url ? import(`${url}?cite=${failures}`) : importUI()
   return loading = request.then(module => {
@@ -53,7 +49,6 @@ function useCiteUI(needed: boolean) {
   useLayoutEffect(() => {
     if (!needed || ready) return
     const load = () => void loadUI().catch(error => console.error("Could not load citations", error))
-    // The offline request may still be settling when connectivity returns.
     const reconnect = () => loading ? void loading.catch(load) : load()
     window.addEventListener("online", reconnect)
     load()
@@ -91,10 +86,6 @@ export function CiteGoneBanner(props: ComponentProps<CiteUI["CiteGoneBanner"]>) 
 
 export type { DraftCite, DraftCiteChange }
 
-// ==========================================================================
-// 1. SOURCES & SCOPE
-// ==========================================================================
-
 export type CiteSource = {
   message?: string
   quest?: string
@@ -109,7 +100,6 @@ export type CiteSource = {
   from?: "you" | "god" | "quest"
 }
 
-/** Builds the `data-cite` attribute object for a citable element on a quest page. */
 export function questCiteAttr(
   q: Pick<Quest, "id" | "n" | "title" | "project">,
   opts?: {
@@ -138,7 +128,6 @@ export function questCiteAttr(
   })
 }
 
-/** Keep the same source fields on both sides of the DOM boundary. */
 function cleanSource(value: unknown): CiteSource | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return
   const raw = value as Record<string, unknown>
@@ -171,13 +160,11 @@ export function readCiteSource(el: Element | null): CiteSource | undefined {
   }
 }
 
-/** Chat key (`<projectId>`) that a source belongs to. */
 export function citeChatOf(source: Pick<CiteSource, "project">): string | undefined {
   if (source.project) return source.project
   return undefined
 }
 
-/** Enforces workspace scope rules matching server `resolveCites`. */
 export function citeAllowedInChat(chat: string, source: CiteSource): boolean {
   if (!chat) return false
   if (source.message) return source.project === chat
@@ -193,17 +180,12 @@ export function citePointerKey(p: Pick<CiteSource, "message" | "quest" | "part" 
 
 const normText = (s: string) => s.replace(/\s+/g, " ").trim()
 
-// ==========================================================================
-// 2. DRAFT CITES STORE (persisted in localStorage, works when chat is hidden)
-// ==========================================================================
-
 const citeBoxes = new Map<string, DraftCite[]>()
 const editingKeys = new Map<string, string | undefined>()
 const citeStoreListeners = new Set<() => void>()
 const subscribeCiteStore = (f: () => void) => (citeStoreListeners.add(f), () => void citeStoreListeners.delete(f))
 const emitCiteStore = () => { for (const f of citeStoreListeners) f() }
 
-// Quiet bottom bar shown after citing from a page whose writing box is not on screen.
 type AwayBarState = { chat: string; key: string; focusComment: boolean; seq: number }
 let awayBarState: AwayBarState | undefined
 let awayBarSeq = 0
@@ -222,7 +204,6 @@ export function useAwayBar(): AwayBarState | undefined {
   return useSyncExternalStore(subscribeCiteStore, () => awayBarState, () => undefined)
 }
 
-// Pending focus handoff so "Write to the God / room" lands with focus inside the chat composer textarea.
 const composerFocusers = new Map<string, () => void>()
 let pendingComposerFocus: string | undefined
 
@@ -316,10 +297,6 @@ export type AddCiteResult =
   | { status: "full" }
   | { status: "invalid" }
 
-/**
- * Adds a cited passage to a chat's draft box. Works even while that chat is not currently shown.
- * Citing the same passage of the same place again opens the chip that is already there.
- */
 export function addCite(
   chat: string,
   input: AddCiteInput,
@@ -416,10 +393,6 @@ export function replaceCites(chat: string, cites: readonly DraftCite[]) {
   writeCiteBox(chat, safe)
 }
 
-// ==========================================================================
-// 3. POLITE ANNOUNCEMENTS
-// ==========================================================================
-
 let liveAnnouncement = { text: "", seq: 0 }
 const announceListeners = new Set<() => void>()
 const subscribeAnnounce = (f: () => void) => (announceListeners.add(f), () => void announceListeners.delete(f))
@@ -435,17 +408,12 @@ export function announceCite(text: string) {
   }, 4000)
 }
 
-// ==========================================================================
-// 4. ACTIVE CHAT SCOPE REGISTRATION (so CiteLayer knows archived & HoldBar ownership)
-// ==========================================================================
-
 type ChatScope = { chat: string; archived: boolean; ownsTouchBar: boolean }
 export let activeChatScope: ChatScope | undefined
 const scopeListeners = new Set<() => void>()
 export const subscribeScope = (f: () => void) => (scopeListeners.add(f), () => void scopeListeners.delete(f))
 const emitScope = () => { for (const f of scopeListeners) f() }
 
-/** Registers the currently shown chat with CiteLayer so touch selection uses HoldBar (one bar, not two) and archived chats hide Cite. */
 export function useRegisterChatScope(chat: string, archived: boolean) {
   useLayoutEffect(() => {
     const scope: ChatScope = { chat, archived, ownsTouchBar: !archived }
@@ -466,10 +434,6 @@ export function useRegisterChatScope(chat: string, archived: boolean) {
     }
   }, [chat, archived])
 }
-
-// ==========================================================================
-// 5. PAGE-WIDE SELECTION TRACKER (one selectionchange listener mounted in app.tsx)
-// ==========================================================================
 
 export type RectBox = { left: number; top: number; right: number; bottom: number; width: number; height: number }
 
@@ -502,12 +466,6 @@ function isInField(node: Node | null): boolean {
   return !!el?.closest(EDITABLE_SELECTOR)
 }
 
-/**
- * Reads the current DOM selection, trimming ends that only reach into whitespace of a neighbour.
- * Checks light-DOM `[data-cite]` sources first, then shadow-rooted diff sources (`[data-cite-diff]`).
- * Returns undefined if selection is collapsed, inside a field, outside a citable source,
- * or spans across two separate sources.
- */
 export function readValidSelection(mode: "mouse" | "touch"): ActiveSelection | undefined {
   if (typeof window === "undefined" || typeof document === "undefined") return undefined
   const activeEl = document.activeElement
@@ -531,7 +489,6 @@ export function readValidSelection(mode: "mouse" | "touch"): ActiveSelection | u
     return undefined
   }
 
-  // Collect all text nodes intersecting `range` that have at least one non-whitespace character inside `range`.
   const textHits: { node: Text; start: number; end: number; firstNonWs: number; lastNonWs: number }[] = []
   const inspectText = (n: Text) => {
     const start = n === range.startContainer ? range.startOffset : 0
@@ -568,7 +525,6 @@ export function readValidSelection(mode: "mouse" | "touch"): ActiveSelection | u
   const firstHit = textHits[0]!
   const lastHit = textHits[textHits.length - 1]!
 
-  // Nearest `[data-cite]` that holds both ends (and every non-whitespace text node in between).
   let candidate = firstHit.node.parentElement?.closest<HTMLElement>("[data-cite]") ?? null
   while (candidate && !candidate.contains(lastHit.node)) {
     candidate = candidate.parentElement?.closest<HTMLElement>("[data-cite]") ?? null
@@ -582,7 +538,6 @@ export function readValidSelection(mode: "mouse" | "touch"): ActiveSelection | u
   if (!source) return undefined
   const chat = citeChatOf(source)
   if (!chat) return undefined
-  // Respect active chat scope: never allow citing into an archived chat or across room/owner chat boundary.
   if (activeChatScope) {
     if (activeChatScope.archived && activeChatScope.chat === chat) return undefined
     if (!citeAllowedInChat(activeChatScope.chat, source)) return undefined
@@ -614,8 +569,6 @@ export function readValidSelection(mode: "mouse" | "touch"): ActiveSelection | u
     at: Date.now(),
   }
 }
-
-// --- Shared reactive selection state ---
 
 export type LineCiteSelection = Omit<ActiveSelection, "mode" | "at"> & {
   mode?: "mouse" | "touch"
@@ -661,7 +614,6 @@ function clearSelectionState(opts?: { notifyExternal?: boolean }) {
   emitSel()
 }
 
-/** Publishes a line-number selection from a diff view so the same Cite button/bar handles it. */
 export function setLineCiteSelection(sel: LineCiteSelection | undefined) {
   if (!sel) {
     clearLineCiteSelection({ notify: false })
@@ -686,7 +638,6 @@ export function setLineCiteSelection(sel: LineCiteSelection | undefined) {
   emitSel()
 }
 
-/** Clears the active line-number selection if one is published. */
 export function clearLineCiteSelection(opts?: { notify?: boolean }) {
   const prev = externalSel
   if (!prev) return
@@ -722,7 +673,6 @@ export function useCiteSelection(): ActiveSelection | undefined {
   return ready && sel?.sourceEl.isConnected ? sel : undefined
 }
 
-/** Captures the current valid selection on pointerdown/touchstart before iOS Safari clears it. */
 export function pinCiteSelection() {
   const fresh = readValidSelection(currentMode())
   if (fresh) {
@@ -737,7 +687,6 @@ export function pinCiteSelection() {
   clearGrace()
 }
 
-/** Cites the currently active or pinned selection and clears the browser selection so system menus close. */
 export function citeCurrentSelection(opts?: {
   targetChat?: string
   openComment?: boolean
@@ -763,7 +712,6 @@ function commitSelection(chosen: ActiveSelection | undefined, targetChat?: strin
   return res
 }
 
-/** Cites an entire item (used by keyboard shortcut Q when nothing is selected). */
 export function citeWholeItem(
   chat: string,
   source: CiteSource,
@@ -782,11 +730,6 @@ export function dismissCiteSelection() {
 
 export const CiteIcon = ({ size = 14 }: { size?: number }) => <Icon name="quote" size={size} />
 
-/**
- * Mounted once in `app.tsx`. Installs the single `selectionchange` listener for the whole page,
- * visualViewport keyboard tracking, desktop floating `Cite` button, standalone touch Cite bar
- * (when no chat writing box is shown), keyboard shortcuts (Tab / Enter / Escape / Q), and polite SR announcements.
- */
 export function CiteLayer() {
   const sel = useSyncExternalStore(subscribeSel, () => activeSel, () => undefined)
   const away = useAwayBar()
@@ -803,7 +746,6 @@ export function CiteLayer() {
   }, [sel, view])
   const ann = useSyncExternalStore(subscribeAnnounce, () => liveAnnouncement, () => liveAnnouncement)
 
-  // Track visualViewport for open phone keyboards (especially iOS Safari).
   useEffect(() => {
     if (typeof window === "undefined") return
     const syncViewport = () => {
@@ -829,7 +771,6 @@ export function CiteLayer() {
     }
   }, [])
 
-  // Single page-wide selectionchange + pointer/touch/route/keyboard listeners.
   useLayoutEffect(() => {
     let lastDownTarget: EventTarget | null = null
 
@@ -853,14 +794,11 @@ export function CiteLayer() {
         setActiveSelection(externalSel)
         return
       }
-      // Selection collapsed or left citable source.
       if (!activeSel) return
       const curSel = window.getSelection?.()
       const hasInvalidRange = !!curSel && curSel.rangeCount > 0 && !curSel.isCollapsed
       const downEl = lastDownTarget instanceof Element ? lastDownTarget : null
       const hitCiteUi = !!downEl?.closest(".cite-float, .hold-bar, .cite-touch-bar")
-      // If there is an active non-collapsed selection that is invalid (e.g. across two messages or outside sources),
-      // hide immediately — grace is only for dropped/collapsed selections (iPhone click trap & touch handle drags).
       if (hasInvalidRange && !hitCiteUi) {
         clearSelectionState()
         return
@@ -868,8 +806,6 @@ export function CiteLayer() {
       const hitSameSource = activeSel.mode === "touch" && !!downEl && activeSel.sourceEl.contains(downEl)
       const keepAlive = allowGrace && (hitCiteUi || hitSameSource || activeSel.mode === "touch")
       if (keepAlive) {
-        // Keep button alive briefly so iPhone clicks arrive and handle drags never blink;
-        // clear faster if user tapped completely outside both Cite UI and the source text.
         const ms = hitCiteUi ? 600 : hitSameSource ? 420 : 80
         clearGrace()
         graceTimer = setTimeout(() => {
@@ -912,7 +848,6 @@ export function CiteLayer() {
         return
       }
       if (hitDiffGutter) {
-        // Line-number click/tap/drag is owned by the diff component's onLineSelectionEnd.
         return
       }
       if (externalSel) {
@@ -940,7 +875,6 @@ export function CiteLayer() {
     const finishMouseDrag = () => {
       if (!mouseDragging) return
       mouseDragging = false
-      // Let the browser finalize selection after mouseup before measuring.
       requestAnimationFrame(() => refresh(false))
     }
 
@@ -968,14 +902,11 @@ export function CiteLayer() {
 
     const onHashChange = () => {
       cancelFocus()
-      // Never carry a selection from one chat into another.
       clearSelectionState({ notifyExternal: true })
-      // Chromium also clears the caret in a focused answer when a notification changes the URL.
       if (!activeAnswer()?.root.contains(document.activeElement)) {
         try { window.getSelection()?.removeAllRanges() } catch {}
       }
       diffSelection?.clearShadowSelections()
-      // Clear the away bar if navigation enters a different workspace.
       if (awayBarState) {
         const raw = where()
         const [at, id] = raw.split("/")
@@ -992,7 +923,6 @@ export function CiteLayer() {
       if (!["Tab", "Enter", "Escape", "q", "Q"].includes(key)) return
       const target = e.target instanceof Element ? e.target : null
       if (target?.closest(EDITABLE_SELECTOR)) return
-      // Let the focused quest update collapse or dismiss before Cite clears a passage.
       if (key === "Escape" && target?.closest("[data-god-caption]")) return
       const mode = currentMode()
       const fresh = readValidSelection(mode) ?? externalSel
@@ -1013,7 +943,6 @@ export function CiteLayer() {
         if (floatRef.current) floatRef.current.focus()
         else pendingTab.current = activeSel
       } else {
-        // Commit now. Loading only renders the new draft and must never replay the key.
         commitSelection(selected, selected.chat, mode !== "touch")
       }
     }
@@ -1075,10 +1004,6 @@ export function CiteLayer() {
   )
 }
 
-// ==========================================================================
-// 6. JUMP & HIGHLIGHT (`openCite`, CSS Custom Highlight API + data-flash fallback)
-// ==========================================================================
-
 export type CiteTarget = {
   message?: string
   quest?: string
@@ -1107,7 +1032,6 @@ type CiteHandler = (req: CiteOpenRequest) => boolean
 export const citeHandlers = new Set<CiteHandler>()
 export const pendingJump: { current?: CiteOpenRequest } = {}
 
-/** Pages that display citable content register a local handler so `openCite` jumps locally (preserving Back history). */
 export function registerCiteHandler(handler: CiteHandler): () => void {
   citeHandlers.add(handler)
   if (pendingJump.current) {
@@ -1117,14 +1041,12 @@ export function registerCiteHandler(handler: CiteHandler): () => void {
   return () => { citeHandlers.delete(handler) }
 }
 
-/** Cards use the loaded implementation directly. Keep the public jump API for other callers. */
 export async function openCite(...args: Parameters<CiteUI["openCite"]>): Promise<CiteOpenResult> {
   return (ui ?? await loadUI()).openCite(...args)
 }
 
 const alnum = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "")
 
-/** True when `passage` (possibly cut with `[...]`) still exists in `sourceText` (Markdown or plain). */
 export function passageStillInText(passage: string, sourceText: string | undefined): boolean {
   if (!passage.trim() || !sourceText?.trim()) return false
   if (standsInMarkdown(passage, sourceText)) return true
@@ -1141,7 +1063,6 @@ export function passageStillInText(passage: string, sourceText: string | undefin
   return false
 }
 
-/** Finds DOM Range(s) matching `passage` inside `container`, ignoring whitespace differences and supporting `[...]` cuts. */
 export function findPassageRanges(container: HTMLElement, passage: string): Range[] {
   const trimmed = passage.trim()
   if (!trimmed) return []
@@ -1211,12 +1132,10 @@ export function findPassageRanges(container: HTMLElement, passage: string): Rang
     return []
   }
 
-  // 1. Exact non-whitespace match
   const nonws = buildMap("nonws")
   const exactHits = matchIn(nonws.text, nonws.pos, s => s.replace(/\s+/g, ""))
   if (exactHits.length) return exactHits
 
-  // 2. Case-insensitive alphanumeric fallback (handles Markdown punctuation/quotes)
   const alpha = buildMap("alnum")
   return matchIn(alpha.text, alpha.pos, alnum)
 }
@@ -1240,18 +1159,12 @@ export function clearActiveHighlight() {
   }
 }
 
-/**
- * Opens any closed `<details>` inside `container`, finds the exact passage words, scrolls them into view,
- * and lights them up with the CSS Custom Highlight API (or calls `onFallbackFlash` when that API is missing).
- * Returns true if the passage was found and highlighted, false if the words are gone.
- */
 export function highlightPassageInElement(
   container: HTMLElement,
   passage: string,
   onFallbackFlash?: () => void,
 ): boolean {
   for (let p = container.parentElement; p; p = p.parentElement) {
-    // A visible summary can be searched without opening (and loading) its body.
     if (p instanceof HTMLDetailsElement && !p.open && !(container.tagName === "SUMMARY" && container.parentElement === p)) p.open = true
   }
   for (const d of container.querySelectorAll("details")) d.open = true
@@ -1280,7 +1193,6 @@ export function highlightPassageInElement(
       }
     }
     if (alreadyLit) {
-      // Clear for a full frame before re-applying so tapping twice visibly re-triggers.
       highlightRaf1 = requestAnimationFrame(() => {
         highlightRaf2 = requestAnimationFrame(apply)
       })

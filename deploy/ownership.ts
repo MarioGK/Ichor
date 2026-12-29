@@ -1,9 +1,3 @@
-/**
- * Read-only ownership map for Ichor: where feature entry points live, which shared files they depend on,
- * and which changed files overlap across local branches and worktrees.
- *
- * It never checks out, creates, moves or prunes anything. Git runs with optional locks disabled.
- */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { join, posix, resolve } from "node:path"
 
@@ -15,11 +9,9 @@ export type EntryFamily = {
   directory: string
   pattern: string
   include: (file: string) => boolean
-  /** Shared registration or table files an editor may also need to touch. */
   shared: readonly string[]
 }
 
-/** Real Ichor entry points, matching the places named in docs/design.md. */
 export const ENTRY_FAMILIES: readonly EntryFamily[] = [
   { name: "order", directory: "src/orders", pattern: "src/orders/*.ts", include: f => f.endsWith(".ts"), shared: ["src/rights.ts"] },
   { name: "setting-tab", directory: "src/web/settings/tabs", pattern: "src/web/settings/tabs/*.tsx", include: f => f.endsWith(".tsx"), shared: ["src/web/settings/tabs.ts"] },
@@ -152,7 +144,6 @@ export function importGraph(root = REPO): Map<string, string[]> {
   return graph
 }
 
-/** Files in src/ directly imported by entry files, ranked by how many entry families depend on them. */
 export function dependencyHotspots(root = REPO, families = ENTRY_FAMILIES): Hotspot[] {
   const rows = featureMap(root, families)
   if (!rows.length) return []
@@ -230,7 +221,6 @@ function changedInWorktree(path: string, baseSha: string, head: string, notes: s
   return [...new Set([...zList(diff.out), ...zList(untracked.out)])].sort()
 }
 
-/** Compare local branches and existing worktrees with base, without changing either. */
 export function activeChanges(root = REPO, base = "main"): Changes {
   const inside = git(root, ["rev-parse", "--is-inside-work-tree"])
   if (!inside.ok || inside.out.trim() !== "true") throw new Error(`Not a git worktree: ${root}`)

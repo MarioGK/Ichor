@@ -1,23 +1,3 @@
-/**
- * God chat contextual 2D impact scenes (indexes 6–8) for Quest 144.
- *
- * Ports the approved Ichor-Impact choreography onto real God chat DOM rows:
- *   - Scene 6 (1580 ms, sounds .18/.61, contact .65): Task update on `.gchat-qrow`
- *     thin bar, red charge on the quest face, old-to-new streak, pixel burst,
- *     subtle face kick, and actual `done/total` ribbon above the row.
- *   - Scene 7 (2410 ms, sounds .44/.66/.88, contact .63): Release-only gold
- *     decision entrance from that quest, perimeter light, trace to `.gl-moves`,
- *     decision bracket ping, clear-edge route to visible Inbox badge, and pulse.
- *   - Scene 8 (1900 ms, sounds .34/.61, contact .60): `confirmedLive` only.
- *     Fills the retained real remaining thin bar through .34, draws a mint edge
- *     to the sigil, turbine + pixel burst there, restrained local kick, and a
- *     winged `LIVE` crest above `.gchat-qrow-end`.
- *
- * Viewport CSS pixels throughout. Re-measures live clipped anchors on every
- * frame, excludes composers/drafts/tabbars, handles duplicate quest rows by
- * preferring the largest visible instance, and emits a named status notice
- * when a target is offscreen or missing instead of playing a center blast.
- */
 import { fx as impactFx } from "./impact.ts"
 import { IMPACT_COLORS } from "./palette.ts"
 import { ribbonSpace } from "./impact-space.ts"
@@ -36,31 +16,22 @@ export type ChatImpactClip = {
 
 export type ChatImpactDrawArg = {
   ctx: CanvasRenderingContext2D
-  /** Normalized scene progress in [0, 1]. */
   t: number
-  /** Arcade / milestone emphasis (Strong on milestones). */
   big?: boolean
-  /** Full Wild treatment. */
   wild?: boolean
-  /** Optional viewport/pane clip rect in CSS pixels. */
   clip?: DOMRect | ChatImpactClip | null
   masks?: () => DOMRect[]
 }
 
-/** Contract matching `./impact.ts` scenes (indexes 6–8). */
 export type ImpactScene = {
   index: ChatImpactIndex
-  /** Total duration in milliseconds. */
   duration: number
-  /** Normalized sound trigger points in [0, 1]. */
   sounds: readonly number[]
-  /** Normalized impact/contact point in [0, 1]. */
   contact: number
   draw: (arg: ChatImpactDrawArg) => void
   cleanup: () => void
 }
 
-/** Optional extended event fields supplied by q144 state detection / harness. */
 export type ChatMomentDetail = MomentDetail & {
   confirmedLive?: boolean
   prevProgress?: number
@@ -69,7 +40,6 @@ export type ChatMomentDetail = MomentDetail & {
   total?: number
 }
 
-/** Concrete God chat selectors shared with the integrated verification harness. */
 export const CHAT_IMPACT_SELECTORS = {
   row: ".gchat-qrow[data-quest]",
   goldCard: '.gchat-qcard[data-quest], [data-golive-card="true"][data-quest]',
@@ -94,7 +64,6 @@ export const CHAT_IMPACT_SELECTORS = {
   notice: "[data-chat-impact-notice]",
 } as const
 
-/** Deterministic state fixtures for the integrated harness covering scenes 6–8. */
 export const CHAT_IMPACT_FIXTURES = {
   task: {
     index: 6 as const,
@@ -141,8 +110,6 @@ export const CHAT_IMPACT_FIXTURES = {
     } satisfies ChatMomentDetail,
   },
 } as const
-
-// --- Geometry & math helpers ---
 
 type Rect = {
   left: number
@@ -227,7 +194,6 @@ function elementClip(el: Element, extraClip?: DOMRect | ChatImpactClip | null): 
     )
     clip = next.width > 0 && next.height > 0 ? next : makeRect(0, 0, 0, 0)
   }
-  // Never paint over the mobile bottom tab bar.
   for (const bar of document.querySelectorAll(CHAT_IMPACT_SELECTORS.tabbar)) {
     const br = bar.getBoundingClientRect()
     if (br.width > 0 && br.height > 0 && br.top > clip.top) {
@@ -237,7 +203,6 @@ function elementClip(el: Element, extraClip?: DOMRect | ChatImpactClip | null): 
   return clip
 }
 
-/** Measures an element's visible clipped box in viewport CSS pixels. */
 function box(el: Element | null | undefined, extraClip?: DOMRect | ChatImpactClip | null): { raw: Rect; visible: Rect; clip: Rect } | null {
   if (!el || !el.isConnected) return null
   if (typeof el.checkVisibility === "function" && !el.checkVisibility({ visibilityProperty: true })) return null
@@ -250,7 +215,6 @@ function box(el: Element | null | undefined, extraClip?: DOMRect | ChatImpactCli
   return { raw, visible, clip }
 }
 
-/** Raw visible composer rects to keep clear when drawing floating ribbons or routes. */
 function composerRects(root: HTMLElement): Rect[] {
   const out: Rect[] = []
   const seen = new Set<Element>()
@@ -292,7 +256,6 @@ function cancelAnims(anims: Animation[]): void {
     try {
       anim.cancel()
     } catch {
-      // Ignore already finished animations.
     }
   }
   anims.length = 0
@@ -316,8 +279,6 @@ function randAt(seed: number, i: number): number {
   x ^= x >>> 16
   return (x >>> 0) / 4294967296
 }
-
-// --- Shared drawing fx helpers (pixel-crisp 2D arcade style) ---
 
 const fx = {
   halo(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, color: string, alpha: number) {
@@ -463,19 +424,15 @@ const fx = {
     ctx.lineWidth = lw
     ctx.lineCap = "square"
     ctx.beginPath()
-    // top-left
     ctx.moveTo(l, t + arm)
     ctx.lineTo(l, t)
     ctx.lineTo(l + arm, t)
-    // top-right
     ctx.moveTo(ri - arm, t)
     ctx.lineTo(ri, t)
     ctx.lineTo(ri, t + arm)
-    // bottom-right
     ctx.moveTo(ri, b - arm)
     ctx.lineTo(ri, b)
     ctx.lineTo(ri - arm, b)
-    // bottom-left
     ctx.moveTo(l + arm, b)
     ctx.lineTo(l, b)
     ctx.lineTo(l, b - arm)
@@ -543,8 +500,6 @@ const fx = {
   },
 }
 
-// --- Bounded pre-change bar geometry snapshot store (tier switches) ---
-
 export type ChatBarSnapshot = {
   questId: string
   rect: Rect
@@ -586,7 +541,6 @@ function storeSnapshot(snap: ChatBarSnapshot) {
   }
 }
 
-/** Records the current visible thin-bar geometry for a quest before React switches tiers. */
 export function rememberChatBar(questId: string, root: HTMLElement | Document = document): ChatBarSnapshot | null {
   if (!questId) return null
   const el = findBestQuestElement(root, questId, CHAT_IMPACT_SELECTORS.row)
@@ -614,8 +568,6 @@ export function getChatBarSnapshot(questId: string, maxAgeMs = SNAPSHOT_TTL_MS):
 export function clearChatBarSnapshots(): void {
   barSnapshots.clear()
 }
-
-// --- Named non-blocking notice for missing / offscreen targets ---
 
 const activeNotices = new Set<HTMLElement>()
 
@@ -669,8 +621,6 @@ export function clearChatImpactNotices(): void {
   }
 }
 
-// --- Target resolution ---
-
 function findBestQuestElement(
   root: HTMLElement | Document,
   questId: string | undefined,
@@ -722,7 +672,6 @@ function clearEdgeRoute(from: Rect, to: Rect, clip: Rect, blocked: readonly Rect
   const leftMargin = clip.left + 10
   const chooseRight = Math.abs(rightMargin - tx) <= Math.abs(tx - leftMargin)
   let railX = chooseRight ? rightMargin : leftMargin
-  // Ensure the vertical rail avoids active composer areas when possible.
   const hitsComposer = (x: number) =>
     blocked.some(r => x >= r.left - 4 && x <= r.right + 4 && Math.min(sy, ty) < r.bottom && Math.max(sy, ty) > r.top)
   if (hitsComposer(railX)) {
@@ -756,25 +705,20 @@ function resolveTaskCounts(detail: ChatMomentDetail, snap: ChatBarSnapshot | nul
   return null
 }
 
-/** Deterministic scene index selection for God chat moments. */
 export function selectChatSceneIndex(detail: ChatMomentDetail): ChatImpactIndex | null {
   if (detail.captionOnly) return null
   if (detail.name === "vein" || detail.name === "task") {
     return detail.questId || detail.sample ? 6 : null
   }
   if (detail.name === "asks") {
-    // Release asks only.
     return detail.decision === "release" && (detail.questId || detail.sample) ? 7 : null
   }
   if (detail.name === "live" || detail.name === "delivered") {
-    // Confirmed Live deliveries only (never reports or unconfirmed state changes).
     if (detail.report || detail.confirmedLive !== true) return null
     return detail.questId || detail.sample ? 8 : null
   }
   return null
 }
-
-// --- Scene builders ---
 
 function buildScene6(detail: ChatMomentDetail, root: HTMLElement, initialEl: Element): ImpactScene {
   const seed = hashSeed(`chat6:${detail.questId ?? "sample"}:${detail.taskN ?? 0}`)
@@ -831,7 +775,6 @@ function buildScene6(detail: ChatMomentDetail, root: HTMLElement, initialEl: Ele
       ctx.rect(c.left, c.top, c.width, c.height)
       ctx.clip()
 
-      // .01–.24 Red charge on the quest face
       const charge = phase(t, 0.01, 0.24)
       if (charge > 0 && charge < 1) {
         const r = lerp(24, 14, out3(charge)) + (wild ? 4 : 0)
@@ -839,7 +782,6 @@ function buildScene6(detail: ChatMomentDetail, root: HTMLElement, initialEl: Ele
         fx.ring(ctx, faceX, faceY, r, IMPACT_COLORS.pale, big ? 2.5 : 2, 0.9 * Math.sin(charge * Math.PI))
       }
 
-      // .18–.67 Thin-bar streak over the real old-to-new interval
       if (barBox && nextFill !== null) {
         const bar = barBox.raw
         const startF = prevFill !== null && prevFill < nextFill ? prevFill : Math.max(0, nextFill - 0.08)
@@ -860,7 +802,6 @@ function buildScene6(detail: ChatMomentDetail, root: HTMLElement, initialEl: Ele
           fx.halo(ctx, curX, by, 14 + (wild ? 4 : 0), IMPACT_COLORS.red, 0.5)
         }
 
-        // .60–.99 Punchy pixel burst at the new tip + contact hit pulse
         const burstK = phase(t, 0.6, 0.99)
         if (burstK > 0) {
           const pulse = hitPulse(t, 0.65, 0.07)
@@ -877,14 +818,12 @@ function buildScene6(detail: ChatMomentDetail, root: HTMLElement, initialEl: Ele
         }
       }
 
-      // Slight face kick once at contact .65
       if (!kicked && t >= 0.65) {
         kicked = true
         const anim = localKick(el.querySelector(CHAT_IMPACT_SELECTORS.sigil) ?? el, 0, -2.5, 200)
         if (anim) anims.push(anim)
       }
 
-      // Actual done/total ribbon above the row
       if (counts) {
         const ribIn = phase(t, 0.22, 0.38)
         const ribOut = 1 - phase(t, 0.84, 1)
@@ -894,8 +833,6 @@ function buildScene6(detail: ChatMomentDetail, root: HTMLElement, initialEl: Ele
         ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, monospace'
         const width = Math.ceil(ctx.measureText(label).width) + 14
         ctx.restore()
-        // The gap above a bottom-anchored row can be only eight pixels.
-        // Straddle its top seam over the status, away from the expand button.
         const anchor = box(el.querySelector(CHAT_IMPACT_SELECTORS.rowEnd), clip)?.visible
         const x = anchor ? (anchor.left + anchor.right) / 2 : rowBox.visible.right - 90
         const avoid = masks?.() ?? composerRects(root).map(r => new DOMRect(r.left, r.top, r.width, r.height))
@@ -942,20 +879,17 @@ function buildScene7(detail: ChatMomentDetail, root: HTMLElement, initialEl: Ele
       const mainMoveBox = box(el.querySelector(CHAT_IMPACT_SELECTORS.mainMove), clip)
       const sigilBox = box(el.querySelector(CHAT_IMPACT_SELECTORS.sigil), clip)
 
-      // .20–.49 Subtle entrance lift on the actual gold card (skipped when typing in composer)
       if (!entrancePlayed && t >= 0.2) {
         entrancePlayed = true
         const anim = localKick(el, 0, -4, 290)
         if (anim) anims.push(anim)
       }
 
-      // Clipped to the scrolling pane: perimeter, trace to .gl-moves, and decision brackets.
       ctx.save()
       ctx.beginPath()
       ctx.rect(c.left, c.top, c.width, c.height)
       ctx.clip()
 
-      // .20–.49 Light the gold card perimeter
       const perimIn = phase(t, 0.2, 0.49)
       const perimFade = 1 - phase(t, 0.78, 1)
       if (perimIn > 0 && perimFade > 0) {
@@ -970,7 +904,6 @@ function buildScene7(detail: ChatMomentDetail, root: HTMLElement, initialEl: Ele
         fx.strokePolyline(ctx, perimeter, out3(perimIn), "#fff8dc", 1, 0.65 * perimFade)
       }
 
-      // .42–.67 Trace from quest sigil / card top to .gl-moves
       if (movesBox) {
         const copy = el.querySelector(".gl-rows")?.getBoundingClientRect()
         const rail = card.left + Math.max(1, ((copy?.left ?? movesBox.raw.left) - card.left) / 2)
@@ -992,8 +925,6 @@ function buildScene7(detail: ChatMomentDetail, root: HTMLElement, initialEl: Ele
         fx.strokePolyline(ctx, path, out3(traceK), "#fff8dc", 1, 0.75 * fade)
       }
 
-      // Fit the full winged decision label in the header or beside the
-      // short answers when the preceding message occupies the upper margin.
       const ribbon = phase(t, .41, .89)
       if (big && ribbon > 0 && ribbon < 1) {
         const avoid = [...(masks?.() ?? []), ...blocked.map(r => new DOMRect(r.left, r.top, r.width, r.height))]
@@ -1006,14 +937,12 @@ function buildScene7(detail: ChatMomentDetail, root: HTMLElement, initialEl: Ele
           ctx.save()
           ctx.translate(spot.x, spot.y)
           ctx.scale(spot.scale, spot.scale)
-          // Clamp the bounce within the footprint already checked against text.
           impactFx({ ctx, t, big, wild: !!wild, clip: new DOMRect(-112, -18, 224, 36) })
             .ribbon(0, 0, "Release decision", IMPACT_COLORS.gold, ribbon, width)
           ctx.restore()
         }
       }
 
-      // .51–.92 Ping and bracket decision controls
       const bracketK = phase(t, 0.51, 0.92)
       if (movesBox && bracketK > 0) {
         const bAlpha = Math.sin(clamp(bracketK) * Math.PI) * 0.95
@@ -1035,7 +964,6 @@ function buildScene7(detail: ChatMomentDetail, root: HTMLElement, initialEl: Ele
 
       ctx.restore()
 
-      // Outer viewport clip so the clear-edge route reaches rail / header / phonebar Inbox badges.
       const badge = findVisibleInboxBadge(detail.sample ? root : document, clip)
       const leadK = phase(t, 0.62, 0.93)
       const pulseK = phase(t, 0.78, 1)
@@ -1045,7 +973,6 @@ function buildScene7(detail: ChatMomentDetail, root: HTMLElement, initialEl: Ele
         ctx.rect(outerClip.left, outerClip.top, outerClip.width, outerClip.height)
         ctx.clip()
 
-        // .62–.93 Lead along clear edges to visible Inbox badge
         if (leadK > 0) {
           const routeFrom = movesBox?.visible ?? cardBox.visible
           const route = clearEdgeRoute(routeFrom, badge.pulse, outerClip, blocked)
@@ -1054,7 +981,6 @@ function buildScene7(detail: ChatMomentDetail, root: HTMLElement, initialEl: Ele
           fx.strokePolyline(ctx, route, out3(leadK), "#fff8dc", 0.9, 0.7 * routeFade)
         }
 
-        // .78–1.00 Pulse at visible Inbox badge
         if (pulseK > 0) {
           const bx = (badge.pulse.left + badge.pulse.right) / 2
           const by = (badge.pulse.top + badge.pulse.bottom) / 2
@@ -1112,7 +1038,6 @@ function buildScene8(detail: ChatMomentDetail, root: HTMLElement, initialEl: Ele
       ctx.rect(c.left, c.top, c.width, c.height)
       ctx.clip()
 
-      // .00–.34 Fill the real remaining thin bar (uses retained pre-change geometry across tier switches)
       const fillK = phase(t, 0, 0.34)
       const source = detail.sample && (root.querySelector(".gchat-thin-bar[data-preview-source]")
         ?? root.querySelector("[data-preview-source] .gchat-thin-bar") ?? root.querySelector("[data-preview-source]"))
@@ -1137,7 +1062,6 @@ function buildScene8(detail: ChatMomentDetail, root: HTMLElement, initialEl: Ele
         ctx.restore()
       }
 
-      // .34–.68 Draw mint edge toward the sigil
       const edgeK = phase(t, 0.34, 0.68)
       if (edgeK > 0) {
         const edgeFade = 1 - phase(t, 0.85, 1)
@@ -1151,7 +1075,6 @@ function buildScene8(detail: ChatMomentDetail, root: HTMLElement, initialEl: Ele
         fx.strokePolyline(ctx, edgePts, out3(edgeK), "#ecfff6", 1, 0.7 * edgeFade)
       }
 
-      // .34–.99 Turbine and punchy mint burst at the sigil
       const spinK = phase(t, 0.34, 0.99)
       if (spinK > 0) {
         const pulse = hitPulse(t, 0.6, 0.08)
@@ -1180,14 +1103,12 @@ function buildScene8(detail: ChatMomentDetail, root: HTMLElement, initialEl: Ele
         }
       }
 
-      // Restrained local kick at contact .60
       if (!kicked && t >= 0.6) {
         kicked = true
         const anim = localKick(el.querySelector(CHAT_IMPACT_SELECTORS.sigil) ?? el, 0, -3, 210)
         if (anim) anims.push(anim)
       }
 
-      // Winged LIVE above .gchat-qrow-end
       const wingIn = phase(t, 0.46, 0.64)
       const wingOut = 1 - phase(t, 0.88, 1)
       const wingAlpha = Math.min(out3(wingIn), wingOut)
@@ -1226,11 +1147,6 @@ function buildScene8(detail: ChatMomentDetail, root: HTMLElement, initialEl: Ele
   }
 }
 
-/**
- * Builds the contextual God chat impact scene (6, 7, or 8) anchored to real DOM rows.
- * Returns `null` when the event is ineligible (e.g. non-release asks or unconfirmed live)
- * or when no matching anchor is visible (emitting a named status notice instead).
- */
 export function chatImpact(detail: ChatMomentDetail, root: HTMLElement): ImpactScene | null {
   const index = selectChatSceneIndex(detail)
   if (index === null) return null

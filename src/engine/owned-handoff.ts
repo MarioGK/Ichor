@@ -1,7 +1,3 @@
-/** Continue verified work after its original server is gone.
- *
- * A missing server never proves that a worker stopped. The receipts here were written while
- * it still answered: the exact turn had ended and its files were already on the remote. */
 import { git } from "../git.ts"
 import { sameGitObjectFormat } from "../git-object-format.ts"
 import { disconnectedOnlyAgent } from "../server-role.ts"
@@ -13,7 +9,6 @@ import type { Kept, KeptTask } from "./kept.ts"
 
 const commit = (id?: string): id is string => !!id && sameGitObjectFormat(id) && !/^0+$/.test(id)
 
-/** Unmeasured servers are not gone: right after a restart nothing has reported yet. */
 export function sourceGone(r: Pick<Run, "server" | "started">) {
   const s = get("server", r.server)
   if (!s || disconnectedOnlyAgent(s)) return true
@@ -21,7 +16,6 @@ export function sourceGone(r: Pick<Run, "server" | "started">) {
   return !s.on || s.load?.online === false
 }
 
-/** Repairs in a borrowed checkout have their own, stricter receipts. */
 function verifiedRun(t: KeptTask) {
   const r = t.run, old = t.parked, claim = t.providerRecovery
   if (t.state !== "waiting" || !r?.ended || !r.thread || !r.branch || !old?.verifyTerminal ||
@@ -43,12 +37,10 @@ function handoffCopy(t: KeptTask) {
   if (!r || !sourceGone(r)) return
   const snapshot = t.parked!.snapshot, slept = sleepReceipt(t, r)
   if (snapshot) return commit(snapshot) && t.providerRecovery?.runId && (!t.sleepCopy || slept?.commit === snapshot) ? snapshot : undefined
-  // While the same rental exists, sleepingCopy decides: a wake invalidates its receipt.
   const rental = get("server", r.server)?.rented
   return slept && (!get("server", r.server) || (rental && rental.made !== slept.made)) ? slept.commit : undefined
 }
 
-/** The exact remote checkpoint of a finished writer that can no longer be asked. */
 export const savedCopy = (p: Project, t: KeptTask) => sleepingCopy(p, t) ?? handoffCopy(t)
 
 const SAME = `export GIT_NO_REPLACE_OBJECTS=1 GIT_TERMINAL_PROMPT=0
@@ -63,8 +55,6 @@ head=$(git rev-parse "$SNAPSHOT~3")
 echo @same`
 const compared = new WeakMap<KeptTask, number>()
 
-/** A provider snapshot keeps three layers and a sleep backup keeps one, so the same dirty
- * checkout has two commit IDs. Drop the second receipt only when Git proves both equal. */
 export async function matchSleepCopy(p: Project, q: Kept, t: KeptTask) {
   const r = verifiedRun(t), snapshot = t.parked?.snapshot
   const slept = r && sleepReceipt(t, r)
@@ -78,7 +68,6 @@ export async function matchSleepCopy(p: Project, q: Kept, t: KeptTask) {
   return taskForQuest(q.id, t.id) === next ? next : undefined
 }
 
-/** Kept after adoption, so that losing this server later cannot block the next retry. */
 export function withHandoff(t: KeptTask): KeptTask["handoffs"] {
   const r = verifiedRun(t), saved = t.providerRecovery?.saved
   if (!r || !commit(saved)) return t.handoffs

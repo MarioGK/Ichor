@@ -1,12 +1,3 @@
-/**
- * Scoped sticky/in-flow action positioning helper for ordinary multi-answer
- * QuestionCard progress rows and Plan first brain-multi-actions.
- *
- * Keeps the question's live count and Send control reachable on tall questions
- * within their own scrolling card/round, and releases sticky back to normal flow
- * when the question is short, when the user is typing, or when the keyboard or
- * available height makes sticky unsafe.
- */
 import { useEffect, useRef, useState, type RefObject } from "react"
 import { injectStyleOnce } from "../style-once.ts"
 import css from "./question-actions.css" with { type: "text" }
@@ -16,26 +7,17 @@ injectStyleOnce("question-actions", css)
 export type QuestionActionsMode = "flow" | "sticky"
 
 export type QuestionActionsInput = {
-  /** True only for open, ordinary multi-answer or multi-part controls. */
   eligible: boolean
-  /** True while the user is actively typing, recording, or has a custom draft open. */
   writing: boolean
-  /** True when the on-screen keyboard appears to reduce the visible viewport. */
   keyboardOpen: boolean
-  /** Height of the owning question card/round in CSS pixels. */
   cardHeight: number
-  /** Visible height of the scroll container (or visual viewport) in CSS pixels. */
   viewportHeight: number
-  /** Height of the action bar itself in CSS pixels. */
   actionHeight: number
 }
 
-/** Minimum visible height needed before a sticky bar leaves room to read and tap choices. */
 export const MIN_STICKY_VIEWPORT = 260
-/** Extra height a card must exceed the visible area before sticky helps. */
 export const MIN_STICKY_OVERFLOW = 24
 
-/** Pure decision helper: returns "sticky" only when safe and genuinely tall. */
 export function questionActionsMode(input: QuestionActionsInput): QuestionActionsMode {
   if (!input.eligible || input.writing || input.keyboardOpen) return "flow"
   if (!Number.isFinite(input.viewportHeight) || !Number.isFinite(input.cardHeight)) return "flow"
@@ -77,11 +59,6 @@ function readKeyboardOpen(): boolean {
   return layoutHeight - vv.height > 120
 }
 
-/**
- * Tracks card size, scroll container size, visualViewport keyboard state, and
- * text focus so `[data-question-actions]` switches cleanly between "flow" and "sticky".
- * Always returns "flow" during SSR and when ineligible.
- */
 export function useQuestionActionsMode(
   ref: RefObject<HTMLDivElement | null>,
   opts: {
@@ -114,8 +91,6 @@ export function useQuestionActionsMode(
     const typingEl = actionsEl.closest<HTMLElement>(typingSelector) ?? cardEl
     const scroller = findScrollContainer(actionsEl)
 
-    // Browsers can consider a button visible even when its centre is behind
-    // a sticky sibling. Keep focus on that button and reveal the whole row.
     const revealChoice = () => {
       const choice = document.activeElement
       if (!(choice instanceof HTMLElement) || !choice.matches("[data-option-btn]") || !cardEl?.contains(choice)) return
@@ -135,7 +110,6 @@ export function useQuestionActionsMode(
       const visibleHeight = containerHeight > 0 ? Math.min(containerHeight, vvHeight) : vvHeight
       const cardHeight = cardEl ? cardEl.getBoundingClientRect().height : 0
       const actionHeight = actionsEl.getBoundingClientRect().height
-      // Sticky bottom:0 stops at the content edge of a padded scrollport.
       actionsEl.style.setProperty("--question-scroll-padding", scroller ? getComputedStyle(scroller).paddingBottom : "0px")
       cardEl?.style.setProperty("--question-action-height", actionHeight + "px")
       const focusedText = !!typingEl && isTextEntry(document.activeElement) && typingEl.contains(document.activeElement)

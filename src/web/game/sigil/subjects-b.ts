@@ -1,20 +1,12 @@
-/**
- * Artist B Quest Subjects: 30 hard-9+/10 forged pieces across Fields 10b–15.
- * Culled 6 below 9/10 at 20 px silhouette: clasp, mint, sieve, astrolabe, hearth, abacus.
- * Same hand, 64x64 grid (11..53), hard upper-left light (-45 deg), 3–7 facets, <= 0.55 KB each.
- */
 import type { Facet, SubjectForm, SubjectSockets } from "./subjects.ts"
 
 export type SubjectBId =
-  // Batch 1 kept (9): Routing, Search & Decisions, People & Authority
   | "funnel" | "rail"
   | "target" | "plumb" | "lantern" | "oracle"
   | "ring" | "flag" | "podium"
-  // Batch 2 kept (9): Authority, Money & Value, Learning & Play
   | "badge"
   | "purse" | "receipt" | "gem" | "deed" | "bar"
   | "dice" | "pawn" | "trophy"
-  // Batch 3 kept (12): Learning & Play (cont.), Home & Life
   | "owl" | "maze" | "kite" | "harp" | "deck"
   | "roof" | "bed" | "bowl" | "leaf" | "drop" | "sun" | "pill"
 
@@ -26,9 +18,7 @@ export interface SubjectBPiece {
 }
 
 export const SUBJECTS_B: Record<SubjectBId, SubjectBPiece> = {
-  // ── BATCH 1 KEPT (9) ───────────────────────────────────────────────────────
   funnel: {
-    // Tapered wide-mouth forged iron hopper with dark intake throat & diagonal-cut spout
     id: "funnel",
     form: "standing",
     facets: [
@@ -43,7 +33,6 @@ export const SUBJECTS_B: Record<SubjectBId, SubjectBPiece> = {
     },
   },
   rail: {
-    // Parallel twin forged steel tracks locked across 3 protruding beveled iron sleepers
     id: "rail",
     form: "open",
     facets: [
@@ -58,7 +47,6 @@ export const SUBJECTS_B: Record<SubjectBId, SubjectBPiece> = {
     },
   },
   target: {
-    // Pierced concentric octagonal rings with 4 protruding cardinal sight-fins & bullseye diamond
     id: "target",
     form: "round",
     facets: [
@@ -75,7 +63,6 @@ export const SUBJECTS_B: Record<SubjectBId, SubjectBPiece> = {
     },
   },
   plumb: {
-    // Hanging forged diamond plumb-bob suspended from beveled ceiling crossbar
     id: "plumb",
     form: "long",
     facets: [
@@ -92,7 +79,6 @@ export const SUBJECTS_B: Record<SubjectBId, SubjectBPiece> = {
     },
   },
   lantern: {
-    // Caged forged hand-lamp with peaked bail, overhanging hood, twin pillars & inner flame
     id: "lantern",
     form: "standing",
     facets: [
@@ -109,7 +95,6 @@ export const SUBJECTS_B: Record<SubjectBId, SubjectBPiece> = {
     },
   },
   oracle: {
-    // Faceted crystal sphere seated in a forged crescent chalice-stand on a wide altar base
     id: "oracle",
     form: "standing",
     facets: [
@@ -126,7 +111,6 @@ export const SUBJECTS_B: Record<SubjectBId, SubjectBPiece> = {
     },
   },
   ring: {
-    // Heavy forged signet ring crowned by a faceted emerald-cut gem bezel & wide bevel shoulders
     id: "ring",
     form: "round",
     facets: [
@@ -143,7 +127,6 @@ export const SUBJECTS_B: Record<SubjectBId, SubjectBPiece> = {
     },
   },
   flag: {
-    // Forked swallowtail war-pennant streaming right from a spear-tipped forged lance
     id: "flag",
     form: "long",
     facets: [
@@ -159,7 +142,6 @@ export const SUBJECTS_B: Record<SubjectBId, SubjectBPiece> = {
     },
   },
   podium: {
-    // Stepped three-tier architectural victory dais (#1 center tall, #2 left, #3 right) with center diamond
     id: "podium",
     form: "standing",
     facets: [
@@ -177,9 +159,7 @@ export const SUBJECTS_B: Record<SubjectBId, SubjectBPiece> = {
     },
   },
 
-  // ── BATCH 2 KEPT (9) ───────────────────────────────────────────────────────
   badge: {
-    // Peaked pentagonal rank insignia with bold carved upward chevron & top diamond pip
     id: "badge",
     form: "flat",
     facets: [
@@ -195,7 +175,6 @@ export const SUBJECTS_B: Record<SubjectBId, SubjectBPiece> = {
     },
   },
   purse: {
-    // Cinched medieval hexagonal iron-bound coin pouch with flared drawstring ears & belly diamond
     id: "purse",
     form: "standing",
     facets: [
@@ -212,7 +191,6 @@ export const SUBJECTS_B: Record<SubjectBId, SubjectBPiece> = {
     },
   },
   receipt: {
-    // Sawtooth zig-zag edged invoice slip with bold line-item grooves & short total bar
     id: "receipt",
     form: "flat",
     facets: [
@@ -225,7 +203,6 @@ export const SUBJECTS_B: Record<SubjectBId, SubjectBPiece> = {
     },
   },
   gem: {
-    // Emerald-cut brilliant forged gemstone with faceted crown, flat table & deep pointed pavilion
     id: "gem",
     form: "standing",
     facets: [
@@ -242,7 +219,6 @@ export const SUBJECTS_B: Record<SubjectBId, SubjectBPiece> = {
     },
   },
   deed: {
-    // Upright iron charter sheet stamped with a corner signet & twin notched ribbon tails
     id: "deed",
     form: "flat",
     facets: [
@@ -259,7 +235,6 @@ export const SUBJECTS_B: Record<SubjectBId, SubjectBPiece> = {
     },
   },
   bar: {
-    // Stacked pyramid of three forged trapezoidal bullion ingots (1 over 2) with crisp dark air gaps
     id: "bar",
     form: "standing",
     facets: [
@@ -276,7 +251,6 @@ export const SUBJECTS_B: Record<SubjectBId, SubjectBPiece> = {
     },
   },
   dice: {
-    // Isometric beveled six-sided die with bold readable 1-2-3 diamond pips
     id: "dice",
     form: "standing",
     facets: [
@@ -293,7 +267,6 @@ export const SUBJECTS_B: Record<SubjectBId, SubjectBPiece> = {
     },
   },
   pawn: {
-    // Classic faceted forged iron chess pawn with octagonal crown, neck collar & stepped plinth
     id: "pawn",
     form: "standing",
     facets: [
@@ -309,7 +282,6 @@ export const SUBJECTS_B: Record<SubjectBId, SubjectBPiece> = {
     },
   },
   trophy: {
-    // Two-handled forged iron chalice with bold hollow ear-handles, breast diamond & stepped foot
     id: "trophy",
     form: "standing",
     facets: [
@@ -326,9 +298,7 @@ export const SUBJECTS_B: Record<SubjectBId, SubjectBPiece> = {
     },
   },
 
-  // ── BATCH 3 KEPT (12) ──────────────────────────────────────────────────────
   owl: {
-    // Horned geometric owl brow with wide octagonal eyes, bright pupil diamonds & hooked beak
     id: "owl",
     form: "round",
     facets: [
@@ -345,7 +315,6 @@ export const SUBJECTS_B: Record<SubjectBId, SubjectBPiece> = {
     },
   },
   maze: {
-    // Classical square forged labyrinth with symmetrical outer walls, top/bottom gates & winding 4u corridors
     id: "maze",
     form: "flat",
     facets: [
@@ -361,7 +330,6 @@ export const SUBJECTS_B: Record<SubjectBId, SubjectBPiece> = {
     },
   },
   kite: {
-    // Broad forged diamond kite glider with bold cross-spar & sweeping ribbon tail with diamond bow
     id: "kite",
     form: "flat",
     facets: [
@@ -378,7 +346,6 @@ export const SUBJECTS_B: Record<SubjectBId, SubjectBPiece> = {
     },
   },
   harp: {
-    // Arched triangular forged harp frame with sweeping neck, broad soundbox & 3 bold vertical strings
     id: "harp",
     form: "open",
     facets: [
@@ -393,7 +360,6 @@ export const SUBJECTS_B: Record<SubjectBId, SubjectBPiece> = {
     },
   },
   deck: {
-    // Wide-fanned triple forged cards with deep separated silhouettes & center diamond pip
     id: "deck",
     form: "flat",
     facets: [
@@ -409,7 +375,6 @@ export const SUBJECTS_B: Record<SubjectBId, SubjectBPiece> = {
     },
   },
   roof: {
-    // Sharp gabled house peak with overhanging eaves, chimney & pointed doorway cutout
     id: "roof",
     form: "standing",
     facets: [
@@ -426,7 +391,6 @@ export const SUBJECTS_B: Record<SubjectBId, SubjectBPiece> = {
     },
   },
   bed: {
-    // Side-profile forged iron bedstead with tall headboard, pillow, blanket & footed frame
     id: "bed",
     form: "flat",
     facets: [
@@ -443,7 +407,6 @@ export const SUBJECTS_B: Record<SubjectBId, SubjectBPiece> = {
     },
   },
   bowl: {
-    // Wide tapered forged nourishment vessel on stepped foot with angled ladle resting inside
     id: "bowl",
     form: "standing",
     facets: [
@@ -459,7 +422,6 @@ export const SUBJECTS_B: Record<SubjectBId, SubjectBPiece> = {
     },
   },
   leaf: {
-    // Upright razor-faceted gothic blade-leaf with bold carved midrib, chevron vein & sturdy stem
     id: "leaf",
     form: "long",
     facets: [
@@ -474,7 +436,6 @@ export const SUBJECTS_B: Record<SubjectBId, SubjectBPiece> = {
     },
   },
   drop: {
-    // Sharp faceted single teardrop with needle apex & glossy specular left-belly crescent cutout
     id: "drop",
     form: "standing",
     facets: [
@@ -489,7 +450,6 @@ export const SUBJECTS_B: Record<SubjectBId, SubjectBPiece> = {
     },
   },
   sun: {
-    // Eight-ray sharp forged heraldic starburst with clean void halo & faceted octagonal solar core
     id: "sun",
     form: "round",
     facets: [
@@ -504,7 +464,6 @@ export const SUBJECTS_B: Record<SubjectBId, SubjectBPiece> = {
     },
   },
   pill: {
-    // 45-deg angled split medicine capsule: solid forged upper-right cap & hollowed lower-left shell
     id: "pill",
     form: "long",
     facets: [

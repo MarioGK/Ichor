@@ -1,4 +1,3 @@
-/** The private files of each God in a local bare Git repository. */
 import { lstat, mkdir, mkdtemp, rm } from "node:fs/promises"
 import { join } from "node:path"
 import type { LocalRequest, LocalResult } from "../local-files.ts"
@@ -108,7 +107,6 @@ async function requireWritablePath(dir: string, commit: string | undefined, path
   }
 }
 
-/** Build a commit in a temporary index and publish only if the previous head still matches. */
 async function commitFile(dir: string, parent: string | undefined, path: string, text: string, message: string) {
   await requireWritablePath(dir, parent, path)
   const blob = await checked(dir, ["hash-object", "-w", "--stdin"], text)
@@ -158,7 +156,6 @@ function repository(project: Project) {
   return ready
 }
 
-/** Bring delivered plans into the local browser in one commit. Never replace an owner's edit. */
 async function importPlans(project: Project, dir: string, commit: string | undefined) {
   const entries = await tree(dir, commit)
   const paths = new Set(entries.map(e => e.path))
@@ -200,7 +197,6 @@ function validText(text: string) {
   return !text.includes("\0") && Buffer.byteLength(text) <= MAX_FILE_BYTES && Buffer.from(text).toString("utf8") === text
 }
 
-/** An imported snapshot is for browsing. The existing legacy source stays current until the owner edits it locally. */
 export async function localInstructions(project: Project) {
   if (!/^[A-Za-z0-9_-]{1,80}$/.test(project.id)) return
   const dir = join(home, "gods", project.id)

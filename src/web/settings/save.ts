@@ -1,19 +1,14 @@
-/** Honest saving. One keeper for each setting, which lives on when its tab is closed, so that a change made without a connection still arrives. */
 import { useEffect, useSyncExternalStore } from "react"
 import { change, holds, onHello, useLiveStore, useMe, type Answer } from "../live.ts"
 
-/** `here`: kept on this device only. `lost`: the device keeps nothing, so it holds until the page is closed. */
 export type Kept = Answer | { ok: true; here: true; lost?: boolean }
 export type Now<T> = {
-  /** What the field shows. */
   shown: T
   state: "still" | "typing" | "saving" | "saved" | "here" | "lost" | "waiting" | "wrong" | "others"
   why?: string
-  /** What it was before the last change. */
   before?: { value: T }
 }
 
-/** The same content, whatever the order of the fields. */
 export function same(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true
   if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) !== Array.isArray(b)) return false
@@ -23,9 +18,7 @@ export function same(a: unknown, b: unknown): boolean {
 
 export class Keeper<T> {
   now: Now<T>
-  /** What Ichor has, as far as this page knows. */
   has: T
-  /** It also changes with another setting beside it, so a new value is no news from somebody else. */
   follows = false
   private seq = 0
   private disposed = false
@@ -49,7 +42,6 @@ export class Keeper<T> {
   }
   watch = (f: () => void) => { this.listeners.add(f); return () => { this.listeners.delete(f) } }
   look = () => this.now
-  /** Whether it stands on a page right now. */
   get watched() { return this.listeners.size > 0 }
   private set(now: Now<T>, still?: number) {
     clearTimeout(this.timer)
@@ -60,12 +52,9 @@ export class Keeper<T> {
   }
   private tell() { for (const f of this.listeners) f() }
 
-  /** Somebody writes. Nothing is sent yet. */
   type(value: T) { if (this.disposed) return; this.set({ ...this.now, shown: value, state: "typing", why: undefined }) }
-  /** Back to what Ichor has. */
   drop() { if (this.disposed) return; this.seq++; this.base = undefined; this.set({ shown: this.has, state: "still" }) }
 
-  /** Stops timers and ignores any late replies after an account switch or revocation. */
   dispose() {
     this.disposed = true
     this.seq++
@@ -75,7 +64,6 @@ export class Keeper<T> {
     this.listeners.clear()
   }
 
-  /** Sends a value. The newest wins, and an old answer never says "Saved" for a newer value. */
   async keep(value = this.now.shown) {
     if (this.disposed) return
     const { state } = this.now
@@ -91,7 +79,6 @@ export class Keeper<T> {
     try { a = await this.send(value) } catch { a = { ok: false, why: "That did not work." } }
     if (this.disposed || n !== this.seq) return
     if (a.ok) {
-      // Ichor may have written it in its own way, such as without spaces at the end. That came before this answer.
       if (!this.heardNew) this.has = value
       const before = this.base
       this.base = undefined
@@ -104,10 +91,8 @@ export class Keeper<T> {
     else { this.base = undefined; this.set({ shown: value, state: "wrong", why: a.why }) }
   }
   again() { return this.keep(this.now.shown) }
-  /** What it was before the last change. Once more brings the change back. */
   undo() { if (this.now.before) return this.keep(this.now.before.value) }
 
-  /** What Ichor says it is now, from whoever changed it. */
   heard(value: T) {
     if (this.disposed || same(value, this.has)) return
     this.has = value
@@ -115,13 +100,11 @@ export class Keeper<T> {
     if (state === "saving") { this.heardNew = true; return }
     if (same(value, shown)) { if (state === "waiting" || state === "wrong") { this.seq++; this.base = undefined; this.set({ shown: value, state: "saved" }, this.ms.saved) } return }
     if (state === "typing") return this.set({ ...this.now, why: "Somebody else just changed this. Yours takes its place when you leave the field." })
-    // Theirs is newer than what waits here, so it is not written over without asking.
     if (state === "waiting") { this.seq++; this.base = undefined; return this.set({ shown, state: "wrong", why: "Somebody else changed this while you had no connection." }) }
     if (state === "wrong") return
     if (this.follows) return this.set({ shown: value, state: "still" })
     this.set({ shown: value, state: "others" }, this.ms.others)
   }
-  /** The tab opens: what happened while nobody looked is no news. */
   open(value: T) {
     if (this.disposed) return
     const { state } = this.now
@@ -179,7 +162,6 @@ function clearStoredWaitingExcept(account?: string) {
 
 type KeeperEntry = { account: string; keeper: Keeper<any> }
 const keepers = new Map<string, KeeperEntry>()
-// The list shows values too, also those that only this device keeps.
 let kept = 0
 const lists = new Set<() => void>()
 export const useKept = () => useSyncExternalStore(f => { lists.add(f); return () => { lists.delete(f) } }, () => kept, () => kept)
@@ -201,11 +183,8 @@ useLiveStore.subscribe((s, prev) => {
     clearKeepersExcept(s.me?.id)
   }
 })
-/** Whether loading a new version would lose something. Words that were left behind in a closed tab do not count, or the page would never be renewed. */
 export const busy = (k: Keeper<any>) => k.now.state === "waiting" || k.now.state === "saving" || (k.now.state === "typing" && k.watched)
-// A new version does not load itself over a change that has not arrived.
 holds.add(() => [...keepers.values()].some(e => busy(e.keeper)))
-/** What has not arrived yet. */
 export const waiting = () => [...keepers.values()].filter(e => e.keeper.now.state === "waiting").length
 
 export function useKeeper<T>(key: string, value: T, send: (v: T) => Kept | Promise<Kept>, follows = false): Keeper<T> {
@@ -233,7 +212,6 @@ export function useKeeper<T>(key: string, value: T, send: (v: T) => Kept | Promi
   return k
 }
 
-/** Keeps something on this device, and says whether it is really there afterwards. */
 export function onDevice(write: () => void, there: () => boolean): Kept {
   try { write(); return there() ? { ok: true, here: true } : { ok: true, here: true, lost: true } } catch { return { ok: true, here: true, lost: true } }
 }

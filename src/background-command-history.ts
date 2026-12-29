@@ -1,8 +1,6 @@
 import type { repairHistoryProbe } from "./repair-history-probe.ts"
 import type { answer } from "./t3.ts"
 
-/** Executed on the original worker inside the terminal probe's read-only transaction.
- * A system-looking string in a user message never proves a background command. */
 export function commandHistory(parse: typeof answer, ...args: Parameters<typeof repairHistoryProbe>) {
   const [{ env, P, stamp }, { check, id, record, one, object, sha }, rows, row, history] = args
   const thread = id(env.THREAD), provider = id(row.activeProviderThreadId)
@@ -56,7 +54,6 @@ export function commandHistory(parse: typeof answer, ...args: Parameters<typeof 
     for (const request of turn.slice(0,-1)) check(request.role === "user" && stamp(request.createdAt) >= stamp(requested) &&
       stamp(request.updatedAt) <= stamp(reply.createdAt))
     if (i === 0) {
-      // Agent steering during the original run is covered only by its subsequent answer.
       check(turn.slice(0,-1).every(m => m.creationSource === "mcp" && !m.notification))
       continue
     }

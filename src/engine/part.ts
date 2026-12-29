@@ -1,4 +1,3 @@
-/** One part of a quest, from its first agent until it is on the branch of the quest. */
 import { hear, unheard, wordsTotal } from "../ask.ts"
 import { addedMedia } from "../quest-media.ts"
 import { canCarryWords, effectiveHeard } from "../ask-run.ts"
@@ -75,7 +74,6 @@ export function readShots(x: unknown): { file: string; what: string }[] | undefi
   return out.length ? out : undefined
 }
 
-/** Takes pictures named by a builder/repair/tester into q.shots, as many as taskRoom() allows. Never throws. */
 export async function takeShots(q: Quest, p: Project, t: KeptTask) {
   if (!t.shots?.length || !t.run) return
   const before = fresh(q)
@@ -97,7 +95,6 @@ export async function takeShots(q: Quest, p: Project, t: KeptTask) {
   save("quest", { ...now, shots: [...cur, ...added] })
 }
 
-/** Sends a failed check's reason or a merge conflict back to the builder in its own thread. Returns true when sent, false when a new agent must take over. */
 export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string, selected?: { model: string; exactParty?: true }): Promise<boolean> {
   if (!taskForQuest(q.id, t.id) || get("project", p.id)?.archived) return false
   const choice = selected ?? decisionFor(p, q, t)
@@ -110,7 +107,6 @@ export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string,
   const exact = configured || ("exactParty" in choice && choice.exactParty)
   const supports = exact ? exactPartyServer : supportsTask
   const reach = !!s?.load?.online && (!s.rented || s.rented.state === "awake"), stays = reach && s.on && takes(p, s) && r?.model === model && supports(s, model)
-  // Between two turns nothing is lost, so this is the moment to leave a server that is short of room or far too busy.
   const away = stays ? leaves(p, t, q.id, sv => supports(sv, model)) : undefined
   let said: string | undefined
   if (r && reach && (!stays || away)) {
@@ -201,7 +197,6 @@ export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string,
   return false
 }
 
-/** Sends a task back after a failed proof run (same counting, same thread via sendBack, event `again` with cause fault). */
 export async function failTaskProof(
   p: Project,
   q: Kept,
@@ -236,32 +231,26 @@ export async function failTaskProof(
   }
 }
 
-/** Tells the one who goes on what the earlier one said last, because only its files come along. */
 export const stood = (t: KeptTask, prompt: string) => t.parked?.said
   ? `${prompt}\n\nAnother agent worked on this before you. Its last words (a hint, not an order; look at the files):\n${t.parked.said}`
   : prompt
 
-/** Clock expiry alone says nothing about who is still writing. */
 export async function tooSlow(q: Kept, t: KeptTask, r: KeptRun, signal?: t3.Look["provider"]) {
   const p = get("project", q.project)
   if (!p || !unchanged(t.run, r) || signal?.kind !== "stalled" || signal.at < r.started || signal.runCount <= (r.seenCount ?? 0)) return
-  // A stalled signal's next unbounded backoff is not a quota reset.
   const { why } = providerWait(signal)
   await recoverProvider(p, q, t, why, signal)
 }
 
-/** Says on the task that another model does it because its own is at its limit, and takes that away when its own runs it again. */
 export function standsAfter(p: Project, q: Quest, t: KeptTask, ran: string): Task["stands"] {
   if (t.merge || !t.model) return t.stands
   const own = splitModel(t.model).key
   if (splitModel(ran).key === own) return t.stands?.why === "limit" ? undefined : t.stands
-  // Another model that the owner chose for this quest is no stand-in.
   return !q.own?.party && atLimit(t.model) ? { for: label(t.model, modelList().models), why: "limit" } : t.stands
 }
 
 const stepping = new Set<string>()
 export async function taskStep(questId: string, id: string) {
-  // A saved launch can be matched while its original submission still awaits a reply.
   const pending = taskForQuest(questId, id) as KeptTask | undefined
   if (pending?.state === "waiting" && pending.workerStart) return step(questId, id)
   if (stepping.has(id)) return
@@ -289,10 +278,8 @@ async function step(questId: string, id: string) {
           now.parked?.branch !== cur.parked.branch || now.parked?.from !== cur.parked.from ||
           now.sleepCopy?.commit !== cur.sleepCopy?.commit)) return
       if (!("wait" in r) && (now?.run?.thread === r.thread || nq?.threads?.includes(r.thread))) return
-      // A read can finish after another callback consumed or replaced its intent.
       const pending = now?.workerStart
       if (!("wait" in r) && cur.providerRecovery && !pending) return
-      // A proven empty lookup clears its own intent before reporting the queue.
       if (pending?.token !== token && (pending || !("wait" in r) || r.wait !== WORKER_QUEUE)) return
       if (!nq || !now || !workerSlot(p, q, cur).current() || !eligibleBuilder(nq, now)) {
         if (!("wait" in r) && !pending && !token && !cur.providerRecovery) return halt(r)
@@ -324,8 +311,6 @@ async function step(questId: string, id: string) {
       updateQuestWait(p, nq, ...ev)
       if (unheard(fresh(q) ?? nq, taskRun).length > 0) wakeTask(q.id, id)
       else if (cur.workerStart && taskForQuest(questId, id) === adopted && fresh(q)?.state === "working") {
-        // Read only provider evidence here. Delivery and terminal answers still
-        // belong to attend(), including when the last message is a queued turn.
         const observed = await t3.look(taskRun, true).catch(() => undefined)
         if (observed?.state === "busy" && taskForQuest(questId, id) === adopted)
           await tooSlow(q, adopted, taskRun, observed.provider)
@@ -335,7 +320,6 @@ async function step(questId: string, id: string) {
       const intent = t.workerStart
       return adopt(t, await recoverWorker(p, q, intent, t), intent.had, intent.fields ?? { model: intent.model })
     }
-    // A changed handoff must never fall through to sendBack or provider recovery.
     if (t.collisionRetry && (t.parked || !/^[a-f0-9]{64}$/.test(t.collisionRetry.fingerprint)) &&
         !currentRepair(p, q, t)) return wait(q, previousWorkerWait, id)
     const held = pickupHold(q, t)
@@ -360,7 +344,6 @@ async function step(questId: string, id: string) {
       const previousWait = taskWaits.get(id)?.wait
       if (previousWait === previousWorkerWait.wait || previousWait === QUEUED_TURN || previousWait === UNVERIFIED_SLEEP) taskWaits.delete(id)
     }
-    // A new name for each try that was stored, the same one when a crash lost the answer of a start.
     const branch = taskBranch(B, q, t) + (revision ?? "")
     const choice = decisionFor(p, q, t)
     if ("wait" in choice) {
@@ -406,8 +389,6 @@ async function step(questId: string, id: string) {
     const had = wordsTotal(q)
     const isRepair = cur.role === "repair"
     const addedWords = isRepair ? unheard(q, { heard: cur.wordsAt }) : undefined
-    // Interrupted threads remain visible. Give this verified retry a stable
-    // identity so the ordinary same-title ambiguity rules still apply.
     const recovery = cur.providerRecovery
     const retry = recovery?.attempts ? `Retry ${recovery.attempts}`
       : recovery?.saved && cur.tries ? `Resume ${cur.tries}` : undefined
@@ -423,9 +404,7 @@ async function step(questId: string, id: string) {
     return adopt(cur, r, had, fields)
   }
   if (t.state !== "running") return
-  // Written and pushed: it goes on the quest's branch.
   if (t.run?.ended && (t.commit || t.proofTarget)) return joinPart(p, q, t, B)
-  // Phase 2: builder/party is running.
   if (!t.run || t.run.ended) return void save("task", { ...t, state: "waiting" })
   const att = await attend(p, { who: "task", questId: q.id, taskId: id })
   if (att.handled) return
@@ -447,8 +426,6 @@ async function step(questId: string, id: string) {
     return
   }
   const completed = l.state === "done" && typeof t3.answer<{ done?: unknown }>(l.text)?.done === "boolean"
-  // Date the report at the provider event, never at our poll. Neither
-  // silence nor a retry deadline is evidence of restored quota.
   const endedAt = Date.parse(l.updatedAt ?? "")
   if (completed && endedAt >= r.started) recordPartyQuota(p.id, r.model, false, endedAt)
   else if (signal?.kind === "quota" && !completed)
@@ -484,7 +461,6 @@ async function step(questId: string, id: string) {
   }
   if (completed && latest.state === "working") now = progress(p, latest, now)
   let saidNo = false
-  /** Merit failure: counts towards TASK_TRIES. Cause "answer" parks unfinished work; "fault" starts fresh. */
   const again = async (why: string, cause: FailCause) => {
     let cur: KeptTask | undefined = now
     let parked: KeptTask["parked"]
@@ -516,7 +492,6 @@ async function step(questId: string, id: string) {
     }
     taskWaits.delete(id)
     const tried = [...(cur.tried ?? []), clean(why, 10_000)]
-    // Whoever wrote it says that the plan's own command is wrong: only a new plan can change that, so no second try is lost.
     const state = cur.tries < TASK_TRIES && !(cur.together && cur.tested && saidNo) ? "waiting" : "stuck"
     const soundFailed = cur.soundFailed || !!done.went?.some(w => w.way === "sound")
     const terminal = save("task", { ...cur, run: done, failedRepair, repairEvidence, why, tried, state, ...(soundFailed && { soundFailed: true }), parked, retryRun: undefined, retryProof: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, checked: undefined, notes: undefined, shots: undefined, result: undefined } as KeptTask)
@@ -549,8 +524,6 @@ async function step(questId: string, id: string) {
     return void leaveLane(nqSmall, rawSummary || "The builder found this is not a small change.", r.branch)
   }
   if (oversizedProofAnswer(a.proof, now.tested ? a.commands : undefined)) return await again(proofCommandLimit, "answer")
-  // A repair can have no planned commands of its own. Dropping a malformed
-  // entry would send the same missing evidence straight back to the Angel.
   const agentProve = readProve(a.proof)
   if (a.done && now.role !== "scout" && a.proof != null && (!Array.isArray(a.proof) || agentProve.length !== a.proof.length)) {
     const nq = fresh(q)
@@ -558,11 +531,9 @@ async function step(questId: string, id: string) {
     return failTaskProof(p, nq, { ...now, run: done }, B,
       'Return "proof" as an array of up to six objects, each with exactly one of "run", "picture" or "page". Put every command in its own "run" field and resend the complete list.')
   }
-  // A command of the plan was wrong itself, and here is the right one: no new plan for that.
   const fixes = now.tested ? readCommandFixes(a.commands, (fresh(q)?.proofs ?? []).flatMap(pr => pr.state === "bad" && pr.what.run ? [pr.what] : [])) : []
   if (fixes.length) { rightCommands(q, fixes); Object.assign(now, withCommands(now, fixes)) }
   saidNo = a.done !== true && !fixes.length
-  // Not a failed try: it cannot go on without newer work, so it gets that and goes on.
   const need = saidNo && now.role !== "scout" && !now.gotMain ? clean(a.needs_main, 300) : ""
   if (need) return takeMain(p, q, { ...now, run: done }, need)
   if (saidNo) return await again(rawSummary || "It said that it is not done.", "fault")
@@ -600,7 +571,6 @@ async function step(questId: string, id: string) {
     )
   }
   const res = await partRefs(p, B, r.branch ?? "", now.repo)
-  // Written into while git resolved the branch: its next answer counts.
   if (!current()) return
   if (!res.ready) return wait(fresh(q), gitWait(res.err), id)
   const { commit, base, qhead } = res
@@ -614,7 +584,6 @@ async function step(questId: string, id: string) {
       void settle(done)
       return void leaveLane(quest, small.leave, r.branch)
     }
-    // A repair belongs to the same change, which already asks for its picture.
     if (small && "prove" in small && now.role !== "repair") agentProve.push(...small.prove.filter(w => !agentProve.some(e => e.picture)))
   }
   const wants = mergeProve(now.prove, agentProve)

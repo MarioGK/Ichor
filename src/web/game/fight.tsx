@@ -1,13 +1,3 @@
-/**
- * The Judge's fight and the Victory moment (src/web/game/fight.tsx):
- * - Real Boss Judge being from src/web/game/sigil/world.ts (waiting, fighting, beaten).
- * - Quest's own compositional sigil (src/web/game/sigil/quest.ts) held in the Judge's scales,
- *   with wounds rendered directly as crimson slashes / red stitches / healed sutures on it.
- * - As wounds heal, the stitch closes and the scale beam shifts smoothly.
- * - Rounds rendered as a short row of Angel faces (judgeSign) with inline verdict & proof (in-Ichor links only).
- * - Victory hero when live: lit arterial red (never green; green ONLY on a proof check that passed),
- *   quest sigil lit up large, one sentence of what is new, big "Try it", inline proof, small beaten Judge.
- */
 import { memo, useEffect, useId, useMemo, useRef, useState, type RefObject } from "react"
 import type { Finding, Project, Quest, Run, Shot, Task } from "../../types.ts"
 import { feel } from "../effects/feel.ts"
@@ -78,7 +68,6 @@ const shotBy = (s: Shot) => (s.by === "judge" ? "Angel" : s.n !== undefined ? `P
 
 export const svgDataUrl = svgUrl
 
-/** Deterministic compositional sigil recipe for any Quest using the 48x12x6 chooseFor + pickQuestSigil resolver. */
 export function questSigilRecipe(
   q: Pick<Quest, "id" | "n" | "title" | "goal" | "state" | "plan">,
 ): { subject: SubjectId; act: ActId; ground: GroundId; state: SigilQuestState } {
@@ -91,7 +80,6 @@ export function questSigilRecipe(
   return pickQuestSigil({ id: q.id, n: q.n, title: q.title, sigil: q.plan?.sigil, sigilState: state })
 }
 
-/** Renders a Quest's own forged compositional SVG sigil. */
 export const QuestSigilArt = memo(function QuestSigilArt({
   q,
   size = 44,
@@ -128,7 +116,6 @@ export const QuestSigilArt = memo(function QuestSigilArt({
   )
 })
 
-/** Extract Judge rounds from q.events with clean fallback for older quests that only stored q.found/q.evidence. */
 export function extractJudgeRounds(q: Quest): JudgeRound[] {
   const fromEvents: JudgeRound[] = []
   const events = q.events ?? []
@@ -195,7 +182,6 @@ export function extractJudgeRounds(q: Quest): JudgeRound[] {
   return legacy
 }
 
-/** Match quest findings (or legacy q.found) with active repair tasks to classify open / repairing / healed wounds. */
 export function buildWounds(q: Quest, tasks: Task[]): Wound[] {
   const activeRepairs = tasks.filter(t => t.role === "repair" && t.state === "running")
   const pendingRepairs = tasks.filter(t => t.role === "repair" && t.state !== "done")
@@ -249,7 +235,6 @@ export function buildWounds(q: Quest, tasks: Task[]): Wound[] {
   return []
 }
 
-/** Whether the Judge fight section belongs on this quest page right now. */
 export function shouldShowJudgeFight(q: Quest): boolean {
   if (q.state === "judging" || q.state === "push?" || q.state === "pushing" || q.state === "going" || q.state === "delivered") {
     return true
@@ -262,7 +247,6 @@ export function shouldShowJudgeFight(q: Quest): boolean {
   return false
 }
 
-/** Forged repair icon from the shared icon set (never gold). */
 export function StitchMark({ size = 14, className }: { size?: number; className?: string }) {
   return <Icon name="repair" size={size} className={`jf-stitch-icon${className ? ` ${className}` : ""}`} />
 }
@@ -272,13 +256,6 @@ function RunElapsed({ run, now }: { run: Run; now?: number }) {
   return <span className="gk-num">{span(Math.max(0, (run.ended ?? live) - run.started))}</span>
 }
 
-/**
- * The Judge Boss Stage:
- * - Real 128px Judge being from sigil/world.ts (waiting, fighting, beaten).
- * - Beside/below his scale arm, the Quest's own sigil rests in his scale pan with each wound drawn
- *   directly on it (open crimson slash, red stitch while repairing, fading silver suture when healed).
- * - As wounds heal, the scale arm tilts smoothly toward level/balance.
- */
 function JudgeBossStage({
   q,
   taskCount,
@@ -297,7 +274,6 @@ function JudgeBossStage({
   const mustWounds = wounds.filter(w => w.weight === "must")
   const openCount = mustWounds.filter(w => w.state !== "healed").length
   const healedCount = mustWounds.length - openCount
-  // Scales tilt cleanly with open wound pressure and settle level when wounds heal
   const tiltDeg = bossState === "beaten" ? 0 : openCount === 0 ? 0 : Math.min(10, 3 + openCount * 2.5)
 
   const bossSvg = useMemo(
@@ -321,7 +297,6 @@ function JudgeBossStage({
         <img src={svgDataUrl(bossSvg)} width={size} height={size} alt="" draggable={false} />
       </div>
 
-      {/* Scales holding the quest's own sigil with wound slashes/stitches overlaid */}
       <div className="jf-scale-rig" aria-label={`Quest sigil in the Angel's scales: ${healedCount} of ${mustWounds.length} wounds healed`}>
         <div
           className="jf-scale-beam"
@@ -380,19 +355,16 @@ function JudgeBossStage({
   )
 }
 
-/** Green means Ichor itself ran the proofs and all passed; the Angel's own words never are. */
 function ichorProved(q: Quest, tasks: Task[]): boolean {
   const { proven, all } = provenCount(provenRows(q, tasks))
   return all > 0 && proven === all
 }
 
-/** The quest's pictures without those a proof row or Before/After pair on the same page already shows. */
 export function otherShots(q: Quest, tasks: Task[]): Shot[] {
   const shown = proofShotIds(q, tasks)
   return (q.shots ?? []).filter(s => !shown.has(s.id) && !s.pair)
 }
 
-/** Short row of Judge round faces (judgeSign from sigil/world.ts) with inline verdict & proof. */
 function JudgeRoundFaces({
   q,
   citeDisabled,
@@ -436,7 +408,6 @@ function JudgeRoundFaces({
   }, [citeOpen?.seq, citeOpen?.round, rounds])
 
   if (!rounds.length) return null
-  // Other work that goes live first makes the Angel try the same round again. Then every try has its own number.
   const repeats = new Set(rounds.map(r => r.n)).size < rounds.length
   const active = selectedKey ? rounds.find(r => r.key === selectedKey) : undefined
 
@@ -562,7 +533,6 @@ function JudgeRoundFaces({
 
 type Mark = (file: File) => true | string | Promise<true | string>
 
-/** Proof pictures rendered as crisp forged tiles, opened in Ichor's picture viewer with Mark. */
 export function ProofShots({ shots, label = "Proof pictures", onMark }: { shots?: Shot[]; label?: string; onMark?: Mark }) {
   const [gone, setGone] = useState<Record<string, true>>({})
 
@@ -620,7 +590,6 @@ export function ProofShots({ shots, label = "Proof pictures", onMark }: { shots?
   )
 }
 
-/** Splits an evidence line into command + output; green check mark appears ONLY on passed proofs. */
 export function ProofEntry({ text, passed, place }: { text: string; passed?: boolean; place?: PlaceFn }) {
   const lines = text.split("\n")
   const first = lines[0]?.trim() ?? ""
@@ -647,10 +616,6 @@ export function ProofEntry({ text, passed, place }: { text: string; passed?: boo
     </div>
   )
 }
-
-// ==========================================================================
-// VICTORY HERO — Best second of the day (Live quest: lit arterial RED!)
-// ==========================================================================
 
 export type VictoryHeroProps = {
   q: Quest
@@ -754,7 +719,6 @@ export const VictoryHero = memo(function VictoryHero({
         </div>
       </div>
 
-      {/* Big primary crimson "Try it" moment */}
       {(tryTarget.url || tryTarget.place) && (
         <div className="jf-v-try">
           {tryTarget.url ? (
@@ -800,7 +764,6 @@ export const VictoryHero = memo(function VictoryHero({
               ? <div className="jf-v-look" {...lookCite}><Markdown text={q.look} place={place} /></div>
               : <p className="jf-v-look" {...lookCite}>{q.look}</p>
           })()}
-          {/* Proof right in place: pictures + what the Angel saw (green ONLY when Ichor ran the proofs!) */}
           {(shotList.length > 0 || evidenceList.length > 0) && (
             <div className="jf-v-proof" data-target="evidence">
               {shotList.length > 0 && <ProofShots shots={shotList} label="" onMark={onMark} />}
@@ -817,14 +780,12 @@ export const VictoryHero = memo(function VictoryHero({
             </div>
           )}
 
-          {/* Short row of Judge round faces */}
           {rounds.length > 0 && (
             <div className="jf-v-rounds" data-target="rounds">
               <JudgeRoundFaces q={q} citeDisabled={citeDisabled} citeOpen={citeOpen} rounds={rounds} proven={ichorProved(q, tasks)} guest={guest} now={now} place={place} scope={scope} questId={q.id} />
             </div>
           )}
 
-          {/* Small things left ("later" findings) */}
           {!guest && laterWounds.length > 0 && (
             <div className="jf-later" data-target="later" data-flash={flashed === "later" || undefined}>
               <div className="jf-sub-head">
@@ -861,10 +822,6 @@ export const VictoryHero = memo(function VictoryHero({
     </Plate>
   )
 })
-
-// ==========================================================================
-// JUDGE FIGHT — Active Judge battle & pre-live verdict (non-delivered states)
-// ==========================================================================
 
 export type JudgeFightProps = {
   q: Quest
@@ -990,7 +947,6 @@ export const JudgeFight = memo(function JudgeFight({
       data-boss={bossState}
       data-flash={flashed === "rounds" || flashed === "evidence" || flashed === "result" || undefined}
     >
-      {/* Boss Judge + Scales holding Quest Sigil beside the words (compact <= 1/3 viewport on phone) */}
       <div className="jf-battle-head">
         <JudgeBossStage
           q={q}
@@ -1048,7 +1004,6 @@ export const JudgeFight = memo(function JudgeFight({
         </div>
       </div>
 
-      {/* Wounds list (repairs in red with stitch mark — NEVER gold!) */}
       {mustWounds.length > 0 && (
         <div className="jf-wounds-section" aria-label="Angel wounds">
           <ol className="jf-wounds">
@@ -1129,7 +1084,6 @@ export const JudgeFight = memo(function JudgeFight({
         </div>
       )}
 
-      {/* Proof in place: commands with real output + proof pictures */}
       {hasProof && (
         <div className="jf-proof-section" data-target="evidence">
           <button
@@ -1170,7 +1124,6 @@ export const JudgeFight = memo(function JudgeFight({
         </div>
       )}
 
-      {/* Small things left ("later" findings) */}
       {!guest && laterWounds.length > 0 && (
         <div className="jf-later" data-target="later" data-flash={flashed === "later" || undefined}>
           <div className="jf-sub-head">

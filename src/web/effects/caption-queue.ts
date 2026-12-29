@@ -31,7 +31,6 @@ const queue = captionQueue<Caption>((rows, header) => {
   if (header?.value.god) {
     const { value, ...phase } = header
     godPresenter.show({ ...header.value.god, ...phase })
-    // Announce once through the existing log, including identical consecutive events.
     if (phase.paused && !phase.expanded) {
       if (strip.childElementCount) strip.replaceChildren()
     } else if (!announced.has(value.node)) {
@@ -44,7 +43,6 @@ const queue = captionQueue<Caption>((rows, header) => {
     return
   }
   godPresenter.show(null)
-  // Keep surviving nodes mounted so the live region announces only additions.
   for (const child of [...strip.children]) if (!rows.some(row => row.node === child)) child.remove()
   for (const row of rows) {
     if (row.node.parentNode === strip) continue
@@ -55,7 +53,6 @@ const queue = captionQueue<Caption>((rows, header) => {
   place?.()
 }, undefined, row => inGodChat(row.god?.project), allowed)
 
-// A later caption-only transition must not overtake a scene waiting for its card.
 export function queueGodCaption(detail: MomentDetail): MomentDetail {
   if (detail.captionQueued || detail.sample || (!detail.questId && detail.name !== "level")) return detail
   const project = detail.project ?? (detail.questId ? questHeard(detail.questId)?.project :
@@ -72,7 +69,6 @@ function allowed({ project, questId, leaderId }: Identity) {
   return true
 }
 
-// A delayed scene must not fall back to speaking an identity the chat can no longer show.
 export function chatSceneAllowed(detail: MomentDetail) {
   if (detail.sample) return true
   const route = parseRoute(where())
@@ -83,9 +79,6 @@ export function chatSceneAllowed(detail: MomentDetail) {
   return allowed({ project, questId: detail.questId, leaderId })
 }
 
-// A delivery may also arrive as a return highlight, including after a reconnect.
-// Ordinary moments have no stable sequence number: never collapse
-// two live occurrences just because they have identical wording.
 const deliveries = new Map<string, number>()
 const highlights = new Map<string, number>()
 
@@ -158,8 +151,6 @@ export function captionMoment(detail: MomentDetail, illustrate?: (node: HTMLElem
       confirmedLive: primary ? detail.impact?.confirmedLive : undefined, occurrence: ticket?.id,
       moment: detail.name, state: parts.heading ?? MOMENT_INFO[detail.name].label, text: parts.text,
     } : undefined
-    // Retire superseded return captions still waiting behind another notice;
-    // keep mounted/paused active rows and foreground duplicates intact.
     const missed = chat ? detail.missed ?? detail.silent : detail.silent
     if (missed && questId) {
       queue.retain(row => !(row.missed && row.questId === questId && !announced.has(row.node)))
@@ -191,7 +182,6 @@ export function captionNews(n: News) {
     highlights.set(q.id, n.at)
 }
 
-/** A press that outlives its caption must not dismiss the next update. */
 export function dismissBoardCaption(node: Element | null) {
   if (node && node.parentElement === strip && node.matches("[data-effect-caption]") &&
     strip?.closest('.app[data-view="board"]')) queue.retain(row => row.node !== node)
@@ -203,10 +193,8 @@ export function mountCaptions(host: HTMLElement) {
   const viewport = window.visualViewport
   const filter = () => queue.retain(allowed)
   const modal = 'dialog[open], [aria-modal="true"]'
-  // The answer can start with a choice or disclosure before a field is visible.
   const obstacles = ".mn-phonebar, .tabbar, .gb-actions, .write, .toast, textarea, input:not([type=hidden]), " +
     ".help-answer, :is(.gq-page, .ib-page) :is(button, summary, select, a)"
-  // Temporary update labels can move an existing answer field when they appear or expire.
   const layoutChanges = obstacles + ", .effect-offer, .gb-row-state-note, .gchat-item, .gb-row, .gb-win-item"
   const docked = () => host.matches('.gq-page[data-quest] ~ .effect-captions, .app[data-view="board"] > .effect-captions')
   const position = () => {
@@ -225,8 +213,6 @@ export function mountCaptions(host: HTMLElement) {
     const notice = host.firstElementChild!
     const box = notice.getBoundingClientRect()
     if (notice.matches(".inbox-moment")) {
-      // Search with the actual illustration bounds. The padded host can be
-      // taller than a safe gap, especially for a return with findings.
       const inset = box.top - host.getBoundingClientRect().top
       const fit = (rect: DOMRect) => inboxNoticeTop(rect, top + inset, bottom - inset - rect.height)
       let y = fit(box)
@@ -239,10 +225,7 @@ export function mountCaptions(host: HTMLElement) {
         return
       }
     }
-    // Move above stacked controls from the bottom up, independent of DOM order.
     const controls = [...document.querySelectorAll(obstacles + ", :focus")]
-    // A new quest often sits directly above the composer. Leave its animation
-    // visible, using the empty space above a short conversation when available.
     const quest = host.firstElementChild!.getAttribute("data-quest")
     if (quest) {
       const rows = document.querySelectorAll(`:is(.gchat-qrow, .gchat-qcard, .gb-row)[data-quest="${CSS.escape(quest)}"]`)

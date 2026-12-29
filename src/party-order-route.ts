@@ -11,8 +11,6 @@ import { freshServerCatalog } from "./task-routing-match.ts"
 import { flashMediaWait } from "./task-routing-media.ts"
 import type { Project, Quest, Server, Task } from "./types.ts"
 
-// Recheck on the actual host too. T3 would otherwise approximate an unsupported
-// effort or translate an account to a rental proxy.
 function listing(s: Server, model: string, list: ReturnType<typeof modelList>, now: number) {
   if (!MODEL_SPEC_RE.test(model) || !s.on || s.load?.online === false) return
   if (s.rented && (s.rented.state !== "awake" || s.rented.drain)) return
@@ -34,7 +32,6 @@ export function configuredPartyRoute(p: Project, t: Partial<Task> & Preference, 
   const wanted = q.own?.party?.trim() || p.models.party
   const now = Date.now(), list = modelList(now)
   const workers = all("server").filter(s => takes(p, s))
-  // One account may still have usable quota on another approved host.
   function limit(model: string) {
     const recorded = limitUntil(model, now)
     if (recorded) return recorded
@@ -47,8 +44,6 @@ export function configuredPartyRoute(p: Project, t: Partial<Task> & Preference, 
     }
     return reset
   }
-  // Select in saved order before checking compatibility. A missing listing or
-  // an unsupported payload must never grant permission to move down the list.
   const result = selectModel(p, "party", {
     own: q.own,
     instead: { party: q.instead?.party ?? t.limitAlternative },

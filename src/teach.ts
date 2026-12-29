@@ -1,9 +1,7 @@
-/** "Teach": the owner's rules about which model does what, and how a text finds its rule. Pure, for the server and the page. */
 import { bestOf, defaultValue } from "./model-sets.ts"
 import { isThere, splitModel, type Pickable } from "./model-words.ts"
 import type { Project, RuleMark, Settings, Stands, TeachRule } from "./types.ts"
 
-/** The rules that the owner began with. They are changed freely, and then stored. */
 export const START: readonly TeachRule[] = [
   { id: "benchmarks", name: "Gemini Neon", families: ["gemini-neon"], for: "Benchmarks and measuring",
     examples: ["Measure which of the two searches is faster", "Compare the speed of the page before and after"] },
@@ -18,18 +16,15 @@ export const START: readonly TeachRule[] = [
     examples: ["Fix the typo on the help page", "Rename this setting"] },
 ]
 
-/** The rules that count for a God: its own, else those for all, else the first ones. */
 export const rulesFor = (p?: Pick<Project, "teach">, s?: Pick<Settings, "teach">): TeachRule[] => p?.teach ?? s?.teach ?? (START as TeachRule[])
 
 export type RuleState = "ok" | "allow" | "server" | "gone" | "unread"
 
-/** Which model a rule means here, and whether it can be used. `allowed` are the specs that this God may use. */
 export function stateOf(rule: TeachRule, list: readonly Pickable[], allowed: readonly string[]): { model?: string; state: RuleState } {
   const sameKey = (key: string) => allowed.find(a => splitModel(a).key === key)
   let spec = rule.model
   if (!spec) {
     const families = rule.families ?? []
-    // When no server can run any of them, the one that is listed is still named.
     const best = bestOf(families, list) ?? bestOf(families, list.map(m => ({ ...m, servers: [{ id: "", can: true }] })))
     if (best) spec = sameKey(best.key) ?? defaultValue(best)
   }
@@ -42,9 +37,6 @@ export function stateOf(rule: TeachRule, list: readonly Pickable[], allowed: rea
   return other ? { model: other, state: "ok" } : { model: spec, state: "allow" }
 }
 
-// --- Which rules fit a text ---
-
-// Words of three letters and more that say nothing about the work: English, Portuguese, German and Spanish, without accents.
 const COMMON = new Set(`the and for with that this these those from are was were been being has have had not but all any
   its our your you they them their then than when what which who how why where here there one two can could should would will
   just only very also too more most much many some each other after before about over under again still into out off new now
@@ -59,10 +51,8 @@ const COMMON = new Set(`the and for with that this these those from are was were
 
   los las del con una unos unas pero mas muy este esto ese eso hacer haz puede`.split(/\s+/))
 
-// Scripts that write no spaces between words are compared in pairs of signs.
 const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]+/gu
 
-/** The meaningful words of a text: small, without accents, cut to their first 5 letters. */
 function wordsOf(text: string): Set<string> {
   const plain = text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").normalize("NFC")
   const out = new Set<string>()
@@ -78,25 +68,20 @@ function wordsOf(text: string): Set<string> {
 }
 const shared = (words: ReadonlySet<string>, text: string) => [...wordsOf(text)].filter(w => words.has(w)).length
 
-/** The rules that share words with the text, the best first. Ties stay in the order of the cards. */
 export function fitting(rules: readonly TeachRule[], text: string): TeachRule[] {
   const words = wordsOf(text)
   return rules.map(rule => ({ rule, n: shared(words, [rule.name, rule.for, ...rule.examples].join("\n")) }))
     .filter(x => x.n > 0).sort((a, b) => b.n - a.n).map(x => x.rule)
 }
 
-/** The usable models of the rules that fit, the best first. */
 export function fitModels(rules: readonly TeachRule[], text: string, list: readonly Pickable[], allowed: readonly string[]): string[] {
   const models = fitting(rules, text).map(r => stateOf(r, list, allowed)).flatMap(s => s.state === "ok" && s.model ? [s.model] : [])
   return [...new Set(models)]
 }
 
-// --- The rules in few words, for the God and the Leaders ---
-
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim()
 const cut = (text: string, most: number) => text.length <= most ? text : `${text.slice(0, most - 1).trimEnd()}…`
 
-/** One line for each rule, numbered by its place, never longer than `max`: first the examples go, then `for` gets shorter. */
 export function teachText(rules: readonly TeachRule[], list: readonly Pickable[], allowed: readonly string[], wish = "", max = 1400): string {
   const words = wordsOf(wish)
   const all = rules.map((rule, i) => {
@@ -124,23 +109,18 @@ export function teachText(rules: readonly TeachRule[], list: readonly Pickable[]
   return lines.join("\n")
 }
 
-// --- The model of one task ---
-
 export const markOf = ({ id, name, for: what }: TeachRule): RuleMark => ({ id, name, for: what })
 
-/** The rule that a Leader named: "R2", "r2" or 2. */
 function namedRule(rules: readonly TeachRule[], said: unknown): TeachRule | undefined {
   const n = typeof said === "number" ? said : typeof said === "string" ? Number(/^\s*r?(\d+)\s*$/i.exec(said)?.[1]) : NaN
   return Number.isInteger(n) ? rules[n - 1] : undefined
 }
 
-/** Keep a stable card ID, never an arbitrary model from a plan. */
 export function plannedRule(rules: readonly TeachRule[], said: unknown): RuleMark | undefined {
   const rule = namedRule(rules, said)
   return rule?.model && rule.id !== "everyday" ? markOf(rule) : undefined
 }
 
-/** The model of a task, from what the Leader said and the owner's rules. `said.model` is already checked as allowed. */
 export function choose(
   rules: readonly TeachRule[], said: { model?: string; rule?: unknown }, text: string, list: readonly Pickable[], allowed: readonly string[],
 ): { model?: string; rule?: RuleMark; stands?: Stands } {

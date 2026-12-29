@@ -1,6 +1,3 @@
-/* Voice dictation controls, live preview, hand-correction offers, waiting banner, and word-list settings. */
-/* Uses only the tokens from style.css so light and dark themes match automatically. */
-
 .dictation {
   display: grid;
   gap: var(--space-1);
@@ -195,8 +192,6 @@
   font-size: var(--size-2);
 }
 
-/* Global waiting-dictation line in app.tsx */
-
 .voice-waiting-bar {
   position: fixed;
   left: 50%;
@@ -231,8 +226,6 @@
 .voice-waiting-later b {
   color: var(--bright);
 }
-
-/* Touch and narrow phone layout: big thumb-friendly button >= 48px */
 
 @media (pointer: coarse), (max-width: 759px) {
   .voice-btn {
@@ -275,15 +268,12 @@
     transform: none;
   } } }
 
-/* After the phone rules: the sentence flows as text, and stays a target of 44 px. */
 .voice-waiting-bar a.voice-waiting-later {
   display: block;
   min-height: 44px;
   align-content: center;
   text-decoration: none;
 }
-
-/* In the forms of the game look: across the whole row, with its sharp corners. */
 
 .gn-form > .dictation {
   grid-column: 1 / -1;
@@ -293,7 +283,6 @@
   border-radius: var(--round);
 }
 
-/* Dictated notes are longer than one line: the box grows with them. */
 .gn-input {
   field-sizing: content;
   max-height: 34vh;

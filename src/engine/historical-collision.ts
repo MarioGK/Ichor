@@ -43,7 +43,6 @@ function claimed(p: Project, t: KeptTask, x: WorkerStart, next: string, id: stri
           [a.run, a.check, a.parked, a.sleepCopy, a.providerRecovery].some(r => branch(r?.branch))))))
 }
 
-// Some versions expose queue fields only on one side of list/show.
 function idle(record: object) {
   const r = record as Record<string, unknown>
   return ["waitingForInput", "blockedOnThreadWait", "pinned", "snoozed", "resumable", "canResume"]
@@ -72,8 +71,6 @@ function historical(row: Listed, d: ThreadShown, x: WorkerStart, before: number)
       new Date(v).toISOString() === v.replace(/Z$/, v.includes(".") ? "Z" : ".000Z"))
 }
 
-// The CLI list can omit branches. Compare its complete membership with an
-// independent workspace projection and inspect every branch in that snapshot.
 const probe = `set -eo pipefail
 export GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 GIT_NO_REPLACE_OBJECTS=1 GIT_TERMINAL_PROMPT=0
 cd "$HOME/ichor/projects/$ID"
@@ -85,7 +82,6 @@ origin_ok
 python3 -I -S - "\${T3CODE_HOME:-$HOME/.t3}" "$T3" <<'PY'
 `
 
-/** Evidence only. The caller must compare a fresh observation before dispatch. */
 export async function historicalCollision(s: Server, p: Project, q: Kept, t: KeptTask, x: WorkerStart,
   current: () => boolean): Promise<string | undefined> {
   return inspectCollision(s, p, q, t, x, current, () => {})
@@ -96,8 +92,6 @@ export async function inspectCollision(s: Server, p: Project, q: Kept, t: KeptTa
   try {
     gate("identity")
     const base = branchOf(q), before = Math.min(q.at, q.wished ?? q.at)
-    // The handoff keeps the lookup receipt under its original key. Only the
-    // corresponding replacement may hold a submit intent during the last read.
     const retry = t.collisionRetry
     const original = retry ? { ...t, branchRetry: undefined, collisionRetry: undefined, workerStart: x } : t
     const next = taskBranch(base, q, { ...t, branchRetry: 1 })
@@ -149,7 +143,6 @@ export async function inspectCollision(s: Server, p: Project, q: Kept, t: KeptTa
     const d = await writerDetails(s, row.threadId)
     if (!valid() || !d || !historical(row, d, x, before) || !text(d.thread.worktreePath) || claimed(p, t, x, next, row.threadId)) return
     gate("window")
-    // Compare the wider CLI window with every projected message, separately from turn items.
     const full = await cli(s, '"$T3" thread show "$ID" --messages "$N" --json', { ID: row.threadId, N: "100" })
     if (!valid() || !full.ok || full.lost || claimed(p, t, x, next, row.threadId)) return
     const wide = JSON.parse(full.out) as ThreadShown

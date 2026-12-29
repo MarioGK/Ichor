@@ -1,4 +1,3 @@
-/** What the owner writes to one agent at work: it goes to that thread and no other, and stands with the words of the quest. */
 import { openQuestionForThread, secretQuestion, SECRET_NOTICE } from "./ask.ts"
 import { beginOwnerSayId, cancelOwnerSayId, hasOwnerSayId, invalidateLive, recordOwnerSay } from "./agents.ts"
 import { keepWords, tellRun } from "./quests.ts"
@@ -7,7 +6,6 @@ import { all, get, save } from "./store.ts"
 import * as t3 from "./t3.ts"
 import type { Quest, Run } from "./types.ts"
 
-/** The agent with this thread, when it works on the quest right now, and how its run is stored. */
 function at(q: Quest, thread: string): { run: Run; keep: (r: Run) => void } | undefined {
   const works = (r: Run | undefined): r is Run => !!r && !r.ended && r.thread === thread
   for (const who of ["leader", "judge"] as const) {
@@ -20,7 +18,6 @@ function at(q: Quest, thread: string): { run: Run; keep: (r: Run) => void } | un
   }
 }
 
-/** The same `id` counts once, also after a restart. */
 export async function sayToAgent(quest: Quest, thread: string, raw: string, id?: string): Promise<void> {
   const q = get("quest", quest.id), p = q && get("project", q.project)
   if (!q || !p) throw new Error("There is no such quest.")

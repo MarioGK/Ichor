@@ -1,7 +1,3 @@
-/**
- * Suggestion row / card for the forged Quest Board.
- * Drop-in replacement for src/web/suggestion.tsx.
- */
 import { useEffect, useState } from "react"
 import type { Message, Project, Suggest, Tier } from "../../../types.ts"
 import { feel } from "../../effects/feel.ts"
@@ -218,7 +214,6 @@ export function SuggestionCardView({ m, project, connected = true, compact, onAc
   )
 }
 
-/** Drop-in live replacement for src/web/suggestion.tsx. */
 export function SuggestionCard({ m }: { m: Message }) {
   const project = useProject(m.project)
   const connected = useConnectionState() === "open"

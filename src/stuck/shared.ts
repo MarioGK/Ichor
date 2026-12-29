@@ -1,6 +1,3 @@
-/**
- * Shared constants, state flags, case/step helpers, and chat/note formatters for stuck-quest recovery.
- */
 import { tasksOf, type Kept } from "../quests.ts"
 import { diagnoseRepair } from "../repair-policy.ts"
 import { hide } from "../secret.ts"
@@ -10,18 +7,8 @@ import { ichorWorkspace } from "../suggest.ts"
 import type { Message, Project, Quest, QuestHelp, QuestHelpCase, QuestState, Run, StuckCause, Task, Tier } from "../types.ts"
 import type { WaitLookup } from "../wait-chain.ts"
 
-/**
- * Controls whether stuck quests automatically wake the workspace's God.
- * On by default in production; `deploy/trial.ts` turns it off in `scenario()` for older
- * scenarios that have no God handler for stuck quests, and new scenarios turn it on.
- */
 export const stuckHelp = { on: !manualOnly }
 
-/**
- * Controls whether slow steps automatically wake the workspace's God.
- * On by default in production; `deploy/trial.ts` turns it off in `scenario()` for older
- * scenarios that have no God handler for slow-step wakes, and new scenarios turn it on.
- */
 export const slowHelp = { on: !manualOnly }
 
 export const WAKE_DIFF_MAX = 400 * 1024
@@ -64,7 +51,6 @@ export function matchesWake(m: Message, q: Quest, n: number) {
     && m.wake?.quest === q.id && m.wake.n === n && m.from === "you" && !m.by
 }
 
-/** Check the stored note too, since a God turn can outlive its wake. */
 export function ownsWake(project: string, m: Message, q: Quest) {
   const p = get("project", project)
   const saved = get("message", m.id)
@@ -74,7 +60,6 @@ export function ownsWake(project: string, m: Message, q: Quest) {
 
 export const fixChatId = (questId: string, n: number) => `fix-${questId}-${n}`
 
-/** Monotonic wake counter for a quest, never reused even after `help` is cleared by a person. */
 export function nextWakeN(q: Pick<Quest, "id" | "help">): number {
   let max = q.help?.n ?? 0
   const prefix = `wake-${q.id}-`
@@ -101,7 +86,6 @@ export function withGoOn(q: Pick<Quest, "goOn">, hCase: QuestHelpCase): string[]
   return [...prev.filter(k => k !== hCase.key), hCase.key].slice(-50)
 }
 
-/** Going on is never for good. The same step is looked at again later, less often each time. */
 export function lookAgain(q: Pick<Quest, "relook">, c: QuestHelpCase, firstMs: number, now = Date.now()): Pick<Quest, "relook"> {
   if (c.what !== "slow") return {}
   const n = q.relook?.[c.key]?.n ?? 0
@@ -110,7 +94,6 @@ export function lookAgain(q: Pick<Quest, "relook">, c: QuestHelpCase, firstMs: n
   return { relook: Object.fromEntries([...others, [c.key, { at, n: n + 1 }]]) }
 }
 
-/** Old records of a step that goes on have no time and are due at once. */
 export function lookDue(q: Pick<Quest, "looked" | "goOn" | "relook">, key: string, now = Date.now()): boolean {
   if (!q.looked?.includes(key)) return true
   const next = q.relook?.[key]
@@ -177,7 +160,6 @@ export function runForCase(q: Quest, c: QuestHelpCase): Run | undefined {
   return undefined
 }
 
-
 export function endedRunForStep(q: Quest, tasks: readonly Task[], step: EndedStep, n?: number): Run | undefined {
   if (step === "task" && n !== undefined) return tasks.find(t => t.n === n)?.run
   if (step === "check" && n !== undefined) return tasks.find(t => t.n === n)?.check
@@ -213,8 +195,6 @@ export function hasTwiceStepMovedOn(q: Quest, c: QuestHelpCase): boolean {
   return true
 }
 
-
-/** Strips active case/pending/question fields while keeping earlier reasons, total, tried and n. */
 export function clearedCaseHelp(help: QuestHelp | undefined): QuestHelp | undefined {
   if (!help) return undefined
   return {
@@ -233,7 +213,6 @@ export function clearedCaseHelp(help: QuestHelp | undefined): QuestHelp | undefi
   }
 }
 
-
 export const plainCause: Record<StuckCause, string> = {
   plans: "two plans failed",
   rounds: "it did not pass the Angel",
@@ -244,13 +223,11 @@ export const plainCause: Record<StuckCause, string> = {
   error: "something went wrong",
 }
 
-/** Only a complete policy diagnosis can replace the ordinary two-try rule. */
 export function investigatedRepair(q: Quest) {
   const d = diagnoseRepair(q)
   if (d?.key.trim() && d.cause.trim() && d.evidence.trim() && d.action.trim()) return d
 }
 
-// Keep the investigation and the resumed task within the same scope as an agent repair.
 export const repairScope = "Use prior replies only for the step they concern. Stop on conflicts or missing approvals. Keep dependencies, model rules, original proof requirements and independent review. A retry does not prove recovery."
 
 export function wakeSummaryText(q: Quest, cause: StuckCause, mustAsk: boolean, folderPath: string): string {
@@ -283,7 +260,6 @@ export function slowWakeSummaryText(q: Pick<Quest, "n" | "title" | "short">, c: 
   return `${line1}\n${line2}`
 }
 
-
 export function closeWakeNote(noteId: string, questId: string, kind: "answer" | "dropped", why?: string) {
   const m = get("message", noteId)
   const q = get("quest", questId)
@@ -294,7 +270,6 @@ export function closeWakeNote(noteId: string, questId: string, kind: "answer" | 
 export function saveFixChat(p: Project, q: Quest, n: number, text: string, asks: boolean) {
   const id = fixChatId(q.id, n)
   if (get("message", id)) return
-  // Without `to` it is a question for the owner; members see that it waits.
   save("message", {
     id,
     project: p.id,
@@ -336,7 +311,6 @@ export type RawFix = {
   minutes?: unknown
 }
 
-/** Turns a suspected Ichor fault into an owner-visible question without posting quests or retrying. */
 export function askIchorFault(
   p: Project,
   q: Kept,
@@ -380,7 +354,6 @@ export function askIchorFault(
   }
   const question = cutWord(hide(rawQuestion), QUESTION_MAX)
   const chat = `${diag}\n${question}`
-  // Save the chat message first so push.ts emits exactly one notification.
   saveFixChat(p, q, wakeN, chat, true)
   const nextHelp: QuestHelp = {
     ...q.help!,

@@ -1,7 +1,3 @@
-/**
- * Leader roster, pixel portraits and live quest details.
- * Built on src/web/game/sigil/being.ts, levels.ts, world.ts, glance.ts, kit.tsx, and src/level.ts.
- */
 import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react"
 import { levelOf, memoryRoom } from "../../level.ts"
 import { badge } from "../../status.ts"
@@ -47,16 +43,10 @@ import { levelMark, tierOfLevel } from "./sigil/levels.ts"
 import { useBeing, svgUrl } from "./art.tsx"
 import { emptyScene } from "./sigil/world.ts"
 
-// First pack on initial render. Other packs load as needed or when opening the picker.
 registerBeingPack(PACK_P1)
 const CORE_BEINGS: readonly BeingSpec[] = PACK_P1.specs
 const SkillDraftEditor = later(async () => (await import("./skill-draft.tsx")).SkillDraftEditor, "div")
 
-// ==========================================================================
-// BEING SELECTION (saved avatar, owner-changeable)
-// ==========================================================================
-
-/** The face of a Leader is its saved avatar and nothing else, so it is the same on every page and every device. */
 export const pickBeingIdForLeader = (leader: Leader, chosenNow?: string): string => resolveBeingId(chosenNow ?? leader.avatar)
 
 export function pickBeingForLeader(leader: Leader, overrideBeingId?: string): BeingSpec {
@@ -77,7 +67,6 @@ export function pickBeingForLeader(leader: Leader, overrideBeingId?: string): Be
   )
 }
 
-/** Plain user-facing wording: the owner renamed the Judge to the Angel. */
 function sayAngel(s: string): string {
   return s
     .replace(/\bTrial by the Judge\b/gi, "With the Angel")
@@ -108,10 +97,6 @@ export function nextVisualMilestone(level: number): { target: number; label: str
 }
 
 const useSvgTheme = (): BeingTheme => useTheme()
-
-// ==========================================================================
-// REAL HERO RECORD (strictly from stored Leader, Quest, Task & glance.ts)
-// ==========================================================================
 
 export type HeroRecord = {
   leader: Leader
@@ -260,10 +245,6 @@ export function buildHeroRecord(
   }
 }
 
-// ==========================================================================
-// SAFE SVG DATA-URL RENDERER (passes DOM safety audit)
-// ==========================================================================
-
 export function BeingArt({
   being,
   wearer,
@@ -305,7 +286,6 @@ export function BeingArt({
   )
 }
 
-/** Quiet two-tap forget link (no giant red danger box spam). */
 function QuietForget({ label, onConfirm }: { label: string; onConfirm: () => void }) {
   return (
     <Button size="sm" className="gh-quiet-forget" aria-label={label}
@@ -314,10 +294,6 @@ function QuietForget({ label, onConfirm }: { label: string; onConfirm: () => voi
     </Button>
   )
 }
-
-// ==========================================================================
-// HEROES VIEW (Character-Select Roster + Giant Sculpted Stage)
-// ==========================================================================
 
 export type LeadersViewProps = {
   project: Project
@@ -371,7 +347,6 @@ export const LeadersView = memo(function LeadersView({
   const isTrying = Boolean(me && "trying" in me && (me as { trying?: unknown }).trying)
   const canMakeSkill = !guest && !project.archived && me?.role === "owner" && !isTrying
 
-  // Load all beings only when the owner opens the Change being sheet.
   useEffect(() => {
     if (!pickerOpen) return
     let alive = true
@@ -394,7 +369,6 @@ export const LeadersView = memo(function LeadersView({
 
   const [archivedOpen, setArchivedOpen] = useState(false)
 
-  // A face chosen a moment ago shows at once. As soon as the server has saved one, that one counts.
   const avatars = team.map(l => `${l.id}:${l.avatar}`).join(",")
   useEffect(() => setBeingOverrides({}), [avatars])
 
@@ -417,8 +391,6 @@ export const LeadersView = memo(function LeadersView({
   })
   const newWorkspace = selection.projectId !== project.id
   const navigated = newWorkspace || selection.chosen !== chosen || selection.jumpSeq !== jumpSeq
-  // A missing link can resolve later, until the user makes a choice. Once
-  // resolved, even removing and restoring that record must not replay the link.
   const seeking = !!chosen && (navigated || selection.pending)
   const target = seeking ? records.find(r => r.leader.id === chosen) : undefined
   const current = newWorkspace || (navigated && chosen) ? undefined : records.find(r => r.leader.id === selection.id)
@@ -432,7 +404,6 @@ export const LeadersView = memo(function LeadersView({
     if (selected?.leader.archived) setArchivedOpen(true)
   }
 
-  // Invalidate before rendering children. Mounting the editor sends an open order.
   const skillDraftOpen = !!draft && canMakeSkill && draft.projectId === project.id &&
     draft.heroId === selectedId && draft.ownerId === me?.id
   if (draft && !skillDraftOpen) setDraft(undefined)
@@ -517,7 +488,6 @@ export const LeadersView = memo(function LeadersView({
 
   return (
     <div className="gh-wrap">
-      {/* Compact ground header: <= 76px on phone, zero gold, zero nested boxes */}
       <header className="gh-topbar">
         <div className="gh-topbar-row">
           <h1 className="gh-title">Heroes</h1>
@@ -529,7 +499,6 @@ export const LeadersView = memo(function LeadersView({
         </div>
       </header>
 
-      {/* Gold ONLY when the owner must act */}
       {waitingForYou.length > 0 && (
         <You
           title="Waiting for you"
@@ -553,7 +522,6 @@ export const LeadersView = memo(function LeadersView({
         />
       )}
 
-      {/* Character-Select Layout: horizontal swipe strip on phone, vertical column on desktop + giant hero stage right next to it */}
       <div className="gh-select-layout">
         <nav className="gh-roster-rail" aria-label="Hero roster">
           <div
@@ -612,7 +580,6 @@ export const LeadersView = memo(function LeadersView({
           </div>
         </nav>
 
-        {/* CHOSEN HERO STAGE (one forged Plate for what is picked up; skills/memory sit cleanly on hairline ground below) */}
         <HeroStage
           record={selected}
           theme={theme}
@@ -668,7 +635,6 @@ export const LeadersView = memo(function LeadersView({
         )}
       </div>
 
-      {/* Change Being Sheet (all beings, loaded when it opens) */}
       <Sheet
         open={pickerOpen}
         onClose={() => setPickerOpen(false)}
@@ -730,10 +696,6 @@ export const LeadersView = memo(function LeadersView({
   )
 })
 
-// ==========================================================================
-// HERO STAGE
-// ==========================================================================
-
 function HeroStage({
   record: r,
   theme,
@@ -789,7 +751,6 @@ function HeroStage({
       data-flash={flashed ? "true" : undefined}
       aria-label={`Selected hero: ${l.name}`}
     >
-      {/* Selected hero, identity and live work */}
       <Plate as="article" tone={isLit ? "run" : "calm"} cut="lg" flush className="gh-stage-plate">
         <div className="gh-stage-grid">
           <div className="gh-pedestal" data-state={r.beingState}>
@@ -816,7 +777,6 @@ function HeroStage({
             </div>
           </div>
 
-          {/* Right: Who they are, what they do now, real record, level bar + next-step shadow */}
           <div className="gh-stage-info">
             <div className="gh-id-head">
               <div className="gh-field-group">
@@ -843,7 +803,6 @@ function HeroStage({
               </div>
             </div>
 
-            {/* What they do right now */}
             <div className="gh-now-line" data-state={r.beingState} data-needs={r.needsOwner || undefined}>
               <div className="gh-now-line-top">
                 <Tag
@@ -879,7 +838,6 @@ function HeroStage({
                   aria-expanded={skillDraftOpen}
                   key={l.id}
                   onClick={event => {
-                    // WebKit pointer activation can leave focus outside the trigger.
                     event.currentTarget.focus({ preventScroll: true })
                     onOpenSkillDraft?.()
                   }}
@@ -889,7 +847,6 @@ function HeroStage({
               </div>
             )}
 
-            {/* Proven track record (real numbers, plain words, no frames) */}
             <dl className="gh-proof-list" aria-label="Real track record">
               <div>
                 <dt>Delivered</dt>
@@ -913,7 +870,6 @@ function HeroStage({
               )}
             </dl>
 
-            {/* One level bar + next milestone shadow */}
             <div className="gh-level-row">
               <div className="gh-level-bar">
                 <Tip text={pointsTip} title={`Level ${r.level}`}>
@@ -937,7 +893,6 @@ function HeroStage({
         </div>
       </Plate>
 
-      {/* Skills & Memory: clean ground sections with thin hairlines & quiet Forget */}
       <div className="gh-knowledge-grid">
         <section className="gh-know-section" aria-label={`Skills of ${l.name}`}>
           <header className="gh-know-head">
@@ -1002,7 +957,6 @@ function HeroStage({
         </section>
       </div>
 
-      {/* Quiet Archive / Bring back footer on hairline */}
       {owner && <div className="gh-archive-row">
         <p className="gh-archive-note">
           {l.archived ? "Gets no new quest." : "Gets no new quest, and finishes the one it has."}
@@ -1031,10 +985,6 @@ function HeroStage({
     </section>
   )
 }
-
-// ==========================================================================
-// DROP-IN LIVE WRAPPER
-// ==========================================================================
 
 export function Leaders({ project, chosen }: { project: Project; chosen?: string }) {
   const { leader, quest, guest, me } = useLiveSlice(s => ({ leader: s.leader, quest: s.quest, guest: s.me?.role === "guest", me: s.me }))

@@ -1,14 +1,3 @@
-/* ==========================================================================
-   ICHOR GAME CHAT (v2) — Light, fast, conversational game-HUD chat
-   - Phone head: single compact row (~56px); dev stats in Sheet on tap.
-   - Desktop head: dense single-row HUD with inline model, server, counts, ETA.
-   - NeedsBar: appears only when a gold question/quest is off-screen.
-   - Delivered quests: single <=56px row with the result. Mint identifies Live.
-   - Running quests: compact living row + thin 3px progress line + ETA.
-   - Needs-you quests: gold forged card with buttons.
-   - Zero clip-path/box-shadow/blur on scrolling rows; windowed stream -> 55+ fps @ 4x CPU.
-   ========================================================================== */
-
 .gchat {
   display: flex;
   flex-direction: column;
@@ -25,10 +14,6 @@
   max-height: var(--gchat-viewport-height, none);
 }
 
-/* ==========================================================================
-   1. GOD HEAD — One compact row on phone (~56px), dense HUD bar on desktop
-   ========================================================================== */
-
 .gchat-head {
   flex: none;
   display: flex;
@@ -43,7 +28,6 @@
   min-width: 0;
 }
 
-/* Keep the actions beside the title and give the Gods the whole chat column. */
 .gchat-head:has(.mp-head-models[data-multiple]) {
   flex-wrap: wrap;
 }
@@ -141,7 +125,6 @@
   display: none;
 }
 
-/* Identity button: tapping name/status opens developer Sheet on phone */
 .gchat-head-id {
   flex: 1;
   min-width: 0;
@@ -204,7 +187,6 @@
   min-width: 0;
 }
 
-/* Who else is here: the first name on a wide page, its first letter on a phone. */
 .gchat-here { display: flex; flex: none; align-items: center; gap: var(--space-1); font-size: var(--size-1); color: var(--dim) }
 .gchat-here-one { display: flex; align-items: center; gap: var(--space-1); max-width: 110px; overflow: hidden; white-space: nowrap }
 .gchat-here-one::before { content: ""; flex: none; width: 6px; height: 6px; background: var(--blood-bright) }
@@ -242,7 +224,6 @@
   font-weight: 600;
 }
 
-/* Desktop inline developer numbers (hidden on phone; available via Sheet on tap) */
 .gchat-devbar {
   display: flex;
   align-items: center;
@@ -251,7 +232,6 @@
   min-width: 0;
 }
 
-/* The numbers show only where the head has room for them. They are always in the sheet behind the name. */
 .gchat-head { container: gchat-head / inline-size }
 @container gchat-head (max-width: 1080px) {
   .gchat-devbar { display: none }
@@ -325,7 +305,6 @@
   gap: var(--space-1);
 }
 
-/* Sheet contents when phone user taps the God name */
 .gchat-sheet-section {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -497,10 +476,6 @@
   border-color: var(--blood);
 }
 
-/* ==========================================================================
-   2. GOLD NEEDS BAR — Appears ONLY when a gold question/quest is off-screen
-   ========================================================================== */
-
 .gchat-needs-bar {
   flex: none;
   display: flex;
@@ -606,10 +581,6 @@
   outline-offset: 2px;
 }
 
-/* ==========================================================================
-   3. STREAM CONTAINER — Lean, windowed, GPU-clean scrolling
-   ========================================================================== */
-
 .gchat .chat {
   contain: strict;
   will-change: scroll-position;
@@ -631,7 +602,6 @@
   flex-direction: column;
   margin-top: var(--space-3);
   min-width: 0;
-  /* Not content-visibility: drawing rows while one scrolls was much slower than having them ready (156 rows, 4x slower CPU). */
   contain: layout style;
 }
 
@@ -660,10 +630,6 @@
   25% { opacity: 1; transform: translateX(0); }
   100% { opacity: 1; transform: translateX(0); }
 }
-
-/* ==========================================================================
-   5. DAY MARK — Engraved calendar boundary
-   ========================================================================== */
 
 .gchat-day {
   display: flex;
@@ -703,11 +669,6 @@
   transform: rotate(45deg);
   flex: none;
 }
-
-/* ==========================================================================
-   6. MESSAGE — Open OLED God prose, right-aligned neutral charcoal user rows,
-      warm gold strictly for owner actions, zero redundant box chrome
-   ========================================================================== */
 
 .gchat-msg {
   width: min(100%, 720px);
@@ -758,7 +719,6 @@
   border-radius: var(--round);
 }
 
-/* Give the question the whole message width without a second gold frame or overhanging corner lock. */
 .gchat-msg:has(.gask) {
   padding: 0;
   background: transparent;
@@ -919,7 +879,6 @@
   outline-offset: 2px;
 }
 
-/* Folded long message preview */
 .gchat-fold-preview {
   margin: 0;
   font-size: var(--size-3);
@@ -959,7 +918,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Outcome signs beneath own messages ("read, quest 33, being built, live") */
 .gchat-msg-meta {
   display: flex;
   flex-wrap: wrap;
@@ -1074,10 +1032,6 @@ a.gchat-sign:hover {
   animation-play-state: paused;
 }
 
-/* ==========================================================================
-   7. STATE LINE — Standalone fallback event line
-   ========================================================================== */
-
 .gchat-sline {
   display: flex;
   align-items: center;
@@ -1161,15 +1115,6 @@ a.gchat-sline-text {
   color: var(--dim);
   font-variant-numeric: tabular-nums;
 }
-
-/* ==========================================================================
-   8. QUEST LINE — 3 lightweight tiers (no clip-path/shadow on live/running rows)
-      Tier 1 (Delivered): single row <= 56px, result + age, tap opens quest
-      Tier 2 (Running/Wait): compact row + 1-line status + thin 3px bar + ETA
-      Tier 3 (Needs you): gold forged card with action buttons
-   ========================================================================== */
-
-/* --- Tier 1 & Tier 2: Lean living rows (ZERO clip-path, ZERO box-shadow) --- */
 
 .gchat-qrow {
   container: quest-row / inline-size;
@@ -1279,7 +1224,6 @@ a .gchat-qtitle-text {
   overflow-wrap: anywhere;
 }
 
-/* Two title lines fit the same 44px target, including the status and fold arrow. */
 .gchat-qrow:is([data-expanded="false"], [data-tier="live"], [data-tier="done"]) .gchat-qrow-title {
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -1314,8 +1258,6 @@ a .gchat-qtitle-text {
   padding-right: 2px;
 }
 
-/* When the title and status compete for a short line, keep the number and
-   name together and move the status below them, inside the same link. */
 @container quest-row (max-width: 300px) {
   .gchat-qrow-bar { gap: 0 }
   .gchat-qrow-hit {
@@ -1381,7 +1323,6 @@ a .gchat-qtitle-text {
   white-space: nowrap;
 }
 
-/* Small unfold arrow button (44x44 tap target, no verbose "Details" label) */
 .gchat-chev-btn {
   flex: none;
   width: var(--tap);
@@ -1413,7 +1354,6 @@ a .gchat-qtitle-text {
   transform: rotate(180deg);
 }
 
-/* Thin 3px GPU-only progress line for running quests */
 .gchat-thin-bar {
   position: relative;
   height: 3px;
@@ -1435,8 +1375,6 @@ a .gchat-qtitle-text {
   inset: 0;
   background: repeating-linear-gradient(to right, transparent 0 calc(5% - 2px), var(--plate) calc(5% - 2px) 5%);
 }
-
-/* --- Tier 3: Needs-You Gold Card (only quests needing owner action) --- */
 
 .gchat-qcard {
   width: min(100%, 740px);
@@ -1575,7 +1513,6 @@ a .gchat-qtitle-text {
   border-radius: var(--round);
 }
 
-/* Unfolded details drawer (shared by all 3 tiers, shown only on chevron tap) */
 .gchat-qfold {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1603,7 +1540,6 @@ a .gchat-qtitle-text {
   overflow-wrap: anywhere;
 }
 
-/* Green is reserved strictly for verified proof */
 .gchat-proof-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1623,7 +1559,6 @@ a .gchat-qtitle-text {
   line-height: 1.35;
 }
 
-/* Green only when every proof was run by Ichor itself and passed. */
 .gchat-proof-list[data-proven] .gchat-proof-item {
   border-color: var(--done-border);
   background: var(--done-soft);
@@ -1678,10 +1613,6 @@ a .gchat-qtitle-text {
   text-decoration-color: var(--seam-2);
   text-underline-offset: 3px;
 }
-
-/* ==========================================================================
-   9. WORKING — Lightweight live activity line (in-Ichor links only, no heavy box)
-   ========================================================================== */
 
 .gchat-working-list {
   overflow-wrap: anywhere;
@@ -1759,10 +1690,6 @@ a .gchat-qtitle-text {
   50% { opacity: 1; }
 }
 
-/* ==========================================================================
-   10. EMPTY HELLO
-   ========================================================================== */
-
 .gchat-hello {
   margin: auto;
   display: grid;
@@ -1785,10 +1712,6 @@ a .gchat-qtitle-text {
   line-height: 1.48;
 }
 
-/* ==========================================================================
-   11. RESPONSIVE BREAKPOINTS (Phone 360/390 & Desktop 1440)
-   ========================================================================== */
-
 @media (max-width: 820px) {
   .gchat-head {
     min-height: 52px;
@@ -1796,8 +1719,6 @@ a .gchat-qtitle-text {
     gap: var(--space-1);
   }
 
-  /* A long count line stands under the name row, from the sign to the edge, so that all of it is read.
-     It stays inside the name button: a tap on it opens the sheet. */
   .gchat-head[data-wide]:not(:has(.mp-head-models[data-multiple])) {
     padding-bottom: calc(var(--space-4) + var(--space-1));
   }
@@ -1819,7 +1740,6 @@ a .gchat-qtitle-text {
     display: inline-flex;
   }
 
-  /* On phone, developer numbers live in the Sheet opened by tapping the God name */
   .gchat-devbar {
     display: none;
   }
@@ -1852,8 +1772,6 @@ a .gchat-qtitle-text {
     max-width: min(90%, 560px);
   }
 
-  /* Metadata is a grid item, then two nested wrapping flex rows. Let
-     each shrink inside its parent, including the sign's padding and border. */
   .gchat-msg-meta,
   .gchat-signs,
   .gchat-sign {
@@ -1880,8 +1798,6 @@ a .gchat-qtitle-text {
     overflow-wrap: anywhere;
   }
 
-  /* Beyond four columns, keep the heading beside each value instead
-     of squeezing the text into columns only a few letters wide. */
   .gchat-msg .md-table:has(.md-cell-heading) {
     display: block;
 
@@ -1942,10 +1858,6 @@ a .gchat-qtitle-text {
   }
 }
 
-/* ==========================================================================
-   12. REDUCED MOTION — Zero animations, zero lost information
-   ========================================================================== */
-
 @media (prefers-reduced-motion: reduce) {
   :root:not([data-motion="anyway"]) {
     .gchat-working-dots i,
@@ -1965,11 +1877,9 @@ a .gchat-qtitle-text {
   }
 }
 
-/* Keep phone chat safe above the keyboard and bottom bar. */
 @media (max-width: 759px) {
   .gchat-plan { display: none }
 
-  /* WebKit does not always invalidate :has(:focus-within), so the viewport hook marks focus directly. */
   .app[data-chat-focus] .tabbar { display: none }
 
   .gchat[data-chat-viewport]:has(textarea:focus) {
@@ -1977,10 +1887,7 @@ a .gchat-qtitle-text {
   }
 }
 
-/* A quest that waits is calm, not red. */
 .gchat-qrow-eta[data-wait] { color: var(--dim) }
-
-/* First wishes under a new God's hello message */
 
 .gchat-msg[data-from="god"]:has(.first-wishes) {
   width: min(100%, 640px);
@@ -2048,7 +1955,6 @@ a .gchat-qtitle-text {
   .first-wishes { padding-left: 0; }
 }
 
-/* Match the stream gutter (16px desktop, 12px phone) and keep attach, voice and send controls calm and stable. */
 .gchat .say {
   width: min(888px, calc(100% - var(--space-6)));
   container: chat-input / inline-size;
@@ -2098,7 +2004,6 @@ a .gchat-qtitle-text {
   }
 }
 
-/* The folder picker and the two voice controls vary by pointer, workspace and model. */
 @container chat-input (max-width: 420px) {
   .gchat .say .write { gap: var(--space-half) }
   .gchat .say .write .voice-btn { margin-right: 0 }
@@ -2107,8 +2012,6 @@ a .gchat-qtitle-text {
   .gchat .write [data-plan-open] .plan-wide { display: none }
 }
 
-/* Keep the prompt and a scrollbar's worth of room after clearing a long draft.
-   Each extra 44px control and its gap takes another 46px. */
 @container chat-input (max-width: 377px) {
   .gchat .write:has(> button:nth-of-type(6)) { flex-wrap: wrap; justify-content: space-between }
   .gchat .write:has(> button:nth-of-type(6)) textarea { order: -1; flex-basis: 100% }
@@ -2122,7 +2025,6 @@ a .gchat-qtitle-text {
   color: var(--blood-bright);
 }
 
-/* Scoped conversation clarity overrides for reply quotes, composer reply bar, and bottom scroll controls. */
 .gchat .composer-reply {
   background: var(--plate);
   border: 0;

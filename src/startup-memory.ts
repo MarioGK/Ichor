@@ -1,9 +1,9 @@
 import type { Load } from "./types.ts"
 
 const STALE_MS = 60_000
-const REPORT_MS = 2_000 // LOAD_EVERY in hear.py
+const REPORT_MS = 2_000
 const MAX_DELAY_MS = 5_000
-const RECENT_MS = 12_000 // two polling intervals plus probe time
+const RECENT_MS = 12_000
 const SETTLE_MS = 10_000
 
 export function usable(l: Load, now: number) {
@@ -14,8 +14,6 @@ export function usable(l: Load, now: number) {
 }
 
 type Sample = { load: Load; received: number }
-// Only live reports enter this history. Object identity ties the evidence to the
-// exact measurement used for admission, even across cache restoration.
 const recent = new Map<string, Sample[]>()
 
 export function observe(id: string, previous: Load | undefined, load: Load, timed: boolean) {
@@ -28,7 +26,7 @@ export function observe(id: string, previous: Load | undefined, load: Load, time
   }
   if (!timed) {
     recent.delete(id)
-    return true // legacy reporters still use the full warm-up reservation
+    return true
   }
   const samples = last && last.load === previous && last.load.totalGb === load.totalGb
     ? history.filter(s => received - s.load.at <= RECENT_MS) : []
@@ -37,8 +35,6 @@ export function observe(id: string, previous: Load | undefined, load: Load, time
   return true
 }
 
-/** Both clocks must show a full reporting interval. Waiting without a new
- * measurement cannot satisfy the settling guard. */
 export function measured(id: string, load: Load | undefined, started: number, now: number) {
   const samples = recent.get(id)
   const last = samples?.at(-1)

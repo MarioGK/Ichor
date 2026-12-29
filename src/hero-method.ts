@@ -14,8 +14,6 @@ function observed(text: string) {
   ).join("\n"))
 }
 
-// A focused check names its subject. For opaque runners use the declared
-// purpose. Never mine logs, host names, query strings or directory names.
 function checkedTopics(p: Proof) {
   if (!hasEvidence(p)) return []
   let label: string
@@ -34,7 +32,6 @@ function collect(q: Quest & { scope?: ProofScope }, tasks: Task[], support: Supp
     .filter(t => !t.proofs?.some(p => !p?.what) && !t.prove?.some(w => !w))
     .sort((a, b) => a.n - b.n)
   const asked = q.asked?.length ? q.asked : undefined
-  // Missing links must leave a row incomplete, even in older stored records.
   const rows = provenRows({
     ...q, proofs: q.proofs?.filter(p => p?.what),
     asked: asked?.map(w => ({ ...w, what: w?.what ?? "", saw: w?.saw ?? "" })),
@@ -65,8 +62,6 @@ export function heroMethod(leader: Leader, quests: Quest[], tasks: Task[]): { na
     if (q.hero !== leader.id || q.project !== leader.project || q.state !== "delivered") continue
     collect(q, tasks, q.report || q.reviewOnly ? research : changes)
   }
-  // Prefer practical changes when both kinds are available. Never turn
-  // observations from a report into implementation steps.
   const support = changes.size ? changes : research
   if (!support.size) throw new Error(insufficientHeroEvidence)
   const selected = [...support.keys()].sort((a, b) => a.topic.localeCompare(b.topic)).slice(0, 4)

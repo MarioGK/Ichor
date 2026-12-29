@@ -1,12 +1,8 @@
-/**
- * Bounded module-level LRU cache for ChangesView summaries/patches and shared
- * quest summary cache across QuestPage, ChangesView, AgentPage, and MissionControl.
- */
 import type { TaskChangeCount } from "../tasks.tsx"
 import type { ChangesSummary, ChangesViews, FilePatchState } from "./types.ts"
 
 export const DEFAULT_MAX_VIEWS = 4
-export const DEFAULT_MAX_BYTES = 2 * 1024 * 1024 // 2 MB
+export const DEFAULT_MAX_BYTES = 2 * 1024 * 1024
 const MAX_QUEST_SUMMARIES = 32
 
 export type CachedChangesView = {
@@ -30,7 +26,6 @@ export function estimateViewBytes(
 ): number {
   let bytes = 0
   if (summary) {
-    // Cheap approximate UTF-16 estimate without serializing large file lists.
     bytes += 256 + summary.files.length * 140
   }
   for (const st of patches.values()) {
@@ -47,7 +42,6 @@ export function createChangesCache(opts: ChangesCacheOptions = {}) {
 
   const evict = () => {
     if (entries.size <= maxViews && totalBytes <= maxBytes) return
-    // Map preserves insertion/MRU order (get() and set() re-insert at the end).
     for (const [key, entry] of entries) {
       if (entries.size <= maxViews && totalBytes <= maxBytes) break
       entries.delete(key)
@@ -60,7 +54,6 @@ export function createChangesCache(opts: ChangesCacheOptions = {}) {
       const hit = entries.get(key)
       if (!hit) return undefined
       hit.touchedAt = Date.now()
-      // Move to MRU position.
       entries.delete(key)
       entries.set(key, hit)
       return hit
@@ -117,8 +110,6 @@ export function createChangesCache(opts: ChangesCacheOptions = {}) {
 export const changesViewKey = (questId: string, view: string) => `${questId}::${view}`
 
 export const changesCache = createChangesCache()
-
-// --- Shared quest summary cache across QuestPage, ChangesView, AgentPage, MissionControl ---
 
 export type QuestSummaryInfo = {
   files: string[]

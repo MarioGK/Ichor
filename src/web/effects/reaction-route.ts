@@ -42,8 +42,6 @@ export function reactionCard(d: MomentDetail) {
   return best
 }
 
-// The renderer owns frame timing. Keep only a bounded watch for a recycled
-// row, access changes or a notice replaced in place by the chat presenter.
 const active = new Map<string, { detail: MomentDetail; stop: () => void }>()
 let generation = 0
 export function cancelReactions() {
@@ -59,8 +57,6 @@ export function supersede(d: MomentDetail) {
   return false
 }
 
-// The task feed can follow a quest transition before React commits its card.
-// Decide from live facts here. The renderer still validates the endpoint on every frame.
 export function keepMilestone(first: MomentDetail | undefined, next: MomentDetail) {
   if (!first || first.captionOnly || !next.captionOnly || next.taskN === undefined ||
       (next.reaction !== "status" && next.reaction !== "progress" && next.reaction !== "assignment") ||
@@ -70,7 +66,6 @@ export function keepMilestone(first: MomentDetail | undefined, next: MomentDetai
   if (first.name === "delivered" || first.name === "live") return confirmed(first)
   if (first.name === "asks") return q.state === "push?" && !q.wants
   if (first.name === "judge") return q.state === "judging"
-  // Restarting the completed part itself invalidates its completion.
   return q.state === "working" && first.taskN !== next.taskN
 }
 
@@ -125,8 +120,6 @@ export function paintReaction(d: MomentDetail, target: HTMLElement, noticeId?: n
         (noticeId ? target.dataset.occurrence !== String(noticeId) || target.dataset.paused === "true"
           : target.dataset.state !== q.state || target.closest(hidden))) {
       stop()
-      // A claim can replace a queued row with a running one. Its arrival
-      // already painted, so don't restart it on the stale queued caption.
       const moved = d.reaction === "arrival" && paintedState !== q.state
       if (!noticeId && !moved) reactOnNotice(d)
       return

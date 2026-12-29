@@ -17,7 +17,6 @@ function occurrences(text: string, query: string) {
   return Array.from(text.matchAll(new RegExp(literal, "giu")), match => match.index)
 }
 
-/** The native textarea owns input, the clipboard, selection and IME. Its noninteractive twin owns only the ink. */
 export function CodeEditor({ edit, lang, update, finding, closeFind }: Props) {
   const field = useRef<HTMLTextAreaElement>(null)
   const layer = useRef<HTMLPreElement>(null)
@@ -29,7 +28,6 @@ export function CodeEditor({ edit, lang, update, finding, closeFind }: Props) {
   const [windowStart, setWindowStart] = useState(0)
   const [windowSize, setWindowSize] = useState(60)
   const lines = useMemo(() => edit.text.split("\n"), [edit.text])
-  // A 100 KB file can contain 100,000 newlines. Keep only the visible rows plus overscan for very tall files.
   const virtual = lines.length > 1000
   const start = virtual ? Math.min(windowStart, lines.length - 1) : 0
   const matches = useMemo(() => occurrences(edit.text, finding ? query : ""), [edit.text, query, finding])
@@ -80,7 +78,6 @@ export function CodeEditor({ edit, lang, update, finding, closeFind }: Props) {
     search.current?.select()
   }, [finding])
 
-  // A distant result needs two paints. After it appears the owner can scroll freely again.
   useLayoutEffect(() => { seeking.current = offset !== undefined }, [offset, query])
   useLayoutEffect(() => {
     if (!seeking.current || offset === undefined || !hit) return

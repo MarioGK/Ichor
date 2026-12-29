@@ -1,10 +1,3 @@
-/**
- * The single pure quest time estimator built from workspace history.
- * Reconstructs past quest states without future leakage (`asOf`), learns recency-weighted
- * quantile tables for tasks, checks, repairs, Angel rounds, planning and going live,
- * and powers status.ts eta(), glance.ts, chat, board, map, the God, CLI, and `bun run eta`.
- * Imports only types and src/history.ts; runs on the server, in the browser, and on the CLI.
- */
 export {
   asOf,
   stepOfState,

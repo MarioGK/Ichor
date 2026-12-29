@@ -1,7 +1,5 @@
 import { looksSecret } from "../secret.ts"
 
-// Keep picks separate from written drafts. A version belongs to one turn or
-// question revision, even when the next question reuses all the same labels.
 const prefix = "ichor:selection:"
 const memory = new Map<string, string[]>()
 
@@ -19,7 +17,6 @@ export function saveSelection(key: string, labels: string[]): void {
     else sessionStorage.removeItem(key)
     memory.delete(key)
   } catch {
-    // Keep a tombstone too, in case storage is readable but writes are denied.
     memory.set(key, picks)
   }
 }

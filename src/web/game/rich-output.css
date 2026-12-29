@@ -3,7 +3,6 @@
   border-color: var(--seam-2);
 }
 
-/* Keep the tab transition inside the sheet, even when a table fills it. */
 .rich-output, .rich-expanded { overflow-x: clip }
 
 .rich-output-bar {
@@ -124,7 +123,6 @@
   font-size: var(--size-4);
 }
 
-/* Expanded sheets and report previews can be mounted without chat styles. */
 @media (max-width: 820px) {
   .rich-panel .md-table { width: 100%; overflow-wrap: anywhere }
   .rich-panel .md-table :is(th, td) {

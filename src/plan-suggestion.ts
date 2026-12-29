@@ -2,9 +2,6 @@ import { restrictedMetadata } from "./answer-suggestion.ts"
 import type { PlanReply, PlanTurn } from "./plan-draft.ts"
 import { writtenRecommendation } from "./question-recommendation.ts"
 
-/** Validate at the private write and again before presenting a saved turn.
- * Treat the explanation, supporting evidence and the author's request as
- * context. A harmless heading alone cannot make a protected decision safe. */
 export function writtenPlanSuggestion(reply: PlanReply, turns?: readonly PlanTurn[]) {
   if (!reply.suggestion || !reply.question || reply.phase === "review" || reply.briefs || reply.proof ||
     reply.choices?.length || reply.multi !== undefined || restrictedMetadata(reply) ||

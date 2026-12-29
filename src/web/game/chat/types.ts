@@ -1,4 +1,3 @@
-/** Shared internal types and constants for the Chat coordinator and hooks. */
 import type { Media, Message as MessageDoc, Project, Quest, ReplyRef, User } from "../../../types.ts"
 import type { CiteOpenRequest } from "../../cite.tsx"
 import type { Target } from "../../outbox.ts"
@@ -66,5 +65,4 @@ export type ActiveVisit = {
 
 export const JUMP_TIMEOUT_MS = 10_000
 
-/** The turn of the God that is under way: with the owner, or with members. */
 export const turnOf = (p: Project) => [p.god, p.memberGod].find(r => r && !r.ended)

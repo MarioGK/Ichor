@@ -1,4 +1,3 @@
-/** Reply and Copy UI, helpers, desktop hover/focus toolbar, keyboard helpers, and phone long-press hold bar. */
 import { memo, useEffect, useRef, useState } from "react"
 import { snippet } from "../reply.ts"
 import { line, say } from "../status.ts"
@@ -28,7 +27,6 @@ function filePreviewOf(ids: readonly string[] | undefined, media: readonly Media
   return names.length === 1 ? names[0]! : `${names[0]} (+${names.length - 1} more)`
 }
 
-/** Whether the one who looks wrote it. The owner may be signed in in two ways and is one person. */
 export function isMine(m: Pick<Message, "from" | "by">, meId: string | undefined, users: readonly Pick<User, "id" | "role">[]): boolean {
   if (m.from === "god") return false
   if (m.by && m.by === meId) return true
@@ -36,7 +34,6 @@ export function isMine(m: Pick<Message, "from" | "by">, meId: string | undefined
   return owner && (!m.by || m.by === "owner" || users.find(u => u.id === m.by)?.role === "owner")
 }
 
-/** Human author name for a message. */
 export function messageAuthor(
   m: Message,
   ctx: { users: readonly User[]; projects: readonly Project[]; meId?: string },
@@ -51,7 +48,6 @@ export function messageAuthor(
   return ctx.users.find(u => u.id === m.by)?.name ?? "Somebody"
 }
 
-/** Builds a DraftReply snapshot for a message or state line. */
 export function draftReplyForMessage(
   m: Message,
   ctx: { users: readonly User[]; projects: readonly Project[]; media: readonly Media[]; meId?: string },
@@ -61,13 +57,11 @@ export function draftReplyForMessage(
   return { message: m.id, who, text }
 }
 
-/** Builds a DraftReply snapshot for a quest card in the chat. */
 export function draftReplyForQuest(q: Quest, opts?: { guest?: boolean }): DraftReply {
   const who = !opts?.guest && q.n !== undefined ? `Quest ${q.n}` : "Quest"
   return { quest: q.id, who, text: snippet(q.title) }
 }
 
-/** Formats a stored ReplyRef for display to anyone in the chat. */
 export function formatReplyRef(
   re: ReplyRef,
   ctx: {
@@ -104,7 +98,6 @@ export function formatReplyRef(
   return { who, text, isQuest: false }
 }
 
-/** Exact plain text to copy for a message or state line. */
 export function copyTextForMessage(m: Message, media: readonly Media[], fallback = ""): string {
   if (m.text.length > 0) return m.text
   const names = fileNamesOf(m.media, media)
@@ -112,7 +105,6 @@ export function copyTextForMessage(m: Message, media: readonly Media[], fallback
   return fallback
 }
 
-/** Plain text to copy for a quest card in the chat. */
 export function copyTextForQuest(
   q: Quest,
   ctx: {
@@ -141,7 +133,6 @@ export function copyTextForQuest(
   return [head, statusSentence, summary].filter(Boolean).join("\n")
 }
 
-/** Copies text with navigator.clipboard and an execCommand fallback for non-HTTPS origins. */
 export async function copyToClipboard(text: string): Promise<boolean> {
   if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
     try {
@@ -186,7 +177,6 @@ export async function copyToClipboard(text: string): Promise<boolean> {
   return ok
 }
 
-/** Small reply line shown on top of a sent message bubble. Plain text without onOpen, button with onOpen. */
 export const ReplyQuote = memo(function ReplyQuote({
   re,
   users,
@@ -226,7 +216,6 @@ export const ReplyQuote = memo(function ReplyQuote({
   return <div className="reply-quote">{pill}</div>
 })
 
-/** Compact reply line shown inside a waiting or refused Outbox item. */
 export function OutboxReplyLine({ re }: { re: DraftReply }) {
   const isQuest = !!re.quest
   return (
@@ -239,7 +228,6 @@ export function OutboxReplyLine({ re }: { re: DraftReply }) {
   )
 }
 
-/** Line above the writing box showing what is being replied to, with a 44 px cancel button. */
 export function ComposerReplyBar({ re, onCancel }: { re: DraftReply; onCancel: () => void }) {
   const isQuest = !!re.quest
   return (
@@ -262,7 +250,6 @@ export function ComposerReplyBar({ re, onCancel }: { re: DraftReply; onCancel: (
   )
 }
 
-/** Desktop hover/focus toolbar rendered inside only the active .item. */
 export function ItemActions({
   canReply,
   replyLabel,
@@ -292,7 +279,6 @@ export function ItemActions({
   )
 }
 
-/** Phone long-press & selection action bar positioned over the bottom of the stream. Non-modal; steals neither focus nor selection. */
 export function HoldBar({
   who,
   preview,
@@ -359,7 +345,6 @@ export function HoldBar({
 
 export type CopyFeedback = { text: string; wrong?: boolean; seq: number }
 
-/** Brief status toast and screen-reader announcement for Copy actions. */
 export function CopyNotice({ feedback }: { feedback?: CopyFeedback }) {
   return (
     <div className="copy-live">
@@ -380,7 +365,6 @@ export function CopyNotice({ feedback }: { feedback?: CopyFeedback }) {
 
 export type JumpFeedback = { kind: "loading" | "gone" | "offline"; text: string; seq: number }
 
-/** Quiet status pill and screen-reader announcement while fetching or reporting a missing reply target. */
 export function JumpNotice({ feedback }: { feedback?: JumpFeedback }) {
   return (
     <div className="jump-live">
@@ -416,11 +400,6 @@ function isExcludedTarget(target: EventTarget | null): boolean {
   return !!target.closest(EXCLUDED_SELECTOR)
 }
 
-/**
- * Touch long-press detection on stream items without blocking native text selection.
- * Never calls preventDefault on touchstart/touchmove/touchend; suppresses contextmenu only on pictures.
- * Survives pointercancel and contextmenu sent when mobile browsers begin text selection.
- */
 export function useTouchHold({
   streamRef,
   scrollRef,
@@ -546,7 +525,6 @@ export function useTouchHold({
       if (pending?.source === "touch") cancelPending()
     }
 
-    // Fallback for synthetic touch PointerEvents (when no TouchEvent fired). Never cancel on pointercancel.
     const onPointerDown = (e: PointerEvent) => {
       if (e.pointerType !== "touch" || !e.isPrimary) return
       if (pending?.source === "touch") return
@@ -572,8 +550,6 @@ export function useTouchHold({
       if (isPictureTarget(e.target)) e.preventDefault()
     }
 
-    // Suppress the browser's synthetic click fired right after lifting the finger from the long-press itself
-    // (critical when .hold-bar opens under the finger on the bottom-most message, or on <a class="shot"><img>).
     const onDocClickCapture = (e: MouseEvent) => {
       if (Date.now() < suppressGestureClickUntil.current) {
         const target = e.target as Element | null
@@ -587,7 +563,6 @@ export function useTouchHold({
     }
 
     const onMouseDown = () => {
-      // A real mouse press after a touch hold is a fresh user action, not a synthetic release click.
       if (Date.now() - lastTouchEndAt.current > 80) {
         suppressGestureClickUntil.current = 0
         heldQuote.current = false
@@ -596,7 +571,6 @@ export function useTouchHold({
 
     const onScroll = () => {
       if (pending) {
-        // Ignore anchored prepends (e.g. deferred opening rows) that keep the pressed item still on screen.
         const moved = !pending.item.isConnected || Math.abs(pending.item.getBoundingClientRect().top - pending.itemTop) > MOVE_PX
         if (moved) cancelPending()
       }
@@ -640,14 +614,12 @@ export function useTouchHold({
     }
   }, [streamRef, scrollRef, chatKey])
 
-  // Dismiss hold bar on tap elsewhere or Escape.
   useEffect(() => {
     if (!heldKey) return
 
     const onOutsideTouch = (e: Event) => {
       const target = e.target as Element | null
       if (target?.closest(".hold-bar")) {
-        // A fresh tap directly on the hold bar must always click through immediately.
         awaitingRelease.current = false
         suppressGestureClickUntil.current = 0
         return

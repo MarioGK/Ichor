@@ -1,4 +1,3 @@
-/** Orders of the page: say. */
 import type { Orders } from "../orders.ts"
 import { tooMany } from "../auth.ts"
 import { withMemberNote, withoutOwnerAction } from "../owner-action.ts"
@@ -19,14 +18,11 @@ export const orders = {
       if (mid) no("Say something.")
       return
     }
-    // Every word to a God starts agents, so a guest has a limit.
     if (!me.owner && tooMany(`say ${me.id}`, 20)) again("That was too much at once. Wait a moment.")
-    // Deferred voice text is not verbatim owner-typed input, so never mint an owner receipt when voice appends text.
     const project = id(x.project)
     shared.checkQuestChat(me, project, questChat)
     const spoken = voice.withText(words, media, me)
     const send = () => shared.say(me, { id: mid, questChat, project, text: spoken, media, re, cites: rawCites }, spoken === words ? ws : undefined)
-    // The same words for a God that is not theirs and for one that is not there.
     await (spoken !== words ? withoutOwnerAction(send) : me.owner ? send() : withMemberNote(me, project, words, re?.message, send))
     return mid ? { got: mid } : undefined
   },

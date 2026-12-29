@@ -1,4 +1,3 @@
-/** The picture of a God. */
 import { Button } from "../game/kit.tsx"
 import { useEffect, useId, useRef, useState, type ChangeEvent } from "react"
 import type { LogoFile, Project } from "../../types.ts"
@@ -13,7 +12,6 @@ function describeLogoFile(f: LogoFile) {
 
 const MAX_LOGO_BYTES = 1024 * 1024
 
-/** The picture of a God: found by itself, one of the repository, an own one, or the sigil. */
 export function LogoSection({ p, s }: { p: Project; s: Named }) {
   const groupName = useId()
   const fileRef = useRef<HTMLInputElement>(null)

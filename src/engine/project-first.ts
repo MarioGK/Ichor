@@ -6,7 +6,6 @@ import { all, get, save } from "../store.ts"
 import type { Quest } from "../types.ts"
 import { happened } from "./record.ts"
 
-/** The scoped action must never enter the global mark/worker reservation path. */
 export function putProjectFirst(quest: Quest, by: string, decision?: QuestDecision) {
   const q = get("quest", quest.id)
   if (!q || (decision && q !== quest) || q.project !== quest.project || !canMarkFirst(q) || get("project", q.project)?.archived

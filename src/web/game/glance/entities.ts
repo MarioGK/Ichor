@@ -1,4 +1,3 @@
-// --- LeaderGlance, ServerGlance & text formatter ---
 import { overAt } from "../../../clock.ts"
 import { levelOf } from "../../../level.ts"
 import { workerRole } from "../../../server-role.ts"
@@ -21,12 +20,9 @@ import {
 } from "./shared.ts"
 import { cleanPlain, fitLabel, oneLine, plural } from "./text.ts"
 
-// --- LeaderGlance ---
-
 type LeaderCacheEntry = { quests: readonly Quest[]; tasks: readonly Task[]; bucket: number; value: LeaderGlance }
 const leaderCache = new WeakMap<Leader, LeaderCacheEntry>()
 
-/** Projects one Leader into a LeaderGlance (what it does now, what it delivered, numbers). */
 export function leaderGlance(leader: Leader, ctx: LeaderGlanceCtx): LeaderGlance {
   const now = ctx.now ?? Date.now()
   const tasks = ctx.tasks ?? []
@@ -148,8 +144,6 @@ export function leaderGlance(leader: Leader, ctx: LeaderGlanceCtx): LeaderGlance
   return value
 }
 
-// --- ServerGlance ---
-
 type ServerCacheEntry = {
   quests: readonly Quest[]
   tasks: readonly Task[]
@@ -161,7 +155,6 @@ type ServerCacheEntry = {
 }
 const serverCache = new WeakMap<Server, ServerCacheEntry>()
 
-/** Projects one Server into a ServerGlance (what runs now, what finished recently, load numbers). */
 export function serverGlance(server: Server, ctx: ServerGlanceCtx): ServerGlance {
   const now = ctx.now ?? Date.now()
   const projects = ctx.projects ?? []
@@ -347,7 +340,6 @@ export function serverGlance(server: Server, ctx: ServerGlanceCtx): ServerGlance
   return value
 }
 
-/** Formats a QuestGlance as readable plain text (useful for terminal checks and proof). */
 export function formatQuestGlance(g: QuestGlance): string {
   const lines: string[] = []
   lines.push(`Q${g.n} [${g.state} | ${g.tone} | ${Math.round(g.progress * 100)}%] ${g.title}`)

@@ -1,5 +1,3 @@
-/** Removes words duplicated across an intentional audio overlap seam. Pure, no browser globals. */
-
 const EDGE_PUNCT = /^[\p{P}\p{S}]+|[\p{P}\p{S}]+$/gu
 const MAX_OVERLAP_WORDS = 8
 
@@ -22,11 +20,6 @@ function tokenize(text: string): WordToken[] {
   return out
 }
 
-/**
- * Removes leading words from `next` that repeat the end of `prev` because of an audio overlap.
- * Ignores capitals and punctuation. When `overlapped` is false, nothing is removed so words said
- * twice on purpose across a pause stay intact.
- */
 export function trimOverlap(prev: string, next: string, overlapped: boolean): string {
   const cleanNext = next.trim()
   if (!overlapped || !cleanNext) return cleanNext
@@ -60,7 +53,6 @@ export function trimOverlap(prev: string, next: string, overlapped: boolean): st
   return cleanNext.slice(nextWords[matchLen]!.start).trim()
 }
 
-/** Joins a sequence of transcribed parts in order, removing overlap duplicates only where overlapped is true. */
 export function joinParts(parts: readonly { text: string; overlapped?: boolean }[]): string {
   let rawPrev = ""
   const out: string[] = []

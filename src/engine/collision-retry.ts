@@ -31,15 +31,12 @@ function unsent(p: Project, q: Kept, t: KeptTask, x: WorkerStart) {
 async function evidence(p: Project, q: Kept, t: KeptTask, x: WorkerStart, target: string, current: () => boolean) {
   const server = get("server", x.server)
   if (!server || !current() || target === x.branch) return
-  // historicalCollision binds unsentRepairEvidence into its digest. Keep
-  // the local source and claims current throughout the remote inventory too.
   if (!t.parked) return historicalCollision(server, p, q, t, x, current).catch(() => undefined)
   const stamp = repairStamp(p, q, t, x)
   if (!stamp) return
   const valid = () => current() && repairStamp(p, q, t, x) === stamp
   const history = await historicalCollision(server, p, q, t, x, valid).catch(() => undefined)
   if (!history || !valid()) return
-  // The inventory can be slow. Confirm the source again at its far end.
   const repair = await unsentRepairEvidence(p, q, t, x, valid)
   if (repair && valid()) return [stamp, repair, history].join(":")
 }
@@ -60,8 +57,6 @@ export async function queueCollision(p: Project, q: Kept, t: KeptTask, x: Worker
   return true
 }
 
-// Reconstruct the original identity from the durable handoff, even after restart.
-// Only our own new submit intent may coexist with this check.
 export async function verifyCollision(p: Project, t: KeptTask, record: WorkerStart, guard: () => boolean) {
   const retry = t.collisionRetry!, x = retry.original, q = get("quest", t.quest) as Kept | undefined
   if (!q || !x || retry.at !== q.at || retry.wish !== (q.wished ?? q.at) || t.branchRetry !== 1 ||

@@ -1,11 +1,7 @@
-/** Warm per-worker incremental build slots for .NET checkouts across any workspace. Pure shell snippets; no store or I/O. */
-
-/** True only when the command runs a .NET build that writes compiled outputs. Standalone --no-build checks stay in clean throwaway worktrees so binaries or sidecar files never leak across runs. */
 export function usesWarmDotnet(cmd: string): boolean {
   return /\bdotnet\s+build\b/i.test(cmd)
 }
 
-/** Acquires an exclusive warm checkout slot under $root/warm when ICHOR_WARM_DOTNET=1, keeping compiled obj/bin directories across clean detached checkouts. Falls back to normal throwaway worktree if all slots are busy. */
 export const warmDotnetAcquire = `warm_slot=0
 warm_sig_file=
 if [ "\${ICHOR_WARM_DOTNET:-}" = "1" ]; then
@@ -23,7 +19,6 @@ if [ "\${ICHOR_WARM_DOTNET:-}" = "1" ]; then
   done
 fi`
 
-/** Cleanly checks out $CHECKOUT inside a warm .NET slot, resetting all tracked/untracked source and temp files while keeping obj/bin only when .NET build definitions did not change. */
 export const warmDotnetCheckout = `warm_checkout() {
   if [ ! -d "$wt/.git" ]; then
     rm -rf -- "$wt"

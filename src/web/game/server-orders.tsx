@@ -1,4 +1,3 @@
-/** The second tab of the Servers page: what was ordered today, in plain words. */
 import { useState } from "react"
 import { feel } from "../effects/feel.ts"
 import { order } from "../live.ts"

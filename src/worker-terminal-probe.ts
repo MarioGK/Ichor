@@ -4,7 +4,6 @@ import { repairHistoryProbe, type RepairRun } from "./repair-history-probe.ts"
 import { workerProbe, type WorkerProjection } from "./t3-projection.ts"
 import { workerEvidence } from "./worker-evidence.ts"
 
-// Share the exact bytes with the immutable writer receipt. Include staged and unstaged versions separately.
 function fileVersionScript() {
   return `  git rev-parse HEAD || exit 1
   git ls-files -s -z || exit 1
@@ -17,7 +16,6 @@ function fileVersionScript() {
 }
 export const fileVersions = fileVersionScript()
 
-// A plain thread show can omit a queued turn behind a failed one.
 function turnSnapshot<T>(tools: WorkerProjection, history?: (...args: Parameters<typeof repairHistoryProbe>) => T) {
   const { env, path, open, P } = tools
   const evidence = workerEvidence(tools)
@@ -61,7 +59,6 @@ function verifyTerminal(tools: WorkerProjection, history?: (...args: Parameters<
   check((!env.VERIFY_WORK || same(tree, env.VERIFY_WORK)) && fs.realpathSync(tree) !== fs.realpathSync(checkout) &&
     git("symbolic-ref", "HEAD") === "refs/heads/" + branch &&
     same(git("rev-parse", "--path-format=absolute", "--git-common-dir"), path.join(checkout, ".git")))
-  // Hash on the worker. Only the digest goes over the transport.
   const script = `set -eo pipefail
 export GIT_OPTIONAL_LOCKS=0
 {
@@ -80,8 +77,6 @@ export function commandTerminal(parse: typeof import("./t3.ts").answer) {
   return workerProbe(verifyCommand, workerEvidence, turnSnapshot, fileVersionScript, verifyTerminal, commandHistory, answer)
 }
 
-// A settled builder may have lost its worktree before a repair offer was made.
-// This receipt does not authorize parking, an interruption or a retry of a submitted turn.
 function verifyCleared(tools: WorkerProjection) {
   const { path, env } = tools
   const { evidence, checkout, branch, row, tree, runs } = turnSnapshot(tools)
@@ -116,7 +111,6 @@ function verifyRepair(tools: WorkerProjection) {
   console.log("@clean", head, sha(tree), sha(receiptBytes(proof)))
 }
 
-// PARK sets these as shell variables when checking a particular worktree.
 export const terminal = "export VERIFY_WORK BRANCH THREAD ID\n" + workerProbe(verifyTerminal, workerEvidence, turnSnapshot, fileVersionScript)
 export const clearedBuilder = workerProbe(verifyCleared, workerEvidence, turnSnapshot)
 export const failedRepairCheckout = workerProbe(verifyRepair, workerEvidence, turnSnapshot, repairHistoryProbe)

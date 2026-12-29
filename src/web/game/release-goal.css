@@ -1,5 +1,3 @@
-/* Release goal card and 7-day comparison (src/web/game/release-goal.tsx). Always dark. */
-
 .rg-card {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

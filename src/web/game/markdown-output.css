@@ -1,4 +1,3 @@
-/* Agent replies use the existing Markdown reader, including inside an expanded preview. */
 :is(.md[data-output], .rich-panel > .md) > p[role="heading"] {
   font: 700 1.06em/1.35 var(--font-head);
   color: var(--text);

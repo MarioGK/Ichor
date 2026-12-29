@@ -1,11 +1,9 @@
-/** Open a citation locally or navigate to its source. */
 import { agentHref, changesHref, godTurnHref } from "../places.ts"
 import { go } from "../ui.tsx"
 import { activeChatScope, type CiteTarget, type CiteOpenResult, type CiteOpenRequest, citeHandlers, pendingJump } from "../cite.tsx"
 
 let citeOpenSeq = 0
 
-/** Chooses where to go for a cited passage and hands it to the page that shows it. */
 export function openCite(
   cite: CiteTarget,
   opts?: { viaKeyboard?: boolean; projectId?: string },
@@ -31,7 +29,6 @@ export function openCite(
     for (const h of citeHandlers) {
       if (h(req)) return
     }
-    // No mounted page claimed it locally -> navigate to the destination route.
     let dest: string | undefined
     const isQuestPageTarget = !!target.quest && (
       !!target.task || !!target.agent || !!target.change ||
@@ -73,7 +70,6 @@ export function openCite(
     }
     pendingJump.current = req
     go(dest)
-    // Safety timeout if target route never claims the pending request.
     setTimeout(() => {
       if (!settled && pendingJump.current?.seq === req.seq) done("gone")
     }, 10_000)

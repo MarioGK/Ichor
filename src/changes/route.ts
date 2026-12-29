@@ -1,5 +1,3 @@
-/** Main HTTP route handler for `/changes/<questId>/...`. */
-
 import { tooMany, type Me } from "../auth.ts"
 import { gitRead } from "../git.ts"
 import { compressResponse } from "../http-compress.ts"
@@ -32,8 +30,6 @@ import {
   type TaskDoc,
 } from "./types.ts"
 
-// --- Load summary for a verified mark (for /file, /text, /image) ---
-
 async function summaryForMark(
   p: Project,
   q: QuestDoc,
@@ -59,18 +55,6 @@ async function summaryForMark(
   return "err" in res ? undefined : res
 }
 
-// --- Main route handler ---
-
-/**
- * Handles `/changes/<questId>/...` requests:
- * - GET only, owner only (guests and wrong ids get the exact same 404, no session gets 401), no-store, per-user rate limit.
- * - Routes:
- *   - `/changes/<questId>/views`
- *   - `/changes/<questId>/<view>`
- *   - `/changes/<questId>/<view>/file?mark=&path=&part=`
- *   - `/changes/<questId>/<view>/text?mark=&path=`
- *   - `/changes/<questId>/<view>/image?mark=&path=&side=old|new`
- */
 export async function changesRoute(r: Request, url: URL, me: Me | undefined): Promise<Response> {
   if (!me) return wrong(401, "Sign in first.")
   if (!me.owner) return notFound()
@@ -97,7 +81,6 @@ export async function changesRoute(r: Request, url: URL, me: Me | undefined): Pr
 
   const tasks = tasksOf(q)
 
-  // --- 1. GET /changes/<questId>/views ---
   if (second === "views" && third === undefined) {
     const cat = await resolveCatalog(p, q, tasks)
     const repoEntries = cat.repos ? [...cat.repos.values()] : []
@@ -128,7 +111,6 @@ export async function changesRoute(r: Request, url: URL, me: Me | undefined): Pr
     return compressResponse(r, jsonRes(body))
   }
 
-  // Validate `<view>` format before going further.
   const view = second
   const taskMatch = VIEW_TASK_RE.exec(view)
   const openMatch = VIEW_OPEN_RE.exec(view)
@@ -136,7 +118,6 @@ export async function changesRoute(r: Request, url: URL, me: Me | undefined): Pr
   const repoMatch = VIEW_REPO_RE.exec(view)
   if (view !== "quest" && !taskMatch && !openMatch && !commitMatch && !repoMatch) return notFound()
 
-  // --- 2. GET /changes/<questId>/<view> ---
   if (third === undefined) {
     if (openMatch) {
       const n = Number(openMatch[1])
@@ -241,7 +222,6 @@ export async function changesRoute(r: Request, url: URL, me: Me | undefined): Pr
       const matched = cat.commits.filter(c => c.sha === asked || c.sha.startsWith(asked))
       if (matched.length !== 1) return notFound()
       const commit = matched[0]!
-      // Compare with first parent (or empty tree for root commit).
       const parentRes = await gitRead(
         p,
         `git rev-parse -q --verify "\${SHA}^1" 2>/dev/null || echo "$EMPTY_TREE"`,
@@ -262,7 +242,6 @@ export async function changesRoute(r: Request, url: URL, me: Me | undefined): Pr
     return notFound()
   }
 
-  // --- 3. Sub-routes requiring `mark` and `path`: /file, /text, /image ---
   if (third !== "file" && third !== "text" && third !== "image") return notFound()
 
   const mark = url.searchParams.get("mark") ?? ""
@@ -272,7 +251,6 @@ export async function changesRoute(r: Request, url: URL, me: Me | undefined): Pr
   const markData = verifyMark(q.id, view, mark)
   if (!markData || markData.k === "e") return notFound()
 
-  // For open-<n>, ensure the builder is still running on the same server & branch.
   let openServer: Server | undefined
   if (markData.k === "o") {
     if (!openMatch) return notFound()
@@ -287,17 +265,13 @@ export async function changesRoute(r: Request, url: URL, me: Me | undefined): Pr
   const entry = fullSummary.byShown.get(askedPath)
   if (!entry) return notFound()
 
-  // Hidden files are NEVER sent as patch, text, or image.
   if (entry.file.kind === "hidden" || isSecretPath(entry.rawPath) || (entry.rawOld && isSecretPath(entry.rawOld))) {
     return notFound()
   }
 
   const ctx = { url, p, questId: q.id, view, mark, markData, openServer, entry }
-  // --- 3a. GET /changes/<questId>/<view>/file?mark=&path=&part= ---
   if (third === "file") return compressResponse(r, await handleFilePatch(ctx))
-  // --- 3b. GET /changes/<questId>/<view>/text?mark=&path= ---
   if (third === "text") return compressResponse(r, await handleFileText(ctx))
-  // --- 3c. GET /changes/<questId>/<view>/image?mark=&path=&side=old|new ---
   if (third === "image") return handleFileImage(ctx)
 
   return notFound()

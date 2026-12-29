@@ -1,4 +1,3 @@
-/* All Gods. One scrolling surface, separated by rows and section headings. */
 .wd-page {
   flex: 1;
   min-height: 0;
@@ -10,7 +9,6 @@
   flex-direction: column;
 }
 
-/* Short head: <= 64px on desktop */
 .wd-head {
   flex: none;
   display: flex;
@@ -78,7 +76,6 @@
   align-content: start;
 }
 
-/* Section header (quiet, hairline, zero box chrome) */
 .wd-sec {
   display: grid;
   gap: var(--space-2);
@@ -119,7 +116,6 @@
   color: var(--blood-bright);
 }
 
-/* Opening a decision and acting on it have separate focus and tap targets. */
 .wd-needs { background: var(--plate); }
 .wd-need-row {
   display: grid;
@@ -183,7 +179,6 @@
 .wd-need-act { min-width: 0; display: flex; justify-content: flex-end; }
 .wd-need-act .gk-btn-label { white-space: normal; overflow-wrap: anywhere; }
 
-/* Keep search and the list in the same section, even with the keyboard up. */
 .wd-search {
   display: flex;
   position: relative;
@@ -379,7 +374,6 @@
   flex: none;
 }
 
-/* 3. BOTTOM STRIP: Quiet strip of beings */
 .wd-lower {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -387,7 +381,6 @@
   align-items: start;
 }
 
-/* Quiet strip of agent beings */
 .wd-beings {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));

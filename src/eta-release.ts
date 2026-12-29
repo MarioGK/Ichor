@@ -13,15 +13,11 @@ const receipts = "eta_receipts"
 const commit = (s: string) => typeof s === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(s)
 const time = (at: number) => Number.isSafeInteger(at) && at > 0 && at <= 8_640_000_000_000_000
 
-// Beta follower log: 2026-12-27T04:39:23.346Z 7bee2a2ec is live after 8.5 s
-// Its first parent contains 08ab5703c and 68a0311f9. Previous live 7d5aef854
-// (second parent) lacks the correction. Q54 still stamped its displays eta-1.
 const corrected = {
   version: "eta-2", at: Date.parse("2026-12-27T04:39:23.346Z"),
   ref: "7bee2a2ec4743239e11cb2014cf3d91d9c54d7b2ade4218b92f573d041d7ad5c",
 }
 
-/** No matching activation means unknown. Reading the audit never establishes one. */
 export function etaBoundaries(): EtaBoundary[] {
   return privateTable<EtaBoundary>(boundaries).entries().flatMap(([id, b]) =>
     id === b.version && /^eta-[1-9]\d*$/.test(id) && time(b.at) && commit(b.ref)
@@ -29,8 +25,6 @@ export function etaBoundaries(): EtaBoundary[] {
     .sort((a, b) => a.at - b.at || a.version.localeCompare(b.version))
 }
 
-/** Only the follower's running server calls this. Verify the actual health
- * response for new estimator versions. Restarts cannot advance a boundary. */
 export async function verifyEtaRelease(origin: string, ref: string, health: () => Promise<Response>,
   version: string = ETA_ESTIMATOR_VERSION) {
   if (!commit(ref)) return
@@ -42,8 +36,6 @@ export async function verifyEtaRelease(origin: string, ref: string, health: () =
   await createPrivateOnce(boundaries, version, { version, at: Date.now(), ref })
 }
 
-// Each publication has one kind. A reopened quest can publish again, but a
-// prior receipt can never certify a different time, report or release.
 const key = (quest: string, at: number, ref: string) => JSON.stringify([quest, at, ref])
 function finish(q: Quest) {
   if (q.state !== "delivered" || q.ended === undefined || !time(q.ended) || q.ended < q.at) return
@@ -67,7 +59,6 @@ export function forgetEtaReceipts(quest: string) {
   if (deletedQuests().has(quest)) privateTable<EtaReceipt>(receipts).delWhere(r => r.quest === quest)
 }
 
-/** Called only with the successful path's explicit verification, never inferred from a push. */
 export async function recordEtaReceipt(done: Quest, kind: EtaReceipt["kind"]) {
   const end = finish(done)
   if (!end || !!done.report !== (kind === "report") || deletedQuests().has(done.id) || get("quest", done.id) !== done) return

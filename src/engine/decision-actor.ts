@@ -3,7 +3,6 @@ import type { DecisionActor } from "../quest-decision.ts"
 import { hide } from "../secret.ts"
 import { get } from "../store.ts"
 
-/** Call with the authenticated account only. Permission for the action is checked separately. */
 export function decisionActor(projectId: string, userId: string): DecisionActor | undefined {
   const user = get("user", userId)
   if (!userId || !user || user.id !== userId || get("project", userId) || (user.role !== "owner" && user.role !== "guest")) return

@@ -1,4 +1,3 @@
-/** Pure decoders. Only the page applies fallback values. Inspection uses the sparse saved fields. */
 import type { Prefs, Strength } from "./web/effects/types.ts"
 
 export type Device = { enter: "send" | "line"; read: "usual" | "large" | "largest" }

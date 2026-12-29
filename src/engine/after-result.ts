@@ -7,7 +7,6 @@ import { confirmWrite, get, manualOnly, save } from "../store.ts"
 import type { Project, Proof } from "../types.ts"
 import { reportFailure } from "./after-delivery.ts"
 
-/** Re-read the tail after every wait. A later release may append to the same head. */
 export function currentAfter(id: string, head: After) {
   const p = get("project", id), a = p?.after
   if (manualOnly || !p || p.archived || a?.state !== "waits" || a.at !== head.at || a.commit !== head.commit

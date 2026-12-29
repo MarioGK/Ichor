@@ -61,16 +61,11 @@ function projection(c: Context, changes: readonly Change[]) {
   const p = preview(c, changes)
   requireAdmin(!p.blocked.length && p.items.length === changes.length)
   requireAdmin(p.ok || p.unknown.length && p.unknown.every(i => {
-    // Some moves can predict admission but not the later engine state.
     if (controls.get(i.id)?.adapter.intent.kind === "move") return i.before.freshness === "fresh"
-    // Reservations are never guaranteed. Confirm only the saved fleet setting,
-    // keeping the capacity caveat and the full projection in the fingerprint.
     const entry = controls.get(i.id)
     if (entry?.adapter.intent.kind === "fleet" && entry.risk === "consequential")
       return i.before.current !== undefined && i.after.current !== undefined &&
         !equal(i.before.current, i.after.current)
-    // A verified saved preference can change even when its effective
-    // playback or motion depends on the page. Preserve that uncertainty.
     const field = preferenceField(i.id)
     if (quietEndpoints(changes)) return field && deviceValue(field, i.before.current) &&
       deviceValue(field, i.after.current) && i.after.current === changes.find(x => x.id === i.id)?.value
@@ -87,8 +82,6 @@ function projection(c: Context, changes: readonly Change[]) {
   return { p, fingerprint }
 }
 
-// The document revision detects change-away-and-back even when a writer's
-// logical revision is a digest of the selected value.
 function resourceFor(c: Context, entry: Entry, x: Change): AdminTarget {
   if (entry.scope === "device") return { ns: "admin_device", id: c.device + "." + preferenceField(x.id) }
   if (entry.scope === "personal") return { kind: "user", id: c.me.id }
@@ -123,8 +116,6 @@ function current(binding: AdminBinding, key: string, changes: readonly Change[] 
   const quest = originalQuest ?? changes.find(x => controls.get(x.id)?.scope === "quest")?.target
   if (!quest || a.c.quest) return a.c
   requireAdmin(a.c.project)
-  // The live binding remains authoritative. A workspace may narrow to a quest
-  // only inside that workspace, including when the same number exists elsewhere.
   return context(a.c.me, { project: a.c.project.id, quest, audience: a.c.audience },
     undefined, () => current(binding, key))
 }
@@ -133,10 +124,7 @@ async function prepare(binding: AdminBinding, request: AdminRequest, undoOf?: st
   const { key } = live(binding)
   const { changes, requestId } = request
   const c = current(binding, key, changes)
-  // Only a journal-backed inverse can proceed without a forward schema.
   requireAdmin(undoOf || changes.every(x => hasChangeSchema(x.id)))
-  // Device validation consumes evidence bound to this exact Context. Obtain it
-  // from the authenticated reader before asking Q131 for a projection.
   const deviceChange = changes.find(x => controls.get(x.id)?.scope === "device")
   const device = deviceChange ? c : undefined
   const pair = quietEndpoints(changes) ? quietChannel(c, changes, () => current(binding, key, changes)) : undefined
@@ -164,8 +152,6 @@ async function prepare(binding: AdminBinding, request: AdminRequest, undoOf?: st
     const info = explain(next, x.id, x.target)
     requireAdmin(info?.canChange)
     requireAdmin(revision === adminRevision(resource))
-    // The journal claims a document revision. Two writes to that same
-    // revision cannot both succeed, so refuse the conflict before either.
     requireAdmin(!steps.some(s => equal(s.resource, resource)))
     steps.push({ ...check, before, resource, revision, fingerprint: pair ? fingerprint : projection(fresh, [x]).fingerprint })
     const item = p.items[index]!
@@ -224,8 +210,6 @@ export async function previewAdmin(binding: AdminBinding, changes: readonly Chan
   } catch { return failure(requestId) }
 }
 
-/** Move the server-owned plan once. The page gets no God handle or Context.
- * Presentation is optional and never supplies a target, value or permission. */
 export function transferConfirmation(original: AdminBinding, page: AdminBinding, result: AdminResult) {
   const { presentation, ...review } = result
   const plan = review.previewId && pending.get(review.previewId)
@@ -236,8 +220,6 @@ export function transferConfirmation(original: AdminBinding, page: AdminBinding,
   requireAdmin(who.source === "god" && key === plan.key)
   human(page, original)
   const next = live(page)
-  // Never transfer evidence bound to the expired model context. The new
-  // page must read the same value and revision again before any write.
   pending.set(plan.result.previewId!, { ...plan, binding: page, key: next.key, handedOff: who,
     device: plan.device ? next.c : undefined })
 }
@@ -250,8 +232,6 @@ function take(binding: AdminBinding, id: string) {
   pending.delete(id)
   requireAdmin(plan.result.expiresAt! > Date.now())
   if (plan.handedOff) {
-    // Freeze the current persistence revision before the first await. Every
-    // subsequent read, journal claim and writer guard still requires it exactly.
     return { ...plan, steps: plan.steps.map(step => {
       const r = step.resource
       if (!("kind" in r) || r.kind !== "project") return step
@@ -270,7 +250,6 @@ export function cancelAdmin(binding: AdminBinding, id: string): AdminResult {
   } catch { return failure() }
 }
 
-// Validate both live handles at handoff. Afterwards only the exact page binding can take the plan.
 function human(binding: AdminBinding, original: AdminBinding) {
   const a = live(binding), b = live(original)
   requireAdmin((original === binding || b.who.source === "god") && a.who.source === "human" && a.who.origin === b.who.origin &&
@@ -297,7 +276,7 @@ function inverse({ writer, before, x }: Step) {
     const change = writer.inverse(before, x)
     const checked = parseRequest({ requestId: "inverse", changes: [change] }).changes[0]!
     if (checked.id === x.id && checked.target === x.target) return checked
-  } catch { /* A missing safe inverse does not invalidate an observed effect. */ }
+  } catch {  }
 }
 
 function scalar(value: unknown) {
@@ -306,8 +285,6 @@ function scalar(value: unknown) {
 
 const digest = (x: unknown) => sha(JSON.stringify(x))
 
-/** Shared by private history and idempotent retries. Journal values are
- * deliberately narrower than those displayed in a live preview. */
 export function adminReceipt(c: Context, record: AdminRecord): AdminResult {
   requireAdmin(c.audience === "private" && permittedRecord(c, record))
   const items = record.items.map((row): AdminItem => {
@@ -376,7 +353,6 @@ async function run(plan: Plan, approver?: AdminBinding): Promise<AdminResult> {
       steps.every(s => s.revision === adminRevision(s.resource)))
     return c
   }
-  // Re-read the full batch before dispatching even the first item.
   const checkPair = async (guard: () => Context) => {
     const channel = quietChannel(guard(), changes, guard)
     const latest = await channel.read(plan.quietRevision)
@@ -448,8 +424,6 @@ async function run(plan: Plan, approver?: AdminBinding): Promise<AdminResult> {
     }
     let dispatched = false
     try {
-      // A stop after intent creation must reach the journal's ready guard so
-      // the refusal is durable and does not strand the resource lock.
       record = await advanceAdmin(grant ? refresh() : check(), operationId, index, {
         resource,
         refused: grant ? () => !dispatched : undefined,
@@ -486,8 +460,6 @@ async function run(plan: Plan, approver?: AdminBinding): Promise<AdminResult> {
     } catch {
       const latest = getAdmin(refresh(), operationId)
       requireAdmin(latest)
-      // A storage error can leave speculative local evidence. Never present it
-      // as a confirmed receipt until the journal has reconciled it.
       record = latest
       const failed = record.items[index]!
       failed.phase = "uncertain"

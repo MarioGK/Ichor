@@ -1,4 +1,3 @@
-/** Reads this container's own cgroup v2 CPU and memory limits and usage. Pure: no Ichor imports. */
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
@@ -6,7 +5,6 @@ export type OwnUse = {
   name: string
   at: number
   cores: number
-  /** Missing until two readings can be compared. */
   busy?: number
   usedBytes: number
   maxBytes: number
@@ -62,7 +60,6 @@ function parseCpuCores(text: string | undefined): number | undefined {
   return quota / period
 }
 
-/** Reads cgroup v2 files from `dir` (default `ICHOR_CGROUP` or `/sys/fs/cgroup`). Returns undefined when files are missing or unlimited. */
 export function readOwnUse(opts: {
   dir?: string
   name?: string

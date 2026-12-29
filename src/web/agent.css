@@ -1,5 +1,3 @@
-/* Agent page and quest agent list: head, turns, folded prompts, readable results, question panel, and composer. */
-
 .ag {
   display: flex;
   flex-direction: column;
@@ -20,8 +18,6 @@
 .ag-list-wrap *::after {
   min-width: 0;
 }
-
-/* --- Head --- */
 
 .ag-head {
   flex: none;
@@ -168,8 +164,6 @@
   overflow-wrap: anywhere;
 }
 
-/* --- State pill (shape + word) --- */
-
 .ag-state {
   flex: none;
   display: inline-flex;
@@ -224,8 +218,6 @@
 .ag-state[data-state="stopped"] {
   color: var(--dim);
 }
-
-/* --- Scroll area and message stream --- */
 
 .ag-body-wrap {
   position: relative;
@@ -344,8 +336,6 @@
   margin-top: 0;
 }
 
-/* --- Folded prompt ("What it was told") --- */
-
 .ag-told {
   border: 1px solid var(--seam);
   border-radius: var(--round);
@@ -416,8 +406,6 @@
   gap: var(--space-2);
 }
 
-/* --- Owner message --- */
-
 .ag-owner {
   justify-self: end;
   display: grid;
@@ -443,8 +431,6 @@
   display: grid;
   gap: var(--space-2);
 }
-
-/* --- Agent message --- */
 
 .ag-agent {
   display: grid;
@@ -478,8 +464,6 @@
 .ag-cut-note {
   color: var(--dim);
 }
-
-/* --- Readable result card --- */
 
 .ag-result {
   background: var(--plate);
@@ -620,8 +604,6 @@
   rotate: 45deg;
 }
 
-/* Plan tasks inside result */
-
 .ag-plan-tasks {
   display: grid;
   gap: var(--space-2);
@@ -673,8 +655,6 @@
   border-radius: var(--round);
   padding: var(--space-hair) var(--space-2);
 }
-
-/* Checks & findings inside result */
 
 .ag-checks,
 .ag-findings {
@@ -741,8 +721,6 @@
   flex: 1 1 200px;
 }
 
-/* Generic key/value fallback */
-
 .ag-kv {
   display: grid;
   gap: var(--space-1);
@@ -784,8 +762,6 @@
   list-style: disc;
 }
 
-/* Raw JSON fold */
-
 .ag-raw {
   border-top: 1px solid var(--seam);
   padding-top: var(--space-2);
@@ -819,8 +795,6 @@
   white-space: pre;
 }
 
-/* --- Floating New messages button --- */
-
 .ag-fresh {
   position: absolute;
   bottom: 12px;
@@ -829,8 +803,6 @@
   z-index: 4;
   box-shadow: 0 8px 22px var(--shadow);
 }
-
-/* --- Footer: question panel, write box, or ended / God link --- */
 
 .ag-foot {
   flex: none;
@@ -960,8 +932,6 @@
   justify-items: center;
 }
 
-/* --- AgentList (quest Agents tab) --- */
-
 .ag-list-wrap {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1058,8 +1028,6 @@
   padding: 0 var(--space-1);
 }
 
-/* Earlier tries nested under a task */
-
 .ag-tries {
   border-top: 1px solid var(--seam);
   background: color-mix(in srgb, var(--ground) 55%, var(--plate));
@@ -1107,8 +1075,6 @@
   color: var(--ask);
   overflow-wrap: anywhere;
 }
-
-/* --- Phone and touch responsiveness --- */
 
 @media (max-width: 759px) {
   .ag-head {

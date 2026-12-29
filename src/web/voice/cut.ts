@@ -1,36 +1,28 @@
-/**
- * Pure 16 kHz speech detector and utterance cutter. No browser globals.
- * Learns the background noise spectrum, ignores steady noise (fan, car), clicks and breath,
- * catches soft speech, cuts at ~0.4 s pauses with ~0.2 s real sound before and after,
- * joins very short bits to the next utterance, gathers ~7 s per piece once wait() was called, and cuts continuous speech around 12 s
- * at the quietest dip with ~0.6 s of overlap.
- */
-
 export const CUT_RATE = 16_000
 import { FRAME_SAMPLES } from "../../wav.ts"
 export { FRAME_SAMPLES }
 
 const FFT_SIZE = 512
-const PRE_PAD_FRAMES = 10      // 0.2 s real sound before speech
-const POST_PAD_FRAMES = 10     // 0.2 s real sound after speech
-const PAUSE_FRAMES = 25        // 0.50 s pause triggers a cut for normal speech (avoids splitting brief mid-sentence commas)
-const SHORT_SPEECH_FRAMES = 50 // < 1.0 s of speech is a short bit (joins filler/clause fragments to the next utterance)
-const SHORT_PAUSE_FRAMES = 65  // wait up to 1.3 s to join a very short bit with the next speech
-const FULL_SPEECH_FRAMES = 350 // 7 s: what a patient cutter gathers before a short pause cuts
-const LONG_PAUSE_FRAMES = 100  // 2 s: a patient cutter cuts here however little was said
-const FORCE_TRIGGER_FRAMES = 620 // 12.4 s triggers a quietest-dip cut around 12 s
-const FORCE_SEARCH_START = 480   // search from 9.6 s
-const FORCE_SEARCH_END = 605     // search up to 12.1 s
-const OVERLAP_BEFORE_DIP = 20    // 0.4 s before dip
-const OVERLAP_AFTER_DIP = 10     // 0.2 s after dip -> 0.6 s total overlap
-const MIN_PIECE_VOICED = 7       // >= 140 ms of voiced/tonal speech to emit a piece
-const MIN_STRONG_VOICED = 4      // >= 80 ms of strong harmonic vowel periodicity rejects babble/crowd noise
-const MIN_SPEECH_RMS = 0.0022    // -53 dBFS floor: lets soft speech through, rejects silence
-const ZERO_FRAME_RMS = 0.0004    // ignore startup digital zeros from browser mic warmup when calibrating noise floor
-const MAX_UNVOICED_CONT = 10     // <= 200 ms of unvoiced consonants/tails before counting as pause
-const CONT_REL_FLOOR = 0.14      // continuation must stay within ~17 dB of the speaker's active voice RMS
-const ONSET_WINDOW = 8           // 160 ms onset confirmation window
-const ONSET_NEEDED = 5           // >= 100 ms voiced frames in 160 ms rejects clicks/taps
+const PRE_PAD_FRAMES = 10
+const POST_PAD_FRAMES = 10
+const PAUSE_FRAMES = 25
+const SHORT_SPEECH_FRAMES = 50
+const SHORT_PAUSE_FRAMES = 65
+const FULL_SPEECH_FRAMES = 350
+const LONG_PAUSE_FRAMES = 100
+const FORCE_TRIGGER_FRAMES = 620
+const FORCE_SEARCH_START = 480
+const FORCE_SEARCH_END = 605
+const OVERLAP_BEFORE_DIP = 20
+const OVERLAP_AFTER_DIP = 10
+const MIN_PIECE_VOICED = 7
+const MIN_STRONG_VOICED = 4
+const MIN_SPEECH_RMS = 0.0022
+const ZERO_FRAME_RMS = 0.0004
+const MAX_UNVOICED_CONT = 10
+const CONT_REL_FLOOR = 0.14
+const ONSET_WINDOW = 8
+const ONSET_NEEDED = 5
 
 export type CutPiece = {
   samples: Float32Array
@@ -40,9 +32,9 @@ export type CutPiece = {
 }
 
 export type FrameInfo = {
-  loudness: number // 0..1 smoothed perceptual level
-  speech: boolean  // true when frame looks like speech
-  allZero: boolean // true when every sample in the frame was literally 0
+  loudness: number
+  speech: boolean
+  allZero: boolean
 }
 
 type StoredFrame = {
@@ -52,8 +44,6 @@ type StoredFrame = {
   voiced: boolean
   strong: boolean
 }
-
-// --- Precomputed 512-point real FFT tables and 320-sample Hann window ---
 
 const HANN = new Float32Array(FRAME_SAMPLES)
 let HANN_SQ_SUM = 0
@@ -106,12 +96,11 @@ function fft512(re: Float32Array, im: Float32Array) {
   }
 }
 
-// 4 speech subbands covering 187.5 Hz .. 3625 Hz (31.25 Hz per bin):
 const BANDS: readonly [number, number][] = [
-  [6, 15],   // 187.5 .. 468.75 Hz (fundamental / F1)
-  [16, 30],  // 500 .. 937.5 Hz (F1)
-  [31, 56],  // 968.75 .. 1750 Hz (F1 / F2)
-  [57, 116], // 1781.25 .. 3625 Hz (F2 / F3)
+  [6, 15],
+  [16, 30],
+  [31, 56],
+  [57, 116],
 ]
 
 function subbandFlatness(power: Float32Array, from: number, to: number): { energy: number; sfm: number } {
@@ -129,9 +118,8 @@ function subbandFlatness(power: Float32Array, from: number, to: number): { energ
   return { energy: sum * SPEC_SCALE, sfm }
 }
 
-/** Normalized autocorrelation peak in 75..420 Hz on 2x decimated (8 kHz) samples. */
 function pitchPeriodicity(frame: Float32Array, decimated: Float32Array): number {
-  const n = FRAME_SAMPLES >> 1 // 160 samples at 8 kHz
+  const n = FRAME_SAMPLES >> 1
   let mean = 0
   for (let i = 0; i < n; i++) {
     const v = 0.5 * (frame[i * 2]! + frame[i * 2 + 1]!)
@@ -142,7 +130,6 @@ function pitchPeriodicity(frame: Float32Array, decimated: Float32Array): number 
   for (let i = 0; i < n; i++) decimated[i] = decimated[i]! - mean
 
   let best = 0
-  // Lags 19..106 at 8 kHz correspond to ~75 Hz..421 Hz.
   for (let lag = 19; lag <= 106; lag++) {
     const len = n - lag
     let num = 0, e0 = 0, e1 = 0
@@ -175,24 +162,20 @@ export class Cutter {
   private pending = new Float32Array(FRAME_SAMPLES)
   private pendingLen = 0
 
-  // Scratch buffers for FFT & autocorrelation (zero per-frame heap churn).
   private re = new Float32Array(FFT_SIZE)
   private im = new Float32Array(FFT_SIZE)
   private power = new Float32Array(FFT_SIZE / 2 + 1)
   private decimated = new Float32Array(FRAME_SAMPLES >> 1)
 
-  // Adaptive per-subband background noise floor (mean-square energy per band).
   private noiseBand = new Float64Array([1e-8, 1e-8, 1e-8, 1e-8])
   private calibrated = false
   private nonZeroFrames = 0
   private smoothLoudness = 0
 
-  // Sliding onset buffer (to require sustained voiced speech and reject clicks).
   private onsetBuf: StoredFrame[] = []
   private onsetVoiced = 0
   private preRing: StoredFrame[] = []
 
-  // Active utterance buffer.
   private active: StoredFrame[] = []
   private inSpeech = false
   private pauseFrames = 0
@@ -210,7 +193,6 @@ export class Cutter {
 
   private lastInfo: FrameInfo = { loudness: 0, speech: false, allZero: true }
 
-  /** Feeds arbitrary-length 16 kHz mono samples and returns any completed speech pieces. */
   push(input: Float32Array): { pieces: CutPiece[]; info: FrameInfo } {
     const pieces: CutPiece[] = []
     let offset = 0
@@ -251,10 +233,6 @@ export class Cutter {
     return voiced >= MIN_PIECE_VOICED && strong >= MIN_STRONG_VOICED
   }
 
-  /**
-   * Returns a preview of the currently active utterance if it has sustained speech,
-   * so the caller can send an `early=1` look after ~3 s without a pause.
-   */
   preview(): { samples: Float32Array; durationMs: number; overlapped: boolean } | undefined {
     if (!this.inSpeech || this.active.length === 0) return undefined
     if (!this.hasConfirmedSpeech()) return undefined
@@ -266,29 +244,21 @@ export class Cutter {
     }
   }
 
-  /**
-   * From now on gather longer pieces. Every piece is one request to a shared speech service,
-   * so only the opening words are cut at the first short pause.
-   */
   wait(): void {
     this.patient = true
   }
 
-  /** How long the current utterance has been quiet, or 0 while speaking and when idle. */
   pauseMs(): number {
     return this.inSpeech ? this.pauseFrames * 20 : 0
   }
 
-  /** Duration in ms of the currently active uncut speech segment, or 0 if idle. */
   activeDurationMs(): number {
     return this.inSpeech ? this.active.length * 20 : 0
   }
 
-  /** Flushes any remaining active speech on Stop. Never emits a piece without speech. */
   flush(): CutPiece[] {
     const pieces: CutPiece[] = []
     if (this.pendingLen > 0) {
-      // Zero-pad the final partial 20 ms frame and process it so the last syllable isn't lost.
       this.pending.fill(0, this.pendingLen)
       const frame = new Float32Array(this.pending)
       const startSample = this.totalSamples
@@ -297,7 +267,6 @@ export class Cutter {
       this.stepFrame(frame, startSample, pieces)
     }
 
-    // If an onset was building right at Stop with enough voiced frames, promote it.
     if (!this.inSpeech && this.onsetVoiced >= MIN_PIECE_VOICED && this.onsetBuf.length > 0) {
       this.beginActiveFromOnset()
     }
@@ -323,7 +292,6 @@ export class Cutter {
     return pieces
   }
 
-  /** Resets utterance buffers while keeping learned noise state. */
   private resetActive() {
     this.active = []
     this.inSpeech = false
@@ -344,7 +312,6 @@ export class Cutter {
 
   private stepFrame(frame: Float32Array, startSample: number, out: CutPiece[]): boolean {
 
-    // 1. Window + 512-pt FFT
     let sumSq = 0
     for (let i = 0; i < FRAME_SAMPLES; i++) {
       const s = frame[i]!
@@ -363,7 +330,6 @@ export class Cutter {
       this.power[k] = r * r + m * m
     }
 
-    // 2. Band energies & local spectral flatness
     let lowEnergy = 0
     for (let k = 1; k <= 5; k++) lowEnergy += this.power[k]!
     lowEnergy *= SPEC_SCALE
@@ -393,23 +359,16 @@ export class Cutter {
     const fullRms = Math.sqrt(sumSq / FRAME_SAMPLES)
     const weightedSfm = speechEnergy > 1e-18 ? weightedSfmNum / speechEnergy : 1
 
-    // 3. Pitch periodicity (only compute when energy is above silence floor)
     const periodicity = speechRms >= MIN_SPEECH_RMS * 0.6 ? pitchPeriodicity(frame, this.decimated) : 0
 
-    // 4. Voicing & noise structure checks
-    // Breath: unvoiced, high-frequency skewed, flat noise spectrum.
     const isBreathLike = highEnergy > coreEnergy * 0.75 && periodicity < 0.36 && weightedSfm > 0.38
-    // Low rumble (car engine, handling thump): heavy < 187 Hz, unvoiced flat spectrum.
     const isRumbleLike = lowEnergy > speechEnergy * 3.5 && periodicity < 0.36 && weightedSfm > 0.36
-    // Genuine single-speaker voice structure: strong harmonic pitch periodicity (vowels are 0.65..0.99,
-    // whereas multi-voice babble stays around 0.40..0.52) or sharp core formant peaks with pitch.
     const hasVoiceStructure =
       periodicity >= 0.56 ||
       (periodicity >= 0.44 && minCoreSfm <= 0.22) ||
       (weightedSfm <= 0.26 && coreEnergy > highEnergy * 1.8 && periodicity >= 0.36)
     const strongVoice = periodicity >= 0.62
 
-    // 5. Initialize / adapt per-subband noise floor (skip browser startup digital zero frames)
     const isNonZero = speechRms >= ZERO_FRAME_RMS
     if (isNonZero) this.nonZeroFrames++
     if (!this.calibrated && isNonZero) {
@@ -429,7 +388,6 @@ export class Cutter {
     }
     const snr = speechEnergy / Math.max(noiseSpeechEnergy, 1e-8)
 
-    // Loudness meter 0..1 (perceptual dB mapping of full/speech RMS)
     const meterRms = Math.max(speechRms, fullRms * 0.5)
     const targetLoud = meterRms <= 0.0012
       ? 0
@@ -439,7 +397,6 @@ export class Cutter {
       : this.smoothLoudness * 0.75 + targetLoud * 0.25
     if (this.smoothLoudness < 0.004) this.smoothLoudness = 0
 
-    // Frame classification
     const aboveFloor = speechRms >= MIN_SPEECH_RMS && (snr >= 3.2 || (maxBandSnr >= 5.0 && snr >= 2.0))
     const relFloor = this.inSpeech ? Math.max(MIN_SPEECH_RMS, this.activeSpeechRms * CONT_REL_FLOOR) : MIN_SPEECH_RMS
     const voiced = aboveFloor && !isBreathLike && !isRumbleLike && hasVoiceStructure && (!this.inSpeech || speechRms >= relFloor * 0.8)
@@ -452,9 +409,6 @@ export class Cutter {
       !isRumbleLike &&
       !isBreathLike
 
-    // Update adaptive noise floor:
-    // - Ignore exact startup zeros so initial Chrome/Safari mute frames never pin the floor to 1e-8.
-    // - Decay downward on quieter real frames; adapt upward on non-speech frames (and low-energy pause frames).
     const fastWarmup = this.nonZeroFrames <= 15
     const pauseLike = this.inSpeech && !voiced && speechRms < this.activeSpeechRms * 0.22
     if (isNonZero) {
@@ -472,7 +426,6 @@ export class Cutter {
 
     const stored: StoredFrame = { samples: frame, startSample, speechRms, voiced, strong }
 
-    // 6. State machine
     if (!this.inSpeech) {
       if (voiced) {
         this.onsetBuf.push(stored)
@@ -504,7 +457,6 @@ export class Cutter {
       return voiced
     }
 
-    // Currently in active speech:
     this.active.push(stored)
     const activeIdx = this.active.length - 1
     if (voiced || continuation) this.activeSpokenFrames++
@@ -528,8 +480,6 @@ export class Cutter {
       this.unvoicedRun++
     }
 
-    // Pause cut: at first ~0.5 s (~1.3 s for very short bits, so they join the next word). A patient
-    // cutter does that only once the piece is full enough, and otherwise needs a long pause.
     const isShort = this.activeVoicedFrames < SHORT_SPEECH_FRAMES && this.active.length < 75
     const pauseNeed = !this.patient ? (isShort ? SHORT_PAUSE_FRAMES : PAUSE_FRAMES)
       : this.activeSpokenFrames >= FULL_SPEECH_FRAMES ? PAUSE_FRAMES : LONG_PAUSE_FRAMES
@@ -546,12 +496,10 @@ export class Cutter {
         })
       }
       this.resetActive()
-      // Keep the remaining frames of the pause as pre-pad for the next utterance.
       this.preRing = tail.slice(-PRE_PAD_FRAMES)
       return false
     }
 
-    // Check continuous-speech cut around 12 s at the quietest dip with ~0.6 s overlap
     if (this.active.length >= FORCE_TRIGGER_FRAMES) {
       const dip = this.findQuietestDip(FORCE_SEARCH_START, Math.min(FORCE_SEARCH_END, this.active.length - 1))
       const emitEnd = Math.min(this.active.length, dip + OVERLAP_AFTER_DIP)
@@ -633,7 +581,6 @@ export class Cutter {
     this.onsetVoiced = 0
   }
 
-  /** Finds the quietest 60 ms (3-frame) dip in [from, to], preferring unvoiced frames between words. */
   private findQuietestDip(from: number, to: number): number {
     let bestIdx = Math.floor((from + to) / 2)
     let bestScore = Infinity
@@ -644,7 +591,6 @@ export class Cutter {
       const b = this.active[i]!
       const c = this.active[i + 1]!
       const avgRms = (a.speechRms + b.speechRms + c.speechRms) / 3
-      // Slightly penalize voiced frames so dips between words win over quiet vowels.
       const penalty = b.voiced ? 1.5 : 1.0
       const score = avgRms * penalty
       if (score < bestScore) {

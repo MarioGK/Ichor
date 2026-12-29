@@ -1,36 +1,19 @@
-// Includes gamifiedUI icons adapted to the Ichor grid. See vendor/gamifiedui-icons/NOTICE.
-/**
- * Extended pixel UI icons on a 36x36 grid for secondary screens:
- * Settings, History, Servers, Composer controls, Search filters, and Dev stats.
- * Shared command shapes are composed from ./icon-parts.ts.
- *
- * All UI shapes are rendered in a single colour. The k key cuts a hole.
- */
-
 import { pixelIcon } from "./pixel-icon.ts"
 import { COMMAND_ICONS } from "./icon-parts.ts"
 import { renderIcon, scalesPixels, uiIcon, UI_ICON_NAMES, type Shape, type SigilOpts, type UiIconName } from "./icons.ts"
 
 export type ExtendedUiIconName =
   | keyof typeof COMMAND_ICONS
-  // Navigation & panels (6)
   | "up" | "home" | "sidebar" | "expand" | "collapse" | "more"
-  // Game & destinations (6)
   | "judge" | "history" | "room" | "workspace" | "folder"
-  // Composer & media (7)
   | "mention" | "reply" | "quote" | "play" | "waveform-stop" | "upload" | "download"
-  // Quest & execution lifecycle (11)
   | "pause" | "resume" | "retry" | "start-anyway" | "decline"
   | "change-scope" | "tidy" | "improve" | "launch" | "schedule" | "queue"
-  // Editing & data hygiene (13)
   | "edit" | "trash" | "archive" | "restore" | "undo" | "save"
   | "copy" | "forget" | "note" | "pin" | "tag" | "link" | "export"
-  // Search & filter (5)
   | "filter" | "sort" | "scope-one" | "scope-all" | "calendar"
-  // People, access & audio (10)
   | "person" | "sign-in" | "sign-out" | "lock"
   | "shield" | "bell" | "bell-off" | "sound-on" | "sound-off" | "mic-off"
-  // Dev stats, infra & theme (20)
   | "model" | "cpu" | "rent-cloud" | "sleep" | "cost" | "gauge" | "branch"
   | "commit" | "diff" | "tests" | "round" | "repo" | "store"
   | "offline" | "refresh" | "theme-dark" | "theme-light" | "effects" | "alert" | "rank"
@@ -880,12 +863,10 @@ export const EXTENDED_UI_ICON_NAMES = Object.keys(EXTENDED_UI_SHAPES) as Extende
 export type AnyUiIconName = UiIconName | ExtendedUiIconName
 export const ALL_UI_ICON_NAMES: readonly AnyUiIconName[] = [...UI_ICON_NAMES, ...EXTENDED_UI_ICON_NAMES]
 
-/** Renders any of the extended 36x36 UI icons. */
 export function extendedUiIcon(name: ExtendedUiIconName, opts?: SigilOpts): string {
   return renderIcon("0 0 36 36", EXTENDED_UI_SHAPES[name], opts)
 }
 
-/** Unified lookup across all core + extended UI icons. */
 export function anyUiIcon(name: AnyUiIconName, opts?: SigilOpts): string {
   if (name in EXTENDED_UI_SHAPES) return extendedUiIcon(name as ExtendedUiIconName, opts)
   return uiIcon(name as UiIconName, opts)

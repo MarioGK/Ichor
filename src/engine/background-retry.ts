@@ -9,8 +9,6 @@ import { readableWorker } from "./worker-terminal.ts"
 
 let probe: string | undefined
 
-/** The missing push already cost a normal try. Only an independently attributed
- * command notification may account for a later completed turn. */
 export function commandRetry(p: Project, q: Kept, t: KeptTask, s: Server, d: ThreadShown) {
   const r = t.run, th = d.thread, msg = d.messages?.at(-1), claim = t.providerRecovery
   if (!r?.ended || !r.branch || r.server !== s.id || s.rented || !s.load?.online || !readableWorker(s, p) ||

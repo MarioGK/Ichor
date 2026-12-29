@@ -1,5 +1,3 @@
-/* Add a workspace content inside the shared game-kit Sheet. */
-
 .add-field {
   display: grid;
   gap: var(--space-1);
@@ -46,8 +44,6 @@
   width: 38px;
   height: 38px;
 }
-
-/* Result / fault card */
 
 .add-card {
   display: flex;
@@ -142,8 +138,6 @@
   color: var(--text);
   overflow-wrap: anywhere;
 }
-
-/* Repository list */
 
 .add-repos-wrap {
   display: grid;
@@ -243,14 +237,10 @@
   flex-wrap: wrap;
 }
 
-/* Without a GitHub key */
-
 .add-nokey {
   display: grid;
   gap: var(--space-1);
 }
-
-/* More choices fold */
 
 .add-more {
   border: 1px solid var(--seam);
@@ -319,8 +309,6 @@
   min-height: var(--tap);
 }
 
-/* Footer inside shared Sheet */
-
 .add-foot-inner {
   width: 100%;
   display: grid;
@@ -345,8 +333,6 @@
 .add-submit {
   min-width: 108px;
 }
-
-/* Phone & touch overrides */
 
 @media (max-width: 760px) {
   .add-actions {

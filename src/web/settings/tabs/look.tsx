@@ -13,7 +13,6 @@ const S = items({
   all: { name: "All effects", what: "Play each one, and see how often you really met it today.", help: "Each shows what it tells and where you meet it. Nothing happens to a real quest.", words: "sample test try preview moment play" },
 })
 const strengths = [["none", "None"], ["calm", "Calm"], ["strong", "Strong"], ["wild", "Wild"]] as const satisfies readonly (readonly [Strength, string])[]
-/** Reads it back, because a private window may keep nothing. */
 const keep = <K extends keyof Prefs>(k: K, v: Prefs[K]) => onDevice(() => savePrefs({ [k]: v }), () => (JSON.parse(localStorage.getItem("effects") ?? "{}") as Partial<Prefs>)[k] === v)
 
 function View() {

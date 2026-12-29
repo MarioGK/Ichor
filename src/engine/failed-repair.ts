@@ -34,8 +34,6 @@ function competing(q: Kept, t: KeptTask, r: Run) {
     (x.quest !== q.id && x.run?.thread === r.thread)))
 }
 
-// agents/sync keeps the launch stamp. tellRun replaces the task stamp on
-// every acknowledged send. Only the first repair send opens a task event.
 function orderedTurns(q: Kept, t: KeptTask, r: Run, owner: KeptTask) {
   const turns = verifiedRepairTurns(q, t, r, owner)
   const launch = turns?.[0], repair = turns?.find(x => x.kind === "repair")
@@ -50,8 +48,6 @@ function orderedTurns(q: Kept, t: KeptTask, r: Run, owner: KeptTask) {
       begun.model !== r.model || !Number.isSafeInteger(begun.at) || begun.at < repair.started ||
       begun.at > (turns[repair.ordinal]?.sent ?? r.ended!) ||
       turns.some(x => x.runId !== undefined && x.runId !== turnId(r, x.ordinal))) return
-  // Multiple additions can be delivered together. A words send still needs
-  // an addition in the history since the previous send, before this one.
   const history = q.events ?? []
   let previous = -1
   for (const turn of turns) {
@@ -71,12 +67,9 @@ function identity(p: Project, q: Kept, t: KeptTask, r: Run, owner: KeptTask, tur
   return digest([p.id, p.url, p.branch, q.id, q.n, q.at, q.commit, t.quest, t.id, t.n, t.title, t.model, t.files, t.after,
     t.branchRetry, t.role, t.together, t.tested, r.server, r.thread, r.model, r.branch, r.started, r.ended, r.seenCount, r.seen,
     owner.id, owner.n, owner.commit, owner.proved, owner.run?.started, owner.run?.ended, owner.run?.seen, owner.run?.seenCount,
-    // Keep the exact original digest for already sealed two-turn receipts.
     ...(turns ? [turns, r.heard, q.wordsCut, q.words, q.events?.filter(e => e.what === "added" || (e.what === "begun" && e.n === t.n))] : [])])
 }
 
-// Called only on the parsed done:false path, before settlement. Retain no text,
-// checkout path, URL or rental credentials in the task.
 export async function captureFailedRepair(p: Project, q: Kept, t: KeptTask, r: Run, text: string, why: string,
   pin?: (field: "writer" | "copy", hash: string) => Promise<KeptTask | undefined>, updatedAt?: string) {
   const s = get("server", r.server), owner = original(q, t, r)
@@ -124,8 +117,6 @@ export async function captureFailedRepair(p: Project, q: Kept, t: KeptTask, r: R
   const copy = await cleanRepair(s, p, r, author, owner.run.ended, runId, turns)
   if (!current() || !copy || copy.checkout !== createHash("sha256").update(th.worktreePath).digest("hex")) return
   if (turns) {
-    // cleanRepair independently reads the terminal answer for the checkout
-    // probe. Refuse a changed writer view on either side of that read.
     if (pin) {
       const saved = await pin("copy", digest(copy))
       if (!saved) return
@@ -169,7 +160,6 @@ while read -r tip; do
 done <<< "$WORK"
 echo @verified`
 
-// Check the persisted claim before recovery can supply defaults or replace its phase.
 export function matchingRepairClaim(t: KeptTask) {
   const c = t.providerRecovery as (KeptTask["providerRecovery"] & { failedRepair?: string }) | undefined
   const r = t.run, f = t.failedRepair
@@ -192,8 +182,6 @@ export async function inspectFailedRepair(p: Project, q: Kept, t: KeptTask): Pro
   return result.state === "blocked" ? { ...result, why: result.why + " Keep the refs and request a read-only ownership review." } : result
 }
 
-// Wait projection may inspect stored evidence synchronously. Only the full
-// inspection runs the remote read and can return verified clearance.
 export function inspectRepairRecords(p: Project, q: Kept, t: KeptTask): Inspection | (() => Promise<Inspection>) {
   const r = t.run, f = t.failedRepair, park = t.parked
   const evidence = t.repairEvidence

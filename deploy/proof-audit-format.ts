@@ -1,7 +1,3 @@
-/**
- * Sanitized plain-text formatter for `deploy/proof-audit.ts`.
- * Labels active and retired historical proof records separately and hides all secrets.
- */
 import { formatCacheSource, formatRunStatus } from "../src/proof-evidence.ts"
 import { hide } from "../src/secret.ts"
 import type {
@@ -82,7 +78,6 @@ function fmtStoredProofs(items: readonly AuditedStoredProof[]): string[] {
   return lines
 }
 
-/** Formats a proof audit report as sanitized plain text, separating active and retired historical records. */
 export function formatAuditReport(report: ProofAuditReport | GuestAuditReport): string {
   if (report.guest) {
     return hide(`Quest Q${report.quest.n} (${report.quest.state}) ${report.proofId}: ${report.summary}`)

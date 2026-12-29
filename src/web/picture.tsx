@@ -1,4 +1,3 @@
-/** One full-screen viewer for any picture in Ichor, with pinch/wheel/double-tap zoom and Mark over it. */
 import { Button } from "./game/kit.tsx"
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
 import { Icon } from "./icons.tsx"
@@ -27,7 +26,6 @@ type View = {
   stageH: number
 }
 
-/** Mount once in the app to show any picture opened via `openPicture(...)`. */
 export function Pictures() {
   const current = useSyncExternalStore(subscribePicture, openedPicture, () => null)
   useEffect(() => {
@@ -155,7 +153,6 @@ export function Picture({ src, name, type, caption, blob, onMark, onClose }: Pic
     onCloseRef.current()
   }, [])
 
-  // Open top-layer modal dialog and restore focus on close.
   useEffect(() => {
     prevFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     const d = dialogRef.current
@@ -169,7 +166,6 @@ export function Picture({ src, name, type, caption, blob, onMark, onClose }: Pic
     }
   }, [])
 
-  // Escape & focus trap when Mark is not open on top of Picture.
   useEffect(() => {
     if (marking) return
     const onKey = (e: KeyboardEvent) => {
@@ -188,7 +184,6 @@ export function Picture({ src, name, type, caption, blob, onMark, onClose }: Pic
     return () => removeEventListener("keydown", onKey, true)
   }, [marking, closeViewer])
 
-  // Validate URL, type and first bytes before loading <img>.
   useEffect(() => {
     const ac = new AbortController()
     setMarking(false)
@@ -219,7 +214,6 @@ export function Picture({ src, name, type, caption, blob, onMark, onClose }: Pic
     return () => ac.abort()
   }, [src, type, name, blob])
 
-  // Fit picture on load and stage resize.
   useLayoutEffect(() => {
     const stage = stageRef.current
     if (status !== "ready" || !stage || !imgSize.w || !imgSize.h) return
@@ -247,7 +241,6 @@ export function Picture({ src, name, type, caption, blob, onMark, onClose }: Pic
     return () => ro.disconnect()
   }, [status, imgSize.w, imgSize.h, applyTransform])
 
-  // Wheel / Ctrl+Wheel zoom and touch scroll/fling prevention.
   useEffect(() => {
     const stage = stageRef.current
     if (!stage || status !== "ready") return

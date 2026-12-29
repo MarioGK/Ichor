@@ -1,7 +1,6 @@
 import { needsLabel, type ScopeCounts } from "../counts.ts"
 import { CountUp } from "./kit.tsx"
 
-/** Keep each number beside its label, including when a narrow rail wraps. */
 export function NavigationCounts({ counts, surface }: {
   counts: Pick<ScopeCounts, "needsYou" | "running" | "waiting">
   surface: "menu" | "row" | "header" | "directory"

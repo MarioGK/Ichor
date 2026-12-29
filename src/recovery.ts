@@ -1,7 +1,5 @@
 import type { Quest, QuestHelp } from "./types.ts"
 
-/** Retry only identifiable transport failures. The stored attempt survives restarts and
- * uses the ordinary repair budget. Every repeat takes the diagnostic path. */
 export function reconnect(q: Quest, help: QuestHelp, now = Date.now(), incident?: string): QuestHelp | undefined {
   if (help.state !== "looking" || help.total || help.blocked || help.mustAsk || help.case || help.pending
     || help.after !== undefined || help.afterId !== undefined || help.forIchor || help.until !== undefined
@@ -24,7 +22,6 @@ function transportFailure(q: Quest) {
   return true
 }
 
-/** Only the stored single transport timer can be rechecked as a retry. */
 export function reconnectWait(q: Quest) {
   const h = q.help
   const last = h?.tried?.at(-1)
@@ -39,6 +36,5 @@ export function dueReconnect(q: Quest) {
 
 export function matchesReconnect(q: Quest, key: string | undefined) {
   const last = q.help?.tried?.at(-1)
-  // Timers written before the ledger did not store an incident key.
   return !!key && !!last && (!("incident" in last) || last.incident === key)
 }

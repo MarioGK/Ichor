@@ -1,4 +1,3 @@
-/** On an owned worker only. Use the configured origin by name. No URLs, keys, prompts or Git diagnostics in the reply. */
 import { gitRead } from "./git.ts"
 import { requireProof, sha256, stamp, type Approval } from "./rental-archive-proof.ts"
 import type { Project } from "./types.ts"

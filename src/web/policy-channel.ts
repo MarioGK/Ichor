@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react"
 import type { PolicyCommand, PolicyReply, PolicyView } from "../policy-protocol.ts"
 import { sendAdminFrame, watchAdminFrames } from "./admin-socket.ts"
 
-// One in-flight decision per panel. A reconnect can only inspect, never replay.
 export function usePolicies(actorId: string, project: string) {
   const [views, setViews] = useState<PolicyView[]>([])
   const [error, setError] = useState("")

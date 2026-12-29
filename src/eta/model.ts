@@ -1,4 +1,3 @@
-/** Weighted quantile tables, conditional survival math, and the workspace `etaModel`. */
 import type { Quest, Task } from "../types.ts"
 import { extractFacts } from "./timeline.ts"
 import {
@@ -32,8 +31,6 @@ function unionMs(intervals: Interval[]): number {
   for (let i = 0; i < intervals.length; i++) sum += intervals[i]![1] - intervals[i]![0]
   return sum
 }
-
-// --- Weighted quantile tables & conditional survival (proven glance.ts math) ---
 
 function interpPositive(a: number, b: number, frac: number): number {
   if (frac <= 0) return a
@@ -115,7 +112,6 @@ export function tableQuantile(t: Float64Array, p: number): number {
   return lo === hi ? t[lo]! : interpPositive(t[lo]!, t[hi]!, pos - lo)
 }
 
-/** Conditional remaining minutes given `elapsed` minutes already spent in a step (`E[T - e | T > e]`). */
 export function condRemaining(table: Float64Array, scale: number, elapsed: number, p: number): number {
   const n = table.length
   if (!n) return Math.max(1, elapsed * 0.3)
@@ -139,9 +135,6 @@ export function condRemaining(table: Float64Array, scale: number, elapsed: numbe
   return base
 }
 
-// --- THE ONE ETA MODEL (`etaModel` + `estimateEta`) ---
-
-/** Builds a workspace ETA model from delivered quests. Working time only; newer quests count more. */
 export function etaModel(
   quests: readonly Quest[],
   tasks: readonly Task[],
@@ -256,7 +249,6 @@ export function etaModel(
     if (f.planMinutes !== undefined) planDurs.push({ v: f.planMinutes, w })
     if (f.postPlanMinutes !== undefined) postPlanDurs.push({ v: f.postPlanMinutes, w })
 
-    // Per-task working durations (merged intervals for retried tasks, fast path for single-run).
     const singleDur = new Map<number, number>()
     let multiByN: Map<number, Interval[]> | undefined
     for (let j = 0; j < f.runs.length; j++) {
@@ -317,7 +309,6 @@ export function etaModel(
       if (o.briefLen > 0 && o.briefLen < 500) shortBriefDurs.push(sample)
     }
 
-    // Separate full Angel runs from short checks.
     const fullJRuns: number[] = []
     for (let j = 0; j < f.runs.length; j++) {
       const r = f.runs[j]!

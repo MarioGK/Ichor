@@ -1,4 +1,3 @@
-/** Pure model sets, routing example text, and model-name detection. Runs in browser and server. */
 import { familyOf, isThere, splitModel, type Family, type Pickable } from "./model-words.ts"
 import { savingSet } from "./saving-set.ts"
 import { FLASH_ANGEL, GLM_53_FAST } from "./model-list.ts"
@@ -85,7 +84,6 @@ function availableByFamily(list: readonly Pickable[]): Map<Family, Pickable[]> {
   return map
 }
 
-/** The best model that a server can run, of the first of these families that has one. */
 export function bestOf(families: readonly Family[], list: readonly Pickable[]): Pickable | undefined {
   const byFamily = availableByFamily(list)
   for (const family of families) {
@@ -95,7 +93,6 @@ export function bestOf(families: readonly Family[], list: readonly Pickable[]): 
   return undefined
 }
 
-/** Picks the wanted level if supported, else the nearest lower supported level; null when none fits. */
 function pickLevel(levels: readonly string[], wanted: string): string | undefined | null {
   if (!levels.length) return undefined
   const wantLower = wanted.toLowerCase()
@@ -151,7 +148,6 @@ function pickForTier(byFamily: Map<Family, Pickable[]>, spec: TierSpec): string 
   return undefined
 }
 
-/** Builds the three ready sets (Balanced, Best, Saving) using only models that are available. */
 export function sets(list: readonly Pickable[]): ModelSet[] {
   const byFamily = availableByFamily(list.filter(m => m.key !== GLM_53_FAST))
   const hasFlash = list.some(m => m.key === FLASH_ANGEL && isThere(m))
@@ -170,7 +166,6 @@ export function sets(list: readonly Pickable[]): ModelSet[] {
   return [...presets, savingSet(list)]
 }
 
-/** Shows what changes for each tier when applying a set to current workspace models. */
 export function changes(
   current: Partial<Record<Tier, string>>,
   set: ModelSet | Partial<Record<Tier, string>>,
@@ -185,7 +180,6 @@ export function changes(
   })
 }
 
-/** Example routing text tailored to the models available on the servers (at most 1000 characters). */
 export function example(list: readonly Pickable[]): string {
   const byFamily = availableByFamily(list)
   const hasNeon = !!byFamily.get("gemini-neon")?.length
@@ -216,7 +210,6 @@ const WORD_R = "(?![\\p{L}\\p{N}_])"
 const KEY_L = "(?<![\\p{L}\\p{N}_/.-])"
 const KEY_R = "(?![\\p{L}\\p{N}_/.-])"
 
-// Ambiguous words in Portuguese/English that only count when next to GPT.
 const BARE_FORBIDDEN = new Set(["sol", "terra"])
 
 const FAMILY_PATTERNS: readonly { family: Family; pattern: string }[] = [
@@ -257,14 +250,12 @@ function scan<T extends Pickable>(text: string, re: RegExp, priority: number, mo
   }
 }
 
-/** Finds available models named in a free text by human name, family name, or key. */
 export function named<T extends Pickable>(text: string, list: readonly T[]): T[] {
   if (!text || !list.length) return []
   const available = list.filter(isThere)
   if (!available.length) return []
   const byFamily = availableByFamily(available) as Map<Family, T[]>
 
-  // Sort available models so higher-ranked models win exact-name ties (e.g. claudeAgent before antigravity).
   const ordered = [...available].sort((a, b) => {
     const fa = familyOf(a), fb = familyOf(b)
     return rankCandidates(a, b, !!(fa && fb && fa === fb && CLAUDE_FAMILIES.has(fa)))
@@ -272,14 +263,12 @@ export function named<T extends Pickable>(text: string, list: readonly T[]): T[]
 
   const hits: Hit<T>[] = []
 
-  // Priority 3: exact key (with optional :level).
   for (const m of ordered) {
     if (!m.key) continue
     const re = new RegExp(`${KEY_L}${escapeRe(m.key)}(?::[\\w-]+)?${KEY_R}`, "giu")
     scan(text, re, 3, m, hits)
   }
 
-  // Priority 2: exact display name or model id / trailing segment.
   for (const m of ordered) {
     const cleanName = m.name.trim()
     if (cleanName && !BARE_FORBIDDEN.has(cleanName.toLowerCase())) {
@@ -298,7 +287,6 @@ export function named<T extends Pickable>(text: string, list: readonly T[]): T[]
     }
   }
 
-  // Priority 1: family aliases (resolve to newest available in family).
   for (const { family, pattern } of FAMILY_PATTERNS) {
     const best = byFamily.get(family)?.[0]
     if (!best) continue
@@ -306,7 +294,6 @@ export function named<T extends Pickable>(text: string, list: readonly T[]): T[]
     scan(text, re, 1, best, hits)
   }
 
-  // Resolve overlapping spans: higher priority first, then longer span, then earlier start.
   hits.sort((a, b) => b.priority - a.priority || (b.end - b.start) - (a.end - a.start) || a.start - b.start)
   const kept: Hit<T>[] = []
   for (const h of hits) {
@@ -325,7 +312,6 @@ export function named<T extends Pickable>(text: string, list: readonly T[]): T[]
   return out
 }
 
-/** Formats a Pickable with its default thinking level, if it has one. */
 export function defaultValue(m: Pickable): string {
   if (m.level && (!m.levels.length || m.levels.includes(m.level))) return `${m.key}:${m.level}`
   if (m.levels.length) {
@@ -335,7 +321,6 @@ export function defaultValue(m: Pickable): string {
   return m.key
 }
 
-/** Models named in text that are not yet in `allowed` (compared without level), with default levels. */
 export function missing(text: string, list: readonly Pickable[], allowed: readonly string[]): string[] {
   const have = new Set(allowed.map(a => splitModel(a).key).filter(Boolean))
   return named(text, list)

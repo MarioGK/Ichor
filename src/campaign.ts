@@ -1,8 +1,3 @@
-/**
- * Pure campaign and Leader-cutting logic: size limits, split parsing and validation,
- * campaign order allocation/shifting, chat summary lines, and prompt context for parts.
- * No store, no git, no engine.
- */
 import { makesNone } from "./leftovers.ts"
 import { hide } from "./secret.ts"
 import type { Quest, QuestState } from "./types.ts"
@@ -21,7 +16,6 @@ const fmtNum = (n: number) => n.toLocaleString("en-US")
 const cleanPath = (f: string) =>
   f.trim().replace(/\\/g, "/").replace(/^(\.\/)+/, "").replace(/^\/+/, "").replace(/\/+/g, "/").replace(/\/+$/, "")
 
-/** Same untrusted-text cleaning as readTasks / clean in src/quests.ts: trims, hides secrets, caps length. */
 export function cleanAgentText(x: unknown, max = 1_000): string {
   if (typeof x !== "string") return ""
   return hide(x.trim().slice(0, max * 2)).trim().slice(0, max)
@@ -45,7 +39,6 @@ function cutWord(text: string, max: number): string {
   return `${(sp > 0 ? head.slice(0, sp) : head).trimEnd()}…`
 }
 
-/** Unique normalized file paths across all tasks of a plan. */
 export function distinctFiles(tasks: readonly { files?: readonly string[] }[]): string[] {
   const seen = new Set<string>()
   for (const t of tasks) {
@@ -64,7 +57,6 @@ export type TooBig = {
   reasons: string[]
 }
 
-/** Returns details when a plan exceeds PARTS_MOST tasks or FILES_MOST distinct files; otherwise undefined. */
 export function tooBig(tasks: readonly { files?: readonly string[] }[]): TooBig | undefined {
   const taskCount = tasks.length
   const fileCount = distinctFiles(tasks).length
@@ -76,35 +68,29 @@ export function tooBig(tasks: readonly { files?: readonly string[] }[]): TooBig 
 
 export const REST_TITLE = /^Rest of quest \d+(?::|$)/i
 
-/** True when a quest title names a "Rest of quest" follow-up created by a cut. */
 export function isRestTitle(title = ""): boolean {
   return REST_TITLE.test(title.trim())
 }
 
-/** Automated quests (leftovers, whole-check repairs, urgent fault quests, and "Rest of quest" follow-ups) never spawn or split further. */
 export function isAutomatedQuest(q: Partial<Pick<Quest, "title" | "part" | "fault">>): boolean {
   return makesNone({ title: q.title ?? "", part: q.part }) || Boolean(q.fault) || isRestTitle(q.title)
 }
 
 export function singleQuest(text: string): boolean {
   const request = oneLine(text)
-  // Require a unit after “per” or “por”. “Per our agreement” and “por enquanto” still mean one quest.
   return /\b(?:do not split|don['’]t split|n[ãa]o divida)\b/i.test(request)
     || /\b(?:one (?:single )?|single )quest\b(?! (?:for each|per (?:topic|item|feature|task|outcome|ticket|request|edit))\b)/i.test(request)
     || /\buma (?:[uú]nica )?quest\b(?! (?:para cada|por (?:tema|t[oó]pico|item|recurso|tarefa|ticket|pedido|resultado))\b)/i.test(request)
 }
 
-/** Count the current quest as the first part and reuse any parts saved before a restart. */
 export function splitLimit(id: string, siblings: readonly Pick<Quest, "part">[]): number {
   return Math.max(1, SPLIT_MAX - siblings.filter(s => s.part?.from !== id).length)
 }
 
-/** A quest may be cut only during first planning (no done tasks, not replanned), never when automated, a rest follow-up, or already cut. */
 export function canCut(
   q: Pick<Quest, "part" | "replanned"> & Partial<Pick<Quest, "title" | "fault" | "words" | "sourceItems">> & { rest?: { quest?: number; pageOnly?: boolean }; isRest?: boolean },
   doneCount = 0,
 ): boolean {
-  // Collected leftovers, automated repairs/faults, rest follow-ups, and already-cut quests must not split into more quests.
   return !isAutomatedQuest(q)
     && (q.sourceItems?.length ?? 0) < 2
     && !q.words?.some(singleQuest)
@@ -116,7 +102,6 @@ export function canCut(
     && doneCount === 0
 }
 
-/** True when a Leader JSON answer is attempting a split instead of a normal plan. */
 export function hasSplit(raw: { split?: unknown; tasks?: unknown } | undefined): boolean {
   if (!raw || raw.split === undefined) return false
   if (Array.isArray(raw.split) && raw.split.length === 0 && Array.isArray(raw.tasks) && raw.tasks.length > 0) return false
@@ -124,11 +109,9 @@ export function hasSplit(raw: { split?: unknown; tasks?: unknown } | undefined):
 }
 
 export type SplitPart = {
-  /** 1-based position in the cut (1..k). */
   n: number
   title: string
   goal: string
-  /** Earlier 1-based positions only (< n), sorted and unique. */
   after: number[]
 }
 
@@ -141,7 +124,6 @@ export type SplitResult =
   | { ok: true; split: ParsedSplit }
   | { ok: false; problems: string[] }
 
-/** Validates and cleans a Leader's cut answer. Drops non-earlier `after` refs so cycles are impossible. */
 export function readSplit(raw: { campaign?: unknown; split?: unknown } | undefined, fallbackName = "", limit: number = SPLIT_MAX): SplitResult {
   if (!raw || !Array.isArray(raw.split)) {
     return { ok: false, problems: [`split: must be a list of ${SPLIT_MIN} to ${limit} parts`] }
@@ -153,7 +135,6 @@ export function readSplit(raw: { campaign?: unknown; split?: unknown } | undefin
   }
 
   const parts: SplitPart[] = []
-  // Maps earlier entries' declared `n` -> their 1-based position, so `after` can only reference earlier entries.
   const earlierPos = new Map<number, number>()
   const inspectCount = Math.min(entries.length, 20)
 
@@ -198,7 +179,6 @@ export function readSplit(raw: { campaign?: unknown; split?: unknown } | undefin
   return { ok: true, split: { campaign, parts } }
 }
 
-/** Next free order number in a campaign (1 when empty). */
 export function nextOrder(quests: readonly Pick<Quest, "campaign">[], campaignId: string): number {
   let max = 0
   for (const q of quests) {
@@ -207,11 +187,6 @@ export function nextOrder(quests: readonly Pick<Quest, "campaign">[], campaignId
   return max + 1
 }
 
-/**
- * Idempotent order shifts when a quest at `baseOrder` inside an existing campaign is cut into `count` parts.
- * Excludes the cut quest itself and any already-created sibling with `part.from === fromId`, so a restart
- * mid-cut never shifts later orders twice.
- */
 export function orderShifts(
   quests: readonly Pick<Quest, "id" | "campaign" | "part">[],
   campaignId: string,
@@ -238,10 +213,6 @@ function stateLabel(state: QuestState): string {
   return state
 }
 
-/**
- * Prompt section for quests that came from a Leader's cut (`q.part` is set).
- * Returns undefined for quests without `q.part` so their prompts stay unchanged.
- */
 export function campaignContext(
   q: Pick<Quest, "id" | "campaign" | "part" | "words">,
   others: readonly Pick<Quest, "id" | "n" | "title" | "state" | "campaign">[],
@@ -281,7 +252,6 @@ export function campaignContext(
   return lines.join("\n")
 }
 
-/** Two short chat lines describing a Leader's cut: what comes first, what then, with quest numbers. */
 export function splitChatMessage(
   campaignName: string,
   parts: readonly { n: number; title: string; after: readonly number[] }[],

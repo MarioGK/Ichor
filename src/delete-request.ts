@@ -1,4 +1,3 @@
-// Match the entire request. Never search quotes, agent output, cited text or the model's summary.
 export const command = /^delete (?:quest\s*#?\s*|q|#)([1-9]\d*)[.!]*$/i
 export const contextual = /^delete (?:this|the) quest[.!]*$/i
 

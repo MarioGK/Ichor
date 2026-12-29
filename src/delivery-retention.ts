@@ -1,6 +1,5 @@
 import type { Kept, KeptTask } from "./engine/kept.ts"
 
-/** A reservation excludes work from cleanup. It never identifies a disk, author, turn or revision as verified. */
 export type RetainedCheckouts = { threads: string[]; branches: string[]; titles: string[]; snapshots: string[] }
 
 export function checkoutReservations(held?: RetainedCheckouts) {
@@ -12,15 +11,12 @@ export function holdsBranch(branches: ReadonlySet<string> | undefined, value: un
   return typeof value === "string" && !!branches?.has(value.replace(/^refs\/heads\//, ""))
 }
 
-/** Only unfinished recovery attempts need a fallback when an exact rental receipt is unavailable. */
 export function uncertainCheckout(t: KeptTask) {
   return t.state !== "done" && !!(t.parked || t.workerStart || t.collisionRetry || t.providerRecovery || t.repairEvidence ||
     t.failedRepair || t.workerRepairs?.pickup || t.run?.ended && (t.role === "repair" || t.retryMerge || t.retryRun ||
       t.retryProof || t.why === "Not done in time."))
 }
 
-/** Take the exclusion list before hand delivery marks tasks done. A failed repair can borrow
- * an earlier task's branch and lose both its server and its parked record. Keep only recorded identities. */
 export function reserveCheckouts(q: Kept, pending: readonly KeptTask[], tasks: readonly KeptTask[]): RetainedCheckouts | undefined {
   const { threads, branches, titles, snapshots } = checkoutReservations(q.retainedCheckouts)
   const branch = (value?: string, base = false) => {
@@ -44,7 +40,6 @@ export function reserveCheckouts(q: Kept, pending: readonly KeptTask[], tasks: r
     }
   }
   if (!threads.size && !branches.size && !titles.size && !snapshots.size) return
-  // The original author and a later repair can have different thread ids.
   for (const r of [...q.agents ?? [], ...tasks.flatMap(t => [t.run, t.check, t.parked, t.sleepCopy, t.providerRecovery]),
     ...(q.lostTasks ?? []).flatMap(t => [t.run, t.check])]) {
     if (r?.thread && holdsBranch(branches, r.branch)) threads.add(r.thread)

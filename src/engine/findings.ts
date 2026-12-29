@@ -1,4 +1,3 @@
-/** What the Angel found: read, compared with the rounds before, counted. */
 import { alike } from "../leaders.ts"
 import type { Finding } from "../types.ts"
 import { AFTER_LIVE } from "../leftovers.ts"
@@ -110,7 +109,6 @@ export function readMissingAsked(raw: unknown): RawFinding[] {
     if (!item || typeof item !== "object") continue
     const rec = item as { of?: unknown; what?: unknown; there?: unknown; saw?: unknown; was?: unknown; plain?: unknown; live?: unknown }
     if (rec.there === true) continue
-    // It can only be seen once people use it, so it stops nobody: quest 74 was sent back four times for chats that cannot exist before it is live.
     const live = rec.live === true
     const what = clean(rec.what, FINDING_MAX)
     const saw = clean(rec.saw, FINDING_MAX)
@@ -143,7 +141,6 @@ export function askedUsable(raw: unknown, wishes: { n: number; text: string }[])
   return wishes.every(w => covered.has(w.n))
 }
 
-/** What failed in the text of a proof, without times and numbers: the parts of the check, else its lines of error, else the command. */
 export function failedParts(text: string): Set<string> {
   const lines = text.split("\n").map(l => l.trim())
   const same = (l: string) => l.replace(/\b[0-9a-f]{12,}\b/g, "").replace(/\d+(\.\d+)?/g, "#").replace(/\s+/g, " ").slice(0, 160).toLowerCase()
@@ -155,7 +152,6 @@ export function failedParts(text: string): Set<string> {
   return new Set(errors.length ? errors : [same(lines[0] ?? "")])
 }
 
-/** 0 when a proof failed over something that no earlier round failed over. Without this every failed check counts as the same old fault, and a quest gives up over three different ones. */
 export function proofWas(text: string, earlier: Finding[] | undefined): 0 | undefined {
   const now = failedParts(text)
   return (earlier ?? []).some(f => /^(\$ |Page: |Picture: )/.test(f.text) && [...failedParts(f.text)].some(p => now.has(p))) ? undefined : 0
@@ -191,7 +187,6 @@ export function applyFindings(
   const pushWish = (list: number[], ofN?: number) => { if (ofN !== undefined && !list.includes(ofN)) list.push(ofN) }
 
   for (const item of incoming) {
-    // A wish that only shows in use is a later one like any other. All else that was asked for and is missing is a must.
     if (item.asked && item.weight === "must") continue
     const norm = normFinding(item.text)
     if (!norm) continue

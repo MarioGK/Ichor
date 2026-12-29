@@ -1,8 +1,3 @@
-/**
- * Stuck-quest recovery by the workspace's God.
- * Writes full diagnostic context as files on the God's server (never in the prompt),
- * executes the God's decision safely and idempotently, and falls back to asking the owner.
- */
 export {
   clearedCaseHelp,
   fixChatId,

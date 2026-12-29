@@ -1,4 +1,3 @@
-/** When to use which of the subjects in subjects-b.ts. Apart from the drawings, so that those load only when one shows. */
 import type { SubjectForm } from "./subjects.ts"
 import type { SubjectBId } from "./subjects-b.ts"
 

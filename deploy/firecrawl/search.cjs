@@ -1,5 +1,3 @@
-// Runs inside the pinned Firecrawl image. Install its v2 search engine as the only
-// worker. No crawl API, browser, job storage, model credentials or admin routes.
 const { createServer } = require("node:http")
 const { createService, coreParts, run } = require("/app/dist/src/service")
 const { search } = require("/app/dist/src/search/v2")

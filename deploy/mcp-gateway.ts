@@ -1,4 +1,3 @@
-/** Opt-in, target-local probe. Only fixed labels and response shape leave this process. */
 import { existsSync, readFileSync } from "node:fs"
 import { mcpEndpointScript } from "../src/t3-mcp.ts"
 
@@ -45,7 +44,6 @@ function command(cmd: string[], t3: string) {
   return p.stdout.toString()
 }
 
-// End the read at the matching SSE event, even if the server keeps the stream open.
 async function reply(response: Response, sse: boolean, id: number) {
   if (!sse) return row(await response.json())
   const reader = response.body!.getReader(), decoder = new TextDecoder()
@@ -77,7 +75,6 @@ function hasRows(result: Row, key: string) {
 }
 
 async function probe(count: number, interrupt: boolean, timeout: number) {
-  // Keep the bearer on loopback even on hosts with an outbound proxy configured.
   process.env.NO_PROXY = process.env.no_proxy = "*"
   const t3 = executable()
   const url = command(["bash", "-uc", mcpEndpointScript + '\nprintf %s "$url"'], t3)

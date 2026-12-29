@@ -3,8 +3,6 @@ import { all } from "../store.ts"
 import { supportsTask } from "../task-dispatch.ts"
 import type { Project, Task } from "../types.ts"
 
-// Rank equal-length chains inside one quest only. Dispatch still checks
-// current eligibility and reserves the actual worker.
 export function scarcity(p: Project | undefined, attempts: (undefined | { task: Pick<Task, "id">; model?: string })[]) {
   if (!p) return
   const models = new Map<string, string>()

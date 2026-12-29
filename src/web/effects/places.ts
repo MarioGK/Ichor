@@ -1,4 +1,3 @@
-/** Target lookup, visibility checks, landmark extraction, and writing-area masks. */
 import type { Landmarks, MomentDetail, Place, Point } from "./types.ts"
 
 export type VisibleBox = {
@@ -8,7 +7,6 @@ export type VisibleBox = {
   area: number
 }
 
-/** Visible rectangle, clipped card rectangle, and scroll-area clip box inside viewport and scrolling ancestors. */
 export function visibleBox(el: Element | null | undefined, paneBottom?: number): VisibleBox | null {
   if (!el || !el.isConnected) return null
   if (typeof el.checkVisibility === "function" && !el.checkVisibility({ visibilityProperty: true })) return null
@@ -34,7 +32,6 @@ export function visibleBox(el: Element | null | undefined, paneBottom?: number):
       clipBottom = Math.min(clipBottom, f.bottom)
     }
   }
-  // Never paint over the mobile tab bar, even when the target is a full-pane element.
   if (paneBottom !== undefined) clipBottom = Math.min(clipBottom, paneBottom)
   else {
     for (const tabbar of document.querySelectorAll(".mn-phonebar, .tabbar")) {
@@ -42,7 +39,6 @@ export function visibleBox(el: Element | null | undefined, paneBottom?: number):
       if (tr.width > 0 && tr.height > 0) clipBottom = Math.min(clipBottom, tr.top)
     }
   }
-  // Keep the quest tabs outside the stage even when the whole page owns the target.
   if (el.matches(".questpage, .gq-page")) {
     const sr = el.querySelector(".qp-scroll, .gq-scroll")?.getBoundingClientRect()
     const pane = sr && sr.width > 0 && sr.height > 0 ? sr : r
@@ -119,12 +115,10 @@ export function findPlace(detail: MomentDetail): Place | null {
   }
   const first = look()
   if (!first) return null
-  // A card that moves to another group of the board is made anew: the effect goes with it.
   let el = first
   return { find: () => (el.isConnected ? el : (el = look() ?? el).isConnected ? el : null) }
 }
 
-/** Reads the Leader's sigil from `.face` inside the card (img src, Quest 2 svg <image> href, or inline svg as data: URL). */
 export function extractSigil(el: Element | null): string | undefined {
   if (!el) return undefined
   const face = el.querySelector(".face")
@@ -134,9 +128,7 @@ export function extractSigil(el: Element | null): string | undefined {
   if (img?.src) return img.src
   const svg = face instanceof SVGSVGElement ? face : face.querySelector("svg")
   if (svg) {
-    // Vacant leader placeholder has a dashed shield frame: no Leader sigil to draw.
     if (svg.querySelector("path[stroke-dasharray]")) return undefined
-    // Quest 2 <Face> embeds the sigil as an SVG <image href="...">; data:image/svg+xml blocks subresources, so use its href directly.
     const svgImg = svg.querySelector("image")
     if (svgImg) {
       const href = svgImg.getAttribute("href") ?? svgImg.getAttribute("xlink:href") ?? svgImg.href?.baseVal
@@ -156,7 +148,6 @@ export function extractSigil(el: Element | null): string | undefined {
   return undefined
 }
 
-/** Converts DOM landmarks inside a card into stage-local coordinates around `mid` scaled by `k`. */
 export function readLandmarks(
   el: Element | null,
   rect: DOMRect,
@@ -220,11 +211,9 @@ export function readLandmarks(
   }
 }
 
-/** Rectangles of writing areas that the effect canvas must never cover. */
 export function writingRects(): DOMRect[] {
   const rects: DOMRect[] = []
   const added = new Set<Element>()
-  // Always exclude visible chat composer boxes (`.write` and its enclosing form if any).
   for (const w of document.querySelectorAll(".write")) {
     const box = w.closest("form") ?? w
     if (added.has(box)) continue
@@ -234,7 +223,6 @@ export function writingRects(): DOMRect[] {
       rects.push(r)
     }
   }
-  // Exclude any focused text input/textarea/select/contenteditable and its enclosing `.write` or `form`.
   const active = document.activeElement
   if (active instanceof Element) {
     const field = active.closest(

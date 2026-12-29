@@ -1,4 +1,3 @@
-/** Install the stylesheet before publishing any of the controls, including the chat's HoldBar. */
 import css from "../cite.css" with { type: "text" }
 
 export { openCite } from "./cite-jump.ts"

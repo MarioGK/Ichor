@@ -1,4 +1,3 @@
-/** Small reusable UI primitives for the Game-HUD Quest Page. */
 import { memo, useEffect, useState } from "react"
 import { snippet } from "../../../reply.ts"
 import type { QuestEta, QuestStep } from "../../../status.ts"
@@ -78,7 +77,6 @@ export function RunElapsed({ run, now }: { run: Run; now?: number }) {
   return <span className="gk-num">{humanDuration(Math.max(0, (run.ended ?? live) - run.started))}</span>
 }
 
-/** Cleanup left-overs rendered cleanly with in-Ichor links only. */
 export function CleanLeftOver({
   q,
   guest,
@@ -124,7 +122,6 @@ export function CleanLeftOver({
   )
 }
 
-/** Step breakdown: Plan -> Build -> Check -> Angel -> Live. */
 export const StepBreakdown = memo(function StepBreakdown({
   stepList,
   questEta,

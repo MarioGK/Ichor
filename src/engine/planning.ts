@@ -1,4 +1,3 @@
-/** Step 1: the Leader plans. */
 import { absentPrompt, findAbsentFiles, isOpenQuest, planPaths, readWaits, splitWaitable } from "../absent.ts"
 import { closeQuestions, hear, unheard, wordsTotal } from "../ask.ts"
 import { PARTS_MOST, canCut, hasSplit, isAutomatedQuest, readSplit, splitLimit, tooBig } from "../campaign.ts"
@@ -37,7 +36,6 @@ import { buildOnBlockers, buildsOnWhy, holdBehind } from "./builds-on.ts"
 import { attemptKey, recoverWorker, workerSlot } from "./worker-start.ts"
 import { wakeQuest } from "../quests.ts"
 
-/** If the last ```json fence contains an object whose JSON.parse throws a SyntaxError, return its exact message. */
 export function jsonFenceSyntaxError(text: string): string | undefined {
   const starts = [...text.matchAll(/^[ \t]*```json[ \t]*\r?\n/gim)]
     .map(m => m.index + m[0].length)
@@ -60,7 +58,6 @@ export function jsonErrorPrompt(err: string): string {
   return `Your last JSON plan could not be parsed (JSON.parse error: ${err}). Fix the JSON syntax and resend the whole plan in a single \`\`\`json block.`
 }
 
-/** Quest numbers referenced in `waits` that already exist in this project and are delivered or closed. */
 export function closedWaits(
   raw: unknown,
   selfN: number,
@@ -107,7 +104,6 @@ export async function planning(p: Project, q: Kept) {
       const now = fresh(q)
       if (!("wait" in r) && (now?.leader?.thread === r.thread || now?.threads?.includes(r.thread))) return
       const pending = now?.workerStart
-      // A proven empty lookup clears its own intent before reporting the queue.
       if (pending?.token !== token && (pending || !("wait" in r) || r.wait !== WORKER_QUEUE)) return
       if (!now || !workerSlot(p, q).current() || planBlockers(now).length) {
         if (!("wait" in r) && !pending && !token) return halt(r)
@@ -139,7 +135,6 @@ export async function planning(p: Project, q: Kept) {
       if (!cleared) return
       q = cleared
     }
-    // Before there are tasks, nothing on this branch counts. When replanning, keep the finished work on the quest branch.
     stepEvent(q, "branch")
     const mergeMain = keepBranch && (waitedBeforePlan || !!q.after?.length)
     const made = await git(p, keepBranch
@@ -260,10 +255,8 @@ fi`
     if (!active.length) return false
     const excessive = explicit && active.filter(h => !named.has(h.quest)).length > WAITS_MOST
     const { wait: waitNums, cannot } = excessive ? { wait: [], cannot: active } : splitWaitable(cur, active, projectQuests, buildsOnNumbers)
-    // The queue already holds builders for named work. Keep a plan that acknowledges it.
     if (explicit && !cannot.length && waitNums.every(n => named.has(n)) && Array.isArray(a.tasks) && a.tasks.length) return false
     if (waitNums.length) {
-      // A waits-only answer must also hold the next Leader, even if the prerequisite has a plan.
       const after = [...new Set([...(cur.after ?? []), ...waitNums])].sort((a, b) => a - b)
       const putAside = move(cur, { after, leader: undefined, absentAsked: undefined, cutAsked: undefined, retryShorter: undefined, state: "planning", why: undefined })
       if (putAside) void settle(r)
@@ -274,7 +267,6 @@ fi`
     }
     return false
   }
-  // absentAsked limits correction messages, not the waits a corrected answer can name.
   if (Array.isArray(a.waits)) {
     const projectQuests = all("quest").filter(o => o.project === p.id)
     const openSet = new Set(projectQuests.filter(o => o.id !== now.id && isOpenQuest(o)).map(o => o.n))
@@ -357,7 +349,6 @@ fi`
   const smaller = requestedCut && (canAutoCut(now) || makesNone(now) || !!now.rest?.pageOnly || now.rest?.quest !== undefined)
   if (requestedCut && !smaller && (a.rest || (Array.isArray(a.movedFindings) && a.movedFindings.length)))
     return unusable(now, "leader", r, { ...l, why: "Keep all remaining work on this quest." }, "The plan moved work to a new quest")
-  // A retry of a failed implementation can still cover the whole wish with replacement tasks.
   const retry = smaller && now.replanned && existing.some(t => t.state === "stuck") && tasks.length &&
     !now.findings?.some(f => f.open) && a.rest === undefined && a.movedFindings === undefined && a.restWait === undefined
   const cut = smaller ? readCut(now, a) : undefined
@@ -381,7 +372,6 @@ fi`
   }
   const all_ = [...(keepBranch ? doneTasks : []), ...tasks]
   const reviewOnly = reviewDecision(now, all_) ?? false
-  // Several looked side by side: one more reads all of it and gives one answer.
   if (reviewOnly && all_.filter(t => !all_.some(o => o.after.includes(t.n))).length > 1) {
     const join = {
       n: Math.max(highestTask(now, existing), ...tasks.map(t => t.n)) + 1,
@@ -411,10 +401,8 @@ fi`
   if (hourRest && !canAutoCut(latest) && latest.rest?.quest === undefined && !latest.rest?.pageOnly && !makesNone(latest))
     return unusable(latest, "leader", r, { ...l, why: 'Automatic "Rest of quest" follow-ups are off; plan the full remaining wish here without "rest".' }, 'The plan moved work to "rest"')
   if (cut) applyCut(p, latest, cut, all_.map(t => t.title))
-  // A restart between individual task saves must never classify a partial mixed plan.
   if (latest.reviewOnly === undefined) latest = writeQuest(fresh(latest) ?? latest, { reviewOnly })
   const existingNow = tasksOf(latest)
-  // Before the unfinished parts go: what their checks said is kept with the cut.
   const scope = cut ? cutScope({ tasks: existingNow, keep: texts(a.keep, 200, 2_000), tests: texts(a.tests, FINDINGS_MAX, FINDING_MAX), had: fresh(latest)?.proofs, before: latest.scope }) : undefined
   const scoped = scope ? scopeChange(fresh(latest) ?? latest, scope, existingNow) : undefined
   for (const t of existingNow) if (t.state !== "done") {
@@ -437,14 +425,12 @@ fi`
     hard: Math.min(5, Math.max(1, Math.round(Number(a.hard)) || 1)),
   }
   const ask = a.ask === true
-  // Scouts change nothing, so their files hold up nobody.
   const multi = isMultiRepo(p)
   const files = reviewOnly ? [] : [...new Set([...(keepBranch ? latest.files ?? [] : []), ...tasks.flatMap(t => t.role === "scout" ? [] : t.files.map(f => scopedFile(taskRepo(p, t), f, multi)))])]
   const nextState: QuestState = ask ? "asking" : "working"
   const nextLeader = over(r, l.link)
   const storedTasks = tasksOf(latest)
   const resuming = nextState === "working" && (latest.began !== undefined || hasBegun(latest, storedTasks)) && !hasLiveAgent({ ...latest, leader: nextLeader }, storedTasks)
-  // Use the answer before task renumbering and moving findings change what a replay sees.
   const planId = hash(JSON.stringify([r.thread, r.started, a.tasks, a.summary, a.tests, a.ask, a.judge, a.rest, a.movedFindings, a.restWait]))
   const next = move(latest, { ...scoped, leader: nextLeader, absentAsked: undefined, cutAsked: undefined, plan, files, helped: texts(a.helped, 8, 60), advice: undefined, ...(latest.godNote?.step === "plan" && { godNote: undefined }), state: nextState, ...(nextState === "working" && latest.ready === undefined && { ready: Date.now() }), ...(resuming && { resuming: true }), why: undefined, tries: 0 }, ...closeWait(latest), ...planned(latest, planId))
   if (!next) return

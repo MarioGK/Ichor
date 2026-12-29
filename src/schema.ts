@@ -1,4 +1,3 @@
-/** The collections at TerraScale. What is searched or sorted there has a field; the rest of a document travels with it. */
 import { defineCollection, field } from "@terrascale/sdk"
 import type { Kind } from "./types.ts"
 

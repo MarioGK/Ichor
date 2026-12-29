@@ -17,7 +17,6 @@ export function isSeen(body: unknown): body is EtaSeen {
     && typeof text === "string" && text.length > 0 && text.length <= MAX_SENTENCE
 }
 
-/** The authenticated caller supplies the channel and workspace scope. Only the formatter supplies evidence. */
 export async function observeEta(body: unknown, source: "page" | "cli" | "api", project?: string): Promise<boolean> {
   if (!isSeen(body)) return false
   const q = get("quest", body.quest)
@@ -32,11 +31,9 @@ export async function observeEta(body: unknown, source: "page" | "cli" | "api", 
   const live = !!workspace.live
   const history = usual(peers, allTasks, q.project, { live })
 
-  // A report can cross one formatter tick in transit. Keep the presentation from the matching tick.
   for (const now of [at, at - ETA_STEP_MS]) {
     const forecast = eta(q, tasks, history, { now, live, archived: !!workspace.archived })
     const full = body.form === "full"
-    // Other pages and earlier clients still use the original approval wording.
     const est = source === "page" && full && body.text !== forecast?.text ? startEstimate(forecast) : forecast
     if (!est?.known) continue
     if (body.text !== (full ? est.text : est.short)) continue

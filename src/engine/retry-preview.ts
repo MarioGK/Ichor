@@ -31,7 +31,6 @@ export function retryWork(q: Kept, tasks: KeptTask[]) {
   }
 }
 
-/** Classify only unfinished tasks. Re-read the task before applying this decision. */
 export function retryTask(t: KeptTask, stuck: boolean, parkWork = false) {
   if (t.state === "running" && stuck) return { kind: "running" } as const
   if (t.workerStart) return { kind: "pending", state: "waiting" } as const
@@ -68,7 +67,6 @@ function label(n: number, title?: string) {
   return "Task " + n + (safe ? " · " + (safe.length > 70 ? safe.slice(0, 69) + "…" : safe) : "")
 }
 
-/** All inputs are snapshots. Only projected titles and visible questions reach the copy. */
 export function retryPreview(p: Project, q: Kept, tasks: KeptTask[], shown: Quest,
   titles: Map<string, string>, viewer: string, into?: Quest, wait?: string): RetryPreview {
   const kept: string[] = [], repeat: string[] = [], protectedWork: string[] = []
@@ -147,10 +145,8 @@ export function retryPreview(p: Project, q: Kept, tasks: KeptTask[], shown: Ques
     if (recovery || voice || (!delivery && active.has(item.thread))) protectedWork.push(name)
     else repeat.push(item.state === "open" ? "Close question " + item.n : name + " will be marked sent")
   }
-  // Repository-only completion records delivery locally. No other route has a firm incremental quote.
   const extraUsd = delivery === "repository" ? 0 : null
   const result = { kept, repeat, protected: protectedWork, extraUsd }
-  // Do not include raw private worker identities or question data in the response.
   const confirmation = createHash("sha256").update(JSON.stringify([
     viewer, questConfirmation(shown, p), result, p.branch, p.live, p.push, p.peopleRev,
     q.outcomeId, q.n, q.starts, q.tip, q.joined, into?.id, into?.state, joinedAddition(q, into), q.pushed, q.voiceHold,

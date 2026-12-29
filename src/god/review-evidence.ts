@@ -9,8 +9,6 @@ import { explicitRefs, separateRequest } from "./refinement.ts"
 import { aboutQuestOf, close, type Note } from "./shared.ts"
 import { validSource } from "./targets.ts"
 
-// Only an explicit report about an existing check can bypass the God's
-// normal choice between steering and making a separate follow-up.
 function failureReport(text: string, n: number) {
   if (!/\b(?:no (?:change in scope|scope changes?|new scope)|existing (?:requirements?|wishes|scope|checks?|tests?))\b/i.test(text)) return false
   if (!/\b(?:exit(?:ed)?(?: code)?[ :=]+[1-9]\d*|(?:tests?|checks?|assertions?|build) (?:failed|fails|timed out)|reproducible failure)\b/i.test(text)) return false
@@ -25,8 +23,6 @@ export function routeReviewEvidence(p: Project, m: Note) {
   if (!q || q.state !== "judging" || q.short || q.judge?.ended || (q.passed && !q.judge) ||
       q.help?.question || q.questions?.some(x => x.state === "open") ||
       !failureReport(m.text, q.n)) return
-  // The current Angel hears new words before its verdict is accepted. A
-  // replacement Angel also gets them in its initial prompt. Never edit the goal.
   const text = `Reported failure. Verify independently against the existing wishes.\n${m.text}`
   const next = writeQuest(q, {
     ...withWord(q, text),

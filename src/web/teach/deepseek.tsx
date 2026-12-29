@@ -35,7 +35,6 @@ function catalogIssue(read: ServerCatalog | undefined, now: number) {
   if (now - read.goodAt >= CATALOG_FRESH_MS) return "Stale catalog"
 }
 
-// Match Party placement and serverHeadroom in servers.ts. A listing never reserves a place.
 function blocked(s: Server, now: number) {
   if (!s.on) return "Disabled"
   if (!workerRole(s)) return "Gods and Angels only"
@@ -47,7 +46,6 @@ function blocked(s: Server, now: number) {
   if (memoryHeadroom(l) < AGENT_GB || (l.diskGb ?? Infinity) < 8) return "Low memory or disk"
 }
 
-// Read the same status as catalog.canRun without registering a wish for a probe.
 function rentedIssue(s: Server, key: string) {
   if (!s.rented) return
   if (!rentedCan(key)) return "Unavailable on rented servers"

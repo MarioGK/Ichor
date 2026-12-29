@@ -1,4 +1,3 @@
-/** Advisory file locks of the system (flock). They end with their process, also after a crash, so none is ever stale. Only Bun and Node built-ins. */
 import { dlopen } from "bun:ffi"
 import { closeSync, fstatSync, ftruncateSync, mkdirSync, openSync, readFileSync, statSync, writeSync } from "node:fs"
 import { dirname } from "node:path"
@@ -17,16 +16,13 @@ function load() {
 
 export type Lock = { free(): void }
 
-/** Takes the lock, or gives undefined when somebody has it. The file stays: removing it would let two in. */
 export function tryLock(file: string, note = `process ${process.pid}`): Lock | undefined {
   flock ??= load()
   mkdirSync(dirname(file), { recursive: true })
   const fd = openSync(file, "a+")
   let mine = false
   try {
-    // Somebody may have cleared the folder in between. A lock on a file that is gone keeps nobody out.
     if (flock(fd, EXCLUSIVE_NOW) !== 0 || statSync(file, { throwIfNoEntry: false })?.ino !== fstatSync(fd).ino) return
-    // Only for people to read. The lock itself decides.
     ftruncateSync(fd)
     writeSync(fd, `${note}\n`)
     mine = true
@@ -37,7 +33,6 @@ export function tryLock(file: string, note = `process ${process.pid}`): Lock | u
 
 export class Busy extends Error {}
 
-/** Waits up to `patience` ms, then throws Busy and names the holder. */
 export async function lock(file: string, note: string, patience: number, waiting?: () => void): Promise<Lock> {
   if (!Number.isFinite(patience) || patience < 0) throw new RangeError("Invalid compiler wait time")
   for (const began = Date.now(); ; await Bun.sleep(100)) {

@@ -4,7 +4,6 @@ import type { QuestLookup } from "./use-older-quest.ts"
 
 const icon = <img src={mark} alt="" width={40} height={40} />
 
-/** Stands where the quest would be: on its way, not loaded, or gone. */
 export function QuestMissing({ lookup = { state: "missing" }, backLabel, onBack }: {
   lookup?: QuestLookup
   backLabel: string

@@ -1,10 +1,5 @@
 import { startEstimate } from "../../status/eta.ts"
 import { reviewed } from "../../quest-confirmation.ts"
-/**
- * Game-HUD Quest Page entry & barrel (src/web/game/quest.tsx).
- * Split into focused modules under ./quest/* while keeping all public exports intact
- * and route CSS deferred inside this lazy chunk (checked by deploy/tests/route-styles.ts).
- */
 import { releaseMove } from "../../notice.ts"
 import agentCss from "../agent.css" with { type: "text" }
 import questCss from "./quest.css" with { type: "text" }
@@ -56,7 +51,6 @@ import type { TaskChangeCount } from "../tasks.tsx"
 import { go, isShortCheck, over, WorkspaceLogo } from "../ui.tsx"
 import { extractJudgeRounds, otherShots, shouldShowJudgeFight, type FightCiteOpen, type TryTarget } from "./fight.tsx"
 import { modelFromMove, questGlance } from "./glance.ts"
-// Keep GoLiveCard referenced here (deploy/tests/golive-card.ts checks this file).
 export { GoLiveCard } from "./golive.tsx"
 import { Button, formatMs, Glyph, pushToast, useClock, useSlowClock } from "./kit.tsx"
 import { later } from "./later.tsx"
@@ -454,8 +448,6 @@ export function QuestPageView({
     : undefined
   const eligibleForGoal = !guest && !!me && !q.may && isOwner(me)
     && !q.joined && !q.reviewOnly && !q.report && !q.undo && !q.backWanted && q.state !== "stopped"
-  // Mounted once per eligible quest view; endpoint enforces global owner access and clears state on 401/403/404.
-  // Passes overrideNow (not frozen clockNow) so refresh scheduling stays controllable.
   const releaseGoalSection = eligibleForGoal ? (
     <ReleaseGoal
       questId={q.id}
@@ -541,7 +533,6 @@ export function QuestPageView({
   )
 }
 
-/** Connected drop-in QuestPage using granular Zustand selectors. */
 export function QuestPage({ project, questId, target, backTo, backLabel, backShort }: {
   project?: Project; questId: string; target?: string; backTo: string; backLabel: string; backShort: string
 }) {

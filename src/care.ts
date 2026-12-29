@@ -1,8 +1,3 @@
-/**
- * The nightly care of a workspace. "tidy" joins doubles and drops what is outdated, "improve" reviews quest history
- * and proposes at most three changes: Leader skills/memory (applied with Undo) or setting/Ichor suggestions (cards in chat).
- * The agent only says what to change. Ichor checks everything, drops what cannot be checked, and never applies suggestions by itself.
- */
 import { activityTask } from "./agents/delivered-activity.ts"
 import { canRun, modelList } from "./catalog.ts"
 import { checkCutChange, CUT_PATH, cutRows, formatCutSection } from "./cut.ts"
@@ -72,12 +67,10 @@ const owners = (p: Project): Owner[] => [
 ]
 function ofProject(p: string, kind: Care) {
   const list = all("routine").filter(r => r.project === p && r.kind === kind)
-  // Multiple Run now requests can finish in one millisecond. Prefer the last insertion on ties.
   if (kind === "threads") list.reverse()
   return list.sort((a, b) => b.at - a.at)
 }
 
-/** Keep the newest 40 per kind and workspace, plus outstanding work and its evidence. */
 export function pruneRoutines(project: string, kind: Care) {
   const list = ofProject(project, kind).filter(r => !r.lifecyclePending)
   if (list.length <= MAX_ROUTINES) return
@@ -97,7 +90,6 @@ const QUEST_BUSY: Partial<Record<string, string>> = {
   going: "is going live",
 }
 
-/** Returns a plain reason why the workspace is not quiet, or undefined when it is ready for care. */
 export function idle(p: Project, opts?: { force?: boolean }): string | undefined {
   const cur = get("project", p.id) ?? p
   const turns = [cur.god, cur.memberGod]
@@ -116,11 +108,9 @@ export function idle(p: Project, opts?: { force?: boolean }): string | undefined
   return undefined
 }
 
-/** Why there is nothing to do, or nothing. */
 export function nothing(p: Project, kind: Care) {
   if (kind === "tidy") {
     const peek = peekFolderForTidy(p)
-    // When the folder is configured but not yet synced into cache, defer to start() so it can refresh first.
     if (peek.state === "unloaded") return undefined
     const listOwners = owners(p)
     const hash = tidyHash(buildTidyPrompt(listOwners, peek.files))
@@ -132,8 +122,6 @@ export function nothing(p: Project, kind: Care) {
   return hasNewSources(p) ? undefined : NOTHING_TO_LEARN
 }
 
-// --- What the agent is asked ---
-
 function clipSection(text: string, max: number): string {
   if (text.length <= max) return text
   return `${text.slice(0, Math.max(0, max - 12)).trimEnd()}\n…(trimmed)`
@@ -144,7 +132,6 @@ function historyReport(p: Project, max: number): string {
   const h = history(quests, all("task"), p.id)
   let out = tell(h)
   if (out.length <= max) return out
-  // Keep Comparison, Legend and Reasons intact by showing fewer quest rows.
   for (let n = Math.min(h.quests.length, 40); n >= 0; n = n > 10 ? n - 5 : n - 1) {
     out = tell({ ...h, quests: h.quests.slice(0, n) })
     if (out.length <= max) return out
@@ -199,8 +186,6 @@ export function ask(p: Project, kind: Care): string {
   }
   return buildImproveMessage(p, collectSources(p))
 }
-
-// --- What is taken from the answer ---
 
 const list = (x: unknown) => (Array.isArray(x) ? x.slice(0, 100) : []) as any[]
 const short = (text: string) => (text.length > 120 ? `${text.slice(0, 119)}…` : text)
@@ -265,7 +250,6 @@ function improve(p: Project, r: Routine, a: any, ctx?: LessonContext) {
       const now = next.get(o.id) ?? o
       const old = now.skills.find(s => same(s.name, name))
       if (old?.text === text || (!old && now.skills.length >= SKILLS)) continue
-      // A changed skill has to be tried again.
       const skill: Skill = { id: old?.id ?? newId(), name, text, from: fromText, tried: 0, at: Date.now() }
       next.set(o.id, { ...now, skills: old ? now.skills.map(s => s === old ? skill : s) : [...now.skills, skill] })
       changes.push(`${o.name}: ${old ? "changed" : "new"} skill "${name}" (${reason})`)
@@ -337,7 +321,6 @@ function improve(p: Project, r: Routine, a: any, ctx?: LessonContext) {
   return { changes, next: [...next.values()], suggestions, cut }
 }
 
-/** Memory and skills only: the rest of a document is never taken from the agent. */
 function put(kind: "project" | "leader", id: string, parts: { memory?: Memory[]; skills?: Skill[] }) {
   const doc = get(kind, id)
   if (!doc) return
@@ -455,7 +438,6 @@ async function applyTidy(p: Project, r: Routine, a: object, ctx?: FolderTidyCont
   }
 }
 
-/** The same content. That a note was used or a skill tried since does not count as a change. */
 const content = (x: (Memory | Skill)[]) => JSON.stringify(x.map(i => [i.id, "name" in i ? i.name : "", i.text]))
 
 function computeMemoryUndoParts(r: Routine) {
@@ -464,7 +446,6 @@ function computeMemoryUndoParts(r: Routine) {
     const now = get(kind, part.id) as { memory?: Memory[]; skills?: Skill[] } | undefined
     if (!now || (part.memory && content(now.memory ?? []) !== content(part.memory.after)) || (part.skills && content(now.skills ?? []) !== content(part.skills.after)))
       throw new Error("It cannot be taken back: the memory or the skills have changed since.")
-    // What happened to a note or skill since, such as a use, stays.
     const backMem = (old: Memory[], cur: Memory[]) => old.map(o => {
       const c = cur.find(x => x.id === o.id && x.text === o.text)
       return c?.used !== undefined ? { ...o, used: c.used } : o
@@ -478,7 +459,6 @@ function computeMemoryUndoParts(r: Routine) {
 }
 
 async function undoWithFolder(r: Routine): Promise<Routine> {
-  // Pre-validate memory/skills before touching the folder so a memory conflict never leaves a half-reverted state.
   if (r.undo?.length) computeMemoryUndoParts(r)
 
   const st = home.status()
@@ -499,10 +479,6 @@ async function undoWithFolder(r: Routine): Promise<Routine> {
   return save("routine", { ...freshR, state: "undone", undoneAt: Date.now() })
 }
 
-/**
- * Takes back a done routine. Runs synchronously and returns `Routine` when there is no folder save
- * (matching legacy sync callers); returns `Promise<Routine>` when reverting a folder save first.
- */
 export function undo(routine: Routine | string): Routine {
   const r = get("routine", typeof routine === "string" ? routine : routine.id)
   if (!r || r.state !== "done" || (!r.undo?.length && !r.folder?.save)) throw new Error("There is nothing to take back here.")
@@ -531,11 +507,8 @@ export function undo(routine: Routine | string): Routine {
   return save("routine", { ...r, state: "undone", undoneAt: Date.now() })
 }
 
-// --- The run ---
-
 const update = (r: Routine, change: Partial<Routine>) => save("routine", { ...(get("routine", r.id) ?? r), ...change })
 
-/** Own servers only: care is never worth renting a machine. */
 export function ownServer(p: Project) {
   const own = all("server").filter(s => !s.rented && allowed(p, s) && room(s) > 0)
   if (!own.length) return
@@ -543,7 +516,6 @@ export function ownServer(p: Project) {
   return "full" in s ? undefined : s
 }
 
-// Keep the real scheduler, storage barriers and model selection in transport tests.
 export const careTransport = {
   start: t3.start, find: t3.findRoutineLaunch, look: t3.look, settle: t3.settle,
   delay: () => Bun.sleep(LOOK_MS),
@@ -558,7 +530,6 @@ function eligibleOwn(p: Project, model: string, pool = all("server")) {
     { list: modelList(), canRun }, Date.now())
 }
 
-// Only the scheduler opts in. A retry without a request predates selection and keeps ordinary care.
 type Dispatch = { previous?: Routine }
 
 function flashOn(p: Project, server: Server) {
@@ -590,7 +561,6 @@ export function placementWait(p: Project, model?: string, dispatch?: Dispatch) {
   if ("wait" in at) return at.wait
 }
 
-// T3 holds a reservation while it calls the guard. Do not charge that slot twice.
 function permitted(p: Project, server: Server, model?: string, preferred?: string) {
   const s = get("server", server.id), live = get("project", p.id)
   if (!live || live.archived || live.url !== p.url || live.branch !== p.branch || !s?.on || s.rented ||
@@ -602,7 +572,6 @@ function permitted(p: Project, server: Server, model?: string, preferred?: strin
     m => m === model && eligibleOwn(live, model, [s]).length > 0, s))
 }
 
-/** Waits for the answer of the run, then changes what it said. Also used to go on after a restart. */
 async function finish(r: Routine, run: Run, tidyCtx?: FolderTidyContext, learnCtx?: LessonContext) {
   let link = run.link, silent = 0, stopped = false
   try {
@@ -615,12 +584,10 @@ async function finish(r: Routine, run: Run, tidyCtx?: FolderTidyContext, learnCt
       if (!current(r)) { stopped = true; return }
       silent = l.state === "unknown" ? silent || Date.now() : 0
       if ((r.routineModel || r.routineRequestedModel) && silent) {
-        // Losing contact with an accepted thread does not authorize another submission.
         stopped = true
         return waitingForLaunch(r, `Waiting for ${run.model} on ${run.server}. Restore server access to resume this thread.`)
       }
       if (silent && Date.now() - silent > 180_000) throw new Error(`${run.server} did not answer for three minutes.`)
-      // A thread that has just been started can look finished before it began.
       const busy = l.state === "busy" || l.state === "unknown" || (l.state === "done" && !l.text && Date.now() - run.started < 20_000)
       if (busy) {
         if (Date.now() - run.started < LONGEST_MS) continue
@@ -660,7 +627,6 @@ async function finish(r: Routine, run: Run, tidyCtx?: FolderTidyContext, learnCt
     return saved
   } finally {
     if (!stopped) {
-      // A restart must see the result before the thread disappears from launch lookup.
       await confirmWrite("routine", r.id)
       await careTransport.settle({ ...run, link })
     }
@@ -707,7 +673,6 @@ async function start(r: Routine, p: Project, server: Server, dispatch?: Dispatch
   }
   if (!current(r)) return
   const live = get("project", p.id)!
-  // Loading the folder can outlast a listing, a capacity change or a policy edit.
   const target = dispatch && !r.routineModel ? placement(live, undefined, dispatch) : { server, preferred: undefined }
   if ("wait" in target) return update(r, { state: "failed", ended: Math.max(Date.now(), r.at), why: target.wait })
   return submit(r, p, target.server, message, tidyCtx, learnCtx, dispatch, target.preferred)
@@ -746,7 +711,6 @@ async function submit(r: Routine, p: Project, server: Server, message: string, t
       return waitingForLaunch(r)
     }
     if ("model" in choice && e instanceof Error && LIMIT.test(e.message, choice.model)) spent(choice.model, e.message)
-    // A definite refusal before submission can still take the ordinary path once.
     if (preferred && !submitted && (e instanceof t3.WorkerStartRefused || e instanceof t3.SendCancelled)) {
       const workspace = get("project", p.id)!
       const ordinary = ownServer(workspace)
@@ -793,7 +757,6 @@ async function attach(r: Routine, run: Run, tidyCtx?: FolderTidyContext, learnCt
   return finish(saved, run, tidyCtx, learnCtx)
 }
 
-// The original document owns both the remote thread and any effects (including folder save IDs).
 async function resume(r: Routine) {
   if (!current(r) || active.has(r.id)) return
   active.add(r.id)
@@ -836,7 +799,6 @@ export function checkPending(now: number) {
   }
 }
 
-/** Starts a routine now. It throws when that cannot be, and `done` ends when the routine does. */
 export function begin(p: Project, kind: Care, opts?: { at?: number } & Partial<Launch>, dispatch?: Dispatch) {
   if (get("project", p.id)?.archived ?? p.archived) throw new Error("This workspace is archived. Bring it back first.")
   if (kind !== "tidy" && kind !== "improve") throw new Error("There is no such routine.")
@@ -858,7 +820,6 @@ export function careNow(p: Project, kind: Care): Routine {
   return routine
 }
 
-/** Picks up routines that were still running when Ichor stopped. Scheduling itself lives in src/schedules.ts. */
 export function care(): void {
   const recoveryEnabled = () => !automationPaused && !manualOnly && !!get("schedule", "threads")?.on
   if (recoveryEnabled()) void recoverQuestThreads(undefined, recoveryEnabled).catch(e => console.error("Quest thread recovery failed", e))

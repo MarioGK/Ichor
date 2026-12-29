@@ -1,5 +1,3 @@
-/** Pure human words for models and thinking levels. Runs in the browser and on the server. */
-
 export type Pickable = {
   key: string
   name: string
@@ -26,10 +24,8 @@ export type Family =
   | "deepseek-pro"
   | "deepseek-flash"
 
-/** A model is available when at least one server can run it. */
 export const isThere = (m: Pickable): boolean => m.servers.some(s => s.can)
 
-/** Splits "provider/id:level" into its parts without throwing on unexpected text. */
 export function splitModel(value: unknown): { key: string; provider: string; id: string; level?: string } {
   if (typeof value !== "string") return { key: "", provider: "", id: "" }
   const s = value.trim()
@@ -46,7 +42,6 @@ export function splitModel(value: unknown): { key: string; provider: string; id:
 
 export type ModelNames = readonly Pick<Pickable, "key" | "name">[]
 
-/** The selector's model name, without the thinking level or provider. */
 export function modelName(raw: string, catalog?: ModelNames): string {
   const { key, id } = splitModel(raw)
   const name = catalog?.find(m => m.key === key)?.name.trim()
@@ -57,7 +52,6 @@ export function modelName(raw: string, catalog?: ModelNames): string {
 
 const hasWord = (text: string, word: string) => new RegExp(`(?:^|[^a-z])${word}(?:$|[^a-z])`).test(text)
 
-/** Matches a model id (or key / Pickable) to a known family without listing every version. */
 export function familyOf(model: string | Pick<Pickable, "key">): Family | undefined {
   const raw = typeof model === "string" ? model : model?.key
   if (typeof raw !== "string" || !raw.trim()) return undefined
@@ -115,7 +109,6 @@ const GOOD_FOR: Record<Family, string> = {
   "deepseek-flash": "Quick and low-cost for everyday coding, chat, and high-volume agent loops.",
 }
 
-/** One short plain sentence based on what the maker says, or undefined when unknown. */
 export function goodFor(model: string | Pick<Pickable, "key">): string | undefined {
   const family = familyOf(model)
   return family ? GOOD_FOR[family] : undefined
@@ -131,7 +124,6 @@ const LEVELS: Record<string, string> = {
   ultra: "Ultra",
 }
 
-/** Plain English name for a thinking level; unknown levels are kept as they are. */
 export function levelWords(level: string): string {
   if (typeof level !== "string") return ""
   const s = level.trim()
@@ -176,7 +168,6 @@ function inlineLevel(level: string): string {
   return word[0]!.toLowerCase() + word.slice(1)
 }
 
-/** Readable label for a model value, e.g. "Gemini Neon, high". Never throws. */
 export function label(value: string, list: readonly Pickable[] = []): string {
   try {
     if (typeof value !== "string") return ""

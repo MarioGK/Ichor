@@ -1,6 +1,3 @@
-/**
- * Main body layout for ChangesView: phone drawer / wide sidebar file tree plus the list of FileCards.
- */
 import { useCallback, useLayoutEffect, useRef, type MutableRefObject } from "react"
 import { ChangeCount, type LoadDiffFiles, type SelectedLineRange } from "../diff-lazy.tsx"
 import { cancelControlMotion, controlMotion } from "../effects/control-motion.ts"

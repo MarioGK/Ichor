@@ -1,4 +1,3 @@
-/** Pure HTTP compression, strong ETag / 304 negotiation, and precompression helpers. */
 import { brotliCompressSync, constants as zlibConstants, gzipSync } from "node:zlib"
 
 const MIN_COMPRESS_BYTES = 256
@@ -49,7 +48,6 @@ function baseContentType(contentType: string): string {
   return (semi === -1 ? contentType : contentType.slice(0, semi)).trim().toLowerCase()
 }
 
-/** Returns true for text/code/JSON/SVG/XML types worth compressing; false for already-compressed/binary media. */
 export function isCompressibleType(contentType: string): boolean {
   const ct = baseContentType(contentType)
   if (!ct) return false
@@ -95,7 +93,6 @@ function encodingQuality(prefs: Map<string, number>, name: Encoding): number {
   return prefs.get("*") ?? 0
 }
 
-/** Parses `Accept-Encoding` with q-values. Prefers `br` over `gzip` on ties; respects `q=0`. */
 export function pickEncoding(acceptEncoding: string | null): Encoding | null {
   const prefs = parseAcceptEncoding(acceptEncoding)
   if (!prefs.size) return null
@@ -106,7 +103,6 @@ export function pickEncoding(acceptEncoding: string | null): Encoding | null {
   return gzQ > 0 ? "gzip" : null
 }
 
-/** Strong ETag derived from the first 24 hex characters of SHA-256. */
 export function makeEtag(bytes: Uint8Array): string {
   const hex = new Bun.CryptoHasher("sha256").update(bytes).digest("hex").slice(0, 24)
   return `"${hex}"`
@@ -116,7 +112,6 @@ function stripWeak(tag: string): string {
   return tag.startsWith("W/") || tag.startsWith("w/") ? tag.slice(2) : tag
 }
 
-/** RFC 9110 weak comparison for `If-None-Match` against an ETag (supports `*`, lists, and `W/` prefixes). */
 export function etagMatches(ifNoneMatch: string | null, etag: string): boolean {
   if (!ifNoneMatch || !etag) return false
   const target = stripWeak(etag.trim())
@@ -162,10 +157,6 @@ function gzipCompress(bytes: Uint8Array, level: number): Uint8Array {
   return new Uint8Array(out.buffer, out.byteOffset, out.byteLength)
 }
 
-/**
- * Computes a strong ETag and (for compressible assets >= 256 B) precomputes Brotli
- * (quality 11, or 6 for assets > 2 MB) and Gzip (level 9), keeping each only when strictly smaller.
- */
 export function precompress(bytes: Uint8Array, contentType: string): Precompressed {
   const etag = makeEtag(bytes)
   if (!isCompressibleType(contentType) || bytes.byteLength < MIN_COMPRESS_BYTES) {
@@ -196,10 +187,6 @@ function chooseVariant(
   return null
 }
 
-/**
- * Serves a static/precompressed asset with ETag/304 negotiation, `br`/`gzip` selection,
- * `Vary: Accept-Encoding` merging, accurate `content-length`, and clean `HEAD` support.
- */
 export function servePrecompressed(req: Request, opts: ServePrecompressedOptions): Response {
   const headers = new Headers()
   if (opts.extraHeaders) {
@@ -234,10 +221,6 @@ export function servePrecompressed(req: Request, opts: ServePrecompressedOptions
   return new Response(isHead ? null : (opts.raw as BodyInit), { status: 200, headers })
 }
 
-/**
- * Compresses dynamic compressible responses (JSON/text >= 256 B) with low-latency
- * Brotli (q=4) or Gzip (level 6). Skips non-200, HEAD, Range, SSE, already-encoded, and small bodies.
- */
 export async function compressResponse(req: Request, res: Response): Promise<Response> {
   if (req.method === "HEAD") return res
   if (res.status !== 200) return res

@@ -1,5 +1,3 @@
-/** Existing Ichor plans added a corrected proof without replacing the earlier commands.
- * Run once in the writer, after opening the store. Match only these plans and exact commands. */
 import { fixLine, withCommands, type CommandFix } from "./command-fix.ts"
 import type { Kept, KeptTask } from "./quests.ts"
 import type { Proof } from "./types.ts"

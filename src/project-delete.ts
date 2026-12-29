@@ -1,4 +1,3 @@
-/** Deletes an archived project into the trash, and puts it back in the archive. One private row decides: nothing else is changed. */
 import { again, no } from "./asked.ts"
 import { live, type Me } from "./auth.ts"
 import { confirmPrivate, privateRevision } from "./private-store.ts"
@@ -10,7 +9,6 @@ import type { Kind, Project, Quest, Run } from "./types.ts"
 export type Impact = {
   id: string
   name: string
-  /** What was looked at. Deleting needs the same again. */
   version: string
   quests: number
   unfinished: { n: number; title: string }[]
@@ -19,17 +17,14 @@ export type Impact = {
   leaders: number
   routines: number
   people: number
-  /** Why it cannot be deleted now, with what to do. */
   blockers: string[]
 }
 export type InTrash = { id: string; name: string; at: number }
 
 const SHOWN = 5
-// Proof files load on demand, so media may differ without any change of the project.
 const COUNTED = ["quest", "task", "message", "leader", "routine", "habit", "todo", "tavern"] as const satisfies readonly Kind[]
 const RELEASING = new Set(["pushing", "going"])
 
-/** The session is checked again here: a sign-out or a changed owner counts at once. */
 function owner(me: Me) {
   const now = live(me.session)
   if (!me.owner || me.trying || !now?.owner || now.trying || now.id !== me.id) no("Only the owner can do that. Sign in again.")
@@ -56,10 +51,8 @@ function blockers(p: Project, quests: Quest[]): string[] {
   return why
 }
 
-/** What deleting would hide, and whether it is possible now. Without waiting, so that it can be asked again right before the change. */
 function look(p: Project): Impact {
   const hash = new Bun.CryptoHasher("sha256").update(`${p.id}\0${p.name}\0${p.archived}\0${documentRevision("project", p.id)}`)
-  // Deleted and put back: what was seen before counts no more.
   hash.update(`\0${privateRevision(TRASH, p.id)}`)
   const mine = Object.fromEntries(COUNTED.map(kind => {
     const docs = all(kind).filter(d => projectOf(kind, d) === p.id)
@@ -88,7 +81,6 @@ function archivedProject(id: string): Project {
 }
 
 async function confirmed(id: string) {
-  // The change is queued and tried again by itself. The same request again only waits for it.
   try { await confirmPrivate(TRASH, id) }
   catch { again("Storage has not confirmed this yet. Try again in a moment.") }
 }
@@ -103,16 +95,13 @@ export function inTheTrash(me: Me): InTrash[] {
   return trash().entries().filter(([id]) => get("project", id)).map(([id, x]) => ({ id, name: x.name, at: x.at })).sort((a, b) => b.at - a.at)
 }
 
-/** `moved` tells the open pages. It runs once, in the same step as the change. */
 export async function deleteProject(me: Me, x: { id: string; name: string; version: string }, moved: (id: string) => void) {
   owner(me)
   const before = trash().get(x.id)
   if (before) {
-    // A retry after a lost answer.
     if (before.name.trim() !== x.name.trim()) no("The name does not match.")
     return confirmed(x.id)
   }
-  // No await between these checks and the marker.
   const p = archivedProject(x.id), now = look(p)
   if (p.name.trim() !== x.name.trim()) no("The name does not match. Type it exactly as shown.")
   if (now.version !== x.version) no("This project changed since you looked. Check it again before you delete it.")
@@ -122,14 +111,12 @@ export async function deleteProject(me: Me, x: { id: string; name: string; versi
   await confirmed(p.id)
 }
 
-/** Back into the archive, not to work: bringing it back to work stays a step of its own. */
 export async function restoreProject(me: Me, id: string, moved: (id: string) => void) {
   owner(me)
   const p = get("project", id)
   if (!p) return no("There is no such workspace.")
   if (inTrash(id)) {
     trash().del(id)
-    // A new revision, also after a restart: a delete that was sent before cannot count again.
     save("project", { ...p })
     moved(id)
   }

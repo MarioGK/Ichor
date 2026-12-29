@@ -1,7 +1,3 @@
-/* Dismissible quest update for workspace God chat only: Fold into header (A, default)
- * or Side flag (E). Positioned outside layout flow directly below .gchat-head so header,
- * composer, scroll anchor, focus, draft, selection, and navigation stay put. */
-
 .god-cap-slot {
   --cap-enter: 420ms;
   --cap-details-enter: 280ms;
@@ -30,7 +26,6 @@
   box-sizing: border-box;
 }
 
-/* Override the generic floating [data-effect-caption] box from effects.css. */
 .god-cap-slot > [data-effect-caption] {
   --accent: var(--blood-bright);
   --accent-soft: var(--blood-soft);
@@ -60,30 +55,25 @@
   touch-action: pan-y;
 }
 
-/* Option A card: ~72px high floating card with 9px gutters below header. */
 .god-cap-slot > [data-effect-caption][data-god-caption="card"] {
   width: min(100%, 28rem);
   min-height: 72px;
 }
 
-/* Expanded details card: dark neutral panel with readable scrollable text. */
 .god-cap-slot > [data-effect-caption][data-god-caption="details"] {
   width: min(100%, 28rem);
   min-height: 46px;
   background: var(--plate-2);
 }
 
-/* Keep floating details tall enough for 44px targets through the 0.94 entry scale. */
 .god-cap-slot > [data-effect-caption][data-god-caption="details"]:not([data-god-header]) {
   min-height: calc(var(--tap) + var(--space-1) + 2px);
 }
 
-/* The scrolling toggle has its own max-height, independent of the panel minimum. */
 [data-god-caption="details"]:not([data-god-header]) > :is(.god-cap-toggle, .god-cap-dismiss) {
   min-height: calc(var(--tap) + var(--space-1));
 }
 
-/* Option E side flag: flush right below header with icon, number and ×. */
 .god-cap-slot > [data-effect-caption][data-god-caption="flag"] {
   width: auto;
   min-height: 46px;
@@ -94,7 +84,6 @@
   transform-origin: right center;
 }
 
-/* Share the existing identity space when folded into the header. */
 .gchat-head-actions:has([data-god-header]) { display: contents }
 .gchat-head:has([data-god-header]) .gchat-back { order: -3 }
 .gchat-head:has([data-god-header]) .gchat-head-id {
@@ -110,7 +99,6 @@
 .god-cap-slot:has([data-god-header]) {
   position: static;
   order: -1;
-  /* A 14px icon, gap and #133 need more than one tap beside dismiss. */
   flex: 1 0 calc(2 * var(--tap) + var(--space-2));
   min-width: 0;
   width: auto;
@@ -128,8 +116,6 @@
   transition: none;
   touch-action: manipulation;
 }
-/* A fresh arrival with no safe gap occupies the existing header targets.
- * Move the ink inside them so neither button slides over adjacent controls. */
 .god-cap-slot > [data-effect-caption][data-god-header][data-crowded] {
   min-height: var(--tap);
   max-height: var(--tap);
@@ -173,7 +159,6 @@
   text-overflow: ellipsis;
 }
 
-/* Status tones matching the approved preview palette via design tokens. */
 .god-cap-slot > [data-effect-caption][data-tone="bad"],
 .god-cap-slot > [data-effect-caption]:is([data-moment="back"], [data-moment="stuck"], [data-moment="wound"]) {
   --accent: var(--bad-bright);
@@ -201,7 +186,6 @@
   --accent-border: var(--calm-border);
 }
 
-/* Entrance animations matched to Husk preview options A and E. */
 .god-cap-slot > [data-god-caption="card"]:not([data-still], [data-exiting]) {
   animation: god-cap-land var(--cap-enter) var(--cap-ease) both;
 }
@@ -238,8 +222,6 @@
   animation: god-cap-arrive var(--cap-text) var(--cap-text-delay) var(--cap-ease) both;
 }
 
-/* Slide the status behind the fixed dismiss target. Clip at the pane edge,
- * including on desktop where the chat ends before the viewport does. */
 .god-cap-slot:has(> [data-god-caption="flag"]) {
   clip-path: inset(-16px 0 -16px -16px);
 }
@@ -251,7 +233,6 @@
   animation: god-cap-fold var(--cap-fold) var(--cap-fold-ease) both;
 }
 
-/* Smooth exit animations on dismiss, Escape or right-swipe. */
 .god-cap-slot > [data-effect-caption][data-exiting] {
   pointer-events: none;
 }
@@ -381,7 +362,6 @@
   }
 }
 
-/* Toggle button (native sibling button, 44px minimum target). */
 .god-cap-toggle {
   appearance: none;
   display: flex;
@@ -484,7 +464,6 @@
   background: var(--accent-soft);
 }
 
-/* Natural headline styling — no generic pill prefix box. */
 .god-cap-slot > [data-effect-caption] [data-effect-state] {
   display: block;
   min-width: 0;
@@ -507,12 +486,8 @@
   color: var(--accent);
 }
 
-/* Keep the complete system-font line inside the status overflow clip.
- * At 12px this leaves 18px beside the 19.2px workspace line in a 44px tap. */
 .god-cap-slot > [data-effect-caption][data-god-caption="folded"] [data-effect-state] {
   display: inline-block;
-  /* The header switches to icon + number on overflow. Let glyphs use the
-   * space inside the button instead of clipping them to the short line box. */
   overflow: visible;
   padding: 0;
   border: 0;
@@ -529,8 +504,6 @@
   font: 700 var(--size-1)/1.5 var(--font-body);
 }
 
-/* When full folded text still cannot fit, show the state icon + quest number
- * while keeping the full state wording accessible to screen readers. */
 .god-cap-slot > [data-effect-caption][data-god-caption="folded"][data-compact] [data-effect-state],
 .god-cap-slot > [data-effect-caption][data-god-caption="folded"][data-compact] .god-cap-sep {
   position: absolute;
@@ -583,7 +556,6 @@
   overflow-wrap: anywhere;
 }
 
-/* Dismiss button (native sibling button, 44px minimum target). */
 .god-cap-dismiss {
   appearance: none;
   display: inline-flex;
@@ -605,7 +577,6 @@
   transition: transform var(--move-fast);
 }
 
-/* Keep native card and details dismiss buttons >= 44px through the 0.94 entry scale. */
 .god-cap-slot > [data-effect-caption]:is([data-god-caption="card"], [data-god-caption="details"]):not([data-god-header]) .god-cap-dismiss {
   min-width: calc(var(--tap) + var(--space-1));
 }
@@ -635,7 +606,6 @@
   outline-offset: -2px;
 }
 
-/* Thin 2px draining line synchronized strictly to elapsedMs (transform only). */
 .god-cap-countdown-track {
   position: absolute;
   bottom: 0;
@@ -657,7 +627,6 @@
 }
 
 @media (max-width: 480px) {
-  /* Leave room for the model picker even when Decisions appears. */
   .gchat-head:has([data-god-header]) { gap: var(--space-half) }
 
   .god-cap-slot > [data-effect-caption][data-god-caption="card"],

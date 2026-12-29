@@ -1,13 +1,3 @@
-/**
- * Measures the complete rendered `.gchat-msg-text` at its actual available width
- * and reports whether it occupies more than two distinct rendered lines.
- * Unmeasured God replies (including SSR) default to ineligible so full text
- * renders without a premature toggle.
- *
- * Uses a single shared ResizeObserver, a single document.fonts listener, a single
- * shared RAF read-then-write batch, and a safe fast-path height check to keep
- * large conversations fast without changing fold eligibility.
- */
 import { useLayoutEffect, useRef, useState } from "react"
 
 const MAX_SHORT_LINES = 2
@@ -51,7 +41,6 @@ function exceedsLineLimit(root: HTMLElement, maxLines = MAX_SHORT_LINES): boolea
   const rawLineHeight = style ? parseFloat(style.lineHeight) : NaN
   const lineHeight = Number.isFinite(rawLineHeight) && rawLineHeight > 0 ? rawLineHeight : fontSize * 1.48
 
-  // Fast path: check overall rendered height only when the full text is visible (not folded/hidden).
   const hasReplaced = typeof root.querySelector === "function" && root.querySelector(REPLACED_SELECTOR) !== null
   if (!hasReplaced && !root.hasAttribute("aria-hidden")) {
     const rootRect = root.getBoundingClientRect()
@@ -100,8 +89,6 @@ function exceedsLineLimit(root: HTMLElement, maxLines = MAX_SHORT_LINES): boolea
   return false
 }
 
-// --- Shared ResizeObserver, font listener, and single-RAF read-then-write queue ---
-
 type FoldEntry = {
   wrapEl: HTMLDivElement
   textEl: HTMLDivElement
@@ -122,13 +109,11 @@ function flushBatch() {
   if (!pendingBatch.size) return
   const entries = [...pendingBatch]
   pendingBatch.clear()
-  // Read phase: measure all dirty messages in one layout pass before any React setState.
   const results: Array<{ entry: FoldEntry; eligible: boolean }> = []
   for (const entry of entries) {
     const next = entry.read()
     if (next !== undefined) results.push({ entry, eligible: next })
   }
-  // Write phase: apply all state updates together.
   for (const { entry, eligible } of results) entry.apply(eligible)
 }
 

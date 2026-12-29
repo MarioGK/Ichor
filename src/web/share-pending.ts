@@ -65,7 +65,6 @@ const valid = (id: string) => /^[1-9]\d{12}-[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[8
 const missing = "Ichor could not read this share. Share again or attach the files with the clip."
 const failure = (error: string): Pending => ({ id: "error", at: 0, text: "", files: [], skipped: [], error })
 
-// Imported by Gate before app.tsx restores the last chat. A cancelled check must leave the marker for the next mount.
 function capture() {
   if (typeof location === "undefined") return
   const params = new URL(location.href).searchParams
@@ -92,7 +91,7 @@ async function published(name: string): Promise<Source | undefined> {
   if (!await caches.has(name)) return
   const cache = await caches.open(name)
   const manifest = await cache.match(META)
-  if (!manifest?.ok) return // Files may still be arriving.
+  if (!manifest?.ok) return
   const raw = await manifest.text()
   const meta: Stored = JSON.parse(raw)
   const at = meta.at
@@ -102,7 +101,6 @@ async function published(name: string): Promise<Source | undefined> {
       await caches.delete(name)
       return
     }
-    // Old workers replace the entire cache. Keep using the captured handle, never delete its replacement.
     if (await (await cache.match(META))?.text() !== raw) return
     await cache.delete(META)
     for (const request of await cache.keys()) {
@@ -160,7 +158,6 @@ async function unpack({ id, at, meta, cache, discard }: Source): Promise<Pending
         name = nameFor(initial.kind !== "unknown" ? initial.type : saidType, stem)
       }
       const detected = rawName ? initial : kindOf({ head, name, type: saidType })
-      // Only preview what is genuinely a raster picture by its first bytes, never SVG or HTML.
       const isRealPicture = head.length > 0 && detected.kind === "picture"
       const file = new File([blob], name, { type: detected.type })
       files.push({
@@ -203,7 +200,6 @@ async function readPending(marker: typeof landing, dismissed: Set<string>, shown
       const source = await published(name).catch(err => { if (quota(err)) full = true })
       if (source && !dismissed.has(source.id)) sources.unshift(source)
     }
-    // Cache names are in creation order. Prefer the last created on a timestamp tie.
     for (const source of sources.sort((a, b) => b.at - a.at)) {
       if (shown?.id === source.id || (shown && shown.at > source.at)) return
       const next = await unpack(source)
@@ -258,7 +254,6 @@ export function shareReader(display: (p?: Pending) => void) {
     async finish(p: Pending, accepted: boolean) {
       if (!alive || !busy || current !== p) return
       if (accepted) {
-        // A storage failure must not offer the same files again on the next focus.
         await p.discard?.().catch(() => dismissed.add(p.id))
         if (!alive) return
         revoke(current)

@@ -1,4 +1,3 @@
-/** Compact preview of the next three proposed runs for a valid schedule draft. */
 import { useEffect, useMemo, useState } from "react"
 import { previewRuns } from "../../run-preview.ts"
 import type { When } from "../../types.ts"
@@ -43,7 +42,6 @@ function getDisplayFormatter(tz: string): Intl.DateTimeFormat {
   return fmt
 }
 
-/** Formats an instant in `tz` with weekday, date, year, 24-hour time, and numeric UTC offset. */
 function formatPreviewTime(at: number, tz: string): string {
   const sec = Math.floor(at / 1000) * 1000
   const date = new Date(sec)
@@ -107,7 +105,6 @@ type PreviewResult =
   | { ok: true; runs: PreviewRow[] }
   | { ok: false }
 
-/** Displays the next three proposed runs for `when` in `tz`, refreshing at minute boundaries when `now` is omitted. */
 export function RunPreview({
   when,
   tz,
@@ -163,7 +160,6 @@ export function RunPreview({
     } catch {
       return { ok: false }
     }
-    // `key` captures every schedule field so unrelated draft edits do not recompute previews.
   }, [key, trimmedTz, after])
 
   return (

@@ -1,4 +1,3 @@
-/** Pure save controller and React hook for quest deadline edits (mirrors inbox-priority-save.ts). */
 import { useLayoutEffect, useReducer, useState } from "react"
 import { change } from "../../live.ts"
 
@@ -76,7 +75,6 @@ export function questDeadlineSave(
       if (sameDeadline(deadline, current.target) && rev > current.expectedRev) {
         return finish(current, undefined, false, true)
       }
-      // `change` bounds the reply wait; the live quest document can arrive separately.
       current.cancelWait = wait(() => finish(current, UNCONFIRMED_ERROR, false, false))
     } catch {
       finish(current, "Could not save deadline. Try again.", false, false)

@@ -1,10 +1,3 @@
-/* ==========================================================================
-   ICHOR GAME — Search & Command Palette
-   Forged cut-corner plate, instant local + server search, keyboard-first,
-   full-screen keyboard-safe phone sheet.
-   ========================================================================== */
-
-/* Backdrop & modal panel */
 .sr-back {
   position: fixed;
   inset: 0;
@@ -433,7 +426,6 @@
   border-bottom: 1.5px solid var(--blood-bright);
 }
 
-/* Quick suggestions shown when input is empty */
 .sr-quick {
   display: grid;
   gap: var(--space-2);
@@ -447,7 +439,6 @@
   padding: 0 var(--space-2);
 }
 
-/* Phone: full-screen keyboard-safe command sheet */
 @media (max-width: 759px) {
   .sr-back {
     padding: 0;
@@ -524,10 +515,8 @@
   .sr-scope-btn { min-height: 44px; }
 }
 
-/* A long place or name wraps instead of widening the results. */
 .sr-hit-meta > * { min-width: 0; max-width: 100%; overflow-wrap: anywhere; white-space: normal }
 
-/* Editable quest search filters */
 .sr-filters {
   display: grid;
   gap: var(--space-2);
@@ -772,8 +761,6 @@
   font-size: var(--size-2);
   color: var(--bad);
 }
-
-/* Search dialog "Add a workspace" action row */
 
 .search-add-row {
   margin-top: var(--space-1);

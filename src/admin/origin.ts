@@ -1,6 +1,5 @@
 import { live, sessionAccount, type Me } from "../auth.ts"
 
-// Socket identity never comes from an order. Reconnecting creates a new origin.
 const connections = new WeakMap<object, { me: Me; device: string }>()
 
 export function openAdminSocket(socket: object, me: Me) {

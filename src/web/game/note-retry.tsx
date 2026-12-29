@@ -1,8 +1,3 @@
-/**
- * Accessible Try again action for a failed open owner note.
- * Calls the workspace-scoped `note.retry` order with the exact retry generation,
- * prevents double taps, and shows rejection text inline without losing content.
- */
 import { useState } from "react"
 import type { Message, Project } from "../../types.ts"
 import { change, useLiveSlice, type Answer } from "../live.ts"
@@ -15,7 +10,6 @@ export type RetryEligibilityOptions = {
   mine?: boolean
 }
 
-/** Browser-side eligibility matching the server's `isOwnerNote` + failed open guard. */
 export function canRetryFailedNote(m: Message, opts: RetryEligibilityOptions): boolean {
   if (opts.guest) return false
   if (opts.reading) return false

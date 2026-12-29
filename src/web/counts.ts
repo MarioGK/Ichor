@@ -1,9 +1,3 @@
-/**
- * One pure source of truth for quest, need and agent counts across all pages
- * (Menu, Start page, Board, PhoneBar, GodGlance, Servers).
- * No React, no fetch, no side effects. Memoized by document references so unchanged
- * inputs return the exact same object.
- */
 import { inferCause } from "../history.ts"
 import { openNeeds, type Need } from "../needs.ts"
 import { isOwner } from "../rights.ts"
@@ -25,7 +19,6 @@ import type { Doing } from "./game/types.ts"
 export type CountGroup = StatusGroup
 
 export type AgentEntry = Doing & {
-  /** Plain description of what this agent is doing (same as `does`). */
   what: string
   projectId: string
   projectName: string
@@ -36,29 +29,17 @@ export type AgentEntry = Doing & {
 }
 
 export type ScopeCounts = {
-  /** Items needing the owner (= needs.length; always 0 for guests). */
   needsYou: number
-  /** Quests waiting for the owner (for owners: quest needs in scope; for guests: asking/push?/stuck). */
   forOwner: number
-  /** Running quests (= runningQuests.length). */
   running: number
-  /** Waiting quests (= waitingQuests.length). */
   waiting: number
-  /** Active agents (= agents.length; always 0 for guests). */
   agentsCount: number
-  /** All open needs in this scope (empty for guests). */
   needs: Need[]
-  /** Open needs that are not quests (God questions, unread notes, money). */
   otherNeeds: Need[]
-  /** Quests in the "you" group. */
   youQuests: Quest[]
-  /** Quests in the "run" group. */
   runningQuests: Quest[]
-  /** Quests in the "wait" group. */
   waitingQuests: Quest[]
-  /** Delivered and stopped quests in this scope. */
   doneQuests: Quest[]
-  /** Live agents in this scope, oldest first (empty for guests). */
   agents: AgentEntry[]
 }
 
@@ -81,7 +62,6 @@ export type CountsInput = {
   settings?: Settings
   guest?: boolean
   owner?: boolean
-  /** Member user id when the viewer is a member (not owner, not guest). */
   member?: string
   now?: number
 }
@@ -106,7 +86,6 @@ const EMPTY_LEADERS: readonly Leader[] = []
 const EMPTY_ROUTINES: readonly Routine[] = []
 const EMPTY_TASKS: Task[] = []
 
-/** Quest states whose runs do not count as active agents, matching work() in src/servers.ts. */
 const OVER_AGENT_STATES = new Set<QuestState>(["delivered", "stopped", "stuck", "paused", "going"])
 
 const EMPTY_SCOPE: ScopeCounts = Object.freeze({
@@ -202,7 +181,6 @@ function finalizeScope(s: ScopeCounts, guest: boolean): void {
   s.agentsCount = guest ? 0 : s.agents.length
 }
 
-/** Exact three-word count summary ("3 need you · 10 running · 14 waiting"), omitting zeros. */
 export function formatCountLine(
   scope: Pick<ScopeCounts, "needsYou" | "forOwner" | "running" | "waiting">,
   opts?: { guest?: boolean; sep?: string },
@@ -219,10 +197,8 @@ export function formatCountLine(
   return parts.join(sep)
 }
 
-/** Plain label for a needs-you count ("1 needs you" / "N need you"). */
 export const needsLabel = (n: number): string => (n === 1 ? "1 needs you" : `${n} need you`)
 
-/** Plain label for an agent count ("1 agent" / "N agents"). */
 export const agentsLabel = (n: number): string => (n === 1 ? "1 agent" : `${n} agents`)
 
 type CacheEntry = {
@@ -244,7 +220,6 @@ type CacheEntry = {
 const CACHE_LIMIT = 8
 const cache: CacheEntry[] = []
 
-/** Computes all quest, need and agent counts for all Gods and every God. */
 export function counts(input: CountsInput): Counts {
   const projects = input.projects
   const quests = input.quests
@@ -326,8 +301,6 @@ export function counts(input: CountsInput): Counts {
     }
   }
 
-  // 1. Quests: classified strictly by say(q, qTasks, opts).group.
-  // Archived workspaces count nowhere.
   const bucketNow = bucket * TIME_BUCKET_MS
   const pushQuest = (scope: ScopeCounts, group: CountGroup, q: Quest) => {
     if (group === "you") scope.youQuests.push(q)
@@ -350,7 +323,6 @@ export function counts(input: CountsInput): Counts {
       title: tMap ? n => tMap.get(n) : undefined,
       now: bucketNow,
     })
-    // A project update can revoke authority before replacement quest rows arrive.
     const revoked = member && !p?.projectOwner && (q.state === "push?" || (q.questions?.length && !st.act))
     const group: CountGroup = revoked && st.group === "you" ? "wait" : st.group
     questGroup.set(q.id, group)
@@ -359,7 +331,6 @@ export function counts(input: CountsInput): Counts {
     if (pScope) pushQuest(pScope, group, q)
   }
 
-  // 2. Needs you: openNeeds() for each scope (empty for guests; money counts only in All Gods).
   let hasMoney = false
   if (!guest) {
     const needTasks: Task[] = []
@@ -378,7 +349,6 @@ export function counts(input: CountsInput): Counts {
     })
     for (let i = 0; i < needsList.length; i++) {
       const n = needsList[i]!
-      // When non-owner without a member id, keep only quest needs they may act on (never owner questions/money).
       if (!owner && !member && (!n.quest || n.kind === "question" || n.kind === "unread")) continue
       if (n.kind === "money") hasMoney = true
       all.needs.push(n)
@@ -393,8 +363,6 @@ export function counts(input: CountsInput): Counts {
     }
   }
 
-  // 3. Agents: unended runs deduplicated by (server, thread), matching work() in src/servers.ts.
-  // Excludes archived workspaces, Ichor internal steps, and runs of delivered/stopped/stuck/paused/going quests.
   if (!guest) {
     const seenRuns = new Set<string>()
     const addAgent = (run: Run | undefined, fallbackKey: string, build: () => Omit<AgentEntry, "what">) => {
@@ -409,12 +377,9 @@ export function counts(input: CountsInput): Counts {
       if (pScope) pScope.agents.push(entry)
     }
 
-    // 3a. God answering (owner thread and member thread)
     for (let i = 0; i < projects.length; i++) {
       const p = projects[i]!
       if (p.archived) continue
-      // Chat and the active-agent views resolve a God's portrait from its
-      // workspace name. A numbered sigil here would override that identity.
       addAgent(p.god, `god:${p.id}`, () => ({
         key: `god:${p.id}`,
         who: p.name,
@@ -444,7 +409,6 @@ export function counts(input: CountsInput): Counts {
       }))
     }
 
-    // 3b. Quest runs: Leader, short check (q.short.by), Angel (q.judge), and running tasks (check & run)
     const questHref = (q: Quest) => `w/${q.project}/quest/${q.id}`
 
     for (let i = 0; i < quests.length; i++) {
@@ -475,7 +439,6 @@ export function counts(input: CountsInput): Counts {
         href,
       }))
 
-      // Short check before judge so a shared (server, thread) keeps the short-check description.
       if (q.short?.by) {
         addAgent(q.short.by, `short:${q.id}`, () => ({
           key: `short:${q.id}`,
@@ -589,7 +552,6 @@ export function counts(input: CountsInput): Counts {
       }
     }
 
-    // 3c. Running nightly routines
     for (let i = 0; i < routines.length; i++) {
       const r = routines[i]!
       if (r.state !== "running" || !r.run || r.run.ended !== undefined) continue
@@ -650,7 +612,6 @@ export function counts(input: CountsInput): Counts {
   return value
 }
 
-/** Convenience wrapper for components holding a live State and optional tasks list. */
 export function liveCounts(live: LiveLike, tasks?: readonly Task[], now?: number): Counts {
   const guest = live.me?.role === "guest"
   const owner = isOwner(live.me)

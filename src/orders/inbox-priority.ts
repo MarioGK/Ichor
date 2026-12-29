@@ -14,7 +14,6 @@ export const orders = {
     const inboxPriority = { ...user.inboxPriority }
     if (priority === 0) delete inboxPriority[project]
     else inboxPriority[project] = priority
-    // Keep {} on the last reset so pages merging the live document clear their previous map.
     save("user", { ...user, inboxPriority })
   },
 } satisfies Orders

@@ -1,12 +1,3 @@
-/**
- * The one place that puts Ichor's drawn art on a page.
- *
- * Art is SVG text made by src/web/game/sigil/. It is always shown as an <img> with a data address,
- * never written into the page as markup, so that nothing in it could ever run.
- *
- * Beings and most quest subjects are loaded only when a page shows one. The hooks here load what is missing
- * and draw again when it is there.
- */
 import { useEffect, useMemo, useState, type CSSProperties } from "react"
 import { beingSvg, getBeingSpec, loadBeings, type BeingState } from "./sigil/being.ts"
 
@@ -16,7 +7,6 @@ const loadQuestMod = () => questPending ??= import("./sigil/quest.ts").then(m =>
 
 const urls = new Map<string, string>()
 
-/** The address of a drawing, kept because the same few drawings are shown again and again. */
 export function svgUrl(svg: string): string {
   const hit = urls.get(svg)
   if (hit) return hit
@@ -26,12 +16,10 @@ export function svgUrl(svg: string): string {
   return url
 }
 
-/** A drawing. Without `size` it fills its box, as the style of the page says. */
 export function SvgArt({ svg, size, className, style }: { svg: string; size?: number; className?: string; style?: CSSProperties }) {
   return <img className={className} style={style} src={svgUrl(svg)} width={size} height={size} alt="" aria-hidden="true" draggable={false} />
 }
 
-/** True when the being can be drawn. Loads it when it is missing. */
 export function useBeing(being: string | number | undefined): boolean {
   const [, again] = useState(0)
   const ready = being === undefined || !!getBeingSpec(being)
@@ -44,7 +32,6 @@ export function useBeing(being: string | number | undefined): boolean {
   return ready
 }
 
-/** True when the subject of a quest can be drawn. Loads it when it is missing. */
 export function useSubject(subject: string | undefined): boolean {
   const [, again] = useState(0)
   const ready = subject === undefined || (questMod ? questMod.isSubjectLoaded(subject) : false)

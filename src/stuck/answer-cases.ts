@@ -1,6 +1,3 @@
-/**
- * Applying the God's decisions for non-stuck wake cases (slow steps and stopped-twice agents).
- */
 import { allow } from "../models.ts"
 import { clean, resetTaskForRetry, tasksOf, type Kept, type KeptTask } from "../quests.ts"
 import { hide } from "../secret.ts"
@@ -51,7 +48,6 @@ export function applySlowCaseAnswer(
   }
   const fixText = hide(clean(fix.text, 10_000))
   const wakeN = m.wake!.n
-  // Retire a pre-deployment wake even if its late answer tries to ask the owner.
   if (hCase.step === "prepare" && (action === "ask" || action === "wait")) {
     return preparationWait(q, hCase) ? { ok: true } : { ok: false, why: "Preparation is no longer waiting." }
   }
@@ -63,7 +59,6 @@ export function applySlowCaseAnswer(
     return { ok: false, why: 'Preparation has no worker to restart. Leave it with the scheduler.' }
   }
 
-  // 1. wait: nothing changes; ONE line in owner's chat (<=200 chars); after/minutes ignored; does not count as a try.
   if (action === "wait") {
     const firstLine = hide(replyRaw).split(/\r?\n/).map(oneLine).find(Boolean)
     const fallback = `Quest ${q.n}: ${stepSubject(q, hCase)} takes long, waiting for it to finish.`
@@ -77,7 +72,6 @@ export function applySlowCaseAnswer(
     return { ok: true }
   }
 
-  // 2. ask: quest 51's question; working agent goes on meanwhile.
   if (action === "ask") {
     const qText = fixText || oneLine(hide(replyRaw))
     if (!qText) return { ok: false, why: 'Action "ask" needs a question in fix.text.' }
@@ -106,7 +100,6 @@ export function applySlowCaseAnswer(
     return { ok: true }
   }
 
-  // 3. repair or model: store decision in help.pending synchronously; tick carries it out after re-checking readLife().
   if (action === "repair") {
     if (!fixText) return { ok: false, why: 'Action "repair" needs instructions in fix.text.' }
     const pending: QuestHelpPending = {
@@ -176,7 +169,6 @@ export function applyTwiceCaseAnswer(
     return { ok: false, why: 'Action "smaller" is only possible for a task.' }
   }
 
-  // 1. wait: nothing changes, the held step goes on as the engine would do it today, one line in the chat.
   if (action === "wait") {
     const firstLine = hide(replyRaw).split(/\r?\n/).map(oneLine).find(Boolean)
     const fallback = `Quest ${q.n}: ${stepSubject(q, hCase)} stopped twice, letting it go on as usual.`
@@ -189,7 +181,6 @@ export function applyTwiceCaseAnswer(
     return { ok: true }
   }
 
-  // 2. ask: question stays open and step stays held until the owner's answer reaches add().
   if (action === "ask") {
     const qText = fixText || oneLine(hide(replyRaw))
     if (!qText) return { ok: false, why: 'Action "ask" needs a question in fix.text.' }
@@ -218,7 +209,6 @@ export function applyTwiceCaseAnswer(
     return { ok: true }
   }
 
-  // 3. smaller: only for a task, quest 51's way, once no other task of the quest runs; until then stored and held.
   if (action === "smaller") {
     if (!fixText) return { ok: false, why: 'Action "smaller" needs guidance in fix.text.' }
     const pending: QuestHelpPending = {
@@ -233,7 +223,6 @@ export function applyTwiceCaseAnswer(
     return { ok: true }
   }
 
-  // 5. repair or model: restart the held step immediately and reset its streak without 'resumed'.
   let tier: Tier | undefined
   let chosen: string | undefined
   if (action === "repair") {

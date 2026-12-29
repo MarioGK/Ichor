@@ -1,8 +1,3 @@
-/**
- * Speech to text on the server: vocabulary, proxy gate, WAV piece checks, hallucination filtering,
- * whole-file fallback transcription, and fast-model post-processing.
- * Nothing spoken, no proxy key and no proxy address is ever logged or sent to the page.
- */
 import type { Me } from "./auth.ts"
 import { processingLimit, tooLarge } from "./processing-limit.ts"
 import { read as readMedia } from "./media.ts"
@@ -13,8 +8,6 @@ import type { Quest } from "./types.ts"
 import { joinParts } from "./seam.ts"
 import { decodeWav, encodeWav, FRAME_SAMPLES, SAMPLE_RATE } from "./wav.ts"
 import { distinctiveNames, fold, right, type Part, type Word } from "./words.ts"
-
-// --- Errors with HTTP status semantics ---
 
 export const MAX_RETRY_AFTER = 3_600
 const QUOTA_WAIT_THRESHOLD = 30
@@ -38,8 +31,6 @@ export class VoiceRetryError extends Error {
   }
 }
 
-// --- Speech service configuration (SPEECH secret) ---
-
 export function speaking(): { url: string; token?: string; model?: string } | undefined {
   try {
     const x = JSON.parse(secret("SPEECH") ?? "")
@@ -48,11 +39,7 @@ export function speaking(): { url: string; token?: string; model?: string } | un
 }
 export const speech = () => !!speaking()
 
-// --- Vocabulary (capped at 300 entries, strictly scoped for members) ---
-
 const MAX_WORDS = 300
-// General phonetic variants of Ichor ("EYE-kor" in English/Portuguese) and TerraScale.
-// Avoid real words or file endings (e.g. "ico", "i-core", "eye core") that collide with normal text.
 const BUILT_IN: Word[] = [
   { word: "Ichor", heard: ["itcher", "ichter", "icker", "ikor", "icor", "itchor", "icore", "eyecore", "aikor"] },
   { word: "TerraScale", heard: ["terascale", "terra scale", "tera scale"] },
@@ -60,7 +47,6 @@ const BUILT_IN: Word[] = [
 
 const openQuest = (q: Quest) => q.state !== "delivered" && q.state !== "stopped"
 
-/** Builds the ordered vocabulary list for a user and optional workspace (at most 300 entries). */
 export function vocabulary(me: Me, x: { project?: string } = {}): Word[] {
   const byFold = new Map<string, Word>()
   const order: string[] = []
@@ -104,7 +90,6 @@ export function vocabulary(me: Me, x: { project?: string } = {}): Word[] {
   }
 
   if (!me.owner) {
-    // A member: the names of their Gods, of the people in them and in the titles of their open quests. Never the owner's list, servers or other Gods.
     const who = seen(me), gods = x.project ? (who.gods.has(x.project) ? [x.project] : []) : [...who.gods]
     for (const g of gods) add(get("project", g)?.name ?? "")
     addBuiltIns()
@@ -113,47 +98,38 @@ export function vocabulary(me: Me, x: { project?: string } = {}): Word[] {
     return order.map(k => byFold.get(k)!)
   }
 
-  // Owner: present workspace and own words first, then built-ins, leaders, open quest names, other workspaces, servers.
   const currentProject = x.project ? get("project", x.project) : undefined
 
   if (currentProject) add(currentProject.name)
 
-  // Owner's custom word list from settings (first priority after current workspace)
   const ownWords = get("settings", "main")?.words ?? []
   for (const w of ownWords) {
     if (w && typeof w.word === "string") add(w.word, Array.isArray(w.heard) ? w.heard.filter(h => typeof h === "string") : [])
   }
 
-  // Built-ins (merges built-in heard-as variants if owner also listed Ichor/TerraScale)
   addBuiltIns()
 
-  // Leaders of current workspace first, then other workspaces
   const leaders = all("leader").filter(l => !l.archived)
   for (const l of leaders) if (currentProject && l.project === currentProject.id) add(l.name)
   for (const l of leaders) if (!currentProject || l.project !== currentProject.id) add(l.name)
 
-  // Distinctive names in titles of open quests (current workspace first)
   const quests = all("quest").filter(openQuest)
   const isCurrentQuest = (q: Quest) =>
     !!currentProject && q.project === currentProject.id
   for (const q of quests) if (isCurrentQuest(q)) for (const name of distinctiveNames(q.title)) add(name)
   for (const q of quests) if (!isCurrentQuest(q)) for (const name of distinctiveNames(q.title)) add(name)
 
-  // All other workspaces (non-archived first)
   const projects = all("project")
   for (const p of projects) if (!p.archived) add(p.name)
   for (const p of projects) if (p.archived) add(p.name)
 
-  // Servers
   for (const srv of all("server")) add(srv.id)
 
-  // People of the present workspace
   for (const u of currentProject?.members ?? []) add(get("user", u)?.name ?? "")
 
   return order.map(k => byFold.get(k)!)
 }
 
-/** Builds a short natural Whisper prompt line below 200 tokens, with present workspace and own words first. */
 export function buildPrompt(words: Word[]): string {
   const MAX_TOKENS = 150
   const MAX_CHARS = 550
@@ -171,8 +147,6 @@ export function buildPrompt(words: Word[]): string {
   }
   return picked.length ? `${picked.join(", ")}.` : ""
 }
-
-// --- Shared STT proxy gate (max 2 per user, max 3 total, bounded queue) ---
 
 const MAX_TOTAL = 3
 const MAX_PER_USER = 2
@@ -365,8 +339,6 @@ function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
   })
 }
 
-// --- WAV validation and silence check ---
-
 export const VOICE_PIECE_MAX = 700 * 1024
 export const MEDIA_PIECE_MAX = 4 * 1024 * 1024
 export const PROXY_MAX_BYTES = 25 * 1024 * 1024
@@ -382,7 +354,6 @@ export type WavInfo = {
   silent: boolean
 }
 
-/** Validates a 16-bit PCM mono 16000 Hz WAV piece by header and bytes, and measures its audio level. */
 export function inspectWav(bytes: Uint8Array, limits?: { maxBytes?: number; minSeconds?: number; maxSeconds?: number }): WavInfo {
   const maxBytes = limits?.maxBytes ?? VOICE_PIECE_MAX
   const minSeconds = limits?.minSeconds ?? WAV_MIN_SECONDS
@@ -451,7 +422,6 @@ export function inspectWav(bytes: Uint8Array, limits?: { maxBytes?: number; minS
     throw new VoiceBadError(`A speech piece must be between ${minSeconds} and ${maxSeconds} seconds.`)
   }
 
-  // Compute peak and maximum 50 ms frame RMS (800 samples at 16 kHz) to spot silence accurately.
   const FRAME = 800
   let peak = 0
   let maxFrameRms = 0
@@ -468,12 +438,9 @@ export function inspectWav(bytes: Uint8Array, limits?: { maxBytes?: number; minS
     if (rms > maxFrameRms) maxFrameRms = rms
   }
 
-  // Silence floor (~ -50 dBFS): never sent to the proxy so Whisper cannot hallucinate on silence.
   const silent = peak < 0.008 || maxFrameRms < 0.003
   return { seconds, peak, maxFrameRms, silent }
 }
-
-// --- Per-take piece limits (in memory, auto-cleaned) ---
 
 type TakeUsage = { pieces: number; samples: number; at: number }
 const takes = new Map<string, TakeUsage>()
@@ -510,8 +477,6 @@ function checkTakeLimit(user: string, owner: boolean, take: string, seconds: num
     usage.samples = usage.pieces === 0 ? 0 : Math.max(0, usage.samples - pieceSamples)
   }
 }
-
-// --- Language normalization, verbose_json filtering, hallucinations & prompt echo ---
 
 const LANG_NAMES: Record<string, string> = {
   english: "en",
@@ -553,7 +518,6 @@ type WhisperVerbose = {
 const normPhrase = (s: string) =>
   fold(s).replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim()
 
-// Unmistakable YouTube / subtitle hallucinations that are never a real whole-piece dictation.
 const HARD_HALLUCINATION = new Set([
   "thanks for watching",
   "thank you for watching",
@@ -579,8 +543,6 @@ const HARD_HALLUCINATION = new Set([
 
 const HARD_HALLUCINATION_RE = /^(?:legendas?\s+pela\s+comunidade\b|subtitles?\s+by\b|transcribed\s+by\b|caption(?:s|ed)\s+by\b|thank(?:s|\s+you)\s+for\s+(?:watching|listening)\b|obrigad[oa]\s+por\s+(?:assistir|ouvir)\b|amara\s+org\b)/i
 
-// Short polite lines Whisper hallucinates on noise, but a real speaker CAN say them clearly.
-// Dropped ONLY when they are the whole piece AND doubtful.
 const SOFT_HALLUCINATION = new Set([
   "thank you",
   "thank you very much",
@@ -599,7 +561,6 @@ const SOFT_HALLUCINATION = new Set([
   "applause",
 ])
 
-/** Strips a Whisper echo of the prompt list (whole piece or echoed list prefix). */
 function stripPromptEcho(text: string, prompt: string): string {
   const t = text.trim()
   if (!t || !prompt) return t
@@ -610,22 +571,18 @@ function stripPromptEcho(text: string, prompt: string): string {
   const promptItems = prompt.replace(/\.$/, "").split(",").map(s => normPhrase(s)).filter(Boolean)
   const promptWords = new Set(pt.split(" ").filter(Boolean))
 
-  // Whole-piece echo of the entire prompt or a multi-item contiguous slice of it
   if (promptItems.length >= 2) {
     if (nt === pt) return ""
     const tWords = nt.split(" ").filter(Boolean)
     if (tWords.length >= 2 && pt.includes(nt)) {
-      // Only treat as echo if it matches >= 2 distinct prompt items (so a real single-word "Ichor" survives!)
       const matchedItems = promptItems.filter(item => nt.includes(item))
       if (matchedItems.length >= 2 && tWords.every(w => promptWords.has(w))) return ""
     }
-    // Check if every word in a >= 3-word comma-separated output comes from the prompt in order
     if (tWords.length >= 3 && t.includes(",") && tWords.every(w => promptWords.has(w))) {
       return ""
     }
   }
 
-  // Echoed prefix: e.g. "Ichor, TerraScale, Atlas. Please deploy..."
   if (promptItems.length >= 3) {
     const prefix3 = promptItems.slice(0, 3).join(" ")
     if (nt.startsWith(prefix3)) {
@@ -677,16 +634,12 @@ function filterVerbose(data: WhisperVerbose, prompt: string, wav: WavInfo): { te
   if (!text) return { text: "", lang }
 
   const norm = normPhrase(text)
-  // Unmistakable YouTube / subtitle hallucination when whole piece
   if (HARD_HALLUCINATION.has(norm) || HARD_HALLUCINATION_RE.test(norm)) {
-    // Drop whenever doubtful, or always for subtitle attribution spam like Amara.org
     const isSubtitleSpam = /amara|legendas|subtitles|watching|assistir|subscribe|inscreva/i.test(norm)
     const doubtful = !hasMetrics || maxNoSpeech >= 0.35 || minLogprob <= -0.6 || maxComp >= 2.0
     if (isSubtitleSpam || doubtful) return { text: "", lang }
   }
 
-  // Polite short lines (e.g. "Thank you."): drop ONLY when whole piece AND doubtful.
-  // A clear spoken "Thank you." has low no_speech_prob, good avg_logprob, and real audio level -> survives!
   if (SOFT_HALLUCINATION.has(norm)) {
     const doubtful = hasMetrics
       ? (maxNoSpeech >= 0.45 || minLogprob <= -0.75 || maxComp >= 2.0)
@@ -696,8 +649,6 @@ function filterVerbose(data: WhisperVerbose, prompt: string, wav: WavInfo): { te
 
   return { text, lang }
 }
-
-// --- Low-level proxy call (inside a held gate slot) ---
 
 async function callProxy(
   s: { url: string; token?: string; model?: string },
@@ -784,9 +735,6 @@ async function callProxy(
   }
 }
 
-// --- Public STT entrypoints ---
-
-/** Transcribes one 16 kHz mono 16-bit PCM WAV piece with silence skipping, concurrency gating, and verbose_json filtering. */
 export async function transcribePiece(
   bytes: Uint8Array,
   opts: { me: Me; take: string; n: number; early?: boolean; lang?: string; project?: string; signal?: AbortSignal },
@@ -822,8 +770,6 @@ export async function transcribePiece(
 
       let result = filterVerbose(raw, prompt, wav)
 
-      // If a short piece is detected as an unexpected language (neither the hint nor English nor Portuguese),
-      // ask once more with the hinted language.
       if (
         wav.seconds <= 8 &&
         hint &&
@@ -887,10 +833,6 @@ function frameRms(samples: Float32Array, start: number, len: number): number {
   return Math.sqrt(sumSq / (end - start))
 }
 
-/**
- * Cuts a WAV buffer into ordered 16 kHz mono WAV pieces each strictly under `maxBytes` (default 24 MB),
- * choosing quiet places (20 ms frames, 60 ms smoothed minimum) with ~0.6 s overlap when cutting inside speech.
- */
 export function cutWavUnder(bytes: Uint8Array, maxBytes = WAV_CUT_MAX_BYTES): { wav: Uint8Array; overlapped: boolean }[] {
   if (bytes.byteLength <= maxBytes) return [{ wav: bytes, overlapped: false }]
   const decoded = decodeWav(bytes)
@@ -900,8 +842,8 @@ export function cutWavUnder(bytes: Uint8Array, maxBytes = WAV_CUT_MAX_BYTES): { 
     return [{ wav: encodeWav(samples, SAMPLE_RATE), overlapped: false }]
   }
 
-  const OVERLAP_BEFORE = Math.round(0.4 * SAMPLE_RATE) // 0.4 s
-  const OVERLAP_AFTER = Math.round(0.2 * SAMPLE_RATE)  // 0.2 s -> 0.6 s total overlap
+  const OVERLAP_BEFORE = Math.round(0.4 * SAMPLE_RATE)
+  const OVERLAP_AFTER = Math.round(0.2 * SAMPLE_RATE)
   const SILENCE_RMS = 0.005
 
   const out: { wav: Uint8Array; overlapped: boolean }[] = []
@@ -915,7 +857,6 @@ export function cutWavUnder(bytes: Uint8Array, maxBytes = WAV_CUT_MAX_BYTES): { 
       break
     }
 
-    // Search for the quietest 60 ms dip in the last 25% of the piece budget (leaving room for overlap after dip).
     const searchFrom = start + Math.floor(maxPieceSamples * 0.75)
     const searchTo = start + Math.max(Math.floor(maxPieceSamples * 0.78), maxPieceSamples - OVERLAP_AFTER - FRAME_SAMPLES * 3)
     const firstFrame = Math.floor(searchFrom / FRAME_SAMPLES)
@@ -951,7 +892,6 @@ export function cutWavUnder(bytes: Uint8Array, maxBytes = WAV_CUT_MAX_BYTES): { 
   return out
 }
 
-/** Transcribes one browser-made 16 kHz mono WAV piece for POST /media/<id>/words through the shared proxy gate. */
 export async function transcribeMediaPiece(
   bytes: Uint8Array,
   opts: { me: Me; n: number; project?: string; signal?: AbortSignal },
@@ -994,12 +934,10 @@ const isWavBytes = (b: Uint8Array) =>
   && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46
   && b[8] === 0x57 && b[9] === 0x41 && b[10] === 0x56 && b[11] === 0x45
 
-/** Only WAV can be split locally before submitting pieces to the speech proxy. */
 export function canTranscribeWhole(file: { size: number; type: string }) {
   return !tooLarge(file.size) && (file.size <= PROXY_MAX_BYTES || /^audio\/(?:x-)?wav(?:e)?(?:;|$)/i.test(file.type))
 }
 
-/** The words of audio or video bytes, through the shared proxy gate. */
 export async function transcribeBytes(
   bytes: Uint8Array,
   name: string,
@@ -1072,7 +1010,6 @@ export async function transcribeBytes(
   }
 }
 
-/** The words of a stored whole recording (fallback path & POST /media), through the shared proxy gate. */
 export async function transcribe(id: string, opts: { me?: Me; project?: string } = {}): Promise<string> {
   const doc = get("media", id)
   if (!doc || !/^(audio|video)\//.test(doc.type)) throw new Error("That is no recording.")
@@ -1084,8 +1021,6 @@ export async function transcribe(id: string, opts: { me?: Me; project?: string }
   if (tooLarge(got.bytes.length)) throw new VoiceTooBigError(processingLimit)
   return transcribeBytes(got.bytes, got.doc.name, got.doc.type, opts)
 }
-
-// --- Post-stop repair: fixed rules first, then small fast model with strict code validation ---
 
 const DEFAULT_RIGHT_MODEL = "claude-haiku-5-5"
 
@@ -1130,7 +1065,6 @@ function closeWord(a: string, b: string): boolean {
   if (a === b) return true
   if (Math.abs(a.length - b.length) > 2) return false
   if (Math.min(a.length, b.length) < 3) return false
-  // Fast 1-2 edit check for minor spelling/punctuation/plural/contraction fixes
   let diffs = 0
   if (a.length === b.length) {
     for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) diffs++
@@ -1146,38 +1080,27 @@ function closeWord(a: string, b: string): boolean {
   return true
 }
 
-/**
- * Validates the model's cleaned transcript by code so answers, prompt injections, preambles,
- * translations, and lost numbers/negations are rejected in favour of the deterministic rules text.
- */
 export function acceptModelOutput(rulesText: string, modelText: string, words: Word[]): boolean {
   const input = rulesText.trim()
   const output = modelText.trim()
   if (!output) return false
 
-  // No markdown code fences or XML delimiter leakage unless present in input
   if ((output.includes("```") && !input.includes("```")) || /<\/?(?:transcript|vocabulary)\b/i.test(output)) return false
-  // No chatbot preamble or refusal unless input itself began that way
   if (PREAMBLE_RE.test(output) && !PREAMBLE_RE.test(input)) return false
-  // Don't wrap entire reply in added quotes
   if (/^["“].*["”]$/.test(output) && !/^["“].*["”]$/.test(input)) return false
 
   const hasCorrection = SELF_CORRECTION_RE.test(input)
 
-  // Length bounds
   const maxLen = Math.max(Math.ceil(input.length * 1.35) + 20, input.length + 35)
   const minLen = hasCorrection ? Math.max(2, Math.floor(input.length * 0.25)) : Math.max(1, Math.floor(input.length * 0.65) - 6)
   if (output.length > maxLen || output.length < minLen) return false
 
-  // Preserve "(hidden)" secret redactions
   const inHidden = (input.match(/\(hidden\)/g) ?? []).length
   const outHidden = (output.match(/\(hidden\)/g) ?? []).length
   if (inHidden > 0 && !hasCorrection && outHidden < inHidden) return false
 
-  // Never turn a question into a declarative answer (unless corrected aloud)
   if (!hasCorrection && /\?\s*$/.test(input) && !output.includes("?")) return false
 
-  // Share of output words that come from the input or the vocabulary
   const inWords = tokenWords(input)
   const outWords = tokenWords(output)
   if (!outWords.length) return false
@@ -1200,11 +1123,8 @@ export function acceptModelOutput(rulesText: string, modelText: string, words: W
   const share = matched / outWords.length
   const minShare = outWords.length <= 6 ? 0.8 : 0.82
   if (share < minShare) return false
-  // For short inputs, the model must not invent brand-new unrelated content words (such as answering a question).
   if (outWords.length <= 12 && novelContent > 0 && novelContent / outWords.length > 0.12) return false
 
-  // Recall check: without a spoken self-correction, the model must preserve the speaker's actual words
-  // (blocks vocabulary-smuggled instructions from replacing the transcript with vocabulary text).
   if (!hasCorrection && inWords.length >= 3) {
     const outSet = new Set<string>(outWords)
     for (let i = 0; i + 1 < outWords.length; i++) outSet.add(outWords[i]! + outWords[i + 1]!)
@@ -1224,7 +1144,6 @@ export function acceptModelOutput(rulesText: string, modelText: string, words: W
     if (kept / inWords.length < 0.65) return false
   }
 
-  // Numbers: must not be lost (unless corrected aloud) and must not be invented
   const inNums = numbersOf(input)
   const outNums = numbersOf(output)
   const allowedNums = new Set([...inNums, ...words.flatMap(w => numbersOf(w.word))])
@@ -1240,7 +1159,6 @@ export function acceptModelOutput(rulesText: string, modelText: string, words: W
       outNumCounts.set(n, left - 1)
     }
   } else if (inNums.length && !outNums.length) {
-    // Even with a self-correction, check if a number appeared after the correction cue and got dropped
     const cueMatch = SELF_CORRECTION_RE.exec(input)
     if (cueMatch) {
       const afterCue = input.slice(cueMatch.index + cueMatch[0].length)
@@ -1248,19 +1166,15 @@ export function acceptModelOutput(rulesText: string, modelText: string, words: W
     }
   }
 
-  // Negations: must not be lost (unless corrected aloud) and must not be invented from nothing
   const inNegs = negationsOf(input)
   const outNegs = negationsOf(output)
   if (!hasCorrection) {
     if (inNegs.length > 0 && outNegs.length < inNegs.length) return false
     if (inNegs.length === 0 && outNegs.length > 0) return false
   } else {
-    // When there's a self-correction like "no, I mean ...", only the cue's "no"/"não" may disappear;
-    // any non-cue negation (e.g. "sem", "never", "don't") should survive.
     const strongIn = inNegs.filter(n => n !== "no" && n !== "nao")
     const strongOut = new Set(outNegs)
     if (strongIn.length > 0 && strongIn.some(n => !strongOut.has(n))) {
-      // Allow only if the strong negation appeared BEFORE the self-correction cue
       const cueIdx = input.search(SELF_CORRECTION_RE)
       const afterCueNegs = cueIdx >= 0 ? negationsOf(input.slice(cueIdx)).filter(n => n !== "no" && n !== "nao") : []
       if (afterCueNegs.some(n => !strongOut.has(n))) return false
@@ -1280,7 +1194,6 @@ const RIGHT_SYSTEM = [
   "Return ONLY the cleaned transcript text.",
 ].join(" ")
 
-/** Runs deterministic rules first, then tries a small fast model via MODEL_URL/MODEL_KEY with strict validation and fallback. */
 export async function makeRight(
   parts: Part[],
   opts: { me: Me; project?: string; signal?: AbortSignal },
@@ -1298,7 +1211,6 @@ export async function makeRight(
   const timeout = AbortSignal.timeout(timeoutMs)
   const signal = opts.signal ? AbortSignal.any([timeout, opts.signal]) : timeout
 
-  // Compact vocabulary hint wrapped as untrusted data and stripped of XML tags
   const cleanTag = (s: string) => s.replace(/<\/?(?:transcript|vocabulary)\b[^>]*>/gi, "").replace(/[\r\n]+/g, " ").trim()
   const vocabLines = words.slice(0, 80)
     .map(w => {

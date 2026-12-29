@@ -590,7 +590,6 @@ function WorkspacePolicies({ actorId, project, name, routes, currentFallback }: 
   const [section, setSection] = useState(initialDraft ? "editor" : "policies")
   const [draft, setDraftState] = useState<PolicyDraftForm | undefined>(initialDraft)
   const [restoredDraft, setRestoredDraft] = useState(Boolean(initialDraft))
-  // Settings rewrites hash links to readable URLs but keeps the query in the router.
   const targetPolicyId = linkedPolicyId(useIchorSearch({}))
   const conflicts = useMemo(() => detectConflicts(views), [views])
 

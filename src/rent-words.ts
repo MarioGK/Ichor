@@ -1,4 +1,3 @@
-/** Fixed sentences for a quest that waits because of rented machines. Pure, for the page too. Members read them, so they name no money. */
 export const RENT_WAITS = {
   memory: "Waits for a free place: no more rented machines may be awake at once.",
   pace: "Waits for a free place: the money for rented machines is spread over the day, so not one more is rented just now.",

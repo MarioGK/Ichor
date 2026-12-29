@@ -1,4 +1,3 @@
-/** A quest is forged. The blade lands, a blood-red pennant drops and the wings spread. */
 import type { Scene } from "./scenes.ts"
 
 const palette: Record<string, string> = {
@@ -6,7 +5,6 @@ const palette: Record<string, string> = {
   r: "#560c12", s: "#b5141f", t: "#ed1c2b", u: "#ff5050", v: "#ffa184",
 }
 
-// Merge adjacent pixels when the lazy stage loads. No asset fetch or frame-by-frame resampling.
 function sprite(rows: string[]) {
   const runs: [string, number, number, number][] = []
   rows.forEach((row, y) => {
@@ -17,7 +15,6 @@ function sprite(rows: string[]) {
     }
   })
   return (c: CanvasRenderingContext2D, left: number, top: number) => {
-    // Snap both ends of adjacent runs to the same backing pixel, even mid-unfurl.
     const { a, d, e, f } = c.getTransform()
     c.save()
     c.resetTransform()
@@ -139,7 +136,6 @@ export const posted: Scene = {
     c.translate(0, s.up - settle)
     c.scale(size, size)
 
-    // A descending trail, then a ring of embers flung out by the impact.
     if (t < 0.52) {
       c.save()
       c.globalAlpha *= 1 - phase(t, 0.22, 0.3)

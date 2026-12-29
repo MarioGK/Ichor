@@ -1,4 +1,3 @@
-/** Quest page collapsible sections (Plan, Asked, Developer Details) and tab navigation chrome. */
 import { can } from "../../../rights.ts"
 import { isMultiRepo, isMultiRepoQuest } from "../../../repos.ts"
 import { partialNote, type Status } from "../../../status.ts"

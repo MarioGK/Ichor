@@ -1,5 +1,3 @@
-/** URL, header and magic-byte safety checks for opening raster pictures in Picture and Mark. */
-
 export type RasterMime = "image/png" | "image/jpeg" | "image/webp" | "image/gif" | "image/avif"
 
 const ALLOWED_MIMES = new Set<string>([
@@ -18,7 +16,6 @@ function normalizeMime(raw?: string): string {
   return base === "image/jpg" ? "image/jpeg" : base
 }
 
-/** Identifies supported raster image formats purely by magic bytes. Refuses SVG, HTML, HEIC and everything else. */
 export function sniffPictureBytes(b: Uint8Array): RasterMime | undefined {
   if (b.length < 12) return undefined
   const ascii = (at: number, text: string) => {
@@ -49,7 +46,6 @@ export function sniffPictureBytes(b: Uint8Array): RasterMime | undefined {
   return undefined
 }
 
-/** Validates that a picture URL is either a same-origin `blob:` URL or a same-origin `/media/` path. */
 export function checkPictureUrl(src: string): { ok: true; kind: "blob" | "media" } | { ok: false; why: string } {
   const trimmed = src.trim()
   if (!trimmed) return { ok: false, why: "This picture could not be opened." }
@@ -83,7 +79,6 @@ export type VerifiedPicture =
   | { ok: true; mime: RasterMime }
   | { ok: false; why: string }
 
-/** Checks URL, declared MIME type, response header and magic bytes before any `<img>` is allowed to load. */
 export async function verifyPictureSource(
   src: string,
   declaredType?: string,
@@ -113,14 +108,10 @@ export async function verifyPictureSource(
       if (!real) return { ok: false, why: "This file is not a picture Ichor can open." }
       return { ok: true, mime: real }
     }
-    // Under Ichor's CSP (`connect-src 'self'`), fetch(blob:) is blocked. Require an allowed raster type;
-    // the browser's <img> decoder also refuses SVG/HTML bytes when a blob has a raster MIME type.
     if (!said) return { ok: false, why: "This file is not a picture Ichor can open." }
     return { ok: true, mime: said as RasterMime }
   }
 
-  // Same-origin /media/:id or /logo/ image URLs with a verified raster MIME type skip
-  // the redundant pre-<img> Range round-trip (saves a full RTT on 3G; <img> decoder + onerror still guard).
   if (urlCheck.kind === "media" && said && ALLOWED_MIMES.has(said)) {
     const base = typeof location !== "undefined" ? location.href : "http://localhost/"
     const pathname = new URL(src.trim(), base).pathname
@@ -129,7 +120,6 @@ export async function verifyPictureSource(
     }
   }
 
-  // Same-origin /media/ URL without declared raster MIME: fetch first bytes with Range and verify header + magic bytes.
   let res: Response
   try {
     res = await fetch(src, {
@@ -179,7 +169,6 @@ export async function verifyPictureSource(
   return { ok: true, mime: real }
 }
 
-/** Loads a verified URL into an HTMLImageElement and waits until it is decoded with valid upright dimensions. */
 export function loadPictureImage(src: string, signal?: AbortSignal): Promise<HTMLImageElement> {
   return new Promise((ok, fail) => {
     const img = new Image()

@@ -1,10 +1,3 @@
-/**
- * Contextual 2D impact scenes (indices 3–5) for the Quest Detail page.
- * Ported from the approved Ichor-Impact reference onto real DOM elements:
- * - Scene 3 (index 3, 1900 ms): Angel starts / review (silver charge, real Angel stamp, summary scan, wings).
- * - Scene 4 (index 4, 2300 ms): Sent back / return (crimson slash, stage recoil to Build, real repairCount, blocker trace).
- * - Scene 5 (index 5, 2150 ms): Confirmed live (last stage fill, % count to 100, mint route to Try it, winged LIVE crest, sigil stamp).
- */
 import { svgUrl } from "../game/art.tsx"
 import { judge } from "../game/sigil/world.ts"
 import { IMPACT_COLORS } from "./palette.ts"
@@ -159,12 +152,10 @@ function readProgressPercent(root: HTMLElement): number | null {
   return Number.isFinite(n) ? sat(n / 100) * 100 : null
 }
 
-/** Real confirmed live check: report deliveries are excluded. */
 export function isConfirmedLiveDetail(detail: MomentDetail): boolean {
   return detail.name === "live" && !detail.report
 }
 
-/** Deterministic scene index resolver for quest detail moments (3, 4, or 5). */
 export function resolveDetailSceneIndex(detail: MomentDetail): 3 | 4 | 5 | null {
   if (detail.name === "judge") return 3
   if (detail.name === "back") return 4
@@ -172,7 +163,6 @@ export function resolveDetailSceneIndex(detail: MomentDetail): 3 | 4 | 5 | null 
   return null
 }
 
-/** Formats the return ribbon label using only an explicit positive integer repairCount. */
 export function repairRibbonLabel(detail: MomentDetail): string {
   const n = detail.repairCount
   if (typeof n === "number" && Number.isInteger(n) && n >= 1) {
@@ -196,8 +186,6 @@ function getQuestSigilImage(root: HTMLElement): HTMLImageElement | null {
   const img = root.querySelector<HTMLImageElement>(DETAIL_IMPACT_SELECTORS.questSigilImg)
   return img && img.complete && img.naturalWidth > 0 ? img : null
 }
-
-// --- Canvas 2D drawing primitives ported from Husk impact.js & motion.js ---
 
 function createFx(ctx: CanvasRenderingContext2D, wild: boolean) {
   function rect(x: number, y: number, w: number, h: number, color: string | CanvasGradient, opacity = 1) {
@@ -509,7 +497,6 @@ function createFx(ctx: CanvasRenderingContext2D, wild: boolean) {
   return { rect, glow, flare, corners, hit, edge, charge, stamp, feathers, ribbon, parry, streak, pixelRain, path }
 }
 
-/** Keeps an overlay label centered horizontally inside the clipped pane bounds. */
 function clampRibbonX(x: number, w: number, clip: DOMRect): number {
   const pad = w / 2 + 12
   if (clip.width <= pad * 2) return clip.left + clip.width / 2
@@ -545,7 +532,6 @@ function protectBox(holes: [number, number, number, number][], b: Box | null, in
   if (w > 0 && h > 0) holes.push([b.x + inset, b.y + inset, w, h])
 }
 
-/** Direct deterministic builder for a specific quest detail scene index (3, 4, or 5). */
 export function detailSceneByIndex(
   index: 3 | 4 | 5,
   detail: MomentDetail,
@@ -731,7 +717,6 @@ export function detailSceneByIndex(
         return
       }
 
-      // Scene 5: confirmedLive only
       const lastEl = findLastStage(currentRoot)
       const last = boxOf(lastEl)
       const pctEl = qel(currentRoot, DETAIL_IMPACT_SELECTORS.progress)
@@ -837,7 +822,6 @@ export function detailSceneByIndex(
   return scene
 }
 
-/** Main entry point matching ./impact.ts contract for quest detail scenes 3–5. */
 export function detailImpact(detail: MomentDetail, root: HTMLElement): ImpactScene | null {
   const index = resolveDetailSceneIndex(detail)
   if (index === null) return null

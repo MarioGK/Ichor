@@ -1,4 +1,3 @@
-/** Model selectors for the God's chat head, quest page overrides, and limit choices. */
 import { ProviderLogo } from "./brand/provider-logo.tsx"
 import { Button } from "./game/kit.tsx"
 import { useMemo } from "react"
@@ -13,14 +12,12 @@ export type ChatModelsProps = {
   project?: Project
   gods?: Project[]
   archived?: boolean
-  /** Optional overrides for SSR tests. */
   owner?: boolean
   catalog?: ModelsHook
   onPickGod?: (project: Project, value: string) => void
   defaultOpen?: boolean
 }
 
-/** Model selector of the God in the head of its chat. Somebody without a God renders nothing and never fetches /models. */
 export function ChatModels({ project, gods, owner, ...rest }: ChatModelsProps) {
   const sees = useLiveStore(s => (owner !== undefined ? owner : (s.seen && !!s.me && s.me.role !== "guest")))
   if (!sees) return null
@@ -96,14 +93,12 @@ export type QuestModelsProps = {
   q: Quest
   project?: Project
   locked?: boolean
-  /** Optional overrides for SSR tests. */
   owner?: boolean
   catalog?: ModelsHook
   onSetModel?: (tier: Exclude<Tier, "god">, model: string | null) => void
   defaultOpen?: boolean
 }
 
-/** Closed "Models for this quest" section for the quest page (owner only, active quests only). */
 export function QuestModels({
   q,
   project,
@@ -209,14 +204,12 @@ export function useLimitNames(q: Quest | undefined, canAct: boolean) {
 export type LimitModelsProps = {
   q: Quest
   hasMain: boolean
-  /** Optional overrides for tests. */
   catalog?: ModelsHook
   onChoose?: (model: string) => void
   now?: number
   defaultOpen?: boolean
 }
 
-/** "Other models" selector when a quest waits on a model limit. Allowed models come first with their limit times. */
 export function LimitModels({
   q,
   hasMain,
@@ -299,7 +292,6 @@ function LimitModelsInner({
       })
     }
 
-    // A member chooses among what the owner has allowed.
     const may = new Set(wants.models.map(w => splitModel(w.model).key))
     return { ...cat, models: owner ? models : models.filter(m => may.has(m.key)) }
   }, [cat, wants.models, owner])

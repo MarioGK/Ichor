@@ -1,9 +1,5 @@
-/** Parsers for NUL-delimited Git diff/numstat/check-attr output and image magic-byte sniffing. */
-
 import { sniff } from "../media.ts"
 import { ALLOWED_IMAGES, type ChangeFileState } from "./types.ts"
-
-// --- Parsing Git --raw -z and --numstat -z ---
 
 export type RawRec = {
   oldMode: string
@@ -61,7 +57,6 @@ export function parseNumStatZ(buf: string): Map<string, NumStat> {
     i = tab2 + 1
     let key: string
     if (buf[i] === "\0") {
-      // Rename/copy format: added\tremoved\t\0old\0new\0
       i++
       const nul1 = buf.indexOf("\0", i)
       if (nul1 < 0) break

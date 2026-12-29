@@ -1,6 +1,5 @@
 import type { Quest } from "./types.ts"
 
-/** A shared workshop cutoff must not keep returning the same missing evidence to the Angel. */
 export function angelProofMinutes(group: readonly Pick<Quest, "asked" | "proofs">[], landing: boolean) {
   const requested = new Set<string>()
   if (landing || group.length !== 1) return requested
@@ -14,7 +13,6 @@ export function angelProofMinutes(group: readonly Pick<Quest, "asked" | "proofs"
 
 type Pending = Pick<Quest, "n" | "commit" | "asked" | "proofs" | "events"> & { trying?: { commits: string } }
 
-/** Only count starts of the same unfinished review, never an earlier candidate or repair. */
 export function overdueAngelProof(group: readonly Pending[], now: number): boolean {
   const q = group[0]
   if (!q?.commit || group.length !== 1 || q.trying?.commits !== `${q.n} ${q.commit}`) return false

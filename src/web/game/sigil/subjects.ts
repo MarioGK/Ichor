@@ -1,20 +1,11 @@
-/**
- * 48 hand-forged Quest Subjects on a 64x64 grid (expanded mass inside 12..52, 3-6 faceted paths each).
- * Hard upper-left light (-45 deg), zero gradients, zero tiny drops, dark forged Ichor character.
- * Each subject declares its structural `form` and `sockets` so Acts physically transform it rather than stamping a badge.
- */
-
 export type SubjectId =
-  // Round 1 (16, upgraded to larger scale + Ichor world character)
   | "map" | "voice" | "key" | "lens"
   | "scroll" | "gate" | "bell" | "mirror"
   | "crown" | "anvil" | "slate" | "eye"
   | "chain" | "vault" | "hourglass" | "blade"
-  // Round 2a: 13 subjects missed by the 32 real quests
   | "server" | "mask" | "chronicle" | "banner"
   | "wheel" | "quill" | "tray" | "canvas"
   | "thread" | "dial" | "crucible" | "tally" | "seal"
-  // Round 2b: 19 subjects completing 48 across all 15 software & life fields
   | "grid" | "window" | "book" | "tag"
   | "chime" | "prism" | "film" | "lock"
   | "wall" | "beacon" | "anchor" | "bolt"
@@ -32,21 +23,13 @@ export interface Facet {
 }
 
 export interface SubjectSockets {
-  /** Optical mass center for mend, sever, seek, wake. */
   heart: readonly [number, number]
-  /** Top crest where forge/wake/split meet the subject. */
   crown: readonly [number, number]
-  /** Left outer silhouette edge for surge, bind, ward, merge. */
   flankL: readonly [number, number]
-  /** Right outer silhouette edge for bind, ward, merge. */
   flankR: readonly [number, number]
-  /** Bottom keel anchor where ward cradles standing/flat/long forms. */
   base: readonly [number, number]
-  /** Tight half-extents [rx, ry] of the subject mass. */
   span: readonly [number, number]
-  /** Preferred break angle in degrees for mend (perpendicular to subject grain). */
   cutAngle?: number
-  /** Optional bespoke red-metal growing piece for `forge` (when a specific missing part beats the form default). */
   forgePart?: readonly [string, string]
 }
 
@@ -58,11 +41,9 @@ export interface SubjectPiece<Id extends string = SubjectId> {
 }
 
 export const SUBJECTS: Record<SubjectId, SubjectPiece> = {
-  // ── ROUND 1 (16, expanded to 12..52 + dark forged Ichor character) ──────────
   map: {
     id: "map",
     form: "flat",
-    // Keep the stored subject ID for existing quests. The mark shows a page layout.
     facets: [
       { d: "M13 15H51V23H13Z", t: "hi" },
       { d: "M13 26H24V49H13Z", t: "mid" },
@@ -104,7 +85,6 @@ export const SUBJECTS: Record<SubjectId, SubjectPiece> = {
     },
   },
   lens: {
-    // Forged blood-glass oculus loupe with sighting teeth & dagger-hilt handle
     id: "lens",
     form: "round",
     facets: [
@@ -120,7 +100,6 @@ export const SUBJECTS: Record<SubjectId, SubjectPiece> = {
     },
   },
   scroll: {
-    // Forged wax-bound decree: spiked iron scroll-rods top & bottom, tapered vellum, engraved rune-cuts
     id: "scroll",
     form: "flat",
     facets: [
@@ -137,7 +116,6 @@ export const SUBJECTS: Record<SubjectId, SubjectPiece> = {
     },
   },
   gate: {
-    // Spiked gothic citadel archway with horned keystone
     id: "gate",
     form: "open",
     facets: [
@@ -152,7 +130,6 @@ export const SUBJECTS: Record<SubjectId, SubjectPiece> = {
     },
   },
   bell: {
-    // Heavy horned iron war-bell with spear-point clapper
     id: "bell",
     form: "standing",
     facets: [
@@ -168,7 +145,6 @@ export const SUBJECTS: Record<SubjectId, SubjectPiece> = {
     },
   },
   mirror: {
-    // Forged obsidian scrying blood-glass: gothic horned arch frame, dark glass, twin razor light-shards, horned altar base
     id: "mirror",
     form: "standing",
     facets: [
@@ -185,7 +161,6 @@ export const SUBJECTS: Record<SubjectId, SubjectPiece> = {
     },
   },
   crown: {
-    // Razor 3-spire iron sovereign crown with horned outer prongs
     id: "crown",
     form: "standing",
     facets: [
@@ -200,7 +175,6 @@ export const SUBJECTS: Record<SubjectId, SubjectPiece> = {
     },
   },
   anvil: {
-    // Horned ritual forge-anvil: spear-pointed horn, notched hardy-hole, steep concave waist, horned altar feet
     id: "anvil",
     form: "standing",
     facets: [
@@ -217,7 +191,6 @@ export const SUBJECTS: Record<SubjectId, SubjectPiece> = {
     },
   },
   slate: {
-    // Forged obsidian scrying-slate (phone): chamfered blade corners, recessed glass, diagonal glint, steel bar
     id: "slate",
     form: "flat",
     facets: [
@@ -233,7 +206,6 @@ export const SUBJECTS: Record<SubjectId, SubjectPiece> = {
     },
   },
   eye: {
-    // Razor winged heraldic eye with vertical slit diamond iris
     id: "eye",
     form: "round",
     facets: [
@@ -249,7 +221,6 @@ export const SUBJECTS: Record<SubjectId, SubjectPiece> = {
     },
   },
   chain: {
-    // Two heavy beveled iron shackle-links interlocked at 45 deg
     id: "chain",
     form: "open",
     facets: [
@@ -263,7 +234,6 @@ export const SUBJECTS: Record<SubjectId, SubjectPiece> = {
     },
   },
   vault: {
-    // Bound iron reliquary coffer: gabled cathedral lid, heavy strapping, pierced diamond blood-lock
     id: "vault",
     form: "standing",
     facets: [
@@ -280,7 +250,6 @@ export const SUBJECTS: Record<SubjectId, SubjectPiece> = {
     },
   },
   hourglass: {
-    // Spiked iron sandglass with horned end-plates
     id: "hourglass",
     form: "long",
     facets: [
@@ -295,7 +264,6 @@ export const SUBJECTS: Record<SubjectId, SubjectPiece> = {
     },
   },
   blade: {
-    // Forged double-edged trial sword with flared horned crossguard & diamond pommel
     id: "blade",
     form: "long",
     facets: [
@@ -311,9 +279,7 @@ export const SUBJECTS: Record<SubjectId, SubjectPiece> = {
     },
   },
 
-  // ── ROUND 2a: 13 REAL-QUEST SUBJECTS ────────────────────────────────────────
   server: {
-    // Three-tier armored monolith rack with recessed dark vent slits
     id: "server",
     form: "standing",
     facets: [
@@ -330,7 +296,6 @@ export const SUBJECTS: Record<SubjectId, SubjectPiece> = {
     },
   },
   mask: {
-    // Forged gothic iron visor-mask (avatar / persona)
     id: "mask",
     form: "round",
     facets: [
@@ -345,7 +310,6 @@ export const SUBJECTS: Record<SubjectId, SubjectPiece> = {
     },
   },
   chronicle: {
-    // Three upright forged archive tomes — two tall vertical spines + one leaning right (distinct from horizontal `server`!)
     id: "chronicle",
     form: "standing",
     facets: [
@@ -361,7 +325,6 @@ export const SUBJECTS: Record<SubjectId, SubjectPiece> = {
     },
   },
   banner: {
-    // Swallowtail forged heraldic war-standard on horned iron bar (logo / brand)
     id: "banner",
     form: "flat",
     facets: [
@@ -376,7 +339,6 @@ export const SUBJECTS: Record<SubjectId, SubjectPiece> = {
     },
   },
   wheel: {
-    // Eight-tooth forged iron gear-wheel with diamond axle (rounds / cycles)
     id: "wheel",
     form: "round",
     facets: [
@@ -389,7 +351,6 @@ export const SUBJECTS: Record<SubjectId, SubjectPiece> = {
     },
   },
   quill: {
-    // Razor forged steel-feather quill angled NE->SW with twin plume notches & sharp nib (writing / questions)
     id: "quill",
     form: "long",
     facets: [
@@ -404,7 +365,6 @@ export const SUBJECTS: Record<SubjectId, SubjectPiece> = {
     },
   },
   tray: {
-    // Heavy beveled iron inbox-basin with flared side horns & central offering notch
     id: "tray",
     form: "standing",
     facets: [
@@ -419,7 +379,6 @@ export const SUBJECTS: Record<SubjectId, SubjectPiece> = {
     },
   },
   canvas: {
-    // Framed forged easel-plate on short legs with bold diagonal brush-slash across its face
     id: "canvas",
     form: "flat",
     facets: [
@@ -435,7 +394,6 @@ export const SUBJECTS: Record<SubjectId, SubjectPiece> = {
     },
   },
   thread: {
-    // Twin offset angular speech-shards with sharp tail fangs (chat / replies)
     id: "thread",
     form: "open",
     facets: [
@@ -449,7 +407,6 @@ export const SUBJECTS: Record<SubjectId, SubjectPiece> = {
     },
   },
   dial: {
-    // Forged iron selector-wheel with sharp upper-right pointer fang & notched rim
     id: "dial",
     form: "round",
     facets: [
@@ -465,7 +422,6 @@ export const SUBJECTS: Record<SubjectId, SubjectPiece> = {
     },
   },
   crucible: {
-    // Heavy twin-horned iron smelting cauldron / trial vessel with side lugs & glowing furnace slit
     id: "crucible",
     form: "standing",
     facets: [
@@ -482,7 +438,6 @@ export const SUBJECTS: Record<SubjectId, SubjectPiece> = {
     },
   },
   tally: {
-    // Carved iron oath-tablet with 3 bold tally bars & left check-notches (to-do / checklist)
     id: "tally",
     form: "flat",
     facets: [
@@ -497,7 +452,6 @@ export const SUBJECTS: Record<SubjectId, SubjectPiece> = {
     },
   },
   seal: {
-    // Forged octagonal signet stamp with twin notched ribbon tails (standing on tails -> ward cradles underneath!)
     id: "seal",
     form: "standing",
     facets: [
@@ -513,7 +467,6 @@ export const SUBJECTS: Record<SubjectId, SubjectPiece> = {
     },
   },
 
-  // ── ROUND 2b: 19 MORE SUBJECTS (TOTAL = 48 ACROSS ALL 15 FIELDS) ───────────
   grid: {
     id: "grid",
     form: "flat",
@@ -542,7 +495,6 @@ export const SUBJECTS: Record<SubjectId, SubjectPiece> = {
     },
   },
   book: {
-    // Heavy clasped iron codex with unmistakable deep stepped lower page-channel silhouette
     id: "book",
     form: "flat",
     facets: [
@@ -570,7 +522,6 @@ export const SUBJECTS: Record<SubjectId, SubjectPiece> = {
     },
   },
   chime: {
-    // Forged angular war-note (beveled diamond note-head + sturdy stem + razor blade-flag): 100% recognized as sound/tone at 20 px
     id: "chime",
     form: "long",
     facets: [
@@ -586,7 +537,6 @@ export const SUBJECTS: Record<SubjectId, SubjectPiece> = {
     },
   },
   prism: {
-    // Iconic refracting crystal prism: incoming left beam -> central faceted triangle -> 3 diverging right spectrum rays
     id: "prism",
     form: "standing",
     facets: [
@@ -710,7 +660,6 @@ export const SUBJECTS: Record<SubjectId, SubjectPiece> = {
     },
   },
   dock: {
-    // Forged armored cargo container suspended by crane hook & sling cables — instantly recognized as container/Docker/env at 20 px
     id: "dock",
     form: "standing",
     facets: [
@@ -751,7 +700,6 @@ export const SUBJECTS: Record<SubjectId, SubjectPiece> = {
     },
   },
   coin: {
-    // Forged three-coin stacked bullion column (angled octagonal-oval top face + 3 stepped rim tiers) — unmistakable coins/money at 20 px
     id: "coin",
     form: "standing",
     facets: [

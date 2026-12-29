@@ -94,7 +94,6 @@ function Repository({ project, projects, onProject, connected, fullHref, cache }
     const existing = cache.files
     void requestLocal(project.id, { op: "list" }).then(result => {
       if (!current) return
-      // A save may have created another path while this list was travelling.
       const additions = existing === cache.files ? [] : cache.files.filter(path => !existing.includes(path))
       cache.files = [...new Set([...(result.files ?? []), ...additions])]
       cache.loaded = true
@@ -119,13 +118,11 @@ function Repository({ project, projects, onProject, connected, fullHref, cache }
 
   useLayoutEffect(() => {
     const box = root.current
-    // Only transfer keyboard focus after a slow read if the owner has not moved on.
     if (edit && !navigator.maxTouchPoints && box?.querySelector(".god-file-editor-head h2:focus")) {
       box.querySelector("textarea")?.focus({ preventScroll: true })
     }
   }, [active, !!edit])
 
-  // A file switch may finish after a second click or Tab. Never take focus back from that control.
   const focusRequest = useRef(0)
   const afterLayout = useCallback((focus: (box: HTMLElement) => void) => {
     const previous = document.activeElement
@@ -219,7 +216,6 @@ function Repository({ project, projects, onProject, connected, fullHref, cache }
   const versions = edit && { edit, project: project.id, path: active, connected, update }
   return <section ref={root} className="god-files" aria-label="God files" data-editor={editor || undefined}
     onMouseDown={event => {
-      // Blurring a field brings the phone bar back and moves controls between press and release.
       if (matchMedia("(max-width: 759px)").matches && (event.target as Element).closest("button, summary")
         && event.currentTarget.querySelector("textarea:focus, input:focus")) event.preventDefault()
     }}>

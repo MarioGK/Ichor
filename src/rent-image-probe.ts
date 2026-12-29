@@ -1,9 +1,7 @@
-/** Sent to the trial machine as one Bun program. Keep all dependencies local to this function. */
 export async function checkImageAgents() {
   const fs = require("node:fs") as typeof import("node:fs")
   const dir = fs.mkdtempSync(require("node:os").tmpdir() + "/ichor-image-")
   const ask = "Write a file named answer.txt that holds the sum of 17 and 20, only the number. Then say done."
-  // Drain both pipes concurrently. Never send client output, exception text, headers or a credential home.
   async function tail(stream: ReadableStream<Uint8Array>) {
     let last = ""
     const reader = stream.getReader()

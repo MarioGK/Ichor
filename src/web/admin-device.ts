@@ -11,7 +11,6 @@ export { repeatedKeys } from "../admin-device-protocol.ts"
 
 const used = new Map<string, number>()
 
-/** Called only on the private socket. Never forward a storage record, endpoint or error. */
 export async function handleAdminDevice(input: unknown, connected = () => true, actorId?: string): Promise<DeviceReply | QuietReply | undefined> {
   for (const [key, until] of used) if (until <= Date.now()) used.delete(key)
   if (quietRequest(input)) {

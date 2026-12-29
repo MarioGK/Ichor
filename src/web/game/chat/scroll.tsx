@@ -1,7 +1,3 @@
-/**
- * Stays at the end while somebody follows it, and keeps the reading place
- * when cards move or older messages load.
- */
 import {
   useCallback,
   useLayoutEffect,
@@ -48,7 +44,6 @@ export function FreshControls({
     : `${unreadCount} new entries, jump to first unread`
   return (
     <div className="fresh-controls" onMouseDown={e => {
-      // Blurring the composer restores the phone bar and moves the buttons before click.
       if (document.activeElement?.matches(".say textarea")) e.preventDefault()
     }}>
       {showUnreadCount && (
@@ -215,13 +210,10 @@ export function Scroll({
     if (rememberRaf.current !== undefined) return
     rememberRaf.current = requestAnimationFrame(() => {
       rememberRaf.current = undefined
-      // WebKit can temporarily report zero when the answer or Needs bar
-      // resizes between the scroll event and this frame.
       if (anchorDirty.current && !following.current && !pending.current && box.current === b)
         remember(b, undefined, placedTop.current)
     })
   }, [box, remember])
-  // Match the actual clamped position instead of guessing a frame deadline.
   const placed = useCallback((b: HTMLElement) => {
     placedTop.current = b.scrollTop
     placedHeight.current = b.clientHeight
@@ -243,8 +235,6 @@ export function Scroll({
     } else if (a) {
       const row = inner.current?.contains(a.el) ? a.el
         : a.selector ? inner.current?.querySelector<HTMLElement>(a.selector) : undefined
-      // A full replay can temporarily omit older history. Keep the original
-      // offset until its replacement mounts or the reader moves elsewhere.
       if (row) {
         b.scrollTop = relTop(b, row) - a.offset
         if (row !== a.el) a.el = row
@@ -276,7 +266,6 @@ export function Scroll({
   useLayoutEffect(() => {
     const prev = previous.current
     previous.current = { first, divider, hellos, visible, visibilitySeq, focusSeq }
-    // The first visibility observation belongs to the opening jump itself.
     const returned = visible && shown.current && (!prev.visible || visibilitySeq !== prev.visibilitySeq)
     if (visible) shown.current = true
     const reopen = divider !== prev.divider || returned
@@ -334,8 +323,6 @@ export function Scroll({
         onWheel={e => { if (e.deltaY) markGesture() }}
         onTouchMove={markGesture}
         onMouseDown={e => {
-          // On a phone, blurring the composer restores the bottom bar between
-          // press and release. Keep the choice under the finger until click.
           if (e.button === 0 && (e.target as Element).closest(".gask button")
             && document.activeElement?.matches(".say textarea")) e.preventDefault()
         }}
@@ -345,9 +332,6 @@ export function Scroll({
           const b = e.currentTarget
           if (placedTop.current === b.scrollTop || pending.current || editing()) return
           const deliberate = performance.now() < gestureUntil.current
-          // A recent wheel or touch may still be coasting as a bar resizes.
-          // Preserve the last reading position through a layout clamp, while
-          // respecting a new gesture (including Home) that really goes to zero.
           const clamp = !nextGesture.current && b.scrollTop === 0 && (placedTop.current ?? 0) > 0
           nextGesture.current = false
           if ((!deliberate || clamp) && (placedHeight.current !== b.clientHeight || height.current !== b.scrollHeight)) {

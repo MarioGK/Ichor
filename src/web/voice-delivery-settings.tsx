@@ -1,4 +1,3 @@
-/** Per-model voice delivery settings: Automatic, Transcript only, or Audio without transcription, keyed by splitModel(model).key. */
 import { useId, useMemo, useState } from "react"
 import type { ModelReport, ModelStats } from "../model-history.ts"
 import { label, splitModel } from "../model-words.ts"
@@ -36,7 +35,6 @@ export type VoiceRouteOption = {
   stored: boolean
 }
 
-/** Collects and deduplicates distinct model routes by splitModel(model).key while distinguishing providers. */
 export function voiceRouteOptions(
   p: Pick<Project, "models" | "allowed" | "voiceDelivery">,
   catalog: readonly CatalogModel[] = [],
@@ -116,9 +114,7 @@ export function VoiceDeliverySettings({
   catalog?: ModelsHook
   history?: Record<string, ModelStats>
   report?: ModelReport
-  /** Optional override for isolated control tests. */
   save?: (x: VoiceDeliveryOrder) => Answer | Promise<Answer>
-  /** Optional initial route key for tests. */
   initialRoute?: string
 }) {
   const selectId = useId()

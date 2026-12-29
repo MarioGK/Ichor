@@ -1,7 +1,6 @@
 import type { Database } from "bun:sqlite"
 import type { WorkerProjection } from "./t3-projection.ts"
 
-/** Worker-only support for recovery probes. Never send local diagnostics or file contents back. */
 export function workerEvidence({ fs, path }: WorkerProjection) {
   function check(ok: unknown) { if (!ok) throw Error() }
   function id(value: unknown): string {
@@ -14,7 +13,6 @@ export function workerEvidence({ fs, path }: WorkerProjection) {
   }
   function record(raw: unknown) {
     const text = id(raw), value = object(JSON.parse(text))
-    // JSON.parse alone silently keeps the last of two contradictory keys.
     const stack: Set<string>[] = []
     for (const match of text.matchAll(/"(?:[^"\\]|\\.)*"(\s*:)?|[{}]/g)) {
       if (match[0] === "{") stack.push(new Set())
@@ -37,7 +35,6 @@ export function workerEvidence({ fs, path }: WorkerProjection) {
       db.query(sql).values(...args) as T[]
   }
   const sha = (text: string | Uint8Array) => new Bun.CryptoHasher("sha256").update(text).digest("hex")
-  // Existing receipts use ASCII JSON arrays with a space following each separator.
   function receiptBytes(value: unknown): string {
     if (Array.isArray(value)) return "[" + value.map(receiptBytes).join(", ") + "]"
     check(value === null || typeof value === "string" || Number.isSafeInteger(value))

@@ -1,4 +1,3 @@
-/** The quota. The owner sees quota.mariogk.com itself in a frame; a member sees only how much of each kind of model is left. */
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
 import { QuotaFrame, quotaOrigin, type QuotaOrigin } from "../../quota-frame.tsx"
 import type { LeftOf, MemberQuota, OwnerLine, OwnerQuota } from "../../quota-member.ts"
@@ -10,7 +9,6 @@ import quotaCss from "./quota.css" with { type: "text" }
 const about = (ms: number) => ms < 5_400_000 ? `${Math.max(5, Math.round(ms / 300_000) * 5)} more minutes` : ms < 129_600_000 ? `${Math.round(ms / 3_600_000)} more hours` : `${Math.round(ms / 86_400_000)} more days`
 const when = (at: number, now: number) => at - now < 72_000_000 ? clock(at) : `${short(at)}, ${clock(at)}`
 
-/** What Ichor knows and the page in the frame does not say: at most one line, or nothing. */
 export function lineOf({ spent, out }: OwnerLine, now: number): string | undefined {
   const here = spent.filter(s => s.until > now), one = here[0]
   if (one) return here.length === 1 ? `${one.name} has reached its limit. Ichor tries it again at ${when(one.until, now)}.` : `${here.length} models have reached their limit. Ichor tries ${one.name} first, at ${when(one.until, now)}.`
@@ -28,7 +26,6 @@ function Head({ children }: { children?: ReactNode }) {
   </header>
 }
 
-/** Ichor reads the numbers for the members with a login of its own. It asks for it only when that one does not work any more. */
 function OwnerStatus({ line, now, done }: { line: OwnerLine; now: number; done: (l: OwnerLine) => void }) {
   const [open, setOpen] = useState(false), [busy, setBusy] = useState(false), [wrong, setWrong] = useState("")
   const send = async (e: FormEvent<HTMLFormElement>) => {
@@ -113,8 +110,6 @@ type Result = "here" | keyof typeof WHY
 const DEADLINE_MS = 5_000
 type Attempt = { id: number; deadline: number; controller: AbortController; timer: ReturnType<typeof setTimeout>; newerLine: boolean }
 
-/** Only the current attempt may finish. An owner response without a reason leaves
- * the same five-second clock running until its frame loads. */
 function useReading<T>(accept: (data: T, attempt: Attempt) => Result | undefined) {
   const active = useRef<Attempt | null>(null), sequence = useRef(0)
   const [state, setState] = useState<"wait" | Result>("wait")
@@ -168,7 +163,6 @@ function Framed() {
     setFrame({ origin, id: q.why ? undefined : attempt.id })
     return q.why
   })
-  // A new version of Ichor does not reload the page while somebody signs in or reads in the frame.
   useEffect(() => { const hold = () => true; holds.add(hold); return () => { holds.delete(hold) } }, [])
   function updateLine(next: OwnerLine) {
     if (active.current) active.current.newerLine = true
@@ -212,7 +206,6 @@ export function QuotaLeft({ quota, now }: { quota: MemberQuota; now: number }) {
 function Left() {
   const now = useNow(), [quota, setQuota] = useState<MemberQuota>()
   const { state, read, cancel } = useReading<MemberQuota>(q => { setQuota(q); return "here" })
-  // A live reading replaces the whole pending answer for a member.
   useEffect(() => onQuota(q => { if ("left" in q) { cancel(); setQuota(q.left) } }), [])
   return <div className="qf-page">
     <Head />

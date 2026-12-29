@@ -2,7 +2,6 @@ type Direction = -1 | 1
 const path = (route: string) => route.replace(/^[#/]+/, "").split("?")[0]!
 let traversal: { from: string; to: string; direction: Direction } | undefined
 
-/** Keep the result readable by both panes of a single navigation. */
 export function recordTraversal(from: string, to: string, delta: number) {
   traversal = delta ? { from: path(from), to: path(to), direction: delta < 0 ? -1 : 1 } : undefined
 }

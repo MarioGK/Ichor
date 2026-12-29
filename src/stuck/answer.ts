@@ -1,6 +1,3 @@
-/**
- * Entry point for executing the God's decision on a wake note.
- */
 import { checkRepairQuestion } from "./check-repair.ts"
 import { technicalRecovery } from "./technical.ts"
 import { tasksOf } from "../engine/kept.ts"
@@ -37,10 +34,6 @@ import {
 } from "./shared.ts"
 import { dropQuestCase } from "./tick.ts"
 
-/**
- * Applies the God's decision for a wake note. Reads ONLY `a.fix` and `a.reply`.
- * All mutations are synchronous and idempotent so a restart between answer and action never repeats anything.
- */
 export function applyWakeAnswer(
   p: Project,
   m: Message,
@@ -94,7 +87,6 @@ export function applyWakeAnswer(
   const fixText = hide(clean(fix.text, 10_000))
   const wakeN = m.wake.n
   if (action === "ichor") return askIchorFault(p, q, wakeN, m.id, fixText)
-  // A disallowed model has its own owner question, even for a routine failure.
   const tier = fix.tier === "party" || fix.tier === "judge" ? fix.tier : undefined
   const rawModel = typeof fix.model === "string" ? hide(fix.model.trim()).slice(0, 120) : ""
   const project = get("project", p.id)!
@@ -140,12 +132,10 @@ export function applyWakeAnswer(
     const firstReplyLine = cleanReply.split(/\r?\n/).map(oneLine).find(Boolean)
     const rawChat = cleanReply.includes("?") ? cleanReply : `${firstReplyLine || chatFallback1}\n${question}`
     const chat = formatTwoLines(rawChat, chatFallback1, question, { questN: q.n, ensureQuest: true })
-    // Save chat message before updating quest so push.ts emits exactly one notification.
     saveFixChat(p, q, wakeN, chat, true)
     const nextHelp: QuestHelp = {
       ...q.help!,
       state: "asked",
-      // The short card and two-line mirror can omit part of a mixed request.
       ...(q.left && !checkAsk && { mustAsk: true }),
       question,
       blocked: undefined,
@@ -160,7 +150,6 @@ export function applyWakeAnswer(
     return { ok: true as const }
   }
 
-  // 1. ask
   if (action === "ask") {
     const qText = fixText || oneLine(hide(replyRaw))
     if (!qText) return { ok: false, why: 'Action "ask" needs a question in fix.text.' }
@@ -181,7 +170,6 @@ export function applyWakeAnswer(
     return { ok: false, why: 'The action must match the investigated repair. Otherwise use "ask".' }
   }
 
-  // 2. repair
   if (action === "repair") {
     if (!fixText && !(q.pushed && q.commit)) {
       return { ok: false, why: 'Action "repair" needs instructions in fix.text.' }
@@ -195,7 +183,6 @@ export function applyWakeAnswer(
     }
     let outcome: "cancelled" | "uncertain" | "sent" = "cancelled"
     try {
-      // Recheck the stored wake and its policy after acquiring the reservation.
       const current = get("quest", q.id) as Kept | undefined
       const latestProject = get("project", p.id)
       if (current !== q || !latestProject || !canReopen(latestProject, current, m)) {
@@ -227,7 +214,6 @@ export function applyWakeAnswer(
     return { ok: true }
   }
 
-  // 3. smaller
   if (action === "smaller") {
     if (!fixText) return { ok: false, why: 'Action "smaller" needs guidance in fix.text.' }
     if (!canReopen(project, q, m)) return { ok: false, why: "The wake is no longer eligible." }
@@ -244,10 +230,8 @@ export function applyWakeAnswer(
     return { ok: true }
   }
 
-  // 4. model
   if (action === "model") {
     if (!tier || !chosen || protectedModel) {
-      // Anything outside the allowed list is never done and becomes a question, since it can cost money.
       const whoLabel = tier === "judge" ? "the Angel" : "the party"
       const question = rawModel
         ? `Quest ${q.n}: allow model ${rawModel} for ${whoLabel}, or retry with the usual model? Yes or no.`
@@ -292,7 +276,6 @@ export function applyWakeAnswer(
     return { ok: true }
   }
 
-  // 5. wait
   if (action === "wait") {
     const rawAfter = typeof fix.after === "number" && Number.isInteger(fix.after) && fix.after > 0 ? fix.after : undefined
     const rawMinutes = typeof fix.minutes === "number" && Number.isFinite(fix.minutes) ? fix.minutes : undefined

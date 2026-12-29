@@ -14,8 +14,6 @@ export const ICHOR_TSC_ID = "ichor-tsc"
 const command = "bun x tsc --noEmit"
 export { sameGitObjectFormat }
 
-// Resolve extends, files, include and exclude with the installed compiler. A successful
-// invocation with a narrowed root program cannot establish full coverage.
 const coverage = String.raw`
 import ts from "typescript"
 import { existsSync, realpathSync } from "node:fs"
@@ -57,10 +55,6 @@ if (realpathSync("node_modules/.bin/tsc") !== realpathSync("node_modules/typescr
 console.log(info ? resolve(info) : "no-incremental")
 `
 
-// Persist the HMAC signing key in Ichor's private local directory (0600, never in
-// the document store or Git) so deploys and restarts keep valid receipts and running
-// Angels intact while still rejecting any forged or tampered document-store entry.
-// Removing the key file forces fresh TypeScript verification.
 function loadSigningKey(): Buffer {
   const file = join(home, "tsc-signing.key")
   try {
@@ -112,8 +106,6 @@ export async function runIchorTypecheck(p: Project, on: Server, commit: string, 
   if (!needsIchorTypecheck(p) || !sameGitObjectFormat(commit, tree)) return wait
   const first = await compile(p, on, commit, tree)
   if (first || !on.rented) return first ?? wait
-  // Retry only the missing compiler proof. Replaying the entire batch on the
-  // same rental can keep valid test results from ever reaching the Party.
   const retry = takeAgain(p)
   if (!retry) return wait
   try { return await compile(p, retry.server, commit, tree, true) ?? wait }
@@ -124,14 +116,12 @@ const SAFE_REASON = /^(?:prep-(?:timeout|killed):(?:json|install|coverage)|bad-e
 
 async function compile(p: Project, on: Server, commit: string, tree: string, beside = false): Promise<Proof | CompilerWait | undefined> {
   const started = Date.now()
-  // Never put the worker response, environment or repository address in logs.
   const missing = (reason: string) => {
     console.warn("Incomplete TypeScript proof", on.id, commit.slice(0, 12), beside ? "retry" : "primary", reason, Date.now() - started, "ms")
     return undefined
   }
   try {
     const result = await independentTypecheck(p, on, commit, tree, command, coverage, beside)
-    // Only a completed fetch on an owned worker can retire a saved candidate.
     if ("wait" in result && result.missingCandidate && !on.rented) return result
     if ("wait" in result) {
       const safe = result.reason && SAFE_REASON.test(result.reason) ? result.reason : undefined

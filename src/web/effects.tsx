@@ -1,4 +1,3 @@
-/** Quest effects entry point: connects live moments & unseen deliveries to the stage, and renders <Feast />. */
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react"
 import { Button } from "./game/kit.tsx"
 import { Icon } from "./icons.tsx"
@@ -40,13 +39,9 @@ export {
 }
 export type { MomentDetail, MomentName, MoveFeel, Prefs, Strength }
 
-// --- The stage, with all its pictures, comes when it is first needed ---
-
 type Stage = typeof import("./effects/stage.ts")
 let stage: Stage | undefined, coming: Promise<void> | undefined
-/** Fetches the stage. Asked for quietly soon after the first page stands, so that the first moment does not wait. */
 export function loadStage(): Promise<void> {
-  // A failed try is forgotten: after a new version, or without a connection, the next moment asks again.
   return coming ??= import("./effects/stage.ts").then(s => {
     stage = s
     if (loading.length || replay.pending()) {
@@ -72,8 +67,6 @@ function replayDelivery(m: MomentDetail) {
 const replay = createReplay(m => {
   if (!stage || !foreground()) return false
   const d = m.delivery ? replayDelivery(m) : undefined
-  // Hello replaces the maps before React commits the delivery card. Keep the
-  // same deadline across replay snapshots and revalidate on every retry.
   if (d && m.impact?.confirmedLive) d.lookupUntil ??= performance.now() + 1000
   if (!stage.playReplay(m, d?.lookupUntil)) return false
   if (d) {
@@ -96,7 +89,6 @@ const replay = createReplay(m => {
   const q = questHeard(m.questId)
   const route = parseRoute(where())
   if (!q || !projectHeard(q.project) || (route.at === "w" && route.id !== q.project)) {
-    // The stage treats a skipped route as success. Never issue a receipt for it.
     const d = m.delivery && replayDelivery(m)
     if (d && !currentDelivery(d)) pendingDeliveries = pendingDeliveries.filter(item => item !== d)
     else if (d) d.offRoute = true
@@ -104,7 +96,6 @@ const replay = createReplay(m => {
   }
   const result = replayResult(m, q, missed)
   if (result?.delivery) {
-    // Replay snapshots are private copies. Read the pending receipt again on every launch attempt.
     const d = replayDelivery(result)
     if (!d || !currentDelivery(d)) return
     result.report = !!q.report
@@ -158,7 +149,6 @@ function resumeEffects() {
   flushDeliveries()
 }
 
-/** Plays a moment where its quest is seen. */
 export function triggerMoment(m: MomentDetail) {
   if (!foreground() || replay.pending()) {
     if (!foreground() && !away) pauseEffects()
@@ -171,7 +161,6 @@ export function triggerMoment(m: MomentDetail) {
     if (!m.reaction || !queued) return
     m = { ...m, captionQueued: true, silent: true }
   }
-  // Muting a live scene must not mark its queued chat caption as a missed result.
   if (!m.captionQueued) m = queueGodCaption(m)
   if (!soundEligible()) m = { ...m, silent: true }
   if (stage) return stage.triggerMoment(m)
@@ -179,8 +168,6 @@ export function triggerMoment(m: MomentDetail) {
   loading.push(m)
   void loadStage()
 }
-
-// --- Unseen deliveries & live moment wiring ---
 
 type PendingDelivery = {
   lookupUntil?: number
@@ -223,7 +210,6 @@ function currentDelivery(d: PendingDelivery) {
 function addPending(item: PendingDelivery) {
   pendingDeliveries = pendingDeliveries.filter(d => d.id !== item.id || currentDelivery(d))
   if (bloomedIds.has(item.id)) return
-  // A repeated hello cannot turn an earlier silent delivery into an audible one.
   if (pendingDeliveries.some(d => d.id === item.id)) return
   const d = { ...item, silent: item.silent || !soundEligible(), past: item.past || !foreground() }
   pendingDeliveries.push(d)
@@ -234,8 +220,6 @@ function unseen(d: PendingDelivery, cutoff: number) {
   return d.ended === undefined || d.ended > cutoff || (d.deferredThrough ?? -1) >= cutoff
 }
 
-// Only save exceptions to this person's feast. Read the quest itself from
-// the live snapshot after hello, so removed or redelivered quests stay out.
 function saveDeferred() {
   const id = liveSnapshot().me?.id
   if (!id) return
@@ -246,7 +230,7 @@ function saveDeferred() {
       through: localFeast, ended: Object.fromEntries(pending.map(d => [d.id, d.ended])),
     }))
     else localStorage.removeItem(key)
-  } catch { /* Storage unavailable. Keep the in-memory queue. */ }
+  } catch {  }
 }
 
 function restoreDeliveries() {
@@ -261,7 +245,7 @@ function restoreDeliveries() {
             deferredThrough: localFeast, silent: true, past: true })
         }
       }
-    } catch { /* No usable saved deliveries. */ }
+    } catch {  }
   }
   if (foreground()) resumeEffects()
 }
@@ -271,8 +255,6 @@ function markSeen(list: PendingDelivery[]) {
   for (const d of list) bloomedIds.add(d.id)
   const newestEnded = list.reduce((m, d) => Math.max(m, d.ended ?? 0), 0)
   if (newestEnded > 0 && newestEnded > localFeast) {
-    // Our own feast echo must not erase a pending replay.
-    // A later watermark from another device still counts.
     for (const d of pendingDeliveries) {
       if (d.ended === undefined || d.ended > newestEnded) continue
       d.deferredThrough = newestEnded
@@ -325,7 +307,6 @@ function flushDeliveries() {
     delivery: true,
     onPresented: presented,
   }
-  // What went live while nobody looked lives in the "Since you left" card on All Gods (no delivery toast).
   if (list.every(d => d.past)) {
     presented(detail.questIds!)
     for (const _ of list) metMoment("delivered", "hidden")
@@ -344,7 +325,6 @@ onHello(({ reconnect, feast, delivered, newlyDelivered, newlyLive, previous }) =
   if (typeof feast === "number") updateFeast(feast)
   const newestEnded = delivered.reduce((m, q) => Number.isFinite(q.ended) ? Math.max(m, q.ended!) : m, 0)
 
-  // First time for this user (feast is undefined): record newest ended (or 0) and play nothing.
   if (feast === undefined && localFeast < 0) {
     localFeast = Math.max(localFeast, newestEnded)
     order("feast", { at: newestEnded })
@@ -360,8 +340,6 @@ onHello(({ reconnect, feast, delivered, newlyDelivered, newlyLive, previous }) =
   if (reconnect) {
     replay.pause()
     retainWaiting()
-    // Hello replaces the maps without emitting ordinary changes. Compare
-    // known quests only, so a backfill never becomes a burst of creations.
     if (previous) for (const q of questsHeard()) {
       const old = previous.get(q.id)
       if (!old || old === q || q.state === "delivered") continue
@@ -373,7 +351,6 @@ onHello(({ reconnect, feast, delivered, newlyDelivered, newlyLive, previous }) =
       const d = pendingDeliveries.find(item => item.id === q.id) ??
         addPending({ past: true, id: q.id, project: q.project, n: q.n, title: q.title, ended: q.ended, report: !!q.report })
       if (!d || !currentDelivery(d) || d.ended !== q.ended || d.project !== q.project) continue
-      // Only known transitions qualify. A hello has no measured departure or task delta.
       d.impact = { confirmedLive: newlyLive?.has(q.id) ?? confirmedDelivery(q, projectLiveHeard(q.project)) }
       if (!d.replaying) queueDelivery(d, true)
     }
@@ -445,7 +422,6 @@ if (typeof document !== "undefined") {
   const first = onHello(() => { first(); setTimeout(() => { if (prefs().strength !== "none") void loadStage() }, 4000) })
 }
 
-// Read-only diagnostic helper on window for automated verification (no listeners or resources held; Window type in effects-window.d.ts).
 if (typeof window !== "undefined") {
   window.__ichorEffects = {
     get stageReady() { return !!stage },
@@ -461,7 +437,6 @@ if (typeof window !== "undefined") {
   }
 }
 
-/** Placed by app.tsx: renders the status fallback when strength is "none" and the one-time sound offer. */
 export function Feast() {
   const captions = useRef<HTMLDivElement>(null)
   const pressedCaption = useRef<Element | null>(null)
@@ -501,7 +476,6 @@ export function Feast() {
         <section className="effect-offer" aria-label="Sound for quest effects">
           <p>Hear quest sounds?<small>Settings → Look and sound</small></p>
           <div className="orders" onMouseDown={e => {
-            // Blurring the editor brings the phone bar back between press and click.
             if (document.activeElement?.matches("input, textarea, [contenteditable]")) e.preventDefault()
           }}>
             <Button kind="main" feelKind={false}

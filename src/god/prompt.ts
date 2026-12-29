@@ -84,7 +84,6 @@ export function formatNote(p: Project, m: Note, wakeDir?: string): string {
     const cites = m.cites.filter(c => localReference(p.id, c))
     lines.push(formatCites(guest(m) ? cites.map(memberCite) : cites, { indent: "    " }))
   }
-  // Their own words stay as they are; what they reply to or cite may name what they do not see.
   return guest(m) ? [head, ...onlyOf(p, lines.slice(1))].join("\n") : lines.join("\n")
 }
 
@@ -155,13 +154,11 @@ function citeHint(m: Message, member: boolean): string {
   return ` (cited ${first.where}${bit ? `: "${bit}"` : ""}${extra})`
 }
 
-/** Whether the God's own answer was made in its thread for members. */
 function answeredMembers(m: Message): boolean {
   const note = /^reply-(.+)-\d+$/.exec(m.id)?.[1]
   const first = note ? get("message", note) : undefined
   return first?.project === m.project && guest(first)
 }
-/** The last lines of the chat. In a turn for members without what only the owner may read. With `after`, only what others wrote since, not what this thread knows already. */
 function chatOf(p: Project, theirs: boolean, notes: Note[], after?: number) {
   const from = freshAt(p), shared = isShared(p)
   const privateList = todoScope(p, notes) === "private"
@@ -207,12 +204,10 @@ function formatTurnCarry(carry: TurnCarry | undefined): string {
   return parts.length ? `\n${parts.join("\n\n")}\n` : ""
 }
 
-/** At most three of the owner's examples that share words with the open notes, each with the name of its rule. */
 function fittingExamples(rules: TeachRule[], text: string): string | undefined {
   const lines: string[] = []
   for (const r of fitting(rules, text)) {
     for (const example of r.examples) {
-      // The same matching as for rules, on this one example alone.
       if (lines.length < 3 && fitting([{ ...r, name: "", for: "", examples: [example] }], text).length)
         lines.push(`${JSON.stringify(example.replace(/\s+/g, " ").trim())} -> ${r.name}`)
     }
@@ -220,7 +215,6 @@ function fittingExamples(rules: TeachRule[], text: string): string | undefined {
   return lines.join("\n") || undefined
 }
 
-/** Builds either a full prompt (new thread, legacy thread, or after miss) or a delta prompt for a later turn. */
 export function buildTurn(
   p: Project,
   notes: Note[],
@@ -259,8 +253,6 @@ export function buildTurn(
         abilities: [], quests: {}, memory: {}, routines: {}, leaders: {}, gods: {}, routing: "" },
     }
   }
-  // A recovery has its own files, rules and reply format. Nothing on the ordinary
-  // board has been sent, so the next owner turn still needs every pending change.
   if (notes.length === 1 && notes[0]!.wake) {
     const message = [
       prompts.FIX,
@@ -273,18 +265,15 @@ export function buildTurn(
     }
   }
   if (prevTold?.recoveryOnly) prevTold = undefined
-  // Discovery belongs to this signed message, even when the last turn had identical hints.
   const admin = carry ? "" : adminPrompt(notes, !!p.members?.length || ofMembers(notes))
   const notice = noticePrompt(notes)
   const theirs = ofMembers(notes)
-  // A member may read out of the God whatever it knows.
   const safe = <T>(v: T): T => theirs ? onlyOf(p, v) : v
   const scope = todoScope(p, notes)
   const qInfo = safe(questEntries(p, scope))
   const questMap: Record<string, string> = {}
   for (const e of qInfo.list) questMap[e.n] = shortHash(e.line)
 
-  // What is about another God is left out as a whole, and so are the owner's own words about models.
   const others = all("project").filter(x => x.id !== p.id && !x.archived)
   const namesOther = (text: string) => { const low = text.toLowerCase(); return others.some(o => low.includes(o.name.trim().toLowerCase())) }
   const memMap: Record<string, string> = {}
@@ -298,7 +287,6 @@ export function buildTurn(
 
   const routing = theirs ? "" : (p.routing ?? "").trim()
   const routingHash = routing ? shortHash(routing) : ""
-  // The owner's rules for models, told like the owner's words: once, and again when they change.
   const modelRules = theirs ? [] : rulesOf(p)
   const models = theirs ? [] : modelList().models, party = allowedFor(p, "party")
   const teach = theirs ? "" : teachText(modelRules, models, party)
@@ -319,7 +307,6 @@ export function buildTurn(
   const reposText = !theirs && isMultiRepo(p) ? formatWorkspaceRepos(p) : ""
   const reposHash = reposText ? shortHash(reposText) : ""
 
-  // Decide abilities strictly from state, never by guessing at words of the note (sent at most once per thread).
   const showTodos = scope === "private"
   const ownerId = notes.find(m => m.by && !project(m.by))?.by ?? all("user").find(u => u.role === "owner")?.id
   const tz = defaultZone(ownerId)
@@ -407,7 +394,6 @@ export function buildTurn(
     return { full: true, message, told, ...(heardNews && { heardNews }), ...(heardMissed && { heardMissed }) }
   }
 
-  // A thread keeps the words it began with. When they are other ones now, it gets the new ones once, with its next message.
   const newRules = prevTold.rules !== rules, newLines = prevTold.lines !== lines
   const prevAbilities = new Set(newLines ? [] : prevTold.abilities)
   const newAbilities = possible.filter(k => !prevAbilities.has(k))
@@ -454,7 +440,6 @@ export function buildTurn(
   }
 
   const changedRouting = routingHash !== prevTold.routing ? (routing || "(cleared)") : undefined
-  // A thread from before the rules has no mark, so it gets them once.
   const changedTeach = teachHash !== (prevTold.teach ?? "") ? (teach || "(cleared)") : undefined
 
   const changedLeaders: string[] = []
@@ -480,7 +465,6 @@ export function buildTurn(
     ? (reposText || "(primary repository only)")
     : undefined
 
-  // What others wrote in the meantime, and what the God answered them in its other thread.
   const since = isShared(p) ? chatOf(p, theirs, notes, prevTold.chat ?? 0) : undefined
 
   const told: RunTold = {

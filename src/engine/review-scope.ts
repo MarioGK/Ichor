@@ -1,4 +1,3 @@
-/** What an Angel leaves for the next one: the commit it reviewed and what it saw there. It never replaces a verdict. */
 import { verifiedChecks } from "../angel-blockers.ts"
 import type { wishesOf } from "../prompts.ts"
 import type { Quest } from "../types.ts"
@@ -6,12 +5,11 @@ import { flashObservation } from "./flash-verdict.ts"
 import { clean, hash, type Kept } from "./kept.ts"
 
 type Wishes = ReturnType<typeof wishesOf>
-export type Reviewed = { commit: string; round: number; seen: { wish: string; saw: string; proofs: string[]; checks?: string[] }[]; /** Areas that a check has finished. */ areas?: string[] }
+export type Reviewed = { commit: string; round: number; seen: { wish: string; saw: string; proofs: string[]; checks?: string[] }[];  areas?: string[] }
 
 const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
 const SEEN_MAX = 20
 
-/** Keeps only what was observed to work. The wish is kept by its words, so a changed wish is looked at again. */
 export function reviewed(q: Kept, wishes: Wishes, asked: Quest["asked"]): Reviewed | undefined {
   if (!q.commit || !COMMIT.test(q.commit)) return
   const seen: Reviewed["seen"] = [], checked = verifiedChecks(q)
@@ -28,7 +26,6 @@ export function reviewed(q: Kept, wishes: Wishes, asked: Quest["asked"]): Review
   return { commit: q.commit, round: q.round, seen }
 }
 
-/** Every wish was either seen to work or is a named blocker, so only the repair is left to look at. Late, it is asked for its answer sooner. */
 export function narrowReview(q: Kept, wishes: Wishes, multiRepo = false): boolean {
   const last = q.reviewed
   if (!last || multiRepo || !q.commit || last.commit === q.commit || !COMMIT.test(last.commit) || !COMMIT.test(q.commit)) return false
@@ -37,7 +34,6 @@ export function narrowReview(q: Kept, wishes: Wishes, multiRepo = false): boolea
   return !!wishes.length && wishes.every(w => blocked.has(w.n) || known.has(w.n))
 }
 
-/** Planning, scope and timing all use the same evidence. A single surviving ID cannot stand for several checks. */
 export function verifiedObservations(q: Kept, wishes: Wishes) {
   const known = new Map<number, Reviewed["seen"][number]>()
   if (!q.reviewed || !COMMIT.test(q.reviewed.commit)) return known
@@ -51,7 +47,6 @@ export function verifiedObservations(q: Kept, wishes: Wishes) {
   return known
 }
 
-/** Points the next Angel at what changed since. With several repositories one commit says too little, so all is reviewed. */
 export function reviewScope(q: Kept, wishes: Wishes, multiRepo = false): string | undefined {
   const last = q.reviewed
   if (!last || multiRepo || !COMMIT.test(last.commit) || !q.commit || !COMMIT.test(q.commit)) return

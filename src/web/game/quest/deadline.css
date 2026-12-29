@@ -1,6 +1,3 @@
-/* Lazy styles for the owner-only quest deadline row and Sheet editor.
-   Uses only design tokens from src/web/design/tokens.css (dark only). */
-
 .gq-deadline {
   display: flex;
   flex-wrap: wrap;

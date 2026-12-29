@@ -1,4 +1,3 @@
-/** Who may join with main now, and who hears that main moved on. */
 import { holdVoice } from "./voice-hold.ts"
 import { currentReview } from "../ichor-review-proof.ts"
 import { needsIchorTypecheck } from "../ichor-typecheck.ts"
@@ -49,19 +48,13 @@ export function markMainMoved(p: Project, by?: Quest, label = by && questLine(by
   }
 }
 
-/** Many pushes in a row are taken in together: the first at once, the others a minute later. */
 export const TOGETHER_MS = Number(process.env.ICHOR_TOGETHER_MS ?? 60_000)
 export const marked = new Map<string, number>()
 export const toMark = new Map<string, ReturnType<typeof setTimeout>>()
-/**
- * GitHub says that the main branch of a workspace moved, so its open quests take it in now and not only when they are about to go live.
- * What Ichor pushed itself is known already. While Ichor pushes, it is not clear yet whose commit it is, so that is waited for.
- */
 export function mainMoved(project: string, commit: string, subject = "", repo?: string) {
   const p = get("project", project)
   if (!p || p.archived || all("quest").some(q => q.project === project && (q.commit === commit || (repo && q.repos?.[repo]?.commit === commit)))) return
   const key = repo ? `${project}:${repo}` : project
-  // Only a push of somebody else takes the place of one that waits here.
   clearTimeout(toMark.get(key))
   toMark.delete(key)
   const wait = busy.has(`land ${project}`) ? 500 : (marked.get(key) ?? 0) + TOGETHER_MS - Date.now()
@@ -79,7 +72,6 @@ export function noteAhead(q: Quest, subject: string) {
   save("quest", { ...now, moved: { at: Date.now(), by: now.moved?.by ?? (subj ? `main: ${subj}` : undefined) } } as Kept)
 }
 
-/** Looks at the agent of a step. An end without the asked answer, or a question, waits a quiet time and is asked once. */
 export function attendLook(r: KeptRun, target: AttendTarget): Promise<Seen> {
   const quest = () => {
     const q = get("quest", target.questId) as Kept | undefined
@@ -116,7 +108,6 @@ export function attendLook(r: KeptRun, target: AttendTarget): Promise<Seen> {
       if (hasUnreadAsk(target.who, a)) return true
       if (target.who === "judge") {
         const q = quest(), p = q && get("project", q.project), r = q && p ? liveReview(p, q) : undefined
-        // Its own part only. Earlier blockers and the rest belong to the verdict.
         if (r && r.verdict?.thread !== run.thread) return flash ? flashAnswered(a, false) : typeof a.passed === "boolean"
         if (q && r && verdictNeedsCorrection(a, r, prompts.wishesOf(q))) return false
       }
@@ -127,7 +118,6 @@ export function attendLook(r: KeptRun, target: AttendTarget): Promise<Seen> {
     paused: () => {
       if (quest()?.state === "paused") return true
       if (target.who !== "task") return false
-      // Do not send a missing-answer prompt while verifying a possible stop.
       const recovery = (taskForQuest(target.questId, target.taskId) as KeptTask | undefined)?.providerRecovery
       return !!recovery && (recovery.phase !== "waiting" || !!recovery.stop)
     },
@@ -153,8 +143,6 @@ export function attendLook(r: KeptRun, target: AttendTarget): Promise<Seen> {
 export const askRun = createAskRunner<Kept, KeptTask>({
   deliveryFailed: holdVoice,
   patient: attendLook, tellRun, voiceTurn,
-  // Workers can load this module before threads.ts and kept.ts finish initializing.
-  // Read their bindings when a question is handled, after the engine is ready.
   get halt() { return halt },
   get settle() { return settle },
   get over() { return over },
@@ -182,20 +170,17 @@ export function clashed(p: Project, q: Kept, j: Joined, repo?: string) {
   askTurn(p, now, { files: j.clash.get(q.n) ?? [], other: now.moved?.by ?? (j.subject ? `main: ${clean(j.subject, 180)}` : undefined), from: mainFrom(now) }, repo)
 }
 
-/** A finished quest that clashes with main. With the turn it is joined now, else it waits for it. */
 export function askTurn(p: Project, q: Kept, clash: Clash, repo?: string) {
   if (q.turn) return repair(q, [q.turn.with?.length ? joinAllWhy(p.branch, branchOf(q), riding(q).map(car)) : clashWhy(p, branchOf(q), repo)], undefined, true, { ...clash, repo })
   move(q, { state: "judging", judge: undefined, commit: undefined, provedCommit: undefined, tested: undefined, trying: undefined, clash }, { what: "step", step: "join" })
 }
 
 export const car = (q: Kept): Car => ({ n: q.n, title: q.title, wish: q.goal, built: q.built })
-/** The quests that ride with this one now. */
 export const riding = (q: Kept): Kept[] => {
   const with_ = (fresh(q) ?? q).turn?.with
   return with_?.length ? (all("quest") as Kept[]).filter(o => o.project === q.project && with_.includes(o.n) && o.ride === q.n && o.state === "judging" && !!o.passed) : []
 }
 
-/** Ends a train: the branch of the lead goes back to what it was, and all wait again. Those in `out` go alone from now on. */
 export function leaveTrain(q: Kept, out: number[], why: string) {
   const now = fresh(q)
   if (!now?.turn?.with?.length) return
@@ -213,12 +198,10 @@ export function leaveTrain(q: Kept, out: number[], why: string) {
   }, ...closeWait(now), { what: "step", step: "join", why })
 }
 
-/** Gives the turn to those that are next, and takes it from one that has had it for too long. */
 export function turnTick(p: Project) {
   const all_ = (all("quest") as Kept[]).filter(q => q.project === p.id && (q.clash || q.turn))
   if (!all_.length) return
   const at = (q: Kept) => ["judging", "working", "pushing", "push?"].includes(q.state)
-  // While it has to wait it is tried on its own version. Once that has begun, it is finished first. With a free turn it is joined at once.
   const tried = (q: Kept) => !!q.judge || testing.has(q.id) || (!!q.commit && q.provedCommit === q.commit)
   for (const q of all_) if (q.turn?.with?.length) {
     const gone = q.turn.with.filter(n => !riding(q).some(o => o.n === n))
@@ -226,7 +209,6 @@ export function turnTick(p: Project) {
     else if (gone.length) leaveTrain(q, gone, `${gone.map(n => `Quest ${n}`).join(", ")} left the train.`)
   }
   for (const q of all_) if (q.ride !== undefined && !(all("quest") as Kept[]).some(o => o.project === p.id && o.n === q.ride && o.turn?.with?.includes(q.n))) save("quest", { ...fresh(q)!, ride: undefined } as Kept)
-  // A train that broke up leaves again as soon as its branch is back, before anybody else gets the turn.
   if (all_.some(q => fresh(q)?.unjoin && at(fresh(q)!))) return
   const line = all_.map(q => fresh(q)!).filter(q => at(q) && q.ride === undefined)
   const { give, end } = turns(line.map(q => ({ n: q.n, at: q.at, passed: !!q.passed, low: isLeftover(q), round: q.round, clash: q.passed || !tried(q) ? q.clash : undefined, turn: q.turn, joined: q.state !== "working" && !!q.commit })), Date.now())
@@ -235,9 +217,7 @@ export function turnTick(p: Project) {
   for (const q of line) {
     if (taken.has(q.n)) continue
     if (end.includes(q.n)) { if (q.turn?.with?.length) leaveTrain(q, q.turn.with, "The train took too long, so each goes alone."); else save("quest", { ...fresh(q)!, turn: undefined } as Kept) }
-    // Main has moved since, so judging() joins it anew, and solves what still clashes.
     else if (give.includes(q.n)) {
-      // Where the owner presses Go live for each quest, none may go live with the yes for another one.
       const cars = p.push === "alone" && q.passed && !q.noRide ? pickRiders(q.n, line.filter(o => o.clash && !o.turn && !taken.has(o.n)).map(o => ({ n: o.n, at: o.at, round: o.round, passed: !!o.passed, noRide: o.noRide }))) : []
       const with_ = cars.flatMap(n => line.find(o => o.n === n) ?? [])
       for (const o of with_) {

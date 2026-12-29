@@ -1,4 +1,3 @@
-/** Threads of T3 Code, on any server, over its own command line. */
 import { noteRepairRead } from "./repair-evidence.ts"
 import { AudioUnavailable } from "./transcript-unavailable.ts"
 import { requireAudioFormat } from "./required-audio.ts"
@@ -28,10 +27,6 @@ import { isMultiRepo, projectRepos, projectReposDigest, repoTarget, type RepoTar
 import type { Leader, Message, Project, Quest, Run, Server, Task } from "./types.ts"
 import { rentedName } from "./rent-models.ts"
 
-/**
- * After T3 Code updates itself, the `t3` of the PATH can be older than the running server and then refuses to work.
- * So the program of the running version is used, when it is there.
- */
 export { DROP_PARKED, park, parkedRef, PICKUP } from "./park.ts"
 
 const T3 = `T3=t3
@@ -43,7 +38,6 @@ export const cli = (s: Server, script: string, env: Record<string, string>, inpu
 
 const threads = createThreadCommands(cli, read)
 
-/** Check CLI support on demand, without waking a rental or probing on each operation. */
 export async function threadCapabilities(s: Server) {
   const current = get("server", s.id) ?? s
   if (!current.on || (current.rented && current.rented.state !== "awake")) return
@@ -54,11 +48,9 @@ export async function threadCapabilities(s: Server) {
 const known = new Set<string>()
 const retired = new Set<string>()
 
-/** T3 Code takes no longer message. */
 const MOST = 120_000
 const fits = (text: string) => { if (text.length > MOST) throw new Error(`The message has ${text.length} characters, and an agent takes at most ${MOST}.`) }
 
-/** Errors that are likely gone a moment later. */
 export const passing = /took too long|timed? ?out|ssh:|mux_client|kex_exchange|connection (refused|reset|closed)|broken pipe|econn|not running|could not (reach|resolve)|sqlite_busy|database (?:table )?is locked|the ichor agent there is not connected|temporar|early eof|unable to access|index\.lock/i
 const said = (r: Ran) => `${r.err}\n${r.out}`.trim()
 const SHELL_NOISE = /(?:inappropriate ioctl for device|no job control in this shell|ttyname failed|setlocale|warning:.*locale|\.(?:bash_)?profile|\.bashrc|\/etc\/profile)/i
@@ -67,7 +59,6 @@ export const short = (r: Ran) => {
   const err = r.err.trim(), out = r.out.trim()
   if (!err) return out.slice(0, 300) || "no word from it"
   if (!out) return err.slice(0, 300)
-  // Don't let harmless login-shell warnings on stderr hide a real error on stdout.
   const errLines = err.split(/\r?\n/).map(l => l.trim()).filter(Boolean)
   if (errLines.every(l => SHELL_NOISE.test(l))) {
     const m = OUT_ERROR.exec(out)
@@ -80,7 +71,6 @@ function serverModel(s: Server, model: string) {
   return (s.rented || s.proxied ? rentedName(model)?.model : undefined) ?? model
 }
 
-// Keep the CLI verdict when truncation or a server alias would change it.
 function cliError(r: Ran, actual: string, selected: string) {
   const raw = (r.err || r.out).trim()
   const display = short(r)
@@ -92,7 +82,6 @@ function cliError(r: Ran, actual: string, selected: string) {
   return limited ? `${splitModel(selected).provider} usage limit reached` : `CLI error: ${display.slice(0, 289)}`
 }
 
-/** `claudeAgent/claude-opus-5-6:high` */
 export function model(text: string) {
   const [path = "", effort] = text.split(":")
   const at = path.indexOf("/")
@@ -114,11 +103,8 @@ export const titles = {
   judge: (q: Quest) => title(`[Q${q.n}][ANGEL R${q.round}]`, q.title),
 }
 
-/** How T3 Code says that it knows a project already, which is what we want. The words changed with 0.1.19: that stopped 17 quests on 26 December 2026. */
 export const THERE = `*ProjectAlreadyExists*|*"project already exists"*`
 
-// Share only starts submitted together. A later start may need a commit
-// pushed during the fetch, so never cache an in-flight result across turns.
 const refreshBatch = new Map<string, Promise<void>>()
 export async function ready(s: Server, p: Project, register = false, attempts = 3, repo?: string | WorkspaceRepo) {
   if (register) {
@@ -175,7 +161,6 @@ async function prepareRepository(s: Server, p: Project, register: boolean, attem
 
 export const OLD_COPY = "\n\nYour copy of the code may be old: it could not be brought up to date."
 
-/** Brings the worktree that stands on `branch` up to the newest main. Only forward: nothing is reset or thrown away. */
 export async function refresh(s: Server, p: Project, branch: string | undefined, repo?: string | WorkspaceRepo): Promise<boolean> {
   if (!branch) return false
   const target = repoTarget(p, repo)
@@ -224,20 +209,17 @@ export type Listed = {
   parentThreadId?: string | null
 }
 
-/** Every thread of the project on this server, including settled ones. `undefined` means that the server did not say. */
 export async function listThreads(s: Server, p: Project, ms = 30_000, strict: boolean | "cleanup" = false, repo?: string | WorkspaceRepo): Promise<Listed[] | undefined> {
   const target = repoTarget(p, repo)
   const result = await threads.list(s, { checkout: target.id, missing: strict === true ? "fail" : "empty" }, ms)
   if (result.ok) return result.value
 }
 
-/** Every thread of a T3 Code project (by project id or folder) on this server. `undefined` means the server did not say. */
 export async function listProjectThreads(s: Server, project: string): Promise<Listed[] | undefined> {
   const result = await threads.list(s, { project })
   if (result.ok) return result.value
 }
 
-/** The unsettled threads of the project with this title, newest first. `undefined` means that the server did not say. */
 async function titled(s: Server, p: Project, name: string, ms?: number, repo?: string | WorkspaceRepo): Promise<Listed[] | undefined> {
   const list = await listThreads(s, p, ms, false, repo)
   if (!list) return
@@ -251,13 +233,11 @@ const GONE = /\bthread\b[^\r\n]*(?:no longer available|was not found)/i
 const MULTI_QUESTION_REFUSAL_RE = /\bwaiting on (\d+) questions?\b/i
 const SINGLE_QUESTION_REFUSAL_RE = /\bwaiting on a question\b/i
 
-/** A local branch name is taken and a second lookup confirmed no matching launch. */
 export class BranchTaken extends Error {}
 
 export type GoneKind = "agent" | "server"
 export type RefusalKind = "approval" | "questions"
 
-/** Structured failure from agent transport, lookup, or send boundaries. Absence of `gone` means disappearance was not established. */
 export class AgentFailure extends Error {
   readonly gone?: GoneKind
   readonly refusal?: RefusalKind
@@ -376,7 +356,6 @@ export type ThreadShown = {
   error?: unknown
 }
 
-/** Ownership needs a fresh, strict show, never the cached worker feed. */
 export async function writerDetails(s: Server, id: string, observe = false) {
   const d = await show(s, id, 1, 20_000, "writer", observe)
   if (!("thread" in d)) noteRepairRead(d)
@@ -387,8 +366,6 @@ async function show(s: Server, thread: string, messages = 0, ms = 25_000, strict
   const r = await threads.show(s, thread, messages, ms, observe, !!strict)
   if (!r.ok) return r
   const d = r.value
-  // A successful writer lookup can include the last failed turn’s provider error.
-  // A CLI error or evidence for another turn cannot authorize a handoff.
   const failedTurn = strict === "writer" && d?.thread?.status === "failed" && !d.thread.activeRunId
     && !!d.error && (typeof d.error === "string"
       ? d.thread.activeRunId === null && !!d.thread.latestRunId && Array.isArray(d.messages)
@@ -399,7 +376,6 @@ async function show(s: Server, thread: string, messages = 0, ms = 25_000, strict
   return d
 }
 
-/** Strict, uncached observation for the read-only worker audit. */
 export async function inspectWorkerTurn(s: Server, thread: string) {
   const d = await show(s, thread, 1, 20_000, true, true)
   if ("thread" in d && d.thread.threadId === thread) return d
@@ -407,7 +383,6 @@ export async function inspectWorkerTurn(s: Server, thread: string) {
 
 export type ThreadInfo = { ok: true; thread: ShownThread } | { ok: false; gone: boolean; why: string; unavailable?: true }
 
-/** Fresh details of one thread via `t3 thread show`. */
 export async function threadInfo(s: Server, thread: string, strict = true): Promise<ThreadInfo> {
   const d = await show(s, thread, 0, 25_000, strict)
   if ("thread" in d) return { ok: true, thread: d.thread }
@@ -425,10 +400,6 @@ export type FetchMessagesResult =
 
 const FETCH_COUNTS = [500, 200, 100, 50, 20, 10, 5, 2, 1]
 
-/**
- * Fetches messages of a thread with `t3 thread show --messages N --json`.
- * Because `servers.ts` cuts stdout at 8,000,000 chars, retries with fewer messages when JSON is truncated.
- */
 export async function fetchMessages(s: Server, thread: string, maxMessages = 500): Promise<FetchMessagesResult> {
   const counts = FETCH_COUNTS.filter(n => n <= maxMessages)
   if (!counts.length || counts[0] !== maxMessages) counts.unshift(Math.max(1, maxMessages))
@@ -438,7 +409,6 @@ export async function fetchMessages(s: Server, thread: string, maxMessages = 500
     const r = await threads.show(s, thread, n, 30_000)
     if (r.ok) return { ok: true, data: { ...r.value, messages: r.value.messages ?? [] }, reduced: i > 0 }
     if (r.kind === "failed" && GONE.test(said(r))) return { ok: false, gone: true, why: "The agent's messages are gone from its server." }
-    // Cut stdout at 8M characters (or malformed/truncated JSON on exit 0) -> retry with fewer messages.
     if (r.kind === "unreadable" || (r.kind === "failed" && r.out.length >= 7_500_000)) {
       truncated = true
       continue
@@ -448,14 +418,12 @@ export async function fetchMessages(s: Server, thread: string, maxMessages = 500
   return { ok: false, gone: false, tooBig: truncated, why: truncated ? "The agent's messages were too large to read." : "The server did not answer." }
 }
 
-/** The branch of a thread: string when known, null when the thread is gone, undefined when unknown or the server did not say. */
 export async function threadBranch(s: Server, thread: string): Promise<string | null | undefined> {
   const d = await show(s, thread, 0)
   if (!("thread" in d)) return !d.lost && !d.notStarted && GONE.test(said(d)) ? null : undefined
   return d.thread.branch || undefined
 }
 
-/** Only a proven refusal permits a different server to launch the same work. */
 export class WorkerStartRefused extends Error {}
 export class WorkerStartUnknown extends Error {
   constructor(message = "Worker launch is uncertain. Check the original server before trying again.") {
@@ -465,7 +433,6 @@ export class WorkerStartUnknown extends Error {
 
 type WorkerIdentity = { title: string; branch: string; model: string; repo?: string; questId?: string; key?: string; phase?: string; token?: string }
 
-/** T3 scopes the list by checkout path. Its internal project UUID is not Ichor's project id. */
 export async function findWorkerStart(s: Server, p: Project, x: WorkerIdentity): Promise<Run | null | undefined> {
   return probeWorker(s, p, x, Date.now() + 20_000)
 }
@@ -478,15 +445,12 @@ export async function findRoutineLaunch(s: Server, p: Project, launch: RoutineLa
 }
 
 async function probeWorker(s: Server, p: Project, x: WorkerIdentity, deadline: number, routine = false): Promise<Run | null | undefined> {
-  // Transport timeouts can include SSH cleanup. Never hold the caller through that grace period.
   let timer: ReturnType<typeof setTimeout> | undefined
   const timeout = new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), Math.max(1, deadline - Date.now())) })
   try { return await Promise.race([readWorker(s, p, x, deadline, routine), timeout]) }
   finally { clearTimeout(timer) }
 }
 
-// Share only an outstanding read of the same worker and checkout. Hundreds of
-// historical threads can make a list take seconds. Never cache a negative reply.
 const readingWorkers = new Map<string, Promise<Listed[] | undefined>>()
 const listingKey = (s: Server, p: Project, repo?: string) => {
   const t = repoTarget(p, repo)
@@ -503,8 +467,6 @@ function workerList(s: Server, p: Project, ms: number, repo?: string) {
   return read
 }
 
-// Ichor can have ended an attempt while T3 is still writing its old branch.
-// Both the listing and the fresh details must rule out work that can resume.
 const endedWorkerStates = new Set(["completed", "idle", "failed", "stopped", "interrupted", "cancelled"])
 export function endedWorker(t: ShownThread) {
   if (t.readOnly || t.movedTo != null || !endedWorkerStates.has(t.status) || t.waitingForInput || t.blockedOnThreadWait) return false
@@ -524,7 +486,6 @@ async function readWorker(s: Server, p: Project, x: WorkerIdentity, deadline: nu
     if (s.rented || !(x.title.startsWith("[GOD] ") ? forGods(s) : allowed(p, s))) return
     if (!supportedRoutineModel(x.model) || serverModel(s, x.model) !== x.model) return
   } else if (!worker(s) || (s.rented?.project && s.rented.project !== p.id)) return
-  // A lookup may outlive the rental. A command after sleep requests a paid wake.
   const awake = () => !s.rented || (get("server", s.id)?.rented ?? s.rented).state === "awake"
   if (!awake() || deadline - Date.now() < 500) return
   const list = await workerList(s, p, left(), x.repo)
@@ -557,7 +518,6 @@ async function readWorker(s: Server, p: Project, x: WorkerIdentity, deadline: nu
     if (failedLookup && t.branch === x.branch) return
     if (t.branch !== x.branch) {
       if (routine || !endedWorker(row) || !endedWorker(t)) return
-      // Quest launches also need proof that this sibling belongs to an earlier attempt.
       if ((x.questId !== undefined || x.key !== undefined) &&
           !await onlyEarlierWorkers(p, x, [row], async () => d, s.id)) return
       if (failedLookup) failedSibling = true
@@ -567,7 +527,6 @@ async function readWorker(s: Server, p: Project, x: WorkerIdentity, deadline: nu
     match = { ...t, link: t.link || row.link || "" }
   }
   if (!match) return null
-  // A preflight cannot have sent a replacement. A second, matching row needs inspection.
   if (failedSibling) return
   if (!match.threadId || typeof match.link !== "string" || !awake() || deadline - Date.now() < 500) return
   const id = match.threadId
@@ -578,7 +537,6 @@ async function readWorker(s: Server, p: Project, x: WorkerIdentity, deadline: nu
       (value.projectId !== undefined && value.projectId !== projectId)) return
   const opt = optionFor(s.id, there)
   if (routine) {
-    // A catalog refresh must never round a saved effort or hide missing evidence.
     if (expected.effort) {
       const options = Array.isArray(value.options) ? value.options.filter((o: { id?: string }) => o?.id === opt.id) : []
       if (options.length !== 1 || options[0]?.value !== expected.effort) return
@@ -593,8 +551,6 @@ async function readWorker(s: Server, p: Project, x: WorkerIdentity, deadline: nu
   }
   const effort = ((s.rented || s.proxied) && rentedName(x.model)?.effort) || level
   const { key } = splitModel(x.model)
-  // Use the original worker clock for an exact durable launch match. This
-  // bounds first-turn evidence even on legacy intents without a dated token.
   const now = Date.now(), task = x.key && /^ichor\/q\d+-\d+-/.test(x.branch)
   const created = task && Date.parse(match.createdAt ?? "") || 0
   const submitted = task && x.phase === "submit" && x.token && /^[a-f0-9]{24}$/.test(x.token)
@@ -606,7 +562,6 @@ async function readWorker(s: Server, p: Project, x: WorkerIdentity, deadline: nu
     model: effort ? `${key}:${effort}` : key, started: since > 0 && since <= now ? since : now }
 }
 
-/** A thread with this title on this branch: the start of an earlier try that did get through. */
 async function started(s: Server, p: Project, name: string, branch: string, skip?: string,
   expected?: { provider: string; name: string }, deadline?: number, repo?: string) {
   const left = () => deadline ? Math.max(3_000, Math.min(5_000, deadline - Date.now())) : undefined
@@ -631,7 +586,6 @@ async function started(s: Server, p: Project, name: string, branch: string, skip
   return null
 }
 
-/** No reply (including an interrupted helper with empty stdout) is not a rejection. */
 export class SoundDeliveryUnknown extends AgentFailure {
   constructor(readonly clientRequestId: string) {
     super("Sound delivery is unknown. Check the T3 thread before trying again.")
@@ -651,7 +605,6 @@ async function reconcileSound<T>(clientRequestId: string, check: (deadline: numb
 }
 
 export type SoundAttachment = {
-  /** Absolute path already on the target server (from bring()). */
   path: string
   name: string
   mimeType: string
@@ -662,25 +615,13 @@ export type SoundAttachment = {
 export type SoundSendOptions = {
   audioRequired?: boolean
   attachments: SoundAttachment[]
-  /** Words-only message to send via the old CLI route if sound upload/send fails and we confirmed nothing arrived. */
   fallbackMessage?: string
-  /** Lazy fallback builder (e.g. can wait for late words before falling back). */
   buildFallback?: () => Promise<string>
-  /** Called if sound upload/send failed and fell back to words on the CLI route. */
   onFallback?: (why: string) => void
 }
 
 const SAFE_MIME_RE = /^[a-z0-9][a-z0-9.+-]*\/[a-z0-9][a-z0-9.+-]*$/i
 
-/**
- * Runs on the target server in ONE MCP session:
- * - Issues a short-lived token (orchestration:read + orchestration:operate) kept in bash memory only.
- * - Opens an MCP session (JSON or SSE), finds projectId when launching in a workspace.
- * - For each file: calls t3_attachment_prepare_upload, POSTs exact bytes with `curl --data-binary "@path"` (no second copy over ssh).
- * - Sends attachments, launches a thread or interrupts a retired review.
- * - Always revokes the session token and deletes temporary files on exit.
- * Never prints words, recordings, or tokens.
- */
 const MCP_SOUND_SCRIPT = `set -u
 umask 077
 sid=""
@@ -1398,8 +1339,6 @@ export async function start(s: Server, p: Project, x: { onLaunch?: (message: Sen
   try {
     const guarded = routine || (worker(s) && !review && !!(x.guard || x.beforeLookup || x.beforeSubmit))
     const check = () => { if (guarded && x.guard && !x.guard()) throw new SendCancelled() }
-    // Hold the per-server wave slot only during the actual launch RPC, not pre-launch checks,
-    // repo preparation (already coalesced by refreshBatch), thread lookups or retry sleeps.
     const runLaunch = async <T>(send: () => Promise<T>): Promise<T> => {
       const begun = await wave(s.id)
       const key = guarded ? listingKey(s, p, x.repo) : undefined
@@ -1422,7 +1361,6 @@ export async function start(s: Server, p: Project, x: { onLaunch?: (message: Sen
       throw new WorkerStartRefused(errorText(e))
     }
     check()
-    // A machine without logins has the same model under another name. The run keeps the name that everybody knows.
     const rented = !flashReview && (s.rented || s.proxied) ? rentedName(x.model) : undefined
     const there = rented?.model ?? x.model
     const launchPayload = x.sound && soundPayload(x.sound, there)
@@ -1431,13 +1369,11 @@ export async function start(s: Server, p: Project, x: { onLaunch?: (message: Sen
     const level = pickLevel(m.effort, opt.levels)
     const selection = { provider: m.provider, model: m.name, optionId: opt.id, optionValue: level ?? "" }
     const req = splitModel(x.model)
-    // An effort that the name there carries is no option, and still the one that ran.
     const effort = rented?.effort ?? level
     const effectiveModel = effort ? `${req.key}:${effort}` : req.key
     const made = (thread: string, link: string, branch = x.branch): Run => ({ server: s.id, thread, link, model: effectiveModel, ...(target.repo.primary ? {} : { repo: target.repo.id }), branch, started: Date.now() })
     let replaceOld: Listed | undefined
 
-    // A workspace has one God, and its God stays in one thread unless configure does not take effect.
     if (!routine && x.title.startsWith("[GOD] ")) {
       const list = await titled(s, p, x.title)
       if (!list) throw new Error(`The server ${s.id} does not list its agents.`)
@@ -1509,15 +1445,13 @@ export async function start(s: Server, p: Project, x: { onLaunch?: (message: Sen
         const id = r.value.threadId
         const receipt = x.onLaunch && acknowledgedMessage(r, msg, sent)
         if (receipt) x.onLaunch?.(receipt)
-        if (routine) return made(id, "") // Verify the branch and configuration below.
+        if (routine) return made(id, "")
         const d = await show(s, id)
         return finish(made(id, "thread" in d ? d.thread.link : ""))
       }
       if (guarded) {
         if (!r.ok && !r.lost && r.notStarted) throw new WorkerStartRefused(r.err)
         const raw = said(r), err = cliError(r, there, x.model)
-        // A quota or provider diagnostic can accompany an explicit CLI refusal.
-        // Never infer this from a lost reply or mixed output streams.
         const failure = !r.ok && !r.lost && !(r.err.trim() && r.out.trim())
         const explicit = failure && /(?:^|\s)No thread was created\.$/.test(raw)
         if (!r.lost && !routine && !explicit && modelFailure(raw, there) !== "other") throw new Error(err)
@@ -1566,8 +1500,6 @@ export async function start(s: Server, p: Project, x: { onLaunch?: (message: Sen
       if (prior) return prior
       if (prior === undefined) throw new WorkerStartUnknown()
       if (routine) {
-        // Ordinary God fallback uses the workspace picker in its live guard.
-        // It need not have a catalog listing, but must still match exactly.
         if (x.ordinaryGodRoutine && forGods(s) && x.guard) {
           if (there !== x.model || effectiveModel !== x.model) throw new WorkerStartRefused("The requested God route or effort is unavailable.")
         } else {
@@ -1582,7 +1514,6 @@ export async function start(s: Server, p: Project, x: { onLaunch?: (message: Sen
       }
       await x.beforeSubmit?.()
       check()
-      // A negative read cannot rule out a launch still becoming visible.
       const recover = async (expectedId?: string, diagnostic?: string) => {
         const deadline = Date.now() + 8_000
         for (const delay of [0, 250, 750, 1_500]) {
@@ -1627,16 +1558,13 @@ export async function start(s: Server, p: Project, x: { onLaunch?: (message: Sen
         throw new WorkerStartUnknown()
       }
       if (res.refused) throw new WorkerStartRefused(`The server ${s.id} started nothing: ${res.err}`)
-      // A gateway capacity error alone does not prove that nothing was submitted.
       return await recover(undefined, routine && modelFailure(res.err, there) !== "other" ? res.err : undefined)
     }
 
     let submittedReview = false
     let why = `The server ${s.id} does not list its threads.`
     for (let n = 1; n <= 3; n++) {
-      // A start whose answer was lost may have worked. It is never repeated before the server has said that it did not.
       const there = await started(s, p, x.title, x.branch, replaceOld?.threadId, recoveredModel, undefined, x.repo)
-      // Only recover a guarded review after this invocation actually sent its proof.
       if (review && x.guard && (!x.guard() || (there && !submittedReview))) throw new SendCancelled()
       if (there) return finish(made(there.thread, there.link))
       if (there === null) {
@@ -1668,15 +1596,12 @@ export async function start(s: Server, p: Project, x: { onLaunch?: (message: Sen
             known.delete(`${s.id} ${target.id}`)
             await ready(s, p, true, 3, x.repo)
           } else {
-            // Confirm the message did NOT arrive before ever falling back to words.
             const after = await started(s, p, x.title, x.branch, replaceOld?.threadId, recoveredModel, undefined, x.repo)
             if (after) return finish(made(after.thread, after.link))
             if (disabledForProject.test(why)) break
             if (after === null) {
               const fbBody = x.sound!.buildFallback ? await x.sound!.buildFallback() : (x.sound!.fallbackMessage ?? x.message)
               x.sound!.onFallback?.("Could not send sound; sent words instead")
-              // Only an explicit missing-project refusal permits another CLI start.
-              // Keep the built words and delivery record across registration.
               fallback = firstMessage(p, x.title, fbBody)
               if (review && x.guard && !x.guard()) throw new SendCancelled()
               const cliRes = await cliStart(fallback)
@@ -1698,13 +1623,11 @@ export async function start(s: Server, p: Project, x: { onLaunch?: (message: Sen
   }
 }
 
-/** Starts a throwaway scratch thread with sound attachments through the exact same MCP upload + launch code (used for hearing probes). */
 export async function startScratch(s: Server, x: { title: string; message: string; model: string; attachments: SoundAttachment[] }): Promise<Run> {
   if (!worker(s)) throw new Error("Hearing probes need a worker.")
   return launchScratch(s, x, false)
 }
 
-/** An isolated planning turn. Never downgrade to a regular CLI launch or attach a checkout. */
 export async function startPlanning(s: Server, x: { title: string; message: string; model: string } & SoundSendOptions): Promise<Run> {
   if (!forGods(s) || !s.on || !modelRouteAllowed(x.model)) throw new Error("The God cannot plan here.")
   return launchScratch(s, x, true)
@@ -1733,7 +1656,6 @@ async function launchScratch(s: Server, x: { title: string; message: string; mod
     ...soundPayload(x, there),
   }, 180_000)
   if (planning && (!res.ok || !res.threadId)) throw new Error("Could not confirm the private planning session.")
-  // A scratch probe has no project or branch to look up safely.
   if (!res.ok && res.preSend) throw new Error(`The server ${s.id} started nothing: ${res.err}`)
   if (!res.ok || !res.threadId) throw new SoundDeliveryUnknown(clientRequestId)
   const link = res.link || (await show(s, res.threadId).then(d => ("thread" in d ? d.thread.link : ""), () => ""))
@@ -1758,11 +1680,6 @@ export type PendingMeta = {
   approval?: boolean
 }
 
-/**
- * True only when thread metadata positively confirms a permission approval (not merely missing question IDs).
- * Confirmed by: explicit approval flag/count/IDs, a pendingRequests entry matching isApprovalRequest,
- * or non-empty pendingQuestionRequestIds that account for fewer requests than pendingRequestCount.
- */
 export function isConfirmedApproval(meta: PendingMeta): boolean {
   if (meta.approval === true) return true
   if (typeof meta.pendingApprovalCount === "number" && meta.pendingApprovalCount > 0) return true
@@ -1774,12 +1691,10 @@ export function isConfirmedApproval(meta: PendingMeta): boolean {
   return qIds.length > 0 && (meta.pendingRequestCount ?? 0) > qIds.length
 }
 
-/** True when a `t3 thread send` error message says the thread waits on a permission approval. */
 export function isApprovalRefusal(err: string): boolean {
   return APPROVAL_REFUSAL_RE.test(err)
 }
 
-/** Thrown by send() when the target thread has a pending request and the caller did not opt in with answers: true. */
 export class Asking extends Error {
   readonly pendingRequestCount: number
   readonly pendingQuestionRequestIds: string[]
@@ -1802,7 +1717,6 @@ export class SendCancelled extends Error {
   }
 }
 
-/** Storage did not answer before the launch was sent. Nothing was submitted and no check of the work failed. */
 export class LaunchUnsaved extends SendCancelled {
   constructor() {
     super("Waiting for storage to confirm the worker start.")
@@ -1811,12 +1725,9 @@ export class LaunchUnsaved extends SendCancelled {
 }
 
 export type SendOpts = {
-  /** Only a direct first-attempt acknowledgement, never inferred arrival. */
   onSent?: (message: SentMessage, before: ThreadShown) => void
   god?: boolean
-  /** Only callers that answer a pending question (answer delivery, ASK_TOOL, STOP) may pass true. */
   answers?: boolean
-  /** Optional local-only guard invoked after show and before each sound or CLI dispatch including retries, with fresh runCount when known. */
   guard?: (curCount?: number) => boolean | Promise<boolean>
 }
 
@@ -1843,11 +1754,8 @@ function didArrive(
   beforeQueued?: number,
 ): boolean {
   const curCount = t.runCount ?? 0
-  // One more turn than before: the message of a try without an answer did arrive.
   if (before !== undefined && curCount > before) return true
-  // A queued/pending message appeared on a busy thread after an uncertain try: do not duplicate it.
   if (beforeQueued !== undefined && queuedCount(t) > beforeQueued) return true
-  // A pending question disappeared after a failed try: do not send again (it would start a new turn).
   if (beforePending !== undefined && beforePending > 0) {
     const { curPending, curQIds } = pendingInfo(t)
     const idsGone = beforeQIds?.length ? beforeQIds.some(id => !curQIds.includes(id)) : false
@@ -1896,8 +1804,6 @@ async function reconcileSend(s: Server, r: Run, prior: ThreadShown, text: string
   })
 }
 
-/** Agent 37 freezes its T3 queue when the rental sleeps. Keep additions on
- * the quest until the builder can receive them in a new turn. */
 export function rentalTask(r: Run, s = serverOf(r)) {
   return !!s?.rented && !!r.branch && /^ichor\/q\d+-\d+-[a-z0-9]+$/.test(r.branch)
 }
@@ -1911,7 +1817,6 @@ export function pendingTurn(t: ShownThread) {
 function guardFollowup(r: Run, s: Server, t: ShownThread, answers: boolean) {
   if (t.readOnly) throw new SendCancelled("The thread is read-only.")
   if (answers || !rentalTask(r, s)) return
-  // A failed or completed first turn can hide a queued second run in 'thread show'.
   if (t.threadId !== r.thread || t.branch !== r.branch || t.activeRunId !== null ||
       t.runCount !== (r.seenCount ?? 0) + 1 ||
       !["completed", "idle"].includes(t.status) || !endedWorker(t) || pendingTurn(t))
@@ -1944,7 +1849,6 @@ async function sendCli(r: Run, text: string, s: Server, answers: boolean, initia
         if (receipt) onSent?.(receipt, d)
         return hear.unsure(r)
       }
-      // A successful exit with a lost receipt advances the turn without authorizing repair evidence or resending.
       if (x.kind === "lost" && x.exitedSuccessfully) return hear.unsure(r)
       if (x.kind === "lost" || x.kind === "invalid" || x.kind === "unreadable") hear.unsure(r)
       if (soundRequestId) return reconcileSend(s, r, d, text, soundRequestId)
@@ -1962,7 +1866,6 @@ async function sendCli(r: Run, text: string, s: Server, answers: boolean, initia
     }
     if (n < 3) await Bun.sleep(n * 3_000)
   }
-  // Only surface the normalized limit signal. Provider details stay private.
   if (diag && LIMIT.test(diag, r.model)) {
     throw new AgentFailure(`The server ${r.server} did not take the message: ${splitModel(r.model).provider} usage limit reached`, { diagnostic: diag })
   }
@@ -1974,13 +1877,11 @@ export type Look = {
   provider?: ProviderSignal
   providerLimited?: boolean
   providerBusy?: boolean
-  /** A failed send alone cannot tell us whether the review thread has stopped. */
   reviewEnded?: boolean
   state: "busy" | "done" | "failed" | "unknown" | "asks"
   text: string
   link: string
   why?: string
-  /** Raw provider error/limit detail kept for internal limit/reset checks; never shown directly to owners. */
   diagnostic?: string
   runCount?: number
   updatedAt?: string
@@ -1992,7 +1893,6 @@ export type Look = {
   approval?: boolean
   gone?: GoneKind
 }
-/** Gives a thread its next message. A busy thread gets it as its next turn. Carries sound attachments over MCP when given, falling back to words over CLI only after confirming the message did not arrive. */
 export async function send(r: Run, text: string, sOrOpts?: Server | SendOpts, extra?: SoundSendOptions | SendOpts) {
   pollRental.invalidate(r.server, r.thread)
   try { return await sendTurn(r, text, sOrOpts, extra) }
@@ -2049,18 +1949,12 @@ async function sendTurn(r: Run, text: string, sOrOpts?: Server | SendOpts, extra
   throw new AgentFailure(`The server ${r.server} did not take the message.`, { diagnostic: diag })
 }
 
-
-// Only simultaneous, ordinary polls on an owned worker may share a read.
-// A later tick, a capture window or an authoritative check always asks again.
 const routineLooks = new WeakMap<Server, Map<string, Promise<Look>>>()
 
-/** What the server has said by itself, when it can be believed, else a real look at the thread. */
 export async function look(r: Run, fresh = false): Promise<Look> {
   const server = serverOf(r)
   if (!server) return { state: "failed", text: "", link: r.link, gone: "server", why: `The server ${r.server} is gone.` }
   if (server.rented) {
-    // Draining turns off placement while the original writer still needs
-    // observation. Only use an established connection, never wake the rental.
     const draining = server.rented.drain && server.rented.state === "awake" &&
       server.load?.online && server.agent?.connected && !server.agent.revoked
     if (!fresh && !draining) return pollRental(server, r, () => reallyLook(r))
@@ -2130,7 +2024,6 @@ async function reallyLook(r: Run): Promise<Look> {
         : "The agent waits for an answer that Ichor cannot read.",
     }
   }
-  // Without a question, "waiting" is a turn that waits for its own background work and goes on by itself.
   if (["running", "starting", "queued", "preparing", "waiting"].includes(status)) return { state: "busy", text, link, runCount, updatedAt, ...(d.provider && { provider: d.provider }) }
   if (status !== "completed" && status !== "idle") {
     const image = isFlash(r.model) && flashImageDiagnostic(d)
@@ -2150,14 +2043,12 @@ async function reallyLook(r: Run): Promise<Look> {
         : `The agent ended with "${status}".`
     return { state: "failed", text, link, runCount, updatedAt, providerLimited, providerBusy: failure === "capacity", why, ...(diag && { diagnostic: diag }) }
   }
-  // A message that was just sent has not begun its turn yet.
   if (last?.role === "user" && Date.now() - Date.parse(updatedAt) < 60_000) return { state: "busy", text, link, runCount, updatedAt }
   return { state: "done", text, link, runCount, updatedAt, ...(d.thread.settled && { settled: true }) }
 }
 
 export type Settled = { ok: boolean; why?: string; gone?: true }
 
-/** Puts a finished thread out of the way in T3 Code. A running one stays. A missing thread counts as settled. */
 export async function settle(r: Pick<Run, "server" | "thread"> & Partial<Run>, s?: Server): Promise<Settled> {
   try {
     const x = await threads.settle(s ?? at(r), r.thread, true)
@@ -2174,7 +2065,6 @@ export async function settle(r: Pick<Run, "server" | "thread"> & Partial<Run>, s
   }
 }
 
-/** Brings a settled thread back in T3 Code. */
 export async function unsettle(r: Pick<Run, "server" | "thread">): Promise<Settled> {
   try {
     const x = await threads.settle(at(r), r.thread, false)
@@ -2197,7 +2087,6 @@ function reviewEnded(t: ShownThread, id: string) {
 const reviewInterruptDenied = new Set<string>()
 const REVIEW_DENIED_MAX = 512
 
-/** Retire a review without sending another turn to its provider. */
 export async function retireReview(r: Run): Promise<void> {
   try {
     const server = at(r)
@@ -2205,7 +2094,6 @@ export async function retireReview(r: Run): Promise<void> {
     const before = await read()
     if (!("thread" in before) || before.thread.threadId !== r.thread) return
     if (!reviewEnded(before.thread, r.thread)) {
-      // An idle thread with queued work, or a turn of uncertain ownership, stays with quest cleanup.
       if (!before.thread.activeRunId) return
       const deniedKey = `${r.server}:${r.thread}:${before.thread.activeRunId}`
       if (reviewInterruptDenied.has(deniedKey)) return
@@ -2231,10 +2119,7 @@ export async function retireReview(r: Run): Promise<void> {
 }
 
 const STOP = "Stop now. The work was stopped by its owner. Do not go on with it, start nothing new, push nothing, and answer with one short sentence."
-/** Timings for waiting on a stopped thread to settle; replaceable in trials. */
 export const stopTiming = { pollMs: 10_000, waitMs: 30 * 60_000 }
-/** STOP would be a second provider turn and could stay queued forever after
- * a quota failure. Target only the exact active turn. Refusal keeps its disk. */
 async function stopRentalTask(r: Run, s: Server): Promise<Settled> {
   const uncertain = { ok: false, why: "The worker turn could not be confirmed stopped." }
   const same = () => {
@@ -2259,7 +2144,6 @@ async function stopRentalTask(r: Run, s: Server): Promise<Settled> {
   return settle(r, s)
 }
 
-/** Other conversations request a stop, then wait for the thread to become quiet. */
 export async function stop(r: Run, onSettled?: (res: Settled) => void): Promise<void> {
   try {
     const first = await look(r, true)
@@ -2270,8 +2154,6 @@ export async function stop(r: Run, onSettled?: (res: Settled) => void): Promise<
     const server = serverOf(r)
     if (server && rentalTask(r, server)) {
       if (first.state !== "busy" && first.state !== "asks") {
-        // A failed turn may have a queued STOP or an owner instruction behind it.
-        // Leave those records available to the original session and normal cleanup.
         const d = await writerDetails(server, r.thread)
         const t = d?.thread
         if (!t || t.branch !== r.branch || t.activeRunId !== null || t.runCount !== (r.seenCount ?? 0) + 1 ||
@@ -2343,7 +2225,6 @@ function jsonBlockEnd(text: string, start: number, open: string, close: string):
   return -1
 }
 
-/** The JSON that a command printed, also when the login shell said something before or after it. */
 export function read(text: string, open = "{"): any {
   try { return JSON.parse(text) } catch {}
   const close = open === "[" ? "]" : "}"
@@ -2362,15 +2243,10 @@ export function read(text: string, open = "{"): any {
   try { return from < 0 ? undefined : JSON.parse(text.slice(from + 1)) } catch { return undefined }
 }
 
-/**
- * The last JSON object in an answer. Agents also show diffs and output in fences, and their JSON can hold fences in its
- * texts, so each place where an object can begin is tried from the end, up to each place where it can end.
- */
 export function answer<T>(text: string): T | undefined {
   const object = (s: string) => { try { const v = JSON.parse(s); if (v && typeof v === "object" && !Array.isArray(v)) return v as T } catch {} }
   const whole = object(text.trim())
   if (whole) return whole
-  // First what stands in a fence for JSON, then any line that begins with a brace.
   for (const begin of [/^[ \t]*```json[ \t]*\r?\n/gim, /^[ \t]*```[ \t]*\r?\n(?=\s*\{)/gm, /^(?=\{)/gm]) {
     const starts = [...text.matchAll(begin)].map(m => m.index + m[0].length).slice(-20).reverse()
     for (const from of starts) {
@@ -2382,7 +2258,6 @@ export function answer<T>(text: string): T | undefined {
   return from < 0 ? undefined : object(text.slice(from, text.lastIndexOf("}") + 1))
 }
 
-/** Acknowledgement alone never proves that the worker stopped. */
 export async function interruptWriter(s: Server, threadId: string, runId: string):
   Promise<{ state: "requested" | "denied" | "unknown"; reason?: string }> {
   if (!threadId.trim() || !runId.trim()) return { state: "unknown" }
@@ -2397,7 +2272,6 @@ export async function interruptWriter(s: Server, threadId: string, runId: string
   return { state: "unknown" }
 }
 
-/** Older CLI responses omit latestRunId. Read the actual terminal run, never synthesize its ID. */
 export async function terminalWriter(s: Server, threadId: string, count: number, status: string) {
   const env: Record<string, string> = { ICHOR_STATUS_ONLY: "1" }
   if (!s.ssh) env.ICHOR_RT = process.execPath

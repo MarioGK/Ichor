@@ -1,7 +1,3 @@
-/**
- * Constants, error type, HTTP loader, preference persistence, and initial patch state builder
- * for the changes view.
- */
 import type {
   ChangeFilePatch,
   ChangeFileText,

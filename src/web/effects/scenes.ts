@@ -1,4 +1,3 @@
-/** Quest visual scenes, brand geometry (winged mark, crimson bloom, forged silver blades), and offscreen stamps. */
 import { posted } from "./posted.ts"
 import type { Landmarks, MomentDetail, MomentName, Particle, ParticleKind } from "./types.ts"
 
@@ -19,7 +18,6 @@ export type BurstOpts = {
   a0?: number
   a1?: number
   white?: boolean
-  /** When true, do not offset y by stage.up (used for exact DOM landmark positions). */
   raw?: boolean
 }
 
@@ -40,18 +38,12 @@ export type StageView = {
 }
 
 export type Scene = {
-  /** Total visual duration in seconds (always >= sound duration so audio finishes cleanly). */
   length: number
-  /** Timestamp used for the single still frame in prefers-reduced-motion. */
   still: number
-  /** Whether the scene can show a brief card shake on impact. */
   tick: (s: StageView) => void
   draw: (s: StageView, c: CanvasRenderingContext2D) => void
-  /** Optional static particles for the prefers-reduced-motion still picture. */
   seedStill?: (s: StageView) => void
 }
-
-// --- Lazy-initialized brand Path2Ds (nothing runs until an effect plays) ---
 
 type MarkPaths = Record<"wing" | "bevel" | "edge" | "drop" | "shine" | "petal" | "heart" | "vein", Path2D>
 let markPaths: MarkPaths | undefined
@@ -83,8 +75,6 @@ function mark(): MarkPaths {
   return markPaths
 }
 
-// --- Shared drawing helpers (dark & light theme aware) ---
-
 function shades(g: CanvasGradient, list: readonly [number, string][]) {
   for (const [at, color] of list) g.addColorStop(at, color)
   return g
@@ -93,7 +83,6 @@ function shades(g: CanvasGradient, list: readonly [number, string][]) {
 export function silver(c: CanvasRenderingContext2D, x0: number, y0: number, x1: number, y1: number, light: boolean) {
   const g = c.createLinearGradient(x0, y0, x1, y1)
   if (light) {
-    // Rich forged steel so silver reads clearly against white without a dark box.
     return shades(g, [
       [0, "#eef1f6"],
       [0.32, "#8f98a8"],
@@ -230,8 +219,6 @@ function leaf(c: CanvasRenderingContext2D, color: string, rim: string) {
   c.stroke()
 }
 
-// --- Offscreen stamps (created on demand while an effect plays, dropped completely on end) ---
-
 type StampName = "left" | "right" | "flower" | "glow" | "ember" | "hot" | "dust" | "bright" | "dark" | "shard" | "gold"
 const LARGE: Partial<Record<StampName, number>> = { left: 320, right: 320, flower: 320, glow: 224 }
 const stamps = new Map<string, HTMLCanvasElement>()
@@ -324,7 +311,6 @@ export function stamp(
   c?.drawImage(p, x - sx, y - sy, sx * 2, sy * 2)
 }
 
-/** Releases every offscreen stamp canvas when an effect ends so no canvas lingers in memory. */
 export function dropStamps() {
   for (const canvas of stamps.values()) {
     canvas.width = 0
@@ -438,7 +424,6 @@ function bloomFlower(
   c.restore()
 }
 
-/** Draws the Leader's sigil from `.face` inside a forged silver medallion, if loaded. */
 function sigilMedallion(
   c: CanvasRenderingContext2D,
   img: HTMLImageElement | undefined,
@@ -452,7 +437,6 @@ function sigilMedallion(
   c.save()
   c.globalAlpha *= alpha
   c.translate(x, y)
-  // Soft crimson halo behind medallion.
   halo(c, 0, 0, r * 1.55, light ? "rgba(212,19,40,.22)" : "rgba(255,46,68,.38)")
   c.beginPath()
   c.arc(0, 0, r, 0, TAU)
@@ -474,7 +458,6 @@ function sigilMedallion(
   c.restore()
 }
 
-/** Only darken the card under a scene. */
 function cardVeil(c: CanvasRenderingContext2D, s: StageView, alpha: number, tint: "crimson" | "amber" | "silver" = "crimson") {
   if (alpha <= 0) return
   const [hw, hh] = s.half
@@ -513,12 +496,9 @@ function makeStill(x: number, y: number, kind: ParticleKind, size: number, rot =
   return { kind, x, y, vx: 12, vy: -8, g: 0, drag: 1, sway: 0, age: 0.4, life: 1, size, rot, vr: 0, hue }
 }
 
-// --- Quest scenes ---
-
 export const SCENES: Record<MomentName, Scene> = {
   posted,
 
-  /** 2. taken: forged silver blades sweep in and clamp shut as a seal around the Leader's sigil. */
   taken: {
     length: 1.5,
     still: 0.72,
@@ -544,7 +524,6 @@ export const SCENES: Record<MomentName, Scene> = {
       if (alpha <= 0) return
       const y = s.up
       cardVeil(c, s, span(t, 0.05, 0.25) * (1 - span(t, 0.95, 1.4)) * 0.48, "silver")
-      // Silver shockwave on clasp.
       const q = span(t, 0.36, 1.05)
       if (q > 0) {
         ring(
@@ -564,7 +543,6 @@ export const SCENES: Record<MomentName, Scene> = {
           s.light ? `rgba(200,16,38,${0.65 * (1 - q)})` : `rgba(255,66,86,${0.65 * (1 - q)})`,
         )
       }
-      // Subtle crimson core behind the closing blades.
       const coreScale = 22 * (0.7 + 0.3 * back(span(t, 0.28, 0.62)))
       bloomFlower(c, 0, y, coreScale, s.light, 0.65, alpha * 0.88, 0.7)
       blades(c, 0, y, 48 * (0.9 + 0.12 * close), s.light, close, alpha)
@@ -574,7 +552,6 @@ export const SCENES: Record<MomentName, Scene> = {
     },
   },
 
-  /** 3. task: arterial crimson stream rushes along data-way to data-n and splashes cleanly on the node. */
   task: {
     length: 1.25,
     still: 0.58,
@@ -602,7 +579,6 @@ export const SCENES: Record<MomentName, Scene> = {
       const cx = (sx + tx) / 2
       const cy = Math.min(sy, ty) - Math.min(26, Math.abs(tx - sx) * 0.12)
 
-      // Glowing arterial stream curving along the way to the completed task node.
       if (tailFade > 0) {
         const steps = 18
         const head = travel
@@ -630,7 +606,6 @@ export const SCENES: Record<MomentName, Scene> = {
           : `rgba(255,220,224,${0.85 * tailFade})`
         c.lineWidth = 1.6
         c.stroke()
-        // Comet head while traveling.
         if (t < 0.44) {
           const [hx, hy] = pt(head)
           halo(c, hx, hy, 18, s.light ? "rgba(212,19,40,.45)" : "rgba(255,60,80,.7)")
@@ -642,7 +617,6 @@ export const SCENES: Record<MomentName, Scene> = {
         c.restore()
       }
 
-      // Crisp crimson splash ring and lit node diamond at the task landmark.
       const nodePop = back(span(t, 0.32, 0.56))
       const nodeFade = 1 - inOut(span(t, 0.84, 1.22))
       if (nodePop > 0 && nodeFade > 0) {
@@ -687,7 +661,6 @@ export const SCENES: Record<MomentName, Scene> = {
     },
   },
 
-  /** 4. judge: twin forged-silver blades scan inward and lock a diamond tribunal frame. */
   judge: {
     length: 1.55,
     still: 0.78,
@@ -712,7 +685,6 @@ export const SCENES: Record<MomentName, Scene> = {
       const y = s.up
       cardVeil(c, s, fade * 0.45, "silver")
 
-      // Twin opposing vertical silver inspection lines sweeping to center.
       const sweep = out3(span(t, 0.04, 0.48))
       const lx = lerp(-hw * 0.92, 0, sweep)
       const rx = lerp(hw * 0.92, 0, sweep)
@@ -735,14 +707,12 @@ export const SCENES: Record<MomentName, Scene> = {
         c.restore()
       }
 
-      // Austere forged silver diamond tribunal frame locking at center.
       const lock = out3(span(t, 0.36, 0.78))
       if (lock > 0) {
         const sz = lerp(46, 30, lock)
         c.save()
         c.globalAlpha = fade
         c.translate(0, y)
-        // Outer silver diamond
         c.beginPath()
         c.moveTo(0, -sz)
         c.lineTo(sz, 0)
@@ -752,7 +722,6 @@ export const SCENES: Record<MomentName, Scene> = {
         c.lineWidth = 3.2
         c.strokeStyle = silver(c, -sz, -sz, sz, sz, s.light)
         c.stroke()
-        // Inner crimson trial diamond
         const inner = sz * 0.62
         c.beginPath()
         c.moveTo(0, -inner)
@@ -763,7 +732,6 @@ export const SCENES: Record<MomentName, Scene> = {
         c.lineWidth = 1.8
         c.strokeStyle = s.light ? "rgba(184,15,36,.8)" : "rgba(255,70,88,.85)"
         c.stroke()
-        // Balance beam horizontal bar
         const bw = sz * 1.65 * lock
         c.beginPath()
         c.moveTo(-bw, 0)
@@ -788,7 +756,6 @@ export const SCENES: Record<MomentName, Scene> = {
     },
   },
 
-  /** 5. back: sharp silver-and-crimson fracture cracks across the card with a leftward return arrow. */
   back: {
     length: 1.6,
     still: 0.66,
@@ -815,13 +782,11 @@ export const SCENES: Record<MomentName, Scene> = {
       const y = s.up
       cardVeil(c, s, span(t, 0, 0.12) * fade * 0.52, "crimson")
 
-      // Flash glow at fracture origin.
       const flash = 1 - span(t, 0.04, 0.45)
       if (flash > 0) {
         halo(c, 0, y, 76 * (0.6 + 0.5 * grow), s.light ? `rgba(212,19,40,${0.36 * flash})` : `rgba(255,44,68,${0.55 * flash})`)
       }
 
-      // Jagged radial fracture bolts across the card.
       const bolts: readonly [number, number][][] = [
         [
           [0, 0],
@@ -875,12 +840,10 @@ export const SCENES: Record<MomentName, Scene> = {
             c.lineTo(lerp(x0, x1, seg), lerp(y0, y1, seg))
           }
         }
-        // Crimson fissure glow
         trace()
         c.lineWidth = 5.2
         c.strokeStyle = s.light ? "rgba(212,19,40,.42)" : "rgba(255,36,60,.62)"
         c.stroke()
-        // Crisp forged silver crack core
         trace()
         c.lineWidth = 2.0
         c.strokeStyle = s.light ? "#2a303c" : "#f2f5fa"
@@ -888,7 +851,6 @@ export const SCENES: Record<MomentName, Scene> = {
       }
       c.restore()
 
-      // Crisp directional return chevron sliding leftward to signal sent-back work.
       const shift = lerp(18, -8, out3(span(t, 0.08, 0.48)))
       c.save()
       c.translate(shift, y)
@@ -923,7 +885,6 @@ export const SCENES: Record<MomentName, Scene> = {
     },
   },
 
-  /** 6. asks: warm gold heartbeat glow (the only scene using gold, reserved for owner attention). */
   asks: {
     length: 2.05,
     still: 0.85,
@@ -950,7 +911,6 @@ export const SCENES: Record<MomentName, Scene> = {
       if (fade <= 0) return
       const y = s.up
 
-      // Two double-beat heartbeat pulses (lub-dub at ~0.12/0.30 and ~0.82/1.00, softer third echo at 1.48).
       const pulse = (at: number, w: number) => Math.exp(-(((t - at) / w) ** 2))
       const beat = clamp(
         pulse(0.14, 0.11) * 0.95 +
@@ -962,7 +922,6 @@ export const SCENES: Record<MomentName, Scene> = {
 
       cardVeil(c, s, fade * (0.28 + 0.35 * beat), "amber")
 
-      // Warm amber perimeter aura around the card edge.
       c.save()
       c.beginPath()
       c.roundRect(-hw + 1, -hh + 1, hw * 2 - 2, hh * 2 - 2, s.round)
@@ -973,7 +932,6 @@ export const SCENES: Record<MomentName, Scene> = {
       c.stroke()
       c.restore()
 
-      // Concentric amber heartbeat rings expanding from center.
       for (const start of [0.1, 0.8, 1.44]) {
         const k = span(t, start, start + 0.72)
         if (k > 0 && k < 1) {
@@ -988,7 +946,6 @@ export const SCENES: Record<MomentName, Scene> = {
         }
       }
 
-      // Pulsing amber beacon diamond at center.
       const sz = 18 + beat * 9
       c.save()
       c.translate(0, y)
@@ -1005,7 +962,6 @@ export const SCENES: Record<MomentName, Scene> = {
       c.lineWidth = 2
       c.strokeStyle = s.light ? "#fff7e6" : "#fff2cc"
       c.stroke()
-      // Exclamation mark inside diamond
       c.fillStyle = s.light ? "#fff" : "#1a1100"
       c.fillRect(-1.8, -sz * 0.45, 3.6, sz * 0.52)
       c.beginPath()
@@ -1015,7 +971,6 @@ export const SCENES: Record<MomentName, Scene> = {
     },
   },
 
-  /** 7. passed: diagonal forged-silver & emerald sweep locking a seal check at data-goal. */
   passed: {
     length: 1.55,
     still: 0.78,
@@ -1041,7 +996,6 @@ export const SCENES: Record<MomentName, Scene> = {
       const fade = span(t, 0, 0.14) * (1 - inOut(span(t, 1.1, 1.52)))
       if (fade <= 0) return
 
-      // Clean diagonal luminous sweep across card.
       const sw = inOut(span(t, 0.02, 0.52))
       if (t < 0.62) {
         const sx = lerp(-hw * 1.15, hw * 1.15, sw)
@@ -1058,7 +1012,6 @@ export const SCENES: Record<MomentName, Scene> = {
         c.restore()
       }
 
-      // Twin rings & forged seal check at data-goal (or center).
       const q = span(t, 0.32, 1.15)
       if (q > 0) {
         ring(
@@ -1097,7 +1050,6 @@ export const SCENES: Record<MomentName, Scene> = {
         c.lineWidth = 2.6
         c.strokeStyle = silver(c, -r, -r, r, r, s.light)
         c.stroke()
-        // Checkmark stroke
         const drawCheck = out3(span(t, 0.34, 0.58))
         c.beginPath()
         c.moveTo(-r * 0.42, 0.04 * r)
@@ -1119,7 +1071,6 @@ export const SCENES: Record<MomentName, Scene> = {
     },
   },
 
-  /** 8. delivered: the full winged bloom with the Leader's sigil, petals, silver blades, and flight home. */
   delivered: {
     length: 3.15,
     still: 1.65,
@@ -1153,7 +1104,6 @@ export const SCENES: Record<MomentName, Scene> = {
       const veil = span(t, 0.45, 0.88) * (1 - home)
       cardVeil(c, s, veil * 0.84, "crimson")
 
-      // Early crimson aura gathering before the flower bursts open.
       if (t < 0.95) {
         const gather = span(t, 0.05, 0.85)
         halo(
@@ -1182,7 +1132,6 @@ export const SCENES: Record<MomentName, Scene> = {
           0.72 + 0.28 * Math.sin(t * 4),
         )
         blades(c, x, y, z * 1.12, s.light, out3(span(t, 0.98, 1.35)), span(t, 0.94, 1.15) * gone)
-        // Leader's sigil framed inside the clasped wings once they close.
         const sigAlpha = span(t, 1.22, 1.48) * (1 - span(home, 0.25, 0.85))
         sigilMedallion(c, s.sigil, x, y + z * 0.06, z * 0.44 * out3(span(t, 1.2, 1.5)), sigAlpha, s.light)
       }
@@ -1209,7 +1158,6 @@ export const SCENES: Record<MomentName, Scene> = {
     },
   },
 
-  /** 9. level: ascending silver-and-crimson chevrons, radiant crest, and fountain of crimson embers. */
   level: {
     length: 2.15,
     still: 1.05,
@@ -1237,7 +1185,6 @@ export const SCENES: Record<MomentName, Scene> = {
       const y = s.up
       cardVeil(c, s, fade * 0.5, "silver")
 
-      // Three ascending silver-and-crimson chevrons rising behind the emblem.
       c.save()
       c.translate(0, y)
       for (let i = 0; i < 3; i++) {
@@ -1263,11 +1210,9 @@ export const SCENES: Record<MomentName, Scene> = {
       }
       c.restore()
 
-      // Miniature silver wings framing the level-up crest.
       const open = out3(span(t, 0.34, 0.72))
       blades(c, 0, y + 2, 40 * back(span(t, 0.3, 0.68)), s.light, open, fade * 0.95)
 
-      // Center diamond crest with level number (or upward star).
       const pop = back(span(t, 0.38, 0.74))
       if (t > 0.34) {
         const r = 27 * pop
@@ -1310,7 +1255,6 @@ export const SCENES: Record<MomentName, Scene> = {
     },
   },
 
-  /** 10. stuck: heavy dark-crimson warning shudder with stalled ring and sinking embers. */
   stuck: {
     length: 1.75,
     still: 0.72,
@@ -1339,7 +1283,6 @@ export const SCENES: Record<MomentName, Scene> = {
       const thump = Math.exp(-(((t - 0.1) / 0.1) ** 2)) + Math.exp(-(((t - 0.45) / 0.14) ** 2)) * 0.75
       cardVeil(c, s, fade * (0.34 + 0.22 * clamp(thump)), "crimson")
 
-      // Dashed crimson perimeter warning frame.
       c.save()
       c.beginPath()
       c.roundRect(-hw + 2, -hh + 2, hw * 2 - 4, hh * 2 - 4, s.round)
@@ -1351,7 +1294,6 @@ export const SCENES: Record<MomentName, Scene> = {
       c.stroke()
       c.restore()
 
-      // Stalled ring that expands and recoils inward.
       const k = span(t, 0.04, 1.2)
       const rad = 26 + 38 * Math.sin(Math.min(1, k * 1.35) * Math.PI * 0.65) - k * 14
       c.save()
@@ -1366,7 +1308,6 @@ export const SCENES: Record<MomentName, Scene> = {
       )
       c.restore()
 
-      // Heavy crossed halt mark at center.
       const pop = out3(span(t, 0.04, 0.28))
       const arm = 21 * pop
       c.save()
@@ -1389,7 +1330,6 @@ export const SCENES: Record<MomentName, Scene> = {
     },
   },
 
-  /** 11. wound: jagged arterial fracture splitting the frame with sharp ember sparks. */
   wound: {
     length: 0.95,
     still: 0.34,
@@ -1415,7 +1355,6 @@ export const SCENES: Record<MomentName, Scene> = {
       const cut = out3(span(t, 0, 0.24))
       cardVeil(c, s, fade * 0.34, "crimson")
 
-      // Jagged diagonal wound fracture across center.
       const pts: [number, number][] = [
         [-64, y - 24],
         [-22, y - 6],
@@ -1453,7 +1392,6 @@ export const SCENES: Record<MomentName, Scene> = {
     },
   },
 
-  /** 12. healed: crimson scar drawing closed with forged silver sutures and emerald seal pulse. */
   healed: {
     length: 1.15,
     still: 0.48,
@@ -1478,7 +1416,6 @@ export const SCENES: Record<MomentName, Scene> = {
 
       c.save()
       c.globalAlpha = fade
-      // Closing scar narrows from 6px crimson to 1.5px forged silver seam.
       c.beginPath()
       c.moveTo(-54, y - 16)
       c.lineTo(0, y + 4 * (1 - close))
@@ -1489,7 +1426,6 @@ export const SCENES: Record<MomentName, Scene> = {
         : (s.light ? "#be0f23" : "#ff5565")
       c.stroke()
 
-      // Four silver suture staples locking across the seam.
       const stitches = [-32, -11, 11, 32]
       for (const [i, sx] of stitches.entries()) {
         const k = out3(span(t, 0.12 + i * 0.07, 0.34 + i * 0.07))
@@ -1512,7 +1448,6 @@ export const SCENES: Record<MomentName, Scene> = {
     },
   },
 
-  /** 13. vein: arterial crimson stream surging from wayStart to wayEnd and lighting the goal diamond. */
   vein: {
     length: 0.92,
     still: 0.46,
@@ -1554,7 +1489,6 @@ export const SCENES: Record<MomentName, Scene> = {
       halo(c, hx, hy, 22, s.light ? "rgba(190,15,35,0.34)" : "rgba(255,85,101,0.68)")
       c.restore()
 
-      // Lit crimson-and-silver diamond node at wayEnd when flow arrives.
       const node = back(span(t, 0.26, 0.48))
       if (node > 0) {
         const r = 10 * node
@@ -1582,7 +1516,6 @@ export const SCENES: Record<MomentName, Scene> = {
     },
   },
 
-  /** 14. live: quest going live — forged beacon ignites in arterial crimson and stays lit. */
   live: {
     length: 2.15,
     still: 0.92,
@@ -1609,7 +1542,6 @@ export const SCENES: Record<MomentName, Scene> = {
       const pop = back(span(t, 0.16, 0.56))
       cardVeil(c, s, fade * 0.46, "crimson")
 
-      // Twin forged rings expanding from the beacon.
       for (const [delay, maxR] of [[0.22, 118], [0.42, 146]] as const) {
         const q = span(t, delay, delay + 1.05)
         if (q > 0) {
@@ -1617,7 +1549,6 @@ export const SCENES: Record<MomentName, Scene> = {
         }
       }
 
-      // Beacon diamond stays lit with crisp silver checkmark core.
       const r = 30 * pop
       if (r > 1) {
         c.save()
@@ -1636,7 +1567,6 @@ export const SCENES: Record<MomentName, Scene> = {
         c.strokeStyle = s.light ? "#141822" : "#edf0f7"
         c.stroke()
 
-        // Crisp geometric check inside beacon.
         c.beginPath()
         c.moveTo(-r * 0.34, 0)
         c.lineTo(-r * 0.08, r * 0.28)
@@ -1651,7 +1581,6 @@ export const SCENES: Record<MomentName, Scene> = {
     },
   },
 
-  /** 15. streak: chained forged silver-and-crimson diamonds igniting left to right for first-try Angel passes. */
   streak: {
     length: 1.75,
     still: 0.78,
@@ -1680,7 +1609,6 @@ export const SCENES: Record<MomentName, Scene> = {
       const count = Math.min(5, Math.max(3, s.detail.count ?? 3))
       const spacing = 34
       const startX = -((count - 1) * spacing) / 2
-      // Crisp forged silver thread connecting the streak chain.
       const linkProg = out3(span(t, 0.08, 0.36 + (count - 1) * 0.11))
       if (linkProg > 0) {
         c.save()

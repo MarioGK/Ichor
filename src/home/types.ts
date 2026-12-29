@@ -1,6 +1,3 @@
-/**
- * Shared constants, validation regexes, and public/internal types for the God's folder in Git.
- */
 import type { TakenBackCut } from "../cut.ts"
 
 export const MAX_FILE_BYTES = 100 * 1024
@@ -30,7 +27,6 @@ export const SKILL_SEG = /^[A-Za-z0-9._-]+$/
 export const HEX_SHA = /^[0-9a-f]{7,64}$/i
 export const FOLDER_PREFIX = /^(?:god(?:\/[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)?|plans(?:\/[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)?|skills(?:\/[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)?)$/
 
-/** First instruction created once when god/INSTRUCTIONS.md has never existed in the repository. Task 4 may tune it. */
 export const FIRST_INSTRUCTIONS = `# How to answer
 
 Be visual. Prefer a quest card, a picture, a small table, or a chart to a long text, and use the workspace's logo where it fits.
@@ -50,15 +46,12 @@ Tue: 5
 \`\`\`
 `
 
-/** Timings for background sync and offline retries; replaceable in trials. */
 export const homeTiming = {
   syncMs: 20_000,
   backoffBaseMs: 5_000,
   backoffMaxMs: 120_000,
   turnWaitMs: 3_000,
 }
-
-// --- Public types ---
 
 export type ChangeOp =
   | { op: "append"; path: string; text: string; base?: string }
@@ -170,9 +163,6 @@ export type FolderSnapshot = {
   offline?: string
 }
 
-// --- Internal types ---
-
-/** Pending queue entry: extends ChangeOp with internal metadata when a save builds on top of a pending save. */
 export type QueuedOp = ChangeOp & { baseText?: string; supersedes?: string[] }
 
 export type FrontEntry = { key: string; value: string; raw: string }

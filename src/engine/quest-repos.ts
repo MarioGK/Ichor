@@ -1,4 +1,3 @@
-/** Multi-repo quest state, branch preparation, judging joins, proving, landing and cleanup. */
 import { git } from "../git.ts"
 import { isMultiRepoQuest, projectRepos, questTouchedRepos, repoGitId, repoTarget, type WorkspaceRepo } from "../repos.ts"
 import { get, save } from "../store.ts"
@@ -7,7 +6,6 @@ import { type Kept, type KeptTask, branchOf, fresh, tasksOf } from "./kept.ts"
 import { move, stepEvent } from "./record.ts"
 import { gitWait, wait } from "./waits.ts"
 
-/** Reads the per-repo state for `repo`, falling back to scalar fields when `q.repos` is absent for the primary repo. */
 export function repoStateOf(q: Pick<Quest, "commit" | "base" | "tip" | "onto" | "repos">, repo: WorkspaceRepo): QuestRepoState {
   const rec = q.repos?.[repo.id]
   if (rec) return rec
@@ -22,7 +20,6 @@ export function repoStateOf(q: Pick<Quest, "commit" | "base" | "tip" | "onto" | 
   return {}
 }
 
-/** Merges a patch into `q.repos[repo.id]`. */
 export function withRepoState(
   prev: Record<string, QuestRepoState> | undefined,
   repo: WorkspaceRepo,
@@ -34,7 +31,6 @@ export function withRepoState(
   }
 }
 
-/** Clears transient per-repo fields when returning to working/judging. */
 export function clearReposTransient(
   repos: Record<string, QuestRepoState> | undefined,
   fields: (keyof QuestRepoState)[],
@@ -49,7 +45,6 @@ export function clearReposTransient(
   return out
 }
 
-/** Ensures quest branch `origin/$B` exists on every repository touched by the quest's tasks. */
 export async function ensureQuestBranches(
   p: Project,
   q: Kept,
@@ -81,7 +76,6 @@ fi`
   return "ok"
 }
 
-/** Runs early-merge of `origin/$MAIN` into `origin/$B` across every touched repository of a multi-repo quest. */
 export async function earlyMergeRepos(p: Project, q: Kept): Promise<"done" | "stop"> {
   const movedAt = q.moved?.at
   const B = branchOf(q)
@@ -119,7 +113,6 @@ fi`, { B }, false, r)
   return "done"
 }
 
-/** Joins `origin/$MAIN` into `origin/$B` across every touched repository before Angel review. */
 export async function joinReposForJudging(
   p: Project,
   q: Kept,
@@ -177,7 +170,6 @@ printf '@onto %s\\n@head %s\\n' "$onto" "$(git rev-parse HEAD)"`, { B }, false, 
   return { ok: true, repos, primaryCommit: repos[primary.id]!.commit!, newer }
 }
 
-/** Builds a concise multi-repo review context block for the Angel prompt. */
 export function multiRepoJudgeContext(p: Project, q: Kept, tasks: readonly Task[], seraph = false): string | undefined {
   if (!isMultiRepoQuest(p, tasks, q)) return undefined
   const touched = questTouchedRepos(p, tasks, q)
@@ -188,14 +180,12 @@ export function multiRepoJudgeContext(p: Project, q: Kept, tasks: readonly Task[
     const ref = st.commit ?? `origin/${B}`
     return `- ${r.id}${r.primary ? " (primary)" : ""} (${r.url}, main: ${r.branch}, quest branch: origin/${B}, commit: ${st.commit ?? "pending"}):\n  Diff: git -C ${dir} diff origin/${r.branch}...${ref}`
   })
-  // Keep every diff available for the next check in the same thread.
   const instruction = seraph
     ? "Use the diffs needed for your assigned check. The lead Angel checks how the repositories work together."
     : "Inspect EVERY touched repository below before passing:"
   return `This quest spans ${touched.length === 1 ? `repository "${touched[0]!.id}"` : `${touched.length} repositories`}. ${instruction}\n${lines.join("\n")}\nWhen reporting a finding, name the repository id (e.g. [${touched[0]!.id}]) so repairs route to the right repository.`
 }
 
-/** Drops quest branches and parked refs across every touched repository. */
 export async function dropQuestBranchesAcrossRepos(
   p: Project,
   q: Kept,
@@ -213,7 +203,6 @@ export async function dropQuestBranchesAcrossRepos(
   }
 }
 
-/** Tags proofs with their repo id and merges per-repo proof arrays cleanly without ID collisions. */
 export function combineRepoProofs(byRepo: { repo: WorkspaceRepo; proofs: Proof[] }[]): Proof[] {
   const out: Proof[] = []
   let idx = 1
@@ -229,21 +218,17 @@ export function combineRepoProofs(byRepo: { repo: WorkspaceRepo; proofs: Proof[]
   return out
 }
 
-/** Returns true if every touched repository on a multi-repo quest has already been marked pushed. */
 export function allReposPushed(p: Project, q: Kept, tasks: readonly Task[]): boolean {
   const touched = questTouchedRepos(p, tasks, q)
   return touched.every(r => !!q.repos?.[r.id]?.landing?.pushed)
 }
 
-/** Returns the list of touched repos that have a `live` address configured. */
 export function liveReposOf(p: Project, q: Kept, tasks: readonly Task[]): WorkspaceRepo[] {
   return questTouchedRepos(p, tasks, q).filter(r => !!r.live)
 }
 
-/** Ensures every repo in a workspace has been resolved cleanly on the task's repo target. */
 export function taskRepoTarget(p: Project, t?: Pick<Task, "repo">) {
   return repoTarget(p, t?.repo)
 }
 
-/** All configured workspace repos for a project (re-exported convenience for engine modules). */
 export { isMultiRepoQuest, projectRepos, questTouchedRepos }

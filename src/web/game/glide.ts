@@ -1,4 +1,3 @@
-/** Capture the departing Running sigil for a confirmed delivery. */
 import { useLayoutEffect, useRef, type RefObject } from "react"
 import { POWER, prefs, reducedMotion } from "../effects/prefs.ts"
 
@@ -20,13 +19,11 @@ export type GlideSnapshot = {
   toGroup: string
   row: RectBox
   sigil: RectBox | null
-  /** Real image/SVG data URL captured from the departing Running row, or null. */
   sigilSrc: string | null
   capturedAt: number
   expiresAt: number
 }
 
-/** Bounded lifetime for captured departure geometry (ms). */
 export const GLIDE_EXPIRY_MS = 3200
 const MAX_CAPTURES = 24
 const MAX_SVG_CHARS = 64_000
@@ -104,7 +101,6 @@ function readRealSigilSource(el: Element | null): string | null {
   return null
 }
 
-/** Read the departure without registering a pane or changing the live capture store. */
 export function measureDeparture(rowEl: HTMLElement) {
   const rowBox = toBox(rowEl.getBoundingClientRect())
   if (!rowBox) return null
@@ -116,7 +112,6 @@ export function measureDeparture(rowEl: HTMLElement) {
   return { row: rowBox, sigil: sigilBox, sigilSrc }
 }
 
-/** Record just this sigil before React commits the move into Done. */
 export function captureGlide(
   root: HTMLElement | null,
   questId: string,
@@ -147,7 +142,6 @@ export function captureGlide(
   return snap
 }
 
-/** Reads an unexpired departure capture scoped strictly to `root`'s pane and `questId`. */
 export function readGlide(root: HTMLElement | null, questId: string, now = Date.now()): GlideSnapshot | null {
   pruneCaptures(now)
   if (!root || !questId) return null
@@ -158,7 +152,6 @@ export function readGlide(root: HTMLElement | null, questId: string, now = Date.
   return snap
 }
 
-/** Reads and removes a departure capture scoped strictly to `root`'s pane and `questId`. */
 export function consumeGlide(root: HTMLElement | null, questId: string, now = Date.now()): GlideSnapshot | null {
   const snap = readGlide(root, questId, now)
   if (!snap || !root) return null
@@ -166,7 +159,6 @@ export function consumeGlide(root: HTMLElement | null, questId: string, now = Da
   return snap
 }
 
-/** Clears departure captures for a pane (or one quest inside that pane). */
 export function clearGlide(root: HTMLElement | null, questId?: string): void {
   if (!root) return
   const paneKey = paneKeyFor(root)
@@ -181,11 +173,6 @@ export function clearGlide(root: HTMLElement | null, questId?: string): void {
   }
 }
 
-/**
- * The board already marks state changes in place. Translating interactive
- * cards from their old slots would cover the rows now occupying that space.
- * Only the detached delivery sigil needs its previous coordinates.
- */
 export function useGlide(root: RefObject<HTMLElement | null>, groups: ReadonlyMap<string, string>) {
   const kept = useRef(groups)
   const captured = useRef<ReadonlyMap<string, string> | undefined>(undefined)

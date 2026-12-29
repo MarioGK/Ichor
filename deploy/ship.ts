@@ -1,4 +1,3 @@
-/** bun run ship "what changed": checks, commits, pushes to main, and waits until it is live. */
 import { $ } from "bun"
 import { resolve } from "node:path"
 import { waitForRelease } from "./release-readiness.ts"
@@ -14,7 +13,6 @@ const diff = await $`git diff --cached --quiet`.nothrow()
 if (diff.exitCode !== 0 && diff.exitCode !== 1) throw new Error("Could not inspect staged changes")
 if (diff.exitCode === 1) await $`git commit -q -m ${words}`
 await $`git fetch -q origin main`
-// A rebase flattens resolved merges even when the fetched tip is already included.
 const included = await $`git merge-base --is-ancestor origin/main HEAD`.nothrow()
 if (included.exitCode === 1) await $`git rebase -q origin/main`
 else if (included.exitCode !== 0) throw new Error("Could not verify main ancestry")

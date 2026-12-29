@@ -1,12 +1,3 @@
-/* ==========================================================================
-   ICHOR SCOPED QUESTION ACTIONS (src/web/game/question-actions.css)
-   Shared dark-only styles for [data-question-actions] on ordinary QuestionCard
-   progress rows and Plan first brain-multi-actions.
-   - In flow by default for short, editing, keyboard-open, and tight viewports
-   - Sticky within the owning card/round only when tall and safe to pin
-   - No expensive effects on scrolling rows; uses only design tokens
-   ========================================================================== */
-
 [data-question-actions] {
   min-width: 0;
   max-width: 100%;
@@ -23,14 +14,12 @@
   border-radius: var(--round) var(--round) 0 0;
 }
 
-/* Keep focused options and multipart fields clear of a pinned action bar. */
 .gask:has([data-question-actions="sticky"]) [data-question-options] button,
 .gask:has([data-question-actions="sticky"]) .gask-part,
 .brain-round:has([data-question-actions="sticky"]) [data-question-options] button {
   scroll-margin-bottom: calc(var(--question-action-height, var(--tap)) + var(--space-2));
 }
 
-/* CSS safety net: release sticky while typing, when custom answer is open, or on short screens. */
 .gask-body:has(> .gask-custom[open]) > [data-question-actions],
 .gask:has(:is(input, textarea, [contenteditable="true"]):focus) [data-question-actions],
 .brainstorm:has(:is(input, textarea, [contenteditable="true"]):focus) [data-question-actions] {

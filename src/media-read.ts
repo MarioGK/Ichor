@@ -1,4 +1,3 @@
-/** Bounded reads for media metadata and objects. A slow or refused storage read is retryable, never a missing file. */
 export const MEDIA_LOOKUP_TIMEOUT_MS = 1_500
 export const MEDIA_FILES_TIMEOUT_MS = 2_000
 export const MEDIA_FILES_PROGRESS_TIMEOUT_MS = 5_000
@@ -22,7 +21,6 @@ export const mediaBucketRead = {
   maxAttempts: 1,
 } as const
 
-/** No provider details, object id or raw error text leaves the media route. */
 export class MediaUnavailable extends Error {
   constructor() { super("This file is not available right now. Try again.") }
 }

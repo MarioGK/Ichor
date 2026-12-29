@@ -2,8 +2,6 @@ import { proveKey } from "./proof-scope.ts"
 import { all } from "./store.ts"
 import type { Proof, ProofRun, Prove } from "./types.ts"
 
-/** Start the longest known commands first when they cannot all fit. A timing is
- * only a scheduling hint. It never substitutes for proof on the requested tree. */
 export function orderProofs(project: string, wants: Prove[], rest: number[], slots: number, previous: readonly Proof[] = []) {
   if (rest.length < 2 || rest.reduce((n, i) => n + (wants[i]!.before ? 2 : 1), 0) <= slots) return
   const latest = new Map<string, ProofRun>()

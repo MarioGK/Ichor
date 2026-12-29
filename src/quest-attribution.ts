@@ -5,7 +5,6 @@ import type { Message, Quest, QuestAttribution } from "./types.ts"
 
 const time = (at: number) => Number.isSafeInteger(at) && at > 0 && at <= 8.64e15
 
-/** Resolve from the store before projection. A hidden first wish never promotes a later speaker. */
 export function questAttribution(q: Quest, canRead: (m: Message) => boolean, canName: (id: string) => boolean): QuestAttribution[] {
   const rows: QuestAttribution[] = []
   const account = (id?: string): id is string =>
@@ -24,8 +23,6 @@ export function questAttribution(q: Quest, canRead: (m: Message) => boolean, can
   const used = new Set<string>()
   function original(root: Kept) {
     if (!time(root.at)) return
-    // Private amendments append to notes. Older posts have only the original links,
-    // wished time and retained amendments to distinguish them.
     const changes = new Set(root.better?.flatMap(b => b.notes ?? []))
     const ids = root.posting ? root.notes?.slice(0, root.posting.notes) : root.notes?.filter(id => !changes.has(id))
     for (const id of ids ?? []) used.add(id)
@@ -56,7 +53,6 @@ export function questAttribution(q: Quest, canRead: (m: Message) => boolean, can
       }
       for (const by of authors) rows.push({ role: "contributor", by, at: b.at })
     }
-    // improve also writes "added". Only a direct action is independent evidence.
     const seen = new Set<string>()
     for (const e of item.events ?? []) {
       if (e.what !== "added" || !e.direct || !time(e.at) || e.at < item.at || e.at >= before || !account(e.who)) continue
@@ -69,7 +65,6 @@ export function questAttribution(q: Quest, canRead: (m: Message) => boolean, can
 
   if (!q.part || q.part.from === q.id) original(q)
   else {
-    // Siblings can exist before the final write of the first part. Campaign membership alone proves nothing.
     const root = get("quest", q.part.from)
     if (root && root.project === q.project && root.at <= q.at && (!root.part || root.part.from === root.id)
       && (!root.campaign || root.campaign.id === q.campaign?.id)) {

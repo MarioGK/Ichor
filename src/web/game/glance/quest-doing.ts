@@ -1,4 +1,3 @@
-// --- Quest active work (Doing) projection ---
 import type { Leader, Quest, Run, Task } from "../../../types.ts"
 import type { Doing } from "../types.ts"
 import type { QuestAnalysis } from "./analyze-runs.ts"

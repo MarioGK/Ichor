@@ -1,4 +1,3 @@
-"""One read-only worker snapshot. Omission always means ask T3 directly."""
 import http.client
 import json
 import os
@@ -15,12 +14,10 @@ P = "orchestration_v2_projection_"
 IDENTIFIER = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
 ENDED = {"completed", "failed", "cancelled", "interrupted", "rolled_back"}
 
-
 def timestamp(value):
     if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?Z", value):
         raise ValueError()
     return datetime.fromisoformat(value[:-1] + "+00:00")
-
 
 def runtime():
     with (DATA / "server-runtime.json").open("rb") as f:
@@ -30,13 +27,11 @@ def runtime():
         raise ValueError()
     return port, version, timestamp(data["startedAt"])
 
-
 def one(db, sql, args=()):
     rows = db.execute(sql, args).fetchmany(2)
     if len(rows) != 1:
         raise ValueError()
     return rows[0]
-
 
 def activity(db, project, thread, started, now):
     owner, provider, updated, archived, deleted, forks = one(db, f"""
@@ -48,8 +43,6 @@ def activity(db, project, thread, started, now):
     if at < started or not 0 <= (now - at).total_seconds() <= 60:
         return
 
-    # A single running head is a safe subset of hear.py LIVE. Queued,
-    # waiting and overlapping turns need the full T3 interpretation.
     runs = db.execute(f"""
         SELECT ordinal, run_id, status, provider_thread_id, requested_at, completed_at
         FROM {P}runs WHERE thread_id=? ORDER BY ordinal LIMIT 1025""", (thread,)).fetchall()
@@ -92,7 +85,6 @@ def activity(db, project, thread, started, now):
     event = timestamp(changed)
     if max(started, timestamp(requested)) <= event <= at and (now - event).total_seconds() <= 60:
         return dict(thread=thread, state="busy", runs=count, updatedAt=updated)
-
 
 def snapshot():
     raw = sys.stdin.buffer.read(32769)
@@ -139,11 +131,9 @@ def snapshot():
                 continue
     return rows if before == runtime() else []
 
-
 start = time.monotonic_ns()
 try:
     result = snapshot()
 except Exception:
-    # Never leak database paths, payloads or request data through diagnostics.
     result = []
 print(json.dumps(dict(elapsedMs=(time.monotonic_ns() - start) / 1e6, rows=result), separators=(",", ":")))

@@ -1,4 +1,3 @@
-// Only the read-only scan uses this snapshot. Writers and take still verify file bytes independently.
 export function makeSkillScan(hashDirFn: string, knownDirsBash: string): string {
   return `set -eo pipefail
 umask 077

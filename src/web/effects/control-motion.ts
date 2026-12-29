@@ -22,7 +22,6 @@ if (typeof window !== "undefined") {
   watchDevice(() => { if (reducedMotion()) stopAll() })
   document.addEventListener("visibilitychange", () => { if (document.hidden) stopAll() })
   window.addEventListener("pagehide", stopAll)
-  // Fixed paint must never drift onto another control when its pane scrolls.
   window.addEventListener("resize", stopAll)
   window.addEventListener("scroll", event => {
     for (const [el, stop] of active) {
@@ -36,7 +35,6 @@ export function motionPower(el: Element | null | undefined) {
     ? POWER[prefs().strength] : 0
 }
 
-/** The callback owns only this animation, even if a later render reuses the element. */
 export function trackMotion(el: Element, animation: Animation, duration: number, node?: HTMLElement, departure?: string): Stop {
   active.get(el)?.()
   let frame = 0
@@ -67,7 +65,6 @@ export function trackMotion(el: Element, animation: Animation, duration: number,
   return stop
 }
 
-// A top-layer element escapes its ancestors' overflow. Clip its children up to that boundary.
 function bounds(el: Element) {
   const rect = el.getBoundingClientRect(), view = window.visualViewport
   let x = Math.max(rect.left, view?.offsetLeft ?? 0), y = Math.max(rect.top, view?.offsetTop ?? 0)
@@ -92,7 +89,6 @@ function bounds(el: Element) {
   return { x, y, width: right - x, height: bottom - y, layer }
 }
 
-// A component transition during dispatch owns the visual instead of the trigger's fallback.
 let claim: ((el: Element) => void) | undefined
 export function onControlMotion(listener: (el: Element) => void) {
   claim = listener
@@ -107,7 +103,6 @@ export function tapEdge(el: Element, kind: MoveFeel): boolean {
   return edge(el, "neutral", "result", kind) !== noop
 }
 
-/** Capture geometry and paint only. No DOM clone, text, form state or media survives dismissal. */
 function edge(el: Element, phase: Phase, shape: Shape, kind?: MoveFeel): Stop {
   active.get(el)?.()
   const power = motionPower(el)
@@ -115,8 +110,6 @@ function edge(el: Element, phase: Phase, shape: Shape, kind?: MoveFeel): Stop {
   const { x, y, width, height, layer } = bounds(el)
   if (width < 2 || height < 2) return noop
   const leaving = phase === "exit" || phase === "collapse"
-  // A loading sheet can become a full-height panel. Its replacement owns
-  // the top layer even when the two edges have different coordinates.
   const slot = shape === "sheet" || shape === "dialog" ? "modal" : [shape, Math.round(x), Math.round(y)].join("/")
   if (!kind) departures.get(slot)?.()
 
@@ -124,7 +117,6 @@ function edge(el: Element, phase: Phase, shape: Shape, kind?: MoveFeel): Stop {
   const distance = calm ? 2 : wild ? 16 : 8
   const stroke = calm ? 1 : wild ? 3 : 2
   const style = getComputedStyle(el)
-  // Bundled CSS can express the same duration as 160ms or .16s.
   const time = style.getPropertyValue("--move").trim().split(/\s+/, 1)[0] ?? ""
   const base = parseFloat(time) * (time.endsWith("ms") ? 1 : 1000)
   const duration = Math.max(100, Math.min(240, (base || 160) + (calm ? -60 : wild ? 40 : -20)))

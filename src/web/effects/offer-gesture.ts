@@ -1,6 +1,3 @@
-/** Observe from page startup, even when no delivery is due yet. Never cancel,
- * redirect or synthesize input. A touch can produce mouse events and a click
- * on a freshly hit-tested element well after both pointerup and touchend. */
 export function guardOffer(ready: () => void, leave: () => void) {
   const pointers = new Set<number>()
   const awaitingClick = new Set<number>()
@@ -14,7 +11,6 @@ export function guardOffer(ready: () => void, leave: () => void) {
       click !== undefined || settle !== undefined || scroll !== undefined)
   }
 
-  // Finish dispatch (including default actions and React handlers) first.
   function afterDispatch() {
     clearTimeout(settle)
     settle = setTimeout(() => {
@@ -24,7 +20,6 @@ export function guardOffer(ready: () => void, leave: () => void) {
   }
 
   function released() {
-    // A drag, a prevented default or a disabled control may produce no click.
     clearTimeout(click)
     click = setTimeout(() => {
       awaitingClick.clear()
@@ -44,7 +39,6 @@ export function guardOffer(ready: () => void, leave: () => void) {
     awaitingClick.add(e.pointerId)
     released()
   })
-  // A mouse released outside the window may return without an up event.
   listen("pointermove", e => {
     if (e.pointerType !== "mouse" || e.buttons || (!mouse && !pointers.has(e.pointerId))) return
     pointers.delete(e.pointerId)
@@ -72,9 +66,7 @@ export function guardOffer(ready: () => void, leave: () => void) {
     released()
   })
   listen("click", e => {
-    // Enter may click repeatedly while another finger awaits its mouse events.
     if (e.detail > 0) {
-      // Older WebKit reports a MouseEvent without a pointer ID.
       if ("pointerId" in e && typeof e.pointerId === "number") awaitingClick.delete(e.pointerId)
       else if (awaitingClick.size === 1) awaitingClick.clear()
       if (!awaitingClick.size) {
@@ -110,8 +102,6 @@ export function guardOffer(ready: () => void, leave: () => void) {
     click = settle = scroll = undefined
     leave()
   }
-  // An in-page navigation invalidates the request, but the same physical
-  // press can still be down when the next page receives a delivery.
   window.addEventListener("hashchange", leave, true)
   window.addEventListener("popstate", leave, true)
   window.addEventListener("blur", reset)

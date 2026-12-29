@@ -5,7 +5,6 @@ import { Button } from "../game/kit.tsx"
 import { change } from "../live.ts"
 import { MachineConsole } from "./rent-console.tsx"
 
-/** Recovery and inspection controls for a rented machine (no manual wake or removed settings links). */
 export function RentControls({ server }: { server: Server }) {
   const r = server.rented!, ip = r.state === "awake" && r.net?.ip, project = r.project
   const [busy, setBusy] = useState(false)

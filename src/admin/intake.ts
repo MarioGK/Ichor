@@ -6,8 +6,6 @@ import { get } from "../store.ts"
 import type { Message, Run } from "../types.ts"
 import { adminDevice } from "./origin.ts"
 
-// Only direct page messages enter this map. No API, routine, planning, agent,
-// resumed turn or future policy grant can be promoted by copying a message ID.
 type Request = {
   me: Me
   socket: WeakRef<object>
@@ -29,7 +27,6 @@ export function captureAdminNote(socket: unknown, me: Me, note: Message, text: s
     note.questChat || note.about || note.other || note.habit || note.wake ||
     (note.ownerOnly && !(me.owner && note.ownerAction && policyCandidate(text))) ||
     note.todo || note.hops || note.back || get("project", me.id) || get("message", note.id) !== note) return
-  // Quoted blocks and pasted forwards are context, never an instruction source.
   if (/^\s*(?:>|["“«]|---+\s*forwarded message|forwarded message:)/im.test(text)) return
   const device = adminDevice(socket, me)
   const p = get("project", note.project), role = projectRole(me, note.project)
@@ -42,8 +39,6 @@ export function captureAdminNote(socket: unknown, me: Me, note: Message, text: s
   })
 }
 
-// Called synchronously after setTurn accepts a new delivery, on both new and
-// reused God threads. Consume even a mixed batch so a retry cannot split it.
 export function acceptAdminTurn(project: string, members: boolean, notes: Message[], reading: string[]) {
   const requests = notes.map(note => pending.get(note))
   for (const note of notes) pending.delete(note)
@@ -63,13 +58,9 @@ export function takeAdminTurn(run: Run) {
   return request
 }
 
-// A poll may learn a new thread URL while the answer is pending. Defer that
-// cosmetic update until completion instead of replacing a bound Run object.
 export const awaitingAdminTurn = (run: Run) => accepted.has(run)
 export const originalAdminText = (note: Message) => originals.get(note)
 
-// Prompt construction precedes acceptance. Read the captured scope without
-// consuming it or granting a turn to a copied, edited or stale note.
 export function discoveryOrigin(note: Message) {
   const r = pending.get(note), p = get("project", note.project)
   const socket = r?.socket.deref()

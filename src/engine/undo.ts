@@ -1,4 +1,3 @@
-/** A live quest is taken back, or brought in again. */
 import type { QuestDecision } from "../quest-decision.ts"
 import { canCopyQuest } from "../member-privacy.ts"
 import * as liveTry from "../live-try.ts"
@@ -18,9 +17,6 @@ import { isMultiRepoQuest, questTouchedRepos, repoStateOf, withRepoState } from 
 import { goingState } from "./live.ts"
 import { fails, once } from "../quests.ts"
 
-// --- The owner takes a live quest back ---
-
-/** The orders about a quest that is live. Nothing is taken out without the owner's "yes" to what was found, and "quest" only posts a new one. */
 export function takeItBack(q: Kept, text: string, creator?: string, decision?: QuestDecision, reviewed?: Undo & { revision: string }) {
   if (decision && fresh(q) !== q) return
   const events = decision ? [{ what: "decision" as const, decision }] : []
@@ -48,21 +44,17 @@ export function takeItBack(q: Kept, text: string, creator?: string, decision?: Q
   }
 }
 
-/** The quest as it is now, only while it is still where this step found it. Read anew after every wait. */
 export function undoing(q: Quest, state: Undo["state"]) {
   const now = fresh(q), p = now && get("project", now.project)
   return now?.undo?.state === state && p && !p.archived ? { q: now, p, u: now.undo } : undefined
 }
 
-/** One that rode with another has no `tip`: its own work ends where the Angel passed it. */
 export const undoQuest = (q: Kept) => ({
   n: q.n, title: q.title, base: q.base, tip: q.tip ?? q.passed, commit: q.commit,
   delivered: q.state === "delivered", privateSource: !canCopyQuest(q),
 })
-/** Only what is taken out ends at its own version: the lead of a train has the others inside its `tip`. As newer work it keeps its whole range. */
 export const undoTarget = (q: Kept) => ({ ...undoQuest(q), tip: ownTip(q), customers: q.customers, built: q.built })
 
-/** What went live at the same time or later, and what is at work and builds on it. Those taken back since then come marked, only for their commits. */
 export function laterThan(q: Kept): UndoLater[] {
   const since = q.pushed ?? q.ended ?? q.at, named = new RegExp(`^Builds on quest ${q.n}(?!\\d)`)
   const builds = (o: Quest) => !!o.after?.includes(q.n) || named.test(o.goal)
@@ -74,7 +66,6 @@ export function laterThan(q: Kept): UndoLater[] {
     .map(o => ({ ...undoQuest(o), built: o.built, delivered: o.state === "delivered", earlier: o.earlier, ...(o.state === "stopped" ? { taken: true } : builds(o) && { builds: true }) }))
 }
 
-/** Only an accepted action can backfill a shared delivery. */
 function recoverTrain(q: Kept) {
   for (const [n, train] of foundTrain(q, all("quest") as Kept[])) {
     const o = (all("quest") as Kept[]).find(o => o.project === q.project && o.n === n)
@@ -87,20 +78,16 @@ export function lookOwn(p: Project, q: Kept) {
   return inspectUndo(p, inputs(p, q))
 }
 
-/** The quest that was made to take it out, so that the question still names it after "Close" and a new look. */
 export const madeFor = (q: Kept) => { const made = madeOf(q, all("quest") as Kept[]); return made ? { made } : {} }
 
-/** Whether there is more to lose now than what the owner saw when they said yes. */
 export const worse = (now: UndoFound, seen: UndoFound) => now.can !== "yes" || (now.more ?? 0) > (seen.more ?? 0) || now.data !== seen.data || now.payments !== seen.payments
   || now.newer.some(a => !seen.newer.some(b => a.n === b.n && (a.n !== undefined || a.title === b.title)))
 
-/** A yes that did not go through: the question is there again, and the God's chat hears it once. */
 export function notTaken(p: Project, q: Kept, found: UndoFound | undefined, why: string) {
   writeQuest(q, { undo: { state: "asks", at: Date.now(), found, why, ...madeFor(q) } })
   tellChat(`takeback-no-${q.id}-${q.undo!.at}`, p.id, `Quest ${q.n}: ${why}`, { quest: q.id })
 }
 
-/** It is out of the main branch. Its base, tip and commit stay, so that what it changed can still be read. */
 export function tookOut(p: Project, q: Kept, back: string, found = q.undo?.found) {
   markMainMoved(p)
   writeQuest(q, { state: "stopped", undo: { state: "taken", at: Date.now(), found, back }, why: undefined }, { what: "stopped", why: "Taken back." })
@@ -123,7 +110,6 @@ export async function lookAtUndo(q: Kept) {
 export async function takeOut(q: Kept) {
   const was = undoing(q, "taking")
   if (!was) return
-  // One version after the other: what goes live is looked at first, and so is what was taken back before.
   const busyLive = (was.p.live && was.p.backCheck) || (all("quest") as Kept[]).some(o => o.project === was.p.id && o.id !== q.id
     && ((o.state === "going" && Date.now() - (o.pushed ?? 0) < liveTry.tryTiming.checkMs)
       || (o.undo?.state === "taking" && (o.undo.at < was.u.at || (o.undo.at === was.u.at && o.n < was.q.n)))))
@@ -132,7 +118,6 @@ export async function takeOut(q: Kept) {
   const seen = undoing(q, "taking")
   if (!seen) return
   if ("wait" in r) throw new Error(r.wait)
-  // Ichor was started again right after the push.
   if ("taken" in r) return tookOut(seen.p, seen.q, r.taken)
   const revision = seen.u.revision
   if (revision && (seen.q.state !== "delivered" || seen.q.report || !seen.q.commit || !r.from || !r.tip ||
@@ -187,7 +172,6 @@ export async function takeOut(q: Kept) {
 
 export const NOT_BROUGHT = "Its work could not be brought back just now. Try again."
 
-/** Its work comes back on its own branch, and it goes on with a repair, like a quest that was never live. */
 export async function bringIn(q: Kept) {
   const was = undoing(q, "bringing")
   if (!was) return
@@ -218,7 +202,6 @@ export function undoTick(q: Kept) {
     if (!x) return
     if (state === "looking") { if (n >= 6) writeQuest(x.q, { undo: { state: "asks", at: Date.now(), why: "Ichor could not read the changes just now." } }) }
     else if (state === "bringing") { if (n >= 6) writeQuest(x.q, { undo: { ...x.u, state: "taken", at: Date.now(), why: NOT_BROUGHT } }) }
-    // It goes on trying: whether it is out already is not known.
     else if (n >= 6 && !x.u.why) writeQuest(x.q, { undo: { ...x.u, why: "Ichor could not reach the repository just now. It tries again." } })
   })
 }

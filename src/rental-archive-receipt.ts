@@ -1,4 +1,3 @@
-/** Two conditional creates. An intent is never a deletion acknowledgement. Neither row is a dispatch receipt. */
 import { createPrivateOnce, privateTable } from "./private-store.ts"
 import { approvalDigest, requireProof, sha256, stamp, validateApproval, type Approval, type Disk } from "./rental-archive-proof.ts"
 import type { Server } from "./types.ts"

@@ -1,4 +1,3 @@
-/* Route-local styles for QuestSummary on active, approval, delivered and report pages. */
 .gq-summary {
   display: grid;
   gap: var(--space-1);
@@ -110,7 +109,6 @@
   }
 }
 
-/* Let the label share the first line while there is room for the value. */
 @media (max-width: 359px) {
   .gq-summary-item {
     grid-template-columns: minmax(0, 1fr);

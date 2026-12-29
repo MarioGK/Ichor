@@ -1,25 +1,13 @@
-/**
- * Pure rules for the fast lane (small quests): forbidden-place path checks,
- * git diff -z parsing, effort adjustment with allowed-model limit tracking,
- * and small-quest main-chain verification. No store, no git, no servers.
- */
-
 import type { Prove } from "./types.ts"
 
 export type ChangedFile = { status: string; path: string }
 
 export const SMALL_MAX_FILES = 8
 
-/** What fits the fast lane, in the same words for the God, the builder and the Angel. Files are counted by forbiddenSmall, never by a model. */
 export const SMALL_SCOPE = "one clear result in one area that is quickly built and checked. The test, guide and styles it needs belong to it, and keeping other behavior, access and the phone layout as they are does not make it bigger"
 
-/** For the God. Being wrong is safe: the builder, the changed files and the Angel can each still send a quest to a Leader. */
 export const SMALL_RULE = `Set "small" on every quest. true: ${SMALL_SCOPE}, such as moving, restyling or rewording something, or a known small fix. false: changing sign-in, access, keys, money, saved data, deletion, release or engine work; several independent results; a redesign; a new feature; or a fault whose cause is unknown.`
 
-/**
- * Exact src/ paths that never go the fast lane: the engine, who may enter and see,
- * keys, money, saved data, deleting and going live.
- */
 export const ICHOR_ENGINE_PATHS: ReadonlySet<string> = new Set([
   "src/quests.ts",
   "src/god.ts",
@@ -142,7 +130,6 @@ export const ICHOR_ENGINE_PATHS: ReadonlySet<string> = new Set([
   "src/wake-block.ts",
   "src/zip.ts",
   "src/hear.py",
-  // State writers and the boundaries where private text is filtered before saving or sending.
   "src/agent-workshop.ts",
   "src/campaign.ts",
   "src/parts.ts",
@@ -152,7 +139,6 @@ export const ICHOR_ENGINE_PATHS: ReadonlySet<string> = new Set([
   "src/quick-answer.ts",
   "src/voice-results.ts",
   "src/words.ts",
-  // Views that construct or dispatch release actions on the owner’s behalf.
   "src/web/game/board.tsx",
   "src/web/game/quest.tsx",
   "src/web/game/golive.tsx",
@@ -164,7 +150,6 @@ export const ICHOR_ENGINE_PATHS: ReadonlySet<string> = new Set([
   "src/web/game/chat/requests.tsx",
   "src/web/game/board/priorities.tsx",
   "src/web/game/board/progress.tsx",
-  // Controls that can discard saved work, change access, handle keys, or start paid servers.
   "src/web/add.tsx",
   "src/web/add-branch.ts",
   "src/web/agent.tsx",
@@ -217,7 +202,6 @@ export const ICHOR_ENGINE_PATHS: ReadonlySet<string> = new Set([
   "src/web/worker.ts",
 ])
 
-/** Path words that never belong in the fast lane (checked after splitting punctuation and camelCase). */
 export const FORBIDDEN_WORDS: ReadonlySet<string> = new Set([
   "engine", "auth", "login", "signin", "session", "oauth", "password",
   "secret", "key", "keys", "token", "credential", "permission",
@@ -315,17 +299,14 @@ const DEPLOY_TEST_FILES = new Set([
   "deploy/made-up.ts",
 ])
 
-/** Normalizes a repository-relative path for consistent matching. */
 export function normalizePath(p: string): string {
   return p.trim().replace(/\\/g, "/").replace(/^(\.\/)+/, "").replace(/^\/+/, "").replace(/\/+/g, "/")
 }
 
-/** Splits a path into words at punctuation, camelCase and letter/digit boundaries. */
 export function pathWords(filePath: string): string[] {
   const out: string[] = []
   const segments = filePath.split(/[^A-Za-z0-9]+/).filter(Boolean)
   for (let i = 1; i < segments.length; i++) {
-    // sign-in.ts and log_in.ts have the same meaning as signIn.ts and logIn.ts.
     out.push((segments[i - 1]! + segments[i]!).toLowerCase())
   }
   for (const seg of segments) {
@@ -349,16 +330,11 @@ export function pathWords(filePath: string): string[] {
   return out
 }
 
-/** Test files under deploy/ that are allowed despite the word "deploy" in their path. */
 export function isDeployTestException(normPath: string): boolean {
   const lower = normPath.toLowerCase()
   return (lower.startsWith("deploy/tests/") && lower.length > "deploy/tests/".length) || DEPLOY_TEST_FILES.has(lower)
 }
 
-/**
- * In Ichor's own repository only the page is open to the fast lane. The rest of src/ runs the engine, keeps data or
- * decides who may do what, so a new server file is closed from its first day and nobody has to add it to a list.
- */
 export function ichorPathReason(rawPath: string): string | undefined {
   const norm = normalizePath(rawPath), lower = norm.toLowerCase()
   if (!lower.startsWith("src/")) return undefined
@@ -370,17 +346,14 @@ export function ichorPathReason(rawPath: string): string | undefined {
 const VISIBLE = /\.(?:css|scss|sass|less|styl|[jt]sx|vue|svelte|astro|html?|svg)$/i
 const NOT_SHOWN = /(?:^|\/)(?:tests?|__tests__|specs?|e2e|fixtures?|trials?)\/|^docs?\/|\.(?:test|spec|stories)\.[^/]+$/i
 
-/** True when a changed file draws a page. Tests and guides draw nothing. */
 export const changesPage = (files: readonly ChangedFile[]): boolean =>
   files.some(f => VISIBLE.test(f.path) && !NOT_SHOWN.test(normalizePath(f.path)))
 
-/** Asked of the independent Angel for every visible small change. It stays unproven until the Angel saves a picture. */
 export const SMALL_PICTURE: Prove = {
   picture: "The changed place as it is now, seen by the Angel at 360, 390 and 1440 px, with nothing cut off, covered or scrolling sideways.",
   why: "The change shows on a page, so somebody other than its builder looks at it.",
 }
 
-/** Returns a plain reason if a single path is forbidden in the fast lane, else undefined. */
 export function forbiddenPathReason(rawPath: string): string | undefined {
   const norm = normalizePath(rawPath)
   if (!norm) return "Changed file path is empty."
@@ -436,10 +409,6 @@ export function forbiddenPathReason(rawPath: string): string | undefined {
   return undefined
 }
 
-/**
- * Pure check of the complete changed-file list of a fast-lane commit.
- * Checks deletions and forbidden paths across every file (never truncated), then the 8-file cap.
- */
 export function forbiddenSmall(files: readonly ChangedFile[], ichor = false): string | undefined {
   for (const f of files) {
     if (f.status.trim().toUpperCase().startsWith("D")) {
@@ -456,19 +425,16 @@ export function forbiddenSmall(files: readonly ChangedFile[], ichor = false): st
   return undefined
 }
 
-/** Extracts the raw payload between `<startTag>\0` and `<endTag>` from git script stdout. */
 export function extractBlock(out: string, startTag: string, endTag: string): string | undefined {
   const marker = `${startTag}\0`
   const from = out.indexOf(marker)
   if (from < 0) return undefined
   const start = from + marker.length
-  // A file name can contain the marker, including a newline after it.
   const end = out.lastIndexOf(endTag)
   if (end < start || out[end - 1] !== "\0") return undefined
   return out.slice(start, end)
 }
 
-/** Parses complete `git diff --name-status -z --no-renames` output without truncating. */
 export function parseNameStatusZ(raw: string): ChangedFile[] {
   if (!raw) return []
   const tokens = raw.split("\0")
@@ -491,26 +457,19 @@ export function parseNameStatusZ(raw: string): ChangedFile[] {
   return out
 }
 
-/** Parses complete `git diff --name-only -z` output without truncating. */
 export function parseNameOnlyZ(raw: string): string[] {
   if (!raw) return []
   return raw.split("\0").filter(Boolean)
 }
 
-/** Changes the `:effort` suffix on `provider/name:effort`, only when the model already names an effort. */
 export function withEffort(model: string, effort: string): string {
   const colon = model.indexOf(":")
   if (colon < 0 || !model.slice(colon + 1)) return model
   return `${model.slice(0, colon)}:${effort}`
 }
 
-/** Model name to charge limits against: the allowed model picked by pick(), even when run at another effort. */
 export const limitModelOf = (run: { model: string; picked?: string }): string => run.picked ?? run.model
 
-/**
- * Follows `commit` -> `onto` across the project's small quests from `mainTip` back to `mergeBase`.
- * Returns true only when an unbroken chain of small quests connects `mainTip` to `mergeBase`.
- */
 export function allFromSmall(
   mainTip: string,
   mergeBase: string,

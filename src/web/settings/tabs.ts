@@ -1,4 +1,3 @@
-/** All tabs, in the order in which they show: what one needs often first, the rare and dangerous last. A new tab needs one line here. */
 import type { Tab } from "./tab.ts"
 import { alerts } from "./tabs/alerts.tsx"
 import { archived } from "./tabs/away.tsx"
@@ -21,7 +20,6 @@ import { where } from "./tabs/where.tsx"
 import { you } from "./tabs/you.tsx"
 
 export const tabs: readonly Tab[] = [
-  // Ichor
   you,
   teach,
   alerts,
@@ -33,7 +31,6 @@ export const tabs: readonly Tab[] = [
   voice,
   github,
   archived,
-  // A God
   general,
   models,
   teachHere,
@@ -45,7 +42,6 @@ export const tabs: readonly Tab[] = [
   end,
 ]
 
-/** Controls that commonly affect work or need an easy way back. All tabs stay searchable. */
 export const primarySettings = {
   ichor: new Set(["you", "teach", "notifications", "servers", "folder", "skills", "schedules"]),
   god: new Set(["general", "models", "teach", "live", "people", "servers"]),

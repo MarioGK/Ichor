@@ -1,9 +1,3 @@
-/**
- * Brings attached files and their safe readable content onto an agent's server.
- * Pictures, sound and video keep their exact legacy line; every other file is copied
- * atomically with its optional readable text sidecar and (for zips) safely unpacked folder,
- * with secrets hidden and untrusted excerpts safely framed.
- */
 import { mkdirSync } from "node:fs"
 import { open, rm } from "node:fs/promises"
 import { getHearing, needsTry, type scheduleProbe } from "./hearing.ts"
@@ -47,12 +41,6 @@ let tmpSeq = 0
 
 type BundleFile = { rel: string; bytes: Uint8Array }
 
-/**
- * Atomic server-side copy of one file's parts into $HOME/ichor/media/$ID.
- * Reads all paths and base64 payloads from stdin (never env or argv), re-validates
- * every path segment and checks for symlinks, writes mode 0600 files into a fresh
- * staging folder, verifies the END marker and count, then moves into place atomically.
- */
 const COPY_SCRIPT = `set -euo pipefail
 LC_ALL=C
 umask 077
@@ -266,7 +254,6 @@ function buildStreamInput(files: BundleFile[]): string {
 }
 
 export type BringFilesOptions = {
-  /** God must see all supplied sources before acting on a request. */
   completeSources?: boolean
   run?: typeof run
   view?: typeof view
@@ -277,9 +264,7 @@ export type BringFilesOptions = {
 
 type SoundSlotInfo = {
   id: string
-  /** Path on the target server when copied; undefined if transfer to the server failed. */
   path?: string
-  /** Transfer error when the original audio file could not be copied to the server. */
   copyErr?: string
   name: string
   mimeType: string
@@ -349,8 +334,6 @@ async function unpackZipIsolated(
       maxTotalBytes: unpackOpts?.maxTotalBytes ?? ZIP_UNPACK_MAX_BYTES,
     }
     const res = await unpackFn(tmpFile, opts)
-    // Custom unpack hooks that do not retry internally still get one retry on timeout;
-    // unpackSafe() already performs its single timeout retry internally.
     if (res.timedOut && unpackFn !== unpackSafe) {
       return await unpackFn(tmpFile, opts)
     }
@@ -413,7 +396,6 @@ async function prepareAndCopyOne(
     const name = safeName(m.doc.name)
     if (tooLarge(m.bytes.length)) return { kind: "line", line: `- ${name}. ${processingLimit}` }
 
-    // Work out kind/odd/macros through src/view.ts when absent on the document.
     let kind: Kind = m.doc.kind ?? "unknown"
     let odd: string | undefined = m.doc.odd
     let macros = Boolean(m.doc.macros)
@@ -434,7 +416,6 @@ async function prepareAndCopyOne(
       prepMissing.push("Could not detect the file type.")
     }
 
-    // Pictures, sound and video keep their exact legacy line in bringFiles(); sound keeps metadata for bringFilesWithSound().
     if (kind === "sound" && !copySound) {
       return {
         kind: "sound",
@@ -461,7 +442,6 @@ async function prepareAndCopyOne(
       return { kind: "line", line: legacy, copied: copied.ok }
     }
 
-    // Cheap, bounded look at the end of a zip before starting the unpack child.
     const zipPeek = kind === "zip" ? peekZipFileCount(m.bytes, ZIP_UNPACK_MAX_FILES) : undefined
 
     const readViewWithRetry = async (): Promise<Readable | undefined> => {
@@ -492,7 +472,6 @@ async function prepareAndCopyOne(
       return unpackZipIsolated(id, m.bytes, unpackFn, opts?.unpackOpts)
     }
 
-    // Run safe reader and (when applicable) zip unpacker side by side.
     const [viewRes, unpackRes] = await Promise.all([readViewWithRetry(), runUnpack()])
 
     const zipList = kind === "zip"
@@ -515,7 +494,6 @@ async function prepareAndCopyOne(
     const plainUtf8 = (kind === "text" || kind === "code") && isUtf8(m.bytes)
     const textRel = hiddenFullText.trim().length > 0 && !plainUtf8 ? `${name}.readable.txt` : undefined
 
-    // Build one atomic bundle containing the file, optional readable text, and optional unpacked zip files.
     const redacted = opts?.completeSources && hiddenFullText !== rawText
     if (redacted && !plainUtf8) return { kind: "line", line: "- Cannot safely supply the original file." }
     const bundle: BundleFile[] = [{ rel: name, bytes: redacted ? enc.encode(hiddenFullText) : m.bytes }]
@@ -612,7 +590,6 @@ async function prepareAndCopyOne(
       }
     }
 
-    // Name bad zip entries that were left out.
     if (kind === "zip") {
       const badMap = new Map<string, string>()
       for (const b of unpackRes?.bad ?? []) {
@@ -634,7 +611,6 @@ async function prepareAndCopyOne(
       }
     }
 
-    // Include everything in missing (deduped).
     const missingSet = new Set<string>()
     for (const msg of [...prepMissing, ...(viewRes?.missing ?? [])]) {
       const cleanMsg = safeSingleLine(msg, 400)
@@ -654,10 +630,6 @@ async function prepareAndCopyOne(
   }
 }
 
-/**
- * Copies up to ten attached files to `s` ($HOME/ichor/media/<id>/<name>), preparing and copying
- * up to three files at a time while preserving message order and excerpt budget order. Never throws.
- */
 export async function bringFiles(
   s: Server | undefined,
   ids: string[] | undefined,
@@ -715,7 +687,6 @@ export async function bringFiles(
 const PROXY_WORDS_WHY = "Transcribed by the speech proxy"
 const MISSING_WORDS_WHY = "Words are missing"
 
-/** Direct-audio routing hooks for a verified destination or isolated comparison. */
 export type DirectSoundRoute = {
   decideSound: typeof decideSound
   getHearing: typeof getHearing
@@ -723,16 +694,11 @@ export type DirectSoundRoute = {
 }
 
 export type BringSoundOptions = BringFilesOptions & {
-  /** Workspace of the recipient, independent of who uploaded the file. */
   project?: string
   model: string
-  /** Existing text of the note/message so we do not repeat words already in it. */
   noteText?: string
-  /** Force words-only (e.g. after a previous non-limit failed sound turn). */
   forceWords?: boolean
-  /** Max ms to wait for pending Media.hearing when route is words (default 60_000). */
   waitMs?: number
-  /** Omit for a text-only destination. */
   directSound?: DirectSoundRoute
 }
 
@@ -741,13 +707,11 @@ export type BroughtWithSound = {
   text: string
   attachments: SoundAttachment[]
   went: Went[]
-  /** Rebuilds the files list as words-only if sound upload/send fails (waiting up to waitMs for pending Media.hearing). */
   buildFallbackText: () => Promise<string>
 }
 
 const obtainingWords = new Map<string, Promise<void>>()
 
-/** Waits for an in-flight transcription or transcribes an untranscribed audio file via the proxy when possible. */
 async function ensureWords(mediaId: string, waitMs: number, transcriptOnly = false): Promise<void> {
   const doc = get("media", mediaId)
   if (!doc || tooLarge(doc.size)) return
@@ -764,8 +728,6 @@ async function ensureWords(mediaId: string, waitMs: number, transcriptOnly = fal
   if (!job) {
     job = (async () => {
       try {
-        // Older sound slots can have a generic MIME type. Only the local
-        // detector classified these as sound, so use the proxy's audio gate.
         const sound = transcriptOnly && !/^(audio|video)\//.test(doc.type) ? await readMedia(mediaId) : undefined
         if (sound && tooLarge(sound.bytes.length)) return
         const heard = sound
@@ -778,7 +740,6 @@ async function ensureWords(mediaId: string, waitMs: number, transcriptOnly = fal
           save("media", { ...latest, words: clean })
         }
       } catch {
-        // Leave words unset so formatSoundLine honestly reports them as missing.
       } finally {
         obtainingWords.delete(mediaId)
       }
@@ -803,7 +764,6 @@ function foldCompare(text: string): string {
   return text.normalize("NFC").toLowerCase().replace(/\s+/g, " ").trim()
 }
 
-/** True when `noteText` already contains the full transcript on word boundaries (never inside an unrelated word). */
 function noteContainsTranscript(noteText: string | undefined, words: string): boolean {
   const text = noteText ? foldCompare(noteText) : ""
   const full = foldCompare(words)
@@ -886,8 +846,6 @@ async function copySoundToServer(
   return { ok: true, path }
 }
 
-/** Keep the verified bytes until the entire batch has passed. Never reopen a
- * recording between checking it and building the copy stream. */
 async function requiredRecordings(s: Server | undefined, ids: string[], opts: BringSoundOptions) {
   const recordings = new Map<string, Uint8Array>()
   let usedBytes = 0, usedCount = 0
@@ -921,11 +879,6 @@ async function requiredRecordings(s: Server | undefined, ids: string[], opts: Br
   return recordings
 }
 
-/**
- * Copies non-audio files to `s`. For recordings the default is to wait for transcribed words
- * for up to 60 s without copying raw audio or scheduling probes.
- * Direct audio routing requires an explicit `opts.directSound` route.
- */
 export async function bringFilesWithSound(
   s: Server | undefined,
   ids: string[] | undefined,
@@ -947,7 +900,6 @@ export async function bringFilesWithSound(
   if (mode === "audio" && chosen.length !== (ids?.length ?? 0)) {
     throw new AudioUnavailable("There are too many attachments or an attachment is invalid.")
   }
-  // Reject an incomplete voice turn before starting any copies or proxy jobs.
   const docs = chosen.map(id => get("media", id))
   const sounds = docs.filter(doc => doc && (doc.kind === "sound" || doc.type.startsWith("audio/")))
   if (sounds.some(doc => doc && tooLarge(doc.size))) {
@@ -970,8 +922,6 @@ export async function bringFilesWithSound(
     throw new AudioUnavailable("An accompanying file could not be copied.")
   }
 
-  // Decide routing for every sound slot first (the default is the speech proxy)
-  // and copy an audio file to the server only when directSound selects direct sound delivery.
   let usedBytes = 0
   let usedCount = 0
   const soundDecisions = new Map<number, { way: "sound" | "words"; why: string }>()
@@ -1033,7 +983,6 @@ export async function bringFilesWithSound(
   if (waitList.length) await Promise.all(waitList)
 
   const renderAll = async (forceFallback: boolean) => {
-    // Reserve half of T3's 120,000 characters for the prompt and other files.
     let inlineLeft = 60_000
     const lines: string[] = []
     const wentOut: Went[] = []

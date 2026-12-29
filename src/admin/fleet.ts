@@ -15,7 +15,6 @@ const rule = "setting.god.servers.rule"
 const workers = "setting.god.servers.servers"
 const use = "setting.ichor.servers.use"
 const quiet = "order.server.quiet"
-// Rental estimates also have fleet intent. Never derive this list from intent alone.
 const ids = [rule, workers, use, quiet] as const
 
 function deny(): never { throw Error("Fleet selection unavailable.") }
@@ -67,7 +66,6 @@ export const fleetWriters: readonly Writer[] = [{
       const patch = { id, [field]: x.value }
       if (!live.me.owner) allow(live.me, "project", patch)
       const next = projectChange(project, patch, { id, now: live.now, projects: all("project"), servers: all("server"), catalog: modelList })
-      // A placement edit must not normalize unrelated legacy model choices.
       save("project", { ...project, [field]: next[field] })
     } else if (x.id === use) {
       const patch = { id, on: x.value }
@@ -80,7 +78,6 @@ export const fleetWriters: readonly Writer[] = [{
     await confirmWrite(target.kind, id)
   },
   verify(before, after, x) {
-    // A replacement machine with the same name and switch state is not a receipt.
     return before.revision.split(".")[0] === after.revision.split(".")[0] && isDeepStrictEqual(after.value, x.value)
   },
   inverse(before, x) { return { ...x, value: before.value } },

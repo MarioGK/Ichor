@@ -1,8 +1,3 @@
-/** Shared Bash snippets and file-reading scripts executed read-only via Git or SSH. */
-
-// --- Helper scripts ---
-
-/** Bash snippet to materialize `merge-tree --write-tree` in a disposable object dir when MERGE_OTHER is set. */
 export const MERGE_TREE_PREAMBLE = `EFF_BASE="$BASE"
 TMP_OBJ=""
 cleanup_tmp() { [ -n "$TMP_OBJ" ] && rm -rf "$TMP_OBJ" || true; }
@@ -20,7 +15,6 @@ if [ -n "\${MERGE_OTHER:-}" ]; then
 fi
 `
 
-/** Bash function to detect a `main` commit merged into BASE..HEAD so main's work is excluded from task/quest diffs. */
 export const DETECT_MAIN_MERGE_FN = `detect_merge_other() {
   local base="$1" head="$2" mode="$3"
   local main_ref="refs/remotes/origin/$MAIN"
@@ -89,7 +83,6 @@ export const DETECT_MAIN_MERGE_FN = `detect_merge_other() {
 }
 `
 
-/** Bash preamble that locates the builder's worktree strictly below T3 Code's worktree folder, read-only. */
 export const WORKTREE_LOCATE = `set -e
 export GIT_TERMINAL_PROMPT=0 GIT_OPTIONAL_LOCKS=0 GIT_LITERAL_PATHSPECS=1 GIT_CONFIG_COUNT=4 GIT_CONFIG_KEY_0=gc.auto GIT_CONFIG_VALUE_0=0 GIT_CONFIG_KEY_1=maintenance.auto GIT_CONFIG_VALUE_1=false GIT_CONFIG_KEY_2=core.fsmonitor GIT_CONFIG_VALUE_2=false GIT_CONFIG_KEY_3=core.quotePath GIT_CONFIG_VALUE_3=false
 case "\${ID:-}" in ''|*[!A-Za-z0-9_.-]*|.|..) echo "Invalid project id" >&2; exit 2 ;; esac
@@ -144,8 +137,6 @@ safe_wt_file() {
   esac
 }
 `
-
-// --- Server scripts for /file, /text, /image ---
 
 export const GIT_FILE_PATCH_SCRIPT = MERGE_TREE_PREAMBLE + `
 args=(diff --no-ext-diff --no-textconv --no-color -M "$EFF_BASE" "$HEAD" --)

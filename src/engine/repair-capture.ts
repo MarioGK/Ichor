@@ -13,8 +13,6 @@ const exhausted = "All three reads of the failed repair evidence were interrupte
 const expired = "The original worker's evidence read window closed."
 const changed = "The failed repair observation or original worker changed."
 
-// Only the end stamp and a digest survive an interrupted read. The next poll
-// must independently observe the same answer on the same authenticated turn.
 export type CaptureReservation = RepairEvidence & { ended?: number; observation?: string; writer?: string; copy?: string }
 
 export async function captureOutcome(p: Project, q: Kept, task: KeptTask, done: Run, look: Look, why: string,
@@ -56,13 +54,10 @@ export async function captureOutcome(p: Project, q: Kept, task: KeptTask, done: 
       look.runCount !== (r.seenCount ?? 0) + 1) return failure(changed)
   if (old && (old.rental !== rental || old.observation !== observation || old.reason || !reads))
     return failure(changed)
-  // Do not extend the worker lookup window on retry or restart.
   const deadline = r.ended! + 20_000
   const guard = () => {
     if (!same() || !awake() || Date.now() >= deadline) throw new Error(expired)
   }
-  // A later transport loss must not allow a different checkout, terminal
-  // projection or remote revision to replace one already observed.
   let reservation: CaptureReservation = { attempt, rental: old?.rental ?? rental!, stage: "capture",
     reads, ended: r.ended, observation, writer: old?.writer, copy: old?.copy }
   const persist = async () => {

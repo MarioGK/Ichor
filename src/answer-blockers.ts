@@ -2,8 +2,6 @@ import { buildsOnNumbers } from "./first.ts"
 import { openWait } from "./status/shared.ts"
 import type { Quest, Question, Run, Task } from "./types.ts"
 
-/** The member view omits private holds, wait keys and question threads. Only the
- * result of checking those fields may cross that boundary. */
 export type ImpactQuest = Quest & { answerEligible?: boolean }
 
 function matches(run: Run | undefined, question: Question, projected: boolean) {
@@ -20,8 +18,6 @@ export function askingRun(q: Quest, question: Question, tasks: readonly Task[], 
   const checking = current.check && !current.check.ended
   if (question.who !== (checking ? "check" : "task") || !matches(checking ? current.check : current.run, question, projected)) return false
 
-  // Every unfinished sibling must be downstream of this task. A missing
-  // prerequisite, cycle, independent ready task or second worker fails closed.
   const done = new Set(tasks.filter(t => t.state === "done").map(t => t.n))
   if (!current.after.every(n => done.has(n))) return false
   const dependent = new Set([current.n])
@@ -45,8 +41,6 @@ export function answerEligible(q: Quest, tasks: readonly Task[]): boolean {
       askingRun(q, open[0]!, tasks)
   }
 
-  // planBlockers releases a named planning hold once the earlier plan exists.
-  // Explicit "after" and admission to build both require actual delivery.
   const n = q.behind?.[0]
   if (!n || q.behind?.length !== 1 || q.anyway || q.small || q.state !== "planning" ||
       q.leader || q.replanned || q.advice || tasks.length || q.after?.includes(n)) return false

@@ -1,8 +1,6 @@
-/** Shared multi-repository formatting, safe external links, and quest repo summaries for the web UI. */
 import { isMultiRepo, projectRepos, questTouchedRepos, repoPair, taskRepo, type WorkspaceRepo } from "../../repos.ts"
 import type { Project, Quest, Task } from "../../types.ts"
 
-/** Strips protocol, credentials, and `.git` for compact display (`TerraScale/ts-orchestrator` on GitHub or `host/owner/repo`). */
 export function shortRepoUrl(url: string): string {
   const raw = (url ?? "").trim()
   const gh = /(?:^https?:\/\/(?:www\.)?github\.com\/|^ssh:\/\/(?:[^@/]+@)?github\.com\/|^git@github\.com:)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(raw)
@@ -14,7 +12,6 @@ export function shortRepoUrl(url: string): string {
     .replace(/\.git$/i, "")
 }
 
-/** Converts a Git remote URL to a safe HTTPS browse URL when it points at a standard web Git host. */
 export function repoBrowseUrl(url: string): string | undefined {
   const raw = (url ?? "").trim()
   if (!raw) return undefined
@@ -37,7 +34,6 @@ export function repoBrowseUrl(url: string): string | undefined {
   }
 }
 
-/** Builds a safe external HTTPS commit URL for GitHub/GitLab/Codeberg/Forgejo style hosts. */
 export function repoCommitUrl(url: string, sha: string): string | undefined {
   const cleanSha = (sha ?? "").trim()
   if (!/^[0-9a-f]{7,64}$/i.test(cleanSha)) return undefined
@@ -47,7 +43,6 @@ export function repoCommitUrl(url: string, sha: string): string | undefined {
   return `${base}/commit/${cleanSha}`
 }
 
-/** Safe HTTPS/HTTP live site URL (never `javascript:` or embedded credentials). */
 export function safeLiveUrl(url?: string): string | undefined {
   const raw = (url ?? "").trim()
   if (!raw) return undefined
@@ -72,11 +67,6 @@ export type QuestRepoEntry = {
   changesView: string
 }
 
-/**
- * Returns every repository touched by a quest in workspace repo order, with per-repo task counts,
- * branch/commit metadata, and the matching Changes view id (`"quest"` for the first touched repo,
- * `"repo-<id>"` for additional touched repos, matching `src/changes/route.ts`).
- */
 export function questRepoEntries(
   project: Project | undefined,
   q: Quest,
@@ -105,20 +95,17 @@ export function questRepoEntries(
   })
 }
 
-/** Human-readable repository list summary for tooltips (`"terrascale (main), ts-orchestrator (main)"`). */
 export function repoSummaryTip(p: Project | undefined): string {
   if (!p?.url) return ""
   return projectRepos(p).map(r => `${r.name} (${r.branch})`).join(", ")
 }
 
-/** Short label for multi-repo workspaces (`"2 repos"`), empty for single-repo workspaces. */
 export function multiRepoCountLabel(p: Project | undefined): string {
   if (!p || !isMultiRepo(p)) return ""
   const n = projectRepos(p).length
   return `${n} repos`
 }
 
-/** Whether a search query matches any repository name, pair, or URL on a workspace. */
 export function projectMatchesRepoQuery(p: Project | undefined, lowerQuery: string): boolean {
   if (!p?.url || !lowerQuery) return false
   return projectRepos(p).some(r =>
@@ -129,7 +116,6 @@ export function projectMatchesRepoQuery(p: Project | undefined, lowerQuery: stri
   )
 }
 
-/** Copies text to clipboard safely, returning true on success. */
 export async function copyRepoText(text: string): Promise<boolean> {
   try {
     if (navigator.clipboard?.writeText) {

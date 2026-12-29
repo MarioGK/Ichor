@@ -60,7 +60,6 @@ type Props = GatewayProps & {
 
 type Picked = { name: string; review?: boolean } | { gateway: true; tool?: Tool }
 
-// Acknowledging a local copy only advances this inbox. A changed copy needs a fresh review.
 function revision(row: SkillRow) {
   return JSON.stringify([row.name, row.bad, row.on.map(o => [o.server, o.state, o.hash])])
 }
@@ -75,7 +74,6 @@ export function SkillInventory(props: Props) {
   const [busy, transition] = useTransition()
   const page = useRef<HTMLDivElement>(null)
   const search = useRef<HTMLInputElement>(null)
-  // Ignore managed copies that are still syncing after acceptance.
   const inbox = useMemo(() => [
     ...grouped.waiting,
     ...grouped.differs.filter(row => !row.waiting && !kept.has(revision(row)) &&
@@ -101,7 +99,6 @@ export function SkillInventory(props: Props) {
   const index = active ? inbox.indexOf(active) : -1
   const pending = index >= 0
   const title = folded || pending || (!mcp && !active) ? "Inbox" : mcp ? "MCP connection" : "Skill details"
-  // Settings counts proposals. The inbox can also contain worker copies that need attention.
   const proposals = grouped.waiting.length
   const inboxCount = setting && proposals
     ? `${proposals} ${proposals === 1 ? "proposal" : "proposals"}` + (inbox.length > proposals ? ` · ${inbox.length - proposals} more` : "")
@@ -113,7 +110,6 @@ export function SkillInventory(props: Props) {
     onLeave()
     setPicked(item)
     setFolded(false)
-    // The tab and the standalone page each own one scroll pane. A tile can be many screens below its details.
     page.current?.closest(".page")?.scrollTo({ top: 0 })
     if (setting && !page.current?.querySelector(".si-bar :focus")) {
       page.current?.querySelector<HTMLButtonElement>(".si-bar button")?.focus({ preventScroll: true })
@@ -128,8 +124,6 @@ export function SkillInventory(props: Props) {
     if (pending && inbox.length > 1) pick(inbox[(index + step + inbox.length) % inbox.length]!)
   }
 
-  // Browsing must never accept, dismiss, or interrupt a confirmation. Scope the
-  // gesture to this decision and leave text selection, scrolling and pinching alone.
   function listenForSwipes(el: HTMLDivElement | null) {
     if (!el || !pending || inbox.length < 2) return
     let start: Touch | undefined
@@ -145,7 +139,6 @@ export function SkillInventory(props: Props) {
       if (!start || !t || e.touches.length !== 1 || window.getSelection()?.isCollapsed === false) return cancel()
       const dx = Math.abs(t.clientX - start.clientX), dy = Math.abs(t.clientY - start.clientY)
       if (dy > 8 && dy >= dx) return cancel()
-      // Chrome otherwise interprets the next tap as stopping an inertial scroll.
       if (e.cancelable && dx > 6 && dx > dy * 2) e.preventDefault()
     }
     function end(e: TouchEvent) {

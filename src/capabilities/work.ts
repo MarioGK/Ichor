@@ -138,7 +138,6 @@ function fields(value: unknown, keys: string[]): value is Record<string, unknown
     })
 }
 
-// Never call ensureDefaults, setSchedule or setHabit while projecting. They persist even some defaults.
 const timing: Read = ({ c, p, target }, change) => {
   const id = SCHEDULE_IDS.find(id => id === target)
   const saved = p && target ? get("habit", target) : undefined
@@ -199,8 +198,6 @@ const priorities: Read = ({ p, target }) => {
     "Only the God can change reminders. Ask in private chat.")
 }
 
-// The outer target is always the authorized workspace (or absent globally).
-// Select a record only from that scope, so a guessed ID never widens access.
 function collection(kind: "habit" | "schedule" | "todo", read: Read): Read {
   return ({ c, p }, change) => {
     const ids = kind === "schedule" ? SCHEDULE_IDS : kind === "habit"

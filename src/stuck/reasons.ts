@@ -1,6 +1,3 @@
-/**
- * Reason-key classification, retry limits, lost-task capture, and case/stuck state transitions.
- */
 import { inferCause } from "../history.ts"
 import { alike } from "../leaders.ts"
 import { tasksOf, type Kept } from "../quests.ts"
@@ -23,7 +20,6 @@ import {
   TOTAL_MAX_TRIES,
 } from "./shared.ts"
 
-/** Captures the failed tasks of the first plan before a replan removes them, capped at 80,000 chars total. */
 export function recordLostTasks(tasks: Task[]): LostTask[] {
   const failed = tasks.filter(t => t.state === "stuck")
   if (!failed.length) return []
@@ -56,7 +52,6 @@ export function recordLostTasks(tasks: Task[]): LostTask[] {
   let total = items.reduce((a, x) => a + measure(x), 0)
   if (total <= LOST_TASKS_MAX) return items
 
-  // Trim longest briefs and reasons proportionally until total fits within LOST_TASKS_MAX.
   const share = Math.max(500, Math.floor(LOST_TASKS_MAX / items.length))
   for (const x of items) {
     const overhead = x.title.length + (x.files?.reduce((a, f) => a + f.length, 0) ?? 0) + (x.model?.length ?? 0)
@@ -70,7 +65,6 @@ export function recordLostTasks(tasks: Task[]): LostTask[] {
     x.reasons = x.reasons.map(r => r.length > perReason ? `${r.slice(0, Math.max(0, perReason - 12))}…(cut)` : r)
   }
 
-  // Final hard trim if still slightly over.
   total = items.reduce((a, x) => a + measure(x), 0)
   for (let i = items.length - 1; i >= 0 && total > LOST_TASKS_MAX; i--) {
     const x = items[i]!
@@ -84,9 +78,6 @@ export function recordLostTasks(tasks: Task[]): LostTask[] {
   return items
 }
 
-// --- Same-reason classification ---
-
-/** Computes a reason key for a stuck quest. */
 export function reasonKey(q: Pick<Quest, "id" | "left" | "lostTasks">, cause: StuckCause, tasks?: Task[]): string {
   if (cause === "rounds") {
     const nums = [...new Set((q.left?.findings ?? []).filter(n => Number.isInteger(n) && n > 0))].sort((a, b) => a - b)
@@ -109,7 +100,6 @@ export function reasonKey(q: Pick<Quest, "id" | "left" | "lostTasks">, cause: St
   return cause
 }
 
-/** True when two reason keys represent the same stuck reason; when in doubt, counts as the same. */
 export function sameReason(oldKey: string, newKey: string, cause: StuckCause): boolean {
   if (oldKey === newKey) return true
   if (cause === "rounds") {
@@ -160,13 +150,10 @@ export function bumpExactReason(reasons: QuestHelp["reasons"], key: string): Que
   return next
 }
 
-/** Reason key for a non-stuck case so quest 51's per-reason limit (2 restarts) applies per step. */
 export function caseReasonKey(c: Pick<QuestHelpCase, "what" | "step" | "n">): string {
   return c.n !== undefined ? `${c.what}:${c.step}:${c.n}` : `${c.what}:${c.step}`
 }
 
-
-/** Whether the hour clock may replace a running agent whose step time exceeded its HOUR limit. */
 export function clockMayReplace(
   q: Quest,
   kind: "plan" | "build" | "repair" | "judge",
@@ -177,7 +164,6 @@ export function clockMayReplace(
   const key = `${kind}:${r.thread}`
   if (q.goOn?.includes(key)) return false
   if (q.help?.case?.what === "slow" && q.help.case.key === key) {
-    // A God that finds no room must not keep a hung agent from its clock.
     const { blocked, n, state, pending } = q.help
     return state === "looking" && !pending && blocked?.n === n
       && Date.now() - blocked.since >= slowTiming.holdMs && overMs >= slowTiming.holdMs
@@ -186,7 +172,6 @@ export function clockMayReplace(
   return overMs >= slowTiming.holdMs
 }
 
-/** True when `(step, n)` on `q` is held for an ended-twice case (always false when `slowHelp.on` is off). */
 export function stepIsHeld(q: Quest, step: EndedStep, n?: number, now = Date.now()): boolean {
   if (!slowHelp.on) return false
   return !!heldStep(q, step, n, now)
@@ -194,7 +179,6 @@ export function stepIsHeld(q: Quest, step: EndedStep, n?: number, now = Date.now
 
 export const twiceStepKey = endedStepKey
 
-/** Timestamp to store in `quest.twiceReset[stepKey]` so all ends up to this restart are cleared without `resumed`. */
 export function twiceResetMark(q: Quest, step: EndedStep, n: number | undefined, fallbackAt: number): number {
   let best = fallbackAt
   for (const e of q.events ?? []) {
@@ -209,16 +193,12 @@ export function twiceResetMark(q: Quest, step: EndedStep, n: number | undefined,
   return best
 }
 
-/** True iff a non-stuck case's step is still running/open unchanged on this quest. */
 export function isCaseStillActive(q: Quest, c: QuestHelpCase): boolean {
   if (!OPEN_CASE_STATES.has(q.state)) return false
   if (get("project", q.project)?.archived) return false
-  // An agent that waits for its own answer is neither slow nor gone.
   if (c.thread && q.questions?.some(x => x.thread === c.thread && x.state === "open")) return false
   if (c.what === "twice") {
     if (!hasTwiceStepMovedOn(q, c)) return true
-    // Non-held cases (lost server or helper check) still wake the God once even if the engine moved on;
-    // applyWakeAnswer closes the note and does nothing when the step has already moved on.
     const isHeldKind = c.causes?.[1] === "answer" && c.step !== "check"
     return !isHeldKind && q.help?.state === "looking" && !q.help.pending
   }
@@ -242,7 +222,6 @@ export function isCaseStillActive(q: Quest, c: QuestHelpCase): boolean {
   return false
 }
 
-/** Computes the QuestHelp to save in the same write when a non-stuck case starts. */
 export function onQuestCase(q: Quest, hCase: QuestHelpCase): QuestHelp {
   const prev = q.help
   const n = nextWakeN(q)
@@ -264,8 +243,6 @@ export function onQuestCase(q: Quest, hCase: QuestHelpCase): QuestHelp {
   }
 }
 
-
-/** Computes the QuestHelp to save in the same write when a quest enters state "stuck". */
 export function onQuestStuck(q: Quest, cause: StuckCause): QuestHelp {
   const prev = q.help
   const n = nextWakeN(q)

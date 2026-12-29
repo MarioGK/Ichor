@@ -52,8 +52,6 @@ type Checked = {
 const recovering = new Set<string>()
 const lastFailure = (q: Kept, t: KeptTask) => q.events?.findLast(e => e.n === t.n && e.what === "again")
 
-// T3 can continue a single request across several ordinals. A later ordinal
-// is ours only if the task already consumed its exact failure before retrying.
 function consumedFault(q: Kept, t: KeptTask, d: t3.ThreadShown) {
   const r = t.run, th = d.thread, last = d.messages?.at(-1)
   if (!r?.ended || r.thread !== th.threadId || t.state !== "waiting" || !t.tries || t.retryRun || t.parked ||
@@ -100,8 +98,6 @@ function records(q: Kept, t: KeptTask) {
 
 function stamp(p: Project, q: Kept, t: KeptTask, writers: ReadonlySet<string>) {
   const hosts = all("server").filter(s => worker(s) && (!s.rented || s.rented.project === p.id))
-    // A different awake worker starts and stops its idle timer on every job.
-    // Only a writer's timer or an actual sleep can identify a saved checkout.
     .map(s => {
       const r = s.rented
       const idle = r?.state === "awake" && !writers.has(s.id) ? undefined : r?.idle_since
@@ -123,8 +119,6 @@ function protectedElsewhere(p: Project, q: Kept, t: KeptTask, item: Candidate, a
   const ended = t.run?.ended && t.run.thread === item.thread && t.run.branch === item.branch && t.run.server === item.server
   const ownPark = ended && t.parked?.thread === item.thread && t.parked.branch === item.branch &&
     (!t.parked.from || t.parked.from === item.server)
-  // Cleanup reserves even lost agents. Exclude only this attempt's own history
-  // from the competing-claims lookup, leaving the stored cleanup evidence intact.
   const quests = all("quest").map(other => other.id !== q.id ? other : {
     ...other, lostTasks: ownPark || item.archived ? competingLostTasks(other, t, item.archived) : other.lostTasks,
     agents: other.agents?.filter(a => {
@@ -147,8 +141,6 @@ function protectedElsewhere(p: Project, q: Kept, t: KeptTask, item: Candidate, a
     all("quest").some(other => other.id !== q.id && (other as Kept).threads?.includes(item.thread))
 }
 
-// The last message may be a queued user turn. Only activeRunId identifies
-// a writer. Verify the terminal ordinal from its message or read-only history.
 async function turn(server: Server, d: t3.ThreadShown, expected: number, requireCount: boolean) {
   const th = d.thread, last = d.messages?.at(-1)?.runId
   const active = th.status === "running"
@@ -163,7 +155,6 @@ async function turn(server: Server, d: t3.ThreadShown, expected: number, require
       typeof id !== "string" || !id.endsWith(`:ordinal:${expected}`) || ((active || !!d.messages?.length) && last !== id) ||
       (active ? th.settled : th.activeRunId !== null || th.status === "idle") ||
       th.pendingApprovalCount) return
-  // Only the verified turn above is the target of this inspection. Every other source of work still blocks a stop.
   if (checkQuiet({ ...th, settled: false, activeRunId: null, status: active ? "completed" : th.status },
     { now: Date.now(), minAgeMs: -Infinity, minUpdatedMs: -Infinity, checkSnoozed: true }).ok) return id
 }
@@ -176,12 +167,8 @@ function stall(d: t3.ThreadShown, started: number) {
   return JSON.stringify([d.thread.activeRunId, signal.at, signal.retryAt, signal.repeats])
 }
 
-/** Never write the task, release an intent, launch, settle or remove a checkout.
- * The caller still owns the compare-and-swap on the task after this returns. */
 export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "inspect" | "recover" | "recover-stalled",
   refresh?: () => Promise<void>, quota?: t3.Look, intent?: WorkerStart): Promise<Report> {
-  // Only the submitting closure holds this exact object. A persisted start
-  // found on restart must go through recoverWorker, even on an empty list.
   const own = intent && intent === t.workerStart && intent.phase === "submit" &&
     intent.key === attemptKey(q, t) && repairReceipt(t) && mode === "inspect"
   const source = own ? { ...t, workerStart: undefined } : t
@@ -266,7 +253,6 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
                   seen.has(row.threadId)) return
               seen.add(row.threadId)
               const name = (row as t3.Listed & { branch?: string }).branch
-              // Untitled or renamed live threads cannot be ruled out by title.
               if (!name && !row.settled && (!["completed", "interrupted", "failed", "cancelled"].includes(row.status) ||
                   row.waitingForInput || row.blockedOnThreadWait)) {
                 const details = await t3.writerDetails(host, row.threadId)
@@ -296,8 +282,6 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
         return { state: "clear", why: "Verified the failed repair and its saved work.", evidence, failedRepair: proof.fingerprint, stillClear: clear }
       }
     }
-    // A completed result belongs to the normal reader. The exception is a
-    // quota-only assistant message confirmed again on the same terminal turn.
     const matchesQuota = (d: t3.ThreadShown) => {
       const th = d.thread, last = d.messages?.at(-1)
       return t.run && quota?.state === "done" && limitHit(quota, limitModelOf(t.run)) &&
@@ -426,8 +410,6 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
           faultText = d.messages!.at(-1)!.text
           limited = item
         }
-        // A string diagnostic carries no run ID of its own. Check the actual
-        // run history and checkout twice, including queued turns omitted by show.
         if (item.current && th.status === "failed" && typeof d.error === "string") {
           revision = await terminal(item)
           if (!same() || !revision) return blocked("The failed turn has not confirmed its end.")
@@ -553,7 +535,6 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
       for (const attempt of checked) if (!await unchangedFiles(attempt)) return blocked("Edits changed before stop.")
       if ((owner !== c && !await verify(owner)) || !await verify(c)) return blocked(changed)
       if (!same() || protectedElsewhere(p, q, t, c.item) || protectedElsewhere(p, q, t, owner.item)) return blocked(changed)
-      // A refusal or lost response must never fall back to an untargeted stop.
       const stop = await t3.interruptWriter(c.server, c.item.thread, c.item.runId!)
       if (stop.state === "denied")
         return { ...blocked("Interruption denied. " + stop.reason), stop: "denied", runId: c.item.runId }
@@ -576,8 +557,6 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
       const source = checked.find(c => c.item === limited), inspect = command
       if (!source?.item.saved) return blocked(changed)
       const { server, work, fingerprint, item } = source
-      // The durable launch reservation can take time. A late push or message
-      // must cancel that reservation even after the original copy was verified.
       report.confirmCommand = async () => {
         const copy = await writerSnapshot(server, p.id, p.url, item.branch, work, "", item.saved, true)
         return copy?.changed === false && copy.saved === item.saved && copy.fingerprint === fingerprint && await inspect() === revision

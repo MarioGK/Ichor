@@ -20,8 +20,6 @@ function milliseconds(value: string) {
   return n * (/day/i.test(value) ? 1440 : /hour/i.test(value) ? 60 : 1) * 60_000
 }
 
-// The host reconstructs every field. A model cannot supply missing values,
-// choose another workspace or turn a discussion into a saved proposal.
 export function policyCall(text: string): IchorCall | undefined {
   if (text.length > 640 || /[\r\n]/.test(text)) return
   const s = text.trim()

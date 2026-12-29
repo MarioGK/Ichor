@@ -1,4 +1,3 @@
-/** Each scenario of the engine becomes a file of its own: deploy/trial.ts → deploy/trials/. Run: bun deploy/moves/run.ts trials */
 import type * as TS from "typescript"
 import type { Move } from "./move.ts"
 
@@ -8,7 +7,6 @@ const isScenario = (ts: typeof TS, s: TS.Node): string | undefined => {
   const name = call?.expression.getText() === "scenario" ? call.arguments[0] : undefined
   return name && ts.isStringLiteralLike(name) ? name.text : undefined
 }
-/** The first words of its name. */
 const fileOf = (name: string) => `deploy/trials/${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 64).replace(/-[^-]*$/, m => name.length > 64 ? "" : m)}.ts`
 
 export const move: Move = {
@@ -20,11 +18,9 @@ export const move: Move = {
   place(ts, name, node) {
     const scenario = isScenario(ts, node)
     if (scenario) return { file: fileOf(scenario), what: "A trial of the engine. What it uses is in deploy/trial-kit.ts." }
-    // What stood between the scenarios comes after `deployDir` now: helpers that several of them share.
     const all = node.getSourceFile().statements, kit = all.findIndex(s => ts.isVariableStatement(s) && s.declarationList.declarations[0]?.name.getText() === "deployDir")
     if (name && all.indexOf(node) > kit) return { file: "deploy/trial-help.ts", what: "Helpers that several scenarios share." }
     if (name) return { file: KIT, what: "A whole Ichor in one temporary folder, with a make-believe T3 Code and no model: what the scenarios in deploy/trials/ use." }
-    // The first `if` starts each scenario as a process of its own; the last lines run the one that this process is for.
     if (ts.isIfStatement(node) && node.expression.getText() === "!root") return
     if (ts.isTryStatement(node) || node.getText().startsWith("process.exit(")) return { file: RUN, what: "Runs the scenarios in deploy/trials/ that this process is for." }
     return { file: KIT, what: "" }
@@ -38,7 +34,6 @@ export const move: Move = {
     const lifted = inside.map(s => {
       const start = s.getFullStart(), edits: [number, number, string][] = [], fixed: [number, number][] = []
       const look = (n: TS.Node) => {
-        // Only the file with the `let` can change it, so a scenario sets it through `world`.
         const changes = (p: TS.Node) => ts.isBinaryExpression(p) ? p.left === n && p.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && p.operatorToken.kind <= ts.SyntaxKind.LastAssignment
           : ts.isPostfixUnaryExpression(p) || ts.isPrefixUnaryExpression(p) && (p.operator === ts.SyntaxKind.PlusPlusToken || p.operator === ts.SyntaxKind.MinusMinusToken)
         if (ts.isIdentifier(n) && lets.has(n.text) && changes(n.parent)) { edits.push([n.getStart(), n.getStart(), "world."]); set.add(n.text) }
@@ -47,7 +42,6 @@ export const move: Move = {
         ts.forEachChild(n, look)
       }
       look(s)
-      // One step to the left, but not inside of a text that goes over several lines.
       for (const m of code.slice(start, s.end).matchAll(/\n {2}/g)) { const at = start + m.index + 1; if (!fixed.some(([a, b]) => at > a && at < b)) edits.push([at, at + 2, ""]) }
       let out = "", last = start
       for (const [a, b, x] of edits.sort((x, y) => x[0] - y[0])) { out += code.slice(last, a) + x; last = b }

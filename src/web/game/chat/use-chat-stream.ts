@@ -1,6 +1,3 @@
-/**
- * Derived stream/count/lookup memos for Chat, built from granular live store slices.
- */
 import { useMemo } from "react"
 import { freshNote } from "../../../fresh-notes.ts"
 import { usual, type Usual } from "../../../status.ts"

@@ -1,4 +1,3 @@
-/** Compact JSON wire codec for EtaModel so trimmed clients match server ETA calculations exactly. */
 import type { EtaModel } from "./types.ts"
 
 const FLOAT_FIELDS = [

@@ -10,8 +10,6 @@ import type { Project, Quest, Run, RunTurn } from "../types.ts"
 import { close, freshAt, tag, type Answer, type Note } from "./shared.ts"
 import { attachOptionImages, type GodVisuals } from "./visuals.ts"
 
-// Only the owner's own words can supply work. Never expand "it" from a
-// quotation, a previous suggestion, a citation or the model's proposed goal.
 export function questChatRefinement(text: string, q: Quest) {
   const words = text.trim().replace(/[.!]$/, "").trim()
   if (separateRequest(words) || /[?？"'“”‘’`\n\r;.!]/u.test(words)
@@ -25,7 +23,6 @@ export function questChatRefinement(text: string, q: Quest) {
 
 const present = (x: unknown) => Array.isArray(x) ? x.length > 0 : !!x
 
-// No general command interpreter runs on this path, even on malformed turns.
 export function applyQuestChat(p: Project, notes: Note[], a: Answer, run: Run, turn: RunTurn, visuals?: GodVisuals) {
   const result = (left: Note[]) => ({ left, turn, nextNotes: left, newlySaved: false, unhandled: left.length > 0 })
   const retry = () => result(notes.filter(n => get("message", n.id)?.note === "open"))
@@ -58,8 +55,6 @@ export function applyQuestChat(p: Project, notes: Note[], a: Answer, run: Run, t
   }
   if (!selected) return finish("That quest is no longer available here. Nothing changed.")
 
-  // An interrupted write may have recorded the improvement or follow-up
-  // before the reply and note settlement reached storage.
   const recorded = all("quest").find(x => x.project === p.id && x.notes?.includes(m.id))
   const report = (target: Quest) => {
     if (target.id === selected.id) {

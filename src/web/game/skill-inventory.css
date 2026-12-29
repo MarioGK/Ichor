@@ -1,4 +1,3 @@
-/* The app rail changes the usable width independently of the viewport. */
 .sk-shell { container-type: inline-size }
 .sk-head .sk-head-title { font-size: var(--size-6) }
 .sk-head .si-health { color: var(--gk-accent-text); background: none; border-color: transparent }

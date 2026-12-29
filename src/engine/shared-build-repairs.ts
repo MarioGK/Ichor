@@ -1,5 +1,3 @@
-/** Several checks can be blocked by the same compiler error. Group identical
- * compiler diagnostics into one repair without losing individual proof records. */
 import { sourceDiagnostics } from "../compile-failure.ts"
 import { sameGitObjectFormat } from "../git-object-format.ts"
 import { ICHOR_TSC_ID } from "../ichor-typecheck.ts"
@@ -26,8 +24,6 @@ async function compilerDiagnosticsOf(commit: string, pr: Proof, logOf: ReturnTyp
 }
 
 export async function repairAssignments(p: Project, commit: string | undefined, bad: Proof[], repo?: string) {
-  // Read each log once, even when both a report excerpt and the complete
-  // compiler section are needed. Do not borrow evidence from another project.
   const files = new Map<string, ReturnType<typeof read>>()
   const readOnce: typeof read = id => {
     if (!files.has(id)) files.set(id, read(id).then(file => file?.doc.project === p.id && file.doc.id === id &&

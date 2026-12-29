@@ -1,4 +1,3 @@
-/** Ichor as a GitHub App: make it with one tap, install it on each account, and see for each workspace whether it works. */
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { Account, Row, State } from "../../github-app.ts"
 import { Button } from "./kit.tsx"
@@ -8,7 +7,6 @@ import githubCss from "./github.css" with { type: "text" }
 injectStyleOnce("github", githubCss)
 import { Icon as MarkIcon } from "../icons.tsx"
 
-/** A yes and a no are told by shape and word, not by colour. */
 const Mark = ({ ok }: { ok: boolean }) =>
   <MarkIcon name={ok ? "check" : "alert"} size={18} className="gh-mark" />
 
@@ -35,7 +33,6 @@ function AccountBox({ a, main }: { a: Account; main: boolean }) {
 
 function Make({ again, blocked }: { again?: boolean; blocked?: string }) {
   const [sent, setSent] = useState(false)
-  // Coming back with the browser's own button shows the page as it was left.
   useEffect(() => { const on = () => setSent(false); addEventListener("pageshow", on); return () => removeEventListener("pageshow", on) }, [])
   return <section className="gh-make">
     <h2>{again ? "The Ichor app is gone" : "Connect Ichor to GitHub"}</h2>
@@ -87,7 +84,6 @@ export function GithubPage() {
   const done = state?.role === "member" || (state?.role === "owner" && !!state.app && !state.gone && state.accounts.every(a => a.works))
   useEffect(() => {
     void load()
-    // Somebody may come back from GitHub in another tab, or say yes there while this page is open.
     const back = () => { if (!document.hidden) void load() }
     document.addEventListener("visibilitychange", back)
     addEventListener("pageshow", back)

@@ -1,8 +1,3 @@
-/**
- * Per-row hover/focus shell for chat stream items.
- * Isolates pointer hover and focus state to the single interacted row so moving
- * the cursor across a large conversation never re-renders ChatView or sibling rows.
- */
 import { memo, useCallback, useEffect, useState, type FocusEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react"
 import { ItemActions } from "../../reply.tsx"
 import { messageActions } from "./message-actions.ts"

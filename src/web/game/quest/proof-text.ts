@@ -1,4 +1,3 @@
-/** Pure plain-language summaries for missing, unrun, and unlinked proof checks. */
 import { failedProof, hasEvidence, type Row } from "../../../proven.ts"
 import type { Proof } from "../../../types.ts"
 
@@ -18,10 +17,6 @@ const UNRUNNABLE_RE = /\b(?:not runnable|cannot run|can't run|could not run|coul
 const TIMEOUT_RE = /\btimed? ?out\b|\btimeout\b/i
 const SKIPPED_RE = /\bskipped\b/i
 
-/**
- * Classifies one non-failing proof without evidence strictly from its recorded state and reason.
- * Never inspects planned `what.why` and never invents "optional" when `p.why` does not say so.
- */
 export function missingProofKind(p: Proof, historical: boolean): MissingProofKind {
   if (historical && (p.state === "waits" || p.state === "runs")) return "unrun"
   if (p.what.picture && !p.shot) return "picture"
@@ -78,7 +73,6 @@ export function summarizeMissingProofs(
   return `${n} ${prefix}checks not recorded`
 }
 
-/** Splits unlinked checks in `q.proofs` that are not part of any wish/task proof row. */
 export function extraProofStatus(
   rows: readonly Row[],
   qProofs: readonly Proof[] | undefined,

@@ -1,4 +1,3 @@
-/** Which earlier quests a wish names, and waiting behind them. */
 import { isOpenQuest } from "../absent.ts"
 import { needsYou, openWait } from "../status.ts"
 import { all } from "../store.ts"
@@ -20,7 +19,6 @@ export function buildOnBlockers(q: Quest, opts: { afterOnly?: boolean } = {}): Q
   return all("quest")
     .filter(o => {
       if (o.project !== q.project || o.id === q.id) return false
-      // A Leader cut (part) can replan around a stopped sibling. Explicit dependencies from the God wait for the owner.
       if (!q.part && afterSet.has(o.n)) {
         return o.state !== "delivered" && !((o.state === "stopped" || o.state === "stuck") && !!o.pushed)
       }
@@ -33,7 +31,6 @@ export function buildsOnWhy(blockers: Quest[]): string {
   return `Comes after ${questNumsText(blockers.map(o => o.n))}, which it builds on.`
 }
 
-/** Current dependency status, independent of the original recovery link. */
 export function behindState(blockers: Quest[]) {
   const behind = blockers.map(o => o.n)
   const stuckNums = blockers.filter(o => o.state === "stuck" && (!o.help || o.help.state === "asked")).map(o => o.n)

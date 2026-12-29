@@ -7,8 +7,6 @@ function terminal(r: Run) {
     r.started <= r.ended && !r.turn && !r.toolAsking && r.asked?.state !== "sending"
 }
 
-/** A repair offer copies an ended run. Only keepSendBack records a new attempt
- * with the previous answer and run count after the message actually went out. */
 export function completedRepairReuse(q: Kept, tasks: readonly KeptTask[], thread: string, opts?: { open?: boolean }) {
   const isOpen = opts?.open === true && ["working", "judging", "push?", "pushing", "going"].includes(q.state) && !q.ended
   const isTerminal = q.state === "delivered" || q.state === "stopped"
@@ -24,8 +22,6 @@ export function completedRepairReuse(q: Kept, tasks: readonly KeptTask[], thread
       !Number.isFinite(agent.started) || agent.started <= 0 || agent.started > first.run!.started ||
       (agent.started !== first.run!.started && !first.run!.seenCount) ||
       !agent.ended || !Number.isFinite(agent.ended) || !first.run!.ended || agent.ended < first.run!.ended) return
-  // agents/sync.ts keeps the first role, number and start across sends. Its
-  // recorded end can belong to an earlier completed turn (borrowed-run.ts).
   const { server, branch } = agent
   const numbers = new Set(peers.map(t => t.n))
   if (numbers.size !== peers.length || tasks.some(t =>

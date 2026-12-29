@@ -1,11 +1,5 @@
-/* Engine promises: overlap waits, checked label, proof pictures, suggestions and cleanup left-overs. */
-
-/* --- State overrides (waiting for model, waiting behind another quest) --- */
-
 .state[data-look=ask] { color: var(--ask) }
 .state[data-look=wait] { color: var(--dim) }
-
-/* --- Task checked result --- */
 
 .task-checked {
   font-size: var(--size-2);
@@ -21,8 +15,6 @@
   color: var(--done);
   margin-right: var(--space-1);
 }
-
-/* --- Proof pictures --- */
 
 .shots-wrap { display: grid; gap: var(--space-1) }
 .shots {
@@ -90,16 +82,12 @@
   text-align: center;
 }
 
-/* --- Touch-friendly button height on phones --- */
-
 @media (max-width: 759px), (pointer: coarse) {
   .first-act,
   .quest .orders button,
   .quest .open,
   .suggest-card .orders button { min-height: 44px }
 }
-
-/* --- Nightly improve suggestion cards --- */
 
 .msg:has(> .body > .suggest-card) {
   width: min(100%, 512px);
@@ -283,8 +271,6 @@
   .suggest-card { padding: var(--space-3) }
   .suggest-row { grid-template-columns: minmax(0, 1fr); gap: var(--space-hair) }
 }
-
-/* --- Cleanup left-over line --- */
 
 .leftover {
   font-size: var(--size-2);

@@ -1,9 +1,3 @@
-/**
- * Safe visual attachments and offline HTML-to-PNG previews for God replies and question options.
- * - Image file paths on the God's server reuse src/proof.ts (`pictures`) path, size, and magic-byte guards.
- * - HTML mockups render inside an offline headless Chromium sandbox (JS disabled, network blocked)
- *   and are persisted as ordinary sniffed PNG Media documents served from /media/<id>.
- */
 import { existsSync, readdirSync, statSync } from "node:fs"
 import { homedir, userInfo } from "node:os"
 import { basename, join } from "node:path"
@@ -40,7 +34,6 @@ function clampDim(raw: unknown, fallback: number, min: number, max: number): num
   return Math.max(min, Math.min(max, Math.round(n)))
 }
 
-/** Strips active markup and external resource references before offline headless rendering. */
 export function sanitizeRenderHtml(raw: string): string {
   return raw
     .slice(0, MAX_HTML_CHARS)
@@ -160,7 +153,6 @@ export function findLocalChrome(): string | undefined {
   return undefined
 }
 
-/** Renders one or more HTML snippets to PNG bytes in a single offline headless Chromium session. */
 export async function renderHtmlSnippets(jobs: readonly HtmlJob[], timeoutMs = RENDER_TIMEOUT_MS): Promise<Map<string, Uint8Array>> {
   const results = new Map<string, Uint8Array>()
   if (!jobs.length) return results
@@ -273,7 +265,6 @@ export async function renderHtmlSnippets(jobs: readonly HtmlJob[], timeoutMs = R
           mobile: false,
         })
         await cdp("Page.setDocumentContent", { frameId, html: buildRenderDocument(job.html) })
-        // Measure exact #ichor-render-root height via DOM.getBoxModel (zero JS) so previews crop tightly.
         let clipH = job.height
         try {
           const doc = await cdp<{ root: { nodeId: number } }>("DOM.getDocument", { depth: 2 })
@@ -330,10 +321,6 @@ function markPrivate(id: string) {
   if (doc && !doc.ownerOnly) save("media", { ...doc, ownerOnly: true })
 }
 
-/**
- * Resolves any server image paths and inline HTML render snippets in a God's Answer into stored Ichor Media IDs.
- * Never throws; invalid or failed visuals are skipped cleanly so the text reply and options always arrive.
- */
 export async function resolveGodVisuals(
   p: Project,
   run: Run,
@@ -446,7 +433,6 @@ export async function resolveGodVisuals(
     if (opts?.private) markPrivate(shot.id)
   }
 
-  // Pair fetched option shots in order (pictures() preserves order when all succeed; match by index when lengths align).
   if (fetchedOpts.length === optFileWanted.length) {
     for (let i = 0; i < optFileWanted.length; i++) {
       optionImages.set(optFileWanted[i]!.label, fetchedOpts[i]!.id)
@@ -479,7 +465,6 @@ export async function resolveGodVisuals(
   return { mediaIds, optionImages }
 }
 
-/** Merges resolved option media IDs onto a shallow copy of an Answer before calling godChoices(). */
 export function attachOptionImages(a: Answer, optionImages: ReadonlyMap<string, string>): Answer {
   if (!optionImages.size) return a
   const mergeList = (list: unknown) => Array.isArray(list)

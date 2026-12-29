@@ -1,8 +1,3 @@
-/**
- * Desktop folder attaching for the composer: synchronous drop capture via `dropped()`,
- * desktop-only `Attach a folder` button via `canPickFolder()` + `picked()`, packing-chip
- * lifecycle (cancellation, 10-file limit, workspace affinity), and stacked multi-line notes.
- */
 import { useEffect, useRef, useState } from "react"
 import { MAX_FILES } from "./chip.tsx"
 import { canPickFolder, dropped, MOST as FOLDER_MAX_BYTES, picked, type FolderResult } from "./folder.ts"
@@ -45,7 +40,6 @@ function formatLeftOutFolders(names: string[]): string {
   return `A message takes ${MAX_FILES} files at most. ${names.length} folders (${shown}) were left out.`
 }
 
-/** Appends unique non-empty notes without overwriting earlier ones. */
 export function mergeNotes(existing: string[], incoming: Iterable<string>): string[] {
   let out: string[] | undefined
   for (const raw of incoming) {
@@ -92,11 +86,6 @@ function settleFolderPromise(
   })
 }
 
-/**
- * Handles a drop event synchronously before any await.
- * Calls `dropped()` synchronously so Chromium DataTransfer entries stay valid; loose files upload
- * right away while each folder shows a removable packing chip counting toward the 10-file limit.
- */
 export function attachDropped(data: DataTransfer | null | undefined, hooks: FolderHooks): void {
   const dirs: Array<{ entry: EntryLike; name: string }> = []
   const loose: Array<{ entry: EntryLike | null; file: File | null }> = []
@@ -134,7 +123,6 @@ export function attachDropped(data: DataTransfer | null | undefined, hooks: Fold
     return
   }
 
-  // Plain file drop or fallback without webkitGetAsEntry: hand the whole DataTransfer straight to dropped().
   if (!hasGetAsEntry || dirs.length === 0) {
     const promise = dropped(data)
     void promise.then(res => {
@@ -144,7 +132,6 @@ export function attachDropped(data: DataTransfer | null | undefined, hooks: Fold
     return
   }
 
-  // Start loose files via dropped() synchronously so they upload right away without waiting for zipping.
   if (loose.length > 0) {
     const looseShim = {
       items: loose.map(x => ({
@@ -161,7 +148,6 @@ export function attachDropped(data: DataTransfer | null | undefined, hooks: Fold
     })
   }
 
-  // Start each folder synchronously via dropped() and reserve one of the 10 slots while it packs.
   const leftOut: string[] = []
   for (const dir of dirs) {
     if (hooks.count() >= MAX_FILES) {
@@ -183,10 +169,6 @@ export function attachDropped(data: DataTransfer | null | undefined, hooks: Fold
   }
 }
 
-/**
- * Handles files chosen through `<input type="file" webkitdirectory>`, grouping by top-level folder
- * so each folder shows a removable packing chip while `picked()` builds its zip.
- */
 export function attachPicked(list: FileList | File[] | null | undefined, hooks: FolderHooks): void {
   if (!list) return
   const all: File[] = []
@@ -241,7 +223,6 @@ export function attachPicked(list: FileList | File[] | null | undefined, hooks: 
   }
 }
 
-/** Reactive wrapper around `canPickFolder()` so viewport/pointer changes hide or show the button live. */
 export function useCanPickFolder(): boolean {
   const [ok, setOk] = useState(() => canPickFolder())
   useEffect(() => {
@@ -259,7 +240,6 @@ export function useCanPickFolder(): boolean {
   return ok
 }
 
-/** Desktop-only `Attach a folder` button backed by `<input type="file" webkitdirectory>`. Absent on touch phones. */
 export function FolderButton({ onPick }: { onPick: (files: File[]) => void }) {
   const allowed = useCanPickFolder()
   const inputRef = useRef<HTMLInputElement>(null)
@@ -298,7 +278,6 @@ export function FolderButton({ onPick }: { onPick: (files: File[]) => void }) {
   </>
 }
 
-/** Displays all composer notes plus queued/offline state as stacked lines that never hide each other or the text box. */
 export function ComposerNotes({ notes, queued, open }: { notes: string[]; queued: boolean; open: boolean }) {
   const lines: string[] = [...notes]
   if (queued) lines.push("Sends when the files are through.")

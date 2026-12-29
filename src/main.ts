@@ -1,4 +1,3 @@
-/** The server: the page, signing in, the live socket with what the page may ask for, files, and the API for agents and the CLI. */
 import { openAdmin } from "./admin/transport.ts"
 import { policyLoop, stopPolicies } from "./policies/scheduler.ts"
 import { startAdminRecovery } from "./admin/journal.ts"
@@ -84,7 +83,6 @@ import { Retry, no, again, text, id, msgId, one, opt, SERVER, SSH, replyTarget, 
 import { setProject } from "./orders/project.ts"
 
 const version = process.env.ICHOR_VERSION ?? "dev"
-/** The version that is live. It is newer than what was started when only tests or texts changed: then `deploy/follow.ts` does not start Ichor again. */
 const liveNow = () => {
   if (!process.env.ICHOR_RELEASES) return version
   try { const [from, to] = readFileSync(`${process.env.ICHOR_RELEASES}/same`, "utf8").trim().split(" "); return from === version && to ? to : version } catch { return version }
@@ -96,8 +94,6 @@ const pausedNotice = "Ichor is paused. You can look at existing work, but new ch
 const pageSignals = new Set(["look", "push.look", "typing", "news", "feast", "watch.servers"])
 let ready = false, stopping = false
 const background = new AbortController()
-
-// --- The page, and the headers of every answer ---
 
 const files = new Map<string, BundledFile>()
 const lazyChunks = new Map<string, string>()
@@ -111,8 +107,6 @@ for (const [path, name] of Object.entries(brand)) await addStatic(path, Bun.file
 await addStatic("/voice-worklet.js", Bun.file(new URL("./web/voice/worklet.js", import.meta.url)), "no-cache", "text/javascript;charset=utf-8")
 await addStatic("/sw.js", new Blob([serviceWorkerSource()], { type: "text/javascript;charset=utf-8" }), "no-cache", "text/javascript;charset=utf-8")
 for (const [p, f] of heifFiles) files.set(p, f)
-// Bun's own route for a page takes no headers, so outside of development Ichor bundles the page at its start and sends it itself.
-// The @pierre/diffs syntax worker is bundled through src/bundle.ts in both production and development.
 for (const [path, file] of await bundleWeb({ dev })) {
   files.set(path, file)
   if (file.lazyChunk !== undefined) lazyChunks.set(path, file.lazyChunk)
@@ -122,7 +116,6 @@ const safety = {
   "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
   "x-content-type-options": "nosniff",
   "x-frame-options": "DENY",
-  // Invitations and the owner's link must not travel on to other sites.
   "referrer-policy": "same-origin",
   "cross-origin-opener-policy": "same-origin",
   "cross-origin-resource-policy": "same-origin",
@@ -130,13 +123,11 @@ const safety = {
   "cache-control": "no-store",
   ...(https && { "strict-transport-security": "max-age=31536000" }),
 }
-/** Only the page of the owner may show another page in a frame, and only the one of the quota. */
 const ownerRules = `${safety["content-security-policy"]}; frame-src ${quota.quotaPage}`
 const guard = (r: Response) => {
   for (const [name, value] of Object.entries(safety)) if (!r.headers.has(name)) r.headers.set(name, value)
   return r
 }
-/** A browser says where a page came from. Ours is the only one that may change anything or listen. */
 function ours(r: Request) {
   const from = r.headers.get("origin")
   if (!from) return false
@@ -144,10 +135,7 @@ function ours(r: Request) {
   try { return new URL(from).host === r.headers.get("host") } catch { return false }
 }
 
-/** What the page can ask for. Each name is one message over the socket. What an order returns goes back to that socket. */
 const orders = await allOrders()
-
-// --- The API for agents and the CLI, with the key as bearer ---
 
 const OWNER: Me = { id: "owner", owner: true, session: "" }
 const byName = (ref: unknown) => {
@@ -161,13 +149,11 @@ const withTasks = (q: Quest) => {
   const u = usual(peers, allTasks, q.project, { live: !!proj?.live, freeSlots: proj && agentsFit(proj) }), est = eta(q, tasks, u, { live: !!proj?.live, archived: !!proj?.archived })
   return { ...forOwnerApi("quest", q), tasks, say: say(q, tasks, { ask: proj?.push === "ask", live: proj?.live, archived: !!proj?.archived, title: n => peers.find(o => o.n === n)?.title }), ...(est && { eta: est }) }
 }
-/** Whether a document belongs to a workspace. */
 function about(c: Extract<Change, { doc: unknown }>, project: string) {
   if (c.kind === "project") return c.doc.id === project
   if (c.kind === "task") return get("quest", c.doc.quest)?.project === project
   return (c.doc as { project?: string }).project === project
 }
-/** What the CLI and agents look at: the workspaces, their quests and the servers. */
 const stateOf = (p?: Project) => {
   const projects = p ? [p] : shownProjects(), projById = new Map(projects.map(x => [x.id, x]))
   const rawQuests = all("quest").filter(q => p ? q.project === p.id : !inTrash(q.project)), allTasks = all("task")
@@ -189,16 +175,13 @@ const stateOf = (p?: Project) => {
   })
   return { version: liveNow(), projects, quests, servers: all("server").map(s => ({ ...s, working: running(s.id).length })), shops: shopList() }
 }
-/** What of a workspace is there now, as the events name it. */
 const present = (p: Project) => Object.entries(shared.docsFor(OWNER)).flatMap(([kind, docs]) =>
   (docs as { id: string }[]).filter(doc => about({ kind, doc } as never, p.id)).map(doc => `${kind} ${doc.id}`))
 
-/** Changes as server-sent events, until the caller goes away. */
 function events(p?: Project) {
   let end = () => {}
   const stream = new ReadableStream<string>({
     start(c) {
-      // What is gone no longer says where it belonged, so what belongs here is remembered.
       const known = new Set(p ? present(p) : [])
       const put = (s: string) => { c.enqueue(s); if ((c.desiredSize ?? 0) < -1_000) { end(); c.close() } }
       const off = listen(change => {
@@ -272,8 +255,6 @@ function ownerSocketTarget(order: OwnerActionKind, rest: Record<string, unknown>
   return { ...(typeof rest.version === "string" && { version: rest.version }) }
 }
 
-// --- HTTP middleware and routes ---
-
 type PageSocket = { kind: "page"; admin?: ReturnType<typeof openAdmin>; me: Me; since?: string | null; mark?: () => string; off?: () => void }
 type Socket = PageSocket | agents.AgentSocketData
 type ParamReq<K extends string = never> = Request & { params?: Record<K, string> }
@@ -285,7 +266,6 @@ function fail(e: unknown): Response {
   if (e instanceof MediaUnavailable) return mediaUnavailable()
   const spoken = voice.failed(e)
   if (spoken) return spoken
-  // Our own sentences are plain errors. Anything else is a fault, whose words stay in the log.
   const isOurs = e instanceof Error && e.constructor === Error
   if (!isOurs) console.error(e)
   return wrong(isOurs ? 400 : 500, isOurs ? e.message : "That did not work.")
@@ -294,11 +274,8 @@ const route = <K extends string = never>(fn: Handler<K>) => async (r: ParamReq<K
   try {
     const reads = r.method === "GET" || r.method === "HEAD"
     const url = new URL(r.url)
-    // Even a GET can change a login, start a worker or open a socket. Only
-    // existing bearer-protected snapshots and readiness may serve a drain.
     if (stopping && !(reads && (url.pathname === "/health" || url.pathname === "/api/storage" ||
       url.pathname === "/api/state" || /^\/api\/quest\/[^/]+$/.test(url.pathname)))) return guard(restarting())
-    // The session with which Ichor tries its own page can only look, whatever is asked for.
     if (!reads && session(r)?.trying) return guard(wrong(403, "This session can only look."))
     if (automationPaused && !reads && url.pathname !== "/auth/logout") return guard(wrong(503, pausedNotice))
     const peer = s.requestIP(r)?.address ?? ""
@@ -308,7 +285,6 @@ const route = <K extends string = never>(fn: Handler<K>) => async (r: ParamReq<K
 }
 const readRoute = <K extends string = never>(fn: Handler<K>) => ({ GET: route(fn), HEAD: route(fn) })
 const readyOnly = <K extends string = never>(fn: Handler<K>): Handler<K> => ctx => ready ? fn(ctx) : starting()
-// Some GET requests open worker sockets, issue credentials, contact providers or modify checkouts.
 const activeOnly = <K extends string = never>(fn: Handler<K>): Handler<K> => ctx =>
   automationPaused ? wrong(503, pausedNotice) : ready ? fn(ctx) : starting()
 const withOrigin = <K extends string = never>(fn: Handler<K>): Handler<K> => ctx => ours(ctx.r) ? fn(ctx) : wrong(403, "Wrong origin.")
@@ -344,7 +320,6 @@ const questRoute = (fn: (ctx: Ctx<"ref">, q: Quest) => Response | Promise<Respon
 const apiPost = <K extends string = never>(fn: (ctx: Ctx<K>, p?: Project) => Response | Promise<Response>) =>
   ({ POST: route(apiRoute<K>((ctx, p) => stopping ? restarting() : fn(ctx, p))) })
 
-/** The app, the same at every address of a page. In development Bun makes it. */
 function page(r: Request): Response | Promise<Response> {
   const app = files.get("/")
   if (!app) return fetch(new URL("/", server.url))
@@ -364,14 +339,12 @@ function page(r: Request): Response | Promise<Response> {
 }
 function staticOrPage(ctx: Ctx): Response | Promise<Response> {
   const path = ctx.url.pathname
-  // Every place in Ichor has an address of its own, and the app itself finds what is there.
   if (ctx.reads && (path === "/" || (isPage(path) && ctx.r.headers.get("accept")?.includes("text/html")))) return page(ctx.r)
   const file = ctx.reads ? files.get(path) : undefined
   if (file) {
     const retry = ctx.url.searchParams.get("retry")
     const lazyJs = retry && /^\d{1,6}$/.test(retry) ? lazyChunks.get(path) : undefined
     if (lazyJs !== undefined) {
-      // Propagate ?retry=N to lazy sub-chunks only (never the entry chunk) so browsers bypass stuck or poisoned module-map entries.
       const patched = lazyJs.replace(/((?:from|import)\s*["'])(\/chunk-[\w-]+\.js)(["'])/g, (m, pre, target, post) =>
         lazyChunks.has(target) ? `${pre}${target}?retry=${retry}${post}` : m)
       return new Response(patched, { headers: { "content-type": file.type ?? "text/javascript;charset=utf-8", "cache-control": "no-store" } })
@@ -388,7 +361,6 @@ function staticOrPage(ctx: Ctx): Response | Promise<Response> {
   return (ctx.reads && servePdfjs(path)) || (ready ? notFound() : starting())
 }
 
-// A resumed transfer uses its own URL for status, bytes, finalization and cancellation.
 const uploadParts = route(activeOnly(ctx => {
   if ((!ctx.reads || ctx.r.headers.has("origin")) && !ours(ctx.r)) return wrong(403, "Wrong origin.")
   const me = session(ctx.r)
@@ -399,10 +371,8 @@ const server = Bun.serve<Socket>({
   hostname: process.env.ICHOR_HOST ?? "127.0.0.1",
   port: Number(process.env.ICHOR_PORT ?? 4100),
   development: dev ? { hmr: true, console: true } : false,
-  // The largest is a push of a rented machine. Uploads and orders have their own, smaller limits.
   maxRequestBodySize: Math.max(MOST + 1024 * 1024, RELAY_MOST),
   routes: {
-    // In development Bun serves the page itself, with hot reload.
     ...(devHtml && { "/": devHtml }),
     "/health": route(() => ready && !stopping ? Response.json({ version: liveNow(), ...(automationPaused && { automationPaused }), ...(manualOnly && { manualOnly }), store: { kind: state.kind, ok: state.ok } }) : new Response("Ichor is not ready.", { status: 503 })),
     "/share": { POST: route(() => new Response(null, { status: 303, headers: { location: "/?share_err=worker" } })) },
@@ -426,7 +396,6 @@ const server = Bun.serve<Socket>({
       const cookie = openKey(params.key)
       return cookie ? toPage(cookie) : new Response("This link is not valid.", { status: 403 })
     })),
-    // Links that let in whoever had them are gone. People come in by their address.
     "/join/:code": readRoute(readyOnly(({ ip }) => hurried("join", ip) ? slow() : sorry(404, "Invitation links are not used any more. Ask the owner to add your email address."))),
     "/push/:rest": route(activeOnly<"rest">(({ r, params }) => push.route(r, params.rest, ours(r), stopping))),
     "/add/:rest": route(activeOnly<"rest">(({ r, s, params }) => (s.timeout(r, 90), add.route(r, params.rest, ours(r), stopping, setProject)))),
@@ -441,7 +410,6 @@ const server = Bun.serve<Socket>({
       if (tooMany(`media ${me.id}`, me.owner ? 120 : 10)) return wrong(429, "That was too much at once. Wait a moment.")
       const q = url.searchParams, project = q.get("project") ?? undefined
       if (project !== undefined ? !access.belongs(me, project) : !me.owner) return wrong(403, access.NOT_HERE)
-      // A large file over a phone connection takes a while.
       s.timeout(r, 255)
       const voiceMode = q.get("voice")
       const file = await upload(r, { name: q.get("name") ?? "file", by: me.id, project, ...parseAudioQuery(q), voiceMode, voiceDone: voiceMode === "done", take: q.get("take") ?? undefined })
@@ -453,7 +421,6 @@ const server = Bun.serve<Socket>({
       const found = await lookupMediaRoute(me, params.id)
       if (found.status !== "found") return mediaRouteResponse(found)
       const m = found.doc
-      // What somebody sent into the chat goes to all who share it, as it is. What Ichor made, such as the output of a proof, is cleaned first.
       if (!me.owner && !get("user", m.by) && !m.type.startsWith("image/")) {
         const file = m.type === "text/plain" ? await read(m.id) : undefined
         if (!file) return missing()
@@ -498,14 +465,12 @@ const server = Bun.serve<Socket>({
     })))),
     "/models/refresh": { POST: route(readyOnly(withOrigin(withOwner(notStopping(async ({ r, s }, me) => {
       if (tooMany(`models ${me.id}`, 30)) return wrong(429, "That was too much at once. Wait a moment.")
-      // Reading models from all servers can take longer than Bun's 10 s default idle limit.
       s.timeout(r, 120)
       await refreshModels()
       return Response.json(modelsFor(me))
     }))))) },
     "/eta/seen": { POST: route(readyOnly(withOrigin(withOwner(notStopping(({ r }) => etaSeen(r, "page")))))) },
     "/report": { POST: route(readyOnly(({ r }) => readReport(r, ours(r)))) },
-    // Rented machines, with tokens of their own and no session.
     "/relay": route(activeOnly(({ r, url, ip, s }) => relay(r, url, ip, () => s.timeout(r, 0)))),
     "/relay/*": route(activeOnly(({ r, url, ip, s }) => relay(r, url, ip, () => s.timeout(r, 0)))),
     "/agent/*": route(activeOnly(({ r, url, peer, ip, s }) => agents.route(r, url, peer, ip, data => s.upgrade(r, { data }), stopping))),
@@ -570,7 +535,6 @@ const server = Bun.serve<Socket>({
           const current = get("quest", q.id)
           return Response.json(current ? withTasks(current) : { deleted: q.n })
         }
-        // Only the owner's key gets here: work that somebody put on the main branch by hand ends its quest.
         if (x.what === "landed") { await byHand(q, text(x.commit, 64), opt(x.text, v => text(v, 600))); return Response.json(withTasks(get("quest", q.id)!)) }
         const what = one(x.what, WHAT)
         const words = opt(x.text, v => text(v, 20_000)) ?? ""
@@ -585,7 +549,6 @@ const server = Bun.serve<Socket>({
   fetch: route(staticOrPage),
   websocket: {
     maxPayloadLength: 256 * 1024,
-    // A page that takes nothing any more is closed, and gets what it missed when it comes back.
     backpressureLimit: 8 * 1024 * 1024,
     closeOnBackpressureLimit: true,
     perMessageDeflate: true,
@@ -593,7 +556,6 @@ const server = Bun.serve<Socket>({
       if (ws.data.kind === "agent") return agents.onOpen(ws as ServerWebSocket<agents.AgentSocketData>)
       const { me } = ws.data
       openAdminSocket(ws, me)
-      // Very small ones only grow when they are packed.
       const send = (t: string) => { ws.send(t, t.length > 128) }
       const joined = shared.connect(me, send, () => ws.close(4001, "Sign in again."), ws.data.since, ws)
       ws.data.off = joined.off
@@ -612,10 +574,8 @@ const server = Bun.serve<Socket>({
     },
     async message(ws, data) {
       if (ws.data.kind === "agent") return agents.onMessage(ws as ServerWebSocket<agents.AgentSocketData>, data)
-      // Signed out or expired meanwhile: nothing more is taken.
       const me = live(ws.data.me.session)
       if (!me) return ws.close(4001, "Sign in again.")
-      // Asks whether the connection still lives, which a phone that slept does not know.
       if (data === "?") {
         repairAnswerHeartbeat(ws)
         return void ws.send(JSON.stringify({ mark: ws.data.mark?.() }))
@@ -630,21 +590,17 @@ const server = Bun.serve<Socket>({
         }
         if (x?.type === "repair-answer") return repairAnswerFrame(ws, me.session, x.key)
         const { order, ack: asked, ...rest } = x ?? {}
-        // Who sends an order with an `ack` hears whether it was done. A change in the settings says "Saved" only then.
         if (typeof asked === "string" && /^[\w-]{1,40}$/.test(asked)) ack = asked
         if (order === "say" && typeof rest.id === "string" && rest.id.length <= 80) sayId = rest.id
         if (order === "older" && typeof rest.ask === "string" && /^[\w-]{1,40}$/.test(rest.ask)) olderAsk = rest.ask
         if (stopping) again("Ichor is restarting. Send it again in a moment.")
         if (typeof order !== "string" || !Object.hasOwn(orders, order)) no("Ichor does not know that.")
-        // The session with which Ichor tries its own page can only look.
         if (me.trying && order !== "older" && order !== "quests.older" && order !== "search") no("This session can only look.")
         if (!me.owner) allow(me, order as OrderName, rest)
         if (automationPaused && order !== "older" && order !== "quests.older" && order !== "search") {
-          // Devices send these automatically when a page opens. Never acknowledge an unsaved change.
           if (!ack && pageSignals.has(order)) return
           no(pausedNotice)
         }
-        // Typing and search have their own brakes.
         if (order !== "typing" && order !== "search" && tooMany(`order ${me.id}`, me.owner ? 600 : 60)) again("That was too much at once. Wait a moment.")
         const ownerActions = new Set<OwnerActionKind>(["answer", "say", "memory.add", "memory.forget", "home.save", "home.takeBack"])
         const runOrder = () => orders[order as OrderName](rest, me, ws)
@@ -676,10 +632,8 @@ const server = Bun.serve<Socket>({
 const local = `http://127.0.0.1:${server.port}`
 agents.setOrigin(origin || local)
 
-// A session that has run out also ends the socket that it opened.
 setInterval(() => { for (const socket of shared.sockets()) if (!live(socket.me.session)) socket.close() }, 60_000)
 
-// The page shows whether TerraScale and the God's folder are in sync.
 storeStatus.listen(ownerOnly => {
   const owner = JSON.stringify({ store: storeStatus.read(true) })
   const member = JSON.stringify({ store: storeStatus.read(false) })
@@ -717,7 +671,6 @@ function broadcastSkills() {
 skills.listenSkills(broadcastSkills)
 setInterval(broadcastHome, 3_000)
 
-/** Asked to leave by the follower, Ichor waits until its writes are saved. A signal makes that wait short again. */
 let patient = false
 async function stop(asked = false) {
   patient = asked
@@ -727,8 +680,6 @@ async function stop(asked = false) {
   background.abort()
   haltEngine()
   if (skillsTimer) clearTimeout(skillsTimer)
-  // Keep diagnostics reachable until storage acknowledges the final write.
-  // Admitted streams get a bounded chance to finish without another model call.
   await Promise.all([stopPolicies(), drainEngine(5_000), drainRelay(asked ? 15_000 : 5_000), drainSchedules(5_000)])
   agents.stop()
   push.stop()
@@ -761,7 +712,6 @@ if (!automationPaused) {
   if (!process.env.ICHOR_EMPTY) defaultAngelModels()
   moveRooms()
   moveProofs()
-  // Clear only the workshop display. The worker attempt still needs reconciliation when automation resumes.
   if (manualOnly) for (const p of all("project")) {
     if (p.after?.state === "waits" && p.after.on) save("project", { ...p, after: { ...p.after, on: undefined } })
   }
@@ -772,7 +722,6 @@ if (!automationPaused) {
   else if (!process.env.ICHOR_EMPTY && curSettings.home === undefined) save("settings", { ...curSettings, home: DEFAULT_HOME })
   ensureDefaults()
   if (!all("server").length) {
-    // Such as "gamma=user@10.0.0.1,delta=user@10.0.0.2". A name without "=" is this machine.
     for (const part of (process.env.ICHOR_SERVERS ?? (process.env.ICHOR_EMPTY ? "" : "gamma,delta=delta")).split(",")) {
       const [name = "", ssh = ""] = part.trim().split("=")
       if (SERVER.test(name) && (!ssh || SSH.test(ssh))) save("server", { id: name, ssh: ssh || null, on: true })
@@ -795,11 +744,9 @@ if (automationPaused) {
   hearMain()
   if (!process.env.ICHOR_EMPTY) void homeKeeper(background.signal).catch((e: unknown) => { console.error(e); if (!stopping) process.exit(1) })
   voice.start(() => stopping)
-  // Tests hear a made-up T3 Code, without an engine that would work with it.
   if (process.env.ICHOR_EMPTY && process.env.ICHOR_HEAR) void hearing(background.signal)
   if (!process.env.ICHOR_EMPTY) {
     care()
-    // Without one of these Ichor stands still, so its end is the end of the process, and the service starts it again.
     const { signal } = background
     const automaticJobs = manualOnly ? [] : [habits, schedules, policyLoop]
     const jobs = [

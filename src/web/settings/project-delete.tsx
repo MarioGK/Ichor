@@ -1,4 +1,3 @@
-/** The archive of the owner: read, bring back or delete a project, and put a deleted one back. */
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { Impact, InTrash } from "../../project-delete.ts"
 import type { Project } from "../../types.ts"
@@ -10,7 +9,6 @@ import css from "./project-delete.css" with { type: "text" }
 
 injectStyleOnce("project-delete", css)
 
-// Storage may take five seconds to confirm.
 const ask = (x: object) => change("project.delete", x, 15_000)
 const read = <T,>(a: Answer): T | undefined => {
   if (!a.ok || a.output === undefined) return
@@ -24,7 +22,6 @@ function DeleteDialog({ project, onClose, onDone }: { project: { id: string; nam
   const [typed, setTyped] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
-  /** The answer got lost, so it may be deleted already. The same request again is safe. */
   const [unsure, setUnsure] = useState(false)
   const gone = useRef(false)
   useEffect(() => { gone.current = false; return () => { gone.current = true } }, [])
@@ -50,7 +47,6 @@ function DeleteDialog({ project, onClose, onDone }: { project: { id: string; nam
     if (left) return onDone(left)
     if (!a.ok && a.offline) { setUnsure(true); return setError(`${a.why} It may be deleted already. Trying again is safe.`) }
     setUnsure(false)
-    // Changed since: the new facts are shown before another try, and the name is typed again.
     setTyped("")
     await look()
     if (!gone.current) setError(why(a))
@@ -84,7 +80,6 @@ function DeleteDialog({ project, onClose, onDone }: { project: { id: string; nam
   </Dialog>
 }
 
-/** What is deleted never comes with the documents of the page, so it is asked for here. */
 export function useTrash() {
   const [list, setList] = useState<InTrash[]>(), [error, setError] = useState("")
   const load = useCallback(async () => {
@@ -97,7 +92,6 @@ export type Trash = ReturnType<typeof useTrash>
 
 export function ArchiveList({ projects, trash }: { projects: Project[]; trash: Trash }) {
   const [asked, setAsked] = useState<{ id: string; name: string }>()
-  // Another page may have deleted or put back one.
   const ids = projects.map(p => p.id).join()
   const { load } = trash
   useEffect(() => { void load() }, [ids, load])

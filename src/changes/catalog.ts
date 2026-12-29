@@ -1,5 +1,3 @@
-/** Quest/task lookup helpers and resolution of commit ranges and commit lists from Git. */
-
 import { git, gitRead } from "../git.ts"
 import { isMultiRepoQuest, questTouchedRepos, taskRepo, type WorkspaceRepo } from "../repos.ts"
 import { hide } from "../secret.ts"
@@ -8,8 +6,6 @@ import type { Project, Quest, Server } from "../types.ts"
 import { cache } from "./cache.ts"
 import { DETECT_MAIN_MERGE_FN } from "./scripts.ts"
 import { MAX_COMMITS, SHA_RE, type ChangeCommit, type QuestDoc, type TaskDoc } from "./types.ts"
-
-// --- Quest & project helpers ---
 
 export const questBranch = (q: Quest) => `ichor/q${q.n}`
 export const tasksOf = (q: Quest) => (all("task") as TaskDoc[]).filter(t => t.quest === q.id).sort((a, b) => a.n - b.n)
@@ -46,8 +42,6 @@ export function openServerFor(t: TaskDoc): Server | undefined {
   if (s.rented && s.rented.state !== "awake") return undefined
   return s
 }
-
-// --- Resolution of views & commits ---
 
 export type ResolvedSides = {
   base?: string
@@ -207,7 +201,6 @@ async function resolveSingleRepo(p: Project, q: QuestDoc, tasks: TaskDoc[], repo
     { need, ...(repo && { repo }) },
   )
 
-  // If a working quest or task points at a branch not yet in the clone, fetch once via git() and re-read.
   const wantsBranchRefresh = r.ok && r.ready && q.state !== "delivered" && q.state !== "stopped" && (
     (!effCommit && !/@q\t[^\t]*\t[^\t]*\t[0-9a-f]{40,64}\t/.test(r.out))
     || tasks.some(t => !t.commit && !!t.run?.branch && !new RegExp(`^@t\\t${t.n}\\t[^\\t]*\\t[^\\t]*\\t[0-9a-f]{40,64}$`, "m").test(r.out))
@@ -297,7 +290,6 @@ async function resolveSingleRepo(p: Project, q: QuestDoc, tasks: TaskDoc[], repo
     .slice(0, MAX_COMMITS)
 
   const result: ResolvedCatalog = { quest: questSides, ...(repoKey ? { questRepo: repoKey } : {}), tasks: taskMap, commits }
-  // Cache briefly only when committed/delivered or we got a ready answer.
   if (r.ready && (q.state === "delivered" || q.state === "stopped" || (effBase && effCommit))) {
     cache.set(cacheKey, result, Buffer.byteLength(JSON.stringify({ quest: questSides, commits })))
   }

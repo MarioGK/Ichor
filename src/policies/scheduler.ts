@@ -18,7 +18,6 @@ async function evaluate(id: string) {
   const { terms, revision, authorizedAt } = view
   const reading = partyQuota(terms.project, authorizedAt)
   if (!reading || policyStore.recover(c, id).length) return
-  // Success on the newly selected route says nothing about the old one.
   if (!reading.exhausted && view.evidence && view.evidence.model !== reading.model) return
   const occurrenceId = await observeEpisode(terms.project, reading.model, reading.exhausted, reading.at, policyRecoveryMs(terms))
   const condition = terms.conditions.find(x => x.kind === "partyQuotaExhausted")
@@ -40,7 +39,7 @@ async function scan() {
   for (const id of policyIds()) {
     if (!enabled() || !state.ok) break
     try { await evaluate(id) }
-    catch { /* Lost authority or unavailable workspace. Never retry a write here. */ }
+    catch {}
   }
 }
 

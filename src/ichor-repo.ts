@@ -1,6 +1,5 @@
 import type { Project } from "./types.ts"
 
-/** Normalizes a Git repository address regardless of case, `.git`, trailing slash, or ssh vs https form. */
 export function repoKey(url: string): string {
   const s = url.trim().replace(/\/+$/, "").replace(/\.git$/i, "")
   if (!s) return ""

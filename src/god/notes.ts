@@ -113,7 +113,6 @@ export function drainLeaving(p: Kept) {
   }
 }
 
-/** Starts a fresh conversation with the God, for everybody in this chat. All synchronous. */
 export function startFresh(x: { project: string; after: string; drop?: string[]; forget?: boolean }): Fresh | undefined {
   const dropSet = new Set(x.drop ?? [])
   const p = project(x.project)
@@ -198,10 +197,8 @@ export function wish(p: Project, m: { id?: string; inferredSender?: boolean; pro
   const ownerAction = hidden ? undefined : bindOwnerNote(id, p.id, text, m.re?.message, m.re?.quest, m.about, m.questChat)
   const routine = m.habit && get("habit", m.habit)
   const restricted = routine && routine.project === p.id && routine.tidyOnly
-  // Owner-authored tidy routines stay private so todoScope returns "private" on shared workspaces.
   const ownerTidy = restricted && !!m.by && m.by === routine.by && !m.back && !(m.hops !== undefined && m.hops > 0) && isOwnerNote({ from: "you", by: m.by })
   const note = { id, ...(m.inferredSender && { inferredSender: true }), ...(restricted && { tidyOnly: true, ...(ownerTidy && { ownerOnly: true }) }), ...(m.projectAnswerTo && { projectAnswerTo: m.projectAnswerTo }), ...(m.questChat && { questChat: m.questChat, ownerOnly: true }), from: "you", text, by: m.by, media: m.media?.length ? m.media : undefined, ...(m.re && { re: m.re }), ...(m.about && { about: m.about }), hops: m.hops, back: m.back, habit: m.habit, ...(m.habit && m.routineModel !== undefined && { routineModel: m.routineModel }), ...(m.manualHabit && { manualHabit: true }), ...(m.by && m.by !== p.id && project(m.by) && { other: m.by }), note: "open", project: p.id, ...(cites?.length && { cites }), ...(m.todo && { todo: m.todo }), ...(ownerAction && { ownerAction }), at: Math.max(m.at ?? Date.now(), freshAt(p)), missed: 0 } as Note
-  // Classify before the first store broadcast, including for future members.
   if (ownerAction && policyCandidate(text) && get("user", m.by ?? "")?.role === "owner") note.ownerOnly = true
   if (m.conversationAnswer && !hidden) note.conversationAnswer = m.conversationAnswer
   const saved = (!note.questChat ? directStatus(p, note) : undefined) ?? save("message", note)
@@ -219,8 +216,6 @@ export function wish(p: Project, m: { id?: string; inferredSender?: boolean; pro
   return saved
 }
 
-// An owner can recover a lost quest reply without sending its contents to
-// the model or allowing any command against the other workspace.
 function clarifyLostReply(p: Project, m: Note) {
   if (m.project !== p.id || m.note !== "open" || m.questChat !== undefined || !isOwnerNote(m)
     || !m.re?.quest || m.re.message || get("quest", m.re.quest)?.project === p.id) return false
@@ -231,7 +226,6 @@ function clarifyLostReply(p: Project, m: Note) {
   return true
 }
 
-// A crash can leave several campaign parts saved before the note closes.
 function closeLinked(m: Note) {
   if (m.coverage) {
     if (!recoverAddition(m)) return false
@@ -239,8 +233,6 @@ function closeLinked(m: Note) {
     return true
   }
   const [first, ...rest] = all("quest").filter(q => q.project === m.project && q.notes?.includes(m.id))
-  // A saved item proves only its own write. A retry still has to reconcile
-  // the rest of this open request before either closing it or falling back.
   if (first && [first, ...rest].some(q => q.sourceItems?.some(s => s.note === m.id))) return true
   const revised = m.about && get("quest", m.about)
   if (revised && revised.project === m.project && !rest.length && (!first || first.id === revised.id)
@@ -253,7 +245,6 @@ function closeLinked(m: Note) {
   return true
 }
 
-/** Fallback for an addition note (`Message.about`) when the God gave up or 10 minutes passed: put words into the quest via add() and close as steer, once. */
 export function fallbackAbout(p: Project, m: Note): boolean {
   const cur = get("message", m.id) as Note | undefined
   if (!cur || cur.note !== "open" || !cur.about || cur.wake || cur.questChat !== undefined || cur.soundUnknown || cur.transcriptFailedAtRetry !== undefined) return false
@@ -273,7 +264,6 @@ export function fallbackAbout(p: Project, m: Note): boolean {
     }
     if (!reviewAddition(cur.text, q.n)) return false
   }
-  // Written when nothing was asked, so it is never the answer to a question that the God has asked the owner since.
   const privateSource = !cur.wake && ownerOnlyMessage(cur)
   const target = tryImprove(q, { text: cur.text, media: cur.media, by: cur.by, note: !guest(cur), notes: [cur.id], ...(privateSource && { privateSource: true }) })
   if (typeof target === "string") {
@@ -285,14 +275,11 @@ export function fallbackAbout(p: Project, m: Note): boolean {
   return true
 }
 
-/** A note that already made a quest or already travels with one is closed, also when a crash came in between. Timed-out or given-up addition notes fall back to add(). */
 export function settleNotes(p: Project) {
   const now = Date.now()
   const currentOpen = openNotes(p)
-  // Unrelated pending guest messages are not part of an authenticated correction.
   for (const m of currentOpen) if (m.questChat === undefined && m.re?.message?.startsWith("settled-") && validSource(p, m)) applySettledCorrection(p, [m], close)
   for (const m of openNotes(p)) {
-    // Quest Chat must recover the private reply as well as any linked work.
     if (m.questChat !== undefined) {
       if (!chatQuest(p.id, m.questChat, m.by)) close(m, "dropped", undefined, "This quest chat is unavailable.")
       continue

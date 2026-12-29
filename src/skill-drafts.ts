@@ -49,7 +49,6 @@ function checked(method: Method) {
   return { name: method.name, text: method.text }
 }
 
-// One Ichor process. Resolve eligibility inside the queue, including after another request's Git round trip.
 let tail = Promise.resolve()
 export function skillDraft(input: Request, resolve: () => () => Method): Promise<SkillDraft> {
   const result = tail.then(() => operate(input, resolve()))
@@ -96,7 +95,6 @@ async function operate(input: Request, generate: () => Method): Promise<SkillDra
     write(path, { draft: { ...draft, status: "accepting" }, publication })
   }
   if (!publication || publication.destination !== destination) throw new Error("Restore the original library to check acceptance.")
-  // A reopen can only look up the durable Git receipt. It cannot initiate a push.
   const uncertain = "Could not verify acceptance. Reopen the draft to check the library."
   const result = await publishMethod(draft.name, draft.text, publication.token, action === "open")
     .catch(() => { throw new Error(uncertain) })

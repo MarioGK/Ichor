@@ -12,7 +12,6 @@ export function InboxPriority({ projects, priorities, connected }: Props) {
   return <>
     <Button kind="quiet" size="sm" className="ib-priority" aria-haspopup="dialog" aria-expanded={open}
       onClick={e => {
-        // Touch browsers may leave focus on the previous control. The sheet restores this trigger.
         e.currentTarget.focus({ preventScroll: true })
         setOpen(true)
       }}>Project priorities</Button>

@@ -1,8 +1,3 @@
-/**
- * Git on own servers: one command at a time per repository, under flock, never in the container and never on a rented machine.
- * Projects always require a fresh fetch; the God's own folder can still read its last known state when offline.
- * Read-only inspection uses `gitRead()` on the same clone without taking the lock or fetching unless a needed commit is missing.
- */
 import { disconnectedOnlyAgent, worker } from "./server-role.ts"
 import { createHash } from "node:crypto"
 import { allowed, run, type Ran } from "./servers.ts"
@@ -23,8 +18,6 @@ exec 9>"$d.lock"; flock -w 200 9
 ${STRUCTURE}
 cd "$d"; [ "$(git config remote.origin.url)" = "$URL" ] || git remote set-url origin "$URL"; git merge --abort 2>/dev/null || true; git reset -q --hard 2>/dev/null || true; git fetch -q --prune origin
 `
-// A reverse apply writes an index and temporary objects. Keep them out of every persistent checkout.
-// The outer trap survives the analysis script's own EXIT trap and early exits.
 const PREVIEW = GIT_ENV + `scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 reference=()
@@ -126,17 +119,12 @@ export type HomeGit = Ran & {
   server?: string
 }
 export type GitReadOpts = {
-  /** Inspection must leave even a missing local clone untouched. */
   noFetch?: boolean
-  /** Commits or refs that must exist in the clone before running `script`. If any is missing, fetches once via `git()`. */
   need?: string[]
-  /** Timeout in milliseconds (capped at 20,000 ms). */
   ms?: number
-  /** Repository id or descriptor when targeting an additional workspace repository. */
   repo?: string | WorkspaceRepo
 }
 
-/** Deterministic folder name under $HOME/ichor/git for a home repository address. */
 export const homeDirId = (url: string) =>
   `home-${createHash("sha256").update(url).digest("hex").slice(0, 16)}`
 
@@ -150,11 +138,6 @@ function pickOwnServer(key: string, filter?: (s: Server) => boolean): { server: 
   return { err: filter ? "No own server that this workspace may use answers." : "No own server answers." }
 }
 
-/**
- * Git on an own server that answers, one command at a time for each project. Ichor itself holds no code.
- * Only what is pushed counts, so each step may be repeated on another server. `ready` is false when it never got to the step.
- * `may` is asked when its turn in the queue has come: a pause meanwhile stops it.
- */
 export function git(p: Project, script: string, env: Record<string, string> = {}, disposable = false, repo?: string | WorkspaceRepo, may?: () => boolean): Promise<Git> {
   const t = repoTarget(p, repo)
   const next = (queues.get(t.id) ?? Promise.resolve()).then(async (): Promise<Git> => {
@@ -173,11 +156,6 @@ export function git(p: Project, script: string, env: Record<string, string> = {}
   return next
 }
 
-/**
- * Git for the God's own folder on an own server (never rented, never in the container), under the same flock.
- * When fetch fails on an existing clone, `ready` is still true and `offline` gives the reason so reads still work.
- * Never force-pushes.
- */
 export function homeGit(
   url: string,
   script: string,
@@ -218,8 +196,6 @@ export function homeGit(
   queues.set(key, next.catch(() => {}))
   return next
 }
-
-// --- Read-only Git on the same own-server clone: no lock, no reset, no fetch unless a needed commit is missing ---
 
 const MAX_READS = 3
 const READ_TIMEOUT_MS = 20_000
@@ -268,11 +244,6 @@ function afterReady(raw: string): { ready: boolean; body: string } {
 
 const MISSING_GIT_ERR = /\b(?:bad object|unknown revision|not a valid object name|bad revision|invalid object name)\b/i
 
-/**
- * Read-only Git on an own server's clone ($HOME/ichor/git/<id>): takes no lock, resets nothing, and does not fetch.
- * Only when the clone or a needed commit is missing (`opts.need`, missing clone, or git reports a missing object/revision),
- * fetches once via `git()` and reads again. Never runs on a rented machine. At most 3 concurrent reads per project, 20s timeout.
- */
 export async function gitRead(p: Project, script: string, env: Record<string, string> = {}, opts: GitReadOpts = {}): Promise<Git> {
   const timeoutMs = Math.min(Math.max(1_000, opts.ms ?? READ_TIMEOUT_MS), READ_TIMEOUT_MS)
   const need = (opts.need ?? []).filter(Boolean).join("\n")

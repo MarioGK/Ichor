@@ -2,7 +2,6 @@ import { recoveryCandidates } from "./schedule-recovery.ts"
 import { get } from "./store.ts"
 import type { Routine } from "./types.ts"
 
-/** Newest first. Keep settlement ownership on the original attempt, even after a partial Take back. */
 export function threadEvidence(list: Routine[], limit: number) {
   const keep = new Set(list.slice(0, limit).map(r => r.id))
   for (const r of list) {
@@ -11,7 +10,6 @@ export function threadEvidence(list: Routine[], limit: number) {
       if (r.state === "running" && r.resumes) keep.add(r.resumes)
     }
   }
-  // The scheduler dispatches only one wait at a time. Other eligible slots still own progress.
   for (const { id, source } of recoveryCandidates()) if (id === "threads") keep.add(source.id)
 
   const slots = new Set<number>()
@@ -26,12 +24,10 @@ export function threadEvidence(list: Routine[], limit: number) {
   for (const r of list) {
     if (!keep.has(r.id) || r.state === "done" || r.state === "undone") continue
     slots.add(r.slot ?? r.at)
-    // Dropping the record that superseded a retained wait can resurrect it.
     if (success && success.at > r.at) keep.add(success.id)
     if (!r.manual && timed && (timed.slot ?? timed.at) > (r.slot ?? r.at)) keep.add(timed.id)
   }
 
-  // Retain the slot outcome and both failures that close its retry budget, not every deploy pause.
   const latest = new Set<number>()
   const failures = new Map<number, number>()
   for (const r of list) {

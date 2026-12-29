@@ -1,6 +1,5 @@
 import type { ActionWhat } from "./status.ts"
 
-/** A snapshot at acceptance. Later changes to People must not rewrite history. */
 export type DecisionActor = {
   id: string
   name: string

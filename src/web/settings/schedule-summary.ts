@@ -11,7 +11,6 @@ export type ScheduleAttention = {
 
 export type ScheduleSummaryLive = Pick<State, "me" | "state" | "schedule" | "routine" | "project">
 
-/** Summarizes the three built-in schedules using failure before retry and workspace waits. */
 export function scheduleAttention(
   live: Pick<State, "me" | "schedule" | "routine" | "project">,
 ): ScheduleAttention | undefined {

@@ -22,8 +22,6 @@ function question(m: Message) {
     !m.questChat && !m.notice && !m.todos && !ownerOnlyMessage(m)
 }
 
-// No awaits between this check and wish's idempotent write. Shared answers keep
-// their existing settlement record. A personal reply settles by author and time.
 export function acceptConversationReply(me: Me, ask: Message, projectAnswerTo: string | undefined) {
   if (!question(ask)) return projectAnswerTo ? { projectAnswerTo } : undefined
   const actor = live(me.session)
@@ -48,8 +46,6 @@ function status(m: Message) {
   return response?.from === "god" && response.project === m.project
 }
 
-// Index the full store, independent of the page being projected. An implicit
-// settlement can block a later explicit answer but can never receive credit.
 function history() {
   const messages = all("message")
   const byId = new Map(messages.map(m => [m.id, m]))
@@ -103,8 +99,6 @@ function firstAnswer(ask: Message) {
   return first
 }
 
-/** Read only authoritative messages. Historical roles need evidence from the
- * accepted relationship, never a guess based on today's project grants. */
 function acceptedPair(input: Message) {
   if (!input.re?.message || input.from !== "you") return
   const m = get("message", input.id)
@@ -122,7 +116,6 @@ function acceptedPair(input: Message) {
   return { m, ask }
 }
 
-/** An explicit historical settlement can survive a missing account or display snapshot. */
 export function historicalReply(input: Message): boolean {
   const pair = acceptedPair(input)
   return !!pair && !pair.m.conversationAnswer && (pair.m.projectAnswerTo === pair.ask.id || pair.m.became?.kind === "answer")

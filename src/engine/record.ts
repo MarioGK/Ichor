@@ -1,4 +1,3 @@
-/** Every change of a quest is stored here, together with what happened and when. */
 import { wakeEngine } from "../hear.ts"
 import { clearFirstClaim } from "../servers.ts"
 import { openWait } from "../status.ts"
@@ -37,7 +36,6 @@ export function happened(q: Quest | undefined, ...added: Event[]): Happened[] {
   return [...(q?.events ?? []), ...next].slice(-EVENTS)
 }
 
-/** Whatever clears or replaces `why` clears `wants` too, unless the new wait sets it; ending a wait clears `wait`. */
 export function writeQuest(now: Kept, change: Partial<Kept>, ...events: Event[]): Kept {
   let next: Partial<Kept> = "why" in change && !("wants" in change) ? { wants: undefined, ...change } : change
   const endsWait = ("why" in change && !change.why)
@@ -70,17 +68,12 @@ export function writeQuest(now: Kept, change: Partial<Kept>, ...events: Event[])
       }
     }
   }
-  // Re-enter through the normal queue so admission, locks and owner decisions still apply.
-  // A log line, load update or new wait reason alone must never start a polling loop.
   if (saved.state !== now.state || (saved.priority ?? "normal") !== (now.priority ?? "normal")
-    // A short turn may already have finished before its thread was saved.
-    // Observe it once now, then rely on normal end notifications and polling.
     || events.some(e => e.what === "done" || e.what === "leader" || e.what === "begun" || e.what === "judge")
     || (saved.state === "judging" && (saved.commit !== now.commit || saved.provedCommit !== now.provedCommit))) wakeEngine()
   return saved
 }
 
-/** A step only writes while the quest is as it found it: what a person did meanwhile stays. */
 export function move(from: Quest, change: Partial<Kept>, ...events: Event[]): Kept | undefined {
   const now = fresh(from)
   if (now?.state !== from.state) return
@@ -92,7 +85,6 @@ export function record(q: Quest, ...events: Event[]) {
   if (now && events.length) save("quest", { ...now, events: happened(now, ...events) } as Kept)
 }
 
-/** Words of the owner that went to one agent only stand with the quest too. */
 export function keepWords(id: string, text: string) {
   const q = get("quest", id) as Kept | undefined, last = q?.events?.at(-1), why = clean(text, 300)
   if (!q) return
@@ -107,7 +99,6 @@ export function keepWords(id: string, text: string) {
   if (words !== q.words || last?.what !== "added" || last.why !== why) writeQuest(q, { words, ...(wordsCut !== undefined && { wordsCut }) }, { what: "added", why })
 }
 
-/** Records a preparing step before git or agent startup, avoiding duplicates and leaving open waits untouched. */
 export function stepEvent(q: Quest | string, step: StepKind, n?: number) {
   const now = typeof q === "string" ? get("quest", q) as Kept | undefined : fresh(q)
   if (!now || openWait(now).open) return

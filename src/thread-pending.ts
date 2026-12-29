@@ -1,7 +1,3 @@
-/**
- * What a restart must not lose while threads are cleared: the thread about to be settled is written down first
- * (`pendingThread` for schedules, `lifecyclePending` for concurrent quest work), and counted as cleared only once its server says so.
- */
 import { all, automationPaused, confirmWrite, get, manualOnly, newId, remove, save } from "./store.ts"
 import * as t3 from "./t3.ts"
 import type { Routine } from "./types.ts"
@@ -18,7 +14,6 @@ const host = (server: string) => {
 }
 const same = (a: Item | undefined, b: Item) => !!a && a.thread === b.thread && host(a.server) === host(b.server)
 
-/** Drops the intent of `item` from a record, if that is the one it still holds. */
 function forget(id: string, item: Item) {
   const r = record(id)
   if (!r || !same(r.pendingThread, item)) return
@@ -26,7 +21,6 @@ function forget(id: string, item: Item) {
   save("routine", rest)
 }
 
-/** Counts `item` as cleared by this record, once, and drops its intent in the same write. */
 function confirm(id: string, item: Item) {
   const r = record(id)
   if (!r) return
@@ -39,7 +33,6 @@ function confirm(id: string, item: Item) {
   })
 }
 
-/** Asks the server of a thread. A thread that is gone cannot be brought back, so it counts as not cleared. */
 async function ask(item: Item, strict = false): Promise<"settled" | "open" | "unknown"> {
   const s = get("server", item.server)
   if (!s?.on || s.rented || s.agent?.revoked || (strict && s.load?.online === false)) return "unknown"
@@ -88,8 +81,6 @@ export async function withQuestThread<T>(server: string, thread: string, work: (
 const intents = (r?: Routine) => r?.lifecyclePending ?? (r?.pendingThread ? [r.pendingThread] : [])
 const pendingFor = (item: Item) => all("routine").find(r => intents(r).some(x => same(x, item)))
 
-// One durable document per burst. Removing an intent and adding its receipt is one write,
-// even when several servers answer out of order.
 function finishQuest(id: string, item: Item, settled: boolean) {
   const r = record(id)
   if (!r?.lifecyclePending?.includes(item)) return
@@ -143,7 +134,6 @@ export async function reconcileAll(): Promise<void> {
   await recoverQuestThreads()
 }
 
-/** Caller holds the physical thread guard through inspection and submission. */
 export async function settleQuestThread(item: Item, valid: () => boolean): Promise<{ ok: boolean; why?: string; unsure?: boolean }> {
   const machine = host(item.server)
   const joined = get("server", item.server)?.agent?.joined
@@ -161,8 +151,6 @@ export async function settleQuestThread(item: Item, valid: () => boolean): Promi
     const state = await resolveIntent(pending.id, prior)
     if (pendingFor(item)) return { ok: false, unsure: true }
     if (state === "settled") return { ok: true }
-    // Do not act on a view captured before the outcome of an older write
-    // was known. The next normal pass must recheck activity and ownership.
     return { ok: false, why: "Thread needs a fresh inspection." }
   }
   const history = () => all("routine").filter(r => r.kind === "threads" && r.state !== "undone")
@@ -191,7 +179,6 @@ export async function settleQuestThread(item: Item, valid: () => boolean): Promi
       await confirmWrite("routine", r.id)
       return { ok: true }
     }
-    // Even a missing thread counts as success to settle(), but cannot be restored.
     const state = await ask(item, true)
     if (state === "unknown") return { ok: false, unsure: true, why: res.why }
     finishQuest(r.id, item, state === "settled")
@@ -202,10 +189,6 @@ export async function settleQuestThread(item: Item, valid: () => boolean): Promi
   }
 }
 
-/**
- * Record the intent before the final safety checks. A skipped candidate releases
- * only its own intent. Once submitted, only a server answer can release it.
- */
 export async function prepareSettlement(id: string, item: Item) {
   const unlock = await acquire(item.server, item.thread)
   try {
@@ -213,7 +196,6 @@ export async function prepareSettlement(id: string, item: Item) {
     if (other) await resolveIntent(other.id, intents(other).find(x => same(x, item))!)
     const recorded = all("routine").some(r => r.lifecyclePending && r.state !== "undone" && r.threads?.some(x => same(x, item)))
     const blocked = !!pendingFor(item) || (recorded && await ask(item, true) !== "open")
-    // Never persist a second intent for an already claimed identity, even briefly.
     if (blocked) return {
       item,
       [Symbol.dispose]: unlock,

@@ -11,17 +11,11 @@ const LOCAL_DT = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/
 const MAX_EPOCH = 8_640_000_000_000_000
 const pad2 = (n: number) => String(n).padStart(2, "0")
 
-/** Format an epoch timestamp as YYYY-MM-DDTHH:mm in the device local time zone. */
 export function toLocalDateTimeInput(at: number): string {
   const d = new Date(at)
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`
 }
 
-/**
- * Parse a local YYYY-MM-DDTHH:mm string, rejecting malformed, past, impossible, out-of-range
- * and DST spring-forward gap times. For repeated local times during a DST fall-back,
- * JavaScript resolves to the first (earlier) local occurrence.
- */
 export function parseLocalDateTime(
   value: string,
   now: number,
@@ -34,7 +28,6 @@ export function parseLocalDateTime(
   const hour = Number(match[4])
   const minute = Number(match[5])
   const d = new Date(year, month - 1, day, hour, minute, 0, 0)
-  // Round-trip equality rejects impossible calendar dates and DST spring-forward gaps.
   if (
     d.getFullYear() !== year
     || d.getMonth() !== month - 1
@@ -51,7 +44,6 @@ export function parseLocalDateTime(
   return { ok: true, until }
 }
 
-/** Localized return date and time for a saved snooze reminder. */
 export function formatReturnTime(until: number): string {
   return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(until)
 }

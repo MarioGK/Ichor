@@ -1,10 +1,3 @@
-/**
- * Closed, positive safety rules and verifiable owner evidence lookup for automatic answer repeats.
- * Only one versioned, bounded, non-destructive decision is permitted: `report-layout-v1`.
- * Fails closed on missing authentication, wrong scope, near matches, changed choices/order,
- * extra parts/effects, conflicts, revocations, stale/pending/offline folder state, or ambiguity.
- * No fuzzy matching, risk keyword list, default-safe branch, or model call.
- */
 import { secretQuestion } from "./ask-risk.ts"
 import { peekInstructions } from "./home.ts"
 import {
@@ -36,11 +29,9 @@ const ALLOWED_QUESTION_KEYS = new Set([
 ])
 const ALLOWED_PART_KEYS = new Set(["text", "choices", "multi"])
 
-/** Canonical room-safe reason text; never contains private source content, paths, hashes, or receipt IDs. */
 export const repeatReason = (answer: ReportLayoutAnswer): string =>
   `You already chose ${answer} for progress reports.`
 
-/** Formats the exact structured owner instruction accepted in memory or folder instructions. */
 export function formatOwnerRule(x: {
   scope: string
   answer: ReportLayoutAnswer
@@ -53,7 +44,6 @@ export function formatOwnerRule(x: {
   return `${RULE_PREFIX} decision=${decision} scope=${x.scope} answer=${x.answer}`
 }
 
-/** Formats an explicit revocation line for a scope. */
 export function formatOwnerRevoke(scope: string): string {
   if (!isValidScope(scope)) throw new Error(`Invalid scope: ${scope}`)
   return `${RULE_PREFIX} decision=${DECISION_ID} scope=${scope} answer=ask`
@@ -71,7 +61,6 @@ export type ParsedOwnerRule = {
   answer: ReportLayoutAnswer | "ask"
 }
 
-/** Strictly parses one exact owner rule line. Rejects extra text, fields, versions, or non-literal answers. */
 export function parseOwnerRule(line: string): ParsedOwnerRule | undefined {
   const trimmed = line.trim()
   const m = EXACT_RULE_RE.exec(trimmed)
@@ -83,7 +72,6 @@ export function parseOwnerRule(line: string): ParsedOwnerRule | undefined {
   }
 }
 
-/** True only when the scope explicitly applies to `(projectId, questId)`. */
 export function scopeApplies(scope: string, projectId: string, questId: string, allowGlobal: boolean): boolean {
   if (scope === "global") return allowGlobal
   if (scope === `project:${projectId}`) return true
@@ -91,12 +79,10 @@ export function scopeApplies(scope: string, projectId: string, questId: string, 
   return false
 }
 
-/** True only for a literal allowed answer (`"List"` or `"Table"`). */
 export function isLiteralLayoutAnswer(answer: unknown): answer is ReportLayoutAnswer {
   return answer === "List" || answer === "Table"
 }
 
-/** True only when `parts` is the exact single-select `report-layout-v1` question with exact choice order. */
 export function isExactReportLayoutParts(parts: readonly QuestionPart[] | undefined): boolean {
   if (!Array.isArray(parts) || parts.length !== 1) return false
   const p = parts[0]
@@ -110,7 +96,6 @@ export function isExactReportLayoutParts(parts: readonly QuestionPart[] | undefi
   return p.choices[0] === REPORT_LAYOUT_CHOICES[0] && p.choices[1] === REPORT_LAYOUT_CHOICES[1]
 }
 
-/** True only when a question strictly matches the single bounded, non-destructive `report-layout-v1` decision. */
 export function isBoundedDecision(q: Question | undefined): boolean {
   if (!q || typeof q !== "object" || Array.isArray(q)) return false
   for (const k of Object.keys(q)) {
@@ -123,10 +108,6 @@ export function isBoundedDecision(q: Question | undefined): boolean {
   return isExactReportLayoutParts(q.parts)
 }
 
-/**
- * Checks whether a parsed raw ask JSON block is lossless and exact for `report-layout-v1`:
- * no duplicate choices, no extra keys/effects, no clipping, no secret flag, explicit single-select.
- */
 export function isLosslessReportLayoutAsk(raw: unknown): boolean {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false
   const rec = raw as Record<string, unknown>
@@ -147,10 +128,6 @@ export function isLosslessReportLayoutAsk(raw: unknown): boolean {
   return p.choices[0] === "List" && p.choices[1] === "Table"
 }
 
-/**
- * Server-owned delivery instruction strictly bounding the effect of an accepted automatic repeat
- * to presentation of an in-memory progress report.
- */
 export function formatRepeatForAgent(evidence: RepeatEvidence): string {
   if (evidence.version !== EVIDENCE_VERSION || evidence.decision !== DECISION_ID || !isLiteralLayoutAnswer(evidence.answer)) {
     throw new Error("Invalid repeat evidence.")
@@ -162,7 +139,6 @@ export function formatRepeatForAgent(evidence: RepeatEvidence): string {
   ].join("\n")
 }
 
-/** Exact equality across every field, part, choice order, and selection mode of RepeatEvidence. */
 export function sameEvidence(a: RepeatEvidence, b: RepeatEvidence): boolean {
   if (!a || !b) return false
   if (a.version !== b.version) return false
@@ -195,10 +171,9 @@ type Candidate = {
   revision: string
   scope: string
   answer: ReportLayoutAnswer
-  rank: number // smaller wins when all candidates agree
+  rank: number
 }
 
-/** Checks a text blob (memory entry or instruction file) for exact owner rules, conflicts, or revocations. */
 function scanTextRules(x: {
   text: string
   source: "memory" | "folder"
@@ -219,7 +194,6 @@ function scanTextRules(x: {
     matchedAny = true
     const parsed = parseOwnerRule(line)
     if (!parsed) {
-      // Malformed, extra fields, wrong version, free-form text, or tampered rule line.
       blocked = true
       continue
     }
@@ -229,7 +203,6 @@ function scanTextRules(x: {
     }
     if (!scopeApplies(parsed.scope, x.projectId, x.questId, x.allowGlobal)) continue
     if (parsed.answer === "ask") {
-      // Explicit owner revocation for an applicable scope.
       blocked = true
       continue
     }
@@ -253,16 +226,10 @@ function scanTextRules(x: {
     })
   }
 
-  // If a memory entry mentions the marker without a valid line at all, fail closed.
   if (matchedAny && !candidates.length && blocked) return { blocked: true, candidates: [] }
   return { blocked, candidates }
 }
 
-/**
- * Evaluates all applicable authoritative sources for a candidate question draft.
- * Re-reads current project, quest, memory, and folder state on every call.
- * Returns RepeatEvidence only when unique, consistent, verified owner evidence exists.
- */
 export function repeatEvidenceForDraft(quest: Quest, question: Question): RepeatEvidence | undefined {
   const q = get("quest", quest.id)
   if (!q || q.project !== quest.project || q.state === "delivered" || q.state === "stopped") return undefined
@@ -274,19 +241,16 @@ export function repeatEvidenceForDraft(quest: Quest, question: Question): Repeat
   const candidates: Candidate[] = []
   let blocked = false
 
-  // 1. Same-quest prior authenticated owner answers (never chain automatic answers).
   for (const prior of q.questions ?? []) {
     if (prior.id === question.id) continue
     if (prior.state !== "answered") continue
     if (!isExactReportLayoutParts(prior.parts)) continue
     if (prior.kind !== "asked" || prior.about !== "other" || prior.secret || secretQuestion(prior)) continue
     if (prior.repeat && !prior.correction) {
-      // Automatic repeat never creates evidence for another repeat.
       continue
     }
     const v = verifiedQuestAnswer(q.id, prior.id)
     if (!v) {
-      // Prior matching answer lacks verifiable owner authority -> ambiguous/unverified.
       blocked = true
       continue
     }
@@ -304,7 +268,6 @@ export function repeatEvidenceForDraft(quest: Quest, question: Question): Repeat
     })
   }
 
-  // 2. Workspace memory entries backed by authenticated owner receipts for exact current ID and text.
   for (const entry of project.memory ?? []) {
     if (!entry || typeof entry.text !== "string") continue
     const res = scanTextRules({
@@ -320,7 +283,6 @@ export function repeatEvidenceForDraft(quest: Quest, question: Question): Repeat
     candidates.push(...res.candidates)
   }
 
-  // 3. Folder instructions via src/home.ts: reject pending, offline, or unloaded state to guarantee freshness.
   const peek = peekInstructions(project)
   if (peek.state === "pending" || peek.state === "offline" || peek.state === "unloaded") {
     return undefined
@@ -352,13 +314,11 @@ export function repeatEvidenceForDraft(quest: Quest, question: Question): Repeat
 
   if (blocked || candidates.length === 0) return undefined
 
-  // All applicable verified evidence must agree on the exact same literal answer.
   const firstAnswer = candidates[0]!.answer
   for (const c of candidates) {
     if (c.answer !== firstAnswer) return undefined
   }
 
-  // Pick deterministically by specificity rank, then sourceId.
   candidates.sort((a, b) => a.rank - b.rank || a.sourceId.localeCompare(b.sourceId))
   const best = candidates[0]!
 
@@ -377,10 +337,6 @@ export function repeatEvidenceForDraft(quest: Quest, question: Question): Repeat
   }
 }
 
-/**
- * Returns verifiable RepeatEvidence for `(questId, questionId)` by re-reading live records,
- * or undefined whenever any requirement fails.
- */
 export function repeatEvidence(questId: string, questionId: string): RepeatEvidence | undefined {
   const q = get("quest", questId)
   if (!q) return undefined

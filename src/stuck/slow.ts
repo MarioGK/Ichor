@@ -1,6 +1,3 @@
-/**
- * Slow-step and silent-end watching, plus asynchronous execution of pending slow-case decisions.
- */
 import { preparationWait } from "./preparation.ts"
 import { technicalRecovery } from "./technical.ts"
 import { recoverProvider } from "../engine/provider-recovery.ts"
@@ -32,12 +29,9 @@ import {
 } from "./shared.ts"
 import { dropQuestCase, ensureCaseWakeNote, fallbackAsk } from "./tick.ts"
 
-// --- Slow-step watching & async execution ---
-
 let lastSlowLookAt = 0
 const usualCache = new Map<string, { at: number; map: Partial<Record<SlowKind, UsualSample | undefined>> }>()
 
-/** Resets the slow-watch throttle and usual-time cache (for trials/tests). */
 export function resetSlowWatch() {
   lastSlowLookAt = 0
   usualCache.clear()
@@ -49,7 +43,6 @@ const stopRetry = new Map<string, number>()
 const sameRun = (a: Run | undefined, b: Run) => !!a && a.server === b.server && a.thread === b.thread
 const withStopping = (q: Quest, r: Run): Run[] => [...(q.stopping ?? []).filter(x => !sameRun(x, r)), r]
 
-/** Stops replaced agents until their server confirms it, also after a restart. */
 function drainStopping(questId: string) {
   for (const r of get("quest", questId)?.stopping ?? []) {
     const key = `${r.server}\0${r.thread}`
@@ -64,7 +57,6 @@ function drainStopping(questId: string) {
       const q = get("quest", questId)
       return !!q && [q.leader, q.judge, q.short?.by, ...tasksOf(q).flatMap(t => [t.run, t.check])].some(x => sameRun(x, r) && x!.ended === undefined)
     }
-    // A step can take the same thread up again. Then it is not stopped.
     if (inUse() || !get("server", r.server)) { forget(); continue }
     stopBusy.add(key)
     const settled = (res: { ok: boolean }) => {
@@ -72,7 +64,6 @@ function drainStopping(questId: string) {
       if (res.ok) forget()
       else stopRetry.set(key, Date.now() + slowTiming.stopRetryMs)
     }
-    // Written down first: a crash must not leave an agent that nobody stops.
     void confirmWrite("quest", questId).then(() => {
       if (inUse()) { stopBusy.delete(key); return }
       return t3.stop(r, settled)
@@ -103,17 +94,11 @@ const withGoOnOf = (q: Quest, c: QuestHelpCase) => {
   return goOn && { goOn }
 }
 
-/** Has its own id, so that the outcome can still be told under the id of the wake. */
 function saveUnread(q: Quest, n: number, text: string) {
   const id = `unread-${q.id}-${n}`
   if (!get("message", id)) save("message", { id, project: q.project, from: "god", quest: q.id, asks: false, text: cutWord(text, FIX_LINE_MAX), at: Date.now() })
 }
 
-/**
- * Carries out a stored slow-case decision asynchronously:
- * re-reads signs of life right now, never stops a step that still shows life or is unknown,
- * parks and restarts quiet tasks (or restarts quiet Leader/Angel/check), and writes chat after acting.
- */
 export async function executeSlowPending(questId: string, forwardLive?: LiveForward) {
   const q0 = get("quest", questId) as Kept | undefined
   const p0 = q0 && get("project", q0.project)
@@ -140,8 +125,6 @@ export async function executeSlowPending(questId: string, forwardLive?: LiveForw
     return
   }
 
-  // Not reading the worker proves nothing. The decision stays and is tried again, except that
-  // the owner's words can already go to an agent that answers.
   if (quiet === "unknown" && !(pending.do === "owner" && life.threadAt !== undefined)) {
     const unread = (cur.help.pending.unread ?? 0) + 1
     if (unread === 3) saveUnread(cur, pending.n, `Quest ${cur.n}: Ichor cannot check ${stepSubject(cur, hCase)} yet. The decision is kept and tried again.`)
@@ -180,7 +163,6 @@ export async function executeSlowPending(questId: string, forwardLive?: LiveForw
     }
   }
 
-  // 1. Quiet builders share the same preservation claim as provider recovery.
   if (hCase.step === "build" || hCase.step === "repair") {
     const t = tasksOf(cur).find(x => x.n === hCase.n) as KeptTask | undefined
     if (!t || t.state !== "running" || !t.run || t.run.ended !== undefined || t.run.thread !== hCase.thread) {
@@ -223,7 +205,6 @@ export async function executeSlowPending(questId: string, forwardLive?: LiveForw
     return
   }
 
-  // 2. Plan (Leader)
   if (hCase.step === "plan") {
     if (cur.state !== "planning" || !cur.leader || cur.leader.ended !== undefined || cur.leader.thread !== hCase.thread) {
       dropQuestCase(cur, "The step moved on")
@@ -255,7 +236,6 @@ export async function executeSlowPending(questId: string, forwardLive?: LiveForw
     return
   }
 
-  // 3. Judge (Angel or short check)
   if (hCase.step === "judge") {
     if (cur.state !== "judging" || !cur.judge || cur.judge.ended !== undefined || cur.judge.thread !== hCase.thread) {
       dropQuestCase(cur, "The step moved on")
@@ -292,7 +272,6 @@ export async function executeSlowPending(questId: string, forwardLive?: LiveForw
     return
   }
 
-  // 4. Task helper check
   if (hCase.step === "check") {
     const t = tasksOf(cur).find(x => x.n === hCase.n) as KeptTask | undefined
     if (cur.state !== "working" || !t || t.state !== "running" || !t.check || t.check.ended !== undefined || t.check.thread !== hCase.thread) {
@@ -300,7 +279,6 @@ export async function executeSlowPending(questId: string, forwardLive?: LiveForw
       return
     }
     const oldRun = t.check
-    // Written first. If Ichor ends here, the check still counts as in use and is not stopped.
     save("quest", { ...cur, stopping: withStopping(cur, oldRun) })
     save("task", { ...t, check: undefined } as KeptTask)
     const addText = pending.text.trim()
@@ -327,10 +305,6 @@ export async function executeSlowPending(questId: string, forwardLive?: LiveForw
   }
 }
 
-/**
- * Immediately opens a `what: "twice"` case in one write with `quest.looked` when `endedTwice()` finds
- * an unseen key on an open quest that has no active case yet.
- */
 export function maybeOpenTwiceCase(
   questId: string,
   hint?: { step: EndedStep; n?: number; run?: Run },
@@ -363,7 +337,6 @@ export function maybeOpenTwiceCase(
   }
   const nextHelp = onQuestCase(cur, hCase)
   const nextLooked = [...(cur.looked ?? []), picked.key].slice(-50)
-  // Save help.case and looked in the SAME write so a restart never wakes twice for this case.
   const saved = save("quest", { ...cur, help: nextHelp, looked: nextLooked }) as Kept
   if (!technicalRecovery(saved)) ensureCaseWakeNote(p, saved, nextHelp, hCase)
   return true
@@ -380,7 +353,6 @@ export function executeTwiceSmaller(questId: string) {
     dropQuestCase(cur, "The step moved on")
     return
   }
-  // Wait until no other task of the quest is running.
   if (tasksOf(cur).some(t => t.state === "running")) return
   const rKey = caseReasonKey(hCase)
   const base = clearedCaseHelp(cur.help)!
@@ -403,12 +375,6 @@ export function executeTwiceSmaller(questId: string) {
   })
 }
 
-/**
- * Lightweight tick hook for slow-step and silent-end watching:
- * - Always advances existing active cases (drop moved-on, run stored pending decisions, ensure wake note).
- * - Immediately opens unseen ended-twice cases without waiting for the 60s slow-watch interval.
- * - Scans open quests for new slow steps at most once every `slowTiming.lookMs` (60s), caching usual times for `slowTiming.cacheMs` (10m).
- */
 export function slowWatchTick(
   runAsync: (key: string, fn: () => Promise<void>) => void,
   forwardLive?: LiveForward,
@@ -417,7 +383,6 @@ export function slowWatchTick(
 
   for (const q of allQuests) if (q.stopping?.length) drainStopping(q.id)
 
-  // 1. Handle quests that already have an active case (cheap in-memory checks).
   for (const q of allQuests) {
     if (q.state === "stuck" || !q.help?.case) continue
     const p = get("project", q.project)
@@ -453,13 +418,11 @@ export function slowWatchTick(
 
   if (!slowHelp.on) return
 
-  // 2. Check open quests for unseen ended-twice cases immediately (no 60s wait).
   for (const q of allQuests) {
     if (!OPEN_CASE_STATES.has(q.state)) continue
     maybeOpenTwiceCase(q.id)
   }
 
-  // 3. Scan open quests for new slow steps at most once every slowTiming.lookMs.
   const now = Date.now()
   if (now - lastSlowLookAt < slowTiming.lookMs) return
   lastSlowLookAt = now
@@ -497,7 +460,6 @@ export function slowWatchTick(
     if (preparationWait(cur, hCase)) continue
     const nextHelp = onQuestCase(cur, hCase)
     const nextLooked = [...(cur.looked ?? []).filter(k => k !== picked.key), picked.key].slice(-50)
-    // Save help.case and looked in the SAME write so a restart never wakes twice for this case.
     const saved = save("quest", { ...cur, help: nextHelp, looked: nextLooked }) as Kept
     ensureCaseWakeNote(p, saved, nextHelp, hCase)
   }

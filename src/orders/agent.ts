@@ -1,4 +1,3 @@
-/** Orders of the page: agent. */
 import * as v from "valibot"
 import type { Orders } from "../orders.ts"
 import * as agents from "../agents.ts"

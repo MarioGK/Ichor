@@ -37,7 +37,6 @@ function safe(text: string) {
   return !/\(hidden\)|\[redacted\]|•{3,}/i.test(text) && !looksSecret(text)
 }
 
-// Also protect the ordinary message hit for a reply to a credential request.
 export function restrictedReply(reply: Message, ask: Message) {
   if (!safe(reply.text) || !safe(ask.text) || asksForSecret(ask.text)) return true
   if (!ask.question) return false
@@ -46,8 +45,6 @@ export function restrictedReply(reply: Message, ask: Message) {
   return !x || secretQuestion(x)
 }
 
-/** Inputs are scoped by search and already projected for members. Only project
- * owner documents that could actually contain an accepted decision. */
 export function journal(s: Seen | undefined, quests: Map<string, Quest>, tasks: Task[], replies: Message[], emit: (e: Entry) => void) {
   const ids = new Set<string>()
   function add(id: string, project: string, q: Quest | undefined, title: string, body: string,
@@ -78,8 +75,6 @@ export function journal(s: Seen | undefined, quests: Map<string, Quest>, tasks: 
       const automatic = x.by === "god"
       const reason = automatic && x.why && safe(x.why) ? x.why : undefined
       const history = x.answerAttribution ?? []
-      // Verification can skip a damaged last receipt while retaining earlier
-      // snapshots. Never attach the replacement text to the last survivor.
       const last = (original.answerActions?.length || 1) - 1
       const indices: number[] = []
       if (history.length && history.length !== last + 1) verifiedAnswerAttribution(source, original, indices)
@@ -125,8 +120,6 @@ export function journal(s: Seen | undefined, quests: Map<string, Quest>, tasks: 
     const ask = m.re?.message && visible(m.re.message, project)
     if (!ask || !ask.asks || restrictedReply(m, ask)) continue
     if (!actor) {
-      // A member projection deliberately omits the shared settlement pointer.
-      // Consult it only for verification, after both messages pass visibility.
       const stored = get("message", m.id)
       if (!stored || !historicalReply(stored)) continue
     }

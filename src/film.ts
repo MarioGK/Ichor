@@ -1,9 +1,3 @@
-/**
- * Server-side video film handling:
- * - `handleFilm(r, me, id)`: POST /media/<id>/film (stills, optional WAV sound parts, transcription, idempotent replace).
- * - `bringFilm(s, doc, maxBytes)`: copies video (if within size limit), ordered stills, and words.txt in one `run()` call
- *   and formats prompt lines for agents.
- */
 import * as access from "./access.ts"
 import type { Me } from "./auth.ts"
 import { bytesReader, probeVideo } from "./film-probe.ts"
@@ -51,7 +45,6 @@ function pruneBatches() {
 
 const wrong = (status: number, why: string) => Response.json({ wrong: why }, { status })
 
-/** Reads a request body while enforcing `maxBytes` on every chunk, never buffering past the limit. */
 async function readLimited(r: Request, maxBytes: number, tooBigMsg: string): Promise<Uint8Array> {
   const cl = Number(r.headers.get("content-length") ?? 0)
   if (Number.isFinite(cl) && cl > maxBytes) throw new FilmTooBig(tooBigMsg)
@@ -76,7 +69,6 @@ function pad2(n: number): string {
   return String(Math.max(0, Math.floor(n))).padStart(2, "0")
 }
 
-/** Formats seconds as `00m02s` (or `01h02m03s`) for still filenames. */
 export function stillStamp(seconds: number): string {
   const total = Math.max(0, Math.round(seconds))
   const h = Math.floor(total / 3600)
@@ -85,7 +77,6 @@ export function stillStamp(seconds: number): string {
   return h > 0 ? `${pad2(h)}h${pad2(m)}m${pad2(s)}s` : `${pad2(m)}m${pad2(s)}s`
 }
 
-/** Formats seconds for human/agent reading (e.g. `0:02.2`, `1:05`, `1:01:02`). */
 export function formatTime(seconds: number): string {
   const clamped = Math.max(0, seconds)
   const whole = Math.floor(clamped)
@@ -124,7 +115,6 @@ export type FilmHandlerOpts = {
   directAudioLimit?: number
 }
 
-/** Checks that `me` uploaded `id`, may still read it, still belongs to its workspace, and that `id` is a video. */
 function authorizeVideo(me: Me, id: string): Media | Response {
   const video = shared.mayRead(me, id)
   if (!video) return wrong(404, "Nothing here.")
@@ -139,14 +129,6 @@ function authorizeVideo(me: Me, id: string): Media | Response {
   return video
 }
 
-/**
- * Handles `POST /media/<id>/film`:
- * - With `?part=N&of=M&batch=B`: streams and validates one WAV sound part (at most 25 MB), transcribes it
- *   directly from bytes without storing a sound document, and remembers the result under `(me, id, batch)`.
- * - Without `?part`: streams and validates up to 8 JPEG stills (each <= 1 MB by content) with strictly rising
- *   finite times, finishes transcription (from sound batch or directly from stored MP4/WebM <= 25 MB),
- *   replaces any previous `film` cleanly (deleting old still docs and files), and returns the updated Media doc.
- */
 export async function handleFilm(r: Request, me: Me, id: string, opts: FilmHandlerOpts = {}): Promise<Response> {
   try {
     const checked = authorizeVideo(me, id)
@@ -220,7 +202,6 @@ async function handleFilmCommit(r: Request, me: Me, video: Media, opts: FilmHand
     return wrong(400, "Send stills and details as multipart form data.")
   }
 
-  // Enforce total size WHILE reading chunks, never after buffering unbounded data.
   const rawBody = await readLimited(r, MAX_FILM_BODY, "The video stills are too large.")
   let form: FormData
   try {
@@ -240,7 +221,6 @@ async function handleFilmCommit(r: Request, me: Me, video: Media, opts: FilmHand
     return wrong(400, "Invalid video details.")
   }
 
-  // Validate stills: at most 8, each <= 1 MB, and strictly JPEG by content.
   const stillEntries = form.getAll("still")
   if (stillEntries.length > MAX_STILLS) return wrong(400, `At most ${MAX_STILLS} stills are allowed.`)
 
@@ -295,7 +275,6 @@ async function handleFilmCommit(r: Request, me: Me, video: Media, opts: FilmHand
     }
   }
 
-  // Transcribe either from uploaded sound parts or directly from the stored video (MP4/WebM <= 25 MB).
   let words = ""
   const silent = meta.silent === true
   const batchId = typeof meta.batch === "string" ? meta.batch : undefined
@@ -318,7 +297,6 @@ async function handleFilmCommit(r: Request, me: Me, video: Media, opts: FilmHand
       if (stored && stored.bytes.length <= directLimit) {
         const probe = await probeVideo(bytesReader(stored.bytes))
         if (probe.audio === "none") {
-          // Confirmed no sound track from the stored container itself: not an error.
         } else if (probe.audio === "corrupt") {
           if (!missing.length) pushUnique(missing, "The sound could not be read from the video.")
         } else if (!speech()) {
@@ -340,7 +318,6 @@ async function handleFilmCommit(r: Request, me: Me, video: Media, opts: FilmHand
     }
   }
 
-  // Store new stills via keep() with the video's project and `of`.
   const storedStills: { id: string; at: number }[] = []
   try {
     for (let i = 0; i < stillBytes.length; i++) {
@@ -374,13 +351,10 @@ async function handleFilmCommit(r: Request, me: Me, video: Media, opts: FilmHand
   }
   const updated = save("media", { ...current, film }) as Media
 
-  // Remove old stills so retries replace cleanly and leave no duplicate files or documents.
   for (const oldId of oldStillIds) await drop(oldId).catch(() => {})
 
   return Response.json(updated)
 }
-
-// --- Copying a video with its stills and words to an agent server in one run() ---
 
 const COPY_MANY = `set -e
 umask 077
@@ -407,10 +381,6 @@ function shortenPromptWords(words: string): string {
   return `${(sp > PROMPT_WORDS_LIMIT * 0.7 ? head.slice(0, sp) : head).trimEnd()}…`
 }
 
-/**
- * Copies a video (when within `maxBytes`), its ordered stills, and its transcript text file
- * to `s` in ONE `run()` call, and returns the formatted lines for the agent prompt.
- */
 export async function bringFilm(s: Server, doc: Media, maxBytes: number, runFn: typeof run = run): Promise<string> {
   const name = safeFilename(doc.name)
   const film = doc.film

@@ -1,5 +1,3 @@
-/** Loads file summaries for uncommitted running-builder worktree views (`open-<n>`). */
-
 import { createHash, randomBytes } from "node:crypto"
 import { repoTarget } from "../repos.ts"
 import { run } from "../servers.ts"
@@ -22,8 +20,6 @@ import {
   type FullSummary,
   type TaskDoc,
 } from "./types.ts"
-
-// --- Summary loading: uncommitted worktree view (`open-<n>`) ---
 
 const OPEN_SUMMARY_SCRIPT = WORKTREE_LOCATE + `
 W=$(mktemp -d)
@@ -480,7 +476,6 @@ export async function loadOpenSummary(
     ...(total > files.length ? { more: true } : {}),
   }
   const full: FullSummary = { summary, entries, byShown }
-  // Remember briefly for immediate /file, /text, /image calls using this mark.
   cache.set(`sum:${questId}:${view}:${mark}`, full, Buffer.byteLength(JSON.stringify(summary)) + entries.length * 160)
   return full
 }

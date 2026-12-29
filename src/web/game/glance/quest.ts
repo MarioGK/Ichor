@@ -1,4 +1,3 @@
-// --- QuestGlance cache, ETA cache, and projection ---
 import { estimateEta, etaModel, type EtaModel } from "../../../eta.ts"
 import type { ModelNames } from "../../../model-words.ts"
 import { lookOnly } from "../../../status.ts"
@@ -120,8 +119,6 @@ export function questGlanceInternal(
   if (looks && q.state === "delivered") state = "Answered"
   if (looks && state === "Being built") state = "Looking"
   const doing = buildDoing(q, qTasks, an, leader, { live, archived, guest })
-  // Collapsed rows only read progress and active workers. Build the details
-  // once on first use, using this projection's immutable inputs.
   let left: Line[] | undefined
   let done: Line[] | undefined
   let stats: QuestGlance["stats"] | undefined
@@ -158,7 +155,6 @@ export function questGlanceInternal(
   return value
 }
 
-/** Projects one Quest into a QuestGlance. Returns the same object when inputs did not change. */
 export function questGlance(q: Quest, ctx: QuestGlanceCtx): QuestGlance {
   const now = ctx.now ?? Date.now()
   const guest = !!ctx.guest

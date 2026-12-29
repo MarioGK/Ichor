@@ -1,5 +1,3 @@
-/** Match one open workshop to each waiting release in age order. A flexible
- * project can move to another eligible server, but can never lose its turn. */
 export function matchWorkshops(candidates: ReadonlyMap<string, readonly string[]>) {
   const held = new Map<string, string>()
   function place(project: string, seen: Set<string>): boolean {

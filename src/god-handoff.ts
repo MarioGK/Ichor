@@ -3,8 +3,6 @@ import { get, save } from "./store.ts"
 import { listThreads, threadBranch } from "./t3.ts"
 import type { Project, Server } from "./types.ts"
 
-/** A native T3 handoff gives the conversation a new ID but keeps its Git branch.
- * Do not adopt a different conversation with the same title, or overwrite a newer turn. */
 export async function adoptGodHandoff(s: Server, p: Project) {
   if (!forGods(s) || !s.on || p.archived || p.reading?.length) return
   for (const lane of ["god", "memberGod"] as const) {

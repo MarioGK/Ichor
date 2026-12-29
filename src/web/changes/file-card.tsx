@@ -1,7 +1,3 @@
-/**
- * Single changed-file card with header, fold controls, image/binary/hidden/large placeholders,
- * and lazy @pierre/diffs parts.
- */
 import type { MutableRefObject } from "react"
 import { Button } from "../game/kit.tsx"
 import {

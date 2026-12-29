@@ -1,4 +1,3 @@
-/** Account controls and stored limits inspected by God and MCP, independent of the Settings screens. */
 import type { Place, SettingMetadata, Who } from "./setting-metadata.ts"
 
 function about(item: string, name: string, what: string, words: string, who: Who = "all"): SettingMetadata {
@@ -9,7 +8,6 @@ function rent(place: Place, item: string, name: string, what: string, words: str
   return { place, tab: "rent", tabName: "Rented machines", tabWho: "owner", item, name, what, words, who: "owner", help: what }
 }
 
-// Keep stable IDs for saved references and the protected order inventory. None of these rows creates a browser tab.
 export const serverSettings: readonly SettingMetadata[] = [
   about("version", "What is new", "The version of Ichor running now.", "release update version changes history"),
   about("data", "Where your data is", "The storage service in use.", "store terrascale database saved"),

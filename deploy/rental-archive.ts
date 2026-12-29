@@ -1,4 +1,3 @@
-/** One explicit owner order over the existing authenticated socket. No URL credentials, cookie files, raw page data or retries. */
 import { readFileSync } from "node:fs"
 import * as v from "valibot"
 import { approvalDigest, disk, hash, order, readProof, requireProof, snapshot, stamp, validateApproval } from "../src/rental-archive-proof.ts"

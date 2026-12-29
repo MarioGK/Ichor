@@ -21,8 +21,6 @@ export function inboxAccess(d: MomentDetail) {
   return !!project && hasInbox(live.me, [project])
 }
 
-// Prefer the destination captured at event time. A recovery transition can
-// reuse the stuck artwork without saying the quest is still stuck.
 export function inboxCaption(d: MomentDetail) {
   const { heading, body: caption } = captionParts(d)
   const state = heading ?? MOMENT_INFO[d.name].label

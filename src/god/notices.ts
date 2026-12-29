@@ -6,7 +6,6 @@ import { all, get } from "../store.ts"
 import type { Message, Project, RunTurn } from "../types.ts"
 import { heldWake, tag, todoOrigin, type Answer, type Note } from "./shared.ts"
 
-// The to-do scanner also finds this reply if we stop between close and settlement.
 export const noticeId = (source: string) => `reply-${source}-notice`
 
 function current(p: Project, m: Note, started: number) {
@@ -40,7 +39,6 @@ export function automaticNotice(p: Project, notes: Note[], turn: RunTurn, answer
       || (m.note !== "open" && m.became?.kind !== "answer")) return
     return { id, text: prior.text, notice: prior.notice }
   }
-  // A notice can stand alone, but never redirect an explicit classification.
   const { notice: raw, notes: named } = answer
   if (named !== undefined) {
     if (!Array.isArray(named) || named.length > 1) return

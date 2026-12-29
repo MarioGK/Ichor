@@ -1,4 +1,3 @@
-/** Says no to an order that somebody may not give. What each order needs stands in `rights.ts`. */
 import { projectRole } from "./access.ts"
 import { seen, seesServer } from "./member.ts"
 import { moves, MOVES, ORDERS, type OrderName, type Right } from "./rights.ts"
@@ -7,17 +6,14 @@ import { get } from "./store.ts"
 
 const no = (why: string): never => { throw new Error(why) }
 const ONLY = "Only the owner can do that."
-/** The same words for "not yours" and "not there", so that nobody can look for what others have. */
 const GONE = { project: "There is no such workspace.", quest: "There is no such quest.", leader: "There is no such Leader.", server: "There is no such server." } as const
 
-/** Throws when somebody who is not the owner may not do this. */
 export function allow(me: { id: string }, order: OrderName, x: Record<string, unknown>) {
   const right: Right = ORDERS[order]
   if (right.who === "all") return
   if (right.who === "owner") return no(ONLY)
   const { of, fields } = right, { gods } = seen(me)
   if (!gods.size) return no(ONLY)
-  // Another field is something that only the owner may change. It is refused, never quietly left out.
   if (Object.keys(x).some(k => !fields.includes(k))) return no(ONLY)
   const id = (v: unknown) => typeof v === "string" ? v : ""
   const mine = (project: string | undefined) => !!project && gods.has(project)
@@ -29,7 +25,6 @@ export function allow(me: { id: string }, order: OrderName, x: Record<string, un
     return
   }
   switch (of) {
-    // Without a name it would be a new one.
     case "project": return mine(id(x.project ?? x.id)) ? undefined : no(x.project === undefined && x.id === undefined ? ONLY : GONE.project)
     case "leader": return mine(get("leader", id(x.id))?.project) ? undefined : no(GONE.leader)
     case "server": {

@@ -1,4 +1,3 @@
-/** Suggestion card rendered in God chat and on the Schedules page when care proposes a change, rule edit, skill, or wish. */
 import { Button } from "./game/kit.tsx"
 import { useEffect, useState } from "react"
 import type { Message, Project, Suggest, Tier } from "../types.ts"

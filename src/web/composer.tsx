@@ -1,4 +1,3 @@
-/** Where a message is written: the text stays as a draft, files go up at once, and sending does not wait for them. */
 import { PlanOpen } from "./game/brainstorm-open.tsx"
 import { useAnswerState, type AnswerState } from "./game/answer-editor.ts"
 import { AnswerSuggestionControl, useSuggestionEdits, useSuggestionKey } from "./game/answer-suggestion.tsx"
@@ -29,7 +28,6 @@ type Box = { text: string; files: AttachFile[]; re?: DraftReply; queued: boolean
 export { addCite }
 export type { DraftCite, DraftReply, Target }
 
-// One box for each chat. It lives outside of the page, so uploads go on when somebody looks elsewhere.
 const boxes = new Map<string, Box>()
 const listeners = new Set<() => void>()
 const subscribe = (f: () => void) => (listeners.add(f), () => void listeners.delete(f))
@@ -69,7 +67,6 @@ function change(chat: string, x: Partial<Box>) {
   if (next.queued && next.files.every(f => f.ready)) sends.get(key)?.()
 }
 
-/** Sets or clears the chosen reply target for one chat, persisted per chat. */
 export function setReply(chat: string, re: DraftReply | undefined) {
   const id = re?.message
   const note = id && liveSnapshot().message.find(m => m.id === id)
@@ -79,7 +76,6 @@ export function setReply(chat: string, re: DraftReply | undefined) {
   change(chat, { re: parseDraftReply(re) })
 }
 
-/** Focuses this chat's writing box synchronously inside a user tap/key gesture (required for iOS keyboard). */
 export function focusComposer(chat: string): boolean {
   const el = fields.get(chat)
   if (!el || !document.contains(el)) return false
@@ -98,7 +94,6 @@ const addNotes = (chat: string, incoming: string[]) => {
   if (next !== cur) change(chat, { notes: next })
 }
 
-/** Starts an existing tray entry through look, prepare, resumable upload, and (for videos) stills and words. */
 function runAttach(
   chat: string,
   key: string,
@@ -123,7 +118,6 @@ function runAttach(
   patch(chat, key, { stop })
 }
 
-/** Runs one file through look, prepare, resumable upload, and (for videos) stills and words. */
 function upload(
   chat: string,
   target: Target,
@@ -229,7 +223,6 @@ function folderHooks(chat: string, target: Target): FolderHooks {
   }
 }
 
-/** Attaches a marked picture copy without resizing or re-encoding it again, with an optional quest prefix line. */
 export function attachMarked(chat: string, target: Target, file: File, opts?: { prefix?: string; open?: string }): true | string {
   const cur = box(chat)
   if (cur.files.length >= 10) return "A message takes 10 files at most. Remove one first."
@@ -295,7 +288,6 @@ export function Outbox({ chat, open, onEdit }: { chat: string; open: boolean; on
   </ul>
 }
 
-/** Adds shared text after any existing draft and starts uploading files for a chat, without sending. */
 export function fill(chat: string, target: Target, x: { text?: string; files?: File[] }) {
   const added = x.text?.trim() ?? ""
   if (added) {
@@ -350,8 +342,6 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
   const destination = target(b.text)
   const project = useProject(destination.project)
   const model = project?.models?.god?.trim()
-  // If the destination is still unknown,
-  // keep the sound until the server can decide how to deliver it.
   const recordingOnly = !project || !model || voiceDeliveryFor(project, model) === "audio"
   const activeVoice = useVoice(chat, meId)
   const canRecord = speech || recordingOnly || !!activeVoice?.recordingOnly
@@ -369,7 +359,6 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
   const { offer, inspect } = useMemo(() => {
     const resolve = (s: State) => b.re && replySuggestion(s, b.re, { project: projectId, questChat })
     const offer = held && resolve(held)
-    // Typing leaves the source documents alone. Recheck only when a new frame arrives.
     let last = held
     let current = offer
     function inspect(live: State): AnswerState {
@@ -388,8 +377,6 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
   const disabled = !offer || staleReply || !open || status !== "open" || composing || finishing || !!pending || b.queued ||
     !edit || (edit.action === "insert" && (edit.text === b.text || edit.text.length > 20_000))
 
-  // The answer view holds the original question. Check the live request and the
-  // actual writing box before taking a shortcut, even between React commits.
   const canInsert = (voiceBusy: boolean) => {
     const t = field.current
     if (disabled || voiceBusy || composingNow.current || !t?.isConnected || t.readOnly || t.disabled ||
@@ -443,7 +430,6 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
     }
   }, [chat])
 
-  // Show a finished recording in the tray at once after Stop, playable from the device before upload begins.
   useEffect(() => {
     if (!canRecord) return
     const cur = box(chat)
@@ -525,7 +511,6 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
     }
     localChatSend(chat)
     notifySent(chat, text)
-    // The previews of the browser end here; a file that comes back shows from the server.
     for (const f of now.files) if (f.preview) URL.revokeObjectURL(f.preview)
     clearCites(chat)
     change(chat, { text: "", files: [], re: undefined, queued: false, notes: [] })
@@ -534,7 +519,6 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
   const send = () => {
     field.current?.focus({ preventScroll: true })
     if (sendWhenSpoken(chat, takeId => {
-      // Upload progress and the recording itself may change while speech finishes.
       const keys = (draft: Box) => draft.files.filter(f => f.takeId !== takeId).map(f => f.key).join(",")
       const now = box(chat)
       return now.re === b.re && getDraftCites(chat) === cites && keys(now) === keys(b)
@@ -557,7 +541,6 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
     field.current?.focus()
   }
 
-  // Files can be pasted and dropped anywhere while the chat is open.
   useEffect(() => {
     let deep = 0
     const files = (e: DragEvent) => !!e.dataTransfer?.types.includes("Files")
@@ -708,7 +691,6 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
   </form>
 }
 
-/** Reader-scoped input and upload tray, without a Send callback or outbox entry. */
 export function usePlanInput(field: string) {
   const current = useSyncExternalStore(subscribe, () => box(field), () => box(field))
   const clear = () => {
@@ -727,22 +709,17 @@ export function usePlanInput(field: string) {
   }
 }
 
-// Until the first edit, chat already stores this wish. Keeping a second saved
-// copy would bring a sent wish back when Plan first opens for the next one.
-// Every edit replaces the box through change(), saving an independent draft.
 const planPreviews = new WeakSet<Box>()
 export function copyPlanInput(field: string, chat: string) {
   const dest = box(field), from = box(chat)
   if (!planPreviews.has(dest) && (dest.text || dest.files.length)) return
   if (from.re || from.queued || getDraftCites(chat).length || from.files.some(f => !f.ready)) return
-  // The original chat owns its preview URLs and any edits to that draft.
   const copy = { ...dest, text: from.text, files: from.files.map(({ preview, ...file }) => file) }
   planPreviews.add(copy)
   boxes.set(readerKey(field), copy)
   for (const f of listeners) f()
 }
 
-/** Read unsent plan input without mutating composer boxes or touching ordinary chat drafts. */
 export function peekPlanInput(field: string): { text: string; hasFiles: boolean } {
   const live = useLiveStore.getState()
   const key = readerKey(field, live.me?.id)
@@ -757,7 +734,6 @@ export function peekPlanInput(field: string): { text: string; hasFiles: boolean 
   return { text: draft.text, hasFiles }
 }
 
-/** Never erase edits, a reply or an unrelated wish on a different device. */
 export function clearPlannedWish(chat: string, text: string, media: string[]) {
   const from = box(chat)
   if (from.re || from.queued || getDraftCites(chat).length || from.text.trim() !== text || from.files.length !== media.length ||

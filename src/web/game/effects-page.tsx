@@ -1,4 +1,3 @@
-/** Every effect that was made: played by a tap, with where it is met and how often one really met it today. */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
 import type { Quest } from "../../types.ts"
 import { feel, MOMENTS, MOVE_FEELS, noteUserGesture, type MomentName, type MoveFeel } from "../effects.tsx"
@@ -22,7 +21,6 @@ import { injectStyleOnce } from "../style-once.ts"
 import chatCss from "./chat.css" with { type: "text" }
 import effectsPageCss from "./effects-page.css" with { type: "text" }
 
-// Thinking uses the actual chat dots even when Effects opens before the first chat.
 injectStyleOnce("chat", chatCss)
 injectStyleOnce("effects-page", effectsPageCss)
 
@@ -34,14 +32,12 @@ const WHY: Record<Missed, string> = {
   off: "effects are off",
 }
 
-/** How often each thing really happened today, from what the quests wrote down. */
 export function happenedToday(quests: readonly Pick<Quest, "events">[], now = Date.now()): Record<string, number> {
   const from = new Date(now).setHours(0, 0, 0, 0), n: Record<string, number> = {}
   for (const q of quests) for (const e of q.events ?? []) if (e.at >= from && e.at <= now) n[e.what] = (n[e.what] ?? 0) + 1
   return n
 }
 
-/** Why most of what was missed was missed. What happened while Ichor was closed is known only from the quests. */
 function reason(row: Met["moments"][MomentName], happened: number | undefined, where: string): string {
   if (!where) return "No page plays it yet"
   const seen = row?.seen ?? 0
@@ -53,7 +49,6 @@ function reason(row: Met["moments"][MomentName], happened: number | undefined, w
 
 const Play = () => <Icon name="play" size={18} className="fx-play" />
 
-/** The real piece of the page, small. It moves only while it is being played. */
 function Look({ look, on, turn }: { look: string; on: boolean; turn: number }) {
   const pieces: Record<string, ReactNode> = {
     pulse: <span className="gk-live-pulse" />,
@@ -109,7 +104,6 @@ export function EffectsPage() {
   const sequence = useMemo(() => buildPlayAllSequence(), [])
   const seen = MOMENTS.filter(m => today.moments[m.name]?.seen).length
   const plays = Object.values(today.moments).reduce((a, r) => a + r.seen, 0)
-  // Two moments can tell the same event, so events are counted by themselves.
   const events = [...new Set(MOMENTS.map(m => MOMENT_FACTS[m.name].event).filter(e => e !== undefined))].reduce((a, e) => a + (happened[e] ?? 0), 0)
 
   const clearTimers = useCallback(() => {

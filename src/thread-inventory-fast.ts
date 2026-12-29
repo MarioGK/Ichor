@@ -1,4 +1,3 @@
-/** Fast read-only SQLite thread inventory. Any failure returns `undefined` so callers fall back to `t3.listThreads`. */
 import { readFileSync } from "node:fs"
 import { repoTarget, type WorkspaceRepo } from "./repos.ts"
 import { run } from "./servers.ts"

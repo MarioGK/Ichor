@@ -12,7 +12,6 @@ class LostReply extends Error {}
 const waiting = new Map<string, (socket: object, reply: DeviceReply) => boolean>()
 const unavailable = () => new Error("Check this setting on the originating device in a private conversation.")
 
-/** The socket is supplied by the authenticated transport, never by the payload. */
 export function handleDeviceReply(socket: object, input: unknown): boolean {
   if (!input || typeof input !== "object" || Array.isArray(input)) return false
   if ((input as QuietReply).field === "quietHours") return quietReply(socket, input as QuietReply)
@@ -81,8 +80,6 @@ function bind(c: Context, field: DeviceField, value: DeviceValue) {
     field === "enter" || field === "read" ? { deviceStorage: raw } : { effects: raw })
 }
 
-// Keep comparison evidence out of JSON. A copied preview or an unsolicited
-// snapshot cannot arm an apply, even with a correctly guessed revision.
 const observations = new WeakMap<Context, Map<string, Answer>>()
 function writer(id: string, field: DeviceField): Writer {
   return {
@@ -114,8 +111,6 @@ function writer(id: string, field: DeviceField): Writer {
       const intent = deviceIntent(c, x)
       if (!intent || intent.field !== field) throw unavailable()
       const expected = deviceRevision(field, intent.value)
-      // A lost receipt never triggers another write. Only a fresh read of
-      // the requested value can settle an ambiguous delivery.
       if (before.value !== intent.value) {
         try { await connection.apply(before.revision, intent.value) }
         catch (error) {
@@ -124,8 +119,6 @@ function writer(id: string, field: DeviceField): Writer {
       }
       const verified = await connection.read()
       if (verified.revision !== expected) throw unavailable()
-      // The journal can track a private receipt revision. This marker is
-      // never a substitute for reading the browser on the next operation.
       privateTable("admin_device").set(c.device + "." + field, { operation: verified.operation, at: Date.now() })
     },
     inverse(before) { return { id, value: before.value } },

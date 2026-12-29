@@ -3,7 +3,6 @@ import { createStore, useStore, type StoreApi } from "zustand"
 import { isOwner } from "../../rights.ts"
 import { holds, liveSnapshot, onLive } from "../live.ts"
 
-// Only an opaque visit id goes into history. Drafts and review choices stay in this tab's memory.
 type Fields = Record<string, unknown>
 const createFields = () => createStore<Fields>(() => ({}))
 const Visit = createContext<StoreApi<Fields> | undefined>(undefined)
@@ -37,7 +36,6 @@ export function Unfinished({ children, scope }: { children: ReactNode; scope?: s
   return <Visit.Provider value={visit.store}>{children}</Visit.Provider>
 }
 
-/** Late save replies update the same draft even after the page has been reopened. */
 export function useUnfinished<T>(key: string, initial: T | (() => T)) {
   const visit = useContext(Visit)
   const [store] = useState(() => visit ?? createFields())

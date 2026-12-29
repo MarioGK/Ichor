@@ -1,4 +1,3 @@
-/** Registers the service worker quietly and lets notification clicks navigate an open tab. */
 import { emitJump } from "./game/search-state.ts"
 import { goAddress } from "./where.ts"
 

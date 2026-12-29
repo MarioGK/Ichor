@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Does every tool of the machine answer? Runs on a rented machine, needs no key, takes seconds. One line each: name, tab, version, tab, ok or what is wrong.
-# Seven sequential version checks and the 90 s agent check must fit the outer 240 s deadline.
 t() {
   local name=$1 want=$2 out status=ok; shift 2
   out=$(timeout -k 2 15 "$@" 2>&1 </dev/null) || { printf '%s\t\tdoes not run (exit %s)\n' "$name" "$?"; return; }
@@ -16,7 +14,6 @@ w=$(mktemp -d) || exit 1; trap 'rm -rf "$w"' EXIT; cd "$w" || exit 1
 ( t ".NET" "" dotnet --version; t Aspire "" aspire --version ) >./7 & ( t Go "" go version; t Rust "" rustc --version; t Cargo "" cargo --version; t "C (gcc)" "" gcc --version; t Clang "" clang --version; t CMake "" cmake --version ) >./8 &
 ( t Python "" python3 --version; t uv "" uv --version; t ripgrep "" rg --version; t fd "" fd --version; t jq "" jq --version; t SQLite "" sqlite3 --version; t Mergiraf "" mergiraf --version ) >./9 &
 ( t ShellCheck "" shellcheck --version; t shfmt "" shfmt --version; t Gitleaks "" gitleaks version; t OpenTofu "" tofu --version; t Mailpit "" mailpit version --no-release-check; t "NATS server" "" nats-server --version; t Tailscale "" tailscale version ) >a &
-# A page is drawn, and its letters have the width that they have on our servers.
 ( b=$(ls -d "${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"/chromium_headless_shell-*/chrome*/*headless?shell 2>/dev/null | tail -1); echo '<body style="margin:0;background:#123"><b id=x style="font:40px monospace">Ichor 37</b><script>document.title=x.offsetWidth</script>' > p.html
   t "Browser (Chromium)" "" "$b" --version
   timeout 25 "$b" --no-sandbox --screenshot=p.png --window-size=400,200 "file://$w/p.html" >/dev/null 2>&1; [ "$(file -b --mime-type p.png 2>/dev/null)" = image/png ] && s=ok || s="draws nothing"; printf 'Picture of a page\t%s\t%s\n' "$(stat -c %s p.png 2>/dev/null) bytes" "$s"

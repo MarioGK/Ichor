@@ -1,4 +1,3 @@
-/** Bundles Ichor's web page and the @pierre/diffs syntax worker for production and development. */
 import type { BunPlugin } from "bun"
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { dirname, join, relative, resolve } from "node:path"
@@ -30,15 +29,10 @@ function builtContentType(path: string, type: string): string {
 }
 
 export type BundleOptions = {
-  /** In development Bun serves the page with hot reload, so only the worker is bundled. */
   dev?: boolean
-  /** HTML entry to bundle in production. Defaults to src/web/index.html. */
   entry?: string
-  /** Whether to minify outputs. Defaults to !dev. */
   minify?: boolean
-  /** Directory for a persisted production web bundle. Defaults to ICHOR_DIST or <repo>/.dist. */
   distDir?: string
-  /** Skip reading from distDir and force a fresh build. */
   fresh?: boolean
 }
 
@@ -183,14 +177,12 @@ async function saveDiffWorkerCache(
     try {
       renameSync(tmp, dir)
     } catch {
-      // Another process populated the cache concurrently.
       if (!existsSync(join(dir, "manifest.json"))) {
         rmSync(dir, { recursive: true, force: true })
         renameSync(tmp, dir)
       }
     }
   } catch {
-    // Cache write failure is non-fatal; the in-memory bundle is still valid.
   } finally {
     rmSync(tmp, { recursive: true, force: true })
   }
@@ -373,11 +365,6 @@ async function persistDistBundle(
   }
 }
 
-/**
- * Bundles the production web app + diff worker and writes them atomically to `distDir`
- * so subsequent `bundleWeb({ dev: false })` calls (e.g., `deploy/starts.ts` and `src/main.ts`)
- * load straight from disk without re-running `Bun.build()`.
- */
 export async function writeWebBundle(distDir?: string, options: BundleOptions = {}): Promise<{ distDir: string; fileCount: number; manifest: DistManifest }> {
   const target = resolve(distDir || options.distDir || process.env.ICHOR_DIST || DEFAULT_DIST)
   const minify = options.minify ?? true
@@ -413,12 +400,6 @@ const WASM_STUB = [
 const THEMES_STUB = `export const themes = { getTheme: () => undefined };\n`
 const PATCHES_SHIM = `export { createTwoFilesPatch, diffChars, diffWordsWithSpace } from "diff";\n`
 
-/**
- * Omits unused WebAssembly modules (@pierre/highlights, shiki/wasm, shiki/engine/oniguruma,
- * @pierre/patches -> pure JS diff), unused bundled themes, and unused Shiki languages.
- * The worker never resolves languages itself (the main thread resolves and sends them),
- * so its build drops shiki/langs altogether.
- */
 function trimDiffsPlugin(forWorker: boolean): BunPlugin {
   const langsModule = forWorker ? `export const bundledLanguages = {};\n` : shikiLangsSource()
   return {
@@ -444,10 +425,6 @@ function failIfBroken(what: string, result: Awaited<ReturnType<typeof Bun.build>
   throw new Error(`Failed to bundle ${what}:\n${msg}`)
 }
 
-/**
- * Bundles Ichor's page (production only) and the same-origin @pierre/diffs module worker
- * (production and development). Returns a Map of URL path -> { body, cache } ready for src/main.ts.
- */
 export async function bundleWeb(options: BundleOptions = {}): Promise<Map<string, BundledFile>> {
   const dev = !!options.dev
   const minify = options.minify ?? !dev
@@ -460,10 +437,6 @@ export async function bundleWeb(options: BundleOptions = {}): Promise<Map<string
     if (cached) return cached
   }
 
-  // In test runs without an explicit ICHOR_DIST/distDir, share an integrity-verified
-  // production bundle across test processes so direct src/main.ts and bundleWeb() tests
-  // avoid rebuilding all 270+ assets on every process start. Production and deploy/starts.ts
-  // (where ICHOR_TEST is unset) and explicit fresh:true checks are never affected.
   const useTestCache = process.env.ICHOR_TEST === "1" && !dev && isDefaultEntry && !options.fresh && !options.distDir && !process.env.ICHOR_DIST
   const testFp = useTestCache ? sourceFingerprint() : undefined
   const testCacheBase = useTestCache ? join(cacheRoot(), "ichor-web-dist") : undefined
@@ -572,7 +545,6 @@ export async function bundleWeb(options: BundleOptions = {}): Promise<Map<string
         try { if (Date.now() - statSync(p).mtimeMs > 3 * 86_400_000) rmSync(p, { recursive: true, force: true }) } catch {}
       }
     } catch {
-      // Cache persistence is non-fatal; the freshly built in-memory bundle is still valid.
     }
   }
 

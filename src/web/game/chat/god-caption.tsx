@@ -1,8 +1,3 @@
-/**
- * Dismissible quest update for workspace God chat only: Fold into header (A, default)
- * or Side flag (E, per-user preference). Both float below the header so the composer,
- * scroll anchor, focus, draft, selection, and navigation stay put.
- */
 import {
   useEffect,
   useId,
@@ -160,8 +155,6 @@ function keepComposerFocus(e: MouseEvent<HTMLButtonElement>) {
 
 export function GodCaptionView({ projectId, workspace }: { projectId: string; workspace: string }) {
   const slotRef = useRef<HTMLDivElement>(null)
-  // The header has a different layout. Retain the untransformed flag footprint
-  // while it is there so a scroll can restore it without a trial render.
   const flagWidth = useRef(0)
   const [crowdedId, setCrowdedId] = useState<number>()
   const [exitingId, setExitingId] = useState<number>()
@@ -197,7 +190,6 @@ export function GodCaptionView({ projectId, workspace }: { projectId: string; wo
 
   const active = strength !== "none" && snap && snap.project === projectId ? snap : null
 
-  // Cancel any pending exit animation if a new arrival replaces the old identity.
   useEffect(() => {
     if (exitingId !== undefined && active?.id !== exitingId) {
       clearTimeout(exitTimer.current)
@@ -237,16 +229,11 @@ export function GodCaptionView({ projectId, workspace }: { projectId: string; wo
     }, EXIT_MS)
   }
 
-  // The queue publishes phase changes, not animation frames. Resume from its
-  // foreground time on each change, without a second timer driving the fold.
   useLayoutEffect(() => {
     const line = countdown.current
     if (!active) return
-    // WebKit can suspend animation frames while the foreground clock runs.
-    // Sample the deadline on a timer so delayed ticks never accumulate drift.
     const remaining = Math.max(0, FOLD_MS - active.elapsedMs)
     let phase = deadline.current
-    // Preserve remaining time across crowding/resize without restarting elapsedMs.
     if (!phase || phase.id !== active.id || phase.elapsed !== active.elapsedMs || phase.paused !== active.paused) {
       phase = { id: active.id, elapsed: active.elapsedMs, paused: active.paused, end: performance.now() + remaining }
       deadline.current = phase
@@ -264,9 +251,6 @@ export function GodCaptionView({ projectId, workspace }: { projectId: string; wo
     return () => clearTimeout(timer)
   }, [active, still, crowded, mode, exiting])
 
-  // Measure both ends of the fold in viewport coordinates, keep folded header
-  // status compact only when text cannot fit, and keep observing available space
-  // while crowded so temporary fallback recovers once space returns.
   useLayoutEffect(() => {
     const slot = slotRef.current
     const card = slot?.querySelector<HTMLElement>(".god-cap")
@@ -294,8 +278,6 @@ export function GodCaptionView({ projectId, workspace }: { projectId: string; wo
       const right = Math.min(vvLeft + vvWidth - rightGutter, chatRect ? chatRect.right - rightGutter : vvLeft + vvWidth - rightGutter)
       const width = Math.max(0, right - left)
 
-      // The scrollport clips rows on both ends. Never walk past the
-      // composer or phone bar looking for another gap.
       const pane = stream?.getBoundingClientRect()
       top = Math.max(top, (pane?.top ?? vvTop) + (isFlag ? 12 : GUTTER_PX))
       let bottomLimit = Math.min(vvTop + vvHeight, pane?.bottom ?? Infinity)
@@ -307,7 +289,6 @@ export function GodCaptionView({ projectId, workspace }: { projectId: string; wo
         slot.style.setProperty("--god-cap-width", `${Math.round(width)}px`)
         if (mode === "flag") flagWidth.current = card.offsetWidth
       }
-      // Include the 5% slide overshoot, independent of the current animation frame.
       const footprint = isFlag
         ? Math.ceil(flagWidth.current * 1.05)
         : Math.min(width, 28 * parseFloat(getComputedStyle(document.documentElement).fontSize))
@@ -317,7 +298,6 @@ export function GodCaptionView({ projectId, workspace }: { projectId: string; wo
       ) ?? [], el => el.getBoundingClientRect())
         .filter(r => r.width && r.height && r.right > cardLeft && r.left < right && r.bottom > top && r.top < bottomLimit)
         .sort((a, b) => a.top - b.top)
-      // Floating details need a 48px row plus both borders at the .94 entrance scale.
       const minimum = active.expanded ? 50 : isFlag ? 46 : 72
       const gapBelow = GUTTER_PX
       for (const r of boxes) {
@@ -489,7 +469,6 @@ export function GodCaptionView({ projectId, workspace }: { projectId: string; wo
         try {
           e.currentTarget.setPointerCapture(e.pointerId)
         } catch {
-          // Pointer capture may be unavailable for synthetic events.
         }
       } else {
         return
@@ -559,7 +538,6 @@ export function GodCaptionView({ projectId, workspace }: { projectId: string; wo
         </span>
       )
     }
-    // Match the God in the workspace header without naming or leveling a Leader.
     return (
       <span className="god-cap-portrait" aria-hidden="true">
         <SigilFrame
@@ -575,7 +553,6 @@ export function GodCaptionView({ projectId, workspace }: { projectId: string; wo
 
   return (
     <>
-      {/* The shared caption log announces the full text once, independently of folds. */}
       <div ref={slotRef} className="god-cap-slot">
         {active && (
           <div

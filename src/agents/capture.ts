@@ -1,4 +1,3 @@
-/** Background transcript capture, retry queue, and 2-minute live refresh. */
 import { all, get, newId } from "../store.ts"
 import * as t3 from "../t3.ts"
 import { inferEndedState, saveProjectTurns, saveQuestAgents } from "./records.ts"
@@ -72,21 +71,18 @@ async function runQuestCapture(questId: string, thread: string): Promise<"done" 
   const ownerHashes = new Set(agent.said ?? [])
   const { transcript } = await buildTranscript(res.data, { isGod: false, ownerHashes, reduced: res.reduced })
 
-  // Refresh after async work
   const curQ = get("quest", questId)
   if (!curQ) return "done"
   const curAgents = [...((curQ.agents ?? []) as KeptAgent[])]
   const curIdx = curAgents.findIndex(a => a.thread === thread)
   if (curIdx < 0) return "done"
   let cur = curAgents[curIdx]!
-  // The engine writes down why an agent ended right after it ended.
   if (cur.state === "done" && cur.ended !== undefined && cur.capturedAt === undefined) {
     const end = inferEndedState(curQ, cur.role, cur.n, cur.started)
     if (end.state !== "done") curAgents[curIdx] = cur = { ...cur, ...end }
   }
 
   const id = cur.transcript ?? newId()
-  // Avoid redundant writes during live refreshes when nothing changed.
   const unchangedSize = cur.transcript === id && cur.size === transcript.size && Boolean(cur.cut) === Boolean(transcript.cut) && cur.state === "running"
   await writeTranscriptFile(id, transcript)
   const now = Date.now()
@@ -191,7 +187,6 @@ export async function drainQueue() {
   }
 }
 
-/** Schedules 2-minute live refreshes for running agents and drains pending capture retries. */
 export function agentsTick(now = Date.now()) {
   for (const q of all("quest")) {
     for (const a of (q.agents ?? []) as KeptAgent[]) {
@@ -218,7 +213,6 @@ export function agentsTick(now = Date.now()) {
   void drainQueue()
 }
 
-/** Test/trial helper: waits for queued transcript captures to finish. */
 export async function flushCaptures(ms = 10_000): Promise<void> {
   for (const end = Date.now() + ms; Date.now() < end;) {
     void drainQueue()

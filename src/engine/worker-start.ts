@@ -36,7 +36,6 @@ export type WorkerStart = Pick<Run, "server" | "model" | "here" | "picked" | "we
   fields?: Selection
 }
 
-// Model, host, title and current permissions are deliberately absent from this key.
 export function attemptKey(q: Kept, t?: KeptTask) {
   return JSON.stringify([q.project, q.id, q.starts ?? 0, t
     ? [t.id, t.role, t.tries, t.run?.thread, t.branchRetry ?? 0] : "leader"])
@@ -64,8 +63,6 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
   const unchanged = () => task() === expected && current()
   function eligible(s: Server, model: string) {
     const project = get("project", p.id), server = get("server", s.id)
-    // Placement already counted the reservation. Recheck the measurement
-    // without charging the last available slot for this start a second time.
     if (!project || !server?.on || originOf(server, p) !== originOf(s, p)) return false
     const load = crowd(server.id, q.id)
     return room(server, q.id, { ...load, memoryPending: Math.max(0, load.memoryPending - 1) }) > 0
@@ -85,7 +82,6 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
       ...(t?.role === "scout" && pending()?.phase === "submit" && { scoutQueuedAt: Date.now() }) } }) }
     const part = task(), now = quest()
     if (part) {
-      // Only our own intent writes may advance the queued task snapshot.
       const next = save("task", { ...part, ...update, ...(siblingCancelled && { siblingCancelled }) } as KeptTask)
       if (part === expected) expected = next
     } else if (!t && now) save("quest", { ...now, ...update } as Kept)
@@ -141,8 +137,6 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
     }
     const cancel = (beforeSend = false) => {
       if (!owns()) return
-      // Publish the positive cancellation evidence atomically with the clear.
-      // A refusal, an interrupted transport or a replaced intent cannot mint it.
       const proved = confirmed && beforeSend && (!submitted || stoppedByGuard) && t?.parked?.siblingMerge &&
         record.phase === "submit" && task() === expected
       write(undefined, false, proved ? record.token : undefined)
@@ -173,13 +167,10 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
       }
       if (record.phase || pending() || !guard()) throw new t3.SendCancelled("The worker assignment changed.")
       if (t?.providerRecovery) {
-        // Pickup and prompt preparation can outlive a change of ownership.
         const report = await reconcileWriter(p, quest()!, t, "inspect")
         if (report.state !== "clear") throw new t3.SendCancelled(report.why)
         confirmCommand = report.confirmCommand
         const saved = t.parked?.snapshot ?? t.providerRecovery.saved
-        // A sleeping worker cannot report a live run ID. Use the same verified
-        // receipt as pickup, then recheck the revision after persisting intent.
         const verified = !saved || report.evidence.some(e => e.thread === t.run?.thread && e.saved === saved &&
           (e.status === "asleep" ? t.parked?.verifyTerminal && e.active === false && e.server === t.run.server &&
             e.branch === t.run.branch && e.started === t.run.started && savedCopy(p, t) === saved
@@ -238,8 +229,6 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
     return { guard, valid, beforeLookup, beforeSubmit, cancel, uncertain, submitted: () => submitted, token: record.token,
       refuseRetiredSibling: () => {
         if (!sibling?.retired || !submitted || !owns()) return false
-        // A definite no-thread refusal ends this placement round. Charge
-        // another placement to the same recovery budget, never a fresh key.
         write(undefined, true)
         return true
       },
@@ -250,7 +239,6 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
 
 export type WorkerSlot = ReturnType<typeof workerSlot>
 
-// A slower read must never overrule a newer probe of the same intent.
 const probes = new WeakMap<WorkerStart, symbol>()
 const PROBE_BACKOFF_MS = [2_000, 5_000, 15_000, 30_000, 60_000] as const
 type ProbeBackoff = { repairs: number; step: number; nextAt: number }
@@ -285,15 +273,11 @@ export async function recoverWorker(p: Project, q: Kept, record: WorkerStart, t?
   if (!saved) return wait
   if (record.key !== attemptKey(q, t) || JSON.stringify(saved) !== JSON.stringify(record)) return wait
   const repairs = slot.repairs()
-  // Another candidate can still be in flight when a question arrives on the
-  // parked thread. Recheck immediately before consuming any unsent retry.
   const heldPickup = () => {
     if (saved.phase !== "lookup" || !t?.parked || !t.providerRecovery?.saved) return false
     const latest = get("quest", q.id) as Kept | undefined
     return !latest || latest.wait?.owner || !slot.unchanged() || !pickupAllowed(latest, t)
   }
-  // The lookup phase is stored only by a launch that was never submitted. When its
-  // server is gone there is nothing to adopt, so another server may take the work.
   if (saved.phase === "lookup" && saved.origin && saved.lookupReceipt === lookupReceipt(saved) && !t?.collisionRetry &&
       slot.current() && (sourceGone({ server: saved.server, started: Infinity }) || (server && saved.origin !== originOf(server, p)))) {
     if (repairs + (t && repairReceipt(t) ? t.providerRecovery!.attempts : 0) >= 3)
@@ -327,7 +311,6 @@ export async function recoverWorker(p: Project, q: Kept, record: WorkerStart, t?
   }
   if (t?.parked?.ownedMerge && run && saved.phase !== "submit")
     return { wait: "An existing launch cannot belong to this unsent repair.", cause: "owner", owner: true }
-  // A replacement intent is adoption-only, even if its lookup is empty.
   if (t?.collisionRetry && (saved.phase !== "submit" || !run)) {
     if (run === undefined) recordProbeBackoff(q, saved, repairs, Date.now())
     else probeBackoffs.delete(saved)

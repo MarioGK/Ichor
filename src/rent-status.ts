@@ -1,4 +1,3 @@
-/** Short, read-only snapshots for routine rental polling. Only busy can take the fast path. */
 import { readFileSync } from "node:fs"
 import { run } from "./servers.ts"
 import { get, listen } from "./store.ts"
@@ -37,7 +36,6 @@ function awake(s: Server) {
   return !!(s.on && s.rented?.instance && s.rented.state === "awake")
 }
 
-// Round-robin by instance, FIFO within each worker. Blocked work holds no global slot.
 function limit(perInstance: number, now: () => number) {
   const active = new Map<string, number>()
   const waiting = new Map<string, Set<() => void>>()
@@ -206,7 +204,6 @@ export const pollRental = createRentalPoller({
   },
 })
 
-// Sleep and wake can retain both the instance and its original creation time.
 listen(c => {
   if (c.kind !== "server") return
   if ("gone" in c) pollRental.invalidate(c.gone)

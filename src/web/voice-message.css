@@ -1,6 +1,3 @@
-/* Voice message and sound attachment player, waveform seek bar, folded words, and model delivery line.
- * Dark-only: uses strictly the tokens from style.css. */
-
 .vm-audio {
   position: absolute;
   width: 0;
@@ -9,8 +6,6 @@
   pointer-events: none;
   overflow: hidden;
 }
-
-/* --- Player core (used in tray, chat, and quest page) --- */
 
 .vm-player {
   position: relative;
@@ -78,8 +73,6 @@
   gap: var(--space-half);
 }
 
-/* Seek slider: at least 44px tall touch target, touch-action: none for smooth thumb scrubbing */
-
 .vm-slider {
   position: relative;
   display: flex;
@@ -100,8 +93,6 @@
   outline: 2px solid var(--bright);
   outline-offset: 1px;
 }
-
-/* Waveform from peaks */
 
 .vm-peaks {
   display: flex;
@@ -124,8 +115,6 @@
 .vm-bar[data-past="true"] {
   background: var(--bright);
 }
-
-/* Fallback plain progress line when no peaks are present */
 
 .vm-track {
   position: relative;
@@ -220,8 +209,6 @@
   overflow-wrap: anywhere;
 }
 
-/* --- Compact mode inside the composer tray --- */
-
 .tray.chip-tray > li.chip-sound {
   grid-column: 1 / -1;
   border-left-color: var(--blood);
@@ -276,8 +263,6 @@
   background: color-mix(in srgb, var(--ask) 10%, var(--plate));
 }
 
-/* --- Sound attachment card in chat & quest page --- */
-
 .vm-card {
   display: grid;
   gap: var(--space-1);
@@ -326,8 +311,6 @@
   margin-top: -2px;
 }
 
-/* Words below player (attached sound files & late transcription) */
-
 .vm-words-box {
   display: grid;
   gap: var(--space-1);
@@ -370,8 +353,6 @@
   overflow-wrap: anywhere;
 }
 
-/* One small delivery line below a message or quest file (Message.went / Run.went) */
-
 .vm-went {
   margin: 2px 0 0;
   font-size: var(--size-1);
@@ -379,8 +360,6 @@
   color: var(--dim);
   overflow-wrap: anywhere;
 }
-
-/* Recovery panel for failed or uncertain direct audio recordings */
 
 .vm-recovery {
   display: grid;
@@ -433,8 +412,6 @@
   min-height: var(--tap);
   min-width: var(--tap);
 }
-
-/* --- Narrow phone & touch adjustments --- */
 
 @media (max-width: 759px), (pointer: coarse) {
   .vm-card {

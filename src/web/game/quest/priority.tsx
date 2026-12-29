@@ -1,4 +1,3 @@
-/** Accessible quest priority display for owner views (never exposes private reasons or invents defaults for restricted viewers). */
 import type { Quest, QuestPriority } from "../../../types.ts"
 import { Tag } from "../kit.tsx"
 import type { Tone } from "../types.ts"
@@ -14,7 +13,6 @@ export const DEFAULT_PRIORITY_REASON = "Default priority. Starts after higher-pr
 const MISSING_PRIORITY_REASON = "Priority set without a reason."
 
 export function QuestPriorityLine({ q, restricted }: { q: Quest; restricted: boolean }) {
-  // Restricted viewers (guests and member-projected records with `q.may`) must never see private reasons or invented defaults.
   if (restricted || q.may !== undefined) return null
 
   const level: QuestPriority = q.priority ?? "normal"

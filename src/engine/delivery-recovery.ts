@@ -12,7 +12,6 @@ import { recoverRelease } from "./release-inclusion.ts"
 import { currentTarget, releaseVersion } from "./release-version.ts"
 import { TOGETHER_MOST } from "./together.ts"
 
-/** A passed review alone can still be waiting for permission to push. */
 function attempted(q: Kept) {
   if (q.state !== "stuck" || !q.commit || q.reviewOnly || q.report || q.resuming || q.undo || q.broke || q.backWanted ||
       q.help?.case || q.help?.pending || q.questions?.some(x => x.state === "open")) return false
@@ -24,7 +23,6 @@ function attempted(q: Kept) {
     ["back", "stopped", "added", "begun", "again", "judge", "passed", "delivered", "large"].includes(e.what))
   if (last) return last.what === "pushing" || last.step === "send"
   if (q.pushed !== undefined) return true
-  // Older shared pushes can retain the send failure and tested range without the pushing event.
   return q.events?.findLast(e => e.what === "stuck")?.cause === "send" && q.passed === q.commit &&
     !!q.tested?.with.includes(q.n) && tasksOf(q).every(t => t.state === "done")
 }
@@ -34,8 +32,6 @@ const episode = (q: Kept) => q.outcomeId ?? q.commit!
 const pending = new Set<string>()
 export const checkingDelivery = (id: string) => pending.has(id)
 
-/** A bounded batch per workspace. Leave ordinary stuck help available between
- * checks, including when Git or the live address is unavailable. */
 export function recoveryBatch(quests: Kept[]) {
   const batches = new Map<string, Kept[]>()
   if (manualOnly || automationPaused) return batches
@@ -63,7 +59,6 @@ export async function recoverDeliveries(p: Project, batch: Kept[]) {
       if (!currentTarget(p) || fresh(q) !== q || hasLiveAgent(q, tasksOf(q))) continue
       const release = await recoverRelease(p, q)
       if (!release || !currentTarget(p) || fresh(q) !== q || trying.failed(p, release.commit)) continue
-      // A stale pass or tip can belong to work before the current attempt.
       if (q.commit !== release.commit && q.commit !== release.tip) continue
       const group = groups.get(release.commit) ?? []
       group.push({ q, release })

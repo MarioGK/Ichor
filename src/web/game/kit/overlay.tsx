@@ -1,6 +1,3 @@
-/**
- * Viewport-clamped tooltips with screen-reader announcer, plus Sheet and Dialog overlays.
- */
 import {
   useCallback,
   useEffect,
@@ -28,7 +25,6 @@ export type TipProps = {
   title?: string
   tone?: Tone
   block?: boolean
-  /** What the button of a tip without children is called and shows. */
   label?: string
   mark?: ReactNode
   children?: ReactNode
@@ -100,7 +96,6 @@ export function TipView({ text, title, tone, block, label, mark, children, class
   useEffect(() => {
     if (!open) return
     const onScrollOrResize = () => place()
-    // Escape closes only the tip, not the page behind it.
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault()
@@ -229,8 +224,6 @@ export function TipAnnouncer() {
 const FOCUSABLE =
   'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
 
-// Sheets are portals. aria-modal describes the dialog but does not stop
-// focus from reaching chat, or an older sheet underneath a confirmation.
 const sheets: HTMLElement[] = []
 const blocked = new Set<HTMLElement>()
 let savedOverflow = ""
@@ -242,8 +235,6 @@ function updateSheets() {
   if (top) {
     if (app && !app.contains(top)) background.add(app)
     for (const sheet of sheets) if (!sheet.contains(top)) background.add(sheet)
-    // A sheet can also open inside a native dialog, which already locks
-    // the rest of the page. Leave the dialog itself available to the sheet.
     const host = top.parentElement
     if (host && host !== document.body) {
       for (const el of host.children) if (el instanceof HTMLElement && el !== top) background.add(el)
@@ -268,7 +259,6 @@ export type SheetProps = {
   headerExtra?: ReactNode
   footer?: ReactNode
   children: ReactNode
-  /** A native modal makes portals outside its subtree inert. */
   portalTarget?: HTMLElement | null
 }
 

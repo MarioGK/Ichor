@@ -1,8 +1,3 @@
-/**
- * Lightweight plain-text snippet helper for the side menu, avoiding pulling `marked`
- * (via src/blocks.ts) into the first-load entry bundle.
- */
-
 import { outputLabel } from "../../output-format.ts"
 
 const QUEST_LINE = /^\[quest\s+([1-9]\d*)\]$/
@@ -51,7 +46,6 @@ export function menuPlainSnippet(text: string, opts?: MenuSnippetOptions): strin
     const trimmed = line.trim()
     if (!trimmed) { i++; continue }
 
-    // Fenced code blocks (including ```chart)
     const fence = FENCE_OPEN.exec(trimmed)
     if (fence) {
       const marker = fence[1]!
@@ -79,7 +73,6 @@ export function menuPlainSnippet(text: string, opts?: MenuSnippetOptions): strin
       continue
     }
 
-    // Markdown table header + separator + body rows
     if (line.includes("|") && i + 1 < lines.length && isTableSeparator(lines[i + 1]!)) {
       i += 2
       while (i < lines.length && lines[i]!.trim().includes("|")) i++

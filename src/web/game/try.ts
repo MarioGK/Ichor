@@ -1,4 +1,3 @@
-/** Pure helper for deriving a safe "Try it" target from a quest and its workspace. */
 import type { Project, Quest } from "../../types.ts"
 import { safeLink } from "../ui.tsx"
 
@@ -8,7 +7,6 @@ export type TryTarget = {
   place?: string
 }
 
-/** Derive a safe site URL & display host from q.look or project.live (stripping health-check suffixes). */
 export function liveTryTarget(q: Quest, project?: Project): TryTarget {
   const place = q.look?.trim() || undefined
   const urlInLook = place?.match(/https?:\/\/[^\s)>"'`]+/i)?.[0]

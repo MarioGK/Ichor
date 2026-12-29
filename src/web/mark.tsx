@@ -1,4 +1,3 @@
-/** Full-screen drawing surface for marking a picture with pen, arrow and short text. */
 import { Button } from "./game/kit.tsx"
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { Icon } from "./icons.tsx"
@@ -29,7 +28,6 @@ export interface MarkProps {
   src: string
   name: string
   type?: string
-  /** Optional Blob/File backing a `blob:` src so bytes can be checked without fetch. */
   blob?: Blob
   onAttach: (file: File) => true | string | Promise<true | string>
   onClose: () => void
@@ -265,14 +263,12 @@ async function renderMarkedFile(
 
       ctx.drawImage(img, 0, 0, w, h)
 
-      // Older iPhones can silently refuse a canvas over ~16.7M pixels and leave it blank.
       if (w * h > 16_000_000) {
         checkedSourceAlpha ??= sourceHasVisiblePixel(img)
         if (checkedSourceAlpha && !hasVisiblePixel(ctx, w, h)) continue
       }
 
       if (outMime === "image/jpeg") {
-        // Fill any transparent pixels behind the photo so JPEG never turns them black unexpectedly.
         ctx.save()
         ctx.globalCompositeOperation = "destination-over"
         ctx.fillStyle = "#ffffff"
@@ -376,7 +372,6 @@ export function Mark({ src, name, type, blob, onAttach, onClose }: MarkProps) {
   const [zoomed, setZoomed] = useState(false)
   const [vvHeight, setVvHeight] = useState<number | undefined>()
 
-  // Mutable refs for 60fps pointer drawing and pinch-zoom without React re-renders per move.
   const viewRef = useRef<View>({ scale: 1, tx: 0, ty: 0, fitScale: 1, fitTx: 0, fitTy: 0, stageW: 0, stageH: 0 })
   const marksRef = useRef<MarkItem[]>([])
   const pastRef = useRef<MarkItem[][]>([])
@@ -396,7 +391,6 @@ export function Mark({ src, name, type, blob, onAttach, onClose }: MarkProps) {
   textDraftRef.current = textDraft
   onCloseRef.current = onClose
 
-  // Pointer tracking refs
   const pointersRef = useRef<Map<number, { x: number; y: number; type: string }>>(new Map())
   const modeRef = useRef<"idle" | "draw" | "pinch" | "pinch-wait" | "text-tap">("idle")
   const drawPointerIdRef = useRef<number | null>(null)
@@ -553,7 +547,6 @@ export function Mark({ src, name, type, blob, onAttach, onClose }: MarkProps) {
     schedulePaint()
   }, [schedulePaint])
 
-  // Open modal dialog, save/restore focus, and push a history state for phone back gesture support.
   useEffect(() => {
     prevFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     const d = dialogRef.current
@@ -598,7 +591,6 @@ export function Mark({ src, name, type, blob, onAttach, onClose }: MarkProps) {
     }
   }, [finishClose])
 
-  // Track visualViewport height so the inline text field stays above the phone virtual keyboard.
   useEffect(() => {
     const vv = window.visualViewport
     if (!vv) return
@@ -612,7 +604,6 @@ export function Mark({ src, name, type, blob, onAttach, onClose }: MarkProps) {
     }
   }, [])
 
-  // Validate picture URL, type, first bytes, and load through <img>.
   useEffect(() => {
     const ac = new AbortController()
     setStatus("loading")
@@ -645,7 +636,6 @@ export function Mark({ src, name, type, blob, onAttach, onClose }: MarkProps) {
     return () => ac.abort()
   }, [src, type, name, blob])
 
-  // Fit picture whenever ready or stage resizes.
   useLayoutEffect(() => {
     const stage = stageRef.current
     if (status !== "ready" || !stage || !imgSize.w || !imgSize.h) return
@@ -675,26 +665,22 @@ export function Mark({ src, name, type, blob, onAttach, onClose }: MarkProps) {
     return () => ro.disconnect()
   }, [status, imgSize.w, imgSize.h, paintNow, syncZoomedFlag])
 
-  // Repaint whenever marks change.
   useEffect(() => {
     if (status === "ready") schedulePaint()
   }, [marks, status, schedulePaint])
 
-  // Focus inline text input immediately when opened.
   useLayoutEffect(() => {
     if (textDraft) {
       textInputRef.current?.focus()
     }
   }, [textDraft?.ix, textDraft?.iy])
 
-  // Focus "Keep drawing" when confirm modal opens.
   useEffect(() => {
     if (confirmClose) {
       requestAnimationFrame(() => keepBtnRef.current?.focus())
     }
   }, [confirmClose])
 
-  // Capture-phase keyboard handler: Escape never leaks to page below, Ctrl/Cmd+Z undoes, Tab stays inside.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Tab") {
@@ -728,7 +714,6 @@ export function Mark({ src, name, type, blob, onAttach, onClose }: MarkProps) {
     return () => removeEventListener("keydown", onKey, true)
   }, [confirmClose, requestClose, handleUndo])
 
-  // Wheel / Ctrl+Wheel zoom and touch scroll/fling prevention on stage.
   useEffect(() => {
     const stage = stageRef.current
     if (!stage || status !== "ready") return
@@ -766,7 +751,6 @@ export function Mark({ src, name, type, blob, onAttach, onClose }: MarkProps) {
     }
   }, [status, schedulePaint, syncZoomedFlag])
 
-  // Stage pointer handlers: 1 finger / mouse / pen draws, 2 fingers zoom & pan, palm rejected while pen active.
   const toStage = (clientX: number, clientY: number) => {
     const rect = stageRef.current!.getBoundingClientRect()
     return { x: clientX - rect.left, y: clientY - rect.top }
@@ -789,7 +773,6 @@ export function Mark({ src, name, type, blob, onAttach, onClose }: MarkProps) {
     if (e.pointerType === "pen") {
       penDownRef.current = true
       penActiveUntilRef.current = now + 500
-      // If a palm touch started a draft just before the pen landed, discard the palm draft.
       if (modeRef.current === "draw" && drawPointerIdRef.current !== null) {
         const existing = pointersRef.current.get(drawPointerIdRef.current)
         if (existing?.type === "touch") {
@@ -807,7 +790,6 @@ export function Mark({ src, name, type, blob, onAttach, onClose }: MarkProps) {
 
     const touchPointers = [...pointersRef.current.entries()].filter(([, p]) => p.type === "touch")
     if (touchPointers.length >= 2) {
-      // Second finger landed: discard any in-progress stroke immediately and start two-finger pinch/pan.
       if (draftRef.current) {
         draftRef.current = null
         schedulePaint()
@@ -836,11 +818,9 @@ export function Mark({ src, name, type, blob, onAttach, onClose }: MarkProps) {
 
     if (modeRef.current === "pinch" || modeRef.current === "pinch-wait") return
 
-    // Tapping elsewhere while a text box is open commits the text (or drops it if empty).
     if (textDraftRef.current) {
       commitTextDraft()
       if (toolRef.current === "text") {
-        // Done placing this label; tap again if another label is wanted.
         return
       }
     }
@@ -1035,7 +1015,6 @@ export function Mark({ src, name, type, blob, onAttach, onClose }: MarkProps) {
     }
   }
 
-  // Position floating text input inside visible stage bounds.
   const textBoxStyle = (() => {
     if (!textDraft) return undefined
     const v = viewRef.current

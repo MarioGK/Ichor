@@ -1,7 +1,3 @@
-/**
- * Direct owner Chat with the God about a single quest.
- * Lives inside the lazy quest chunk; reuses Message, Composer, Outbox, Scroll, live store and saying.
- */
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { openNeeds } from "../../needs.ts"
 import { draftReplyForMessage } from "../reply.tsx"
@@ -33,12 +29,10 @@ const EMPTY_USERS: User[] = []
 
 export { questChatKey }
 
-/** Hash href for a quest's direct God chat. */
 export function questChatHref(scope: PlaceScope, questId: string): string {
   return `${questHref(scope, questId)}/chat`
 }
 
-/** Filters messages strictly by both workspace project and questChat id, sorted chronologically. */
 export function filterQuestChatMessages(
   messages: readonly MessageDoc[],
   projectId: string,
@@ -49,12 +43,10 @@ export function filterQuestChatMessages(
     .sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))
 }
 
-/** Builds the WebSocket/outbox target for a quest's God chat. */
 export function questChatTarget(projectId: string, questId: string): Target {
   return { project: projectId, questChat: questId }
 }
 
-/** History tracking key used by live.ts for quest-chat pagination (distinct from workspace chat). */
 export function questChatHistoryKey(projectId: string, questId: string): string {
   return `${projectId}\0${questId}`
 }
@@ -314,7 +306,6 @@ export function QuestChatView({
   )
 }
 
-/** Connected QuestChat bound to the live store, optimistic outbox sends, scoped streaming, and older history. */
 export function QuestChat({
   q,
   project,
@@ -356,7 +347,6 @@ export function QuestChat({
   }))
   const mineInput = useMemo(() => ({ me, state: connState, message: rawMessages }) as State, [me, connState, rawMessages])
   const shownMessages = useWithMine(mineInput)
-  // The workspace preview can contain zero rows for this quest, or just an old pending note.
   useEffect(() => {
     if (connState === "open" && me?.role === "owner" && !slice.first && slice.start === undefined) {
       order("older", { project: q.project, questChat: q.id, before: Number.MAX_SAFE_INTEGER })

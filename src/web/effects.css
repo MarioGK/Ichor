@@ -1,5 +1,3 @@
-/* Quest effects overlay, one-time sound offer, and Settings controls . */
-
 .effect-scene {
   position: fixed;
   inset: 0;
@@ -80,7 +78,6 @@
   box-shadow: none;
 }
 
-/* Visually hidden live region used when visual strength is "none" so status words still reach screen readers. */
 .effect-live-status {
   position: fixed;
   width: 1px;
@@ -94,8 +91,6 @@
   pointer-events: none;
 }
 
-/* Reserve a row above the phone bar so even an unanswered invitation
-   leaves the page scrollable and all its actions reachable. */
 .effect-offer {
   grid-column: 1 / -1;
   grid-row: 2;
@@ -112,7 +107,6 @@
 
 .tabbar:has(~ .effect-offer) { grid-row: 3 }
 
-/* Without the phone bar, the invitation itself borders the home indicator. */
 @media (min-width: 760px) {
   .effect-offer { padding-bottom: max(var(--space-1), env(safe-area-inset-bottom)) }
 }
@@ -134,8 +128,6 @@
   padding: var(--space-1) var(--space-2);
   font-size: var(--size-2);
 }
-
-/* --- Settings: Effects & sound controls --- */
 
 .effects-strength {
   display: grid;
@@ -189,7 +181,6 @@
   font-weight: 600;
 }
 
-/* Sample plate mimicking a quest card with data-way, data-n, data-goal, and .face sigil. */
 .sample-plate {
   position: relative;
   justify-self: stretch;
@@ -309,7 +300,6 @@
   background: var(--blood);
 }
 
-/* When one comes back: a line of light around each card with news. Only its edge, so that every word stays readable. */
 .back-lights { position: fixed; inset: 0; z-index: 39; pointer-events: none; overflow: hidden; contain: strict; transition: opacity var(--move-fast) }
 :root:has(> #effect:not([data-still])) .back-lights { opacity: 0.28 }
 .back-light { position: absolute; left: 0; top: 0; clip-path: inset(-8px); --light: var(--blood-bright, var(--blood)) }
@@ -318,7 +308,6 @@
 .back-light > i { position: absolute; inset: 0; border: 2px solid var(--light); opacity: 0 }
 .back-light > b { position: absolute; left: 0; bottom: 0; width: 100%; height: 4px; opacity: 0; background: linear-gradient(90deg, transparent, var(--light), transparent) }
 
-/* The answer to a tap, over what was tapped (effects/answer.ts). */
 .tap-answer { position: fixed; z-index: 45; pointer-events: none; contain: layout }
 .tap-answer > i { position: absolute; inset: 0; border: 2px solid var(--bright) }
 .tap-answer[data-kind="close"] > i { border-color: var(--silver) }
@@ -335,7 +324,6 @@
   }
 }
 
-/* Outside a quest the caption floats above the controls. */
 .effect-captions {
   position: fixed;
   z-index: 41;
@@ -346,8 +334,6 @@
 }
 .effect-captions:empty { padding: 0 }
 
-/* Dock updates beneath the board without covering a quest, the phone bar or
-   the sound offer. The close control stays outside the announcing log. */
 .board-caption-dismiss { display: none }
 .app[data-view="board"] > .effect-captions:has(> [data-effect-caption]) {
   position: static;
@@ -390,8 +376,6 @@
   .app[data-view="board"]:has(> .effect-captions > [data-effect-caption]) > .tabbar:has(~ .effect-offer) { grid-row: 4 }
 }
 
-/* On a quest even plain text can be the next action or a deadline. Give
-   the notice its own row between the scrollport and the bottom controls. */
 .gq-page[data-quest] ~ .effect-captions:has(> [data-effect-caption]) {
   position: static;
   grid-row: 2;
@@ -482,7 +466,6 @@
   color: var(--done-ink);
 }
 
-/* Overlapping replays finish behind the newest scene without stacking captions. */
 .effect-scene:not(#effect) {
   opacity: 0.35;
 }
@@ -490,7 +473,6 @@
   visibility: hidden;
 }
 
-/* The Inbox artwork moves inside the existing notice, never over the page. */
 [data-effect-caption].inbox-moment {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -538,7 +520,6 @@
 @media (prefers-reduced-motion: reduce) {
   :root:not([data-motion="anyway"]) .inbox-moment canvas { animation: none }
 }
-/* Let a long explanation wrap under the picture in a crowded Inbox. */
 [data-effect-caption].inbox-moment[data-tight] {
   display: flow-root;
   padding: var(--space-1) var(--space-2);

@@ -1,15 +1,11 @@
-// Service worker: offline recovery page, Web Push notifications, and sharing into Ichor.
-// Nothing of the app itself is ever cached, so a deployment reaches the browser at once.
 const SHARE_CACHE = "ichor-share"
 const SHARE_NAME = /^ichor-share-(\d+)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const DAY = 24 * 60 * 60 * 1000
 const MAX_FILES = 10
-// Classic worker. Keep in sync with ATTACHMENT_MAX_BYTES in src/limits.ts.
 const MAX_BYTES = 524288000
 
 addEventListener("install", event => event.waitUntil(skipWaiting()))
 
-// Metadata may still be in flight. Only the cache name tells us when a write began.
 async function cleanCaches(activating) {
   const cutoff = Date.now() - DAY
   for (const name of await caches.keys()) {
@@ -287,7 +283,6 @@ async function takeShare(request) {
     const item = kept[i]
     const key = `/__share/file/${i}`
     try {
-      // Pass the File directly so the browser keeps it without a second copy in memory.
       await cache.put(key, new Response(item.file, { headers: { "content-type": item.type } }))
       files.push({ key, name: item.name, type: item.type, size: item.file.size })
     } catch (err) {
@@ -333,7 +328,6 @@ addEventListener("fetch", event => {
   const { request } = event
   const url = new URL(request.url)
   if (url.origin !== location.origin) return
-  // These retired images had a one-year immutable HTTP cache, separate from Cache Storage.
   if ((request.method === "GET" || request.method === "HEAD") &&
       /^\/(?:(?:realm|weather)-v1\.webp|(?:party|companions)-v1\.png)$/.test(url.pathname)) {
     event.respondWith(new Response(null, { status: 404, headers: { "cache-control": "no-store" } }))
@@ -344,8 +338,6 @@ addEventListener("fetch", event => {
     return
   }
   if (request.method === "GET" && request.mode === "navigate") {
-    // Pass the navigation request untouched so redirects (/auth/login, /auth/callback, /open/, /join/) keep working.
-    // Bound navigation waits so half-open TCP drops fall back cleanly instead of hanging 60-120 s.
     event.respondWith((async () => {
       try {
         const answer = await fetchWithTimeout(request, 10_000)
@@ -358,7 +350,6 @@ addEventListener("fetch", event => {
   }
 })
 
-// The same list as `ANSWERED` in src/address.ts: what the server answers itself is no page of the app.
 const ANSWERED = ["about", "add", "agent", "agents", "api", "auth", "changes", "diff-worker", "eta", "github", "health", "join", "live", "logo", "media", "models", "open", "pdfjs", "push", "quota", "relay", "release-goal", "report", "share", "voice"]
 function isPage(path) {
   const [, first = "", second] = path.split("/")
@@ -479,7 +470,6 @@ addEventListener("notificationclick", event => {
         const sub = await registration.pushManager?.getSubscription?.()
         endpoint = sub?.endpoint || ""
       } catch {}
-      // A stale action may belong to a previous account or a revoked workspace.
       if (!endpoint || !key) {
         event.notification.close()
         await openTarget("/")

@@ -1,4 +1,3 @@
-/** Orders of the page: memory. */
 import type { Orders } from "../orders.ts"
 import { bindOwnerMemory, revokeOwnerMemory } from "../owner-action.ts"
 import { hide } from "../secret.ts"

@@ -1,4 +1,3 @@
-/** Web Push protocol: VAPID (RFC 8292), aes128gcm encryption (RFC 8291 & 8188), endpoint allowlist and HTTP send. */
 import { createHash } from "node:crypto"
 
 export type VapidKeys = { publicKey: string; privateKey: JsonWebKey }
@@ -29,13 +28,11 @@ function concat(...parts: Uint8Array[]) {
   return out
 }
 
-/** The host of a push endpoint when it belongs to an allowed push service, else undefined. */
 export function pushHost(endpoint: string): string | undefined {
   if (typeof endpoint !== "string" || !endpoint || endpoint.length > 2_000 || /[\x00-\x20\x7f\\]/.test(endpoint)) return
   let u: URL
   try { u = new URL(endpoint) } catch { return }
   if (u.protocol !== "https:" || u.username || u.password || u.port) return
-  // Reject explicit default ports (:443), credentials, or percent-encoded hostnames in the raw authority.
   const auth = endpoint.slice(8).split(/[/?#]/, 1)[0] ?? ""
   const host = u.hostname
   if (!auth || auth.toLowerCase() !== host) return
@@ -44,7 +41,6 @@ export function pushHost(endpoint: string): string | undefined {
   if (/^[a-z0-9-]+\.notify\.windows\.com$/.test(host)) return host
 }
 
-/** Generates a new ECDSA P-256 VAPID key pair. */
 export async function makeVapid(): Promise<VapidKeys> {
   const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"])
   const publicKey = b64url(new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey)))
@@ -62,7 +58,6 @@ function importVapid(keys: VapidKeys): Promise<CryptoKey> {
   return k
 }
 
-/** Signs a VAPID JWT (RFC 8292). `sub` is the https origin of Ichor or mailto:ichor@example.com. */
 export async function vapidToken(keys: VapidKeys, endpoint: string, subject: string, ttlSeconds = MAX_TTL_SEC): Promise<string> {
   if (!pushHost(endpoint)) throw new Error("Refused push endpoint.")
   const aud = new URL(endpoint).origin
@@ -73,7 +68,6 @@ export async function vapidToken(keys: VapidKeys, endpoint: string, subject: str
   return `${body}.${b64url(new Uint8Array(sig))}`
 }
 
-/** Validates a browser's P-256 public key and 16-byte auth secret, returning normalized base64url strings. */
 export async function validKeys(p256dh: string, auth: string): Promise<{ p256dh: string; auth: string } | undefined> {
   const pub = fromB64(p256dh), secret = fromB64(auth)
   if (!pub || pub.length !== 65 || pub[0] !== 4 || !secret || secret.length !== 16) return
@@ -88,7 +82,6 @@ async function hkdf(ikm: Uint8Array, salt: Uint8Array, info: Uint8Array, bytes: 
   return new Uint8Array(await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt: salt as BufferSource, info: info as BufferSource }, key, bytes * 8))
 }
 
-/** Encrypts a payload with caller-supplied ephemeral key and salt (RFC 8291 & 8188). Exported for test vectors. */
 export async function encryptWith(plaintext: Uint8Array, uaPublic: Uint8Array, authSecret: Uint8Array, asPair: CryptoKeyPair, salt: Uint8Array): Promise<Uint8Array> {
   const uaKey = await crypto.subtle.importKey("raw", uaPublic as BufferSource, { name: "ECDH", namedCurve: "P-256" }, false, [])
   const asPublic = new Uint8Array(await crypto.subtle.exportKey("raw", asPair.publicKey))
@@ -108,7 +101,6 @@ export async function encryptWith(plaintext: Uint8Array, uaPublic: Uint8Array, a
   return concat(header, cipher)
 }
 
-/** Encrypts a Web Push payload with aes128gcm (RFC 8291 & 8188). */
 export async function encrypt(payload: string | Uint8Array, p256dh: string, auth: string): Promise<Uint8Array> {
   const uaPublic = fromB64(p256dh), authSecret = fromB64(auth)
   if (!uaPublic || uaPublic.length !== 65 || uaPublic[0] !== 4 || !authSecret || authSecret.length !== 16) throw new Error("Invalid push keys.")
@@ -117,10 +109,8 @@ export async function encrypt(payload: string | Uint8Array, p256dh: string, auth
   return encryptWith(typeof payload === "string" ? enc.encode(payload) : payload, uaPublic, authSecret, asPair, salt)
 }
 
-/** Topic header value: 32 base64url characters hashed from the notification tag. */
 export const topic = (tag: string) => createHash("sha256").update(tag).digest("base64url").slice(0, 32)
 
-/** Sends one encrypted Web Push message. Returns HTTP status, or 0 for no answer. Never follows redirects. */
 export async function send(
   sub: Subscription,
   payload: string | Uint8Array,
@@ -131,7 +121,6 @@ export async function send(
   const jwt = await vapidToken(opts.keys, sub.endpoint, opts.subject)
   const body = await encrypt(payload, sub.p256dh, sub.auth)
   const u = new URL(sub.endpoint)
-  // In local smoke tests only, route already-validated push URLs to a loopback fake push server.
   const testBase = process.env.ICHOR_EMPTY && /^http:\/\/127\.0\.0\.1:\d+$/.test(process.env.ICHOR_PUSH_URL ?? "") ? process.env.ICHOR_PUSH_URL : ""
   const target = testBase ? `${testBase}/${host}${u.pathname}${u.search}` : sub.endpoint
   try {

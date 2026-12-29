@@ -1,4 +1,3 @@
-/** An editor can delay recovery only while its socket's session can still answer that request. */
 import { projectRole } from "./access.ts"
 import { live, sha, type Me } from "./auth.ts"
 import { member, seen } from "./member.ts"
@@ -32,13 +31,11 @@ function resolve(key: string, user: string): Target | undefined {
     if (q?.help && String(q.help.n) === help[2]) return { quest: q.id }
     return
   }
-  // QuestionCard uses JSON.stringify([person, questionId]). Never take the person from the frame.
   let pair: unknown
   try { pair = JSON.parse(key) } catch { return }
   if (!Array.isArray(pair) || pair.length !== 2 || pair[0] !== user || typeof pair[1] !== "string") return
   const id: string = pair[1]
   if (id.startsWith("god:")) return chatTarget(id.slice(4))
-  // recordQuestion assigns <quest>-q<number> before publishing the chat mirror.
   const match = /^([\w.-]+)-q\d+$/.exec(id)
   if (match) return { quest: match[1]!, question: id }
 }
@@ -64,11 +61,8 @@ function version(me: Me, target: Target): string | undefined {
   }
   const h = q.help
   if (h?.state !== "asked" || !h.question?.trim()) return
-  // Load the engine only for a help card. The engine registers the answer
-  // handler while loading, so it cannot be a static dependency of ask.ts.
   const { isCaseStillActive, fixChatId }: typeof import("./stuck.ts") = require("./stuck.ts")
   if (q.state !== "stuck" && (!h.case || !isCaseStillActive(q, h.case))) return
-  // HelpAnswer submits an owner-only quest action. Chat replies use the scoped message rights.
   if (note ? note.id !== fixChatId(q.id, h.n) : !me.owner) return
   return sha(JSON.stringify([...source, h.n, h.question]))
 }
@@ -86,7 +80,6 @@ function valid(socket: object, lease: Lease) {
   return false
 }
 
-// A lost connection leaves its last lease intact. Only an explicit exit clears it immediately.
 function renew(socket: object, entry: Omit<Lease, "until" | "timer">) {
   clear(socket)
   const timer = setTimeout(() => leases.delete(socket), lifetime)

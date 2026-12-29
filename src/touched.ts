@@ -1,8 +1,3 @@
-/**
- * Reads the real Git changes of a quest (from merge-base with origin/$MAIN to its commit) and decides
- * whether they touch payments, taxes, signing in or stored data, and whether they can be taken back.
- * Server only. Never stores source lines or secrets — only paths and Ichor's own fixed reasons.
- */
 import { git } from "./git.ts"
 import { hide } from "./secret.ts"
 import { CALL_CHANGE_RES, CALL_DELETE_RES, CALL_UNSURE_RES, isRubyPath, RUBY_CHANGE_RES, RUBY_DELETE_RES, RUBY_UNSURE_RES, withoutAriaRole } from "./touched-calls.ts"
@@ -26,14 +21,12 @@ export type ChangedFile = {
   removed?: string[]
   binary?: boolean
   truncated?: boolean
-  /** Repo-relative paths of files at that commit that reference this changed file (1-step check). */
   usedBy?: string[]
 }
 
 export type TouchInput = {
   commit: string
   files: readonly ChangedFile[]
-  /** Why the reading is not complete (too many files, diff cut off, Git failed). */
   incomplete?: string
   at?: number
 }
@@ -41,8 +34,6 @@ export type TouchInput = {
 export type ReadTouchedResult =
   | { ok: true; notice: QuestNotice }
   | { ok: false; err: string }
-
-// --- Fixed plain English reasons (never source lines, never secrets, never "safe") ---
 
 const NO_REASON: Record<TouchArea, string> = {
   payments: "No payment changes found.",
@@ -77,8 +68,6 @@ const GLOBAL_UNSURE_REASON = {
   unknown: "Changed a file type Ichor does not recognize.",
   incomplete: "Could not read all changes completely.",
 } as const
-
-// --- File kind classification ---
 
 const DOC_EXTS = new Set([
   "md", "mdx", "markdown", "txt", "rst", "adoc", "asciidoc", "org", "rtf", "tex", "pdf",
@@ -260,8 +249,6 @@ function hasMinifiedLine(lines: readonly string[]): boolean {
   return false
 }
 
-// --- Strong sign detection ---
-
 const PAYMENT_PATH_WORDS = new Set([
   "payment", "payments", "payout", "payouts", "billing", "checkout",
   "stripe", "paypal", "braintree", "adyen", "paddle", "lemonsqueezy",
@@ -316,7 +303,6 @@ function isDataUnsurePath(p: string): boolean {
   return splitWords(p).some(w => DATA_PATH_UNSURE_WORDS.has(w))
 }
 
-/** Strong area classification from a file path alone (ignoring docs/tests/styles/media). */
 export function pathAreas(p: string): TouchArea[] {
   if (isHarmlessPath(p)) return []
   const norm = normalizePath(p).toLowerCase()
@@ -494,14 +480,11 @@ function looksLikeSchemaFieldLine(line: string): boolean {
   return /^[a-zA-Z_][a-zA-Z0-9_]*\s+[A-Za-z]/.test(t)
 }
 
-// --- Pure analysis ---
-
 function addPath(list: string[], path: string) {
   const clean = hide(path).slice(0, 200)
   if (clean && !list.includes(clean) && list.length < MAX_PATHS_PER_AREA) list.push(clean)
 }
 
-/** Creates an all-unsure notice when reading from Git failed or was unusable. */
 export function unsureNotice(commit: string, incomplete: string, at = Date.now()): QuestNotice {
   const areas = {} as Record<TouchArea, TouchCheck>
   for (const k of TOUCH_AREAS) {
@@ -516,10 +499,6 @@ export function unsureNotice(commit: string, incomplete: string, at = Date.now()
   }
 }
 
-/**
- * Pure classifier over changed files (path, oldPath, status, added/removed lines, binary, truncated, usedBy).
- * Never returns `no` when the reading is incomplete, and never stores source lines or secrets.
- */
 export function analyzeChanges(input: TouchInput): QuestNotice {
   const at = input.at ?? Date.now()
   const yesFiles: Record<TouchArea, string[]> = { payments: [], taxes: [], signin: [], data: [] }
@@ -551,30 +530,25 @@ export function analyzeChanges(input: TouchInput): QuestNotice {
       markAllUnsure(GLOBAL_UNSURE_REASON.incomplete, path)
     }
 
-    // Harmless categories alone (documents, tests, pictures/media, pure styles, repo meta) never trigger yes or unsure.
     const bothHarmless = isHarmlessPath(path) && (!oldPath || isHarmlessPath(oldPath))
     if (bothHarmless) continue
 
-    // Check database binary files directly (e.g. .sqlite, .db).
     if (DB_BINARY_EXTS.has(extOf(path)) || (oldPath && DB_BINARY_EXTS.has(extOf(oldPath)))) {
       markYes("data", path)
       if (file.status === "D") dataDeleted = true
       continue
     }
 
-    // Binary non-media file -> binary code -> unsure.
     if (file.binary) {
       markAllUnsure(GLOBAL_UNSURE_REASON.binary, path)
       continue
     }
 
-    // Minified code -> unsure (still check paths for strong signs).
     const minified = isMinifiedPath(path) || hasMinifiedLine(allLines)
     if (minified) {
       markAllUnsure(GLOBAL_UNSURE_REASON.binary, path)
     }
 
-    // Dependency / lock, deploy / container, settings / secrets -> weak signs (unsure).
     const isDep = isDepOrLockPath(path) || (!!oldPath && isDepOrLockPath(oldPath))
     const isDeploy = isDeployPath(path) || (!!oldPath && isDeployPath(oldPath))
     const isCfg = isConfigOrSecretPath(path) || (!!oldPath && isConfigOrSecretPath(oldPath))
@@ -585,7 +559,6 @@ export function analyzeChanges(input: TouchInput): QuestNotice {
       markAllUnsure(GLOBAL_UNSURE_REASON.unknown, path)
     }
 
-    // Strong path signs (on both new path and old path for renames).
     let isDataPath = false
     for (const candidate of oldPath ? [path, oldPath] : [path]) {
       const areasForPath = pathAreas(candidate)
@@ -597,7 +570,6 @@ export function analyzeChanges(input: TouchInput): QuestNotice {
       }
     }
 
-    // Strong line signs (added and removed, plus multi-line SQL/ORM chains).
     if (!isDep) {
       scanLines(added, isDataPath, isRubyPath(path), hit => {
         for (const area of hit.areas) markYes(area, path)
@@ -618,7 +590,6 @@ export function analyzeChanges(input: TouchInput): QuestNotice {
         for (const area of hit.unsureAreas) markUnsure(area, DATA_UNSURE_REASON, path)
       })
       for (const line of removed) {
-        // Deleting a column/field definition from a schema file drops stored data when applied.
         if (isSchemaFile(path) && looksLikeSchemaFieldLine(line)) {
           markYes("data", path)
           const fieldName = line.trim().split(/\s+/)[0]
@@ -634,7 +605,6 @@ export function analyzeChanges(input: TouchInput): QuestNotice {
       }
     }
 
-    // 1-step reverse dependency check: changed file used by a payment, tax, sign-in or data file.
     if (file.usedBy?.length) {
       for (const caller of file.usedBy) {
         if (!caller || isHarmlessPath(caller)) continue
@@ -648,7 +618,6 @@ export function analyzeChanges(input: TouchInput): QuestNotice {
     }
   }
 
-  // Incomplete reading may NEVER give `no`.
   if (incomplete) {
     markAllUnsure(GLOBAL_UNSURE_REASON.incomplete)
   }
@@ -701,8 +670,6 @@ function decideTakeBack(
   }
   return { state: "yes", reason: "No stored data or payments are touched." }
 }
-
-// --- Git reader (bounded output, safe path quoting) ---
 
 const GIT_READ_SCRIPT = `
 git cat-file -e "$COMMIT^{commit}" 2>/dev/null || git fetch -q origin "$COMMIT" 2>/dev/null || true
@@ -921,8 +888,7 @@ function parseNumstatBinary(buf: Buffer): Set<string> {
     const del = rec.slice(tab1 + 1, tab2)
     let path = rec.slice(tab2 + 1)
     if (!path) {
-      // Rename/copy record in --numstat -z: <add>\t<del>\t\0<old>\0<new>\0
-      i++ // skip old
+      i++
       path = parts[i++] ?? ""
     }
     if (add === "-" && del === "-" && path) bins.add(path)
@@ -954,7 +920,6 @@ function parseDiffChunk(text: string): { added: string[]; removed: string[]; bin
   return { added, removed, binary }
 }
 
-/** Reads the real changes of `commit` from `origin/$MAIN`'s merge base via `git()` and classifies them. */
 export async function readTouched(p: Project, commit: string, repo?: string): Promise<ReadTouchedResult> {
   if (!/^[0-9a-f]{7,64}$/i.test(commit)) return { ok: false, err: "Invalid commit." }
   const r = await git(p, GIT_READ_SCRIPT, {

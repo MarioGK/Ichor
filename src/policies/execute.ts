@@ -57,7 +57,6 @@ function outcome(c: Context, input: PolicyExecution) {
   return { operationId, result: "uncertain" as const }
 }
 
-/** Run after journal recovery. Never dispatch a recovered reservation. */
 export async function recoverPolicies() {
   for (const id of policyIds()) {
     try {
@@ -67,8 +66,8 @@ export async function recoverPolicies() {
         if (pending.operationId && pending.operationId !== receipt.operationId) continue
         if (receipt.result !== "uncertain" || pending.result === "pending")
           await policyStore.settle(c, pending.reservation, receipt)
-      } catch { /* One interrupted settlement must not strand later reservations. */ }
-    } catch { /* Access or storage unavailable. Keep the charge and retry on restart. */ }
+      } catch {}
+    } catch {}
   }
 }
 
@@ -76,8 +75,6 @@ export async function executePolicy(raw: PolicyExecution): Promise<AdminResult> 
   const refused: AdminResult = { requestId: "", status: "blocked", items: [], undo: false,
     reason: "Review the policy, current limits and workspace evidence." }
   try {
-    // Copy and bound all data without calling getters. Evidence must also be
-    // the exact object issued by observePolicy, never a serialized assertion.
     const data = parseRequest({ requestId: "policy", changes: [{ id: "policy", value: raw }] }).changes[0]!.value as PolicyExecution
     requireAdmin(Object.keys(data).join() === "change,evidence,occurrenceId,policyId,revision" && validId(data.policyId))
     const requestId = requestFor(data)
@@ -86,8 +83,6 @@ export async function executePolicy(raw: PolicyExecution): Promise<AdminResult> 
     const c = policyContext(input.policyId)
     const review = reviewed(c, input)
     const write = bindWrite(c, change)
-    // Only a verified policy write or its exact Undo can advance the review.
-    // The ledger still requires a new episode after sustained recovery.
     let baseline = reviewedRevision(input.policyId, review.id)
     requireAdmin(baseline !== undefined)
     const history = policyStore.inspect(c, input.policyId)[0]!.history
@@ -125,7 +120,7 @@ export async function executePolicy(raw: PolicyExecution): Promise<AdminResult> 
       grant.check(policyContext(input.policyId), change)
       const { executeReserved } = await import("../admin/execute.ts")
       result = await executeReserved(binding)
-    } catch { /* Resolve solely from the durable journal below. */ }
+    } catch {}
     finally { grants.delete(binding) }
     try {
       const receipt = outcome(c, input)
@@ -133,7 +128,7 @@ export async function executePolicy(raw: PolicyExecution): Promise<AdminResult> 
       if (receipt.result === "verified" && result.status === "verified") return result
       if (receipt.result === "conflicted" || result.status === "blocked" && !getAdmin(c, receipt.operationId))
         return { ...refused, requestId, operationId: receipt.operationId }
-    } catch { /* An uncertain settlement never releases authority for a retry. */ }
+    } catch {}
     return { ...refused, requestId, operationId: operationFor(c, requestId), status: "uncertain", reason: "Check private history before retrying." }
   } catch { return refused }
 }

@@ -1,7 +1,3 @@
-/**
- * Safe XML reader via fast-xml-parser (processEntities: false, refuses DOCTYPE)
- * and shared OOXML container/relationship helpers.
- */
 import { posix } from "node:path"
 import { XMLParser } from "fast-xml-parser"
 import { unpack as unpackZip } from "../zip.ts"

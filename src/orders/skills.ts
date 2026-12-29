@@ -1,4 +1,3 @@
-/** Orders of the page: skills. */
 import type { Orders } from "../orders.ts"
 import * as skills from "../skills.ts"
 import { no, match, SERVER } from "../asked.ts"

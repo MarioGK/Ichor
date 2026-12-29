@@ -1,7 +1,5 @@
 import type { Kept } from "./kept.ts"
 
-/** Keep saved joins intact even if priorities changed while the engine was down.
- * A missing or changed member requires the normal join path. */
 export function proofBatches(ready: Kept[], limit: number): Kept[][] {
   const saved = new Map<string, Kept[]>()
   for (const q of ready) if (q.trying) {

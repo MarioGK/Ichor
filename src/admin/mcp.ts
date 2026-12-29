@@ -88,8 +88,6 @@ async function dispatch(binding: AdminBinding, call: IchorCall): Promise<IchorRe
   }
 }
 
-// Validate before SDK parsing can drop extra properties. Never expose either
-// linked endpoint (the SDK's in-memory client has a reference to its peer).
 function isolate(peer: InMemoryTransport): Transport {
   const transport: Transport = {
     start: () => peer.start(),
@@ -114,8 +112,6 @@ function isolate(peer: InMemoryTransport): Transport {
 
 export async function openIchorMcp(binding: AdminBinding, authorize: AdminAuthorize) {
   const servers = new Set<Server>()
-  // Concurrent retries share only the in-flight write. Later retries go
-  // through the executor again for a live journal and permission check.
   const pending = new Map<string, Promise<IchorReply>>()
   function perform(call: IchorCall) {
     if (call.name !== "ichor_execute") return dispatch(binding, call)

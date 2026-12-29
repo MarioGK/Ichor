@@ -1,4 +1,3 @@
-/** Ship only the requested reader to a worker. No package installation, build or checkout configuration. */
 export const workerBun = `
 ichor_bun() {
   local bin
@@ -10,7 +9,6 @@ ichor_bun() {
   return 127
 }`
 
-/** Worker-local T3 projections belong to T3 Code. Ichor never creates, migrates or writes them. */
 export function projection() {
   const { Database } = require("bun:sqlite") as typeof import("bun:sqlite")
   const fs = require("node:fs") as typeof import("node:fs")
@@ -42,7 +40,6 @@ export function projection() {
 
 export type WorkerProjection = ReturnType<typeof projection>
 
-/** These functions travel as Bun's emitted JavaScript. Pass every dependency explicitly. */
 export function workerCode(reader: (tools: WorkerProjection) => unknown, ...helpers: Function[]) {
   return [projection, ...helpers, `await (${reader})(projection())`].join("\n")
 }

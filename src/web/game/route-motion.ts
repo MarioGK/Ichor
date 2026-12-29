@@ -1,9 +1,3 @@
-/**
- * Route-level directional motion controller.
- * Resolves semantic destination keys, incoming inner content (never fixed shell
- * chrome, lazy placeholders, or unchanged split-pane siblings), and the visible
- * aria-current navigation indicator, then delegates animation to `view-motion.ts`.
- */
 import { useLayoutEffect, useRef, type RefObject } from "react"
 import type { Project } from "../../types.ts"
 import { moveView, routeDirection } from "../effects/view-motion.ts"
@@ -56,12 +50,6 @@ const CHAT_ROUTES = new Set<RouteName>([
   "workspace-chat",
 ])
 
-/**
- * Semantic destination key for route-level transitions.
- * Within-page route-backed tabs (board/todo/leaders/trophies and quest sub-tabs)
- * and in-page focus targets (chat message, history note) intentionally share a
- * key so local view adapters own those transitions instead of re-animating the page.
- */
 export function routeMotionKey({ route, activeRoute, page, projectId, missing }: RouteKeyInput): string {
   if (missing) return `missing:${route.id}`
   if (page === "world") return "world"
@@ -105,7 +93,6 @@ function parseWorkspaceKey(key: string): { id: string; surface: string } | undef
   return { id, surface: second < 0 ? rest : rest.slice(0, second) }
 }
 
-/** True when an element is connected, not inside a hidden/placeholder subtree, and occupies space. */
 export function isVisibleElement(el: Element | null | undefined): el is HTMLElement {
   if (!el || typeof (el as HTMLElement).matches !== "function") return false
   const node = el as HTMLElement
@@ -115,7 +102,6 @@ export function isVisibleElement(el: Element | null | undefined): el is HTMLElem
       const style = getComputedStyle(node)
       if (style.display === "none" || style.visibility === "hidden") return false
     } catch {
-      // Ignore synthetic nodes in headless tests.
     }
   }
   if (typeof node.getBoundingClientRect === "function") {
@@ -123,7 +109,6 @@ export function isVisibleElement(el: Element | null | undefined): el is HTMLElem
       const r = node.getBoundingClientRect()
       if (r.width <= 0 || r.height <= 0) return false
     } catch {
-      // Ignore synthetic nodes without layout rects.
     }
   }
   return true
@@ -147,7 +132,6 @@ function hasPlaceholder(pane: Element | null): boolean {
       try {
         if (getComputedStyle(el).display === "none") continue
       } catch {
-        // Ignore synthetic nodes.
       }
     }
     return true
@@ -165,10 +149,6 @@ function isSettingsTabSwitch(prevKey: string | undefined, nextKey: string): bool
   return !!from && !!to && from.id === to.id && from.surface === "setup" && to.surface === "setup" && prevKey !== nextKey
 }
 
-/**
- * Resolve the incoming inner content element (never the app shell, rail, phone bar,
- * lazy placeholder, or unchanged split-pane sibling).
- */
 export function resolveRouteContent(
   root: ParentNode,
   opts: {
@@ -182,14 +162,12 @@ export function resolveRouteContent(
   const main = root.querySelector<HTMLElement>(":scope > main") ?? root.querySelector<HTMLElement>("main")
   const aside = root.querySelector<HTMLElement>(":scope > aside") ?? root.querySelector<HTMLElement>("aside")
 
-  // The board also owns a return from quest detail or Inbox on wide screens.
   if (BOARD_ROUTES.has(opts.activeRoute)) {
     if (!aside || hasPlaceholder(aside)) return { content: null, pending: true }
     const content = firstVisible(aside, [".gb-panel", ".gb-root"])
     return { content, pending: !content }
   }
 
-  // The phone menu replaces main with the rail. Keep its header and footer still.
   if (opts.activeRoute === "menu" && !main) {
     const content = firstVisible(root, [".mn-rail .mn-scroll"])
     return { content, pending: !content }
@@ -247,7 +225,6 @@ export function resolveRouteContent(
   return { content, pending: !content && opts.view !== "menu" }
 }
 
-/** Resolve the committed, visible `aria-current="page"` navigation indicator. */
 export function resolveSelectedNav(
   root: ParentNode,
   opts: { wide: boolean; activeRoute: RouteName; prevKey?: string; key: string },
@@ -269,7 +246,6 @@ export function resolveSelectedNav(
   return firstVisible(root, ['[aria-current="page"]'])
 }
 
-/** Full target resolution helper used by both `useRouteMotion` and regression tests. */
 export function resolveRouteTarget(
   root: ParentNode,
   input: RouteKeyInput & { wide: boolean; prevKey?: string },
@@ -291,11 +267,6 @@ export function resolveRouteTarget(
   return { key, content, selected, pending }
 }
 
-/**
- * Triggers directional route motion when the committed, visible destination changes.
- * Skips initial load, redirects, pending/deferred commits, same-destination taps,
- * live refreshes, local-only tab/filter changes, and placeholder-only renders.
- */
 export function useRouteMotion({
   rootRef,
   seen,
@@ -406,9 +377,6 @@ export function useRouteMotion({
     observer.observe(root, { childList: true, subtree: true })
     document.addEventListener("visibilitychange", stop)
     timer = setTimeout(() => {
-      // Ordinary missing targets expire. On a slow connection, wait only for
-      // the active pane's loading indicator to be replaced, never an error
-      // screen, the unchanged split pane or a later unrelated live update.
       const pane = BOARD_ROUTES.has(activeRoute) ? "aside" : "main"
       const loading = '.gk-later[role="status"]'
       loader = root.querySelector(`:scope > ${pane}${loading}, :scope > ${pane} ${loading}`)

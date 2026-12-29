@@ -1,9 +1,3 @@
-/**
- * Synchronizes accepted skills from the God's home repository (`skills/<name>/`) to own servers and rented machines.
- * Keeps owner acceptance state and accepted file blobs (base64-encoded) in private-store (`skills_accepted`),
- * never in store.ts. Never overwrites, links over, or removes any foreign skill or modified Ichor skill.
- * Far-side scripts use only bash, coreutils, and tar, with all content passed through `run()` stdin (`input`).
- */
 import { createHash } from "node:crypto"
 import * as homeFolder from "./home.ts"
 import { confirmPrivate, privateTable } from "./private-store.ts"
@@ -16,36 +10,6 @@ import { run } from "./servers.ts"
 import { all, get, listen } from "./store.ts"
 import type { Server } from "./types.ts"
 
-/*
- * Proven skill discovery places on gamma (2026-12-25, isolated temp HOME with one unique probe skill per candidate
- * directory, plus a relative-symlink probe; no models called, no sign-in files read or copied):
- *
- * - Codex 0.180.0 (`codex app-server`, JSON-RPC `skills/list`):
- *     Lists ~/.agents/skills and ~/.codex/skills (plus relative symlinks targeting ~/.agents/skills).
- *     Does NOT list ~/.claude/skills, ~/.gemini/*, or ~/.config/opencode/*.
- *     -> Covered by the real folder in ~/.agents/skills/<name>.
- *
- * - OpenCode v2.6.7 (`opencode serve` on a free port, `GET /api/skill` with its printed password after plugin boot):
- *     Lists ~/.agents/skills, ~/.claude/skills (follows symlinks), ~/.config/opencode/skills,
- *     ~/.config/opencode/skill, and ~/.opencode/skills.
- *     Does NOT list ~/.codex/skills or ~/.gemini/*.
- *     -> Covered by ~/.agents/skills/<name> (and ~/.claude/skills/<name>).
- *
- * - Claude Code 2.1.357 (`claude -p --verbose --output-format stream-json` against a local 400 dummy endpoint):
- *     `system/init` `skills`/`slash_commands` and outgoing request list ONLY ~/.claude/skills (including relative
- *     symlink `../../.agents/skills/<name>`). Does NOT list ~/.agents/skills, ~/.codex/skills, ~/.gemini/*, or
- *     ~/.config/opencode/*.
- *     -> Needs symlink ~/.claude/skills/<name> -> ../../.agents/skills/<name>.
- *
- * - Antigravity (`agy` 1.6.4):
- *     Unauthenticated `agy acp` `session/new` in a temp HOME stops at "Authentication required" (not proven
- *     unauthenticated). Proven from gamma's `agy` binary + built-in `agy-customizations/SKILL.md` ("Global
- *     Configuration: ~/.gemini/config/" -> `~/.gemini/config/skills/<name>/SKILL.md`) and live `~/.gemini/config/skills`
- *     symlinks (`../../../.agents/skills/<name>`).
- *     -> Needs symlink ~/.gemini/config/skills/<name> -> ../../../.agents/skills/<name>.
- *
- * - delta: not seen (asks for Tailscale sign-in).
- */
 const CANONICAL_DIR = ".agents/skills"
 const INSTALL_LINKS: readonly { dir: string; prefix: string }[] = [
   { dir: ".claude/skills", prefix: "../../.agents/skills/" },
@@ -71,7 +35,6 @@ const MAX_FILE_BYTES = 100 * 1024
 const MAX_SKILL_FILES = 200
 const MAX_SKILL_TOTAL_BYTES = 2 * 1024 * 1024
 
-/** Background scan timings; replaceable in tests. */
 export const skillsTiming = {
   quickMs: 30_000,
   fullMs: 5 * 60_000,
@@ -80,8 +43,6 @@ export const skillsTiming = {
   quickTimeoutMs: 30_000,
   retryMs: 5_000,
 }
-
-// --- Public types (exact exported names and shapes) ---
 
 export type SkillOn = {
   server: string
@@ -110,8 +71,6 @@ export type SkillsView = {
   servers: { id: string; rented: boolean; online: boolean; at?: number; why?: string }[]
   skills: SkillRow[]
 }
-
-// --- Private store: `skills_accepted` ---
 
 type AcceptedRow = {
   name: string
@@ -144,7 +103,6 @@ function acceptedFiles(row: AcceptedRow): homeFolder.LibraryFile[] {
   })
 }
 
-// Legacy rows may have a target field. Acceptance now applies to every worker.
 function decodeAccepted(row: AcceptedRow): AcceptedSkill {
   return {
     name: row.name,
@@ -189,9 +147,6 @@ function saveAccepted(name: string, hash: string, commit: string, files: readonl
   })
 }
 
-// --- Hashing, binary detection, and tar builder ---
-
-/** Canonical SHA-256 over all file paths (byte-sorted), executable bits, and file bytes. Matches far-side `hash_dir`. */
 export function skillHash(files: readonly { path: string; data: Uint8Array; exec?: boolean }[]): string {
   const sorted = [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
   const lines = sorted.map(f => {
@@ -226,7 +181,6 @@ function parseDescriptionFromHead(name: string, headText: string): string {
   return m ? m[1]!.trim().replace(/^['"]|['"]$/g, "").slice(0, 1024) : ""
 }
 
-/** POSIX tar encoder with pax extended paths for a skill's files (supports binary data, subdirs, and 0755/0644 modes). */
 function makeTar(files: readonly homeFolder.LibraryFile[]): Uint8Array {
   const sorted = [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
   const chunks: Uint8Array[] = []
@@ -272,8 +226,6 @@ function makeTar(files: readonly homeFolder.LibraryFile[]): Uint8Array {
 
   for (const f of sorted) {
     if (Buffer.byteLength(f.path) > 100) {
-      // A POSIX pax path overrides the following header's short name. The
-      // record length includes its own decimal digits, the space and newline.
       const field = ` path=${f.path}\n`
       const bytes = Buffer.byteLength(field)
       let length = bytes + 1
@@ -282,7 +234,7 @@ function makeTar(files: readonly homeFolder.LibraryFile[]): Uint8Array {
     }
     entry(f.path, f.data, f.exec ? 0o755 : 0o644, "0")
   }
-  chunks.push(new Uint8Array(1024)) // End-of-archive two zero blocks
+  chunks.push(new Uint8Array(1024))
   const total = chunks.reduce((n, c) => n + c.byteLength, 0)
   const out = new Uint8Array(total)
   let pos = 0
@@ -292,8 +244,6 @@ function makeTar(files: readonly homeFolder.LibraryFile[]): Uint8Array {
   }
   return out
 }
-
-// --- Far-side bash helpers (pure bash, coreutils, tar only) ---
 
 const HASH_DIR_FN = `hash_dir() {
   local dir="$1"
@@ -424,8 +374,6 @@ done < <(LC_ALL=C find . -type f -print0 | LC_ALL=C sort -z)
 echo "@done"
 `
 
-// --- In-memory per-server state and listeners ---
-
 type IchorManifestEntry = {
   name: string
   hash: string
@@ -460,11 +408,8 @@ type ServerScanState = {
   why?: string
   ichor: Map<string, IchorManifestEntry>
   lockBy: Map<string, string>
-  /** All names existing in ANY known place (even without SKILL.md), to prevent foreign overwrites. */
   anyPresent: Set<string>
-  /** A name whose fresh install was cut before it was listed; the next bring repairs it. */
   unfinished: Set<string>
-  /** Valid skills (entries with SKILL.md, non-hidden) keyed by name. */
   skills: Map<string, ServerSkillInfo>
 }
 
@@ -476,7 +421,6 @@ const retryAfter = new Map<string, number>()
 const decisions = skillDispatch()
 const listeners = new Set<() => void>()
 
-/** Subscribe to changes in skill view state (acceptance, scans, brings, library updates). */
 export const listenSkills = (f: () => void) => (listeners.add(f), () => void listeners.delete(f))
 
 function notifySkills() {
@@ -528,7 +472,6 @@ function serverNeedsBring(server: Server, scan: ServerScanState): boolean {
   }
   for (const name of desired.keys()) {
     if (scan.ichor.has(name) || scan.lockBy.has(name)) continue
-    // A foreign entry blocks writes, but a dangling link alone cannot supply a skill at startup.
     if (!scan.anyPresent.has(name) || (server.rented?.state === "making" && !scan.skills.has(name))) return true
   }
   return false
@@ -539,8 +482,6 @@ function canLoopTouch(s: Server): boolean {
   if (s.rented && s.rented.state !== "awake") return false
   return !!s.load?.online
 }
-
-// --- Parsing scan output ---
 
 function parseIchorManifest(b64: string): Map<string, IchorManifestEntry> {
   const out = new Map<string, IchorManifestEntry>()
@@ -676,8 +617,6 @@ function parseScanOutput(out: string, full: boolean, prev?: ServerScanState): Se
   }
 }
 
-// Re-read before every transport and before publishing. A removed id may already
-// have been reused by the time a slow command returns.
 type CurrentServer = () => Server
 
 function currentServer(id: string, removed: AbortSignal, requested?: Server): CurrentServer {
@@ -719,7 +658,6 @@ async function withFailureState(id: string, current: CurrentServer, work: () => 
 async function scanServer(current: CurrentServer, full: boolean): Promise<ServerScanState> {
   const server = current()
   const prev = serverStates.get(server.id)
-  // A quick listing cannot clear an earlier verification failure.
   full ||= prev?.online === false
   const ms = full ? skillsTiming.fullTimeoutMs : skillsTiming.quickTimeoutMs
   const r = await run(server, SCAN_SCRIPT, { FULL_SCAN: full ? "1" : "0" }, "", ms)
@@ -739,7 +677,6 @@ async function checkServer(id: string, check: Check, removed: AbortSignal) {
   current()
   if (!check.manual && Date.now() < (retryAfter.get(id) ?? 0)) return
   const install = background && isLibraryReady() && bringWanted.delete(id)
-  // Consume only the requests known at start. Changes during the scan stay pending.
   const full = fullWanted.delete(id) || check.full || !!install
   try {
     await withFailureState(id, current, async () => {
@@ -756,8 +693,6 @@ async function checkServer(id: string, check: Check, removed: AbortSignal) {
   }
 }
 
-// --- Bringing accepted skills to one server ---
-
 function safeFiles(name: string, files: homeFolder.LibraryFile[]) {
   return !looksSecret(name) && files.some(f => f.path === "SKILL.md") && files.every(f =>
     homeFolder.validReadPath(`skills/${name}/${f.path}`) &&
@@ -769,7 +704,6 @@ function desiredSkills(): Map<string, AcceptedSkill> {
   const out = new Map<string, AcceptedSkill>()
   for (const acc of allAccepted().values()) {
     if (!lib.skills.has(acc.name) || !/^[a-f0-9]{7,64}$/.test(acc.commit)) continue
-    // A newer HEAD can still be waiting. Validate the accepted snapshot itself.
     const files = acc.files
     if (!safeFiles(acc.name, files) || skillHash(files) !== acc.hash) continue
     out.set(acc.name, { ...acc, files })
@@ -777,14 +711,8 @@ function desiredSkills(): Map<string, AcceptedSkill> {
   return out
 }
 
-/**
- * Brings every accepted shared skill to this server and resolves when it is there.
- * Throws if the server cannot be reached or the install fails; does nothing when the library is off or never read.
- */
 export async function bring(server: Server): Promise<void> {
   await bringSkills(server)
-  // Background dispatch skips starting machines. Check the last full scan against
-  // current decisions, including withdrawals made while the worker was writing.
   if (server.rented?.state === "making" && isLibraryReady()) {
     const scan = serverStates.get(server.id)
     if (!scan?.online || serverNeedsBring(server, scan)) throw new Error("The worker's skills are not current yet.")
@@ -820,7 +748,6 @@ async function bringSkills(server: Server): Promise<void> {
 async function installSkills(current: CurrentServer, scan: ServerScanState, signal?: AbortSignal) {
   if (!isLibraryReady()) return
   async function send(lines: string[], desired: Map<string, AcceptedSkill>) {
-    // Agent fallback and multipart exec may resume after a revision changes or is withdrawn.
     function recheck() {
       if (signal?.aborted || !isLibraryReady()) throw new Error("Skill delivery stopped.")
       current()
@@ -834,8 +761,6 @@ async function installSkills(current: CurrentServer, scan: ServerScanState, sign
     if (!r.ok || !/^@done$/m.test(r.out)) throw new Error(r.err || "Could not bring skills to this server.")
   }
 
-  // A fallback swap may also have stopped between renames, leaving only dangling links.
-  // Let the locked script restore it before deciding whether an update is safe.
   if (scan.unfinished.size || [...scan.ichor.keys()].some(name => !scan.skills.has(name))) {
     const desired = desiredSkills()
     const recovery: string[] = []
@@ -871,7 +796,6 @@ async function installSkills(current: CurrentServer, scan: ServerScanState, sign
       lines.push(`INSTALL ${name} ${want.hash} ${rec.hash} ${want.commit || "0000000"} ${tarB64}`)
       needsAction = true
     } else if (!info || !info.ours || info.tampered) {
-      // Manifest still claims ownership, but links/dir look wrong -> run KEEP verification to clean up manifest safely.
       lines.push(`KEEP ${name} ${rec.hash} ${rec.commit || "0000000"}`)
       needsAction = true
     } else {
@@ -892,16 +816,9 @@ async function installSkills(current: CurrentServer, scan: ServerScanState, sign
   await send(lines, desired)
   if (signal?.aborted) return
 
-  // Verify the actual disk after an install, including any foreign detections.
   await scanServer(current, true)
 }
 
-// --- Owner decisions: accept, ownerSaved, take ---
-
-/**
- * Accepts the currently waiting version of a skill in the library.
- * Refuses if `hash` does not match the version currently waiting, if the skill is bad, or if it contains a secret.
- */
 export function accept(name: string, hash: string): { ok: true } | { ok: false; error: string } {
   if (homeFolder.status().state === "off") return { ok: false, error: "The God's folder is turned off." }
   if (!SLUG.test(name)) return { ok: false, error: "Invalid skill name." }
@@ -932,11 +849,6 @@ export type OwnerSavedInput =
   | Map<string, string>
   | readonly { path: string; text?: string; op?: string }[]
 
-/**
- * Called right after the owner saves files in the page (`home.save`).
- * Auto-accepts a skill ONLY when `SKILL.md` at HEAD matches byte-for-byte what the owner wrote AND every other file in
- * the skill folder is identical (path, exec bit, bytes) to what was accepted before (or there are none).
- */
 export function ownerSaved(paths: OwnerSavedInput): string[] {
   const lib = homeFolder.library()
   if (!lib.skills.size) return []
@@ -996,11 +908,6 @@ export function ownerSaved(paths: OwnerSavedInput): string[] {
   return acceptedNames
 }
 
-/**
- * Copies a server-only skill (not yet in the library) into the library in one commit, after verifying its exact hash,
- * file types, size/count limits, and absence of keys/secrets. Accepts it for every worker.
- * On the source server it stays foreign and is shown as `"same"`.
- */
 export async function take(name: string, serverId: string, hash: string): Promise<{ ok: true } | { ok: false; error: string }> {
   if (homeFolder.status().state === "off") return { ok: false, error: "The God's folder is turned off." }
   if (!SLUG.test(name)) return { ok: false, error: "This skill name is not allowed (use lowercase letters, numbers, and hyphens)." }
@@ -1082,7 +989,6 @@ async function addSkill(
   if (!saved.ok) return saved
 
   if (publication) {
-    // A matching Git trailer proves this push, but the skill may have changed since.
     const library = homeFolder.library()
     const current = library.skills.get(name)
     if (library.offline || !current || current.bad || skillHash(current.files) !== hash) {
@@ -1103,9 +1009,6 @@ async function addSkill(
   return { ok: true }
 }
 
-// --- Read-only views for the page ---
-
-/** Count of library skills waiting for owner acceptance (new or changed, excluding bad skills). */
 export function waiting(): number {
   if (homeFolder.status().state === "off") return 0
   const lib = homeFolder.library()
@@ -1119,7 +1022,6 @@ export function waiting(): number {
   return n
 }
 
-/** Returns the current and previously accepted texts of a library skill, so the owner can review before accepting. */
 export function text(name: string): { name: string; hash: string; files: { path: string; text: string; was?: string; binary?: boolean }[] } | undefined {
   if (!SLUG.test(name)) return undefined
   const lib = homeFolder.library()
@@ -1159,7 +1061,6 @@ export function text(name: string): { name: string; hash: string; files: { path:
   return { name, hash: curHash, files }
 }
 
-/** Builds the complete SkillsView snapshot for the UI page. */
 export function view(): SkillsView {
   const hst = homeFolder.status()
   const lib = homeFolder.library()
@@ -1205,7 +1106,6 @@ export function view(): SkillsView {
     }
   })
 
-  // Collect all skill names: everything in library + everything discovered on any server.
   const allNames = new Set<string>()
   for (const name of lib.skills.keys()) allNames.add(name)
   for (const s of serversList) {
@@ -1246,7 +1146,6 @@ export function view(): SkillsView {
       }
     }
 
-    // For server-only skills (not in library), check if multiple servers disagree on hash.
     const nonLibHashes = new Set<string>()
     if (!inLibrary) {
       for (const s of serversList) {
@@ -1270,7 +1169,6 @@ export function view(): SkillsView {
       const lockBy = info?.by ?? scan.lockBy.get(name)
 
       if (inLibrary) {
-        // Only the primary copy is hashed. Another client can load a different directory.
         if (info?.conflict) {
           return {
             server: s.id,
@@ -1309,7 +1207,6 @@ export function view(): SkillsView {
             ...(lockBy && { by: lockBy }),
           }
         }
-        // Accepted skill in library
         if (info) {
           if (info.hash) {
             const same = info.hash === acc.hash
@@ -1338,7 +1235,6 @@ export function view(): SkillsView {
         }
       }
 
-      // Server-only skill (not in library)
       if (!info) {
         return {
           server: s.id,
@@ -1382,9 +1278,6 @@ export function view(): SkillsView {
   }
 }
 
-// --- Full scan trigger and background loop ---
-
-/** Triggers an immediate full scan (with hashes) on all eligible online servers in parallel. */
 export async function look(): Promise<void> {
   const servers = all("server").filter(canLoopTouch)
   await Promise.all(
@@ -1394,7 +1287,6 @@ export async function look(): Promise<void> {
   )
 }
 
-// Subscriptions for library and server transitions.
 let lastHomeCommit = ""
 let libraryReady = false
 homeFolder.listenHome(() => {
@@ -1446,15 +1338,7 @@ listen(c => {
   notifySkills()
 })
 
-/**
- * Background loop for skill syncing and server scanning.
- * - Wakes on owner decisions, reconnects and the first library snapshot. Periodic work retries failures.
- * - Quick look (directory & manifest list, no file hashing) about every 30 s.
- * - Full scan (with content hashes) about every 5 minutes, after a change, and when `look()` is called.
- * - Never calls a rented machine that is not awake, and one slow server never holds up the others.
- */
 export async function skillsLoop(signal?: AbortSignal): Promise<void> {
-  // Seed initial online servers for first sync + full scan.
   for (const s of all("server")) {
     if (rememberConnection(s).up) {
       retryAfter.delete(s.id)

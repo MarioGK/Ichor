@@ -11,7 +11,6 @@ export type SkillDraft = {
   status: "draft" | "accepting" | "accepted"
 }
 
-// Evidence can select a method but can never supply words to the shared file.
 const methods = [
   {
     match: /\b(?:permissions?|access|authorization|roles?|unauthorized|owner[ -]only)\b/i,
@@ -126,8 +125,6 @@ export function formatMethod(selected: ReturnType<typeof topics>, report: boolea
   return { name, text }
 }
 
-// A plain prose subset of the library format. No extra YAML, links, code,
-// control characters or hidden Markdown. Never echo input in refusals.
 function prose(line: string) {
   return /^[A-Za-z][A-Za-z ,'-]*(?:\. [A-Za-z][A-Za-z ,'-]*)*\.?$/.test(line)
     && (line.match(/[A-Za-z]+/g)?.length ?? 0) >= 4 && !/[A-Za-z]{24}|[a-z][A-Z]|[A-Z]{5}|[a-z,] [A-Z]/.test(line)

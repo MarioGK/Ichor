@@ -1,4 +1,3 @@
-/* Sign-in errors and offline recovery must work without a second request. */
 * { box-sizing: border-box; margin: 0; padding: 0 }
 body {
   min-height: 100dvh;

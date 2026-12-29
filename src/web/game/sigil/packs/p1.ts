@@ -1,8 +1,3 @@
-/**
- * Core Pack 1 (12 Human / Masked Beings) — lazy-loaded chunk.
- * Includes the 4 repaired Round-2 masks (Kabuto, Quarry, Baba) and bespoke Lv 5/10/20 growth for every being.
- */
-
 import type { BeingPack } from "../types.ts"
 import sable from "../portraits/sable.png" with { type: "dataurl" }
 import vesper from "../portraits/vesper.png" with { type: "dataurl" }
@@ -32,7 +27,6 @@ export const PACK_P1: BeingPack = {
     { id: "quarry", name: "Quarry", archetype: "Ruined Monolith", world: "stone-ruin", group: "human", finish: "silver", mood: "calm", role: "mason", pack: "p1", line: "Fractured temple-stone mask cleaved by an arterial fault; lays foundations that outlast storms." },
   ],
   sculpts: {
-    // 01. SABLE — Lv5: forged crest-fin rises + visor ember widens; Lv10: swept gorget beak-plates; Lv20: blazing winged war-crest
     sable: {
       lo: "M32 6L44 15L53 26L50 38L44 46L32 58L20 46L14 38L11 26L20 15Z",
       mid: "M32 6L44 15L51 26L36 27L32 22ZM20 46L27 40L32 45L40 40L32 58Z",
@@ -49,7 +43,6 @@ export const PACK_P1: BeingPack = {
       ],
     },
 
-    // 02. VESPER — Lv5: crown spires soar + deeper tears; Lv10: cathedral flying buttresses rise; Lv20: full gothic cathedral facade behind her
     vesper: {
       lo: "M32 4L36 16L43 8L46 21L52 15L49 28L44 43L32 55L20 43L15 28L12 15L18 21L21 8L28 16Z",
       mid: "M22 31L32 27L44 31L44 43L32 55L32 44L39 39Z",
@@ -66,7 +59,6 @@ export const PACK_P1: BeingPack = {
       ],
     },
 
-    // 03. COWL — Lv5: tall hood point rises + scarlet rosary collar; Lv10: inner cathedral arch glows red; Lv20: sweeping priestly shroud wings
     cowl: {
       lo: "M32 5Q44 14 47 29L49 54L39 58L32 54L25 58L15 54L17 29Q20 14 32 5Z",
       mid: "M32 5Q42 14 45 29L46 52L41 55L42 29Q39 17 32 11Z",
@@ -83,8 +75,6 @@ export const PACK_P1: BeingPack = {
       ],
     },
 
-    // 04. KABUTO (REPAIRED — no longer reads as a robot!)
-    // Dramatic sweeping silver crescent maedate over domed crimson war-helm, curved shikoro wings, fierce curved eye-slits & fanged menpo.
     kabuto: {
       lo: "M11 4Q17 20 32 19Q47 20 53 4Q53 19 44 24L57 35L51 47L43 45L40 55L32 58L24 55L21 45L13 47L7 35L20 24Q11 19 11 4Z",
       mid: "M32 19Q45 20 53 4Q53 19 44 24L57 35L51 47L43 45L40 55L32 58L35 42L44 31Z",
@@ -101,7 +91,6 @@ export const PACK_P1: BeingPack = {
       ],
     },
 
-    // 05. KESTREL — Lv5: arena plume sweeps taller & blazes red; Lv10: scarred cheek-blade & gorget; Lv20: double feathered champion crest
     kestrel: {
       lo: "M22 8Q39 5 49 16L44 21L49 32L45 48L32 57L18 47L14 31L19 19Z",
       mid: "M35 19L49 32L45 48L32 57L35 42L42 33Z",
@@ -118,7 +107,6 @@ export const PACK_P1: BeingPack = {
       ],
     },
 
-    // 06. CORVUS — Lv5: hat brim sweeps sharper & beak lengthens; Lv10: swept feather-collar blades; Lv20: full cloak of forged blades fans behind him
     corvus: {
       lo: "M36 9L48 16L58 23L46 26L46 42L37 52L27 45L10 56L13 40L21 28L8 25L24 16Z",
       mid: "M24 16L48 16L58 23L44 26L46 42L37 52L30 43L37 26Z",
@@ -135,7 +123,6 @@ export const PACK_P1: BeingPack = {
       ],
     },
 
-    // 07. TRICK — Lv5: third crooked jester horn erupts + wider grin; Lv10: four curving bells + jester ruff; Lv20: a SECOND laughing split face rises beside his shoulder
     trick: {
       lo: "M8 14Q15 5 28 16L36 16Q52 9 57 25L50 28Q46 21 43 24L45 41L32 56L19 41L21 25Q15 18 11 22Z",
       mid: "M21 25L32 17L32 56L19 41Z",
@@ -152,7 +139,6 @@ export const PACK_P1: BeingPack = {
       ],
     },
 
-    // 08. ASH — Lv5: third eye opens wide + blindfold bleeds; Lv10: radiant brow-fins split open; Lv20: colossal opened third-eye halo crowns the prophet
     ash: {
       lo: "M32 7L44 14L46 39L39 55L32 58L25 55L18 39L20 14Z",
       mid: "M32 7L44 14L45 27L35 28L32 23ZM18 39L46 36L39 55L32 58Z",
@@ -169,8 +155,6 @@ export const PACK_P1: BeingPack = {
       ],
     },
 
-    // 09. BABA (REPAIRED — no longer reads as a bird!)
-    // Draped crooked widow-shroud framing a shadowed hollow with ONE huge wide peering oracle eye & stitched rune-veil.
     baba: {
       lo: "M31 6Q51 11 54 29L49 48L36 58L20 55L10 42L12 22Q16 9 31 6Z",
       mid: "M31 6Q49 12 52 29L47 47L36 58L38 42L44 26Q41 13 31 10Z",
@@ -187,7 +171,6 @@ export const PACK_P1: BeingPack = {
       ],
     },
 
-    // 10. PORCELAIN — Lv5: crack branches wider across face; Lv10: shattered shards lift off right temple; Lv20: blazing blood-vein bloom breaks out behind the doll mask
     porcelain: {
       lo: "M32 12Q46 13 48 29Q48 47 32 56Q16 47 16 29Q18 13 32 12Z",
       mid: "M36 13Q46 15 48 29Q48 47 32 56Q40 44 41 29Q41 19 36 13Z",
@@ -204,7 +187,6 @@ export const PACK_P1: BeingPack = {
       ],
     },
 
-    // 11. BASTION — Lv5: fortress battlements rise taller; Lv10: flanking citadel towers rise on both sides; Lv20: full iron fortress gate-arch & blazing portcullis
     bastion: {
       lo: "M13 13H22V17H28V13H36V17H42V13H51V43L43 55H21L13 43Z",
       mid: "M34 13H36V17H42V13H51V43L43 55H33V39L44 36V23H34Z",
@@ -221,8 +203,6 @@ export const PACK_P1: BeingPack = {
       ],
     },
 
-    // 12. QUARRY (REPAIRED — no longer reads as a toy of bricks!)
-    // Weathered fractured monolithic temple-idol cleaved diagonally by a blazing fault-line, recessed arched brow & solemn ancient eyes.
     quarry: {
       lo: "M24 8L43 11L51 22L48 45L36 58L22 55L13 41L15 19Z",
       mid: "M34 10L43 11L51 22L48 45L36 58L32 42L41 26Z",

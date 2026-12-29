@@ -1,4 +1,3 @@
-/** A report is read one body at a time, from the same full views used to make the page previews. */
 import { belongs } from "./access.ts"
 import { session, type Me } from "./auth.ts"
 import { MAX_CITE_CHARS, standsInMarkdown } from "./cite.ts"
@@ -33,7 +32,6 @@ function selector(value: unknown): Selector | undefined {
   }
 }
 
-// Allow even a fully JSON-escaped citation. Limit bytes as they arrive, including without Content-Length.
 const MAX_BYTES = 16_384
 async function parse(r: Request) {
   if (!r.body || Number(r.headers.get("content-length")) > MAX_BYTES) return
@@ -65,7 +63,6 @@ function read(me: Me, x: Selector) {
   if (!q || !belongs(me, q.project)) return fail(404)
   let text: string | undefined
   if (x.source === "task") {
-    // A scout may have finished even while the quest has no report yet.
     const t = get("task", x.task)
     if (!t || t.quest !== q.id || t.role !== "scout") return fail(404)
     const task = me.owner ? forOwner("task", t) : member(seen(me), "task", t) as Task | undefined
@@ -87,7 +84,6 @@ export async function readReport(r: Request, ours: boolean): Promise<Response> {
   if (!session(r)) return fail(401)
   const x = await parse(r).catch(() => undefined)
   if (!x) return fail(400)
-  // A slow upload can outlive a session. No awaits between this check and returning the visible body.
   const me = session(r)
   return me ? read(me, x) : fail(401)
 }

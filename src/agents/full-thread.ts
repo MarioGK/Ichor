@@ -8,7 +8,6 @@ const pending = new Map<string, Promise<unknown>>()
 const id = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9._:%-]{1,1024}$/.test(value)
 const label = (value: unknown): value is string => typeof value === "string" && /^[a-z_]{1,48}$/.test(value)
 
-/** Coalesce concurrent polls only. Every new read rechecks the delegation on the worker. */
 async function snapshot(server: Server, project: string, root: string, query: Record<string, string>) {
   if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(project) || !root) return
   if (server.rented && (server.rented.state !== "awake" || server.rented.project !== project)) return
@@ -28,7 +27,6 @@ async function snapshot(server: Server, project: string, root: string, query: Re
 
 const shorten = (value: string, limit: number) => value.length > limit ? value.slice(0, limit) + "…" : value
 
-// Derive labels only after redaction. The command and output remain intact in the detail.
 function toolTitle(kind: string, title: string, body: string) {
   if (kind === "dynamic_tool" && /^(?:[a-z0-9_]+__)?[a-z_]+$/.test(title) && title.includes("_")) {
     const name = title.split("__").at(-1)!.replaceAll("_", " ").trim()
@@ -73,7 +71,6 @@ async function visibleEntry(item: FullThreadEntry, tools: boolean, preview = fal
   }
 }
 
-/** Undefined is unavailable. Null means the requested child is outside this recorded thread. */
 export async function readFullThread(
   server: Server, project: string, thread: string, tools: boolean, before?: number, child?: string,
 ): Promise<FullThreadPage | null | undefined> {

@@ -1,5 +1,3 @@
-/* Sheet owns the visual viewport, safe area, focus trap and close gesture.
- * Only the conversation scrolls. The editor and explicit Start stay separate. */
 .gk-sheet:has(> .gk-sheet-body > .brainstorm) {
   width: min(784px, 100%);
   height: 100%;

@@ -1,8 +1,6 @@
-/** What the page asks for, one file for each kind of thing: src/main.ts → src/orders/. Run: bun deploy/moves/run.ts orders */
 import type { Move } from "./move.ts"
 
 const ASKED = "src/asked.ts"
-/** `home.save` is in home.ts. */
 const groupOf = (order: string) => ({ words: "word", older: "say", typing: "say", search: "say" })[order] ?? order.split(".")[0]!
 
 export const move: Move = {

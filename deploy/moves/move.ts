@@ -1,39 +1,21 @@
-/**
- * Moves whole top-level pieces of one file into files of their own and changes nothing else: every line keeps its text, only `export` and
- * the imports are written new. The same input always gives the same output, so main, an open quest and what both came from can all be
- * brought into the new shape, and Git joins them line by line as before (join.ts). See docs/design.md.
- */
 import { existsSync, mkdirSync } from "node:fs"
 import { dirname, join, posix } from "node:path"
 import type * as TS from "typescript"
 
 export type Move = {
-  /** The file that is split. It stays as the door: what others import from it, they still get there. */
   from: string
-  /** The names of the pieces that stay in it. */
   stay: string[]
-  /**
-   * New file → the names of the pieces that go there, and one sentence for the head of the file. A piece that nobody names, because
-   * a quest has only just written it, goes where the piece above it goes: so what two quests add does not pile up in one place.
-   */
   to: Record<string, Target & { names: string[] }>
-  /** Unfolds what lies inside of something else, so that each part is a piece of its own. The text stays the same otherwise. */
   unfold?: (ts: typeof TS, code: string) => string
-  /** A place by a rule instead of a name, also for a statement that has no name: then `name` is empty. */
   place?: (ts: typeof TS, name: string, node: TS.Statement) => (Target & { file: string }) | undefined
-  /** The last touch on a new text. */
   finish?: (path: string, text: string) => string
-  /** Small new files that call the pieces together again. */
   extra?: Record<string, string>
-  /** Nothing may import the file that was split: it still waits for the others while they load. */
   alone?: boolean
 }
 type Target = { what: string }
-/** Gives the text of a file of one version, or nothing when it is not there. */
 export type Read = (path: string) => string | undefined
 export const doneFile = (name: string) => `deploy/moves/${name}.done`
 
-/** The TypeScript of this work tree. Git copies on servers have no packages, so there it is fetched once beside the work. */
 export async function typescript(): Promise<typeof TS> {
   const own = join(process.env.HOME ?? "/tmp", "ichor", "bin", "typescript")
   for (const at of [join(import.meta.dir, "../.."), own]) {
@@ -60,7 +42,6 @@ function taken(ts: typeof TS, path: string, code: string) {
   return { file, checker: program.getTypeChecker() }
 }
 
-/** The pieces of a file, what each of them uses, and what it needs already while it is loaded. */
 export function outline(ts: typeof TS, path: string, code: string) {
   const { file, checker } = taken(ts, path, code)
   const pieces: Piece[] = [], imports: TS.ImportDeclaration[] = [], bound = new Map<TS.Symbol, Bound>(), own = new Map<TS.Symbol, string>()
@@ -107,10 +88,8 @@ export function outline(ts: typeof TS, path: string, code: string) {
 }
 
 const slash = (p: string) => p.startsWith(".") ? p : `./${p}`
-/** An import path as seen from another folder. */
 const moved = (spec: string, from: string, to: string) => spec.startsWith(".") ? slash(posix.relative(posix.dirname(to), posix.join(posix.dirname(from), spec))) : spec
 
-/** One import for each module, in the order of the old file, names in their old order. */
 function importsFor(needs: Bound[], from: string, to: string): string[] {
   const by = new Map<string, Bound[]>()
   for (const b of [...new Set(needs)].sort((a, b) => a.at - b.at)) {
@@ -126,8 +105,6 @@ function importsFor(needs: Bound[], from: string, to: string): string[] {
   })
 }
 
-/** The files that change: path → new text. Nothing when the file is not there. Throws when the move would not work:
- * for main itself. An open branch (`strict` false) is joined all the same, and the start test and the types say what is wrong with it. */
 export function apply(ts: typeof TS, move: Move, read: Read, strict = true): Map<string, string> {
   const out = new Map<string, string>(), was = read(move.from)
   if (was === undefined) return out
@@ -146,7 +123,6 @@ export function apply(ts: typeof TS, move: Move, read: Read, strict = true): Map
     if (ruled) targets[ruled.file] ??= { what: ruled.what }
     return named || ruled ? above = named ?? ruled!.file : p.names.length ? above : move.from
   })
-  // Only the file that holds a `let` can change it, so it goes to the one that does.
   pieces.forEach((p, i) => {
     if (!p.lets) return
     const by = [...new Set(pieces.flatMap((_, j) => p.names.some(n => uses[j]!.sets.has(n)) ? [home[j]!] : []))]
@@ -158,7 +134,6 @@ export function apply(ts: typeof TS, move: Move, read: Read, strict = true): Map
     where.set(n, home[i]!); order.set(n, p.start)
     if (ts.isTypeAliasDeclaration(p.node) || ts.isInterfaceDeclaration(p.node)) types.add(n)
   }))
-  // What a file needs while it loads must not come round in a circle: then it would not be there yet.
   const early = new Map<string, Set<string>>()
   pieces.forEach((p, i) => { for (const n of uses[i]!.at) if (where.get(n) !== home[i] && !types.has(n)) early.set(home[i]!, (early.get(home[i]!) ?? new Set()).add(where.get(n)!)) })
   const linked = new Map<string, Set<string>>()
@@ -200,7 +175,6 @@ export function apply(ts: typeof TS, move: Move, read: Read, strict = true): Map
       const door = Object.keys(targets).map(file => {
         const gone = pieces.flatMap((p, i) => home[i] === file && exported(p) ? p.names : [])
         const mark = (n: string) => types.has(n) ? `type ${n}` : n
-        // One that waits while the others load gives their types on, for that nothing is loaded.
         return gone.length ? `export ${move.alone ? "type " : ""}{ ${(move.alone ? gone : gone.map(mark)).join(", ")} } from ${JSON.stringify(slash(posix.relative(posix.dirname(move.from), file)))}` : ""
       }).filter(Boolean)
       if (door.length) body = `${door.join("\n")}\n\n${body}`

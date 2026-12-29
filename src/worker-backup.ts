@@ -1,4 +1,3 @@
-/** A saved launch or unresolved timeout still owns its disk. Never wake a rental for this check. */
 import type { Kept, KeptTask } from "./engine/kept.ts"
 import { checkoutReservations } from "./delivery-retention.ts"
 import { all, get, save } from "./store.ts"
@@ -9,8 +8,6 @@ const needsBackup = (t: KeptTask) => t.state !== "done" && !!t.run?.ended && (t.
   (t.state === "waiting" && t.role === "repair" && t.together && !t.tries && t.parked?.unsentRepair &&
     t.parked.thread === t.run.thread && t.parked.from === t.run.server && t.parked.branch === t.run.branch))
 
-/** Only hand delivery can create this hold. The prior writer and a possible
- * second launch are independent, even when their T3 titles match. */
 export function handDeliveryHold(q: Quest, t: KeptTask) {
   const r = t.run, old = t.parked, launch = t.workerStart
   if (!r?.ended || !r.thread || !r.branch || old?.thread !== r.thread || old.branch !== r.branch ||
@@ -72,8 +69,6 @@ export function backupCandidates(s: Server) {
 
 export type Backup = { task: string; branch: string; thread: string; commit: string; clean?: boolean }
 
-/** A successful Git upload can precede the final turn ending. Allow one
- * recheck inside the existing sleep deadline. Never wake the worker. */
 export async function backupBeforeSleep<T extends { ok: boolean; copies?: Backup[] }>(
   s: Server, saveWork: () => Promise<T>, recheck: () => boolean,
 ) {
@@ -95,8 +90,6 @@ export function recordCopies(s: Server, copies: Backup[]) {
     const t = get("task", task) as KeptTask | undefined
     if (!t || t.run?.thread !== thread || t.run.branch !== branch || t.run.server !== s.id) continue
     if (retainedOn(t, s)) {
-      // A clean terminal copy of the exact delivered commit cannot contain
-      // unpublished edits. An uncertain second start still owns this disk.
       const q = get("quest", t.quest)
       if (t.workerStart || !clean || rental.why || q?.state !== "delivered" ||
           q.commit !== commit || t.commit !== commit || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)) continue
@@ -109,7 +102,6 @@ export function recordCopies(s: Server, copies: Backup[]) {
   }
 }
 
-/** A failed sleep, a wake, or a different instance invalidates the receipt. */
 export function sleepingCopy(p: Project, t: KeptTask) {
   const r = t.run, c = t.sleepCopy
   if (!r || !c || c.server !== r.server || c.branch !== r.branch || c.thread !== r.thread || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(c.commit)) return

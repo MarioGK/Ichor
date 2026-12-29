@@ -1,4 +1,3 @@
-/** Resolve a single rendered destination after React commits the live update. */
 import { liveSnapshot, questHeard, useLiveStore } from "../live.ts"
 import { parseRoute } from "../routes.ts"
 import { where } from "../where.ts"
@@ -22,7 +21,6 @@ type Surface = "board" | "quest" | "chat"
 export type Destination = { surface: Surface; root: HTMLElement; pane: HTMLElement; card: HTMLElement; endpoint: Element }
 type Located = Destination & { clip: DOMRect }
 
-/** null means wait for the destination, undefined means keep the catalogue scene. */
 export function destination(d: MomentDetail): Located | null | undefined {
   if (!contextual(d) || !d.questId) return
   const delivery = d.name === "delivered" || d.name === "live"
@@ -55,7 +53,6 @@ export function destination(d: MomentDetail): Located | null | undefined {
     const root = detail ? card : card.closest<HTMLElement>(board ? delivery ? ".gb-deck" : ".gb-root" : ".gchat")
     const pane = detail ? card.querySelector<HTMLElement>(".gq-scroll") : board ? card.closest<HTMLElement>(".gb-panel") : root
     if (!root || !pane) continue
-    // Measure the pane and its bottom controls once for this frame.
     const clip = visibleBox(pane)?.visible
     if (!clip || !visibleBox(card, clip.bottom)) continue
     let selector: string
@@ -66,7 +63,6 @@ export function destination(d: MomentDetail): Located | null | undefined {
       selector = detail ? ".gq-journey" : board ? ".gb-row-art" : ".gchat-qrow-hit .gk-sigil"
     } else if (release) {
       selector = '[data-move="push"]'
-      // The collapsed board row exposes the release action without a move id.
       if (board && card.dataset.row === "you" && card.dataset.needs === "true")
         selector += ',.gb-row-act [data-main-button]:not([data-move])'
     } else {

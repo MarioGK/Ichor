@@ -1,9 +1,3 @@
-/**
- * Adaptive choice renderer for ordinary questions (src/web/game/question-options.tsx).
- * Picks compact list, visual/formatted/colour preview gallery, or aligned pros/cons comparison
- * via questionLayout(options) while preserving plain accessible labels, 44px targets,
- * keyboard focus rings, pressed state, fullscreen image inspection, and exact label delivery on pick.
- */
 import { questionLayout, validOptionImage, type QuestionOption } from "../../question-options.ts"
 import { RECOMMENDATION_SUFFIX } from "../../question-recommendation.ts"
 import { injectStyleOnce } from "../style-once.ts"
@@ -167,7 +161,6 @@ function OptionFace({ label, detail, swatch, sample, isSelected, isRecommended, 
   isRecommended: boolean
   immediate?: boolean
 }) {
-  // Only a collision with another answer can leave the marker in the label.
   const name = isRecommended ? label.replace(RECOMMENDATION_SUFFIX, "") || label : label
   return <>{swatch && (
     <span

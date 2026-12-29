@@ -1,7 +1,3 @@
-/**
- * Pure network-budget helpers for Ichor's 3G, high-RTT, save-data, and unknown-mobile discipline.
- */
-
 export type NetInfo = {
   saveData?: boolean
   effectiveType?: string
@@ -26,11 +22,6 @@ function detectMobileViewport(): boolean {
   return typeof window.innerWidth === "number" && window.innerWidth > 0 && window.innerWidth <= 600
 }
 
-/**
- * Returns `true` when the connection is constrained (saveData, slow-2g/2g/3g,
- * downlink < 2.5 Mbps, rtt > 250 ms), or when Network Information API is absent
- * (e.g. iOS Safari) on a mobile viewport.
- */
 export function isConstrainedNetwork(conn?: NetInfo | null, opts?: NetBudgetOptions): boolean {
   const info = conn === undefined ? readConnection() : conn
   if (!info) {
@@ -45,10 +36,6 @@ export function isConstrainedNetwork(conn?: NetInfo | null, opts?: NetBudgetOpti
   return false
 }
 
-/**
- * Returns `false` when offline, the document is hidden, or the network is constrained.
- * Gates background route prefetching and idle media chunk prefetching.
- */
 export function shouldPrefetch(
   conn?: NetInfo | null,
   doc?: { hidden?: boolean } | null,
@@ -60,10 +47,6 @@ export function shouldPrefetch(
   return !isConstrainedNetwork(conn, opts)
 }
 
-/**
- * Multiplier for lazy chunk timeouts and preview budgets:
- * `1` on fast links, `2.5` on 3G / high-RTT / saveData / low-downlink, `4` on 2G / slow-2g.
- */
 export function slowNetworkScale(conn?: NetInfo | null): number {
   const info = conn === undefined ? readConnection() : conn
   if (!info) return 1

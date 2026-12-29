@@ -6,7 +6,6 @@ import { inspectWorkerTurn, listThreads } from "../src/t3.ts"
 
 const unavailable = { provider: null, queuedWork: null, pendingRequests: null, active: null }
 
-/** A second observation can explain a blocker, but never authorizes replacement. */
 export async function observeAttempt(project: Project, item: WriterEvidence) {
   const s = get("server", item.server)
   if (!item.thread || !item.branch || !s || !worker(s) || !s.on || s.load?.online === false ||

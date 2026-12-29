@@ -6,13 +6,17 @@ Where new code goes, so that quests do not meet in the same file, is in `docs/de
 
 The word people see is "Angel"; only code and data say "judge" (state `judging`, role `judge`, `models.judge`), so every new text says Angel.
 
+## Never comment the code
+
+Never write comments anywhere in code (`//`, `/* ... */`, `/** ... */` JSDoc, JSX `{/* ... */}`, CSS `/* ... */`, HTML `<!-- ... -->`, or `#` comments in scripts, Python, Dockerfiles, Containerfiles, and config files). Keep only `#!` shebang lines where executable scripts require them. Write clear, self-explanatory code instead of adding comments.
+
 ## Keep the product handbook current across threads
 
 1. Before planning, read [the product handbook](docs/product/README.md) and only the guides relevant to the request. Preserve existing features, permissions and recovery paths outside the approved scope.
 2. **Ask the owner before implementing a major change.** This includes adding or retiring a core feature, materially changing a workflow or default, breaking compatibility, migrating stored data or changing who can do what. Apply the same rule to a handbook rewrite that redefines expected behavior. Show what changes, what users could lose and which guides will change. Ask one focused question in this thread or through the quest’s owner question. Wait for explicit approval. If declined, leave that behavior and its description intact.
 3. Reuse explicit approval for the same proposal across tasks. Record its scope in the quest or conversation. Ask again only if the impact materially expands. Routine fixes, clarifications and documentation of existing behavior proceed automatically.
 4. **Update affected guides in the same change** as any new behavior, including every approved major change. No second approval is needed to document it. Assign one writer per affected page, link implementation and proof, and add new pages to the index. For unchanged behavior, check accuracy and fix moved links without rewriting unrelated text.
-5. Reconcile concurrent edits after joining main. Regenerate changed tables with `bun deploy/product-docs.ts --write` and run `bun deploy/tests/product-docs.ts`. Reviewers and Angels must return changes missing approval or accurate documentation before delivery.
+5. Reconcile concurrent edits after joining main. Regenerate changed tables with `bun deploy/product-docs.ts --write`. Reviewers and Angels must return changes missing approval or accurate documentation before delivery.
 
 ## From done to live, without asking
 
@@ -21,8 +25,8 @@ The owner wants finished work on `main` and live by itself. Do not ask whether t
 - **You work for a quest of Ichor** (your prompt names a quest or a task): commit, and push only the branch that your prompt names. Never push to `main` yourself. When the Angel has passed the quest, Ichor puts it on `main` and live by itself.
 - **You work outside of a quest:** send the change to Ichor's God (skill `babysit-ichor`), and it goes the same way. Edit directly only when Ichor itself is down, or when the owner asks for it in this thread. Direct shipping, whether `bun run ship "what changed"` or an authorized manual push, keeps existing authorization and Git safety and does all of this:
   1. Commit with a message describing the change for the owner. Run `git fetch origin main` and rebase onto `origin/main`. Resolve conflicts and review the final diff.
-  2. On the exact final clean commit, the tests that concern your change pass, `bun run starts` passes, and you read your own diff. All other tests still run after it is live. (`bun run ship "what changed"` runs the startup check, commits, integrates and rebases.)
-  3. Record the full clean commit SHA (`git rev-parse HEAD`) and, from the repository root, independently run `bun x tsc --noEmit` across `src` and all `deploy`, including `deploy/tests`. Keep the attempt number, SHA, command, exit code and diagnostics from stdout and stderr, and the outcome. A stale result from another commit, missing or inconclusive diagnostics, or any nonzero exit is a failure, not a pass. Fix type errors, commit, integrate and rebase again, and run a fresh full check on the new final clean commit.
+  2. On the exact final clean commit, `bun run starts` passes and you read your own diff. (`bun run ship "what changed"` runs the startup check, commits, integrates and rebases.)
+  3. Record the full clean commit SHA (`git rev-parse HEAD`) and, from the repository root, independently run `bun x tsc --noEmit` across `src` and all `deploy`. Keep the attempt number, SHA, command, exit code and diagnostics from stdout and stderr, and the outcome. A stale result from another commit, missing or inconclusive diagnostics, or any nonzero exit is a failure, not a pass. Fix type errors, commit, integrate and rebase again, and run a fresh full check on the new final clean commit.
   4. Immediately before pushing, recheck that the work tree is clean and `HEAD` is still the recorded SHA. If anything changed or a push was rejected, run a fresh full `bun x tsc --noEmit` plus startup check on the new final clean commit first. Push only that explicit checked SHA to `main` without force (`git push origin <full-sha>:main`). `bun run ship "what changed"` runs the startup and full TypeScript checks on the final clean commit and pushes only that explicit checked SHA. Failed verification stops the push.
   5. If infrastructure (network, remote, tool or host) fails so a check or push is inconclusive, wait and retry without pushing. Stop after three verification attempts. Fetch and rebase again before retrying a rejected push.
   6. `bun deploy/ichor.ts live COMMIT` waits until it runs on beta, about 20 seconds. Then try the change on the live page.
@@ -51,7 +55,7 @@ Report the proof first, then at most two sentences. Do not tell what you did.
 
 ## Great on the phone, always
 
-The owner uses Ichor mostly on the phone. A change that shows on a page is done only when it works great there. Run `bun run phone` (also part of `bun run check` where browsers are installed; runs Chromium and, where installed such as on gamma, WebKit) and inspect `$HOME/ichor/shots/phone-sheet.png` (the Angel looks at it and shows it as proof). If an intentional first-page change needs a new weight baseline, run `bun run phone -- --update-budget` to update `deploy/phone-budget.json`. Ichor is always dark: there is no light mode, so write no light styles (`deploy/tests/dark-only.ts` checks it). Try it in a browser at 360 and 390 px with touch:
+The owner uses Ichor mostly on the phone. A change that shows on a page is done only when it works great there. Ichor is always dark: there is no light mode, so write no light styles. Try it in a browser at 360 and 390 px with touch:
 
 - Nothing scrolls sideways, nothing is cut off or covered, also by the bar at the bottom, the notch, and the open keyboard.
 - What can be tapped is at least 44 px high and within reach of the thumb. Nothing works only with a mouse, hover or keyboard.

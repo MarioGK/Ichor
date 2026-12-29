@@ -1,32 +1,17 @@
-/**
- * Per-animation geometry, mask, and neighbor cache for canvas impact/reaction loops.
- * Avoids repeating full-DOM `cardMasks()` walks, `getComputedStyle()` ancestor chains,
- * and redundant `canvas.style` writes on every RAF frame while immediately invalidating
- * on scroll, resize, visualViewport changes, focus/input, or structural DOM mutations.
- */
 import type { RectLike } from "./impact.ts"
 import { cardMasks } from "./stage-space.ts"
 
 const ADJACENT_SELECTOR = ".gb-row,.gb-win-item,.gchat-qrow,.gchat-qcard,.gchat-msg"
 
 export type ImpactFrameCache = {
-  /** True when geometry/masks should be re-read on this frame. */
   isDirty: () => boolean
-  /** Mark cached geometry stale (e.g. when a scene changes DOM layout). */
   invalidate: () => void
-  /** Clear dirty flag after the frame finishes its read pass. */
   commit: () => void
-  /** Cached clip rect for `root`; recomputed only when dirty. */
   clip: (resolve: () => RectLike | null) => RectLike | null
-  /** Cached protected text/control rects for `clip`; recomputed only when dirty, clip shifts, or boardCard changes. */
   masks: (clip: DOMRect, boardCard?: HTMLElement) => DOMRect[]
-  /** Cached adjacent sibling rects inside `pane` excluding `card`. */
   adjacent: (pane: HTMLElement, card: HTMLElement, clip: DOMRect) => DOMRect[]
-  /** Cached floating caption rects (`[data-effect-caption]`). */
   captions: () => DOMRect[]
-  /** Writes canvas dimensions/position only when they actually changed. */
   syncCanvas: (canvas: HTMLCanvasElement, clip: RectLike) => number
-  /** Disconnects all listeners and observers. */
   dispose: () => void
 }
 
@@ -83,7 +68,6 @@ export function createImpactFrameCache(root: HTMLElement, preview?: HTMLElement)
     observer = new MutationObserver(records => {
       for (const r of records) {
         if (r.type === "childList") {
-          // Ignore pure text-node swaps on percentage counters; only structural Element changes move geometry.
           let structural = false
           for (const n of r.addedNodes) if (n.nodeType === 1) { structural = true; break }
           if (!structural) for (const n of r.removedNodes) if (n.nodeType === 1) { structural = true; break }
@@ -167,8 +151,6 @@ export function createImpactFrameCache(root: HTMLElement, preview?: HTMLElement)
       return out
     },
     syncCanvas(canvas, clip) {
-      // Pixel-art effects snap coordinates to integer CSS pixels; 1x backing store
-      // keeps crisp pixel edges while cutting clear/raster/composite work by 4x on 2x screens.
       const dpr = 1
       const w = Math.max(1, Math.ceil(clip.width))
       const h = Math.max(1, Math.ceil(clip.height))

@@ -1,4 +1,3 @@
-/** Loaded with the first moment, see effects.tsx. Stage lifecycle, queue scheduler, card-render retry, masking, reduced motion, and strict cleanup. */
 import { authorizedReaction, cancelReactions, keepArrival, keepMilestone, paintReaction, playingReaction, reactionCard, reactOnNotice, supersede } from "./reaction-route.ts"
 import { captionMoment, chatSceneAllowed, queueGodCaption } from "./caption-queue.ts"
 import { readGlide } from "../game/glide.ts"
@@ -33,8 +32,6 @@ let stagePrefs = prefs()
 subscribePrefs(() => {
   const previous = stagePrefs
   stagePrefs = prefs()
-  // Recording the one-time sound offer can happen between mounting a delivery
-  // and its first frame. Only playback settings should interrupt that frame.
   if (previous.strength === stagePrefs.strength && previous.anyway === stagePrefs.anyway &&
       previous.sound === stagePrefs.sound && previous.volume === stagePrefs.volume) return
   cancelReactions()
@@ -44,8 +41,6 @@ subscribePrefs(() => {
     for (const scene of [...scenes]) scene.end(true)
   }
 })
-
-// --- Active stage ---
 
 class Stage implements StageView {
   readonly name: MomentName
@@ -57,7 +52,6 @@ class Stage implements StageView {
 
   t = 0
   power: number
-  // Base resolution is independent of device pixel density.
   readonly ratio = 0.5
   p: Particle[] = []
   done = new Set<string>()
@@ -99,7 +93,6 @@ class Stage implements StageView {
   sound?: ActiveSound
   leave?: () => void
   private onDone: () => void
-  /** Since when its place cannot be seen. */
   private lost?: number
 
   constructor(detail: MomentDetail, place: Place, reduced: boolean, onDone: () => void) {
@@ -133,8 +126,6 @@ class Stage implements StageView {
       this.ended = true
       return
     }
-    // Only the newest scene owns the caption and the public #effect anchor.
-    // Earlier canvases keep their own frames, audio, and lifetimes.
     for (const scene of scenes) scene.box.removeAttribute("id")
     scenes.add(this)
     this.box.id = "effect"
@@ -158,12 +149,10 @@ class Stage implements StageView {
     this.sigil = img
   }
 
-  /** The card and where it stood when all around it was looked at last, and for how many frames that has held. */
   private seenAt?: { el: Element | null; at: string; held: number }
 
   measure(): boolean {
     const el = this.place.find()
-    // Looking for what covers the card makes the browser work out every style anew. Only when it moved, and now and then.
     if (el && !this.stands) {
       const r = el.getBoundingClientRect(), vv = window.visualViewport
       const at = [r.left, r.top, r.width, r.height, vv?.offsetLeft, vv?.offsetTop, vv?.width, vv?.height].join()
@@ -185,7 +174,6 @@ class Stage implements StageView {
     this.caption = undefined
     this.masks = cardMasks(this.clip)
     this.focal = focalSpace(v, this.masks, 156)
-    // Keep the combined crest and title only where the whole strip fits.
     if (this.words && this.name === "posted" && this.detail.questTitle) {
       const strip = v.height < 120 && v.height >= 64 && v.width >= 240
         && clearPosition(v, v, this.masks, v.width - 12, 56, true)
@@ -325,7 +313,6 @@ class Stage implements StageView {
     for (const p of this.p) drawParticle(c, p, this.light)
     c.restore()
 
-    // Clear after compositing so halos and particles respect the same masks.
     if (masks.length) {
       c.setTransform(sx, 0, 0, sy, 0, 0)
       for (const f of masks) {
@@ -370,14 +357,11 @@ class Stage implements StageView {
 
   start(replay: boolean) {
     if (this.ended) return
-    // The target can stay put while a composer grows or a control opens over it.
     const invalidate = () => {
       this.seenAt = undefined
       if (this.stands) this.repaint?.()
     }
     const observer = new MutationObserver(records => {
-      // The countdown scales inside a fixed track. Its ticks cannot move a
-      // control, and rebuilding every text mask on every tick stalls replay.
       if (records.some(r => r.attributeName !== "style" || !(r.target instanceof Element) ||
           !r.target.hasAttribute("data-god-caption-countdown"))) invalidate()
     })
@@ -528,7 +512,6 @@ class Stage implements StageView {
         last = at
         if (!this.measure()) {
           this.box.style.opacity = "0"
-          // The card may be on its way to another place on the board.
           this.lost ??= at
           if (at - this.lost > 400) return this.end()
           this.next = requestAnimationFrame(loop)
@@ -556,8 +539,6 @@ class Stage implements StageView {
         this.end(true)
       }
     }
-    // The foreground gate has already opened. Draw the first replay frame
-    // after mount, before waiting for a background tab's frame clock to resume.
     if (replay) queueMicrotask(() => loop(performance.now()))
     else this.next = requestAnimationFrame(loop)
   }
@@ -608,15 +589,12 @@ class Stage implements StageView {
   }
 }
 
-// --- Queue, lookup retry (up to 1s), and strict idle cleanup ---
-
 const MAX_QUEUE = 3
 let pendingLookup: ReturnType<typeof setTimeout> | undefined
 let soundOnlyTimer: ReturnType<typeof setTimeout> | undefined
 let soundOnlyHandle: ActiveSound | undefined
 let cancelling = false
 let busy = false
-/** The moment whose card is being looked for. */
 let looking: MomentDetail | undefined
 const queue: MomentDetail[] = []
 const arrival = new WeakMap<MomentDetail, number>()
@@ -648,8 +626,6 @@ function clearSoundOnly(fade = false) {
   }
 }
 
-// The stage may change counts and IDs in place. Preserve the individual
-// events until the combined scene starts or loses its place.
 const explained = new WeakSet<MomentDetail>()
 const originals = new WeakMap<MomentDetail, MomentDetail[]>()
 function combineCaptions(target: MomentDetail, a: MomentDetail, b: MomentDetail) {
@@ -671,7 +647,6 @@ function explain(detail: MomentDetail) {
   return covered
 }
 
-/** Counts moments that are taken out of the queue without having been seen. */
 function dropped(list: MomentDetail[], why: Missed) {
   for (const d of list) {
     if (!d.sample) metMoment(d.name, why)
@@ -682,7 +657,6 @@ function dropped(list: MomentDetail[], why: Missed) {
 
 function enqueue(detail: MomentDetail) {
   arrival.set(detail, ++serial)
-  // Coalesce multiple queued moments of the same kind into one with a count so ten at once feel like one.
   if (
     detail.name === "delivered" ||
     detail.name === "live" ||
@@ -707,7 +681,6 @@ function enqueue(detail: MomentDetail) {
     }
   }
 
-  // A newer moment of the same quest replaces an older small one (never drops a pending delivery or level).
   if (detail.questId) {
     for (let i = queue.length - 1; i >= 0; i--) {
       const q = queue[i]!
@@ -717,7 +690,6 @@ function enqueue(detail: MomentDetail) {
     }
   }
 
-  // Delivery always precedes a queued level-up so level plays after the bloom.
   if (detail.name === "delivered") {
     const lvlIdx = queue.findIndex(q => q.name === "level")
     if (lvlIdx >= 0) queue.splice(lvlIdx, 0, detail)
@@ -726,7 +698,6 @@ function enqueue(detail: MomentDetail) {
     queue.push(detail)
   }
 
-  // Keep at most 3 waiting: drop oldest small first, else oldest non-delivered.
   while (queue.length > MAX_QUEUE) {
     const smallIdx = queue.findIndex(q => MOMENT_INFO[q.name].small)
     if (smallIdx >= 0) dropped(queue.splice(smallIdx, 1), "newer")
@@ -754,14 +725,12 @@ function launch(detail: MomentDetail, place: Place | null, replay = false): bool
   const reduced = reducedMotion()
 
   if (!visual) {
-    // Strength "none": no picture, no canvas, sound still plays if on, and status words still announce if required.
     if (!detail.captionQueued && (reduced || MOMENT_INFO[detail.name].alwaysStatus)) {
       announceQuiet(wordsFor(detail))
     }
     recordStart(detail, reduced, p.sound)
     if (!detail.sample) metMoment(detail.name, "off")
     if (!detail.silent && p.sound && !document.hidden) {
-      // The sound engine releases standalone sounds on their own deadlines.
       const handle = playMomentSound(detail.name)
       if (replay) return true
       soundOnlyHandle = handle
@@ -800,7 +769,6 @@ function launch(detail: MomentDetail, place: Place | null, replay = false): bool
   return true
 }
 
-/** Keep both detector facts, but only one picture for each paired transition. */
 function noticeOnly(d: MomentDetail) {
   return (d.name === "passed" && !d.stateLabel && !d.sample) ||
     (d.name === "wound" && d.repairCount)
@@ -811,8 +779,6 @@ let impact: { detail: MomentDetail; name: MomentName; box: HTMLElement; end: (cu
 function sceneAt(d: MomentDetail, target: Destination): ImpactScene | null {
   if (!d.questId) return null
   if (target.surface === "quest") return detailImpact(d, target.root) ?? localImpact(d, target)
-  // Native board and chat scenes look the card up again inside their root.
-  // Pin ambiguous copies to the selected endpoint instead.
   const copies = target.root.querySelectorAll(
     `[data-quest="${CSS.escape(d.questId)}"]:is(.gb-row,.gb-win-item,.gchat-qrow,.gchat-qcard)`)
   if (copies.length !== 1 || copies[0] !== target.card) return localImpact(d, target)
@@ -870,8 +836,6 @@ function present(d: MomentDetail, replay: boolean, last = replay): boolean {
     if (!replay) finishCurrent(d)
     return true
   }
-  // Replay and scenes queued before chat mounted can miss the early handoff.
-  // Mark the individual occurrences too, so a lookup retry cannot enqueue them again.
   const events = originals.get(d) ?? [d]
   for (const event of events) {
     if (!event.captionQueued && queueGodCaption(event).captionQueued) event.captionQueued = true
@@ -895,7 +859,6 @@ function present(d: MomentDetail, replay: boolean, last = replay): boolean {
   }
   if (local) {
     const card = reactionCard(d)
-    // A matching card can still show the previous task snapshot.
     if (!last && (!card || target === null)) return false
     return compact(d, replay, card)
   }
@@ -986,10 +949,9 @@ function runImpact(detail: MomentDetail, target: Destination & { clip?: DOMRect 
         frame.ctx.beginPath()
         frame.ctx.rect(clip.x, clip.y, clip.width, clip.height)
         frame.ctx.clip()
-        // Measure after sibling movement, cached across frames until scroll/resize/DOM change.
         let fallbackNeighbours: DOMRect[] | undefined
         const adjacent = () => {
-          if (target.surface === "board") return [] // already included by cardMasks
+          if (target.surface === "board") return []
           if (frame.cache) return frame.cache.adjacent(target.pane, target.card, clip)
           if (fallbackNeighbours) return fallbackNeighbours
           fallbackNeighbours = []
@@ -1007,9 +969,7 @@ function runImpact(detail: MomentDetail, target: Destination & { clip?: DOMRect 
             ? frame.cache.captions()
             : Array.from(document.querySelectorAll("[data-effect-caption]"), el => el.getBoundingClientRect())),
         ]
-        // Read adjacent rects before scene.draw writes any inline transform/text styles.
         const adjRects = adjacent()
-        // Update progress after layout reads and before scene.draw so canvas text probes see current frame.t.
         const nextProgress = frame.t.toFixed(4)
         if (nextProgress !== lastProgress) {
           lastProgress = nextProgress
@@ -1039,18 +999,14 @@ function pump() {
   }
   busy = true
 
-  // Live emits before React flushes the changed rows. Do not start on
-  // yesterday's meter or on a card about to move into another group.
   if (((!next.reaction && !contextual(next)) || !POWER[prefs().strength]) && present(next, false)) return
 
-  // Samples must have a visible plate right away.
   if (next.sample) {
     busy = false
     pump()
     return
   }
 
-  // Wait up to 1 second for React to render the card after the live change arrived.
   const deadline = performance.now() + (next.reaction && !next.delivery ? 220 : 1000)
   looking = next
   const poll = () => {
@@ -1074,7 +1030,6 @@ function pump() {
   pendingLookup = setTimeout(poll, 35)
 }
 
-/** Transfer only unstarted work. Foreground priority may have moved a delivery ahead of a level. */
 export function takeWaiting(): MomentDetail[] {
   const waiting = queue.splice(0)
   if (looking) {
@@ -1082,12 +1037,9 @@ export function takeWaiting(): MomentDetail[] {
     clearPendingLookup()
     busy = false
   }
-  // Replay copies its inputs, so hand it the individual events before losing their identities.
   return waiting.flatMap(d => originals.get(d) ?? [d]).sort((a, b) => (arrival.get(a) ?? 0) - (arrival.get(b) ?? 0))
 }
 
-// Keep the picture and words together, even when the card is in view.
-// Neither the card nor the editor should receive a separate scene or mask.
 function presentInbox(detail: MomentDetail) {
   if (!inboxAccess(detail)) {
     metMoment(detail.name, "away")
@@ -1096,8 +1048,6 @@ function presentInbox(detail: MomentDetail) {
   if (detail.name === "wound" && detail.repairCount) return true
   const p = prefs()
   if (!POWER[p.strength]) return launch(detail, null, true)
-  // Keep a burst on its first presenter so visible and offscreen updates
-  // share one reading clock, even when the next card is in a different place.
   if (document.querySelector(".inbox-moment") || (!document.querySelector("[data-inbox-moment]") && findPlace(detail))) {
     captionMoment(detail, illustrateInbox)
   } else {
@@ -1130,14 +1080,11 @@ function presentCaptionOnly(detail: MomentDetail) {
 
 const replacingPage = new WeakMap<HTMLElement, number>()
 
-/** The caller owns replay order, timing and delivery receipts. Never enter the foreground pump. */
 export function playReplay(detail: MomentDetail, lookupUntil = 0): boolean {
   interruptSamples()
   if (document.hidden || !document.hasFocus()) return false
   const app = document.querySelector(".app")
   if (!app || app.hasAttribute("data-pending")) return false
-  // A reconnect can reach a warm stage before React replaces the active quest.
-  // Give that commit the same bounded second as a foreground delivery.
   if (detail.delivery && detail.impact?.confirmedLive && detail.questId) {
     const page = document.querySelector<HTMLElement>(".gq-page")
     if (page?.dataset.quest === detail.questId && page.dataset.state !== "delivered" &&
@@ -1171,7 +1118,6 @@ export function playReplay(detail: MomentDetail, lookupUntil = 0): boolean {
   return true
 }
 
-/** Triggers a live quest/leader moment through the queue. */
 export function triggerMoment(detail: MomentDetail) {
   interruptSamples()
   if (detail.captionOnly && !detail.reaction) {
@@ -1201,7 +1147,6 @@ export function triggerMoment(detail: MomentDetail) {
     const arrival = looking && keepArrival(looking, detail) ? looking : queue.find(d => keepArrival(d, detail))
     if (supersede(detail) || arrival) {
       if (arrival && !arrival.captionQueued) {
-        // A posted row may already be planning by its very first commit.
         arrival.stateLabel = detail.stateLabel
         arrival.stateExplanation = detail.stateExplanation
         arrival.impact = detail.impact
@@ -1234,11 +1179,9 @@ export function subscribeSampleInterrupt(fn: () => void): () => void {
 
 function interruptSamples() {
   sample?.stop()
-  // Play all can also be between two previews.
   for (const fn of interrupts) fn()
 }
 
-/** The release function belongs to this run only, even when the plate is reused. */
 export function claimSample(root: HTMLElement, stop: () => void) {
   if (document.hidden || busy || playingReaction() || impact || looking || queue.length || [...scenes].some(s => !s.detail.sample)) return null
   sample?.stop()
@@ -1251,7 +1194,6 @@ export function stopSample(plate: HTMLElement | null) {
   if (plate && sample?.root === plate) sample.stop()
 }
 
-/** A catalogue sample never enters the live queue or owns its sound-only timer. */
 export function sampleMoment(name: MomentName, el: HTMLElement | null): number {
   if (!el) return 0
   let stage: Stage | undefined
@@ -1290,8 +1232,6 @@ export function sampleMoment(name: MomentName, el: HTMLElement | null): number {
 export function cancelActive(reason?: "foreground-pause") {
   cancelReactions()
   sample?.stop()
-  // Inbox owns its reading clock and FIFO after dispatch. Replaying those
-  // entries on focus would announce the current caption twice.
   if (reason !== "foreground-pause") clearInboxMoments()
   for (const d of [...(looking ? [looking] : []), ...queue]) explain(d)
   queue.length = 0
@@ -1306,7 +1246,6 @@ export function cancelActive(reason?: "foreground-pause") {
   suspendAudio()
 }
 
-// effects.tsx takes waiting work before cancelling on visibility or focus loss.
 if (typeof window !== "undefined") {
   window.addEventListener("pagehide", () => cancelActive())
   window.addEventListener("hashchange", () => {
@@ -1316,7 +1255,6 @@ if (typeof window !== "undefined") {
   })
 }
 
-/** Read-only status snapshot useful for verification without retaining extra resources. */
 export function engineStatus() {
   return {
     playing: impact?.name ?? playingReaction() ?? [...scenes].at(-1)?.name ?? "",

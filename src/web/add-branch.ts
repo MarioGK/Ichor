@@ -8,7 +8,6 @@ type Result = {
   preview?: SeeReply
 }
 
-// A new lookup (even for the same URL) or branch retires both requests.
 export function useAddBranch(look: Look | undefined, branch: string, delay: number) {
   const [result, setResult] = useState<Result>()
   const [attempt, setAttempt] = useState(0)
@@ -42,7 +41,6 @@ export function useAddBranch(look: Look | undefined, branch: string, delay: numb
           return
         }
       }
-      // The optional preview never gates adding a confirmed or detected branch.
       try {
         const response = await fetch("/add/see", options)
         if (!response.ok || ac.signal.aborted) return

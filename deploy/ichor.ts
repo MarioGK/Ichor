@@ -1,8 +1,4 @@
 #!/usr/bin/env bun
-/**
- * Ichor on the command line, for people and for agents: `bun deploy/ichor.ts help`.
- * The address is in ICHOR_URL, the key in ICHOR_KEY or ~/.config/ichor-app/key.
- */
 import { existsSync, readFileSync } from "node:fs"
 import { waitForRelease } from "./release-readiness.ts"
 import { printWithEtas, type PrintedEta } from "./eta-cli.ts"
@@ -12,25 +8,21 @@ import type { Message, Project, Quest, Question, Server, Task } from "../src/typ
 import { laneRow, tellLane, type LaneQuest, type LaneRow } from "../src/lane.ts"
 
 export type QuestWithSay = Quest & { say?: Status; eta?: QuestEta }
-export type State = { version: string; projects: Project[]; quests: QuestWithSay[]; servers: (Server & { working: number })[]; /** What each workshop compiles and tests, and since when. */ shops?: { server: string; what: string; since: number }[] }
+export type State = { version: string; projects: Project[]; quests: QuestWithSay[]; servers: (Server & { working: number })[];  shops?: { server: string; what: string; since: number }[] }
 export type Full = QuestWithSay & { tasks: Task[] }
 
-/** States in which nothing goes on without somebody. */
 export const waits = ["asking", "push?", "stuck", "paused", "delivered", "stopped"]
 
 const GROUP_ORDER: Record<StatusGroup, number> = { you: 0, run: 1, wait: 2, done: 3 }
 
-/** Whether the version that runs has this commit in it, as far as this copy of the repository knows. */
 const within = (commit: string, version: string) => {
   if (!/^[0-9a-f]{40,64}$/.test(version)) return false
   const git = (...a: string[]) => { try { return Bun.spawnSync(["git", ...a], { stdout: "ignore", stderr: "ignore" }).exitCode === 0 } catch { return false } }
   if (!git("cat-file", "-e", `${version}^{commit}`)) git("fetch", "-q", "origin", "main")
   return git("merge-base", "--is-ancestor", commit, version)
 }
-/** Present first line of a quest without the raw reason in brackets. */
 export const questLine = (q: Pick<Quest, "n" | "state" | "title">) => `Q${q.n} ${stateWord(q.state)}: ${q.title}`
 
-/** Uses the server's `say` when present, or computes it locally for older servers. */
 export function statusOf(q: QuestWithSay, tasks: Task[] = [], proj?: Project, peers: Quest[] = []): Status {
   if (q.say) return q.say
   const title = (n: number) => peers.find(o => o.project === q.project && o.n === n)?.title
@@ -53,7 +45,6 @@ function rawTaskWhy(t: Task, q: Quest): string | undefined {
   return undefined
 }
 
-/** Uses the server's `eta` when present, or computes it locally when history is supplied. */
 export function etaOf(
   q: QuestWithSay,
   tasks: Task[] = [],
@@ -72,7 +63,6 @@ export function etaOf(
 
 const formatEtaLine = (est: QuestEta) => est.longer ? `${est.text} (${est.longer})` : est.text
 
-/** Formats `ichor state` output without a server. Needs-owner quests come first, then running, then waiting. */
 export function formatState(s: State, opts: { now?: number } = {}): string {
   return stateOutput(s, opts).output
 }
@@ -110,7 +100,6 @@ function stateOutput(s: State, opts: { now?: number } = {}) {
   return { output: lines.join("\n"), estimates }
 }
 
-/** Formats open questions on a quest in full for `watch` and `answer`. */
 export function formatQuestions(q: Pick<Quest, "questions">, now?: number): string[] {
   const open = shownQuestions(q, now)
   const lines: string[] = []
@@ -128,7 +117,6 @@ export function formatQuestions(q: Pick<Quest, "questions">, now?: number): stri
   return lines
 }
 
-/** Formats one snapshot of `ichor watch Q`. Contains no running time so change comparison stays stable. */
 export function formatWatch(q: Full, opts: { details?: boolean; project?: Project; peers?: Quest[]; usualMap?: Usual; now?: number } = {}): string {
   const st = statusOf(q, q.tasks, opts.project, opts.peers)
   const est = etaOf(q, q.tasks, opts.project, opts.usualMap, opts.now)
@@ -185,7 +173,6 @@ async function main(argv: string[]) {
 
   async function api<T>(path: string, body?: unknown): Promise<T> {
     if (!key) fail(`There is no key. Write it to ${file}.`, 2)
-    // A deployment takes a second or two, and must not end somebody's watch. Only reading is repeated.
     for (let n = 0; ; n++) {
       const r = await fetch(url + path, { method: body ? "POST" : "GET", headers: { authorization: `Bearer ${key}`, ...(body ? { "content-type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(20_000) }).catch(e => e as Error)
       if (r instanceof Response && r.ok) return (await r.json()) as T
@@ -205,7 +192,6 @@ async function main(argv: string[]) {
       ?? fail(`There is no workspace named ${name}.`)
   }
 
-  // Consume only the prefix and reference. Everything after it belongs to the command.
   async function questPath() {
     const usage = `ichor ${what} [--project WORKSPACE] Q`
     const selected = rest[0] === "--project"
@@ -233,7 +219,6 @@ async function main(argv: string[]) {
     if (!name || !text.trim()) fail("ichor say WORKSPACE TEXT, or - to read the text from the input", 2)
     const m = await api<Message>("/api/say", { project: (await theProject(name!)).id, text })
     console.log(`message ${m.id}`)
-    // What became of it: the God answers in seconds, unless every server is full.
     for (const end = Date.now() + 600_000; Date.now() < end; await Bun.sleep(2_000)) {
       const now = await api<Message>(`/api/message/${m.id}`)
       if (now.note !== "done") continue
@@ -339,7 +324,6 @@ async function main(argv: string[]) {
         })
       : all.filter(q => q.small === true && q.state === "delivered" && (!proj || q.project === proj.id))
           .sort((a, b) => (b.ended ?? b.at) - (a.ended ?? a.at)).slice(0, 10)
-    // A message that is gone is only left out. Every other trouble is met as api() meets it.
     const message = async (id: string) => {
       const path = `/api/message/${encodeURIComponent(id)}`
       const r = await fetch(url + path, { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(20_000) }).catch(() => undefined)
@@ -381,7 +365,6 @@ async function main(argv: string[]) {
   } else if (what === "live") {
     const want = rest[0] ?? ""
     if (!/^[0-9a-f]{7,64}$/.test(want)) fail("ichor live COMMIT", 2)
-    // Several versions can go live together. A newer one must contain this commit.
     if (await waitForRelease(url, v => v.startsWith(want) || within(want, v), 240_000)) {
       console.log(`${want.slice(0, 9)} is live`)
       return

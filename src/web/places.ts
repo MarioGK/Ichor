@@ -1,8 +1,3 @@
-/**
- * Pure address helpers for Ichor's in-app agent, proof, and changes pages, plus resolving
- * file paths and external agent links inside agent text into safe Ichor places.
- */
-
 export type PlaceScope = { at: "w"; id: string }
 
 export type ParsedPlace =
@@ -13,20 +8,15 @@ export type ParsedPlace =
   | { kind: "god"; projectId: string; started: number }
 
 export type ResolvedPlace = {
-  /** Safe internal (#...) or external (http/https) address, omitted for plain text. */
   href?: string
-  /** Display text to show instead of raw links or server paths. */
   text: string
 }
 
 export type PlaceContext = {
   scope?: PlaceScope
   questId?: string
-  /** Changes view name used when linking a changed file (defaults to "quest"). */
   view?: string
-  /** Known repo-relative paths of files changed in this quest/view. */
   files?: readonly string[] | ReadonlySet<string>
-  /** Known thread IDs of agents belonging to this quest (or Map of thread -> display label). */
   threads?: readonly string[] | ReadonlySet<string> | ReadonlyMap<string, string>
 }
 
@@ -45,8 +35,6 @@ function dec(s: string): string | undefined {
 function baseOf(scope: PlaceScope): string {
   return `#${scope.at}/${enc(scope.id)}`
 }
-
-// --- Build encoded Ichor hash addresses ---
 
 export function questHref(scope: PlaceScope, questId: string): string {
   return `${baseOf(scope)}/quest/${enc(questId)}`
@@ -87,8 +75,6 @@ export function godTurnHref(projectId: string, started: number): string {
 export function chatHref(projectId: string): string {
   return `#w/${enc(projectId)}/chat`
 }
-
-// --- Read encoded Ichor hash addresses ---
 
 export function parsePlace(hash: string): ParsedPlace | undefined {
   const raw = hash.startsWith("#") ? hash.slice(1) : hash
@@ -172,8 +158,6 @@ export function parsePlace(hash: string): ParsedPlace | undefined {
   return undefined
 }
 
-// --- Detecting external agent links and local/worktree file paths ---
-
 const T3_SCHEME_RE = /^(?:t3|t3code):/i
 const T3_HOST_RE = /(?:^|\.)t3\.codes$/i
 const HTTP_RE = /^https?:\/\//i
@@ -181,7 +165,6 @@ const FILE_SCHEME_RE = /^file:\/\//i
 const ABS_LOCAL_RE = /^\/(?:home|Users|tmp|var|srv|opt|root|workspace|workspaces|mnt|private|abs)\//
 const LOCAL_PATH_HINT_RE = /file:\/\/|(?:^|[\s([`'"<])\/(?:home|Users|tmp|var|srv|opt|root|workspace|workspaces|mnt|private|abs)\/|\/worktrees\//i
 
-/** Fast check for whether free text mentions a local file URI or server/worktree path. */
 export function hasLocalFileRef(text?: string): boolean {
   return !!text && LOCAL_PATH_HINT_RE.test(text)
 }
@@ -224,7 +207,6 @@ function extractT3ThreadCandidates(target: string): string[] {
     return out
   }
 
-  // t3://thread/abc, t3code://t/abc, t3:abc, t3code:abc
   const body = s.replace(T3_SCHEME_RE, "").replace(/^\/\//, "")
   const [pathOnly, query] = body.split(/[?#]/, 2)
   if (query) {
@@ -253,7 +235,6 @@ function parseLocalFileRef(target: string): { path: string; line?: number } | un
   let s = target.trim()
   if (FILE_SCHEME_RE.test(s)) {
     s = s.replace(/^file:\/\/(?:localhost)?/i, "")
-    // Windows file:///C:/... -> /C:/...
     if (/^\/[A-Za-z]:\//.test(s)) s = s.slice(1)
   } else if (!s.startsWith("/")) {
     return undefined
@@ -261,7 +242,6 @@ function parseLocalFileRef(target: string): { path: string; line?: number } | un
 
   let line: number | undefined
 
-  // #L12, #L12-L34, #L12C4
   const hashMatch = /#L(\d+)(?:C\d+)?(?:-L?\d+(?:C\d+)?)?$/i.exec(s)
   if (hashMatch) {
     const n = Number(hashMatch[1])
@@ -275,7 +255,6 @@ function parseLocalFileRef(target: string): { path: string; line?: number } | un
   const qIdx = s.indexOf("?")
   if (qIdx >= 0) s = s.slice(0, qIdx)
 
-  // :12, :12:4, :12-34
   if (line === undefined) {
     const colMatch = /:(\d+)(?::\d+|-\d+)?$/.exec(s)
     if (colMatch) {
@@ -291,17 +270,14 @@ function parseLocalFileRef(target: string): { path: string; line?: number } | un
   return { path: normalized, ...(line !== undefined ? { line } : {}) }
 }
 
-/** Strips host/home/worktree prefixes to produce a clean short repo-like path. */
 export function shortenLocalPath(rawPath: string): string {
   const norm = rawPath.replace(/\\/g, "/").replace(/\/{2,}/g, "/").replace(/\/+$/, "")
   if (!norm) return ""
 
-  // /.../worktrees/<folder>/<rest> or /.../.t3/worktrees/<hash>/<folder>/<rest>
   const wtMatch = /\/worktrees\/([^/]+)\/(.+)$/.exec(norm)
   if (wtMatch) {
     const first = wtMatch[1]!
     const after = wtMatch[2]!
-    // Nested worktrees look like worktrees/<hex-id>/<worktree-folder>/<repo-path>
     if (/^[0-9a-f]{8,}$/i.test(first)) {
       const slash = after.indexOf("/")
       if (slash > 0 && slash < after.length - 1) return after.slice(slash + 1)
@@ -309,23 +285,19 @@ export function shortenLocalPath(rawPath: string): string {
     return after
   }
 
-  // /.../projects/<folder>/<rest>
   const projMatch = /\/projects\/[^/]+\/(.+)$/.exec(norm)
   if (projMatch) return projMatch[1]!
 
-  // /home/<user>/<repo>/<rest> or /Users/<user>/<repo>/<rest>
   const homeMatch = /^\/(?:home|Users)\/[^/]+\/(.+)$/.exec(norm)
   if (homeMatch) {
     const rest = homeMatch[1]!
     const parts = rest.split("/").filter(Boolean)
-    // Drop hidden tool dir + first folder if deep (e.g. .t3/foo/bar -> bar), or repo dir when >= 3 segments
     if (parts.length >= 3 && !parts[0]!.startsWith("src")) {
       return parts.slice(1).join("/")
     }
     return rest
   }
 
-  // Other absolute paths: keep at most last 2 segments so server root layout stays private.
   if (norm.startsWith("/")) {
     const parts = norm.split("/").filter(Boolean)
     if (parts.length <= 2) return parts.join("/")
@@ -342,7 +314,6 @@ function normalizeKnownFiles(files?: PlaceContext["files"]): string[] {
     const clean = f.replace(/\\/g, "/").replace(/^\.\/+/, "").replace(/^\/+/, "").replace(/\/+$/, "")
     if (clean) list.push(clean)
   }
-  // Longest first so deeper paths win over shorter basename suffixes.
   list.sort((a, b) => b.length - a.length)
   return list
 }
@@ -380,10 +351,6 @@ function isRawAddressLabel(label: string | undefined): boolean {
   return isT3Link(s) || isLocalFileRef(s)
 }
 
-/**
- * Resolves a link or path found in an agent's text into either an in-Ichor place (`href` + `text`),
- * an allowed external http/https link, or safe plain text (never a dead link, external agent link, or javascript:).
- */
 export function resolvePlace(
   target: string,
   ctx: PlaceContext = {},
@@ -393,7 +360,6 @@ export function resolvePlace(
   const raw = target.trim()
   if (!raw) return label ? { text: label } : undefined
 
-  // 1. External agent links -> this quest's agent page if known, else plain text (never a link).
   if (isT3Link(raw)) {
     const candidates = extractT3ThreadCandidates(raw)
     const found = lookupThread(candidates, ctx.threads)
@@ -408,7 +374,6 @@ export function resolvePlace(
     return { text: fallback }
   }
 
-  // 2. Local file URIs and worktree paths -> Changes view if in known changed files, else short plain path.
   if (isLocalFileRef(raw)) {
     const parsed = parseLocalFileRef(raw)
     const cleanLabel = !isRawAddressLabel(label) ? label!.trim() : undefined
@@ -427,7 +392,6 @@ export function resolvePlace(
     return { text: cleanLabel ?? (shortDisplay || parsed.path) }
   }
 
-  // 3. Normal http/https links stay external; everything else (javascript:, data:, etc.) becomes plain text.
   if (HTTP_RE.test(raw)) {
     return { href: raw, text: label?.trim() || raw.replace(/^https?:\/\//i, "") }
   }
@@ -435,7 +399,6 @@ export function resolvePlace(
   return label ? { text: label } : undefined
 }
 
-/** Builds a reusable `place` callback for `<Markdown place={...} />`. */
 export function makePlacer(ctx: PlaceContext): PlaceFn {
   const sortedFiles = normalizeKnownFiles(ctx.files)
   return (target: string, label?: string) => resolvePlace(target, ctx, label, sortedFiles)

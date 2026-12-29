@@ -45,7 +45,6 @@ export type RepairOutcome = { kind: "cleared"; path: string } | { kind: "held" }
 const held = { kind: "held" } as const
 const deferred = { kind: "deferred" } as const
 
-/** Caller holds the physical thread guard until the exact checkout has been handled. */
 export async function cleanRepair(s: Server, p: Project, q: Quest, proof: Repair, rows: t3.Listed[],
   snapshot: () => StoreThreads, current: () => boolean, clean: (path: string, valid: () => boolean) => Promise<boolean | undefined>): Promise<RepairOutcome> {
   const { thread, branch } = proof
@@ -84,8 +83,6 @@ export async function cleanRepair(s: Server, p: Project, q: Quest, proof: Repair
   const after = await inspect(s, fresh, proof, q.n)
   if (after === null) return deferred
   if (!after || after.identity !== before.identity || !valid(after)) return held
-  // An uncertain mutation spends the attempt. A confirmed settlement has
-  // its own receipt, so folder contention can defer without settling twice.
   if (!after.row.settled) {
     const item = { server: s.id, thread, title: hide(after.row.title).slice(0, 120) }
     if (!(await settleQuestThread(item, () => valid(after, item))).ok) return held

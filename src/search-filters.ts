@@ -12,7 +12,6 @@ export function readFilters(value: unknown) {
   return filters
 }
 
-/** The quest and its tasks have already passed through the reader's search projection. */
 export function matchesQuest(me: Me, q: Quest, filters: QuestFilters, tasks: Task[] = []) {
   if (filters.state && q.state !== filters.state) return false
   if (filters.range) {
@@ -20,7 +19,6 @@ export function matchesQuest(me: Me, q: Quest, filters: QuestFilters, tasks: Tas
     if (!at || !Number.isSafeInteger(at) || at < filters.range.from || at >= filters.range.until) return false
   }
   if (filters.owner) {
-    // Owner search reads stored quests, so resolve the same sources as shared.ownerQuest.
     const rows = me.owner
       ? questAttribution(q, m => m.project === q.project && !m.wake, id => !!get("user", id))
       : q.attribution

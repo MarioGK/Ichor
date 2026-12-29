@@ -1,4 +1,3 @@
-/** Orders of the page: logo. */
 import type { Orders } from "../orders.ts"
 import { chooseLogo } from "../logo.ts"
 import { save } from "../store.ts"

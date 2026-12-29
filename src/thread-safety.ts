@@ -2,7 +2,6 @@ import { checkout } from "./repair-admission.ts"
 import { run } from "./servers.ts"
 import type { Server } from "./types.ts"
 
-/** Shared by the read-only probe and cleanup under ready()'s project lock. */
 export const threadGitSafety = `
 export GIT_TERMINAL_PROMPT=0 GIT_OPTIONAL_LOCKS=0 GIT_NO_REPLACE_OBJECTS=1
 workspace() {

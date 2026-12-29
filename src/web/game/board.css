@@ -1,5 +1,3 @@
-/* The workspace board can fill a page or sit in a narrow pane beside chat. */
-
 .gb-shell {
   display: flex;
   flex-direction: column;
@@ -71,7 +69,6 @@
   padding: var(--space-2) var(--space-3) calc(var(--space-4) + env(safe-area-inset-bottom));
 }
 
-/* Container-adaptive board root (360px phone, 420px aside, 1440px full width) */
 .gb-root {
   container-type: inline-size;
   container-name: gb;
@@ -82,7 +79,6 @@
   max-width: 100%;
 }
 
-/* Archived banner */
 .gb-archived {
   display: flex;
   flex-wrap: wrap;
@@ -103,7 +99,6 @@
   overflow-wrap: anywhere;
 }
 
-/* Workspace shortcuts share one line. An open disclosure gets the full width. */
 .gb-workspace-tools {
   display: flex;
   flex-wrap: wrap;
@@ -124,7 +119,6 @@
   background: var(--plate);
 }
 
-/* The expanded body already includes the release policy, specialties and counts. */
 .gb-workspace-tools .gb-progress[open] .gb-progress-sum-meta { display: none }
 
 .gb-workspace-tools > details > summary {
@@ -148,7 +142,6 @@
   min-width: 0;
 }
 
-/* One quiet developer line without a frame */
 .gb-dev-line {
   display: flex;
   flex-wrap: wrap;
@@ -328,7 +321,6 @@
   color: var(--text-2);
 }
 
-/* Filter bar: compact state filter tabs + 16px search + Leader select */
 .gb-filter-bar {
   flex-basis: 100%;
   display: flex;
@@ -519,10 +511,6 @@
   white-space: nowrap;
 }
 
-/* ==========================================================================
-   2. ADAPTIVE COMMAND DECK (1-col phone -> 2-col dense strategy HUD >=880px)
-   ========================================================================== */
-
 .gb-deck {
   display: grid;
   gap: var(--space-3);
@@ -569,7 +557,6 @@
 .gb-section-title[data-group="run"] { color: var(--blood-bright); }
 .gb-section-title[data-group="live"] { color: var(--done-ink); }
 
-/* The tabs already show totals. Narrowing by text, Leader or repo adds result counts. */
 .gb-deck:not([data-narrowed]) .gb-section-title:is([data-group="you"], [data-group="run"], [data-group="wait"]) .gb-ftab-n,
 .gb-deck[data-filter="you"]:not([data-narrowed]) .gb-section-head:has([data-group="you"]),
 .gb-deck[data-filter="run"]:not([data-narrowed]) .gb-section-head:has([data-group="run"]),
@@ -589,10 +576,6 @@
   min-width: 0;
 }
 
-/* ==========================================================================
-   3. COMPACT UNFOLD-IN-PLACE ROWS (Needs You, Running, Waiting, Done)
-   ========================================================================== */
-
 .gb-row {
   position: relative;
   display: grid;
@@ -608,8 +591,6 @@
   contain-intrinsic-size: auto 76px;
 }
 
-/* A row coming from below the fold must accept a tap on its first frame.
-   Keep the leading cards ready, while long lists can still defer distant rows. */
 .gb-row:is(:nth-child(-n+8), [data-changed], [data-selected], [data-expanded]) {
   content-visibility: visible;
 }
@@ -660,7 +641,6 @@
   border-color: var(--gold);
 }
 
-/* Compact row top strip */
 .gb-row-top,
 .gb-need-open .gk-btn-label {
   display: flex;
@@ -708,7 +688,6 @@
   display: block;
 }
 
-/* Leader being overlaps bottom-right of quest sigil on running rows */
 .gb-being-badge {
   position: relative;
   margin-left: -10px;
@@ -726,7 +705,6 @@
 }
 
 .gb-row-main {
-  /* Let a long model choice wrap below the title before it squeezes out the text. */
   flex: 1 1 11rem;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -825,7 +803,6 @@
   opacity: 0.94;
 }
 
-/* Running party / who works with it line */
 .gb-row-party {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -935,7 +912,6 @@
   overflow-wrap: anywhere;
 }
 
-/* Thin progress line pinned neatly across the bottom of the compact row */
 .gb-row-bar {
   align-self: end;
   padding: 0 var(--space-2) var(--space-1);
@@ -945,7 +921,6 @@
   filter: brightness(1.3);
 }
 
-/* Unfolded detail body inside a row (steps with readable words, proof, plan, actions, Details) */
 .gb-row-detail {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1008,7 +983,6 @@
   font-size: var(--size-1);
 }
 
-/* Readable 5-step words (ONLY shown when unfolded or standalone full card, >=12.5px!) */
 .gb-steps-wrap {
   display: grid;
   gap: var(--space-1);
@@ -1089,7 +1063,6 @@
   padding-top: var(--space-2);
 }
 
-/* Active workers list inside unfolded running card */
 .gb-workers {
   display: grid;
   gap: var(--space-1);
@@ -1142,7 +1115,6 @@
   white-space: nowrap;
 }
 
-/* Proof & Review blocks (GREEN strictly for proof!) */
 .gb-summary {
   font-size: var(--size-2);
   line-height: 1.42;
@@ -1208,7 +1180,6 @@
   background: var(--done);
 }
 
-/* Actions, model choices, inline form */
 .gb-actions {
   display: flex;
   flex-wrap: wrap;
@@ -1268,7 +1239,6 @@
   text-decoration-color: var(--blood);
 }
 
-/* Closed Details disclosure */
 .gb-details {
   border-top: 1px solid var(--seam);
   padding-top: var(--space-1);
@@ -1368,10 +1338,6 @@
   color: var(--dim);
   font-variant-numeric: tabular-nums;
 }
-
-/* ==========================================================================
-   4. WAITING DEPENDENCY CHAINS ("8 wait for Quest 11")
-   ========================================================================== */
 
 .gb-chain {
   display: grid;
@@ -1507,10 +1473,6 @@
   gap: var(--space-1);
   flex: none;
 }
-
-/* ==========================================================================
-   5. TODAY'S RESULTS (MINT FOR CONFIRMED LIVE DELIVERY)
-   ========================================================================== */
 
 .gb-wins-row {
   display: grid;
@@ -1657,10 +1619,6 @@ a.gb-win-item:hover {
   transform: rotate(180deg);
 }
 
-/* ==========================================================================
-   6. OPEN NOTES & SUGGESTION ROWS
-   ========================================================================== */
-
 .gb-notes {
   display: grid;
   gap: var(--space-1);
@@ -1713,7 +1671,6 @@ a.gb-win-item:hover {
 .gb-note-state[data-state="reading"] { color: var(--blood-bright); }
 .gb-note-state[data-state="failed"] { color: var(--bad-bright); }
 
-/* Suggestion row / card */
 .gb-suggest-diff {
   display: grid;
   gap: var(--space-1);
@@ -1765,10 +1722,6 @@ a.gb-win-item:hover {
   color: var(--dim);
 }
 
-/* ==========================================================================
-   7. RESPONSIVE CONTAINER QUERIES (Dense Strategy HUD at >= 880px)
-   ========================================================================== */
-
 @container gb (min-width: 720px) {
   .gb-filter-hint {
     display: inline-flex;
@@ -1794,7 +1747,6 @@ a.gb-win-item:hover {
   }
 }
 
-/* Phone tight polish (<= 480px): guaranteed >= 44px tap targets, zero sideways scroll */
 @media (max-width: 480px) {
   .gb-topbar {
     padding: var(--space-1) var(--space-2);
@@ -1821,10 +1773,6 @@ a.gb-win-item:hover {
   }
 }
 
-/* ==========================================================================
-   8. STRICT REDUCED MOTION
-   ========================================================================== */
-
 @media (prefers-reduced-motion: reduce) {
   :root:not([data-motion="anyway"]) {
     .gb-win-item,
@@ -1836,18 +1784,15 @@ a.gb-win-item:hover {
   }
 }
 
-/* Beside the chat the way back is in the head of the chat. */
 @media (min-width: 1180px) {
   .app[data-view="chat"] .gb-topbar > .back,
   .app[data-view="board"] .gb-topbar > .back { display: none }
 }
 
-/* The phone bar already links to God chat. */
 @media (max-width: 759px) {
   .gb-topbar > .back { display: none }
 }
 
-/* A narrow board beside chat needs the same tools as a phone. */
 @container gb (max-width: 680px) {
   .gb-workspace-tools > details:not([open]) { flex: 1 0 auto }
   .gb-workspace-tools > details:not([open]) > summary { justify-content: center }
@@ -1877,10 +1822,8 @@ a.gb-win-item:hover {
   .gb-ftab-n { max-width: 100%; height: auto; min-height: 18px }
 }
 
-/* A long note or name wraps instead of widening the board. */
 .gb-notes { grid-template-columns: minmax(0, 1fr) }
 .gb-note { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere }
 .gb-note-head > * { min-width: 0; max-width: 100%; white-space: normal }
 
-/* One sign of life for each quest: the dot beside its state. Three on each of twenty quests is noise, and it eats the battery. */
 .gb-row :is(.gk-meter-seg, .gk-live-pulse), .gb-section-title .gk-live-pulse { animation: none }

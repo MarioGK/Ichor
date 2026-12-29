@@ -9,8 +9,6 @@ export type AdminProgress = {
   message?: string
 }
 
-/** Only the page holding the original socket receives these events. No cache,
- * and no dependence on history or a model-supplied operation identifier. */
 export function subscribeAdminProgress(listener: (event?: AdminProgress) => void,
   scope: { actorId?: string; workspaceId?: string; requestId?: string }) {
   const { actorId, workspaceId, requestId } = scope

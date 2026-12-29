@@ -1,4 +1,3 @@
-/** Cite registration, deep-link focus, passage highlight, scroll jump, and quest keyboard shortcuts. */
 import { useCallback, useEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from "react"
 import { can } from "../../../rights.ts"
 import type { Quest, Task } from "../../../types.ts"
@@ -90,7 +89,6 @@ export function useQuestNavigation({
     if (!target) headingRef.current?.focus()
   }, [q?.id, !!q])
 
-  // Register `openCite` handler for this quest page BEFORE the deep-link effect so cite jumps own scroll & highlight.
   useEffect(() => {
     if (!effectiveQuestId) return
     return registerCiteHandler(req => {
@@ -152,7 +150,6 @@ export function useQuestNavigation({
     })
   }, [effectiveQuestId, inner])
 
-  // Deep-link target opening
   useEffect(() => {
     if (citeClaimedRef.current) {
       citeClaimedRef.current = false
@@ -233,7 +230,6 @@ export function useQuestNavigation({
     }
   }, [q?.id, target, jumpSeq])
 
-  // Locate, scroll to, and highlight the cited passage after folds & panels commit (or show gone/changed banner).
   useEffect(() => {
     if (!activeCiteJump || activeCiteJump.req.cite.quest !== effectiveQuestId) return
     let cancelled = false
@@ -276,7 +272,6 @@ export function useQuestNavigation({
       }
 
       if (part === "report") {
-        // Highlighting a container opens every nested details. Search its leaves instead.
         add(queryVisible(root, ".report-short, .report-fold > summary, .report-suggests li, .report .md"), part)
         return out
       }
@@ -301,10 +296,8 @@ export function useQuestNavigation({
           add(queryVisible(root, `[data-target="evidence"]`), "evidence")
           return out
         }
-        // First try visible [data-cite] elements with exact matching part.
         const matchingSources = queryVisible(root, "[data-cite]").filter(el => readCiteSource(el)?.part === part)
         add(matchingSources, part)
-        // Then try matching [data-target] sections.
         add(queryVisible(root, `[data-target="${CSS.escape(part)}"]`), part)
         if (part === "why") add(queryVisible(root, `.gq-why-banner`), "why")
         if (part === "plan") add(queryVisible(root, `.gq-gets`), "plan")
@@ -312,7 +305,6 @@ export function useQuestNavigation({
         return out
       }
 
-      // Whole quest / title cite
       add(queryVisible(root, `.gq-title, .jf-v-title`), "built")
       add(queryVisible(root, `[data-cite]:not(.report)`), "built")
       return out
@@ -346,7 +338,6 @@ export function useQuestNavigation({
       }
       if (part === "report" && !searched) {
         searched = true
-        // Older inline reports can already contain a folded passage.
         for (const el of root.querySelectorAll<HTMLElement>(".report details:not([open]) .md")) {
           if (findPassageRanges(el, c.text).length && highlightPassageInElement(el, c.text, () => flashFallback("report"))) {
             req.resolve("reached")
@@ -375,7 +366,6 @@ export function useQuestNavigation({
         }
       }
       if (c.task && candidates.some(({ el }) => el.querySelector('[data-read="loading"]'))) {
-        // The selected detail owns the request. Resume on commit, even on a slow connection.
         observer = new MutationObserver(() => {
           observer?.disconnect()
           rafId = requestAnimationFrame(() => attemptLocate(attempt))
@@ -383,7 +373,6 @@ export function useQuestNavigation({
         observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-read"] })
         return
       }
-      // Wait for proof output fetches or async React fold commits before declaring gone/changed.
       const proofLoading = part === "proof" && queryVisible(root, `.proof-out-state`).some(e => e.textContent?.includes("Loading"))
       if (proofLoading && attempt < 25) {
         timerId = setTimeout(() => attemptLocate(attempt + 1), 80)
@@ -393,7 +382,6 @@ export function useQuestNavigation({
         rafId = requestAnimationFrame(() => attemptLocate(attempt + 1))
         return
       }
-      // Place is gone or text has changed -> stay on nearest surviving place (this quest page) and show the passage!
       const near = nearestFallbackEl(root)
       if (near) near.scrollIntoView({ block: "nearest" })
       setGoneCite(c)

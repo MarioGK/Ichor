@@ -3,8 +3,6 @@ import { recoverQuestThreads } from "../thread-pending.ts"
 
 const delays = [2_000, 5_000, 15_000, 30_000, 60_000, 120_000]
 
-/** A missing reply is not a reason to submit again. Ask only about saved
- * intents, even when a later listing already omits the settled thread. */
 export function settlementRecovery(reopened: (thread: string) => void) {
   let timer: ReturnType<typeof setTimeout> | undefined
   let stopped = false, running = false, attempt = 0, pendingAdded = false
@@ -43,8 +41,6 @@ export function settlementRecovery(reopened: (thread: string) => void) {
     }
   }
   return {
-    // A new intent normally disappears before the first timeout. Coalesce
-    // a whole burst and keep the backoff when only part of it is confirmed.
     changed(added: boolean) {
       if (running) {
         if (added) pendingAdded = true

@@ -9,8 +9,6 @@ export type RepairEvidence = {
   deadline?: number; verified?: boolean
 }
 
-// The tuple contains only primitive values. Resetting the task, parking its
-// branch and appending dependency delivery must leave the key unchanged.
 export function repairAttempt(t: KeptTask, r: Run) {
   return createHash("sha256").update(JSON.stringify([t.quest, t.id, t.n, r.server, r.thread,
     r.model, r.branch, r.started, r.ended, r.seen, r.seenCount])).digest("hex")
@@ -23,8 +21,6 @@ export function transientRepairRead(error: unknown) {
     ["ECONNRESET", "ETIMEDOUT", "EPIPE", "ECONNREFUSED", "EAI_AGAIN"].includes(e.code ?? "")
 }
 
-// Keep cleanRepair's public result unchanged. A nested worker read can
-// report a lost response without passing command output to the task.
 const reads = new AsyncLocalStorage<{ transient: boolean }>()
 export function noteRepairRead(error: unknown) {
   const read = reads.getStore()

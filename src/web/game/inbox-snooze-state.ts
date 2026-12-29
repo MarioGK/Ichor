@@ -1,4 +1,3 @@
-/** Filtered Inbox snoozes: pure grouping, local choices, and a deadline-aware clock. */
 import { useEffect, useState } from "react"
 import type { Need } from "../../needs.ts"
 import { snoozeFor, type InboxSnooze } from "../../inbox-snooze.ts"
@@ -7,7 +6,6 @@ import { onHello } from "../live.ts"
 const HOUR = 60 * 60_000
 const MAX_TIMER = 2_147_483_647
 
-/** Split only currently visible eligible needs; expired, settled, hidden or stale records never add a question. */
 export function splitSnoozes(
   visible: readonly Need[],
   records: readonly InboxSnooze[] | undefined,
@@ -30,7 +28,6 @@ export function splitSnoozes(
   return { active, snoozed, next }
 }
 
-/** Local future choices: this afternoon at 15:00 when still ahead, in an hour, and tomorrow at 09:00. */
 export function localSnoozeChoices(now: number): { label: string; until: number }[] {
   if (!Number.isFinite(now)) return []
   const today = new Date(now)
@@ -59,7 +56,6 @@ type Clock = {
   later: (wake: () => void, delay: number) => () => void
 }
 
-/** One effect lifetime per snapshot. Re-read wall time even when a timer fires early or after suspension. */
 export function watchSnoozes(records: readonly InboxSnooze[], now: number, update: (at: number) => void, clock: Clock) {
   let cancel: (() => void) | undefined
   let disposed = false

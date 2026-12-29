@@ -35,8 +35,6 @@ const repositories = {
   }, ["url"]),
 }
 
-// Describe only the forward change. Restore payloads belong to the verified inverse.
-// These schemas guide discovery. The bound preview still validates every change.
 function valueSchema(e: Entry) {
   const { id, choices, adapter: { intent } } = e
   function options() {
@@ -101,7 +99,6 @@ function changeSchema(e: Entry, target?: string) {
     return object({ id: { const: e.id }, ...(scoped && { target: target ? { const: target } : string }),
       value }, scoped ? ["id", "target", "value"] : ["id", "value"])
   } catch {
-    // Only construction of static schema data can degrade one writer.
     return
   }
 }
@@ -124,8 +121,6 @@ function availability(c: Context, e: Entry, allowed: boolean, target?: string): 
   return change ? { mode: "one-off", change } : { mode: "read-only", unavailable: true }
 }
 
-// Bounded by the reviewed registry. No observations, session data or adapter functions
-// in the bulk index. Resolve current authority again on every search and explanation.
 export function catalogFor(c: Context) {
   try {
     const access = reader(c)
@@ -173,7 +168,6 @@ export function describeControl(c: Context, id: string, target?: string) {
   const { current, effective, freshness, evidence, unknown, at, ageMs, source } = state
   const choices = row.choices.map(choice => {
     const entry = entries.get(id)!
-    // Some choices are fields of a compound value, not complete proposals.
     if (!row.canChange || row.intent === "device" || ["order.model.star", "setting.god.models.voiceDelivery",
       "order.habit", "order.schedule"].includes(id) || (entry.scope === "quest" && !c.quest)) return choice
     const result = entry.adapter.validate(c, { id, ...(target && { target }), value: choice.value })
@@ -197,8 +191,6 @@ function intentQuery(query: string) {
   return query
 }
 
-// Only a caller with conversation context can resolve “it”. Never cache the
-// last user's selection or infer permission to execute from a search phrase.
 export function searchControls(c: Context, query: string, previousId?: string) {
   if (typeof query !== "string" || query.length > 256 || /[\x00-\x1f]/.test(query)) return []
   const followUp = /^(what would happen if i changed it|undo that|why did it switch)[?.!]*$/i.test(query.trim())

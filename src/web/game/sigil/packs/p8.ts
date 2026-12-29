@@ -1,7 +1,3 @@
-/**
- * Lazy pack p8 (9 jury-approved beings) — approved from origin/art/leaders-b.
- */
-
 import type { BeingPack } from "../types.ts"
 import valkyr from "../portraits/valkyr.png" with { type: "dataurl" }
 import kettle from "../portraits/kettle.png" with { type: "dataurl" }

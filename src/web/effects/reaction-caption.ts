@@ -1,7 +1,5 @@
 import type { MomentDetail } from "./types.ts"
 
-// A ticket follows shallow copies through lazy loading and replay. It lives
-// only as long as the event or its caption, even if the queue discards it.
 const ticket = Symbol("caption occurrence")
 type Ticket = { id: number; ready?: () => void }
 type Event = MomentDetail & { [ticket]?: Ticket }

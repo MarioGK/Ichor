@@ -1,5 +1,4 @@
 import { questConfirmation } from "../../quest-confirmation.ts"
-/** A rejection uses Stop and keeps History. Every surface confirms the same numbered quest. */
 import { useEffect, useState } from "react"
 import type { Quest } from "../../types.ts"
 import { Icon } from "../icons.tsx"

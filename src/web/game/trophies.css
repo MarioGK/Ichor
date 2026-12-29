@@ -1,9 +1,3 @@
-/* ==========================================================================
-   TROPHY HALL (Round 2) — Gallery Hall of Relics (Centerpiece Altar + Shelves)
-   No list of cards: one lit crimson centerpiece in the middle, monthly shelves
-   with several relics per row even on phone, one quiet filter line, head <= 112px.
-   ========================================================================== */
-
 .gt-wrap {
   width: 100%;
   max-width: 1360px;
@@ -30,8 +24,6 @@
   width: 100%;
   height: 100%;
 }
-
-/* --- Compact Ground Header + One Quiet Filter Line (<= 112px on phone) --- */
 
 .gt-topbar {
   display: grid;
@@ -101,7 +93,7 @@
 .gt-month-select {
   min-height: 44px;
   padding: 0 var(--space-2);
-  font-size: var(--size-4); /* Prevents iPhone Safari zoom */
+  font-size: var(--size-4);
   font-weight: 560;
   border: 0;
   border-bottom: 1px solid var(--seam-2);
@@ -128,8 +120,6 @@
   .gt-month-select { width: 100% }
 }
 
-/* --- Empty Hall --- */
-
 .gt-empty {
   display: grid;
   justify-items: center;
@@ -148,8 +138,6 @@
   color: var(--dim);
   max-width: 40ch;
 }
-
-/* --- Centerpiece Altar (Newest Relic stands large & lit red in the middle) --- */
 
 .gt-altar-stage {
   display: grid;
@@ -247,8 +235,6 @@
   min-width: 0;
 }
 
-/* Keep the quest beside its relic. The proof and actions have the full
-   width of the phone, even when a long campaign name wraps. */
 @container (max-width: 599px) {
   .gt-altar-grid {
     grid-template-columns: minmax(76px, 26%) minmax(0, 1fr);
@@ -360,7 +346,6 @@
   text-decoration-color: var(--blood);
 }
 
-/* Green ONLY for a proof that passed */
 .gt-proof-tag {
   border-color: var(--done-border);
   background: var(--done-soft);
@@ -378,8 +363,6 @@
   gap: var(--space-2);
   align-items: center;
 }
-
-/* --- Monthly Relic Shelves (several per row on phone too!) --- */
 
 .gt-shelf-section {
   display: grid;
@@ -474,7 +457,6 @@
   }
 }
 
-/* Tiny green dot ONLY for passed-at-the-first-try proof */
 .gt-first-dot {
   position: absolute;
   top: 2px;
@@ -486,7 +468,6 @@
   border: 1.5px solid var(--ground);
 }
 
-/* Engraved iron shelf ledge beneath each relic */
 .gt-shelf-ledge {
   width: 88%;
   height: 2px;
@@ -520,8 +501,6 @@
   display: flex;
   justify-content: center;
 }
-
-/* --- Lifted Relic Sheet --- */
 
 .gt-sheet-body {
   display: grid;

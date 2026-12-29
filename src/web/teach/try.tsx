@@ -1,4 +1,3 @@
-/** "Try it" sandbox on the Teach page: test a made-up wish against the Leader without building anything. */
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react"
 import { label } from "../../model-words.ts"
 import type { Project, TeachPart, TeachTry as TeachTryDoc } from "../../types.ts"
@@ -82,7 +81,6 @@ function useAskingClock(active: boolean, reduced: boolean, startedAt: number | u
       return
     }
 
-    // Even with reduced motion, flip to "That took too long" once 5 minutes pass.
     const late = setTimeout(() => setNow(Date.now()), leftMs + 50)
     if (reduced) return () => clearTimeout(late)
 
@@ -132,7 +130,6 @@ export type TryViewProps = {
   onAgain?: (wish: string) => void
 }
 
-/** Pure view of a try result, safe for server rendering without window. */
 export function TryView({ t, name = label, now, leader, onAgain }: TryViewProps) {
   if (!t) {
     return <div className="teach-try-out" aria-live="polite" />
@@ -229,7 +226,6 @@ export function TryView({ t, name = label, now, leader, onAgain }: TryViewProps)
   )
 }
 
-/** Interactive "Try it" panel: pick a God (if needed), write or dictate a wish, and inspect the Leader's model picks. */
 export function TeachTry({ p }: { p?: Project }) {
   const { projects, liveTry, reader } = useLiveSlice(s => ({
     projects: s.project,
@@ -286,7 +282,6 @@ export function TeachTry({ p }: { p?: Project }) {
   const tooLong = wish.length > MOST_WISH
   const limitId = fieldId + "-limit"
 
-  // Native maxlength can refuse a keystroke or shorten a paste without an input event.
   useEffect(() => {
     const el = areaRef.current
     if (!el) return
@@ -303,8 +298,6 @@ export function TeachTry({ p }: { p?: Project }) {
   }, [])
 
   const type = useCallback((next: string) => {
-    // Keep the entire old draft on overflow, including text after the cursor.
-    // Older drafts can still be shortened a little at a time.
     if (next.length > MOST_WISH && next.length >= wishRef.current.length) {
       setBlocked(true)
       return
@@ -336,7 +329,6 @@ export function TeachTry({ p }: { p?: Project }) {
   const dictationTarget = useMemo((): Target => (projectId ? { project: projectId } : {}), [projectId])
 
   const send = useCallback(async (overrideWish?: string) => {
-    // Retry the current edit if there is one. Never send the old value after a refused edit.
     const draft = wishRef.current
     const candidate = draft.trim() ? draft : overrideWish ?? draft
     if (blocked || draft.length > MOST_WISH || candidate.length > MOST_WISH) {

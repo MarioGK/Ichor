@@ -4,7 +4,6 @@ import type { Quest } from "./types.ts"
 
 type Resolution = Quest | { status: 400 | 404 | 409; why: string } | undefined
 
-/** Resolve against all stored workspaces, including archived ones, but no deleted ones. Only a missing selector means all. */
 export function resolveQuest(ref: string, params: URLSearchParams): Resolution {
   const selectors = params.getAll("project")
   let project: string | undefined
@@ -22,7 +21,6 @@ export function resolveQuest(ref: string, params: URLSearchParams): Resolution {
 
   const exact = get("quest", ref)
   const inScope = (q: Quest) => !inTrash(q.project) && (project === undefined || q.project === project)
-  // Even a decimal ID stays an ID when it belongs to a different workspace.
   if (exact) return inScope(exact) ? exact : undefined
   if (!/^\d+$/.test(ref)) return
   const n = Number(ref)

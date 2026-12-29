@@ -1,9 +1,5 @@
 import type { SdkError } from "@terrascale/sdk"
 
-/** Repeating exactly the same request can repeatedly lose its last TCP segment.
- * Change only the framing on the next authorized send. A second reset of a
- * guarded replacement can use a single-operation transaction with the same CAS.
- * No extra attempts, no payload or document identifiers in the header. */
 export type WriteRoute = "direct" | "padded" | "transaction" | "wide"
 const padded = { "x-ichor-padding": "0".repeat(320) }
 const wide = { "x-ichor-padding": "0".repeat(640) }

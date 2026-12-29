@@ -1,4 +1,3 @@
-/** The desktop comparison column expands in place on narrow screens. */
 import { useId, useState } from "react"
 import { Icon } from "../icons.tsx"
 import {
@@ -95,7 +94,6 @@ function Outcomes({ summary }: { summary: OverviewSummary }) {
 }
 
 function Heartbeats({ servers, selected, at }: { servers: OverviewServer[]; selected: string; at: number }) {
-  // Age only readings while this section is open. Do not rebuild the full dashboard each second.
   const now = useClock()
   const readings = summarizeServers(servers, selected, Math.max(now, at))
   if (selected === UNKNOWN_KEY) return <p>No server assigned.</p>

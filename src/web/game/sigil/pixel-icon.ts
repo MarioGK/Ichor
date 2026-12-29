@@ -1,13 +1,10 @@
 import type { Shape } from "./icons.ts"
 
-/** One 36×36 bitmap, stored as 18×9 Unicode braille cells so it stays
- * readable in source. Each dot is a real pixel. No font is used on screen. */
 const dots = [1, 2, 4, 64, 8, 16, 32, 128]
 
 export function pixelPath(pattern: string): string {
   const cells = pattern.replace(/\s/g, "")
   if (!/^[\u2800-\u28ff]{162}$/.test(cells)) throw new Error("Expected a 36×36 icon")
-  // A transparent border gives the outside edges the same treatment as holes.
   const ink = new Uint8Array(38 * 38)
   for (let i = 0; i < cells.length; i++) {
     const mask = cells.charCodeAt(i) & 255
@@ -18,9 +15,6 @@ export function pixelPath(pattern: string): string {
     }
   }
 
-  // At a corner an odd number of the four neighbouring pixels is filled.
-  // Pair corners along each axis. Tracing those runs avoids per-row seams
-  // and makes a long vertical edge a single command.
   const horizontal = new Uint16Array(38 * 38)
   const vertical = new Uint16Array(38 * 38)
   const top = new Uint16Array(37)

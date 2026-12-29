@@ -1,4 +1,3 @@
-/** Device preferences for effects and sound, persisted under localStorage key "effects". */
 import type { Prefs, Strength } from "./types.ts"
 
 import { readEffects as parse, strengths as STRENGTHS } from "../../device-preferences.ts"
@@ -24,7 +23,6 @@ export const subscribePrefs = (f: () => void) => {
   }
 }
 
-/** The style sheets read this: with it their rules for "reduce motion" do not count. */
 function markPage() {
   if (typeof document === "undefined") return
   document.documentElement.dataset.effects = chosen.strength
@@ -57,7 +55,6 @@ export function savePrefs(change: Partial<Prefs>, requireStorage = false) {
     if (requireStorage && localStorage.getItem(KEY) !== JSON.stringify(chosen)) throw Error()
   } catch {
     if (requireStorage) { chosen = previous; return false }
-    // Private mode or full storage: keep working in memory.
   }
   notify()
   return true
@@ -73,7 +70,6 @@ if (typeof window !== "undefined") {
 
 const LESS = "(prefers-reduced-motion: reduce)"
 
-/** Whether the phone or computer asks for less motion, whatever was chosen for Ichor. */
 export function deviceAsksLess(): boolean {
   try {
     return matchMedia(LESS).matches
@@ -82,12 +78,10 @@ export function deviceAsksLess(): boolean {
   }
 }
 
-/** Whether nothing may move in Ichor: the device asks for it, and nobody said "Show effects anyway". */
 export function reducedMotion(): boolean {
   return !chosen.anyway && deviceAsksLess()
 }
 
-/** Hears when the setting of the device changes while Ichor is open. */
 export function watchDevice(f: () => void): () => void {
   if (typeof matchMedia !== "function") return () => {}
   const m = matchMedia(LESS)

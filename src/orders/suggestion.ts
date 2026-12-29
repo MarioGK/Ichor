@@ -1,4 +1,3 @@
-/** Orders of the page: suggestion. */
 import type { Orders } from "../orders.ts"
 import { answer as answerSuggestion } from "../suggest.ts"
 import { id, one } from "../asked.ts"

@@ -3,7 +3,6 @@ import { line, say } from "../status.ts"
 import { all, get } from "../store.ts"
 import type { Message, Project, Quest } from "../types.ts"
 
-/** Check live records, including when a citation lookup yielded or a turn is retried. */
 export function chatQuest(project: string, id: string, by: string | undefined): Quest | undefined {
   if (!by || !isOwnerNote({ from: "you", by })) return
   const p = get("project", project), q = get("quest", id)

@@ -1,4 +1,3 @@
-/** Live Victory Mode layout for a delivered quest. */
 import { keepQuestEditorVisible } from "./answer-viewport.ts"
 import { useEffect, useState, type ReactNode, type RefObject } from "react"
 import type { QuestEta, QuestStep, Status } from "../../../status.ts"
@@ -173,7 +172,6 @@ export function QuestVictoryView({
 
           <QuestWatchNotice watch={watch} />
 
-          {/* The best second of the day: quest sigil lit up, what is new, Try it, proof, small beaten Angel */}
           {goneCite && <CiteGoneBanner cite={goneCite} onClose={onClearGoneCite} />}
           {q.report ? (
             <Plate as="section" tone="calm" cut="lg" className="gq-report">
@@ -252,7 +250,6 @@ export function QuestVictoryView({
 
           {releaseGoalSection}
 
-          {/* Everything else cleanly folded */}
           <details
             className="gq-fold"
             open={victoryMoreOpen || undefined}

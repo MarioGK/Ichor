@@ -1,4 +1,3 @@
-/** What effects say in words: the line for a screen reader, and the one offer of sound. Drawn by <Feast />. */
 import { guardOffer } from "./offer-gesture.ts"
 import { prefs, savePrefs, subscribePrefs } from "./prefs.ts"
 
@@ -25,7 +24,6 @@ export function feastUiSnapshot() {
   return cachedUi
 }
 
-/** Read out, not shown. */
 export function announceQuiet(text: string) {
   if (quietTimer !== undefined) clearTimeout(quietTimer)
   quietStatus = { text, key: Date.now() }
@@ -47,7 +45,6 @@ function eligible() {
     !document.activeElement?.matches("input:not([type=checkbox], [type=radio], [type=range]), textarea, select, [contenteditable]")
 }
 
-/** Coalesce delivery and replay until the current interaction finishes. */
 export function offerSound() {
   if (pending || offerVisible || !eligible()) return
   pending = true
@@ -74,7 +71,6 @@ export function dismissOffer(turnOn: boolean) {
   notifyUi()
 }
 
-// A choice in Settings or another tab supersedes a queued invitation.
 subscribePrefs(() => {
   if (prefs().sound || (pending && prefs().offered)) dismissOffer(false)
 })

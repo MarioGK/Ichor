@@ -2,7 +2,6 @@ import type { QuestEta } from "../src/status.ts"
 
 export type PrintedEta = { id: string; eta?: QuestEta }
 
-/** Wait for stdout before reporting what was printed, including on the last watch poll. */
 export async function printWithEtas(output: string, estimates: PrintedEta[], url: string, key: string, path = "") {
   await new Promise<void>((resolve, reject) => {
     process.stdout.write(output + "\n", error => error ? reject(error) : resolve())
@@ -12,7 +11,6 @@ export async function printWithEtas(output: string, estimates: PrintedEta[], url
     if (!id || !eta?.known || !eta.text) return
     const shown = eta.presentation
     if (shown && (shown.quest !== id || (shown.middleMin === undefined && shown.upperMin === undefined))) return
-    // Older servers may supply only known and text. The receiver verifies the exact full forecast.
     try {
       const response = await fetch(url + "/api/eta/seen" + scope, {
         method: "POST",
@@ -23,7 +21,6 @@ export async function printWithEtas(output: string, estimates: PrintedEta[], url
       })
       await response.body?.cancel()
     } catch {
-      // A missed acknowledgement must never fail the command or retry a stale forecast.
     }
   }))
 }

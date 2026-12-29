@@ -1,13 +1,3 @@
-/**
- * Standalone agent page and quest agent list:
- * - AgentView: pure presentational view (props for all data so SSR and tests render every state directly)
- * - AgentPage: loads /agents/quest/<questId>/<thread> or /agents/god/<projectId>/<started>,
- *   polls every 3s with mark while visible and live, loads older messages and long message parts,
- *   and sends owner messages via socket order `agent.say` while preserving drafts on failure.
- * - AgentList: ordered list of every agent of a quest with earlier tries nested under their task.
- *
- * The agent and quest pages each load agent.css for their own route.
- */
 import { fetchQuestSummary, getLatestQuestSummary } from "./changes/cache-store.ts"
 import { Button } from "./game/kit.tsx"
 import { MissionControl } from "./game/mission-control.tsx"
@@ -54,8 +44,6 @@ import {
 import type { IconName } from "./icons.tsx"
 import { Face, Icon, Sigil, size, span, StateIcon, useNow, WorkspaceLogo, workspaceSigil } from "./ui.tsx"
 import { formatModel, RoleIcon, roleNames } from "./way.tsx"
-
-// --- Data types matching GET /agents/* from src/agents.ts ---
 
 export type AgentRecord = AgentRun | (GodTurn & { role: "god" })
 
@@ -121,8 +109,6 @@ export type AgentLoader = {
   ) => Promise<AgentMessagePart>
   list?: (questId: string, signal?: AbortSignal) => Promise<AgentRun[]>
 }
-
-// --- Pure presentation helpers ---
 
 export type DisplayState = AgentState | "waiting"
 
@@ -243,8 +229,6 @@ function firstPreviewLine(text: string, max = 110): string {
   }
   return "Prompt"
 }
-
-// --- Safe defensive helpers for readable Result rendering ---
 
 const asStr = (v: unknown): string | undefined =>
   typeof v === "string" && v.trim() ? v.trim() : undefined
@@ -687,7 +671,6 @@ function pickResultKind(
   if ((role === "builder" || role === "scout" || role === "tester" || role === "repair") && (hasDone || typeof data.summary === "string" || Array.isArray(data.checks))) return "builder"
   if (role === "god" && hasGod) return "god"
 
-  // Shape-based fallback when role does not match or unknown role produces a known shape
   if (hasTasks) return "plan"
   if (hasPassed) return "verdict"
   if (hasDone) return "builder"
@@ -740,8 +723,6 @@ export const AgentResult = memo(function AgentResult({
   )
 })
 
-// --- Grouping turns and messages ---
-
 type TurnGroup = {
   turn: number
   messages: AgentPageMessage[]
@@ -759,8 +740,6 @@ function groupByTurn(messages: readonly AgentPageMessage[]): TurnGroup[] {
   }
   return groups
 }
-
-// --- Message Item ---
 
 function MessageItem({
   msg,
@@ -853,8 +832,6 @@ function MessageItem({
   )
 }
 
-// --- Question box above the composer (Quest 14 compatible) ---
-
 function QuestionPanel({
   question,
   place,
@@ -903,52 +880,38 @@ function QuestionPanel({
   )
 }
 
-// --- AgentView: pure presentational component ---
-
 export type AgentViewProps = {
-  /** Transcript page data; omit while initially loading. */
   data?: AgentTranscriptPage
   threadUrl?: string
   onReadThread?: () => void
   loading?: boolean
   error?: string
   onRetry?: () => void
-  /** Context metadata for the header and links. */
   hero?: Leader
   task?: Pick<Task, "n" | "title">
   questId?: string
   questN?: number
   questTitle?: string
   project?: Pick<Project, "id" | "name" | "logo">
-  /** Cite metadata & disabled flag (archived workspaces cannot cite). */
   citeSource?: CiteSource
   citeDisabled?: boolean
-  /** Kept citation shown when a jump-back finds the agent, turn, or passage gone or changed. */
   goneCite?: CiteTarget
   onDismissGoneCite?: () => void
-  /** Ref attached to `.ag-stream` so `AgentPage` can locate and light up cited messages. */
   streamRef?: RefObject<HTMLDivElement | null>
-  /** In-Ichor links for back/footer navigation. */
   questUrl?: string
   chatUrl?: string
   onBack?: () => void
   backLabel?: string
-  /** Optional address resolver for file paths and quest agent threads inside Markdown. */
   place?: PlaceFn
-  /** Extra loaded text parts keyed by message index `i`. */
   extraParts?: Record<number, { text: string; loaded: number }>
   loadingParts?: Record<number, boolean>
   partErrors?: Record<number, string>
   onLoadPart?: (messageIndex: number, nextPart: number) => void
   loadingOlder?: boolean
   onLoadOlder?: () => void
-  /** Called when the owner writes to a running quest agent. Return false or { ok: false, wrong } to keep the draft. */
   onSay?: (text: string) => AgentSayResult | Promise<AgentSayResult>
-  /** Optional external send error (e.g. async socket refusal). */
   sayError?: string
-  /** Optional Quest 14 custom question renderer placed above the write box. */
   renderQuestion?: (question: AgentQuestionData, choose: (answer: string) => void) => ReactNode
-  /** Optional fixed clock for deterministic SSR/tests. */
   now?: number
   className?: string
 }
@@ -1008,7 +971,6 @@ export function AgentView({
   const isRunning = agent?.state === "running"
   const question = isRunning ? data?.question : undefined
 
-  // Restore draft if an async external refusal arrives right after we sent.
   useEffect(() => {
     if (sayError && !draft && lastDraftRef.current) {
       setDraft(lastDraftRef.current)
@@ -1016,7 +978,6 @@ export function AgentView({
     }
   }, [sayError, draft])
 
-  // Track whether the reader is near the bottom of the scroll region.
   const handleScroll = useCallback(() => {
     const el = scrollRef.current
     if (!el) return
@@ -1026,7 +987,6 @@ export function AgentView({
     if (near) setHasNew(false)
   }, [])
 
-  // Preserve reading place when older messages prepend or new live messages append.
   const tailSig = messages.length
     ? `${messages[0]!.i}:${messages[messages.length - 1]!.i}:${messages[messages.length - 1]!.text.length}:${messages.length}`
     : "0"
@@ -1045,7 +1005,6 @@ export function AgentView({
     }
 
     if (!prevSig || prevSig === "0") {
-      // First load: start at the top unless already scrolled; mark atBottom based on content height.
       atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 72
       return
     }
@@ -1428,8 +1387,6 @@ export function AgentView({
   )
 }
 
-// --- Default HTTP loader for /agents/* ---
-
 async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T> {
   let res: Response
   try {
@@ -1471,8 +1428,6 @@ const defaultLoader: AgentLoader = {
   },
 }
 
-// --- AgentPage: stateful loader, 3s visibility-aware poller, part & older-message loader, socket say ---
-
 export type AgentPageTarget =
   | { kind: "quest"; questId: string; thread: string }
   | { kind: "god"; projectId: string; started: number }
@@ -1486,17 +1441,12 @@ export type AgentPageProps = {
   questTitle?: string
   project?: Pick<Project, "id" | "name" | "logo">
   citeDisabled?: boolean
-  /** Known changed files for turning worktree/file paths in Markdown into Changes links. */
   changedFiles?: readonly string[]
-  /** Known threads of this quest for turning T3 thread links in Markdown into Agent links. */
   questThreads?: readonly string[] | ReadonlyMap<string, string>
   onBack?: () => void
   backLabel?: string
-  /** Polling interval in ms while live and visible (default 3000). */
   pollMs?: number
-  /** Custom loader for tests. */
   load?: Partial<AgentLoader>
-  /** Custom say handler for tests; defaults to socket order `agent.say`. */
   onSay?: (text: string, id: string) => AgentSayResult | Promise<AgentSayResult>
   renderQuestion?: AgentViewProps["renderQuestion"]
   now?: number
@@ -1570,7 +1520,6 @@ export function AgentPage({
   const sentAtRef = useRef(0)
   const abortRef = useRef<AbortController | undefined>(undefined)
 
-  // Register `openCite` jump-back handler for this agent page or God's turn.
   useEffect(() => {
     return registerCiteHandler(req => {
       const c = req.cite
@@ -1584,7 +1533,6 @@ export function AgentPage({
     })
   }, [target.kind, target.kind === "quest" ? target.questId : target.projectId, target.kind === "quest" ? target.thread : target.started])
 
-  // Fulfill an active cite jump once initial loading settles (auto-loading long message parts and older pages).
   useEffect(() => {
     if (!activeCiteJump || loading) return
     let cancelled = false
@@ -1629,7 +1577,6 @@ export function AgentPage({
     }
 
     const checkMessages = async (list: readonly AgentPageMessage[], partsMap: Record<number, { text: string; loaded: number }>): Promise<boolean> => {
-      // 1. Check already-loaded text and DOM.
       for (const m of list) {
         if (cancelled) return false
         const extra = partsMap[m.i]?.text ?? ""
@@ -1642,7 +1589,6 @@ export function AgentPage({
           }
         }
       }
-      // 2. Check rendered DOM directly (handles rendered result labels / Markdown text).
       for (const m of list) {
         if (cancelled) return false
         const msgEl = streamRef.current?.querySelector<HTMLElement>(`[data-msg="${m.i}"]`)
@@ -1651,7 +1597,6 @@ export function AgentPage({
           return true
         }
       }
-      // 3. Auto-load additional parts of long agent messages until the passage is found.
       for (const m of list) {
         if (cancelled) return false
         const totalParts = m.parts ?? 1
@@ -1703,7 +1648,6 @@ export function AgentPage({
         return
       }
 
-      // 4. Load older pages if available (bounded to 5 pages).
       let curFirst = cur.first
       let pages = 0
       while (curFirst > 0 && pages < 5 && !cancelled) {
@@ -1740,7 +1684,6 @@ export function AgentPage({
     return () => { cancelled = true }
   }, [activeCiteJump, loading, error, loader, url])
 
-  // Lazily load changed file paths for a quest agent only if a message actually mentions a local path.
   const needsChangedFiles = useMemo(() => {
     if (target.kind !== "quest" || changedFiles !== undefined || !data?.messages.length) return false
     for (const m of data.messages) {
@@ -1768,7 +1711,6 @@ export function AgentPage({
     return () => ac.abort()
   }, [target.kind, target.kind === "quest" ? target.questId : "", needsChangedFiles, loadedFiles, readQuest, changedFiles])
 
-  // Track socket refusal (`live.wrong`) shortly after sending via default `agent.say`.
   useEffect(() => {
     if (!wrong) return
     if (Date.now() - sentAtRef.current < 10_000) {
@@ -1776,7 +1718,6 @@ export function AgentPage({
     }
   }, [wrong])
 
-  // Reset state when switching to a different agent target.
   useEffect(() => {
     markRef.current = ""
     setData(undefined)
@@ -1789,7 +1730,6 @@ export function AgentPage({
     setGoneCite(undefined)
   }, [url])
 
-  // Initial load and manual retry.
   useEffect(() => {
     const ac = new AbortController()
     abortRef.current?.abort()
@@ -1827,12 +1767,10 @@ export function AgentPage({
       })
     } catch (err) {
       if (signal?.aborted) return
-      // Keep existing messages visible on transient poll errors.
       setError(err instanceof Error ? err.message : "Could not refresh this agent.")
     }
   }, [loader, url])
 
-  // Poll every 3 seconds with mark while live AND page is visible; stop once ended.
   const isLive = Boolean(data?.live && data?.agent.state === "running")
   useEffect(() => {
     if (!isLive) return
@@ -2022,14 +1960,9 @@ export function AgentPage({
   </>
 }
 
-// --- AgentList: all agents of a quest in order, with earlier tries of a task nested under it ---
-
 export type GroupedAgent = {
-  /** Primary (latest) run for this slot. */
   latest: AgentRun
-  /** Earlier tries of the same task/check slot, oldest first. */
   earlier: AgentRun[]
-  /** Earliest start timestamp in the group for chronological ordering. */
   firstStarted: number
 }
 
@@ -2041,10 +1974,6 @@ function slotKey(a: AgentRun): string | undefined {
   return undefined
 }
 
-/**
- * Groups earlier retries of a task (or a task's helper check) under its latest run,
- * ordered chronologically by when that work first started.
- */
 export function groupQuestAgents(agents: readonly AgentRun[]): GroupedAgent[] {
   const sorted = [...agents].sort((a, b) => a.started - b.started || a.thread.localeCompare(b.thread))
   const bySlot = new Map<string, AgentRun[]>()
@@ -2079,7 +2008,6 @@ export function groupQuestAgents(agents: readonly AgentRun[]): GroupedAgent[] {
 
 export type AgentListProps = {
   questId: string
-  /** Preloaded list of agents (if omitted, loads from /agents/quest/<questId>). */
   agents?: readonly AgentRun[]
   tasks?: readonly Task[]
   hero?: Leader

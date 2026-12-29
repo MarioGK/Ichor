@@ -6,7 +6,6 @@ import type { Project, RunTurn, Todo, TodoLine } from "../types.ts"
 import { close, freshAt, tag, type Answer, type Note } from "./shared.ts"
 import { todoScope } from "./todo-review.ts"
 
-// A model's explanation, age, or matching quest title cannot establish completion.
 export function tidyEvidence(t: Todo, started: number, candidates: readonly Todo[]) {
   if (t.state !== "open" || t.by !== "god" || t.changed > started || t.touched !== undefined
     || t.news || t.pendingWish || t.pickup || t.due || t.asked !== undefined) return
@@ -26,8 +25,6 @@ export function tidyEvidence(t: Todo, started: number, candidates: readonly Todo
     return
   }
 
-  // Only an identical, newer copy of the same commitment can supersede
-  // an undated note. Independent requests can have the same wording.
   if (!source || t.sourceText) return
   const newer = candidates.find(o => o.project === t.project && o.state === "open" && o.by === "god"
     && o.from === source.id && o.text === t.text && o.at > t.changed && o.changed <= started
@@ -35,8 +32,6 @@ export function tidyEvidence(t: Todo, started: number, candidates: readonly Todo
   if (newer) return `Superseded by to-do [${tag(newer.id)}]`
 }
 
-// This occurrence has no authority to run general God commands. Report only
-// actual changes through the private to-do line, never the model's claims.
 export function applyGodTidy(p: Project, m: Note, a: Answer, turn: RunTurn, now: number) {
   const result = { left: [], turn, nextNotes: [], newlySaved: false }
   if (m.note !== "open") return result

@@ -1,4 +1,3 @@
-/** Planning turns have no command vocabulary. Only the private draft receives this response. */
 import * as v from "valibot"
 import { isIP } from "node:net"
 import { normalizeOptions } from "../question-options.ts"
@@ -23,7 +22,6 @@ const source = v.object({
       && /\.[a-z]{2,}$/i.test(u.hostname) && !isIP(u.hostname) && !/\.(local|internal|localhost)$/i.test(u.hostname)
   }))),
 })
-// Bad optional evidence must not invalidate a complete question or leak uncleaned text into history.
 const supporting = v.optional(v.fallback(words(360), ""))
 const choice = v.pipe(v.object({
   label: words(100), detail: words(360), recommended: v.optional(v.boolean()),
@@ -42,7 +40,6 @@ const decisionFields = {
 }
 const decision = v.strictObject({
   ...decisionFields, question: words(650), multi: v.optional(v.boolean()),
-  // These flags can only restrict a recommendation. Never persist provider authority.
   sensitive: v.optional(v.boolean()), secret: v.optional(v.boolean()), about: v.optional(v.string()),
   approval: v.optional(v.boolean()), requiresApproval: v.optional(v.boolean()), requiresPermission: v.optional(v.boolean()),
   kind: v.optional(v.string()), type: v.optional(v.string()),
@@ -54,7 +51,6 @@ const proposal = v.strictObject({
   briefs: v.optional(v.pipe(v.array(brief), v.maxLength(12))), proof: v.optional(words(2000)),
 })
 
-// A new scope or newly discovered risk may take us back. A fresh wish cannot skip to Start.
 function nextPhase(d: PlanDraft) {
   const last = d.turns.findLast(turn => turn.reply)?.reply?.phase
   return last ? phases[Math.min(phases.indexOf(last) + 1, phases.length - 1)]! : "ideas"
@@ -64,7 +60,6 @@ const normalized = (value: string) => value.normalize("NFKC").trim().replace(/\s
 
 function protectedChoice(original: PlanReply, turns: PlanDraft["turns"]) {
   if (restrictedMetadata(original) || original.sources?.some(restrictedMetadata)) return true
-  // Research can describe a nonfinancial cost in time or effort.
   const reasoning = [original.text, original.tradeoff].map(value =>
     original.phase === "research" && typeof value === "string"
       ? value.replace(/\bcosts? (?=(?:extra |more )?(?:maintenance|effort|time)\b)/gi, "requires ")
@@ -110,8 +105,6 @@ export function readPlanReply(d: PlanDraft, raw: string, owner = false): PlanRep
   if (!parsed.success) return
   const r = parsed.output
   if (phases.indexOf(r.phase) > phases.indexOf(nextPhase(d))) return
-  // The schema validates shape and cleans display values. Safety checks need the
-  // corresponding unmasked input, including metadata stripped during parsing.
   const rawReply = input as PlanReply
   if (r.phase !== "review") {
     if (r.proof || r.briefs?.length) return
@@ -154,8 +147,6 @@ const prompts = {
 }
 
 function history(d: PlanDraft, budget: number) {
-  // Retain the original wish, latest answer and recent exchanges in full. Give older decisions
-  // precedence over old research quotes and superseded briefs when a conversation is long.
   const recent: string[] = []
   let left = budget - 120
   const wish = JSON.stringify({ wish: d.turns[0]?.text })
@@ -178,8 +169,6 @@ function history(d: PlanDraft, budget: number) {
   return hide([wish, ...recent].join("\n"))
 }
 
-// Keep both ends of an unusually long transcript or heavily escaped message. Do not
-// let a turn retry forever on the same over-limit input, or imply nothing was omitted.
 function excerpt(text: string, room: number) {
   if (text.length <= room) return text
   const gap = "\n[Part omitted. Reconfirm missing details before review.]\n"

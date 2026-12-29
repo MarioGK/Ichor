@@ -1,4 +1,3 @@
-/** Store listener tracking agent/God turn lifecycles, startup reconciliation, and background loop. */
 import { all, get, listen } from "../store.ts"
 import type { AgentRole, Change, Project, Quest, Run, Task } from "../types.ts"
 import { agentsTick, clearCaptureQueue, drainQueue, enqueueGodCapture, enqueueQuestCapture } from "./capture.ts"
@@ -22,8 +21,6 @@ import { reviewOf, seraphRuns } from "../seraphim.ts"
 import { clearLiveCache } from "./route.ts"
 import { agentsTiming, type KeptAgent, type KeptTurn } from "./types.ts"
 
-// Agent history is deliberately absent from the socket. Let cleanup re-read it
-// after all listeners have processed the task or quest that caused the change.
 const historyListeners = new Set<(quest: string) => void>()
 export function onAgentHistory(listener: (quest: string) => void) {
   historyListeners.add(listener)
@@ -36,7 +33,6 @@ function saveHistory(q: Quest, agents: KeptAgent[]) {
   })
 }
 
-/** Upserts a run into `agents` (one thread = one agent) and returns whether capture should be scheduled. */
 function applyRun(
   q: Quest,
   agents: KeptAgent[],
@@ -70,7 +66,6 @@ function applyRun(
 
   const cur = agents[idx]!
   if (!isOver) {
-    // Same thread resumed (e.g., sendBack or agent.say) or metadata updated while running.
     const next: KeptAgent = {
       ...cur,
       server: run.server,
@@ -88,7 +83,6 @@ function applyRun(
     return { changed: false }
   }
 
-  // Run has ended. Only transition if it was previously running (never clobber an already-ended run like short.by).
   if (cur.state === "running") {
     const hint = consumeHint(agentHints, `${q.id}\0${run.thread}`)
     const inferred = !hint ? inferEndedState(q, cur.role, cur.n, cur.started) : undefined
@@ -104,7 +98,6 @@ function applyRun(
   return { changed: false }
 }
 
-/** Marks a previously-running thread as ended when its field was cleared or replaced by another thread. */
 function markReplacedRun(q: Quest, agents: KeptAgent[], prevRun: Run | undefined): { changed: boolean; endedNow?: KeptAgent } {
   if (!prevRun?.thread) return { changed: false }
   const idx = agents.findIndex(a => a.thread === prevRun.thread)
@@ -140,7 +133,6 @@ function onQuestChange(q: Quest) {
     if (res.endedNow) toCapture.push(res.endedNow)
   }
 
-  // Leader replaced/cleared
   if (prev?.leader && prev.leader.thread !== q.leader?.thread) {
     note(markReplacedRun(q, agents, prev.leader))
   }
@@ -148,7 +140,6 @@ function onQuestChange(q: Quest) {
     note(applyRun(q, agents, q.leader, "leader"))
   }
 
-  // Judge / short check replaced/cleared
   if (prev?.judge && prev.judge.thread !== q.judge?.thread) {
     note(markReplacedRun(q, agents, prev.judge))
   }
@@ -159,7 +150,6 @@ function onQuestChange(q: Quest) {
   const review = reviewOf(q)
   if (review) for (const r of seraphRuns(q)) note(applyRun(q, agents, r, "judge", { round: review.round }))
 
-  // If quest was stopped or delivered, close any still-running agents on it.
   if (q.state === "stopped" || q.state === "delivered") {
     for (let i = 0; i < agents.length; i++) {
       const a = agents[i]!
@@ -226,7 +216,6 @@ function onProjectChange(p: Project) {
   const toCapture: number[] = []
 
   const syncGodRun = (curRun: Run | undefined, prevRun: Run | undefined, room?: string) => {
-    // Previous running turn cleared or replaced by a new turn
     if (prevRun && (!curRun || curRun.started !== prevRun.started || curRun.thread !== prevRun.thread)) {
       const idx = turns.findIndex(t => t.started === prevRun.started && t.thread === prevRun.thread)
       if (idx >= 0 && turns[idx]!.state === "running") {
@@ -245,7 +234,6 @@ function onProjectChange(p: Project) {
     const isOver = Boolean(curRun.ended || p.archived)
     const idx = turns.findIndex(t => t.started === curRun.started && t.thread === curRun.thread)
     if (idx < 0) {
-      // Only record a new turn if it is running or just transitioned in this process (avoid re-recording old pre-existing ended runs).
       const isNew = !isOver || (prevRun && (prevRun.started !== curRun.started || prevRun.thread !== curRun.thread || !prevRun.ended))
       if (!isNew) return
       const hint = isOver ? consumeHint(godHints, `${p.id}\0${curRun.started}`) : undefined
@@ -287,7 +275,6 @@ function onProjectChange(p: Project) {
   if (changed) saveProjectTurns(p, turns)
   for (const started of toCapture) enqueueGodCapture(p.id, started)
 
-  // If project was archived, close any running agents on its quests.
   if (p.archived && !prev?.archived) {
     for (const q of all("quest")) {
       if (q.project !== p.id || !q.agents?.length) continue
@@ -320,7 +307,6 @@ function onChange(c: Change) {
   else if (c.kind === "project") onProjectChange(c.doc)
 }
 
-/** Reconciles existing store state on startup (including crash/restart recovery). */
 function reconcileOnStart() {
   prevQuests.clear()
   prevTasks.clear()
@@ -330,7 +316,6 @@ function reconcileOnStart() {
   for (const q of all("quest")) prevQuests.set(q.id, snapQuest(q))
   for (const t of all("task")) prevTasks.set(t.id, snapTask(t))
 
-  // Reconcile quests that already have `agents` OR have active runs right now.
   for (const q of all("quest")) {
     const p = get("project", q.project)
     const tasks = all("task").filter(t => t.quest === q.id)
@@ -346,7 +331,6 @@ function reconcileOnStart() {
     const agents = [...((q.agents ?? []) as KeptAgent[])]
     let changed = false
 
-    // Ensure every active run has a record.
     if (q.leader && activeThreads.has(q.leader.thread)) {
       if (applyRun(q, agents, q.leader, "leader").changed) changed = true
     }
@@ -360,7 +344,6 @@ function reconcileOnStart() {
       if (t.check && activeThreads.has(t.check.thread) && applyRun(q, agents, t.check, "check", { n: t.n }).changed) changed = true
     }
 
-    // Close agents marked running that are no longer active, and queue ended agents missing final transcripts.
     for (let i = 0; i < agents.length; i++) {
       const a = agents[i]!
       if (a.state === "running" && !activeThreads.has(a.thread)) {
@@ -377,7 +360,6 @@ function reconcileOnStart() {
     if (changed) saveHistory(q, agents)
   }
 
-  // Reconcile projects with `turns` or active God runs.
   for (const p of all("project")) {
     const active = new Map<string, { run: Run; room?: string }>()
     if (!p.archived) {

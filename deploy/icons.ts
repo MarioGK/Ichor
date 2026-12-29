@@ -1,16 +1,4 @@
-/**
- * Renders one visual comparison sheet of Ichor's icons in headless Chromium:
- *  1. Model voice icon (`mic` at commit b54bbaed) at 14, 16, 18, 24, and 44 px on dark (#000) and light (#fff).
- *  2. Every icon used across the pages — before (read live from git history at b54bbaed & 492fb5bc, zero old
- *     paths kept in the repository) vs after (rendered via src/web/icons.tsx + src/web/icons.css), at 14, 16,
- *     18, 24, and 36 px on dark (#000) and light (#fff), plus 14/24 px greyscale, with the voice model beside.
- *  3. All core and extended UI icons plus the quest emblems, class crests and Angel signs.
- *  4. Every command subject paired with every action mark.
- *
- * Usage: bun deploy/icons.ts [--out <path-or-dir>]
- * Default output: $HOME/ichor/shots/icons-sheet.png
- */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -21,13 +9,22 @@ import { commandIcon, commandMarks, commandSubjects } from "../src/web/game/sigi
 import { EXTENDED_UI_ICON_NAMES } from "../src/web/game/sigil/icons-more.ts"
 import { ANGEL_STATES, angelSign, CLASS_CREST_SHAPES, QUEST_STATE_SHAPES, STEP_SHAPES, UI_ICON_NAMES, type Shape } from "../src/web/game/sigil/icons.ts"
 import { Icon, IconShapes, RoleIcon, StateIcon, type IconName } from "../src/web/icons.tsx"
-import { findChromium } from "./logo-shots.ts"
+
+function findChromium(): string {
+  const base = join(homedir(), ".cache/ms-playwright")
+  if (existsSync(base)) {
+    const dirs = readdirSync(base).filter(d => d.startsWith("chromium_headless_shell-")).sort().reverse()
+    for (const d of dirs) {
+      const bin = join(base, d, "chrome-headless-shell-linux64/chrome-headless-shell")
+      if (existsSync(bin)) return bin
+    }
+  }
+  throw new Error("Headless Chromium not found under ~/.cache/ms-playwright. Install with: bunx playwright install chromium-headless-shell")
+}
 
 const REPO = resolve(import.meta.dir, "..")
 const COMMIT_BASE = "b54bbaed"
 const COMMIT_QUOTA = "492fb5bc"
-
-// --- CLI args ---
 
 let outArg: string | undefined
 for (let i = 2; i < process.argv.length; i++) {
@@ -50,8 +47,6 @@ for (let i = 2; i < process.argv.length; i++) {
 const outPath = outArg
   ? (outArg.toLowerCase().endsWith(".png") ? resolve(outArg) : resolve(outArg, "icons-sheet.png"))
   : join(process.env.HOME || homedir(), "ichor", "shots", "icons-sheet.png")
-
-// --- Read old paths directly from git commits (no old paths stored in the repo) ---
 
 function gitShow(revPath: string): string {
   const r = Bun.spawnSync(["git", "show", revPath], { cwd: REPO, stdout: "pipe", stderr: "pipe" })
@@ -125,14 +120,12 @@ type CompareRow = {
 }
 
 const compareRows: CompareRow[] = [
-  // All 19 ui.tsx icons
   ...(Object.keys(oldUiPaths) as (keyof typeof oldUiPaths)[]).map(name => ({
     label: name,
     source: "ui.tsx",
     before: (sz: number) => oldSvg(oldUiPaths[name]!, "0 0 24 24", sz, 1.8),
     after: (sz: number) => renderAfterUi(name as IconName, sz),
   })),
-  // Extra page icons from quota, search, history, now, tasks, quest
   {
     label: "gauge",
     source: "quota-entry",
@@ -211,14 +204,12 @@ const compareRows: CompareRow[] = [
     before: sz => oldSvg(oldQuestBackD, "0 0 12 12", sz, 1.8),
     after: sz => renderAfterUi("retry", sz),
   },
-  // All 12 Quest states
   ...(Object.keys(oldStateShapes) as QuestState[]).map(st => ({
     label: `state:${st}`,
     source: "StateIcon",
     before: (sz: number) => oldSvg(oldStateShapes[st]!, "0 0 16 16", sz, 1.75),
     after: (sz: number) => renderAfterState(st, sz),
   })),
-  // All 4 Task roles
   ...(Object.keys(oldRolePaths) as Role[]).map(role => ({
     label: `role:${role}`,
     source: "RoleIcon",
@@ -244,7 +235,6 @@ const compareHtml = compareRows.map(r => `
   </div>
 `).join("")
 
-// Include every distinct emblem. The Angel and Live steps reuse quest states.
 type SetCard = { name: string; render: (sz: number) => string }
 const allSetCards: SetCard[] = [
   ...UI_ICON_NAMES.map(name => ({ name, render: (sz: number) => renderAfterUi(name, sz) })),

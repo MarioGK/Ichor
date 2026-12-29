@@ -15,7 +15,6 @@ export const RELEASE_APPROVAL = "Release approval needed."
 
 const RAW_LOG_RE = /[<>{}`\\]|:\/\/|^[0-9a-f]{7,64}$|\b(?:bearer|authorization|password|secret|token|api[_ -]?key|stdout|stderr|traceback|exit code|exit\s+\d+|recorded proof|tsc\b|bun|npm|vitest|pytest|cargo|dotnet)\b|\bP\d+\s+[\w./-]+\s+(?:exit\s+\d+|timed?\s+out)\b|\b\w+_KEY\b|(?:^|\s)[~/$]|\b(?:\d+\.){3}\d+|\(hidden\)/i
 
-// Use only short prose fields. Never turn command output, raw SHAs, proof logs, question bodies or transcripts into a headline.
 function cleanOutcome(raw?: string, max = 112): string {
   if (!raw) return ""
   const line = hide(outputLead(raw)).trim().split(/[\r\n]/, 1)[0]!
@@ -26,13 +25,8 @@ function cleanOutcome(raw?: string, max = 112): string {
 
 const plain = (raw?: string) => cleanOutcome(raw, 112)
 
-/** Returns a short clean summary line without raw SHAs, proof logs, secrets, or code dumps. */
 export const plainOutcome = (raw?: string, max = 240) => cleanOutcome(raw, max)
 
-/**
- * Picks an honest, plain-language headline for a delivered VictoryHero.
- * Keeps raw SHAs, dense proof logs, and code dumps out of the headline (they stay reachable in Verification details).
- */
 export function victoryHeadline({
   q,
   summary,
@@ -70,7 +64,6 @@ const join = (...parts: string[]) => clip(parts.filter(Boolean).join(" · "), 14
 
 function evidence(q: Quest, tasks: Task[], retry: boolean, incomplete: boolean) {
   const rows = provenRows(q, tasks)
-  // Include independent checks alongside the evidence linked by the Angel.
   const checks = [...new Set([...(q.proofs ?? []), ...rows.flatMap(r => r.proofs)])]
   const historical = q.state === "delivered" || q.state === "stopped"
   const bad = checks.some(failedProof)
@@ -137,7 +130,6 @@ export function questSummary({ q, tasks, glance, status, guest, connected }: Inp
   const s = (!restricted && status) || say(q, own, { guest: !!guest })
   const can = (action: NonNullable<Quest["may"]>[number]) => !guest && (!q.may || q.may.includes(action))
 
-  // words may start with another campaign part, or with a later correction after truncation.
   const specific = (text?: string) => text && text !== q.part?.goal ? read(cleanGoalText(text.split("\n")[0])) : ""
   const wish = specific(q.wish) || specific(q.goal) || (guest ? "" : plain(q.title))
   const amendment = read(q.better?.at(-1)?.text)
@@ -197,7 +189,6 @@ export function questSummary({ q, tasks, glance, status, guest, connected }: Inp
     next = can("resume") ? "Resume when ready." : "Waiting for someone to resume."
   } else if (q.state === "stuck" && q.help?.state === "waiting" && q.help.after !== undefined &&
       !q.help.forIchor && !q.help.repairKey && !q.part && !q.small && !q.broke && q.after?.includes(q.help.after) && q.behind) {
-    // The current wait takes precedence over the failure that led to recovery.
     progress = join("Waiting", own.length ? `${done.length} of ${own.length} tasks done` : "")
     const question = shownQuestions(q)[0]
     if (question) {
@@ -215,7 +206,6 @@ export function questSummary({ q, tasks, glance, status, guest, connected }: Inp
     }
   } else if (q.state === "stuck") {
     progress = "Stuck."
-    // Recorded failures have a plain status. Keep raw diagnostics in Details, including recognizable legacy failures.
     const cause = inferStuckCause(q)
     const diagnostic = q.events?.some(e => e.what === "stuck") || cause !== "error"
     blocker = (!diagnostic && read(q.why)) || repair || (checks.bad ? "A check failed." : read(s.now)) || "Work cannot continue."

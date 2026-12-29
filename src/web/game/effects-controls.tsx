@@ -1,4 +1,3 @@
-/** How strong effects are, sound, and what the device says about motion. On the settings page and on the page "Effects". */
 import { useSyncExternalStore } from "react"
 import { noteUserGesture, playPreviewSound, prefs, savePrefs, subscribePrefs, type Strength } from "../effects.tsx"
 import { deviceAsksLess, watchDevice } from "../effects/prefs.ts"
@@ -20,7 +19,6 @@ const place = apple ? "On the iPhone it is called Reduce Motion: Settings, Acces
   : android ? "On Android it is called Remove animations: Settings, Accessibility."
   : "It is in the settings of your computer, under Accessibility."
 
-/** Says plainly why nothing moves, and offers to show it in Ichor alone. Nothing changes without the tap. */
 export function MotionNotice({ onShow }: { onShow?: () => void }) {
   const less = useAsksLess(), { anyway } = usePrefs()
   if (!less) return null

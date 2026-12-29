@@ -11,7 +11,6 @@ const tools = {
 const busy = new Set<string>()
 export const consoleBusy = (id: string) => busy.has(id)
 
-/** A short command on an already running rental. Results return only to the requesting owner socket. */
 export async function inspectRental(id: string, instance: string, action: string, command: string) {
   const s = get("server", id), r = s?.rented
   if (!s?.on || !r || r.state !== "awake" || !instance || instance !== r.instance || !r.project || r.project === "image" || get("settings", "main")?.rent_state?.halted)

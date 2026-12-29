@@ -1,4 +1,3 @@
-/** The receiver runs under the same per-home flock for normal and recovery batches. */
 export function skillBringScript(hashDirFn: string, knownDirsBash: string, extraDirsBash: string): string {
   return `set -e
 ${hashDirFn}

@@ -1,5 +1,4 @@
 import { hasInbox } from "./decisions.ts"
-/** The frame of the page: which workspace is open, and what shows when there is nothing to show yet. */
 import { memo, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore, useTransition, type ReactNode } from "react"
 import { createRoot } from "react-dom/client"
 import { isOwner } from "../rights.ts"
@@ -35,18 +34,13 @@ import { IchorRouter, where } from "./where.ts"
 import "./worker.ts"
 import pixelFont from "./design/pixelify-sans.woff2" with { type: "file" }
 
-// Keep the font independently cacheable. Bun inlines small font URLs in CSS.
 if (typeof FontFace !== "undefined") {
   document.fonts.add(new FontFace("Pixelify Sans", `url("${pixelFont}")`, { weight: "600", display: "swap" }))
 }
 
-// Remember where the person came from before opening a quest page, per workspace.
 const lastViews = new Map<string, string>()
-// Remember non-workspace return origins (Inbox, Agents, All Gods) per quest so Back returns to the exact origin.
 const questOrigin = new Map<string, { account?: string; from: string }>()
-// Remember the previous route when opening Agents overview so Back and Escape return there.
 let agentsOrigin: { account?: string; from: string } | undefined
-// Remember the previous hash when opening an agent page or God's turn so Back returns to the exact origin.
 const backOrigin = new Map<string, string>()
 
 const AddWorkspace = later(async () => (await import("./add.tsx")).AddWorkspace, "div")
@@ -60,8 +54,6 @@ function AddWorkspaceHost() {
 
 const chatPage = later(async () => (await import("./game/chat.tsx")).Chat)
 const boardPage = later(async () => (await import("./game/board.tsx")).Board, "div")
-// Switching tabs changes the frame twice (immediate and deferred route).
-// Each pane still subscribes to its own live data, focus and visit changes.
 const Chat = memo(chatPage)
 const Board = memo(boardPage)
 const QuestPage = later(async () => (await import("./game/quest.tsx")).QuestPage)
@@ -145,7 +137,6 @@ function agentsBackFromOrigin(
 
 const ContextMenu = quiet(async () => (await import("./game/context-menu.tsx")).ContextMenu)
 
-/** The word about waiting recordings: not part of the first page, and tried again when the connection is back. */
 const WaitingVoice = quiet(async () => (await import("./dictation.tsx")).WaitingVoiceBanner)
 
 function lastWorkspace() {
@@ -180,8 +171,6 @@ const renderChatOrEmpty = ({ projects, route, guest, project, view }: PageContex
       </WorkspacePane>
     : <main className="center">{guest ? <NoGod /> : <Welcome archived={projects.filter(p => p.archived).sort((a, b) => a.name.localeCompare(b.name))} />}</main>
 
-// A phone menu occupies the whole screen. Opening that link on desktop (or
-// widening the window) leaves room alongside the rail for the workspace list.
 function MenuOverview() {
   const wide = useMemo(() => matchMedia("(min-width: 760px)"), [])
   const [shown, setShown] = useState(wide.matches)
@@ -208,7 +197,6 @@ const renderAgent = ({ route, place, agentBackTo, agentBackLabel }: PageContext)
   />
 }
 
-/** Every routed page is chosen strictly through a Record keyed by the names in `routes.ts`. */
 const pageRenderers: Record<RouteName, (ctx: PageContext) => ReactNode> = {
   home: ctx => ctx.page === "world" ? <main><World /></main> : renderChatOrEmpty(ctx),
   menu: ctx => ctx.project ? <MenuOverview /> : renderChatOrEmpty(ctx),
@@ -300,7 +288,6 @@ function App() {
   }))
   const route = useRoute()
   const deferredRoute = useDeferredValue(route)
-  // Never render the old chat against a newly selected workspace and mark its messages read.
   const changedWorkspace = route.at !== deferredRoute.at || route.id !== deferredRoute.id
   const viewRoute = changedWorkspace || route.view === "quest" ? route : deferredRoute
   const [switching, startSwitch] = useTransition()
@@ -311,7 +298,6 @@ function App() {
   const project = chooseWorkspace(projects, guest, route, route.at === "w" ? "" : lastWorkspace())
   const rawHash = route.raw ?? ""
   const place = !guest ? parsePlace(rawHash) : undefined
-  // An address that names a God that is not there says so, instead of showing another one.
   const missing = seen && route.at === "w" && !!route.id && !project && !guest
   const scopedInbox = hasInbox(me, projects)
   const world = projects.filter(p => !p.archived).length > 1
@@ -319,7 +305,6 @@ function App() {
     route: viewRoute, seen, guest, member, scopedInbox, project, lastViews,
     world, moving: !!oldLink(viewRoute.raw ?? "", projects),
   })
-  // Track previous route for Back navigation on quest, agent, and God-turn pages.
   const prevRawRef = useRef<string | undefined>(undefined)
   const questKey = questOpen && route.id && route.quest ? `${route.id}:${route.quest}` : ""
   if (seen) {
@@ -391,7 +376,6 @@ function App() {
 
   const historyNoteFrom = viewRoute.raw ?? ""
   const historyNoteDest = useLiveStore(s => {
-    // A deferred History view can outlive its link. Never redirect a newer navigation.
     if (!seen || guest || viewRoute !== route || activeRoute !== "workspace-history" || !project || !viewRoute.quest) return undefined
     const to = resolveNoteRoute({
       projectId: project.id,
@@ -421,13 +405,11 @@ function App() {
     project,
     wide,
   })
-  // Native shares arrive at the root. Restore only a workspace this account can still open.
   useEffect(() => {
     if (!seen || route.at !== "home" || !project || where()) return
     const query = new URLSearchParams(location.search)
     if (query.has("share") || query.has("share_err")) go(godAt(project.id), true)
   }, [seen, route, project])
-  // A link from before leads to the God that has taken the room in.
   useEffect(() => {
     const to = seen ? oldLink(where(), projects) : undefined
     if (to) go(to, true)
@@ -456,7 +438,6 @@ function App() {
   }, [route, id, project?.archived])
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
-      // Alt and a number opens the God that shows this number, Escape goes one step back.
       if (e.altKey && /^Digit[1-9]$/.test(e.code)) {
         const p = shownProject(Number(e.code.slice(5)) - 1, liveSnapshot())
         if (p) { e.preventDefault(); go(godAt(p.id)) }

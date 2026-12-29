@@ -16,8 +16,6 @@
   gap: var(--space-2);
 }
 
-/* Keep the same end clearance inside the content so sticky question
-   actions meet the scroll edge, including above the phone navigation. */
 .ib-body {
   max-width: 1080px;
   margin: auto;
@@ -115,7 +113,6 @@
 .ib-item:focus-visible, .ib-item .gask-who:focus-visible, .ib-dtitle:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 .ib-item :is(input, textarea) { scroll-margin-block: var(--space-4) calc(var(--tap) + var(--space-4)); }
 
-/* Release the stacked sticky header when a phone keyboard shrinks the viewport or while typing an answer. */
 @media (max-height: 500px) {
   .ib-page { scroll-padding-block-start: var(--space-3); }
   .ib-head { position: static; }
@@ -186,8 +183,6 @@
   flex: 1 0 100%;
 }
 
-/* During a disconnection the active card announces it below the editor.
-   Repeating it above the list and on earlier cards would move the field. */
 .ib-body:has([data-answering] [data-answer-offline]) > p[role="status"]:first-of-type,
 .ib-body:has([data-answering]) :is(.gask, .help-answer):not([data-answering]) [data-answer-offline] {
   display: none;

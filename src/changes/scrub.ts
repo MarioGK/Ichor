@@ -1,11 +1,7 @@
-/** Path classification, cooperative yielding, and secret scrubbing before text reaches a browser. */
-
 import { hide } from "../secret.ts"
 import { CUT_MARK, MAX_LINE_CHARS } from "./types.ts"
 
 const PRIVATE_KEY_RE = /-----BEGIN [A-Z ]{0,40}PRIVATE KEY(?: [A-Z ]{0,20})?-*/
-
-// --- Cooperative yielding so large diffs never starve other work ---
 
 let lastYield = 0
 export async function maybeYield() {
@@ -16,14 +12,11 @@ export async function maybeYield() {
   }
 }
 
-// --- Secret hiding, path rules, generated & test detection ---
-
 export const baseName = (p: string) => {
   const i = p.lastIndexOf("/")
   return i >= 0 ? p.slice(i + 1) : p
 }
 
-/** Files whose name marks them as holding keys or credentials: never sent as patch, text, or image. */
 export function isSecretPath(path: string): boolean {
   const name = baseName(path).toLowerCase()
   if (name === ".env") return true
@@ -69,7 +62,6 @@ export function isTestPath(path: string): boolean {
   return TEST_PARTS.some(t => name.includes(t)) || name.startsWith("test_")
 }
 
-/** Hides secrets on a single line BEFORE cutting it to MAX_LINE_CHARS, so patch and whole text always match. */
 export function scrubLine(line: string): string {
   let s = hide(line)
   if (s.length > MAX_LINE_CHARS) {
@@ -97,7 +89,6 @@ export function hasPrivateKey(text: string): boolean {
 }
 
 export function bytesHavePrivateKey(bytes: Uint8Array): boolean {
-  // Fast ASCII scan so polyglot images carrying a PEM private key block are refused too.
   const latin = Buffer.from(bytes).toString("latin1")
   return PRIVATE_KEY_RE.test(latin)
 }

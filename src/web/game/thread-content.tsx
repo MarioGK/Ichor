@@ -29,7 +29,7 @@ function Fence({ code, lang }: { code: string; lang: string }) {
           {i > 0 ? "\n" : null}
           {line.map((token, j) => <span key={j} style={{ color: token.color }}>{token.content}</span>)}
         </Fragment>))
-      }).catch(() => { /* The source remains readable when a grammar is unavailable. */ })
+      }).catch(() => {  })
     }, { rootMargin: "200px" })
     observer.observe(ref.current)
     return () => { disposed = true; observer.disconnect() }

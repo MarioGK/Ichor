@@ -1,4 +1,3 @@
-/** A safe look at which commit an address runs right now. */
 import * as dns from "node:dns/promises"
 import * as https from "node:https"
 import { isIP } from "node:net"
@@ -25,20 +24,20 @@ function publicV4(ip: string): boolean {
   const p = parseV4(ip)
   if (!p) return false
   const [a, b, c] = p
-  if (a === 0) return false                                // 0.0.0.0/8 unspecified
-  if (a === 10) return false                               // 10.0.0.0/8 private
-  if (a === 100 && b >= 64 && b <= 127) return false       // 100.64.0.0/10 carrier NAT
-  if (a === 127) return false                              // 127.0.0.0/8 loopback
-  if (a === 169 && b === 254) return false                 // 169.254.0.0/16 link-local
-  if (a === 172 && b >= 16 && b <= 31) return false        // 172.16.0.0/12 private
-  if (a === 192 && b === 0 && c === 0) return false        // 192.0.0.0/24 IETF protocol
-  if (a === 192 && b === 0 && c === 2) return false        // 192.0.2.0/24 TEST-NET-1
-  if (a === 192 && b === 88 && c === 99) return false      // 192.88.99.0/24 6to4 relay
-  if (a === 192 && b === 168) return false                 // 192.168.0.0/16 private
-  if (a === 198 && (b === 18 || b === 19)) return false    // 198.18.0.0/15 benchmarking
-  if (a === 198 && b === 51 && c === 100) return false     // 198.51.100.0/24 TEST-NET-2
-  if (a === 203 && b === 0 && c === 113) return false      // 203.0.113.0/24 TEST-NET-3
-  if (a >= 224) return false                               // 224.0.0.0/4 multicast & 240.0.0.0/4 reserved
+  if (a === 0) return false
+  if (a === 10) return false
+  if (a === 100 && b >= 64 && b <= 127) return false
+  if (a === 127) return false
+  if (a === 169 && b === 254) return false
+  if (a === 172 && b >= 16 && b <= 31) return false
+  if (a === 192 && b === 0 && c === 0) return false
+  if (a === 192 && b === 0 && c === 2) return false
+  if (a === 192 && b === 88 && c === 99) return false
+  if (a === 192 && b === 168) return false
+  if (a === 198 && (b === 18 || b === 19)) return false
+  if (a === 198 && b === 51 && c === 100) return false
+  if (a === 203 && b === 0 && c === 113) return false
+  if (a >= 224) return false
   return true
 }
 
@@ -79,12 +78,11 @@ function parseV6(raw: string): number[] | null {
 function publicV6(ip: string): boolean {
   const g = parseV6(ip)
   if (!g) return false
-  // Only global unicast (2000::/3) is public; this excludes unspecified, loopback, mapped, NAT64, unique local, link-local, multicast and reserved space.
   if ((g[0]! & 0xe000) !== 0x2000) return false
-  if (g[0] === 0x2002) return false                        // 2002::/16 6to4
-  if (g[0] === 0x2001 && g[1]! < 0x0200) return false      // 2001::/23 IETF protocol (Teredo, benchmarking, ORCHID)
-  if (g[0] === 0x2001 && g[1] === 0x0db8) return false     // 2001:db8::/32 documentation
-  if (g[0] === 0x3fff && g[1]! < 0x1000) return false      // 3fff::/20 documentation
+  if (g[0] === 0x2002) return false
+  if (g[0] === 0x2001 && g[1]! < 0x0200) return false
+  if (g[0] === 0x2001 && g[1] === 0x0db8) return false
+  if (g[0] === 0x3fff && g[1]! < 0x1000) return false
   return true
 }
 
@@ -97,7 +95,6 @@ export function publicIp(ip: string): boolean {
 
 const stripBrackets = (host: string) => host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host
 
-/** Returns the clean URL, or throws a plain sentence. */
 export function goodAddress(text: string): string {
   const s = typeof text === "string" ? text.trim() : ""
   if (!s) throw new Error("Give an https address.")
@@ -249,8 +246,6 @@ function fetchOnce(u: URL, addrs: Addr[], deadline: number, opts: { maxBytes: nu
         }
         chunks.push(buf)
       })
-      // Accept standard x-commit/x-node or a matching x-<app>-commit/x-<app>-node pair.
-      // No cookies or arbitrary response headers leave the transport.
       const commitKey = Object.keys(res.headers).find(h => h === "x-commit" || /^x-[a-z0-9-]+-commit$/.test(h))
       const nodeKey = commitKey ? commitKey.replace(/-commit$/, "-node") : Object.keys(res.headers).find(h => h === "x-node" || /^x-[a-z0-9-]+-node$/.test(h))
       const commit = commitKey ? res.headers[commitKey] : undefined
@@ -270,7 +265,6 @@ function fetchOnce(u: URL, addrs: Addr[], deadline: number, opts: { maxBytes: nu
   })
 }
 
-/** Fetches one public https address with DNS pinning, redirect checks and a byte limit. Never throws. */
 export async function guardedGet(url: string, opts: GuardedOpts = {}): Promise<Guarded> {
   let clean: string
   try { clean = goodAddress(url) } catch (e) { return { why: whyOf(e) } }
@@ -299,7 +293,6 @@ export async function guardedGet(url: string, opts: GuardedOpts = {}): Promise<G
   }
 }
 
-/** Asks the address which commit runs there. Never throws. */
 export async function running(url: string, read = guardedGet): Promise<Going> {
   let target: string
   try { target = goodAddress(url) } catch (e) { return { why: whyOf(e) } }
@@ -313,8 +306,6 @@ export async function running(url: string, read = guardedGet): Promise<Going> {
     if ("why" in r) return r
     if (r.status < 200 || r.status >= 300) return { why: `The address answered with HTTP ${r.status}.` }
     if (!i && !r.readiness) return parseCommit(r.body)
-    // Replicated services can identify their version in readiness headers. Require two healthy
-    // replicas twice on the exact configured endpoint, within one probe budget.
     const ready = r.readiness
     if (new URL(target).pathname !== "/health/ready" || r.url !== target || r.status !== 200 ||
       r.body !== "Healthy" || !ready || !/^[a-f0-9]{40}$/.test(ready.commit) || !/^[a-z0-9._-]{1,128}$/i.test(ready.node))
@@ -373,7 +364,6 @@ function fetchStatus(u: URL, addrs: Addr[], deadline: number): Promise<Hop> {
   })
 }
 
-/** Opens a page on the workspace's live host (https only, public IPs only, at most 10s). Never throws. */
 export async function page(targetUrl: string, liveUrl: string): Promise<PageResult> {
   if (!liveUrl) return { why: "The workspace has no live address." }
   let live: URL
@@ -415,5 +405,4 @@ export async function page(targetUrl: string, liveUrl: string): Promise<PageResu
   }
 }
 
-/** Replaceable in trials without weakening production checks. */
 export const probe = { running, page }

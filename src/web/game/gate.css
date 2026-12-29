@@ -1,8 +1,3 @@
-/* ==========================================================================
-   ICHOR GAME — Gate Title Screen, Empty Scenes, Notices & Share (Round 2)
-   True black ground, forged silver, lit red windows, gold only for action.
-   ========================================================================== */
-
 .gt-screen {
   min-height: 100dvh;
   width: 100%;
@@ -35,7 +30,6 @@
   box-shadow: 4px 5px 0 var(--shadow);
 }
 
-/* Isolated opening scene: crisp pixel gateway against deep ground, no card. */
 .gt-screen[data-gate="opening"] {
   padding: calc(var(--space-6) + env(safe-area-inset-top)) var(--space-5) calc(var(--space-6) + env(safe-area-inset-bottom));
   background: var(--ground);
@@ -115,7 +109,6 @@
   overflow-wrap: anywhere;
 }
 
-/* Stepped pixel-art motion: GPU-only transform/opacity, complete static frame at 0%. */
 .gt-opening:not([data-still]) .gt-opening-aura {
   animation: gtAuraPulse var(--hero-stance) infinite;
   animation-timing-function: steps(4, end);
@@ -308,7 +301,6 @@
   animation: gtSweep var(--sweep) infinite;
 }
 
-/* Inline empty / welcome / not-found */
 .gt-inline-wrap {
   width: 100%;
   min-height: 100%;
@@ -391,14 +383,9 @@
   color: var(--dim);
 }
 
-/* ==========================================================================
-   NOTICES — Quiet bottom-right banners (never cover HUD or tap targets)
-   ========================================================================== */
-
 .gt-notices {
   position: fixed;
   z-index: 60;
-  /* From above, as every message: below are the box to write in and the bar of the phone. */
   right: 12px;
   top: calc(66px + env(safe-area-inset-top));
   width: min(400px, calc(100vw - 24px));
@@ -455,10 +442,6 @@
   align-items: center;
   gap: var(--space-1);
 }
-
-/* ==========================================================================
-   SHARE DIALOG
-   ========================================================================== */
 
 .gt-share-back {
   position: fixed;
@@ -688,11 +671,8 @@
   }
 }
 
-/* A short message comes below one that stays. */
 #app:has(.gt-notice) .gk-toast-stack { top: calc(146px + env(safe-area-inset-top)) }
 
-/* Give the warning its own row. Keep the grid mounted in Inbox so WebKit
-   preserves the active editor's scroll position across a reconnect. */
 #app:has(> .gt-connection, > .gt-store, > .app[data-page=inbox]) {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);

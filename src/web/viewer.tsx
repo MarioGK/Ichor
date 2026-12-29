@@ -1,7 +1,3 @@
-/**
- * In-chat file viewer for text, code, HTML/SVG source, CSV/TSV/Excel tables, PDF canvases,
- * Word, PowerPoint, zip listings, script source, and safe fallback for unreadable files.
- */
 import { Button, Tabs } from "./game/kit.tsx"
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { kindOf, label, type Kind, type Readable } from "../kinds.ts"
@@ -27,8 +23,6 @@ export type ViewerFile = {
   odd?: string
   macros?: boolean
 }
-
-// --- Shared open/close store with History entry & focus restoration ---
 
 type ViewerState = {
   file: ViewerFile | null
@@ -64,7 +58,6 @@ function closeFromHistory() {
   restoreFocus(target)
 }
 
-/** Opens the viewer for a file. Replaces the active file if already open without stacking history entries. */
 export function openFile(file: ViewerFile): void {
   const wasOpen = state.file !== null
   const nextId = ++seq
@@ -87,7 +80,6 @@ export function openFile(file: ViewerFile): void {
   emit()
 }
 
-/** Closes the viewer, restoring focus and popping its history entry only when the route hash did not change. */
 export function closeFile(): void {
   if (!state.file) return
   const target = restoreEl
@@ -111,8 +103,6 @@ export function closeFile(): void {
   restoreFocus(target)
 }
 
-// --- Kind inference when `file.kind` is omitted ---
-
 const TEXT_EXTS = new Set(["txt", "md", "markdown", "log", "rst", "adoc", "text", "rtf"])
 const ARCHIVE_EXTS = new Set(["7z", "rar", "gz", "tgz", "tar", "xz", "txz", "bz2", "tbz2", "zst", "lz4"])
 const ZIP_EXTS = new Set(["zip", "odt", "ods", "odp", "odg", "odf", "epub"])
@@ -129,7 +119,6 @@ function fileExt(name: string): string {
   return base.slice(dot + 1).toLowerCase()
 }
 
-/** Resolves a file's Kind from its explicit kind, MIME type, and file name ending. */
 export function inferKind(file: ViewerFile): Kind {
   if (file.kind) return file.kind
   const mime = (file.type || "").toLowerCase().split(";", 1)[0]!.trim()
@@ -149,7 +138,6 @@ export function inferKind(file: ViewerFile): Kind {
   if (mime.startsWith("audio/")) return "sound"
   if (mime.startsWith("video/")) return "video"
 
-  // Reuse src/kinds.ts extension & filename tables for code, programs, and text.
   const probe = kindOf({ head: new Uint8Array(0), name: file.name, type: "text/plain" })
   if (probe.kind === "program" || probe.kind === "code" || probe.kind === "table" || probe.kind === "html" || probe.kind === "svg") {
     return probe.kind
@@ -168,11 +156,9 @@ export function inferKind(file: ViewerFile): Kind {
   return "unknown"
 }
 
-// --- Network fetching & error classification ---
-
-const TEXT_RANGE_BYTES = 512 * 1024 // ~500 KB
-const TABLE_RANGE_BYTES_FAST = 4 * 1024 * 1024 // up to 4 MB so large CSVs (e.g. 5,000 × 60) load completely
-const TABLE_RANGE_BYTES_SLOW = 512 * 1024 // 512 KB cap on constrained / 3G networks
+const TEXT_RANGE_BYTES = 512 * 1024
+const TABLE_RANGE_BYTES_FAST = 4 * 1024 * 1024
+const TABLE_RANGE_BYTES_SLOW = 512 * 1024
 const tableRangeBytes = () => (isConstrainedNetwork() ? TABLE_RANGE_BYTES_SLOW : TABLE_RANGE_BYTES_FAST)
 
 type LoadError = { message: string; retryable: boolean }
@@ -204,11 +190,10 @@ function parseContentRange(header: string | null): { start: number; end: number;
 function decodeUtf8Slice(buf: ArrayBuffer, partial: boolean): string {
   let bytes = new Uint8Array(buf)
   if (partial && bytes.length > 0) {
-    // Drop a trailing incomplete UTF-8 multi-byte sequence cut by the byte Range boundary.
     let drop = 0
     for (let i = 1; i <= Math.min(3, bytes.length); i++) {
       const b = bytes[bytes.length - i]!
-      if ((b & 0xc0) === 0x80) continue // continuation byte
+      if ((b & 0xc0) === 0x80) continue
       const expected = (b & 0xe0) === 0xc0 ? 2 : (b & 0xf0) === 0xe0 ? 3 : (b & 0xf8) === 0xf0 ? 4 : 1
       if (expected > i) drop = i
       break
@@ -261,7 +246,6 @@ function fallbackSentence(kind: Kind): string {
 
 async function loadNonPdf(file: ViewerFile, kind: Kind, signal: AbortSignal): Promise<{ ok: true; content: LoadedContent } | { ok: false; err: LoadError }> {
   if (kind === "program") {
-    // Only the reader can distinguish decoded script source from binary bytes.
     const v = await fetchViewJson(file.id, signal)
     if (!v.ok) return v
     const { text, missing = [] } = v.data
@@ -292,7 +276,6 @@ async function loadNonPdf(file: ViewerFile, kind: Kind, signal: AbortSignal): Pr
       if (!res.ok) return { ok: false, err: httpError(res.status) }
       const respType = (res.headers.get("content-type") ?? "").toLowerCase().split(";", 1)[0]!.trim()
       if (respType && respType !== "text/plain") {
-        // Server did not serve as UTF-8 text/plain: take decoded text from /view instead.
         const v = await fetchViewJson(file.id, signal)
         if (!v.ok) return v
         return { ok: true, content: { view: "text", text: v.data.text, mono, hasMore: false, missing: v.data.missing ?? [] } }
@@ -418,8 +401,6 @@ async function loadNonPdf(file: ViewerFile, kind: Kind, signal: AbortSignal): Pr
 
   return { ok: true, content: { view: "fallback", sentence: fallbackSentence(kind), missing: [] } }
 }
-
-// --- Sub-views ---
 
 function TextView({
   text,
@@ -660,7 +641,6 @@ function ZipView({
   total?: number
   text: string
 }) {
-  // Strip the leading entry-list summary from Readable.text when `--- <path> ---` excerpts follow.
   const excerpts = useMemo(() => {
     const trimmed = text.trim()
     if (!trimmed) return ""
@@ -708,8 +688,6 @@ function ZipView({
   )
 }
 
-// --- PDF View with fit-width, zoom buttons, two-finger pinch zoom, and canvas memory recycling ---
-
 const MIN_ZOOM = 0.5
 const MAX_ZOOM = 3
 const PDF_GAP = 14
@@ -750,7 +728,6 @@ function PdfView({
   const zoomRef = useRef(zoom)
   zoomRef.current = zoom
 
-  // Open PDF document with full cancellation on close, file switch, or retry.
   useEffect(() => {
     const controller = new AbortController()
     let activeSession: PdfSession | null = null
@@ -788,7 +765,6 @@ function PdfView({
     }
   }, [file.id, retryTick])
 
-  // Track viewport width & height synchronously before painting so pages render once at exact fit width.
   useLayoutEffect(() => {
     const el = viewportRef.current
     if (!el) return
@@ -805,7 +781,6 @@ function PdfView({
     return () => ro.disconnect()
   }, [session])
 
-  // Two-finger pinch-to-zoom on touch screens.
   useEffect(() => {
     const el = viewportRef.current
     if (!el) return
@@ -853,7 +828,6 @@ function PdfView({
   const pageCssWidth = Math.max(160, Math.round((fitWidth ?? 360) * zoom))
   const defaultRatio = session ? session.defaultHeight / session.defaultWidth : 1.414
 
-  // Compute deterministic page slot positions for virtualized rendering & memory freeing.
   const layout = useMemo(() => {
     if (!session) return { tops: [] as number[], heights: [] as number[] }
     const tops: number[] = new Array(session.numPages)
@@ -883,12 +857,10 @@ function PdfView({
     return session.numPages
   }, [session, layout.tops, layout.heights, scrollTop, viewH])
 
-  // Render near-visible pages and explicitly free canvases (width = 0, height = 0) of all far pages.
   useEffect(() => {
     if (!session || fitWidth === null) return
     const scaleKey = `${pageCssWidth}`
 
-    // 1. Free far pages immediately to keep iOS Safari canvas memory low.
     for (let p = 1; p <= session.numPages; p++) {
       if (activePages.has(p)) continue
       const ctrl = renderControllers.current.get(p)
@@ -910,7 +882,6 @@ function PdfView({
       }
     }
 
-    // 2. Render active pages whose size key changed or have not been drawn yet.
     for (const p of activePages) {
       const canvas = canvasMap.current.get(p)
       if (!canvas) continue
@@ -1044,8 +1015,6 @@ function PdfView({
   )
 }
 
-// --- Host dialog component mounted once ---
-
 function getFocusables(root: HTMLElement): HTMLElement[] {
   const nodes = root.querySelectorAll<HTMLElement>(
     'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
@@ -1053,7 +1022,6 @@ function getFocusables(root: HTMLElement): HTMLElement[] {
   return [...nodes].filter(el => el.getClientRects().length > 0)
 }
 
-/** Mounted once at the app root; renders the active file viewer sheet when `openFile()` is called. */
 export function Files() {
   const { file, openId } = useSyncExternalStore(subscribe, snapshot, snapshot)
   const [loading, setLoading] = useState(false)
@@ -1068,7 +1036,6 @@ export function Files() {
 
   const kind = useMemo(() => (file ? inferKind(file) : null), [file])
 
-  // Prevent automatic new-version reload while the viewer is open.
   useEffect(() => {
     if (!file) return
     const hold = () => true
@@ -1076,7 +1043,6 @@ export function Files() {
     return () => { holds.delete(hold) }
   }, [!!file])
 
-  // Keep page behind from scrolling while open.
   useEffect(() => {
     if (!file) return
     const docEl = document.documentElement
@@ -1091,7 +1057,6 @@ export function Files() {
     }
   }, [!!file])
 
-  // Track visualViewport height on mobile so safe areas and virtual keyboards stay clear.
   useEffect(() => {
     if (!file) { setVvHeight(undefined); return }
     const vv = window.visualViewport
@@ -1102,7 +1067,6 @@ export function Files() {
     return () => vv.removeEventListener("resize", sync)
   }, [!!file])
 
-  // History back gesture closes only the viewer.
   useEffect(() => {
     if (!file) return
     const onPop = () => {
@@ -1115,7 +1079,6 @@ export function Files() {
     return () => removeEventListener("popstate", onPop)
   }, [!!file])
 
-  // Capture-phase Escape & Tab trap so only the viewer responds and app-level Escape never fires.
   useEffect(() => {
     if (!file) return
     const onKey = (e: KeyboardEvent) => {
@@ -1153,14 +1116,12 @@ export function Files() {
     return () => removeEventListener("keydown", onKey, true)
   }, [!!file])
 
-  // Move focus into the dialog on open without lighting a button focus ring on touch screens.
   useEffect(() => {
     if (!file) return
     const target = sheetRef.current ?? closeBtnRef.current
     target?.focus()
   }, [openId])
 
-  // Load non-PDF content with cancellation whenever the open file or retry counter changes.
   useEffect(() => {
     if (!file || !kind || kind === "pdf") {
       setLoading(false)

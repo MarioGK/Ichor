@@ -73,8 +73,6 @@ function Panel(props: Options & { tab: string; setTab: (tab: string) => void }) 
       setData(new Map(seen))
     }
 
-    // Keep slow historical workers from holding up active ones. Each run has
-    // at most one outstanding request, and the whole panel has at most three.
     function start() {
       clearTimeout(timer)
       cycle?.abort()

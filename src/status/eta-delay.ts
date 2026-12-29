@@ -25,7 +25,6 @@ function repairReason(e: Happened, before: AsOfResult, q: Quest): string | undef
     return
   }
   if (e.repairSource === "check") {
-    // A landing check can send work back without spending a review round.
     if (e.who && e.who !== "check") return
     if (e.server || e.model || (prior.judge && !prior.judge.ended)) return
     if (q.round === e.n + 1 || (q.round === e.n && (prior.state === "pushing" || prior.state === "push?"))) {
@@ -41,7 +40,6 @@ function repairReason(e: Happened, before: AsOfResult, q: Quest): string | undef
   if (review.who && review.who !== "judge") return
   const previous = history.findLast(x => x !== review && x.what !== "step")
   if (previous?.what === "judge" || before.openRuns.some(run => run.who !== "judge")) return
-  // Before sources were recorded, only the review return carried the reviewer's identity.
   if (!e.repairSource && (!e.server || !e.model)) return
   return "Takes longer: the Angel requested a fix"
 }
@@ -62,7 +60,6 @@ function reason(e: Happened, before: AsOfResult, q: Quest): string | undefined {
 export function delayEvidence(
   q: Quest, tasks: Task[], forecast: Forecast, est: FullEstimate, now: number, issued: number,
 ): { longer: string; reasonAt?: number; reasonBound?: "middleMin" | "upperMin" } | undefined {
-  // Measure the current dependency's contribution with the same queue and clock on both sides.
   if (est.waitsForMs !== undefined && est.waitsForQuestN !== undefined) {
     const own = estimateWithBehind({ ...q, anyway: true }, tasks, forecast, now, est.way)
     if (!own.blockedUnknown && qualifies(own.middleMs, own.middleMs + est.waitsForMs)
@@ -70,7 +67,6 @@ export function delayEvidence(
     return
   }
 
-  // Never look past a later transition, even if its cause is unknown or its movement is small.
   const at = lastHappened(q, tasks, now)
   if (at <= q.at || at > issued) return
   const changes = q.events?.filter(e => e.at === at && e.what !== "step")
@@ -84,7 +80,6 @@ export function delayEvidence(
   if (after.quest.state !== q.state || after.stage !== est.stage) return
   if (event.what !== "back" && after.quest.round !== q.round) return
 
-  // Hold time and the model fixed. If either side has only a bound, compare both upper bounds.
   const estimate = (s: AsOfResult) => estimateOwn(s.quest, s.tasks, forecast, at, est.way, s.lastBackCause)
   const a = estimate(before)
   const b = estimate(after)

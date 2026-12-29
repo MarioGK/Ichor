@@ -1,5 +1,3 @@
-/** One early reply may come from a process that is about to hand over.
- * Require the same healthy release on separate polls, including the store. */
 export async function waitForRelease(url: string, matches: (version: string) => boolean, timeoutMs: number) {
   const end = performance.now() + timeoutMs
   let previous: string | undefined
@@ -14,7 +12,7 @@ export async function waitForRelease(url: string, matches: (version: string) => 
         if (typeof data?.version === "string" && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(data.version) &&
             data.store?.kind === "terrascale" && data.store.ok === true) healthy = data.version
       } else await response.body?.cancel()
-    } catch { /* The listener can disappear briefly during the handover. */ }
+    } catch {  }
     if (healthy && healthy === previous && performance.now() < end && matches(healthy)) return true
     previous = healthy
     const left = end - performance.now()

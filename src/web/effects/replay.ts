@@ -3,7 +3,6 @@ import type { MomentDetail } from "./types.ts"
 
 const GAP = 700
 
-// Keep a private copy even if the stage changes a launch argument during a failed attempt.
 function snapshot(detail: MomentDetail): MomentDetail {
   return {
     ...detail,
@@ -15,14 +14,11 @@ function snapshot(detail: MomentDetail): MomentDetail {
 export function createReplay(
   start: (detail: MomentDetail) => boolean,
   ready: () => boolean,
-  // A delivery may already have been seen elsewhere.
   obsolete: (detail: MomentDetail) => boolean = () => false,
   resolve: (detail: MomentDetail, missed: boolean) => MomentDetail | undefined = m => m,
 ) {
   const queue: { detail: MomentDetail; missed: boolean }[] = []
   function append(detail: MomentDetail, missed: boolean) {
-    // A live transition can supersede an unstarted result. Subsequent live
-    // occurrences keep their own places, even with identical wording.
     const slot = detail.questId
       ? queue.find(row => row.missed && row.detail.questId === detail.questId &&
           (missed || destinationMoment(detail) || (row.detail.reaction === "arrival" && detail.reaction))) : undefined
@@ -56,8 +52,6 @@ export function createReplay(
     if (!queue.length || !detail) return
     starting = true
     try {
-      // Space launches from their actual start. Synchronous layout and the first
-      // painted frame are part of this slot, including after a late wake-up.
       const launched = performance.now()
       if (!start(detail)) {
         if (!paused && ready()) wake(50)

@@ -1,6 +1,3 @@
-/**
- * Shared types, constants, and stateless audio/metadata helpers for the voice recording engine.
- */
 import type { Target } from "../../outbox.ts"
 import type { Cutter } from "../cut.ts"
 import { SAMPLE_RATE } from "../wav.ts"
@@ -29,13 +26,12 @@ export type Voice = {
   recordingOnly?: boolean
   whole?: boolean
   resumed?: boolean
-  /** The speech service is used up: the text comes by itself, not before this time. */
   later?: number
 }
 
 export const MAX_IN_FLIGHT = 2
-export const EARLY_DELAY_MS = 3_200   // the one preview of a take, so that the first words show within ~4.5 s
-export const EARLY_PAUSE_MS = 200     // no preview once a pause began: the piece itself may be about to go
+export const EARLY_DELAY_MS = 3_200
+export const EARLY_PAUSE_MS = 200
 export const QUOTA_KEY = "ichor.voice.usedUntil"
 export const QUOTA_MOST_MS = 3_600_000
 export const EARLY_COOLDOWN_429_MS = 30_000
@@ -47,8 +43,8 @@ export const INTERRUPT_GRACE_MS = 4_000
 export const UNDO_WINDOW_MS = 10_000
 export const FETCH_TIMEOUT_MS = 25_000
 export const DEFAULT_MAX_SECONDS = 600
-export const MIN_WAV_SAMPLES = Math.round(SAMPLE_RATE * 0.2) // 0.2 s
-export const MAX_WAV_SAMPLES = Math.round(SAMPLE_RATE * 20)  // 20 s (640 KB < 700 KB)
+export const MIN_WAV_SAMPLES = Math.round(SAMPLE_RATE * 0.2)
+export const MAX_WAV_SAMPLES = Math.round(SAMPLE_RATE * 20)
 
 export const WORKLET_URL = "/voice-worklet.js"
 export const WORKLET_NAME = "ichor-voice"
@@ -166,8 +162,6 @@ export type DroppedSnapshot = {
   media: { data: ArrayBuffer; type: string }[]
   at: number
 }
-
-// --- Pure helpers ---
 
 export function cleanTarget(target: Target): Target {
   return {

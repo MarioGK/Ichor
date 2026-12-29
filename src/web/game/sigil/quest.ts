@@ -1,14 +1,3 @@
-/**
- * Pure compositional quest sigil engine: (subject, act, ground, state, options) -> SVG string.
- *
- * Two-tier optical sizing:
- *   - size <= 28 px (micro): pixel rim, oversized subject filling the field, Act distilled to ONE bold red cue.
- *   - size >= 32 px or omitted (full): two-tone stepped rim, morphology-driven Act (by subject.form), full State overlay.
- *
- * Lazy pack architecture:
- *   - Core 48 subjects live in subjects.ts; Artist A's subjects live in subjects-a.ts and load on demand via ensureSubjects().
- *   - Artist B's pack (subjects-b.ts) plugs in via registerSubjects() / registerSubjectPackLoader() without touching this file.
- */
 import {
   SUBJECT_IDS as CORE_SUBJECT_IDS,
   SUBJECTS as CORE_SUBJECTS,
@@ -43,15 +32,11 @@ export type SigilTheme = "dark" | "light" | "silhouette"
 
 export interface SigilOptions {
   theme?: SigilTheme
-  /** Rendered pixel size; <= 28 activates micro mode (larger subject, single-cue act). */
   size?: number
-  /** Optional prefix for deterministic SVG mask IDs. */
   idPrefix?: string
-  /** Optional accessible <title>. */
   title?: string
 }
 
-/** Lightweight name list for Artist A's pack so the first page knows all valid names before loading path data. */
 export const SUBJECT_A_NAMES: readonly SubjectAId[] = [
   "panel", "tab", "card", "cursor",
   "sign",
@@ -65,7 +50,6 @@ export const SUBJECT_A_NAMES: readonly SubjectAId[] = [
   "compass", "road", "port",
 ]
 
-/** Lightweight name list for Artist B's pack so the first page knows all valid names before loading path data. */
 export const SUBJECT_B_NAMES: readonly SubjectBId[] = [
   "funnel", "rail", "target", "plumb", "lantern", "oracle", "ring", "flag", "podium",
   "badge", "purse", "receipt", "gem", "deed", "bar", "dice", "pawn", "trophy",
@@ -74,7 +58,6 @@ export const SUBJECT_B_NAMES: readonly SubjectBId[] = [
 
 export const SUBJECT_IDS: readonly SubjectId[] = [...CORE_SUBJECT_IDS, ...SUBJECT_A_NAMES, ...SUBJECT_B_NAMES]
 
-/** Mutable runtime registry seeded with core 48; extended lazily by ensureSubjects() or registerSubjects(). */
 const REGISTRY = new Map<string, SubjectPiece<string>>(
   Object.entries(CORE_SUBJECTS) as [string, SubjectPiece<string>][],
 )
@@ -90,7 +73,6 @@ const PACK_LOADERS = new Map<string, () => Promise<Record<string, SubjectPiece<s
 ])
 const PACK_PROMISES = new Map<string, Promise<void>>()
 
-/** Register additional subject drawings (used by lazy packs and Artist B's subjects-b.ts). */
 export function registerSubjects(pieces: Record<string, SubjectPiece<string>>, pack = "custom"): void {
   for (const [id, piece] of Object.entries(pieces)) {
     REGISTRY.set(id, piece)
@@ -98,7 +80,6 @@ export function registerSubjects(pieces: Record<string, SubjectPiece<string>>, p
   }
 }
 
-/** Register a lazy pack loader for future packs (e.g. pack "b" -> import("./subjects-b.ts")). */
 export function registerSubjectPackLoader(
   pack: string,
   names: readonly string[],
@@ -108,7 +89,6 @@ export function registerSubjectPackLoader(
   PACK_LOADERS.set(pack, loader)
 }
 
-/** Load only the subject packs required by the given subject IDs (keeps first page light). */
 export async function ensureSubjects(ids: readonly string[]): Promise<void> {
   const needed = new Set<string>()
   for (const id of ids) {
@@ -138,7 +118,6 @@ export function isSubjectLoaded(id: string): boolean {
   return REGISTRY.has(id)
 }
 
-/** Core subjects map kept exported for backwards compatibility. */
 export const SUBJECTS = CORE_SUBJECTS
 
 interface GroundPiece {
@@ -297,7 +276,6 @@ interface ActBuild {
   subjectTransform: string
   ghostSvg: string
   maskCut: string
-  /** Optional second masked copy of the subject (used by `split` and whole-again `mend` red-metal re-forging!). */
   secondMask?: string
   secondMaskDefaultBlack?: boolean
   secondTransform?: string
@@ -306,11 +284,6 @@ interface ActBuild {
   front: string
 }
 
-/**
- * Helper for WHOLE-AGAIN `mend` (zero slash, zero X, zero forbidden look!):
- * Renders the lower-right repaired shard of the Subject's OWN silhouette in glowing arterial red metal,
- * separated from the silver metal by a fine 1.6u dark weld-hairline, closed by two crisp contour-following stitches.
- */
 function buildMendKintsugi(sub: SubjectPiece<string>, p: Palette, micro: boolean): ActBuild {
   const s = sub.sockets
   const form = sub.form
@@ -319,7 +292,6 @@ function buildMendKintsugi(sub: SubjectPiece<string>, p: Palette, micro: boolean
   const sy = s.span[1]
 
   if (form === "long") {
-    // Lower section of the shaft is re-forged flush in glowing red metal across a fine horizontal seam + 2 vertical stitch-pins
     const seamY = r1(clamp(hy + 3, 28, 39))
     const maskCut = `<rect x="0" y="${r1(seamY - 0.8)}" width="64" height="64" fill="#000"/>`
     const secondMask = `<rect x="0" y="${r1(seamY + 0.9)}" width="64" height="64" fill="#fff"/>`
@@ -334,17 +306,13 @@ function buildMendKintsugi(sub: SubjectPiece<string>, p: Palette, micro: boolean
     }
   }
 
-  // "flat", "standing", "round", "open":
-  // Stepped jagged kintsugi shard in the lower-right quadrant set back FLUSH in glowing arterial red metal!
   const jx = r1(clamp(hx + (form === "open" ? 0 : 1), 26, 36))
   const jy = r1(clamp(hy + 1, 27, 37))
-  // Jagged L-step seam dividing silver upper-left body from re-forged arterial lower-right piece (100% inside the silhouette!)
   const shardPoly = `M${jx} ${r1(jy - 2)}L${r1(jx + 6)} ${r1(jy + 3)}L${r1(jx + 18)} ${r1(jy - 1)}L64 ${r1(jy - 1)}V64H${r1(jx - 3)}V${r1(jy + 10)}Z`
   const maskCut =
     `<path d="${shardPoly}" fill="#000" stroke="#000" stroke-width="${micro ? 2.4 : 2.8}" stroke-linejoin="miter"/>`
   const secondMask = `<path d="${shardPoly}" fill="#fff"/>`
 
-  // Two tiny, tidy horizontal/angled kintsugi stitch-pins sitting RIGHT ON the fine seam (never crossing the whole object!)
   const p1x = r1(clamp(jx + Math.min(sx * 0.45, 7.5), jx + 3, 45))
   const p1y = r1(jy + 0.8)
   const p2x = r1(jx - 1.2)
@@ -361,8 +329,6 @@ function buildMendKintsugi(sub: SubjectPiece<string>, p: Palette, micro: boolean
   }
 }
 
-/** A cut through the heart socket. Flip the sprite instead of rotating the
- * finished paths so its two edges stay on the same pixel grid as the subject. */
 function sever(hx: number, hy: number, cut: number, p: Palette, micro: boolean): ActBuild {
   const transform = `translate(${hx} ${hy}) scale(1 ${cut > 0 ? -1 : 1})`
   const maskCut = `<path transform="${transform}" d="M-26 20L18 -24H30L-14 20Z" fill="#000"/>`
@@ -403,7 +369,6 @@ function buildMicroAct(act: ActId, sub: SubjectPiece<string>, g: GroundPiece, p:
       return buildMendKintsugi(sub, p, true)
 
     case "surge": {
-      // ZERO crumbs: intact sheared subject pushed right + ONE clean bold swept wake-blade behind its left edge
       const dx = 4.5
       const edgeL = clamp(32 + (lx - 32) * 0.88 + dx - 2.5, 16, 26)
       return {
@@ -486,7 +451,6 @@ function buildMicroAct(act: ActId, sub: SubjectPiece<string>, g: GroundPiece, p:
       }
     }
     case "teach": {
-      // Three bold crimson illumination rays rising cleanly above the Subject
       return {
         subjectTransform: "translate(32 35.5) scale(0.88) translate(-32 -32)",
         ghostSvg: "", maskCut: "", back: "",
@@ -497,7 +461,6 @@ function buildMicroAct(act: ActId, sub: SubjectPiece<string>, g: GroundPiece, p:
       }
     }
     case "grow": {
-      // One bold upward expanding crimson chevron crown
       return {
         subjectTransform: "translate(32 35) scale(0.88) translate(-32 -32)",
         ghostSvg: "", maskCut: "", back: "",
@@ -564,9 +527,7 @@ function buildFullAct(act: ActId, sub: SubjectPiece<string>, g: GroundPiece, p: 
       return buildMendKintsugi(sub, p, false)
 
     case "surge": {
-      // ZERO detached crumbs! Intact forward-pitched Subject + 1 or 2 crisp bold arterial slipstream cuts cleanly behind left contour.
       if (form === "long") {
-        // Gentle +12 deg cant + ONE bold swept crimson slipstream wing cleanly hugging its left spine (no scraps!)
         const front =
           `<path d="M14 37L25 15H30L20.5 37Z" fill="${p.aHi}"/>` +
           `<path d="M18.5 37L27 19H30L20.5 37Z" fill="${p.aMid}"/>`
@@ -586,7 +547,6 @@ function buildFullAct(act: ActId, sub: SubjectPiece<string>, g: GroundPiece, p: 
           ghostSvg: "", maskCut: "", back: "", front,
         }
       }
-      // "flat", "standing", "open": clean forward shear (skewX -9) + 2 bold wake-blades stopping 1.5u clear of silver (ZERO crumbs!)
       const dx = 5.5
       const k = 0.84
       const slx = clamp(32 + (lx - 32) * k + dx - 1.8, 16.5, 25.5)
@@ -780,9 +740,7 @@ function buildFullAct(act: ActId, sub: SubjectPiece<string>, g: GroundPiece, p: 
     }
 
     case "teach": {
-      // Artist A act: Explain / Guide / Document — radiating arterial illumination beams fanning from the Subject!
       if (form === "long" || form === "open") {
-        // Twin symmetrical angled lantern-beams radiating left & right from the upper third
         const front =
           `<path d="M12 14L23 20L21 23L10 18Z" fill="${p.aHi}"/>` +
           `<path d="M10 26L21 26.5V30L10 30.5Z" fill="${p.aHi}"/>` +
@@ -790,7 +748,6 @@ function buildFullAct(act: ActId, sub: SubjectPiece<string>, g: GroundPiece, p: 
           `<path d="M54 26L43 26.5V30L54 30.5Z" fill="${p.aMid}"/>`
         return { subjectTransform: "translate(32 33) scale(0.86) translate(-32 -32)", ghostSvg: "", maskCut: "", back: "", front }
       }
-      // "flat", "standing", "round": 3 crisp forged arterial light-beams radiating upward from the upper contour
       const front =
         `<path d="M29.8 8.5H34.2L33 17.5H31Z" fill="${p.aHi}"/>` +
         `<path d="M15.5 11.5L19.5 9.5L25 18.5L22.5 20.5Z" fill="${p.aHi}"/>` +
@@ -799,9 +756,7 @@ function buildFullAct(act: ActId, sub: SubjectPiece<string>, g: GroundPiece, p: 
     }
 
     case "grow": {
-      // Artist A act: Scale / Expand / Multiply — stepped outward arterial expansion chevrons/fangs pushing the Subject bigger!
       if (form === "round") {
-        // Four outward diagonal expansion fangs radiating away from the perimeter (exact opposite of seek's inward lock!)
         const front =
           `<path d="M12 12H21L18.5 14.8H14.8V18.5L12 21Z" fill="${p.aHi}"/>` +
           `<path d="M52 12H43L45.5 14.8H49.2V18.5L52 21Z" fill="${p.aHi}"/>` +
@@ -810,7 +765,6 @@ function buildFullAct(act: ActId, sub: SubjectPiece<string>, g: GroundPiece, p: 
         return { subjectTransform: "translate(32 32) scale(0.84) translate(-32 -32)", ghostSvg: "", maskCut: "", back: "", front }
       }
       if (form === "long") {
-        // Stepped ascending expansion chevrons flanking the upper shaft upward
         const front =
           `<path d="M14 27L22 18V23L14 31Z" fill="${p.aHi}"/>` +
           `<path d="M50 27L42 18V23L50 31Z" fill="${p.aMid}"/>` +
@@ -818,7 +772,6 @@ function buildFullAct(act: ActId, sub: SubjectPiece<string>, g: GroundPiece, p: 
           `<path d="M46 16L39 10V14.5L46 20Z" fill="${p.aMid}"/>`
         return { subjectTransform: "translate(32 34) scale(0.86) translate(-32 -32)", ghostSvg: "", maskCut: "", back: "", front }
       }
-      // "flat", "standing", "open": twin stepped ascending crimson expansion chevrons crowning the Subject upward
       const front =
         `<path d="M16 21L32 9.5L48 21L44.8 24L32 14.5L19.2 24Z" fill="${p.aHi}"/>` +
         `<path d="M21 26.5L32 18.5L43 26.5L40.5 29L32 22.8L23.5 29Z" fill="${p.aMid}"/>`
@@ -829,8 +782,6 @@ function buildFullAct(act: ActId, sub: SubjectPiece<string>, g: GroundPiece, p: 
   }
 }
 
-/** All plates start at the left edge and run clockwise, so the top and
- * bottom halves can use distinct metal colours without an extra bevel path. */
 function pixelFrame(g: GroundPiece, state: QuestState, p: Palette, micro: boolean): string {
   const width = micro ? 3 : 4
   const dashed = state === "planned" ? ' stroke-dasharray="6 4"' : ""
@@ -858,7 +809,6 @@ function renderFacets(facets: readonly Facet[], p: Palette, arterial = false): s
   return out
 }
 
-/** Render a standalone solo Subject SVG (requires subject pack to be loaded via ensureSubjects() for lazy packs). */
 export function subjectSvg(subject: SubjectId | string, options: SigilOptions = {}): string {
   const sub = REGISTRY.get(subject)
   if (!sub) throw new Error(`Subject "${subject}" is not loaded. Call ensureSubjects(["${subject}"]) first.`)
@@ -869,10 +819,6 @@ export function subjectSvg(subject: SubjectId | string, options: SigilOptions = 
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" shape-rendering="crispEdges"${sz}>${title}${renderFacets(sub.facets, p)}</svg>`
 }
 
-/**
- * Pure function: (subject, act, ground, state, options) -> compact, fast SVG markup.
- * Automatically selects micro tier (size <= 28) vs full tier (size >= 32 or omitted).
- */
 export function questSigil(
   subject: SubjectId | string,
   act: ActId,

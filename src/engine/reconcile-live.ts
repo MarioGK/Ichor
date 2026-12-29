@@ -1,4 +1,3 @@
-/** A deployment can finish after the watcher times out, or before the push receipt is saved. */
 import { git } from "../git.ts"
 import { probe } from "../going.ts"
 import { all, get, manualOnly } from "../store.ts"
@@ -26,11 +25,9 @@ export function lateMates(p: Project, commit: string) {
 
 function candidate(q: Kept) {
   if (q.state !== "stuck" || q.broke || q.backWanted || q.undo || q.reviewOnly || q.joined || !q.commit || !full.test(q.commit)) return
-  // Recorded failures have their own authorization and release checks.
   if (q.resuming || q.events?.findLast(e => e.what === "stuck")?.cause) return
   if (q.help?.case || q.help?.pending || q.questions?.some(x => x.state === "open")) return
   if (q.pushed !== undefined) return [q.commit]
-  // Without a push receipt, never accept a branch's starting point or an unfinished repair.
   const tasks = tasksOf(q)
   if (!tasks.every(t => t.state === "done") || !tasks.some(t => t.commit && t.commit !== t.base)) return
   const tips = tasks.flatMap(t => t.commit ? [t.commit] : [])
@@ -63,7 +60,6 @@ done`, { RUN: running, COMMITS: commits.join(" ") })
     const q = fresh(old)
     if (!q || q.outcomeId !== old.outcomeId || candidate(q)?.join(" ") !== commits.join(" ")) continue
     if (!commits.every(c => found.has(`@live ${c}`))) continue
-    // Resume the normal live page and proof checks. Never push again or skip a broken page.
     clearQuestHelp(q.id)
     goingState.delete(q.id)
     move(q, { state: "going", recoveredRelease: q.commit, pushed: q.pushed ?? Date.now(), help: undefined, why: undefined, stepFails: undefined },
@@ -71,8 +67,6 @@ done`, { RUN: running, COMMITS: commits.join(" ") })
   }
 }
 
-// The owner approved rechecking this shared release even with a page warning.
-// Never infer that approval from workspace-local quest numbers alone.
 const shared = "f8ee2915c615a4d510e4538e3a44bc2c80594240bb29b2c74a705528baa98ea8"
 
 function priorCandidate(q: Kept, project: string, checked: number) {
@@ -85,7 +79,6 @@ function priorCandidate(q: Kept, project: string, checked: number) {
   return !hasLiveAgent(q, tasksOf(q))
 }
 
-/** A later verified Ichor deployment can settle an earlier timeout without publishing anything again. */
 export async function recoverIncluded(p: Project, release: string, tried: Tried, run = git) {
   if (!trying.own(p) || tried.how !== "browser" || !tried.checks.every(c => c.ok)) return
   if (!["page", "signin"].every(what => tried.checks.some(c => c.what === what))) return
@@ -105,7 +98,6 @@ done <<< "$PREVIOUS"`, { RELEASE: release, PREVIOUS: commits.join("\n") })
     if (!q || q !== old || project.backCheck?.quests.includes(q.n) || !included.has(`@included ${q.commit}`) || !priorCandidate(q, p.id, tried.at)) continue
     clearQuestHelp(q.id)
     goingState.delete(q.id)
-    // Keep the original push, proof and history for the normal page and delivery steps.
     recovered.push(writeQuest(q, { state: "going", recoveredRelease: q.commit, why: undefined, broke: undefined, help: undefined, ended: undefined, stepFails: undefined },
       { what: "resumed", why: `Verified in live release ${release}.` }))
   }

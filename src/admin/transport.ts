@@ -1,5 +1,3 @@
-/** Only main's same-origin, authenticated page upgrade opens a channel. No order,
- * CLI, agent socket or model call can dispatch a human confirmation. */
 import { adminDelivered, watchAdminPage } from "../god/admin-progress.ts"
 import { projectRole } from "../access.ts"
 import { tooMany, type Me } from "../auth.ts"
@@ -28,17 +26,14 @@ function deliverPrivate(binding: AdminBinding, result: AdminResult): boolean {
   } catch { return false }
 }
 
-/** The page must receive the exact review while the originating turn is live. */
 export function holdAdminConfirmation(binding: AdminBinding, result: AdminResult): boolean {
   return result.status === "confirmation" && !!result.previewId && deliverPrivate(binding, result)
 }
 
-/** The shared answer cannot reveal even whether private delivery succeeded. */
 export function deliverAdmin(binding: AdminBinding, result: AdminResult) {
   if (result.status === "confirmation" && (!result.presentation?.kind || result.presentation.kind === "change")) {
     holdAdminConfirmation(binding, result)
   } else {
-    // A comparison may have been computed from a real executable preview.
     const { previewId, expiresAt, ...card } = result
     if (card.status === "confirmation") card.status = "preview"
     if (card.status === "preview" || card.presentation?.kind && card.presentation.kind !== "change") {
@@ -192,7 +187,6 @@ export function openAdmin(page: Page, me: Me, running: () => boolean) {
         if (!send(scope, { kind: "policy", requestId, reply })) send(scope, { kind: "error", requestId })
       } else if (x.kind === "history" && exact("requestId")) {
         prune()
-        // Bound a refresh by bytes as well as count. Never truncate a preview.
         let left = 250 * 1024
         function fits(row: AdminResult) {
           const bytes = Buffer.byteLength(JSON.stringify(row)) + 1

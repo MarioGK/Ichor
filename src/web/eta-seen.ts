@@ -1,4 +1,3 @@
-/** Reports the first visible owner estimate once per quest through same-origin POST /eta/seen. */
 import { MAX_SENTENCE } from "../status/shared.ts"
 import { useLiveStore } from "./live.ts"
 
@@ -254,7 +253,6 @@ function observe(node: HTMLElement, quest: string, form: Form, text: string, onV
   }
 }
 
-/** Callback ref for an EtaLine's text: reports the first visible, on-screen numeric estimate. */
 export function etaSeenRef(
   quest: string | undefined,
   form: Form,

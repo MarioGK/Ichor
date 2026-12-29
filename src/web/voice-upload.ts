@@ -90,7 +90,6 @@ export function recordingUploads(
   }
 
   function sendFile(chat: string, key: string, target: Target, file: Blob, name: string, opts?: UploadOpts, attempt = 0) {
-    // Route large non-take blobs through resumable chunked uploads so 3G drops never restart from byte 0.
     if (attempt === 0 && !opts?.takeId && !opts?.voice && file.size > RESUMABLE_THRESHOLD_BYTES) {
       sendViaParts(chat, key, target, file, name, opts)
       return
@@ -224,7 +223,6 @@ export function recordingUploads(
     x.send(file)
   }
 
-  /** Uploads a recorded voice message, reusing its pending local player if already in the tray so playback never interrupts. */
   function uploadVoice(chat: string, target: Target, blob: Blob, name: string, opts: UploadOpts) {
     const cur = box(chat)
     const existing = opts.takeId

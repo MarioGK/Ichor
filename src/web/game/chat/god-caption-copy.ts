@@ -1,7 +1,3 @@
-/**
- * Natural, truthful headline and compact folded header status for workspace God chat
- * notifications (Fold into header A and Side flag E). Pure and side-effect free.
- */
 import type { GodCaption } from "../../effects/god-caption.ts"
 
 export type GodCaptionCopyInput = Omit<GodCaption, "questId"> & {
@@ -40,7 +36,6 @@ export function godCaptionCopy(value: GodCaptionCopyInput): GodCaptionCopy {
   const state = clean(value.state)
   const moment = value.moment
 
-  // Leader level notices never fabricate a quest number.
   if (moment === "level") {
     const level = value.level
     if (level !== undefined) {
@@ -62,7 +57,6 @@ export function godCaptionCopy(value: GodCaptionCopyInput): GodCaptionCopy {
     }
   }
 
-  // Distinct approvals and questions take precedence over generic stage names.
   if (value.decision === "plan" || state === "Plan approval requested") {
     return {
       headline: n !== undefined ? `Approve plan for #${n}` : "Approve quest plan",
@@ -88,7 +82,6 @@ export function godCaptionCopy(value: GodCaptionCopyInput): GodCaptionCopy {
     }
   }
 
-  // Repairs and Angel findings.
   if (moment === "back" || (moment === "wound" && state === "Working")) {
     return {
       headline: who ? `${who} is fixing ${obj}` : `Fixing ${obj}`,
@@ -108,7 +101,6 @@ export function godCaptionCopy(value: GodCaptionCopyInput): GodCaptionCopy {
     }
   }
 
-  // Outcome distinctions: report vs confirmed live vs delivered.
   if (moment === "delivered" || moment === "live" || state === "Delivered") {
     if (value.report) {
       return {
@@ -128,7 +120,6 @@ export function godCaptionCopy(value: GodCaptionCopyInput): GodCaptionCopy {
     }
   }
 
-  // Specific lifecycle and blocked states.
   switch (state) {
     case "Queued":
       return {
@@ -214,7 +205,6 @@ export function godCaptionCopy(value: GodCaptionCopyInput): GodCaptionCopy {
       }
   }
 
-  // Fallback by moment when state label is absent or custom.
   switch (moment) {
     case "posted":
       return {

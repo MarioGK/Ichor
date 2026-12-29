@@ -1,4 +1,3 @@
-/** Only the failed check supplies work. A question can rule recovery out, never supply scope or permission. */
 import type { Kept, KeptTask } from "../engine/kept.ts"
 import { sameGitObjectFormat } from "../git-object-format.ts"
 import { isInconclusiveRun } from "../proof-evidence.ts"
@@ -7,8 +6,6 @@ import { reviewDecision } from "../review-only.ts"
 import { hide } from "../secret.ts"
 import { repairBlocked } from "./repair.ts"
 
-// The persisted card and the God’s two-line chat can paraphrase one another.
-// Accept only a factual check report and a single choice to investigate or wait.
 const facts = new Set(`a an the this that at in on and or when now still latest newly immediately
   desktop mobile browser phone tablet working delivery planning animation rapid post posted quest
   reaction test check proof release regression status frame visible readable no recorded enters
@@ -35,8 +32,6 @@ export function checkRepairAllowed(q: Kept, tasks: KeptTask[]): boolean {
   return !active() && !tasks.some(t => t.providerRecovery || t.run && !t.run.ended || active(t.proofs))
 }
 
-/** A previous pass can precede a failed release check. Correlate every remaining
- * finding with independent command output on that same, still-unpublished revision. */
 export function verifiedCheckRepair(q: Kept): boolean {
   const { commit, left, proofs = [] } = q
   if (!commit || !left?.findings.length || left.tested === false || (q.passed && q.passed !== commit)) return false

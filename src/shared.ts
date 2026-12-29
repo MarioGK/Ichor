@@ -1,6 +1,3 @@
-/** The chat of each God, shared by all who belong to it: what each of them sees, who is here, who writes, and the live connection. */
-// The page does not talk to TerraScale itself: TerraScale has no access rules for single documents, so a member's token could
-// read every workspace. The server holds the live store and sends each socket only what that user may see.
 import { captureAdminNote } from "./admin/intake.ts"
 import { affectedAnswers, answerRevision } from "./conversation-answer-feed.ts"
 import { localOutcomes } from "./conversation-target.ts"
@@ -44,9 +41,6 @@ import type { AgentRun, Change, Cite, CiteChange, Docs, Kind, Leader, LogoFile, 
 
 const REACH_BEFORE = 20
 
-// --- What somebody may see ---
-
-/** What a member gets of a document: undefined for nothing. What it holds is decided in `member.ts`. */
 export function partOf(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undefined {
   if (kind === "user" && doc.id === s.me.id) {
     const { id, name, email, role, at, seen, feast, looked, godCaptionStyle } = doc as Docs["user"]
@@ -61,14 +55,12 @@ export function partOf(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | u
 export const mayRead = (me: Me, media: string) => { const m = get("media", media); return m && !inTrash(m.project) && (me.owner || partOf(seen(me), "media", m)) ? m : undefined }
 export const mayReadAsync = async (me: Me, media: string) => { await ensureMedia(media); return mayRead(me, media) }
 
-/** A logo file that this user may fetch for a workspace, or undefined when they may not. */
 export function maySeeLogo(me: Me, projectId: string, logoId: string): LogoFile | undefined {
   const logo = get("project", projectId)?.logo
   if (!logo || inTrash(projectId) || (!me.owner && !seen(me).gods.has(projectId))) return
   return [logo.show, logo.icon, logo.found, logo.own, ...(logo.list ?? [])].find(f => f?.id === logoId)
 }
 
-/** Read-only owner previews use the owner feed, but never inherit private deadline data. */
 export function hiddenDeadlineMessage(me: Me, id: string) {
   return me.trying && id.startsWith("deadline-alert-")
 }
@@ -78,10 +70,8 @@ function previewQuest(q: Quest) {
   return visible
 }
 
-/** One document as this user may see it, or undefined when they may not. */
 export function view<K extends Kind>(me: Me, kind: K, doc: Docs[K]): Docs[K] | undefined {
   if (hiddenDoc(kind, doc)) return
-  // What Ichor tells the God about a stuck quest never leaves the server, not even for the owner.
   if (kind === "message" && ((doc as Message).wake || hiddenDeadlineMessage(me, doc.id))) return
   if (!me.owner) return partOf(seen(me), kind, doc) as Docs[K] | undefined
   if (kind === "user") return ownerDoc(kind, doc, me)
@@ -93,7 +83,6 @@ function newest(messages: Message[], owner: boolean, owned?: ReadonlySet<string>
   const pending = owned?.size ? pendingPrompts(owned) : undefined
   const count = new Map<string, number>()
   return messages.sort((a, b) => b.at - a.at).filter(m => {
-    // Keep a bounded preview across all quest chats without displacing workspace history.
     const key = m.questChat ? m.project + "\0chat" : m.project
     const n = (count.get(key) ?? 0) + 1
     count.set(key, n)
@@ -118,7 +107,6 @@ function ownerDoc<K extends Kind>(kind: K, doc: Docs[K], viewer?: Me): Docs[K] {
   return previewDoc(kind, kind === "quest" ? ownerQuest(doc as Quest) as Docs[K] : forOwner(kind, doc, viewer?.id))
 }
 
-/** Every document that somebody starts with (trimmed to recent messages, open + recent finished quests, and non-proof media). */
 export function docsFor(me: Me): { [K in Kind]: Docs[K][] } {
   const docs = visibleDocs(me)
   docs.message = newest(docs.message, me.owner, me.owner ? undefined : seen(me).owned)
@@ -149,7 +137,6 @@ function visibleDocs(me: Me) {
   })) as unknown as { [K in Kind]: Docs[K][] }
 }
 
-/** Synchronously projects already-loaded non-proof media referenced by a set of messages or quests. */
 export function mediaForDocsSync(me: Me, rows: readonly { media?: string[] }[]): Media[] {
   const ids = new Set<string>()
   for (const row of rows) if (row.media) for (const id of row.media) ids.add(id)
@@ -165,7 +152,6 @@ export function mediaForDocsSync(me: Me, rows: readonly { media?: string[] }[]):
   return out
 }
 
-/** Loads and projects any visible non-proof media referenced by a set of messages or quests. */
 export async function mediaForDocs(me: Me, rows: readonly { media?: string[] }[]): Promise<Media[]> {
   const ids = new Set<string>()
   for (const row of rows) if (row.media) for (const id of row.media) ids.add(id)
@@ -191,7 +177,6 @@ export type OlderQuestsReply = {
   remainingByProject: Record<string, number>
 }
 
-/** Loads older finished quests (or a single quest by ID) on demand, along with their tasks, tavern notes, and attached media. */
 export async function olderQuests(
   me: Me,
   opts: { project?: string; id?: string; before?: number; beforeId?: string; limit?: number; all?: boolean },
@@ -239,9 +224,6 @@ export async function olderQuests(
   }
 }
 
-/** The page before, of the chat of one God.
- *  When `to` names a message to reach, brings everything from a little before it up to `before`, without a gap, at most 5,000.
- *  When `since` gives a time, brings everything from a little before the first message with `at > since` up to `before`, newest 5,000 if more. */
 export function older(me: Me, project: string, before: number, to?: string, since?: number, questChat?: string): Message[] {
   const p = myGod(me, project).id, s = me.owner ? undefined : seen(me)
   if (questChat !== undefined && (!me.owner || get("quest", questChat)?.project !== p)) return []
@@ -255,8 +237,6 @@ export function older(me: Me, project: string, before: number, to?: string, sinc
   if (to) return chat.slice(start, Math.min(Math.max(upTo, hit + 1), start + REACH_MAX))
   return start >= upTo ? [] : chat.slice(Math.max(start, upTo - REACH_MAX), upTo)
 }
-
-// --- Sockets, who is here and who writes: in memory only ---
 
 type Peer = {
   me: Me
@@ -320,7 +300,6 @@ const socketSender = (socket: unknown, peer?: Peer, fallback?: (text: string) =>
     ? (t: string) => (socket as { send(t: string, compress?: boolean): void }).send(t, t.length > 128)
     : undefined)
 
-/** Subscribes or unsubscribes a socket from live server & container telemetry. Never subscribes guests. */
 export function setWatchServers(socket: unknown, on: boolean, me?: Me, send?: (text: string) => void): boolean {
   const peer = socket !== undefined ? peerBySocket.get(socket) : undefined
   const who = peer?.me ?? me
@@ -359,7 +338,6 @@ export function watchingServers(socket: unknown): boolean {
   return !!entry && mayWatchServers(entry.me)
 }
 
-/** Sends `{ own }` ONLY to sockets currently watching the Servers page (never to guests). */
 export function broadcastOwn(own: OwnUse) {
   const text = JSON.stringify({ own })
   const sentSockets = new Set<unknown>()
@@ -374,7 +352,6 @@ export function broadcastOwn(own: OwnUse) {
   }
 }
 
-/** Immediately sends the latest `{ own }` snapshot to one subscribed socket. */
 export function sendOwnSnapshot(socket: unknown, own: OwnUse | undefined, me?: Me) {
   if (!own || socket === undefined) return
   const peer = peerBySocket.get(socket)
@@ -386,7 +363,6 @@ export function sendOwnSnapshot(socket: unknown, own: OwnUse | undefined, me?: M
   try { send(JSON.stringify({ own })) } catch (e) { console.error("A socket missed own snapshot", e) }
 }
 
-/** Immediately sends current visible server documents (with fresh member `other` counts) to one socket. */
 export function sendServerSnapshot(socket: unknown, me?: Me) {
   if (socket === undefined) return
   const peer = peerBySocket.get(socket)
@@ -403,7 +379,6 @@ export function sendServerSnapshot(socket: unknown, me?: Me) {
   }
 }
 
-/** What one member was told, so that what is taken away is said to be gone. */
 function memberFeed(me: Me, send: (text: string) => void, parts: boolean, onDemoted?: () => void) {
   const cards = new Map<string, string>()
   const olderAnswers = new Set<string>()
@@ -429,21 +404,16 @@ function memberFeed(me: Me, send: (text: string) => void, parts: boolean, onDemo
     const view = doc && partOf(s, kind, doc)
     view ? tell(kind, view, created) : gone(kind, id)
   }
-  // Which Gods and people they have. When that changes, all that was told is looked at again.
   const reach = (s: Seen) => JSON.stringify([me.id, [...s.gods].map(id => [id, get("project", id)?.members]), [...(s.owned ?? [])], [...s.people], s.unnamed?.source])
   let previous = seen(me), had = reach(previous), role = roleOf(me)
   return {
-    // A page can hold a promotion received after its last mark, even if demoted or taken out before returning. A God that
-    // they left is not in `gods`, so every change of people counts. The page gets only a hash of it.
     sees: () => had + role + JSON.stringify([all("project").flatMap(p => p.peopleRev ? [[p.id, p.peopleRev]] : []).sort(), [...previous.gods].map(id => answerRevision(id)), [...cards.keys()].sort()]),
     scan(messages: Message[]) {
       for (const m of messages) {
         if (m.question) rememberCard(m)
-        // History fetched separately may still need a removal when the question becomes private.
         if (m.conversationAnswer) olderAnswers.add(m.id)
       }
     },
-    /** Keep only the snapshot and any older messages actually sent in a delta. */
     remember(docs: ReturnType<typeof visibleDocs>, extra?: { id: string }[]) {
       for (const m of docs.message) olderAnswers.delete(m.id)
       for (const m of extra ?? []) known.set(`message ${m.id}`, { kind: "message", id: m.id, text: JSON.stringify(m) })
@@ -455,10 +425,8 @@ function memberFeed(me: Me, send: (text: string) => void, parts: boolean, onDemo
     see(c: Change) {
       const s = seen(me)
       const has = c.kind === "project" || c.kind === "user" ? reach(s) : had
-      // A God decides what else is seen: look again at all that was told, and at all there is now.
       if (has !== had) {
         had = has
-        // Older pages fetched separately can still be in the browser after reconnect.
         for (const m of all("message")) {
           if (known.has(`message ${m.id}`) || !previous.gods.has(m.project)) continue
           if (!s.gods.has(m.project) && partOf(previous, "message", m)) {
@@ -484,7 +452,6 @@ function memberFeed(me: Me, send: (text: string) => void, parts: boolean, onDemo
       else look(s, c.kind, c.doc.id, c.doc, c.created)
       const account = reminderAccount(me, c)
       if (account) look(s, "user", me.id, account)
-      // A card's visibility and safe text depend on the current quest, even if its message did not change.
       if (c.kind === "quest" && s.owned?.size) {
         const id = "gone" in c ? c.gone : c.doc.id
         if (!("gone" in c) && c.doc.questions?.some(x => x.state === "open") && s.owned.has(c.doc.project)) {
@@ -497,9 +464,7 @@ function memberFeed(me: Me, send: (text: string) => void, parts: boolean, onDemo
   }
 }
 
-/** A socket joins. It gets its documents now, or with the mark of before only what it missed, and every change that it may see afterwards. */
 export function connect(me: Me, send: (text: string) => void, close: () => void, since?: string | null, socket?: unknown) {
-  // A page of an older version says no `since`, and gets whole documents.
   const parts = typeof since === "string"
   let peerRef: Peer | undefined
   const onDemoted = () => {
@@ -561,7 +526,6 @@ export function connect(me: Me, send: (text: string) => void, close: () => void,
       if (c.kind === "task" && "doc" in c && deferredQuests.has(c.doc.quest)) return
       if (c.kind === "tavern" && "doc" in c && c.doc.quest && deferredQuests.has(c.doc.quest)) return
       if (feed) return feed.see(c)
-      // Only an active operator needs live offers. Keep them out of the shared replay log and preview.
       if (c.kind === "server" && "doc" in c && c.doc.rented?.state === "asleep" && !me.trying && isWatchingPeer(peer)) {
         return sendFullForOwner("server", c.doc)
       }
@@ -569,7 +533,6 @@ export function connect(me: Me, send: (text: string) => void, close: () => void,
         if (c.kind === "message" && hiddenDeadlineMessage(me, "gone" in c ? c.gone : c.doc.id)) return
         if (c.kind === "quest" && "doc" in c) return send(JSON.stringify({ ...c, doc: ownerDoc("quest", previewQuest(c.doc), me) }))
       }
-      // The shared owner delta never contains personal fields. Send the account its own full document.
       if (c.kind === "user" && "doc" in c && c.doc.id === me.id && hasPersonalFields(c.doc)) {
         const doc = ownerDoc("user", c.doc, me)
         reminders = JSON.stringify(doc.inboxSnoozes)
@@ -580,11 +543,9 @@ export function connect(me: Me, send: (text: string) => void, close: () => void,
     },
   }
   peerRef = peer
-  // A pending message resolved while offline is no longer in newest(). Include its change in the delta.
   const sees = () => feed?.sees() ?? JSON.stringify([me.trying ? "preview" : "owner", me.id, answerRevision(), trashMark()])
   feed?.scan(docs.message)
   const less = missed(since, sees(), docs, me.owner && !me.trying, me.owner ? undefined : seen(me).gods)
-  // Expiry or settlement while offline need not change the stored account.
   if (less && user?.inboxSnoozes !== undefined && !less.docs.user?.some(u => u.id === me.id))
     (less.docs.user ??= []).push(user)
   let moreQuests: Record<string, number> | undefined
@@ -609,7 +570,6 @@ export function connect(me: Me, send: (text: string) => void, close: () => void,
       const trimmedProjects = Object.keys(win.moreQuests)
       if (trimmedProjects.length) {
         moreQuests = win.moreQuests
-        // Send compact authoritative ETA models for trimmed workspaces so browser ETAs match server /eta/seen.
         const models: Record<string, WireEtaModel> = {}
         for (const pid of trimmedProjects) {
           const f = buildForecast(fullQuests, fullTasks, pid)
@@ -626,9 +586,7 @@ export function connect(me: Me, send: (text: string) => void, close: () => void,
   return {
     user,
     start: less ? { ...less, more: true } : { docs, ...(moreQuests && { moreQuests }), ...(etaModels && { etaModels }) },
-    /** Up to where this page has heard everything. */
     mark: () => mark(sees()),
-    /** Says who is here, once the page has its documents. */
     greet: tellAll,
     off: () => {
       peers.delete(peer)
@@ -668,15 +626,12 @@ function broadcast(c: Change, derived = false) {
   let text: string | undefined
   const owners = "gone" in c ? c : { ...c, doc: ownerDoc(c.kind, c.doc) } as Change
   const whole = () => (text ??= toldOwner(owners))
-  // What was told before has to be right, also while no page of the owner is open.
   const unchanged = derived && "doc" in owners && unchangedOwnerQuest(owners.doc)
   if (!unchanged) whole()
-  // An owner's page has nothing of a deleted project. What was told stays right for when it is put back.
   const hidden = "doc" in c && hiddenDoc(c.kind, c.doc)
   for (const p of [...peers]) try { if (!p.me.owner || (!unchanged && !hidden)) p.see(c, whole) } catch (e) { console.error("A socket missed a change", e); p.close() }
 }
 
-/** A project was deleted or put back: every open page of the owner loses or gets all of it at once. Members never saw it archived. */
 export function projectMoved(project: string) {
   const away = inTrash(project)
   for (const p of [...peers]) {
@@ -729,7 +684,6 @@ listen(c => {
 
 export const sockets = () => [...peers].map(p => ({ me: p.me, send: p.send, close: p.close }))
 
-/** Tells all who belong to a God who of them is here and who writes. Where the owner is alone there is nobody to tell. */
 function here(project: string) {
   const p = get("project", project)
   if (!p || p.archived || (!p.members?.length && !people.get(project))) return
@@ -742,17 +696,13 @@ function here(project: string) {
 
 export function typing(me: Me, project: string) {
   const id = myGod(me, project).id, key = `${id} ${me.id}`
-  // One word to the others is enough while it still shows.
   if ((typed.get(key) ?? 0) - Date.now() > TYPING_MS - 1_500) return
   typed.set(key, Date.now() + TYPING_MS)
   here(id)
   setTimeout(() => { if ((typed.get(key) ?? 0) <= Date.now()) { typed.delete(key); here(id) } }, TYPING_MS + 50)
 }
 
-// --- Messages ---
-
 const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-/** Whether a text calls somebody by @name. */
 export const names = (text: string, name: string) => new RegExp(`(^|[\\s(,:;])@${literal(name)}(?![\\p{L}\\p{N}_-])`, "iu").test(text)
 
 export type ReplyInput = { message: string; version?: string; quest?: undefined } | { quest: string; message?: undefined }
@@ -769,16 +719,13 @@ export type CiteInput = {
   note?: string
 }
 
-/** Same sentence for missing and out-of-scope reply targets so nobody can probe. */
 export const BAD_REPLY = "What you replied to is not here."
-/** Same sentence for missing, out-of-scope, disallowed and non-matching cite targets so nobody can probe. */
 export const BAD_CITE = "What you cited is not here."
 
 type ResolvedTarget =
   | { kind: "message"; message: Message; visible: Message; questId?: string; project: string; from: "you" | "god"; by?: string }
   | { kind: "quest"; quest: Quest; visible: Quest; project: string; from: "quest" }
 
-/** Shared pointer resolver used by both `re` and `cites`: enforces God scope and member visibility in one place. */
 export function resolveTarget(me: Me, input: ReplyInput, project: string, badError: string, questChat?: string): ResolvedTarget {
   const s = me.owner ? undefined : seen(me)
   if (input.message !== undefined) {
@@ -794,7 +741,6 @@ export function resolveTarget(me: Me, input: ReplyInput, project: string, badErr
   return { kind: "quest", quest: q, visible, project: q.project, from: "quest" }
 }
 
-/** Looks up what is replied to within the chat of a God, as this user sees it, and builds the snapshot that all trust. */
 export function resolveReply(me: Me, input: ReplyInput | undefined, project: string, questChat?: string): ReplyRef | undefined {
   if (!input) return undefined
   const t = resolveTarget(me, input, project, BAD_REPLY, questChat)
@@ -1009,7 +955,6 @@ function resolveChangeCite(q: Quest, ch: Omit<CiteChange, "commit">): CiteChange
   }
 }
 
-/** Resolves and validates cited passages within a God's scope as this user sees it, building server-trusted snapshots and hiding secrets. */
 export async function resolveCites(me: Me, inputs: readonly CiteInput[] | undefined, project: string, questChat?: string): Promise<Cite[] | undefined> {
   if (!inputs?.length) return undefined
   if (inputs.length > MAX_CITES) throw new Error("At most 10 passages can be cited in one message.")
@@ -1125,7 +1070,6 @@ export async function resolveCites(me: Me, inputs: readonly CiteInput[] | undefi
   return fitCites(out, MAX_CITES_TOTAL, MAX_CITE_CHARS)
 }
 
-/** Check before consuming deferred voice words and again after resolving citations. */
 export function checkQuestChat(me: Me, project: string, questChat?: string) {
   if (questChat === undefined) return
   const current = me.session ? live(me.session) : me
@@ -1133,17 +1077,14 @@ export function checkQuestChat(me: Me, project: string, questChat?: string) {
   requireChatQuest(project, questChat, me.id)
 }
 
-/** A message in the chat of a God, by whoever belongs to it. The same id again, after a lost connection, changes nothing. */
 export async function say(me: Me, x: { id?: string; questChat?: string; project: string; text: string; media: string[]; re?: ReplyInput; cites?: CiteInput[] }, socket?: unknown) {
   const p = myGod(me, x.project), old = x.id ? get("message", x.id) : undefined
   checkQuestChat(me, p.id, x.questChat)
-  // Also an id of somebody else: nothing is written over, and nothing is said about it.
   if (old) return
   if (x.media.length) await Promise.all(x.media.map(id => ensureMedia(id)))
   if (x.media.some(id => !mayRead(me, id) || (!me.owner && get("media", id)!.project !== p.id))) throw new Error("That file is not there.")
   const re = resolveReply(me, x.re, p.id, x.questChat)
   const original = re?.message ? get("message", re.message) : undefined
-  // Citation reads can yield while another session changes the question or corrects a repeat.
   const snapshot = () => noteTarget(p.id, x.text, re?.message, re?.quest)
   const before = original?.question && x.cites?.length ? snapshot() : undefined
   const cites = x.cites?.length ? await resolveCites(me, x.cites, p.id, x.questChat) : undefined
@@ -1169,6 +1110,5 @@ export async function say(me: Me, x: { id?: string; questChat?: string; project:
   const answer = original && acceptConversationReply(me, original, target)
   const note = wish(current, { id, ...answer, questChat: x.questChat, text: x.text, by: me.id, media: x.media.length ? x.media : undefined, re, cites })
   captureAdminNote(socket, me, note, x.text)
-  // What they were writing is here now.
   if (typed.delete(`${p.id} ${me.id}`)) here(p.id)
 }

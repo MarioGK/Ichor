@@ -37,8 +37,6 @@ type Evidence = {
   reducedMotion?: boolean
   soundEligible?: boolean
 }
-// Only the trusted transport may bind a verified reply to the originating turn.
-// JSON, a device name, and even a copy of a different turn's snapshot cannot certify it.
 const readings = new WeakMap<Context, Evidence>()
 export function bindVerifiedPreferences(context: Context, reply: Reading) {
   if (context.audience !== "private" || !context.device || !reply ||
@@ -59,7 +57,6 @@ function verified(c: Context) {
 
 const deviceFields = new Map<string, Field>()
 export const preferenceField = (id: string) => deviceFields.get(id)
-/** The registry groups both local scopes under device so neither can be applied server-side. */
 export function preferenceScope(entry: Entry) {
   if (entry.scope === "personal") return "account"
   if (entry.scope !== "device") return entry.scope
@@ -248,12 +245,10 @@ export const entries: Entry[] = [
     sources: [{ kind: "order", name: "inbox.priority" }, control("inbox.priority")] }),
 ]
 
-/** A proposal carries no address, endpoint, session, or ability to execute. */
 export function deviceIntent(c: Context, change: Parameters<Adapter["validate"]>[1]): DeviceIntent | undefined {
   const field = deviceFields.get(change.id)
   const entry = entries.find(e => e.id === change.id)
   if (!field || !entry?.adapter.validate(c, change).ok) return
-  // validate checks the value against this specific field.
   return { kind: "device", field, value: change.value, requires: "verified-origin-acknowledgement" } as DeviceIntent
 }
 

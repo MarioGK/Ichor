@@ -16,7 +16,6 @@ function folders(paths: string[]) {
     }
     branch.files.push({ path, name: parts.slice(depth).join("/") })
   }
-  // Show delivered quests in descending number order, including across 9/10 and 99/100.
   root.folders.get("plans")?.files.sort((a, b) => (parseInt(b.name, 10) || 0) - (parseInt(a.name, 10) || 0))
   return root
 }
@@ -116,7 +115,6 @@ type BrowserProps = {
   setFilter: (value: string) => void
 }
 
-// Neither caret motion nor typing in an already dirty file needs to rebuild the explorer.
 export const FileBrowser = memo(function FileBrowser({ cache, paths, connected, loadError, retry, choose, filter, setFilter }: BrowserProps) {
   const [create, setCreate] = useState(false)
   const [path, setPath] = useState("")

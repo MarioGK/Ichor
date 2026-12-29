@@ -1,4 +1,3 @@
-/** The God's own to-do list: store, due scan, idempotent wakes, clean-up, God answer application and chat lines. */
 import { deliveryOutcome } from "./live-proof.ts"
 import { questName } from "./member-privacy.ts"
 import { createHash } from "node:crypto"
@@ -21,29 +20,22 @@ export const OLD_MS = 3 * 86_400_000
 export const KEEP_ENDED_MS = 7 * 86_400_000
 export const JOIN_LINE_MS = 10 * 60_000
 
-/** Clock for to-do due checks and timestamps; replaceable in trials. */
 export const todoClock = { now: () => Date.now() }
 const DT = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::\d{2})?$/
 export const oneLine = (s: string) => s.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim()
 const freshAt = (p: Project | undefined) => p?.fresh?.at(-1)?.at ?? 0
 
-/** Short 6-char tag shown to the God in prompts and accepted back in answers. */
 export const todoTag = (id: string) => id.slice(-6)
 
-/** Deterministic 24-hex message ID from to-do + occasion, so a wake never doubles across restarts. */
 export function todoWakeId(todoId: string, occasion: string): string {
   return createHash("sha256").update(`todo:${todoId}:${occasion}`).digest("hex").slice(0, 24)
 }
 
-// A different wording needs its own entry unless the God supplied an id.
-// Keep symbols and combining marks, including emoji, distinct.
 const normTodo = (s: string) => s.normalize("NFC").toLowerCase().replace(/[\p{P}\s]+/gu, " ").trim()
 
 export function sameTodo(a: string, b: string): boolean {
   return normTodo(a) === normTodo(b)
 }
-
-// --- Order & store helpers ---
 
 export function projectTodos(projectId: string): Todo[] {
   return all("todo").filter(t => t.project === projectId)
@@ -80,9 +72,6 @@ export function sameWhen(a: TodoWhen | undefined, b: TodoWhen | undefined): bool
   return false
 }
 
-// Stage a concrete owner wish before duplicate review or posting. Until a
-// quest actually exists this is recoverable work, even on an interrupted turn.
-// No chat lines for the ordinary immediate handoff.
 export function stageQuestWish(p: Project, source: Message, title?: string, now = source.at) {
   const incoming = title === undefined
   const text = incoming ? oneLine(source.text).slice(0, MAX_TEXT) : cleanGodTodoText(title)
@@ -93,7 +82,6 @@ export function stageQuestWish(p: Project, source: Message, title?: string, now 
       (t.from === source.id && (t.pendingWish || sameTodo(t.sourceText ?? t.text, text) || sameTodo(t.text, note.text))))) return
   if (!incoming && postedWish(p.id, source.id, text)) return
   if (todos.filter(t => t.state === "open").length >= MAX_OPEN) {
-    // The incoming note is already durable. Only report a concrete unsaved request.
     if (!incoming) recordTodoMissed(p.id, text, undefined, "To-do not saved (20 open limit reached)")
     return
   }
@@ -102,12 +90,10 @@ export function stageQuestWish(p: Project, source: Message, title?: string, now 
     order: highestOpenOrder(p.id) + 1, at: now, changed: now })
 }
 
-// Only discard the temporary copy. An owner edit makes it independent.
 export function pendingWish(t: Todo) {
   return t.pendingWish && t.state === "open" && t.touched === undefined && !t.when
 }
 
-// A quest or a direct answer can resolve a whole chain of clarifications.
 function includeClarifiedWishes(project: string, sources: Set<string>) {
   for (const id of sources) {
     const m = get("message", id)
@@ -135,8 +121,6 @@ export function releaseWishes(project: string, sources: Set<string>) {
   }
 }
 
-// One source can also contain separate requests. A source id by itself
-// never transfers the other promises, scheduled work or owner corrections.
 function postedWish(project: string, from: string, text: string, quests = all("quest")) {
   const m = get("message", from)
   if (m?.project !== project || m.other || !isOwnerNote(m)) return false
@@ -157,8 +141,6 @@ export function handOffQuestWishes(project: string, posted?: readonly Quest[]) {
     remove("todo", t.id)
   }
 }
-
-// --- Chat line (joined if last message is a to-do line under 10 min old) ---
 
 export function emitTodoLine(projectId: string, items: readonly TodoLine[], now = todoClock.now()): Message | undefined {
   if (!items.length) return undefined
@@ -189,8 +171,6 @@ export function emitTodoLine(projectId: string, items: readonly TodoLine[], now 
     at: Math.max(now, after),
   })
 }
-
-// --- Wake notes ---
 
 function targetId(t: Todo) {
   return t.when && ("with" in t.when ? t.when.with : "after" in t.when ? t.when.after : undefined)
@@ -233,7 +213,6 @@ function buildWakeText(t: Todo, why: TodoDueWhy, quest?: Quest, live?: string): 
   return lines.join("\n")
 }
 
-/** Closes any open wake message belonging to this to-do (except `keepNoteId`). Call AFTER saving the to-do update so a crash never mis-settles it. */
 export function closeTodoWakeNotes(
   todoId: string,
   why: string,
@@ -256,10 +235,6 @@ export function closeTodoWakeNotes(
   }
 }
 
-/**
- * Settles an open to-do after its wake note closed without an explicit `todo` entry in the God's answer.
- * Used both at the end of `applyStep` and during scan crash-recovery.
- */
 export function settleClosedTodoWake(
   p: Project,
   t: Todo,
@@ -282,7 +257,6 @@ export function settleClosedTodoWake(
       save("todo", { ...settled, when: { with: q.id } })
       return { what: "changed", text: cur.text }
     }
-    // A question or an inconclusive close is not completion. Don't ask again at three days.
     save("todo", { ...settled, when: undefined, asked: opts.now })
     return undefined
   }
@@ -297,7 +271,6 @@ export function settleClosedTodoWake(
     return { what: "changed", text: cur.text }
   }
 
-  // A failed "same" lookup drops the wake note only. It is not a cancellation.
   if (became?.kind === "dropped" && became.why && !became.quest &&
       !became.why.endsWith("no new quest was posted.") && became.why !== "To-do is no longer due") {
     save("todo", { ...cur, state: "dropped", due: undefined, ended: opts.now, changed: opts.now,
@@ -310,13 +283,9 @@ export function settleClosedTodoWake(
     return { what: "done", text: cur.text }
   }
 
-  // Consume the occasion, not the obligation. A stopped dependency can
-  // still be resumed and delivered. Keep its identity across restarts.
   save("todo", { ...cur, when: dependency(cur.when), due: undefined, changed: opts.now, asked: cur.asked ?? opts.now })
   return undefined
 }
-
-// --- Scan (runs from quests.tick(), decides strictly from stored documents) ---
 
 function makeDueAndWake(
   p: Project,
@@ -349,11 +318,6 @@ function makeDueAndWake(
   return { wake: msg, created: !prior }
 }
 
-/**
- * Scans all non-archived workspaces strictly from stored documents:
- * picks up new owner requests, closes `with` on delivery, makes due & wakes (`after` live, `stopped`, `at`, `now`, 3-day `old`),
- * finishes crash-interrupted wake closes, and removes ended to-dos after 7 days.
- */
 export function todosDue(now = todoClock.now()): Message[] {
   const wakes: Message[] = []
   for (const p of all("project")) {
@@ -365,8 +329,6 @@ export function todosDue(now = todoClock.now()): Message[] {
   return wakes
 }
 
-// On application only reconcile stored outcomes and deliveries. The clock
-// scan still owns new timed wakes and history expiry.
 function reconcile(p: Project, now: number, lines: TodoLine[], wakes?: Message[], active = new Set<string>()) {
   handOffQuestWishes(p.id)
   const items = sortTodos(projectTodos(p.id))
@@ -379,13 +341,10 @@ function reconcile(p: Project, now: number, lines: TodoLine[], wakes?: Message[]
       continue
     }
 
-    // A previous answer may already have released this clarification.
     if (get("todo", t.id) !== t) continue
     if (pendingWish(t) && t.from) {
       const source = get("message", t.from)
       if (source?.note === "open") continue
-      // Recover an interruption between saving a direct answer and
-      // releasing its temporary wish. Questions remain outstanding.
       const id = source?.became?.kind === "answer" && source.became.replyId
       const reply = id && get("message", id)
       if (source?.project === p.id && source.note === "done" && reply && reply.project === p.id
@@ -406,9 +365,7 @@ function reconcile(p: Project, now: number, lines: TodoLine[], wakes?: Message[]
     const event = trigger(t, now, OLD_MS)
     const deliveredAfterStop = t.when && event?.why === "live" && t.due?.why === "stopped" && t.due.quest === event.id
     if (!deliveredAfterStop && !validSchedule(t)) continue
-    // The current turn may already have closed a note but not saved its reply.
     if (t.due?.note && active.has(t.due.note)) continue
-    // The note, its due pointer and the quest can reach storage separately.
     if (t.pickup && !t.when && t.by === "you") {
       if (!wakes) continue
       const occasion = `pickup:${t.id}`
@@ -425,7 +382,6 @@ function reconcile(p: Project, now: number, lines: TodoLine[], wakes?: Message[]
           (q.notes?.includes(id) || q.better?.some(b => b.notes?.includes(id))))
         if (linked.length === 1) wake = close(wake, "quest", linked[0])
         else if (t.changed >= wake.at) {
-          // An owner edit can outlive the turn that read the previous wording.
           const text = hide(buildWakeText(t, "now"))
           if (text !== wake.text) wake = save("message", { ...wake, text })
         }
@@ -466,8 +422,6 @@ function reconcile(p: Project, now: number, lines: TodoLine[], wakes?: Message[]
   }
 }
 
-// --- Prompt formatting & owner news ---
-
 export function formatTodoPromptLine(t: Todo, tz: string): string {
   const quest = (id: string) => localQuest(t.project, id)
   const when = sayTodoWhen(t.when, { tz, quest })
@@ -488,7 +442,6 @@ export function buildTodoState(p: Project, tz: string): {
   const map: Record<string, string> = {}
   const lines: string[] = []
   for (const t of open) {
-    // The God already receives the incoming note in full.
     if (pendingWish(t) && t.from && get("message", t.from)?.note === "open") continue
     const line = `${formatTodoPromptLine(t, tz)} (priority ${lines.length + 1})`
     map[t.id] = line
@@ -511,7 +464,6 @@ export function buildTodoState(p: Project, tz: string): {
   return { map, lines, news, heardNews, heardMissed }
 }
 
-/** Clears owner news and missed-todo notices that were included in a turn that gave a usable answer. */
 export function clearHeardTodoNews(projectId: string, heardNews?: Record<string, string>, heardMissed?: string[]) {
   if (heardNews) {
     for (const [id, sent] of Object.entries(heardNews)) {
@@ -530,8 +482,6 @@ export function clearHeardTodoNews(projectId: string, heardNews?: Record<string,
     }
   }
 }
-
-// --- Parsing `when` in God's answer ---
 
 function resolveQuestRef(ref: string, p: Project, newQuests: readonly Quest[]): Quest | undefined {
   const trimmed = ref.trim().replace(/^["'“”‘’]+|["'“”‘’]+$/g, "").trim()
@@ -590,7 +540,6 @@ export function parseGodWhen(
     return { specified: true, when: { with: q.id } }
   }
 
-  // Unreadable when: keep without date.
   return { specified: true, when: undefined }
 }
 
@@ -606,7 +555,6 @@ export function findTodoById(projectId: string, rawId: unknown): Todo | undefine
   if (!trimmed) return undefined
   const direct = get("todo", trimmed)
   if (direct) return direct.project === projectId ? direct : undefined
-  // Only the complete short tag shown in the prompt can stand in for an id.
   if (trimmed.length !== 6) return undefined
   const tag = trimmed.toLowerCase()
   const matches = projectTodos(projectId).filter(t => todoTag(t.id).toLowerCase() === tag)
@@ -628,7 +576,6 @@ function recordTodoMissed(projectId: string, text: string, when: unknown, reason
   tellChat(id, projectId, `${reason}: ${item}`, { todoOnly: true })
 }
 
-/** Applies the God's `"todo":[...]` array after quests and steers. Never called in rooms or for guests. */
 export function applyGodTodos(
   p: Project,
   rawTodo: unknown,
@@ -660,8 +607,6 @@ export function applyGodTodos(
   const doneTodos = [...opts.doneTodos]
   let applied = 0
 
-  // Nightly tidy has its own evidence checks. Even reconciliation here can
-  // remove pending wishes or settle unrelated wakes.
   if (opts.notes.some(isGodTidy)) return { lines, explicitIds, doneTodos, applied }
 
   const wakeParent = opts.wakeTodoId ? get("todo", opts.wakeTodoId) : undefined
@@ -671,7 +616,6 @@ export function applyGodTodos(
     return { lines, explicitIds, doneTodos, applied }
   }
 
-  // Make room for the actual commitments extracted from each incoming note.
   const replaced = new Set<string>()
   for (const entry of entries) {
     if (!entry || typeof entry !== "object") continue
@@ -684,8 +628,6 @@ export function applyGodTodos(
   reconcile(p, now, lines, undefined, active)
   if (!entries.length) return { lines, explicitIds, doneTodos, applied }
   const owners = ownerNotes(p.id, opts.notes)
-  // Attaching already shipped work would close the item immediately. A
-  // model suggestion alone cannot establish that it was the same work.
   const canLink = (t: Todo, when?: TodoWhen) => {
     if (!when || !("with" in when)) return true
     const target = localQuest(p.id, when.with)
@@ -693,7 +635,6 @@ export function applyGodTodos(
       (t.from && target.notes?.includes(t.from)) || requestedEdit(t, owners)
   }
 
-  // Close by text or id before adds so a full list can reuse a slot.
   const priority = (x: { do?: unknown; id?: unknown } | null) => x?.do === "done" || x?.do === "drop" ? 0 : x?.id ? 1 : 2
   const ordered = [...entries].sort((a, b) => priority(a) - priority(b))
 
@@ -761,7 +702,6 @@ export function applyGodTodos(
         continue
       }
 
-      // `keep` or edit (text and/or when).
       const nextText = parsedText ?? existing.text
       if (nextText !== existing.text && openMatchFor(projectTodos(p.id), nextText, existing.id)) continue
       const requested = parsedWhen.when
@@ -812,8 +752,6 @@ export function applyGodTodos(
 
     if (!when && postedWish(p.id, fromId, parsedText)) continue
 
-    // Replay by source and schedule. Identical words on two distinct dates
-    // can be two commitments. An omitted date never erases a schedule.
     if (todosNow.some(t => t.from === fromId && t.sourceText && sameTodo(t.sourceText, parsedText))) continue
     if (todosNow.some(t => t.state !== "open" && sameTodo(t.text, parsedText) &&
         (t.from === fromId || (t.touched !== undefined && fromNote.at <= t.touched)))) continue
@@ -837,7 +775,6 @@ export function applyGodTodos(
       continue
     }
 
-    // Enforce max 20 open to-dos.
     const openCount = todosNow.filter(t => t.state === "open").length
     if (openCount >= MAX_OPEN) {
       recordTodoMissed(p.id, parsedText, x.when, "To-do not saved (20 open limit reached)")

@@ -1,7 +1,6 @@
 import type { Task } from "../../types.ts"
 import type { MomentDetail } from "./types.ts"
 
-/** Use the public destination, including waits and questions inside a stage. */
 export function destinationReaction(label: string): NonNullable<MomentDetail["reaction"]> {
   switch (label) {
     case "Planning": return "planning"
@@ -18,7 +17,6 @@ export function destinationReaction(label: string): NonNullable<MomentDetail["re
   }
 }
 
-/** Run timestamps and diagnostics change even when the same agent keeps the part. */
 export function assigned(old: Task, t: Task) {
   if (t.state === "done" || t.state === "stuck") return false
   const run = t.run

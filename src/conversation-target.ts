@@ -12,7 +12,6 @@ export function localQuest(project: string, id: string) {
   return q?.project === project ? q : undefined
 }
 
-// A state line carries both pointers. Neither half may repair the other.
 export function localReference(project: string, ref: ReplyRef | Cite) {
   if (ref.project !== undefined && ref.project !== project) return false
   if (ref.quest !== undefined && !localQuest(project, ref.quest)) return false

@@ -1,8 +1,3 @@
-/* ==========================================================================
-   GOD'S TO-DO LIST — True black, forged silver, arterial blood red.
-   Zero gold (gold is only for what waits for the owner). Dark only.
-   ========================================================================== */
-
 .todo-root {
   display: grid;
   gap: var(--space-2);
@@ -84,8 +79,6 @@
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
-
-/* --- Open to-do rows --- */
 
 .todo-list {
   display: grid;
@@ -190,8 +183,6 @@
     font-size: var(--size-1);
   }
 }
-
-/* --- Folded Done section --- */
 
 .todo-done {
   border-top: 1px solid var(--seam);
@@ -303,8 +294,6 @@
 .todo-done-why {
   overflow-wrap: anywhere;
 }
-
-/* --- Chat to-do change line & wake line --- */
 
 .gchat-todo-line {
   display: grid;

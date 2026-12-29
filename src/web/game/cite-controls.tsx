@@ -1,4 +1,3 @@
-/** Floating Cite button, standalone touch bar and comment bar outside the chat. */
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
 import { MAX_CITE_NOTE } from "../../cite.ts"
 import { snippet } from "../../reply.ts"
@@ -23,7 +22,6 @@ export function CiteControls({ floatRef }: { floatRef: React.RefObject<HTMLButto
     : undefined
   const showAwayBar = !!away && !!awayCite && !scope && !showStandaloneTouch
 
-  // Scroll the selected text clear of the standalone touch bar when it would otherwise overlap.
   useLayoutEffect(() => {
     if (!showStandaloneTouch || !sel) return
     const bar = touchBarRef.current
@@ -34,7 +32,6 @@ export function CiteControls({ floatRef }: { floatRef: React.RefObject<HTMLButto
     if (scroller) scroller.scrollTop += Math.ceil(sel.rect.bottom - barRect.top + 16)
   }, [showStandaloneTouch, sel?.sourceEl, sel?.rect.bottom])
 
-  // Focus the away bar comment input ONLY on fine-pointer desktop (never auto-focus on touch).
   useEffect(() => {
     if (!showAwayBar || !away?.focusComment || !isFinePointer()) return
     const input = awayInputRef.current

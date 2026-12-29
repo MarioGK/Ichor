@@ -1,10 +1,3 @@
-/**
- * Lazy private administration surface mounted from game/chat.tsx.
- * Consumes subscribeAdmin and sendAdmin from ../live.ts (when present) and renders
- * readable confirmations, verified receipts, guarded Undo, single authorized setting
- * links, expandable multi-change details, and compact private state cards without
- * touching shared chat data.
- */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { feel } from "../effects/feel.ts"
 import { Icon } from "../icons.tsx"
@@ -193,7 +186,6 @@ export type AdminStateNoticeProps = {
   guest?: boolean
 }
 
-/** Compact private notice card for submission, processing, clarification, comparison, blocked and recovery states. */
 export function AdminStateNotice({
   phase,
   title,
@@ -626,7 +618,6 @@ export type AdminSurfaceViewProps = {
   onRefresh?: () => void
 }
 
-/** Pure view of private confirmations, verified receipts and recovery actions. */
 export function AdminSurfaceView({
   snapshot,
   actorId,
@@ -782,11 +773,6 @@ export type AdminPanelProps = {
   send?: AdminSend
 }
 
-/**
- * Connected private administration sheet. Subscribes via subscribeAdmin and dispatches
- * via sendAdmin, keeping drafts isolated per actor/workspace and clearing private state
- * on account change or access loss.
- */
 export function AdminPanel({
   workspaceId,
   workspaceName,
@@ -823,7 +809,6 @@ export function AdminPanel({
   const [now, setNow] = useState(() => Date.now())
   const prevActorRef = useRef<string | undefined>(actorId)
 
-  // Clear previous actor's drafts and private state immediately on account change or guest role.
   useEffect(() => {
     if (guest || !actorId) {
       clearAllAdminDrafts()
@@ -843,7 +828,6 @@ export function AdminPanel({
     prevActorRef.current = actorId
   }, [actorId, guest])
 
-  // Subscribe to private admin updates for this actor + workspace.
   useEffect(() => {
     if (guest || !actorId) {
       setSnapshot(EMPTY_ADMIN_SNAPSHOT)
@@ -869,7 +853,6 @@ export function AdminPanel({
     }
   }, [subscribe, actorId, workspaceId, guest])
 
-  // Refresh expiry countdown while the sheet is open.
   useEffect(() => {
     if (!isOpen || !snapshot.confirmations.length) return
     const timer = setInterval(() => setNow(Date.now()), 5_000)

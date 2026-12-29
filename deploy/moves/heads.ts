@@ -1,8 +1,3 @@
-/**
- * Import lines at the head of a file never need an agent: what a file imports follows from what its text uses. Takes the joined text, with
- * the marks of Git when there are any, and the three versions, and gives it back with the head put right, or as it was when there is more
- * to it than that. Also without a mark: one side may have taken out an import that the other side has just begun to use.
- */
 type Entry = { verb: "import" | "export"; from: string; kind: "named" | "star" | "default" | "bare"; text: string; name: string; type: boolean }
 
 const LINE = /^(import|export) (type )?(?:(.+?) from )?"([^"]+)"$/
@@ -26,7 +21,6 @@ function read(line: string): Entry[] | undefined {
   return out
 }
 
-/** Where the head begins and ends (lines), and what stands in it. Nothing when something else stands between the imports. */
 function head(lines: string[]): { start: number; end: number; entries: Entry[] } | undefined {
   const start = lines.findIndex(l => LINE.test(l) || MARK.test(l))
   if (start < 0) return
@@ -41,7 +35,6 @@ function head(lines: string[]): { start: number; end: number; entries: Entry[] }
     entries.push(...got)
     if (!open) end = i + 1
   }
-  // A mark that opens in the head and closes in the code belongs to the code.
   return open || lines.slice(start, end).filter(l => l.startsWith("<<<<<<< ")).length !== lines.slice(start, end).filter(l => l.startsWith(">>>>>>> ")).length ? undefined : { start, end, entries }
 }
 
@@ -68,11 +61,9 @@ export function settleHead(marked: string, base: string, ours: string, theirs: s
   const kept = new Map<string, Entry>(), names = new Set<string>()
   const keep = (k: string, e: Entry) => {
     if (kept.has(k) || (e.verb === "import" && e.name && (names.has(e.name) || !uses(e.name) || makes(e.name)))) return
-    // Needed as a value on one side is needed as a value.
     kept.set(k, { ...e, type: [o!.get(k), t!.get(k)].filter(x => x !== undefined).every(x => x.type) && e.type })
     if (e.verb === "import") names.add(e.name)
   }
-  // First what one side brought or both kept; then what one side took away although the joined text still uses it.
   for (const [k, e] of [...o!, ...t!]) if (o!.has(k) && t!.has(k) || !b!.has(k)) keep(k, e)
   for (const [k, e] of [...o!, ...t!]) if (e.verb === "import" && e.kind !== "bare") keep(k, e)
   const all = [...kept.values()], imports = write(all.filter(e => e.verb === "import")), exports = write(all.filter(e => e.verb === "export"))

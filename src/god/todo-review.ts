@@ -5,7 +5,6 @@ import { wantsReopen } from "../todo-progress.ts"
 import { doneTodos } from "../todowords.ts"
 import { isShared, privateNote, todoOrigin, type Note } from "./shared.ts"
 
-// The owner can capture a new commitment in shared chat without reading private entries into it.
 export function todoScope(p: Project, notes: readonly Note[]) {
   const trusted = notes.length > 0 && notes.every(m => {
     if (m.project !== p.id || m.other || !isOwnerNote({ ...m, todo: undefined, habit: undefined })) return false
@@ -47,8 +46,6 @@ export function todoReview(
     : []
   if (!previous?.abilities.includes("todo")) return [guidance, ...history].join("\n")
   if (!Object.keys(map).length && !history.length) return "Track unfinished requests."
-  // Changed entries are in the delta. Keep the rest in list order, even
-  // when the owner uses different words or asks about another topic.
   const unchanged = Object.entries(map).flatMap(([id, line]) =>
     line === previous.todos?.[id] ? [`Still open: ${line}`] : [])
   return [guidance, ...unchanged, ...history].join("\n")

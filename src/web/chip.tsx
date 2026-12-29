@@ -1,7 +1,3 @@
-/**
- * Composer attachment intake checks, persistence helpers, server metadata parsing, and kind icons.
- * Shared between `composer.tsx`, `attach-folder.tsx`, and `tray.tsx`.
- */
 import { type Kind } from "../kinds.ts"
 import { ATTACHMENT_MAX_BYTES } from "../limits.ts"
 import type { AttachFile } from "./attach.ts"
@@ -44,7 +40,6 @@ function joinNames(names: string[]): string {
   return `${names.slice(0, 3).join(", ")} and ${names.length - 3} more`
 }
 
-/** Validates incoming files against empty, >500 MB (all files including photos and videos) and 10-file limits, building a plain notice for anything skipped. */
 export function planIncoming(existingCount: number, incoming: Iterable<File>, fallbackStem = "file"): IntakePlan {
   const accepted: PlannedFile[] = []
   const emptyNames: string[] = []
@@ -95,7 +90,6 @@ export function planIncoming(existingCount: number, incoming: Iterable<File>, fa
   return { accepted, note: parts.join(" ") }
 }
 
-/** Validates persisted `files <chat>` entries from localStorage; older entries without kind/odd/macros keep working, and interrupted uploads say to choose again. */
 export function parseTrayFiles(raw: unknown, makeKey: () => string): AttachFile[] {
   if (!Array.isArray(raw)) return []
   const out: AttachFile[] = []
@@ -126,7 +120,6 @@ export function parseTrayFiles(raw: unknown, makeKey: () => string): AttachFile[
   return out
 }
 
-/** Serializes ready and in-flight files for localStorage `files <chat>`, preserving validated kind, odd, macros, quiet, and pending. */
 export function serializeTrayFiles(files: AttachFile[]): Array<Record<string, unknown>> {
   const out: Array<Record<string, unknown>> = []
   for (const f of files) {
@@ -147,7 +140,6 @@ export function serializeTrayFiles(files: AttachFile[]): Array<Record<string, un
         ...(f.quiet ? { quiet: f.quiet } : {}),
       })
     } else if (!f.ready && !f.error && !f.packing && !f.takeId) {
-      // IndexedDB restores recordings by take ID. Only other files need a placeholder.
       out.push({
         key: f.key,
         name: f.name,
@@ -161,7 +153,6 @@ export function serializeTrayFiles(files: AttachFile[]): Array<Record<string, un
   return out
 }
 
-/** Converts ready tray files into `StoredFile` entries for the outbox. */
 export function toStoredFiles(files: AttachFile[]): StoredFile[] {
   return files
     .filter((f): f is AttachFile & { id: string } => f.ready && typeof f.id === "string" && f.id.length > 0 && !f.error)
@@ -182,7 +173,6 @@ export function toStoredFiles(files: AttachFile[]): StoredFile[] {
     })
 }
 
-/** Rebuilds tray files from an outbox item (`editQueued`), keeping kind, odd, and macros. */
 export function fromOutboxFiles(
   mediaIds: string[] | undefined,
   stored: StoredFile[] | undefined,
@@ -214,7 +204,6 @@ export type UploadOutcome =
   | { ok: true; patch: Partial<AttachFile>; revokePreview: boolean; heard?: string }
   | { ok: false; error: string }
 
-/** Parses the JSON response of `POST /media` (used for voice recordings), letting server-detected kind, odd, and macros win. */
 export function parseUploadResponse(responseText: string, status: number, current?: AttachFile): UploadOutcome {
   let r: Record<string, unknown> | undefined
   try {
@@ -270,8 +259,6 @@ export function parseUploadResponse(responseText: string, status: number, curren
     },
   }
 }
-
-// --- Icons (shared forged set from icons.tsx) ---
 
 const KIND_ICONS: Record<Kind, IconName> = {
   pdf: "file",

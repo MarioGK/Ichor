@@ -42,7 +42,6 @@ function HelpReply({ quest: current }: { quest: Quest }) {
   const needsCredentials = asksForSecret(question)
   const reason = (help.case?.line || quest.why || "").trim()
   const detail = looksSecret(reason) ? "" : reason
-  // Repair reports list every attempted fix before the remaining issue.
   const issue = detail.split("Still wrong:").at(-1)?.trim() || detail
   const cause = firstSentence(issue.split("\n", 1)[0], 140)
   const guidedRetry = canRetry && (help.mustAsk || help.total > 1)
@@ -50,7 +49,6 @@ function HelpReply({ quest: current }: { quest: Quest }) {
     ? "Retry the quest. Reproduce the remaining blocker first, then fix it and run the checks that cover it."
     : undefined
   const [draft, setDraft] = useState(() => needsCredentials ? "" : getQuestionDraft(key))
-  // Only open automatically on mount. Clearing the last character should keep the editor open.
   const [resume] = useState(!!draft)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState("")
@@ -134,7 +132,6 @@ function HelpReply({ quest: current }: { quest: Quest }) {
       </div>
       <details open={resume}>
         <summary className="fold-sum" onClick={e => {
-          // Keep focus in this tap so mobile Safari opens the keyboard.
           const details = e.currentTarget.closest("details")
           if (!details || details.open) return
           e.preventDefault()

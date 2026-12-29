@@ -1,4 +1,3 @@
-/** Pure schedule parsing, formatting, validation, and DST-safe next-run calculation. Shared by server and page. */
 import type { When } from "./types.ts"
 
 export const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6] as const
@@ -29,7 +28,6 @@ function formatterFor(tz: string) {
   return f
 }
 
-/** Checks that `tz` is a valid IANA time zone name supported by Intl. */
 export function validZone(tz: unknown): tz is string {
   if (typeof tz !== "string" || tz.length === 0 || tz.length > 80 || !IANA.test(tz)) return false
   try {
@@ -51,7 +49,6 @@ export function minToHm(min: number): string {
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`
 }
 
-/** Returns a plain error message when `when` is invalid or too frequent, or undefined when valid. */
 export function checkWhen(when: When): string | undefined {
   if (!when || typeof when !== "object") return "Schedule is missing."
   if (!Array.isArray(when.days) || !when.days.length) return "Pick at least one day."
@@ -82,14 +79,11 @@ export function checkWhen(when: When): string | undefined {
   return "Give a time of day or an interval."
 }
 
-/** Canonicalizes a valid `When` (sorted unique days, omits empty optional fields). */
 export function normalizeWhen(when: When): When {
   const days = [...new Set(when.days)].sort((a, b) => a - b)
   if ("at" in when) return { days, at: when.at }
   return { days, every: when.every, ...(when.from ? { from: when.from } : {}), ...(when.to ? { to: when.to } : {}) }
 }
-
-// --- DST-safe wall-clock resolution and nextRun ---
 
 type Parts = { y: number; mo: number; d: number; h: number; mi: number; s: number }
 
@@ -120,12 +114,6 @@ function cmpCivil(p: Parts, y: number, mo: number, d: number, h: number, mi: num
   return (p.y - y) || (p.mo - mo) || (p.d - d) || (p.h - h) || (p.mi - mi)
 }
 
-/**
- * Resolves a local wall-clock time (Y-M-D h:mi:00) in `tz` to one canonical UTC timestamp:
- * - Normal time: its exact UTC instant.
- * - Ambiguous time (clocks fall back, comes twice): the FIRST occurrence.
- * - Non-existent time (clocks spring forward, skipped): the next existing local time (the transition instant).
- */
 export function resolveLocal(y: number, mo: number, d: number, h: number, mi: number, tz: string): number {
   return resolveMinute(y, mo, d, h, mi, tz).at
 }
@@ -146,13 +134,10 @@ function resolveMinute(y: number, mo: number, d: number, h: number, mi: number, 
   }
   if (exact.length) return { at: Math.min(...exact), kind: exact.length > 1 ? "repeated" : "exact" }
 
-  // Non-existent wall time (spring forward gap): binary search for the first minute whose local time >= target.
   const sorted = [...cands].sort((a, b) => a - b)
   let lo = sorted[0]!, hi = sorted[sorted.length - 1]!
-  // Ensure bracket covers the transition even for unusual offset shifts.
   while (cmpCivil(partsOf(lo, tz), y, mo, d, h, mi) >= 0) lo -= 3_600_000
   while (cmpCivil(partsOf(hi, tz), y, mo, d, h, mi) < 0) hi += 3_600_000
-  // Align to whole minutes.
   lo = Math.floor(lo / 60_000) * 60_000
   hi = Math.ceil(hi / 60_000) * 60_000
   while (lo < hi) {
@@ -160,25 +145,21 @@ function resolveMinute(y: number, mo: number, d: number, h: number, mi: number, 
     if (cmpCivil(partsOf(mid, tz), y, mo, d, h, mi) >= 0) hi = mid
     else lo = mid + 60_000
   }
-  // A gap can cross midnight without skipping the entire requested date.
   const missing = cmpCivil(partsOf(lo, tz), y, mo, d, 23, 59) > 0
     && cmpCivil(partsOf(lo - 60_000, tz), y, mo, d, 0, 0) < 0
   return { at: lo, kind: missing ? "missing-date" : "gap" }
 }
 
-/** Computes the next due UTC timestamp strictly after `after` (ms) for `when` in IANA time zone `tz`. */
 export function nextRun(when: When, tz: string, after: number): number {
   return nextRunDetails(when, tz, after).at
 }
 
-/** UTC midnights encode civil dates for calendar arithmetic only. Only at is a run instant. */
 export function nextRunDetails(when: When, tz: string, after: number) {
   if (!validZone(tz)) throw new Error(`Unknown time zone: ${tz}`)
   const err = checkWhen(when)
   if (err) throw new Error(err)
   const days = new Set(when.days)
   const start = partsOf(after, tz)
-  // Start 1 calendar day before `after`'s local date so timezone boundaries never miss a match.
   const baseDateUtc = Date.UTC(start.y, start.mo - 1, start.d) - 86_400_000
 
   let best: (Resolution & { day: number; minute: number }) | undefined
@@ -218,8 +199,6 @@ export function nextRunDetails(when: When, tz: string, after: number) {
   return { ...best, startDay: baseDateUtc + 86_400_000 }
 }
 
-// --- Plain-word formatting ---
-
 const DAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const
 const DAY_PLURAL = ["Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"] as const
 
@@ -237,7 +216,6 @@ function sayDays(days: number[], sentenceStart: boolean): string {
   return sorted.map(d => DAY_SHORT[d]!).join(", ")
 }
 
-/** Turns a schedule into short, plain English. */
 export function sayWhen(when: When): string {
   const sorted = [...new Set(when.days)].sort((a, b) => a - b)
   if ("at" in when) {
@@ -251,9 +229,6 @@ export function sayWhen(when: When): string {
   return `${every}${win}${dayPart}`
 }
 
-// --- Plain-word parsing (English and Portuguese) ---
-
-/** Strips combining marks while tracking each normalized char's start index in the original string. */
 function normalizeWithMap(raw: string): { text: string; map: number[] } {
   let text = ""
   const map: number[] = []
@@ -290,14 +265,12 @@ function dayRange(a: number, b: number): number[] {
   return out.sort((x, y) => x - y)
 }
 
-/** Matches a day-of-week specifier at `pos` in normalized `s`. */
 function matchDays(s: string, pos: number): { days: number[]; end: number } | undefined {
   const sub = s.slice(pos)
   const lead = sub.match(/^(?:(?:on|in|em|nos?|nas?|aos?|as|de|por)\s+)?/)!
   const off = lead[0].length
   const rest = sub.slice(off)
 
-  // Whole-group keywords (weekdays, weekends, every day).
   const group: [RegExp, readonly number[]][] = [
     [/^(?:every\s+weekday|weekdays?|workdays?|business\s+days?|todos?\s+(?:os\s+)?dias?\s+uteis|todo\s+dia\s+util|dias?\s+uteis|dia\s+util)(?![a-z0-9-])/, WEEKDAYS],
     [/^(?:every\s+weekend|weekends?|todos?\s+(?:os\s+)?fi(?:ns|nais)\s+de\s+semana|todo\s+fi(?:m|nal)\s+de\s+semana|fi(?:m|ns|nal|nais)\s+de\s+semana)(?![a-z0-9-])/, WEEKENDS],
@@ -308,7 +281,6 @@ function matchDays(s: string, pos: number): { days: number[]; end: number } | un
     if (m) return { days: [...days], end: pos + off + m[0].length }
   }
 
-  // Range: "monday to friday", "mon-fri", "segunda a sexta".
   const rangeRe = new RegExp(`^(?:(?:every|each|todo|toda|todos\\s+os|todas\\s+as)\\s+)?(${DAY_WORD})\\s*(?:-|to|through|thru|a|ate)\\s*(${DAY_WORD})(?![a-z0-9-])`)
   const rm = rest.match(rangeRe)
   if (rm) {
@@ -316,7 +288,6 @@ function matchDays(s: string, pos: number): { days: number[]; end: number } | un
     if (a !== undefined && b !== undefined) return { days: dayRange(a, b), end: pos + off + rm[0].length }
   }
 
-  // List of named days: "mondays and thursdays", "every mon, wed and fri", "toda segunda-feira".
   const listRe = new RegExp(`^(?:(?:every|each|todo|toda|todos\\s+os|todas\\s+as)\\s+)?(${DAY_WORD})(?:(?:\\s*,\\s*|\\s+(?:and|e)\\s+)(?:(?:every|each|todo|toda)\\s+)?${DAY_WORD})*(?![a-z0-9-])`)
   const lm = rest.match(listRe)
   if (lm) {
@@ -327,7 +298,6 @@ function matchDays(s: string, pos: number): { days: number[]; end: number } | un
   return undefined
 }
 
-/** Parses one clock time starting at `pos`. When `bareAllowed` is false, a plain integer like "8" requires a marker (am/pm/h/:MM/at/às). */
 function matchClock(s: string, pos: number, bareAllowed: boolean): { hm: string; end: number } | undefined {
   const sub = s.slice(pos)
   const wordTime = sub.match(/^(?:(?:at|as|a|ao)\s+)?(noon|midnight|meio[- ]dia|meia[- ]noite)(?![a-z0-9])/)
@@ -364,7 +334,6 @@ function matchClock(s: string, pos: number, bareAllowed: boolean): { hm: string;
   return { hm: minToHm(h * 60 + rawM), end: pos + m[0].length }
 }
 
-/** Matches an "at <time>" or explicit time expression at `pos`. */
 function matchAtTime(s: string, pos: number, afterDays: boolean): { hm: string; end: number } | undefined {
   const sub = s.slice(pos)
   const prep = sub.match(/^(?:at|as|a|ao)\s+/)
@@ -372,7 +341,6 @@ function matchAtTime(s: string, pos: number, afterDays: boolean): { hm: string; 
     const t = matchClock(s, pos + prep[0].length, true)
     if (t) return t
   }
-  // Without preposition: allow explicit times (8am, 18:30, 8h, 8h30, noon) or after days if explicit.
   const t = matchClock(s, pos, false)
   if (t) return t
   if (afterDays) {
@@ -382,7 +350,6 @@ function matchAtTime(s: string, pos: number, afterDays: boolean): { hm: string; 
   return undefined
 }
 
-/** Matches an interval: "every 2 hours", "every 15 minutes", "hourly", "a cada 2 horas", "de 15 em 15 minutos". */
 function matchEvery(s: string, pos: number): { every: number; end: number } | undefined {
   const sub = s.slice(pos)
   const unitOnly = sub.match(/^(?:hourly|every\s+hour|each\s+hour|a\s+cada\s+hora|cada\s+hora|toda\s+hora|de\s+hora\s+em\s+hora)(?![a-z0-9])/)
@@ -399,11 +366,10 @@ function matchEvery(s: string, pos: number): { every: number; end: number } | un
   const u = m[4]!
   const every = u.startsWith("h") ? n * 60
     : u.startsWith("m") ? n
-    : n / 60 // seconds -> < 15 when < 900s, caught by checkWhen as too often
+    : n / 60
   return { every, end: pos + m[0].length }
 }
 
-/** Matches a time window: "between 9 and 17", "from 9am to 5pm", "entre 9 e 17", "das 9 às 17". */
 function matchWindow(s: string, pos: number): { from: string; to: string; end: number } | undefined {
   const sub = s.slice(pos)
   const head = sub.match(/^(?:between|from|entre|das|de)\s+/)
@@ -422,7 +388,6 @@ function skipWs(s: string, pos: number) {
   return pos
 }
 
-/** Tries to parse a schedule starting at `start` in normalized string `s`. Returns the schedule and end index. */
 function parseAt(s: string, start: number): { when: When; end: number } | undefined {
   let pos = skipWs(s, start)
   let days: number[] | undefined
@@ -431,12 +396,10 @@ function parseAt(s: string, start: number): { when: When; end: number } | undefi
   let from: string | undefined
   let to: string | undefined
 
-  // Optional leading days ("every weekday ...", "mondays and thursdays ...", "todo dia util ...").
   const d0 = matchDays(s, pos)
   if (d0) {
     days = d0.days
     pos = skipWs(s, d0.end)
-    // Skip an optional parenthetical day clarification such as "(Monday to Friday)" or "(Mon-Fri)".
     if (s[pos] === "(") {
       const close = s.indexOf(")", pos + 1)
       if (close > pos + 1) {
@@ -447,12 +410,10 @@ function parseAt(s: string, start: number): { when: When; end: number } | undefi
     }
   }
 
-  // Try interval ("every 2 hours", "a cada 15 minutos").
   const ev = matchEvery(s, pos)
   if (ev) {
     every = ev.every
     pos = skipWs(s, ev.end)
-    // Optional trailing window and/or days in either order.
     for (let k = 0; k < 2; k++) {
       if (!from) {
         const w = matchWindow(s, pos)
@@ -470,12 +431,10 @@ function parseAt(s: string, start: number): { when: When; end: number } | undefi
     }
   }
 
-  // Try clock time ("at 8", "às 8", "8am", "18:30").
   const t = matchAtTime(s, pos, !!days)
   if (t) {
     at = t.hm
     pos = skipWs(s, t.end)
-    // Optional trailing days when none were given before the time ("8am on weekdays", "às 8 nos dias úteis").
     if (!days) {
       const d1 = matchDays(s, pos)
       if (d1) { days = d1.days; pos = skipWs(s, d1.end) }
@@ -494,22 +453,15 @@ function trimEndWs(s: string, end: number) {
   return end
 }
 
-/**
- * Reads plain words in English or Portuguese and returns `{ when, rest }` or `undefined`.
- * Supports schedules at the start ("every weekday at 8, tell me what is open") or at the end
- * ("tell me what is open every weekday at 8"), or alone ("8am", "todo dia útil às 8").
- */
 export function readWhen(input: string): { when: When; rest: string } | undefined {
   if (typeof input !== "string") return undefined
   const raw = input.trim()
   if (!raw) return undefined
   const { text, map } = normalizeWithMap(raw)
 
-  // 1. Try schedule at the start of the sentence.
   const head = parseAt(text, 0)
   if (head) {
     const afterNorm = text.slice(head.end)
-    // Must end at string end or a clean boundary (punctuation or whitespace).
     if (!afterNorm || /^[\s,;:\-–—.]/.test(afterNorm)) {
       const rawAfter = raw.slice(map[head.end]!)
       const rest = rawAfter.replace(/^[\s,;:\-–—]+/, "").trim()
@@ -517,7 +469,6 @@ export function readWhen(input: string): { when: When; rest: string } | undefine
     }
   }
 
-  // 2. Try schedule at the end of the sentence (after a delimiter or whitespace).
   const starts: number[] = []
   for (let i = 1; i < text.length; i++) {
     const prev = text[i - 1]!

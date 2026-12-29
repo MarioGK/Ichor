@@ -1,6 +1,3 @@
-/**
- * Art adapters and Angel wording helpers for the forged Quest Board.
- */
 import { memo } from "react"
 import type { Leader, Quest } from "../../../types.ts"
 import { busy } from "../../ui.tsx"
@@ -9,7 +6,6 @@ import { SigilFrame, type Tone } from "../kit.tsx"
 import type { BeingState } from "../sigil/being.ts"
 import type { QuestState as ArtQuestState } from "../sigil/quest.ts"
 
-/** Translates user-facing "Judge" wording to "Angel" while keeping data/code names intact. */
 export function angelWords(s: string): string {
   if (!/judg/i.test(s)) return s
   return s

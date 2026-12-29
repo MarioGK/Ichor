@@ -1,6 +1,3 @@
-/**
- * Wake notes, fallback owner questions, waiting-quest resumption, and the synchronous stuck tick.
- */
 import { checkPrerequisites } from "./prerequisites.ts"
 import { rootRepairTick } from "./root-repair.ts"
 import { technicalRecovery } from "./technical.ts"
@@ -46,7 +43,6 @@ import {
   wakeSummaryText,
 } from "./shared.ts"
 
-/** Drops an active case on a non-stuck quest and closes its open wake note, keeping counts and history. */
 export function dropQuestCase(q: Quest, why = "The step moved on"): Quest {
   const cur = get("quest", q.id) ?? q
   if (cur.state === "stuck" || !cur.help?.case) return cur
@@ -54,7 +50,6 @@ export function dropQuestCase(q: Quest, why = "The step moved on"): Quest {
   return save("quest", { ...cur, help: clearedCaseHelp(cur.help) })
 }
 
-/** Formats the wake note body for the God's prompt with the resolved folder path on the God's server. */
 export function formatWakeNote(m: Message, folderPath?: string, project = m.project): string {
   if (!m.wake) return m.text
   const q = get("quest", m.wake.quest)
@@ -73,7 +68,6 @@ export function formatWakeNote(m: Message, folderPath?: string, project = m.proj
   ].join("\n")
 }
 
-/** True iff this wake note still matches a stuck quest or active case waiting for this exact wake number. */
 export function isWakeActive(m: Message): boolean {
   if (!m.wake) return false
   const q = get("quest", m.wake.quest)
@@ -83,7 +77,6 @@ export function isWakeActive(m: Message): boolean {
   return !!q.help.case && q.help.state === "looking" && !q.help.pending && isCaseStillActive(q, q.help.case)
 }
 
-/** Closes any open wake notes for a quest that are not currently being read by the God. */
 export function clearQuestHelp(questId: string) {
   const q = get("quest", questId)
   const p = q ? get("project", q.project) : undefined
@@ -95,7 +88,6 @@ export function clearQuestHelp(questId: string) {
   }
 }
 
-/** Formats an owner's answer to a God question when stored in `q.words` via `add()`. */
 export function formatOwnerAnswer(question: string, answer: string): string {
   const q = oneLine(question)
   const a = answer.trim()
@@ -128,7 +120,6 @@ function blockedFallbackQuestion(q: Pick<Quest, "n" | "title">, rawWhy: string):
   return `${prefix}${shortWhy}${sep}${tail}`
 }
 
-/** After 3 misses or a wake note closed without a fix, Ichor asks the owner (stuck) or lets a slow step go on. */
 export function fallbackAsk(questId: string, wakeN: number) {
   const q = get("quest", questId) as Kept | undefined
   if (!q || !q.help || q.help.n !== wakeN || q.help.state !== "looking") return
@@ -168,7 +159,7 @@ export function fallbackAsk(questId: string, wakeN: number) {
     ?? cutWord(hide(`Quest ${q.n} "${title}" is stuck: ${plainCause[cause]}. ${RETRY_CHOICE}`), QUESTION_MAX)
   if (reviewStuckRepair(q, question) || get("quest", q.id) !== q) return
   logRepeatCause({ project: q.project, n: q.n, source: "fallback-ask", cause, key, attempts, total: q.help.total, missed: note?.missed, outcome: "ask" })
-  // Save the chat message first so push.ts sees it and emits exactly one notification.
+
   saveFixChat(p, q, wakeN, question, true)
   if (get("quest", q.id) !== q) return
   const nextHelp: QuestHelp = {
@@ -216,11 +207,10 @@ function resumeAfterWait(q: Kept) {
   })
 }
 
-/** One small, restart-safe step for a stuck quest, called from `tick()`. */
 export function stuckTick(q: Quest): void {
   if (!stuckHelp.on || automationPaused || manualOnly) return
   let cur = get("quest", q.id) as Kept | undefined
-  // What is live and broken waits for the owner, not for the God.
+
   if (!cur || cur.project !== q.project || cur.state !== "stuck" || cur.broke) return
   const p = get("project", cur.project)
   if (!p || p.archived) return
@@ -240,7 +230,7 @@ export function stuckTick(q: Quest): void {
     const note = get("message", id)
     if ((!note || cur.left) && !repairBlocked(cur) && technicalRecovery(cur)) return
     if (!note) {
-      // A crash can leave the investigation saved without its wake note.
+
       if (help.tried?.some(t => t.n === wake && t.do === "investigate")) {
         openInvestigation(cur)
         return
@@ -309,8 +299,7 @@ export function stuckTick(q: Quest): void {
   }
 
   if (!help.question || repairBlocked(cur)) return
-  // Only reconstruct Ichor's own former capacity question. A server becoming
-  // available is not an owner decision and never grants an approval.
+
   const asked = help.question, quest = cur
   const capacity = [wakeReason.room, wakeReason.measuring].some(why => asked === blockedFallbackQuestion(quest, why))
   if (!capacity) {

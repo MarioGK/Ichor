@@ -21,14 +21,11 @@ export function ownPlan(found: PlanDraft, me: User, available: string[]) {
     found.projects.every(id => available.includes(id)) && (me.role === "owner" || found.projects.length === 1)
 }
 
-// The directory preview can be out of date by the time the person taps it.
-// The signed-in read, not a cached question or a status, identifies the draft.
 export function canResumePlan(found: PlanDraft, me: User, project: string, resumeId: string, active: string[]) {
   return /^[a-f0-9]{24}$/.test(resumeId) && found.id === resumeId && ownPlan(found, me, active) &&
     found.projects.includes(project) && !!found.turns?.length && !found.quests
 }
 
-// Discard the entire editor, including pending reads, at each access or connection boundary.
 export function ResumePlan(props: Props) {
   const { me, project, resumeId, close } = props
   const live = useLiveSlice(s => ({ me: s.me, project: s.project, state: s.state, hellos: s.hellos }))
@@ -55,7 +52,7 @@ function ReadPlan({ me, project, resumeId, close, active, children }: Props & { 
       else setFailed(true)
     }).catch(() => { if (!gone) setFailed(true) })
     return () => { gone = true }
-  }, [failed]) // The key above binds this read to a single reader, scope and hello.
+  }, [failed])
   if (plan) return children(plan)
   return <Sheet open title="Continue your plan" onClose={close}>
     {failed ? <>

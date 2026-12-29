@@ -24,7 +24,6 @@ function requestKey(server: Server, project: Project, repo?: string | WorkspaceR
     project.id, target.id, target.url, target.branch, extra])
 }
 
-// Up to 4 concurrent read-only SQLite snapshots per physical host.
 async function fastRead(server: Server, project: Project, ms = fastBudget, repo?: string | WorkspaceRepo): Inventory {
   const limit = Math.min(fastBudget, ms)
   if (!(limit > 0)) return undefined
@@ -68,8 +67,6 @@ async function fastRead(server: Server, project: Project, ms = fastBudget, repo?
   }
 }
 
-// One CLI list per physical host when the fast SQLite snapshot is unavailable.
-// Queue up to 16 callers without spending their command budget in the queue.
 async function cliList(
   server: Server,
   project: Project,
@@ -92,8 +89,6 @@ async function cliList(
     if (!admitted) return
   }
 
-  // The transport can outlive its own timeout (e.g. a lost connection).
-  // Only the winner may supply rows or release this slot.
   const deadline = performance.now() + ms
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
@@ -145,7 +140,6 @@ export async function fastListAllRepos(
   const seen = new Map<string, t3.Listed>()
   for (const l of lists) for (const row of l!) {
     if (!row?.threadId) return
-    // Aliases can list the same checkout. A conflicting copy can be live.
     const prior = seen.get(row.threadId)
     if (prior && JSON.stringify(prior) !== JSON.stringify(row)) return
     seen.set(row.threadId, row)

@@ -1,10 +1,3 @@
-/**
- * Game-HUD chat components for a God (v2).
- * Thin barrel & coordinator re-exporting modular building blocks from `./chat/*`:
- *   GodHead, NeedsBar, OffscreenNeedsBar, DayMark, Message, StateLine,
- *   TodoChangeLine, TodoWakeLine, QuestLine, QuestLineView, Working,
- *   Attachment, StreamRows, buildChatStream, useOffscreenGold, Chat
- */
 import { memo, useEffect, useMemo, useState } from "react"
 import { settlesAsk } from "../../needs.ts"
 import { outputLead } from "../../output-format.ts"
@@ -100,7 +93,6 @@ export type MessageProps = {
   defaultExpanded?: boolean
   onAnswerQuestion?: (questId: string, questionId: string, text: string) => boolean
   onReplyAsk?: (m: MessageDoc) => void
-  /** Puts a marked picture on the message being written. */
   onMark?: (file: File) => true | string | Promise<true | string>
   onOpenReply?: (re: ReplyRef, viaKeyboard?: boolean) => void
 }

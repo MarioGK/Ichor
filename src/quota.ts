@@ -1,7 +1,3 @@
-/**
- * The client of the quota gateway (quota.mariogk.com). The owner sees that page itself, in a frame; Ichor reads there only how much is left,
- * for the members and for the one line above the frame. Its login and its session never leave the server.
- */
 import { randomBytes } from "node:crypto"
 import { chmodSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { session, tooMany } from "./auth.ts"
@@ -17,13 +13,10 @@ import type { Tier } from "./types.ts"
 
 const LOGIN = `${home}/quota-login.json`, LAST = `${home}/quota-last.json`
 const MOST = 4 * 1024 * 1024
-/** Where the page of the quota is. Only the owner's page may show it in a frame, and only the owner is told. */
 export const quotaPage = new URL(process.env.QUOTA_URL?.trim() || "https://quota.mariogk.com").origin
 
 class Refused extends Error {}
 class Away extends Error {}
-
-// --- What is kept: the login, and the last numbers ---
 
 type Login = { user: string; password: string }
 type Kept = { at?: number; tried?: number; accounts: Account[] }
@@ -40,7 +33,6 @@ function keptLogin(): Login | undefined {
   const { user, password } = kept(LOGIN)
   return typeof user === "string" && typeof password === "string" && user && password ? { user, password } : undefined
 }
-/** Numbers of an Ichor from before stand in another form. They are read anew. */
 function keptNumbers(): Kept {
   const k = kept(LAST), fits = (r: unknown): r is Room => ["left", "reset", "hours"].every(f => Number.isFinite(json(r)[f]))
   const accounts = (Array.isArray(k.accounts) ? k.accounts as Account[] : []).filter(a => typeof a?.key === "string" && PROVIDERS.includes(a.provider) && (fits(a.now) || fits(a.week)))
@@ -50,27 +42,21 @@ function keptNumbers(): Kept {
 
 let login = keptLogin(), numbers = keptNumbers()
 let cookie = "", refused = false, reading: Promise<void> | undefined, entering: Promise<string> | undefined
-/** Counts the logins that the owner has given, so that nothing of an older one is kept. */
 let turn = 0
 
-/** Set by quota-live.ts: told on each change. */
 export const live = { changed: () => {} }
 export const quotaNow = () => ({ ...numbers, reads: !!login && !refused })
 export const forMember = () => memberQuota(numbers.accounts, numbers.at)
 
 const TIERS: Tier[] = ["god", "leader", "party", "judge", "helper"]
-/** What Ichor knows and the page of the quota does not say: which of the models it works with have reached their limit, and what ends too early. */
 export function forOwner(now = Date.now()): OwnerLine {
   const used = new Set(all("project").filter(p => !p.archived).flatMap(p => TIERS.flatMap(t => allowedFor(p, t))).map(m => splitModel(m).key))
   const spent = [...limited].filter(([m, until]) => until > now && used.has(splitModel(m).key)).map(([m, until]) => ({ name: label(m, modelList().models) || m, until })).sort((a, b) => a.until - b.until)
-  // Counted from the reading itself, so that it is the same for every page. Old numbers say nothing about the pace.
   const out = numbers.at !== undefined && now - numbers.at < 30 * 60_000 ? runsOut(numbers.accounts, numbers.at) : undefined
   const { reads } = quotaNow()
   const last = reads ? undefined : forMember()
   return { reads, spent, ...(out && { out }), ...(last?.models.length && { last }) }
 }
-
-// --- Asking the gateway: no other host, a time and a size for every answer ---
 
 async function ask(path: string, x: { body?: object; cookie?: string; ms?: number } = {}): Promise<{ status: number; body: string; headers: Headers }> {
   const most = Number(process.env.QUOTA_TIMEOUT_MS) || Infinity
@@ -86,7 +72,6 @@ async function ask(path: string, x: { body?: object; cookie?: string; ms?: numbe
       if ((size += p.value.byteLength) > MOST) { void reader?.cancel(); throw new Away("too large") }
       parts.push(p.value)
     }
-    // Who is not signed in is sent to the login. It never follows to anywhere.
     const out = r.status >= 300 && r.status < 400
     if (out && r.headers.get("location") !== "/login") throw new Away("sent away")
     return { status: out ? 401 : r.status, body: Buffer.concat(parts).toString(), headers: r.headers }
@@ -101,7 +86,6 @@ async function enter({ user, password }: Login) {
   if (r.status !== 200 || !c) throw new Away("no session")
   return c
 }
-/** A new session, once for all that ask at the same time: ten wrong tries close the door of the gateway. */
 function inside(old = "") {
   if (!login || refused) throw new Refused("no login")
   if (cookie && cookie !== old) return cookie
@@ -123,7 +107,6 @@ async function provider(x: Ask) {
 }
 const numbersOf = async (a: Listed) => a.provider === "zai" ? glm(await answer("/v0/zai/quota")) : readAccount(a, provider)
 
-/** Reads every account now, or waits for the reading that runs already. An account that does not answer keeps its last numbers. */
 export function readQuota(): Promise<void> {
   if (reading) return reading
   if (!login || refused) return Promise.resolve()
@@ -152,9 +135,6 @@ export function readQuota(): Promise<void> {
   return reading = work
 }
 
-// --- The page of the owner, and what a member may ask ---
-
-/** Whether the rules that the quota page sends let Ichor's page show it in a frame. */
 export function mayShow(headers: Headers, ichor: string): boolean {
   const rule = headers.get("content-security-policy")?.split(";").map(d => d.trim().split(/\s+/)).find(d => d[0]?.toLowerCase() === "frame-ancestors")
   return rule ? rule.includes(ichor) || rule.includes("*") : !headers.has("x-frame-options")
@@ -167,7 +147,6 @@ export async function route(r: Request, action: string, sameOrigin: boolean, sto
   if (!me) return no(401, "Sign in first.")
   if (tooMany(`quota ${action} ${me.id}`, action ? 10 : 120)) return no(429, "That was too much at once. Wait a moment.")
   if (!me.owner) {
-    // A member of a God sees how much is left, as Ichor read it last. They cause no reading, and get no account and no address.
     return action === "" && r.method === "GET" && isMember(me) ? Response.json(forMember()) : no(403, "Only the owner can do that.")
   }
   if (action === "" && r.method === "GET") {
@@ -175,7 +154,6 @@ export async function route(r: Request, action: string, sameOrigin: boolean, sto
     const why = page?.status !== 200 ? "away" : mayShow(page.headers, ichor) ? undefined : "refused"
     return Response.json({ url: `${quotaPage}/`, ...(why && { why }), line: forOwner() } satisfies OwnerQuota)
   }
-  // The login with which Ichor itself reads the numbers. It is asked for only when the old one does not work any more.
   if (action !== "login" || r.method !== "POST") return no(404, "Nothing here.")
   if (!sameOrigin) return no(403, "Wrong origin.")
   if (stopping) return no(503, "Ichor is restarting.")

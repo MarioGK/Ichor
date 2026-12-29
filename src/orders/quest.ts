@@ -1,4 +1,3 @@
-/** Orders of the page: quest. */
 import { allow } from "../allow.ts"
 import { id, no, text, one, opt, model, quest, WHAT } from "../asked.ts"
 import type { Me } from "../auth.ts"
@@ -75,7 +74,6 @@ function current(name: "quest" | "quest.model" | "quest.retryPreview", x: Record
     return retryPreview(p, q, tasks, shown, titles, me.id, into, planWait(q))
   }
   if (x.confirmation !== undefined) {
-    // Older help cards confirm the quest and identify the exact question below.
     const helpCard = x.helpWake !== undefined && x.helpQuestion !== undefined
     const reviewed = x.what !== "again" || helpCard
     const shown = reviewed && view(me, "quest", q)
@@ -106,7 +104,6 @@ export const orders = {
       || (what === "model" && !q.wants)
       || (what === "again" && q.state !== "stuck" && q.state !== "stopped" && !recovery)) no(stale)
 
-    // A late reply must never become a new instruction on a quest that already moved on.
     if (x.helpWake !== undefined || x.helpQuestion !== undefined) {
       const h = q.help
       if (!me.owner || h?.state !== "asked" || !h.question || h.n !== x.helpWake || h.question !== x.helpQuestion

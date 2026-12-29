@@ -1,12 +1,7 @@
 #!/bin/bash
-# Starts in the container as root, hands the data and copies of the secrets to the user `bun`, and keeps the follower running:
-# the one of the live version, or the one of the image when that one does not hold.
 set -u
 umask 077
-# The network of Apple's `container` passes joined packets on unsplit, and Cloudflare resets a connection that sends more than 1400 bytes at once.
-# So Linux splits them itself. Only this script may change the network: Ichor starts without that right.
 ethtool -K eth0 tso off || echo "Packets may be too large: tso stays on." >&2
-# SSH looks in the home folder that the system knows, not in $HOME.
 mkdir -p /home/bun/.ssh /data/home /data/releases /dev/shm/ichor
 cp /secrets/* /dev/shm/ichor/
 cp /secrets/ssh_key /home/bun/.ssh/id_ed25519 && cp /secrets/known_hosts /home/bun/.ssh/known_hosts

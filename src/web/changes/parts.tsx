@@ -1,6 +1,3 @@
-/**
- * Small shared UI parts for the changes view: forged icons and before/after image diff panels.
- */
 import { useEffect, useState } from "react"
 import { Button } from "../game/kit.tsx"
 import { Icon, type IconName } from "../icons.tsx"

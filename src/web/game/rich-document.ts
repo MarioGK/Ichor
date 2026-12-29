@@ -1,7 +1,3 @@
-/** Build a static srcdoc. The input is parsed only in an inert template, never
- * inserted into the page. Rebuild from known tags, escaped text and a small
- * set of presentation attributes. The opaque sandbox and CSP are independent
- * of the filter, including for CSS resource loads. */
 const tags = new Set((
   "article aside main header footer section div span p h1 h2 h3 h4 h5 h6 " +
   "br hr wbr b strong i em del s u small sup sub mark code pre kbd samp blockquote q time " +
@@ -19,8 +15,6 @@ const vectors = new Set((
 const voidTags = new Set(["br", "wbr", "hr", "col"])
 const escape = (s: string) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;")
 
-// No URL-valued CSS, escaped identifiers or external sheets, even before CSP.
-// Keep ordinary inline styles and responsive @media rules.
 function presentation(css: string) {
   const value = css.replace(/\/\*[\s\S]*?\*\//g, "")
   return /[<\\]|@(?!media\b)|(?:url|src|image|image-set|cross-fade|paint|expression)\s*\(/i.test(value) ? "" : value

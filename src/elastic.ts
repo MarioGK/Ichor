@@ -1,12 +1,3 @@
-/**
- * Rented machines at Agent 37. Adaptive scheduling can warm a sleeping machine for upcoming tests. Only queued work
- * makes a new one, within the limits of money. An idle machine saves its work and sleeps, and it is deleted much later, only when the
- * work is saved. Every step is written down in the Server document, so a restart goes on.
- *
- * Each workspace has a lane of its own: its steps, its count of money, its limits and its trouble hold up nobody else.
- * What belongs to an account at Agent 37, the wallet and the list of machines, is looked at for each key. A machine is
- * only ever touched with the key it was made with.
- */
 import { readFileSync } from "node:fs"
 import { waitUpTo } from "./wait-up-to.ts"
 import { refreshRental } from "./catalog.ts"
@@ -47,7 +38,6 @@ import type { Project, Server, Settings } from "./types.ts"
 
 export { defaults } from "./rent-money.ts"
 
-/** Marks the machines of this Ichor at Agent 37. Two installations on one account need two names. Others are never touched. */
 const NAME = process.env.ICHOR_RENT_NAME || "ichor-rent"
 
 type Obj = Record<string, unknown>
@@ -90,39 +80,27 @@ const readList = async (k: a37.KeyId) => checkedList(await a37.list(k))
 const readBilling = async (k: a37.KeyId, interactive = false) => checkedBilling(await a37.billing(k, interactive))
 const readUsage = async (k: a37.KeyId, from: string, to: string) => checkedUsage(await a37.usage(k, from, to))
 const TICK_MS = 2_000
-/** A new or woken machine has this long to supply its first usable load. */
 const SETTLE_MS = 90_000
-/** An owned worker whose reading is late has three rounds of measuring to answer before a machine is paid for. */
 const OWN_MS = 15_000
 const RETRY_MS = 5 * 60_000
 const PING_MS = 8 * 60_000
-/** Below this part of its cores a machine is not worth its money. */
 const LITTLE = 0.1
-/** So full the others may become when one machine is given up. Above it the next test would order one again. */
 const FITS = 0.75
 const AGENT_WAIT_MS = 30_000
-/** How long a machine can stay awake while Ichor is away: it sleeps by itself after this. */
 const ALONE_MS = 15 * 60_000
-/** An order whose answer was lost can still make a machine for a while. Until then it counts as one. */
 const LATE_MS = 10 * 60_000
 
 type Machine = Server & { rented: NonNullable<Server["rented"]> }
 const machines = () => all("server").filter((s): s is Machine => !!s.rented)
 const awake = (s: Machine) => s.rented.state === "awake" || s.rented.state === "making"
-/** Agents at work there. A quest that waits for the owner keeps no machine awake, its thread wakes it later. */
 const busyRuns = (id: string) => running(id).filter(r => !all("quest").some(q => (q.state === "asking" || q.state === "push?" || q.state === "going") && q.leader?.thread === r.thread))
-/** Open agent questions or unsent answers on this server keep an asleep rented machine from being deleted. */
 const hasOpenQuestions = (id: string) => all("quest").some(q =>
   q.state !== "delivered" && q.state !== "stopped"
   && (q.questions ?? []).some(x => (x.state === "open" || (x.state === "answered" && !x.sent)) && x.server === id),
 )
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 300)
-// Rebuilt once per tick. This only protects already awake machines. A
-// saved test or a fresh lock report never requests or wakes a rental.
 const proving = new Set<string>()
-/** Whether somebody needs it awake: an agent, a test, or the preparing of its tools. */
 const inUse = (id: string) => hasReservation(id) || consoleBusy(id) || busyRuns(id).length > 0 || shopBusy(id) || proving.has(id) || fitting.has(id)
-/** It was made with a key that its workspace no longer uses: it finishes what it has, and is then ended. */
 const outdated = (s: Machine) => s.rented.key !== keyNow(s.rented.project).id
 
 function change(id: string, c: Partial<Server>, r: Partial<Machine["rented"]> = {}) {
@@ -130,13 +108,9 @@ function change(id: string, c: Partial<Server>, r: Partial<Machine["rented"]> = 
   if (s?.rented) save("server", { ...s, ...c, rented: { ...s.rented, ...r } })
 }
 
-// --- Lanes ---
-
 type Lane = {
-  /** The id of the workspace, or "" for machines from before each had one. */
   id: string
   busy?: Promise<void>
-  /** Counts the steps, to see whether one happened while a list was on its way. */
   steps: number
   failed: number; problem?: string
   refused?: { spent: Spent; instance: string }
@@ -153,26 +127,20 @@ function lane(id = ""): Lane {
 const inLane = (id: string) => machines().filter(s => (s.rented.project ?? "") === id)
 const laneIds = () => [...new Set([...machines().map(s => s.rented.project ?? ""), ...all("project").filter(p => !p.archived).map(p => p.id)])]
 
-// --- Money ---
-
-/** What a machine has. It is in its document, so that the count is right from the first moment after a restart. */
 const size = (s: Machine): Size => s.rented.size ?? rentOf(s.rented.project)
 const wish = (project: string | undefined): Size => { const { type = "default", cpu, memory_gb, disk_gb } = rentOf(project); return { type, cpu, memory_gb, disk_gb } }
-/** Use the small overflow size beside an awake machine, or when it alone fits the account. */
 function nextSize(project: string | undefined, k: a37.KeyId): Size {
   const w = wish(project), limit = account(k).wallet?.memory_limit_gb
   if (w.memory_gb <= MORE.memory_gb) return w
   return (typeof limit === "number" && limit >= MORE.memory_gb && limit < w.memory_gb) ||
     machines().some(s => awake(s) && s.rented.key === k) ? MORE : w
 }
-/** What Agent 37 says it has. A type that Ichor does not know is kept as it is: it counts as the dearest. */
 const real = (i: a37.Instance): Size | undefined => i.resources && { type: (i.type ?? "default") as Size["type"], cpu: i.resources.cpu, memory_gb: i.resources.memory, disk_gb: i.resources.disk }
 
 type Count = { day: number; month: number }
 const ledger = { at: 0, of: new Map<string, Count>() }
 const counted = (id: string) => { let c = ledger.of.get(id); if (!c) ledger.of.set(id, c = { day: 0, month: 0 }); return c }
 const sum = () => [...ledger.of.values()].reduce((a, c) => ({ day: a.day + c.day, month: a.month + c.month }), { day: 0, month: 0 })
-/** Ids that were Ichor's and the lane that paid for them, to find their part in the bill of Agent 37. */
 const mine = new Map<string, string>()
 const date = (at: number) => new Date(at).toISOString().slice(0, 10)
 
@@ -180,20 +148,16 @@ function remember() {
   const { rent_state: old, rents = {} } = settings()
   ledger.at = old?.at ?? Date.now()
   for (const [id, r] of Object.entries(rents)) if (r.state) ledger.of.set(id, { day: r.state.day_usd, month: r.state.month_usd })
-  // What was counted before each workspace had its own count belongs to none.
   const before = old?.before ?? (Object.values(rents).some(r => r.state) ? undefined : old)
   if (before) ledger.of.set("", { day: before.day_usd, month: before.month_usd })
 }
-/** Counts the minutes since the last look. After a time away a machine was awake only until it fell asleep by itself. */
 function count(now = Date.now()) {
   if (!ledger.at) remember()
   if (date(now) !== date(ledger.at)) for (const c of ledger.of.values()) c.day = 0
   if (date(now).slice(0, 7) !== date(ledger.at).slice(0, 7)) for (const c of ledger.of.values()) c.month = 0
-  // Only the part of the gap that falls into today counts for today.
   const gap = Math.max(0, now - ledger.at), today = Math.min(gap, now % 86_400_000)
   for (const s of machines()) {
     const c = counted(s.rented.project ?? "")
-    // One that is being made counts too: the answer can come late, and it costs from its own first minute.
     if (s.rented.instance) mine.set(s.rented.instance, s.rented.project ?? "")
     const up = awake(s) ? Math.min(gap, ALONE_MS) : 0
     const cost = (up * hourly(size(s)) + (gap - up) * hourly(size(s), true)) / 3_600_000
@@ -203,9 +167,7 @@ function count(now = Date.now()) {
   ledger.at = now
 }
 
-/** Decides `rent_state.why` and `rent_state.owner`: what concerns every workspace. */
 export function rentStatus(x: {
-  /** Whether there is a key for everybody who needs the shared one. */
   hasKey: boolean
   rentOn: boolean
   halted?: boolean
@@ -225,32 +187,27 @@ export function rentStatus(x: {
 }
 
 const costs = (sizes: Size[], minutes: number) => sizes.reduce((n, s) => n + hourly(s) * minutes / 60, 0)
-/** Why the limits of a workspace, or of all together, do not allow this for some minutes more. */
 function over(id: string, more: Size[], minutes: number): Spent | undefined {
   const { day_usd, month_usd } = rentOf(id)
   return limitOf({ ...counted(id), more: costs([...inLane(id).filter(awake).map(size), ...more], minutes), day_usd, month_usd })
     ?? limitOf({ ...sum(), more: costs([...machines().filter(awake).map(size), ...more], minutes), ...together() }, true)
 }
 
-/** Each account at Agent 37 as its key shows it. */
-type Account = { wallet?: a37.Billing; looked: number; compared: number; looking: boolean; /** Agent 37 does not know the key. */ bad?: boolean; problem?: string }
+type Account = { wallet?: a37.Billing; looked: number; compared: number; looking: boolean;  bad?: boolean; problem?: string }
 const accounts = new Map<a37.KeyId, Account>()
 const account = (k: a37.KeyId) => { let a = accounts.get(k); if (!a) accounts.set(k, a = { looked: 0, compared: 0, looking: false }); return a }
 const refuses = (e: unknown) => e instanceof a37.Refused && (e.status === 401 || e.status === 403)
-/** A server failure can arrive after the order was accepted. Keep its idempotency record until reconciliation. */
 const orderRejected = (e: unknown) => e instanceof a37.Refused &&
   ([400, 401, 403, 404, 405, 422, 429].includes(e.status) || (e.status === 409 && e.code === "instance_limit_reached"))
 const REFUSED = "Agent 37 does not know the key of this workspace any more. Enter a new one, or go back to the shared key."
 const PAST_DUE = "The account at Agent 37 is past due."
 
-/** Why no machine may be woken or made: the limits, or the account. `s` is the one to wake, nothing for a new one. */
 function checkBarred(id: string, k: a37.KeyId, s: Machine | undefined, b: a37.Billing): Spent | undefined {
   const next = s ? size(s) : id === TRIAL ? MORE : nextSize(id, k), all_ = k === undefined ? { shared: true } : {}
   const limit = over(id, [next], rentOf(id).idle_min + 5)
   if (limit) return limit
   if (b.past_due) return { why: PAST_DUE, owner: true, ...all_ }
   if (b.balance_usd < hourly(next) * 24) return { why: `The balance at Agent 37 (${b.balance_usd.toFixed(2)} USD) does not cover one day of a machine.`, owner: true, ...all_ }
-  // The first machine is held back only by the limits, each further one also by the time of the day.
   const others = machines().filter(o => awake(o) && o.id !== s?.id)
   if (others.length) {
     const early = tooEarly({ ...sum(), more: hourly(next) + costs(others.map(size), 60), ...together() })
@@ -262,10 +219,8 @@ function checkBarred(id: string, k: a37.KeyId, s: Machine | undefined, b: a37.Bi
   }
 }
 
-/** What Agent 37 counted itself wins when it is more. Their numbers can be two hours late. */
 async function compare(k: a37.KeyId) {
   const today = date(Date.now())
-  // Validate both bills before changing the ledger, so one partial reply cannot poison a cap.
   const day = await readUsage(k, today, today)
   const month = await readUsage(k, `${today.slice(0, 7)}-01`, today)
   for (const [usage, part] of [[day, "day"], [month, "month"]] as const) {
@@ -281,7 +236,6 @@ async function compare(k: a37.KeyId) {
 const stripNums = (s?: string) => (s ?? "").replace(/\d+(?:[.,]\d+)?/g, "").replace(/\s+/g, " ").trim().toLowerCase()
 const utcMonth = (at: number) => new Date(Number.isFinite(at) ? at : 0).toISOString().slice(0, 7)
 
-/** When the current owner-blocking rent condition began; resets once cleared, reason changes, or a new month begins for a month limit. */
 export function rentSince(
   prev: { at: number; why?: string; owner?: boolean; since?: number } | undefined,
   next: { at: number; why?: string; owner?: boolean },
@@ -297,7 +251,6 @@ export function rentSince(
   return next.at
 }
 
-/** Why the repositories cannot be reached. A dead key stops every workspace, so it is said at once and not only when work waits. */
 function unreachable(waiting: Project[]): Spent | undefined {
   const dead = all("project").filter(p => !p.archived).map(reach).find(r => r?.dead)
   if (dead) return { why: dead.why!, owner: true }
@@ -307,12 +260,10 @@ function unreachable(waiting: Project[]): Spent | undefined {
   }
 }
 let halted: boolean | undefined
-/** Go authorizes new work. A reply from before Stop must never reopen an old order. */
 let stops = 0
 let written = ""
 let writtenAt = 0
 const usd6 = (n: number) => +n.toFixed(6)
-/** Writes down what was spent and why nothing goes on, for all and for each workspace. */
 function tell(reason: string | undefined, owner = false) {
   const cur = settings(), at = ledger.at || Date.now(), total = sum()
   const since = rentSince(cur.rent_state, { at, why: reason, owner })
@@ -343,27 +294,21 @@ function tell(reason: string | undefined, owner = false) {
     } }
   }
   const print = JSON.stringify([x.balance_usd?.toFixed(2), x.day_usd.toFixed(3), x.month_usd.toFixed(3), x.why, x.halted, x.owner, x.since, ...Object.entries(rents).map(([id, r]) => [id, r.state && { ...r.state, at: 0, day_usd: r.state.day_usd.toFixed(3), month_usd: r.state.month_usd.toFixed(3), balance_usd: r.state.balance_usd?.toFixed(2) }])])
-  // A write every two seconds would be noise, but the count must survive a restart.
   if (print === written && !(machines().length && Date.now() - writtenAt > 60_000)) return
   written = print
   writtenAt = Date.now()
   save("settings", { ...cur, rent_state: x, ...(Object.keys(rents).length && { rents }) })
 }
-/** What concerns only this workspace. What concerns all is said once, in `rent_state`. */
 function laneStatus(id: string): { why?: string; owner: boolean } {
   const l = lanes.get(id), k = keyNow(id), r = rentOf(id)
   if (!l || halted || !r.on) return { owner: false }
   if (k.own && account(k.id).bad) return { why: REFUSED, owner: true }
   const s = l.spent ?? l.refused?.spent
   if (s && !s.shared) return { why: s.why, owner: s.owner }
-  // While another machine of this workspace works, one that failed holds up nobody.
   const works = inLane(id).some(s => s.on && s.rented.state === "awake")
   return { why: (works ? undefined : l.problem) ?? (k.own ? account(k.id).problem : undefined), owner: false }
 }
 
-// --- A new machine ---
-
-/** What Ichor itself needs, to lend it to the machines through the relay. */
 const NEEDS = { MODEL_URL: "the address of your model proxy", MODEL_KEY: "the key of your model proxy" }
 const missing = () => {
   const lacking = Object.entries(NEEDS).filter(([name]) => !secret(name)).map(([name, what]) => `${what} (${name})`)
@@ -380,11 +325,6 @@ const BUN_VERSION = (() => {
   return "1.5.0"
 })()
 
-/**
- * Makes a machine ready, and does it again after each wake: a fresh boot has lost the running programs. The base image
- * is Debian 12 with Node 24, git and curl; the user `node` has no root, so everything goes into the home folder.
- * No key of the owner comes here: models and GitHub are reached through the relay of Ichor, with the machine's token.
- */
 export const SETUP = bootstrap(BUN_VERSION)
 
 const INSTALL_AGENT = `set -eo pipefail
@@ -398,7 +338,6 @@ function noteAgent(serverId: string, why: string) {
   save("server", { ...s, agent: { joined: s.agent?.joined ?? 0, ...s.agent, connected: agents.connected(serverId), why } })
 }
 
-/** Installs or restarts the Ichor agent on a rented machine; falls back to Agent 37 exec with a plain note if it cannot connect. */
 async function attachAgent(serverId: string, instance: string, opts: Timing) {
   if (agents.connected(serverId)) return
   const waitMs = opts.agentWaitMs ?? AGENT_WAIT_MS
@@ -421,7 +360,6 @@ async function attachAgent(serverId: string, instance: string, opts: Timing) {
   }
 }
 
-/** A cold library is not an empty selection. Retry once on failure or a decision during delivery. */
 async function bringSkills(serverId: string) {
   for (let attempt = 0; !halted; attempt++) {
     try {
@@ -446,15 +384,12 @@ async function bringSkills(serverId: string) {
   }
 }
 
-/** Only the machine registered to this server may receive the one short-lived relay credential. */
 function ownsTarget(s: Machine, instance: a37.Instance) {
   const m = instance.metadata
-  // The key used to fetch this inventory may have been rotated on the same account.
   return instance.status === "running" && m?.ichor === NAME && m.server === s.id && m.project === s.rented.project
 }
 
 function setupFailure(err: string): never {
-  // Never relay command output or transport errors verbatim. They may echo an input credential.
   if (/^@tools$/m.test(err)) throw new Error("A new rented machine could not install its programs, three times. It was given back, and Ichor orders another one by itself.")
   const status = err.match(/\(HTTP (\d{3})\)/)?.[1]
   if (status) throw new Error(`The machine could not reach the model relay (HTTP ${status}).`)
@@ -482,7 +417,6 @@ async function setup(serverId: string, found: a37.Instance) {
   const receipts = probe.out.match(/^@ichor-tools.*$/gm)
   const receipt = receipts?.length === 1 && /^@ichor-tools 1 ([a-f0-9-]{36}) (image|legacy|installed) (cached|checked) ([a-f0-9]{64})$/.exec(receipts[0]!)
   if (!receipt || receipt[1] !== challenge) throw new Error("The rented machine returned an invalid tools receipt.")
-  // A cold install can take minutes. Check the provider's current identity again before granting access.
   const target = (await readList(s.rented.key)).find(i => i.id === instance)
   if (!target || !ownsTarget(s, target)) throw new Error("The rented machine did not match this workspace.")
   recheck()
@@ -499,13 +433,11 @@ async function setup(serverId: string, found: a37.Instance) {
   }
 }
 
-/** The same browser as on our servers, and the same fonts: pages are measured to the pixel. This version of Playwright brings build 1243. */
 const PLAYWRIGHT = "playwright@1.63.0", BUILD = "1243"
 const FONTS = `[ ! -d /opt/fonts ] || exit 0
 mkdir -p ~/.config/fontconfig ~/.local/share/fonts && cp -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ~/.local/share/fonts/ || exit 1
 echo '<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd"><fontconfig><selectfont><rejectfont><glob>/usr/share/fonts/*</glob></rejectfont></selectfont></fontconfig>' > ~/.config/fontconfig/fonts.conf
 fc-cache -f >/dev/null 2>&1; [ "$(fc-match -f '%{file}' monospace)" = "$HOME/.local/share/fonts/DejaVuSans.ttf" ]`
-// The image cache can be read-only. Repair into the user's cache and check both.
 const BROWSERS = `for cache in "\${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}" "$HOME/.cache/ms-playwright"; do
   b=$(ls -d "$cache"/chromium_headless_shell-${BUILD}/chrome*/*headless?shell 2>/dev/null | tail -1)
   [ -n "$b" ] && "$b" --version || continue
@@ -514,17 +446,14 @@ const BROWSERS = `for cache in "\${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-pla
   done
 done
 echo "Chromium or headless WebKit not found" >&2; exit 1`
-/** One look at a verified image while its agent starts, so that its workshop opens together with the machine. */
 function workshopReady(s: Machine): Promise<boolean> | undefined {
   if (!s.rented.from || s.rented.from === PLAIN || rentOf(s.rented.project).use === "write") return
-  // A command that is sent again must not wake a machine that was put to sleep meanwhile.
   const recheck = () => {
     const now = get("server", s.id)
     if (!now || rentalIdentity(now) !== rentalIdentity(s) || !awake(now as Machine)) throw new Error("The rented machine changed during setup.")
   }
   return a37.exec(s.rented.instance, `(\n${BROWSERS}\n) && (\n${FONTS}\n)`, {}, "", 60_000, recheck).then(r => r.ok, () => false)
 }
-/** Match the Chromium and headless WebKit supplied by deploy/rent/Dockerfile, including on older images. */
 async function tools(s: Machine, ready?: Promise<boolean>) {
   const works = () => a37.exec(s.rented.instance, BROWSERS, {}, "", 60_000)
   const open = () => { if (get("server", s.id)?.rented?.state === "awake") change(s.id, {}, { shop: true }) }
@@ -540,9 +469,7 @@ async function tools(s: Machine, ready?: Promise<boolean>) {
   open()
 }
 const fitting = new Set<string>()
-/** When each was last begun, so that one that fails is not tried without end. */
 const fitted = new Map<string, number>()
-/** Makes it a workshop while agents may already write there. */
 function fitOut(id: string, ready?: Promise<boolean>) {
   const s = get("server", id) as Machine | undefined
   if (!s || s.rented.shop || fitting.has(id) || rentOf(s.rented.project).use === "write") return
@@ -551,7 +478,6 @@ function fitOut(id: string, ready?: Promise<boolean>) {
   void tools(s, ready).catch(e => console.error("Agent 37:", why(e))).finally(() => fitting.delete(id))
 }
 
-/** Says in the log how long each part of a start took, because the owner pays for every second of it. */
 function clock(what: string) {
   const at = Date.now(), parts: string[] = []
   let last = at
@@ -559,7 +485,6 @@ function clock(what: string) {
 }
 
 async function started(key: a37.KeyId, instance: string) {
-  // Mostly it is there after a second. A computer that has not had the image yet fetches it first, for up to three minutes.
   for (const at = Date.now(); Date.now() - at < 300_000; await Bun.sleep(Date.now() - at < 10_000 ? 400 : 2_000)) {
     const found = (await readList(key)).find(i => i.id === instance)
     if (found?.status === "running") return found
@@ -568,8 +493,6 @@ async function started(key: a37.KeyId, instance: string) {
   throw new Error("The machine did not start.")
 }
 
-/** A create reply can be incomplete or refer to someone else's machine. Bind it only after an independent inventory match.
- * A lost or uncertain order stays pending for the existing metadata-based reconciliation after a restart. */
 async function ordered(serverId: string, key: a37.KeyId, instance: string) {
   const s = machines().find(x => x.id === serverId)
   if (!s || s.rented.key !== key || typeof instance !== "string" || !instance.trim()) throw new Error("The rental order could not be verified.")
@@ -580,8 +503,6 @@ async function ordered(serverId: string, key: a37.KeyId, instance: string) {
   return found
 }
 
-// --- Steps ---
-
 function retireMisses(l: Lane) {
   l.waitsSince = 0
   l.shopSince = l.forecastAt = undefined
@@ -589,7 +510,6 @@ function retireMisses(l: Lane) {
   forgetShopWaiting(l.id)
 }
 
-/** Backoff can outlive an owner's decision. Check the exact order before every paid HTTP retry. */
 function authorized(l: Lane, s: Machine, generation: number) {
   if (generation !== stops || halted || settings().rent_state?.halted || !rentOf(l.id).on ||
       !sameRental(s) || account(s.rented.key).wallet?.past_due || over(l.id, [], 2)) return false
@@ -600,8 +520,6 @@ const requireOrder = (l: Lane, s: Machine, generation: number) => () => {
   if (!authorized(l, s, generation)) throw new Error("The rental order was canceled.")
 }
 
-/** Creation and wake share one admission gate. A stop, key rotation or archive while setup was
- * running closes the original instance without publishing a worker slot. */
 async function prepare(l: Lane, s: Machine, found: a37.Instance, opts: Timing, time: ReturnType<typeof clock>, generation: number, made: boolean) {
   const current = () => authorized(l, s, generation)
   if (current()) await setup(s.id, found)
@@ -621,7 +539,6 @@ async function prepare(l: Lane, s: Machine, found: a37.Instance, opts: Timing, t
     return
   }
   time.end()
-  // The new worker has answered this batch. A fresh placement failure is needed for another lease.
   retireMisses(l)
   change(s.id, { on: true }, { state: "awake", why: undefined, ...(made && { made: Date.now() }) })
   void refreshRental(s.id).catch(() => console.warn("Agent 37: no T3 catalog from", s.id))
@@ -634,7 +551,6 @@ async function make(l: Lane, p: Project, opts: Timing) {
   const k = keyNow(p.id).id, generation = stops
   const want = nextSize(p.id, k), more = want === MORE
   const id = `a37-${crypto.randomUUID().slice(0, 6)}`
-  // Before it is ordered, so that whatever happens somebody knows whose it is and with which key.
   save("server", { id, ssh: null, on: false, rented: { instance: "", state: "making", made: Date.now(), project: p.id, size: want, from: template(k), ...(more && { more }), ...(k && { key: k }) } })
   let instance = ""
   try {
@@ -648,7 +564,6 @@ async function make(l: Lane, p: Project, opts: Timing) {
     time.part("order")
     await prepare(l, get("server", id) as Machine, found, opts, time, generation, true)
   } catch (e) {
-    // Nothing ran on it yet, so nothing is lost. A lost answer to the create is found again by comparing with the list.
     agents.revoke(id)
     if (instance) {
       relay.revoke(instance)
@@ -673,11 +588,8 @@ async function make(l: Lane, p: Project, opts: Timing) {
   }
 }
 
-/** Its machines belong to no workspace, and no work goes there. */
 const TRIAL = "image", TRIAL_MS = 20 * 60_000
-/** Whether this machine is from the image that waits for its test. */
 const testing = (s: Machine) => !!imageOf(s.rented.key).building
-/** A machine from this image does everything once, and is given back. */
 async function tryImage(k: a37.KeyId, from: string) {
   const l = lane(TRIAL), generation = stops
   if (l.busy || halted) throw new Error("another one is being tested.")
@@ -692,7 +604,6 @@ async function tryImage(k: a37.KeyId, from: string) {
   const work = (async () => {
     if (!left) save("server", { id, ssh: null, on: false, rented: { instance: "", state: "making", made: Date.now(), project: TRIAL, size: want, from, ...(k && { key: k }) } })
     try {
-      // The same name gives the same machine, so an order whose answer was lost makes no second one.
       const guard = requireOrder(l, get("server", id) as Machine, generation)
       const requested = left?.rented.instance || (await a37.create(k, { template: from, name: `${NAME}-${id}`, metadata: { ichor: NAME, server: id, project: TRIAL, ...(k && { key: k }) }, type: want.type, resources: { cpu: want.cpu, memory: want.memory_gb, disk: want.disk_gb }, auto_sleep: true, idle_timeout_seconds: ALONE_MS / 1000 }, `${NAME}-${id}`, guard).catch(e => {
         if (orderRejected(e)) remove("server", id)
@@ -717,22 +628,18 @@ async function tryImage(k: a37.KeyId, from: string) {
   return readTools(out)
 }
 
-/** Only the owner can request a single transition. Use the same queue and spending checks as automatic work. */
 export async function controlRental(id: string, action: "wake" | "sleep", expected?: Server["rentalRecovery"]) {
   const s = machines().find(m => m.id === id)
   const project = s?.rented.project
   if (!s || !project || project === TRIAL || !s.rented.instance) throw new Error("Choose a workspace machine.")
   if (action === "sleep") {
     if (s.rented.state !== "awake" || !s.on) throw new Error("This machine is no longer taking work.")
-    // Unlike automatic draining, new demand must not cancel the owner's request.
     a37.wanted.delete(s.rented.instance)
     retireMisses(lane(project))
     change(id, { on: false }, { drain: undefined })
     return
   }
   const l = lane(project), generation = stops
-  // An older disk with unsaved work can still be backed up at its own price.
-  // On the current image a confirmed offer does the same. The plain wake of an operator still opens that machine for work.
   const recovery = s.rented.why && (otherSize(s) || expected?.mode === "backup") ? "backup" : otherSize(s) ? "parked" : undefined
   const eligible = () => {
     if (expected) {
@@ -762,7 +669,6 @@ export async function controlRental(id: string, action: "wake" | "sleep", expect
   const lacking = missing()
   if (lacking) throw new Error(lacking)
   const wallet = await readBilling(s.rented.key, true)
-  // The owner may have stopped renting while the wallet was being checked.
   eligible()
   account(s.rented.key).wallet = wallet
   const no = checkBarred(project, s.rented.key, s, wallet)
@@ -775,7 +681,6 @@ async function startSleeping(l: Lane, s: Machine, opts: Timing, recovery?: "back
   const id = s.rented.instance, k = s.rented.key, generation = stops
   l.refused = undefined
   a37.wanted.delete(id)
-  // What it had before the sleep is over. The setup gives it a new token.
   relay.revoke(id)
   const wakeAt = Date.now()
   const modelRetryAt = Object.fromEntries(Object.entries(s.rented.modelRetryAt ?? {}).filter(([, until]) => until > wakeAt))
@@ -803,14 +708,11 @@ async function startSleeping(l: Lane, s: Machine, opts: Timing, recovery?: "back
       return
     }
     if (recovery === "backup") {
-      // Only the short-lived backup pass. No setup, model access or new work on the old image.
-      // Only a disk that no longer fits is kept for its owner afterwards. Any other one can be used again.
       change(s.id, { on: false }, { state: "awake", recovered: otherSize(s) || undefined })
       return rest(s.id, "force")
     }
     await prepare(l, starting, found, opts, time, generation, false)
   } catch (e) {
-    // Nothing woke, so the copy that was verified before this sleep is still the last word about its disk.
     if (e instanceof a37.NotStarted && sameRental(starting)) {
       change(s.id, { on: false }, { state: "asleep", sleepCycle, sleepProof, idle_since, shop, net: joined, answers: answered, recoveryUntil: undefined })
       throw e.reason
@@ -820,8 +722,6 @@ async function startSleeping(l: Lane, s: Machine, opts: Timing, recovery?: "back
   }
 }
 
-// The local server id can be reused. A callback must still own this
-// instance and this transition, including after the provider has replied.
 function sameRental(s: Machine) {
   const state = s.rented.state
   const now = get("server", s.id)
@@ -831,7 +731,6 @@ function sameRental(s: Machine) {
     (state === "awake" || now.rented.idle_since === s.rented.idle_since)
 }
 
-/** Saves the work and puts the machine to sleep. Unforced, it stays awake when work arrived meanwhile. */
 async function rest(id: string, how: "idle" | "force", patience = 120_000) {
   const original = get("server", id)
   if (!original?.rented?.instance || original.rented.state === "leaving" || original.rented.state === "asleep") return
@@ -859,8 +758,6 @@ async function rest(id: string, how: "idle" | "force", patience = 120_000) {
     if (r.ok && "copies" in r && r.copies) copies = r.copies
     unsaved = r.ok ? undefined : `It is kept: ${r.why ?? "its work could not be saved."}`
     if (candidates.length) {
-      // No extra rental time for proof. A late read cannot promote a task
-      // after the server leaves awake or a new cycle starts.
       const evidence = r.ok ? beforeRepairSleep(s, deadline, quiet, candidates, original.rented.sleepCycle)
         : blockRepairBackup(candidates).then(() => [])
       const checked = await waitUpTo(evidence, Math.max(0, deadline - Date.now())).catch(() => []) ?? []
@@ -881,8 +778,6 @@ async function rest(id: string, how: "idle" | "force", patience = 120_000) {
   agents.drop(id)
   a37.wanted.delete(s.rented.instance)
   if (sleepProof) {
-    // Persist the requested cycle before crossing the provider boundary.
-    // Failure cannot extend the existing shutdown deadline or certify sleep.
     const persisted = await confirmRepairWrites(deadline - Date.now())
     if (!sameRental(sleeping)) return
     if (!persisted || inUse(id)) {
@@ -897,12 +792,10 @@ async function rest(id: string, how: "idle" | "force", patience = 120_000) {
   }
   if (!sameRental(sleeping)) return
   relay.revoke(s.rented.instance)
-  // An accepted sleep request alone cannot release a retained checkout.
   if (confirmed && copies.length) recordCopies(s, copies)
   if (confirmed && sleeping.rented.sleepCycle && !inUse(id)) await recordRepairSleep(sleeping)
 }
 
-/** A failed or accepted delete is not proof by itself; the validated inventory must also omit it. */
 async function absent(k: a37.KeyId, instance: string) {
   try { return !(await readList(k)).some(i => i.id === instance) } catch { return false }
 }
@@ -921,14 +814,12 @@ async function leave(s: Machine) {
   if (!sameRental(leaving) || !safe() || !persisted) return
   const outcome = await a37.removal(s.rented.key, s.rented.instance, s.rented.retire ? 1 : undefined), confirmed = outcome === "deleted"
   if (!sameRental(leaving) || !safe()) return
-  // A list can be partial. For a machine that the operator named, it only counts beside a 404 for that very machine.
   const gone = confirmed || ((!s.rented.retire || outcome === "missing") && await absent(s.rented.key, s.rented.instance))
   if (!sameRental(leaving) || !safe()) return
   if (confirmed && leaving.rented.sleepCycle) await recordRepairRemoval(leaving)
   if (gone && sameRental(leaving) && safe()) remove("server", s.id)
 }
 
-/** An archive check owns just this workspace lane. The normal cleanup never receives a bypass. */
 export async function archiveLane<T>(s: Server, work: (check: () => void, list: () => Promise<a37.Instance[]>) => Promise<T>) {
   if (!s.rented?.project || s.rented.project === TRIAL) throw new Error("Choose a workspace machine.")
   const l = lane(s.rented.project), generation = stops
@@ -944,14 +835,11 @@ export async function archiveLane<T>(s: Server, work: (check: () => void, list: 
   try { return await result } finally { if (l.busy === busy) l.busy = undefined; l.steps++ }
 }
 
-/** Ends exactly one sleeping machine for the operator, through the same `leave` as the automatic cleanup. It wakes and orders
- * nothing. A failure never reaches `fail`: that would hold back wakes for the other machines of the workspace. */
 export async function retireRental({ id, instance, made }: Retire) {
   const exact = () => {
     const s = machines().find(m => m.id === id)
     if (!s || s.rented.instance !== instance || s.rented.made !== made || s.rented.project === TRIAL)
       throw new Error("That is not the machine you checked. Look at its id, instance and made again. Nothing was ended.")
-    // Only an order that was given here before can be repeated on a machine that is leaving.
     if (s.on || (s.rented.state !== "asleep" && !(s.rented.state === "leaving" && s.rented.retire))) throw new Error("This machine is not asleep. Nothing was ended.")
     if (lane(s.rented.project).busy) throw new Error("Another machine of this workspace is changing. Try again in a moment.")
     if (inUse(id) || running(id).length || (s.rented.state === "asleep" && called(s))) throw new Error("Work still needs this machine. Nothing was ended.")
@@ -962,13 +850,11 @@ export async function retireRental({ id, instance, made }: Retire) {
     return s
   }
   const checked = exact(), again = checked.rented.state === "leaving"
-  // Without the lane, so that a slow provider holds nobody up. Everything is checked again afterwards.
   const found = (await readList(checked.rented.key)).find(i => i.id === instance), m = found?.metadata
   if (found ? m?.ichor !== NAME || m.project !== checked.rented.project || (m.server !== id && id !== `a37-${instance.slice(0, 6)}`) ||
       (found.status !== "sleeping" && found.status !== "stopped") : !again)
     throw new Error("Agent 37 does not show this machine asleep. Nothing was ended.")
   if (!found) {
-    // Reconcile a lost reply with a read only. Never send DELETE against an incomplete inventory.
     if (!await a37.missingInstance(checked.rented.key, instance) || !sameRental(checked))
       throw new Error("Agent 37 did not confirm this machine is gone. Its record is kept.")
     if (exact().rented.state !== "leaving") throw new Error("This machine changed. Nothing was ended.")
@@ -987,24 +873,16 @@ export async function retireRental({ id, instance, made }: Retire) {
   if (get("server", id)?.rented?.instance === instance) throw new Error(`Agent 37 did not confirm that this machine is gone, so Ichor keeps its record. Send the same order again.${problem}`)
 }
 
-/**
- * Puts the documents of one key and its list at Agent 37 side by side. `before` are the steps of each lane when the list
- * was asked for: where one runs or ran meanwhile the list is old, and nothing is concluded from it.
- */
 function reconcile(k: a37.KeyId, list: a37.Instance[], before: Map<string, number>, requested: Map<string, Machine>) {
   const quiet = (id: string | undefined) => { const l = lane(id); return !l.busy && l.steps === (before.get(l.id) ?? 0) }
   for (const s of machines()) {
     const previous = requested.get(s.id)
     if (!previous || !sameRental(previous) || !quiet(s.rented.project) || archivedDisk(s)) continue
-    // The old key is refused, but the present one of the same workspace shows this very machine: it is the same account.
     if (s.rented.key !== k && s.rented.instance && k === keyNow(s.rented.project).id && account(s.rented.key).bad && list.some(i => i.id === s.rented.instance)) change(s.id, {}, { key: k })
     else if (s.rented.key !== k) continue
     const found = list.find(i => s.rented.instance ? i.id === s.rented.instance :
       i.metadata?.ichor === NAME && i.metadata.server === s.id && i.metadata.project === s.rented.project)
     if (!found) {
-      // A partial list is not proof that a machine is gone. Keep active, protected
-      // and still-recent machines; only an old pending order without an instance
-      // or a safe asleep machine may be forgotten.
       const keep = s.rented.instance
         ? s.rented.state !== "asleep" || !!s.rented.why || inUse(s.id) || hasOpenQuestions(s.id) || protectedDisk(s.id) || running(s.id).length > 0
         : !(Date.now() - s.rented.made > LATE_MS)
@@ -1017,7 +895,6 @@ function reconcile(k: a37.KeyId, list: a37.Instance[], before: Map<string, numbe
     mine.set(found.id, s.rented.project ?? "")
     const now = real(found)
     if (!s.rented.instance || (now && JSON.stringify(now) !== JSON.stringify(s.rented.size))) change(s.id, {}, { instance: found.id, size: now ?? s.rented.size })
-    // A step was cut off. It goes to sleep like an idle one.
     if (s.rented.state === "making") change(s.id, { on: false }, { state: "awake", idle_since: 0 })
     else if (s.rented.state === "awake" && (found.status === "sleeping" || found.status === "stopped")) {
       agents.drop(s.id)
@@ -1036,7 +913,6 @@ function reconcile(k: a37.KeyId, list: a37.Instance[], before: Map<string, numbe
   for (const i of list) {
     const m = i.metadata
     if (m?.ichor !== NAME || machines().some(s => s.rented.instance === i.id || (!s.rented.instance && s.id === m.server))) continue
-    // Two keys can belong to one account. The one that it was made with takes it, as long as that one is known.
     if (m.key !== k && m.key !== undefined && keyOf(m.key)) continue
     if (m.key === undefined && k !== undefined && shared()) continue
     if (!quiet(m.project)) continue
@@ -1047,7 +923,6 @@ function reconcile(k: a37.KeyId, list: a37.Instance[], before: Map<string, numbe
   }
 }
 
-/** Looks at one account: the list of machines, the wallet, and now and then the bill. */
 async function look(k: a37.KeyId, now: number) {
   const a = account(k)
   a.looking = true
@@ -1071,13 +946,10 @@ async function look(k: a37.KeyId, now: number) {
   } catch (e) {
     a.problem = why(e)
     if (refuses(e)) a.bad = true
-    // One key that fails neither removes a machine nor stops the others.
     a.wallet = refuses(e) ? undefined : a.wallet
     console.error("Agent 37:", why(e))
   } finally { a.looking = false }
 }
-
-// --- The loop ---
 
 function fail(l: Lane, e: unknown) {
   l.problem = why(e)
@@ -1102,10 +974,8 @@ type RentalRequest = { project: Project; reason: "create" } | { sleeper: Machine
 type Shortage = { p?: Project; upcomingWork: boolean; request?: RentalRequest }
 const measuringSince = new Map<string, number>()
 
-/** An owned worker that is on and was not found offline, but whose load nobody knows right now. */
 const unread = (s: Server, now: number) => s.on && !s.rented && worker(s) && s.load?.online !== false && !(s.load && usable(s.load, now))
 
-/** A waiting entry records a past miss. Count it only while it still needs another machine. */
 function shortage(l: Lane, now: number, opts: Timing, asks: ReturnType<typeof shopWaiting>[number] | undefined, ahead: number): Shortage {
   const project = get("project", l.id), r = rentOf(l.id)
   if (!project || project.archived || !r.on || halted) {
@@ -1114,8 +984,6 @@ function shortage(l: Lane, now: number, opts: Timing, asks: ReturnType<typeof sh
     return { upcomingWork: false }
   }
   const machines = inLane(l.id), list = machines.filter(s => takes(project, s))
-  // Capacity checks cannot send a model probe. A pending probe with a free slot is a reason to wait,
-  // and a shared rate limit follows the model to any new machine.
   let probes: Set<string> | undefined
   const writers = waitingModels(project, now, (s, model) =>
     !!s.rented && s.rented.answers?.[probeKey(model)] === undefined && (probes ??= new Set(answers.wants(l.id))).has(probeKey(model)))
@@ -1134,8 +1002,6 @@ function shortage(l: Lane, now: number, opts: Timing, asks: ReturnType<typeof sh
   const key = keyNow(l.id)
   if (!key.key || account(key.id).bad || !reach(project)?.ok) return result
 
-  // A pending order survives an Ichor restart and an image change. Newer telemetry may immediately
-  // prove that a ready machine is full. Missing or stale readings get a bounded grace period.
   if (now - l.grown < (opts.settleMs ?? 0) || machines.some(s => s.rented.state === "making") ||
       list.some(s => {
         if (s.rented.state !== "awake" || oldImage(s) || s.rented.recoveryUntil !== undefined) return false
@@ -1145,7 +1011,6 @@ function shortage(l: Lane, now: number, opts: Timing, asks: ReturnType<typeof sh
         return (!s.load || !usable(s.load, now)) && now - (measuringSince.get(s.id) ?? now) < SETTLE_MS
       })) return result
 
-  // After a restart or a short break its reading comes in a moment, and its room costs nothing.
   if (all("server").some(s => unread(s, now) && takes(project, s) && !s.ill?.[l.id] && now - (measuringSince.get(s.id) ?? now) < OWN_MS)) return result
 
   const queue = { writers: writers.length, tests: tests?.many ?? (forecast ? ahead : 0) }
@@ -1166,7 +1031,6 @@ function shortage(l: Lane, now: number, opts: Timing, asks: ReturnType<typeof sh
 
   const own = all("server").some(s => s.on && !s.rented && takes(p, s))
   const canCreate = takes(p, { id: "a37-new", ssh: null, on: true, rented: { instance: "", state: "making", made: now, project: p.id, key: key.id } })
-  // A smaller overflow machine can fit even when the only warm disk is too large for this account.
   const warm = sleeper && !(best?.barred && canCreate && wallet && !checkBarred(l.id, key.id, undefined, wallet))
   const delay = waitForRoom(queue, own, !!warm, r.wait_s ?? 60)
   if (!(writers.length && now - l.waitsSince >= (opts.patienceMs ?? delay)) &&
@@ -1176,15 +1040,12 @@ function shortage(l: Lane, now: number, opts: Timing, asks: ReturnType<typeof sh
   return result
 }
 
-/** A recovery belongs to this exact disk. Recheck the caller after billing, just like a queued job. */
 function called(s: Machine) {
   const p = s.rented.project && get("project", s.rented.project)
   return s.rented.state === "asleep" && !archivedDisk(s) && !!s.rented.instance && !!p && !p.archived && takes(p, s) &&
     (a37.wanted.has(s.rented.instance) || busyRuns(s.id).length > 0)
 }
 
-/** A wallet request may outlive the queue. Recheck every guard, using the fresh wallet to select
- * a fitting disk. Make one decision and reserve it before another lane can spend the same headroom. */
 async function launch(l: Lane, opts: Timing, initial: RentalRequest | { reason: "recovery"; sleeper: Machine }) {
   const lacking = missing()
   if (lacking) throw new Error(lacking)
@@ -1205,10 +1066,7 @@ async function launch(l: Lane, opts: Timing, initial: RentalRequest | { reason: 
   return startSleeping(l, request.sleeper, opts)
 }
 
-/** One look at one workspace: at most one step begins. */
 function laneTick(l: Lane, { p, upcomingWork, request }: Shortage, now: number, opts: Timing) {
-  // A machine that tests the image is given back when it is done. When a new version of Ichor cut the test off, the same one goes on: the first
-  // start of a new image takes about four minutes, and with a release every two minutes it would never come to its end.
   if (l.id === TRIAL) {
     const old = inLane(TRIAL)[0]
     if (old?.rented.instance && !l.busy && (old.rented.state === "leaving" || now - old.rented.made > TRIAL_MS || !testing(old))) step(l, () => leave(old))
@@ -1216,11 +1074,9 @@ function laneTick(l: Lane, { p, upcomingWork, request }: Shortage, now: number, 
   }
   const retryMs = opts.retryMs ?? RETRY_MS
   const r = rentOf(l.id), key = keyNow(l.id), list = inLane(l.id)
-  // The owner changed a setting: what was refused a moment ago may be allowed now.
   const asked = JSON.stringify([r, together(), key.id])
   if (asked !== l.asked) { l.asked = asked; l.failed = 0; l.problem = undefined; l.refused = undefined }
 
-  // Money comes first: at the limit everything of this workspace sleeps. Running programs sleep with it and go on after the wake.
   const due = list.filter(awake).find(s => account(s.rented.key).wallet?.past_due)
   const spent = l.spent = over(l.id, [], 2) ?? (due && { why: PAST_DUE, owner: true, ...(due.rented.key === undefined && { shared: true }) })
   const project = get("project", l.id), disabled = !r.on || !project || project.archived
@@ -1233,18 +1089,14 @@ function laneTick(l: Lane, { p, upcomingWork, request }: Shortage, now: number, 
 
   if (l.problem && now - l.failed > retryMs) l.problem = undefined
   if (l.busy) return
-  // What failed is tried again later, but the limits and the switch do not wait that long.
   const ready = now - l.failed > (spent || halted ? 30_000 : retryMs)
 
-  // When all of the work fits into one machine less, the emptiest one is one too many.
   const up = p ? [] : list.filter(s => s.rented.state === "awake" && s.on && s.rented.shop && !s.rented.drain).map(s => ({ s, cores: s.load?.cores ?? size(s).cpu, part: use.full(s.id, now) }))
   const least = up.length > 1 && up.every(u => u.part !== undefined) ? up.reduce((a, b) => b.part! * b.cores < a.part! * a.cores ? b : a) : undefined
   const spare = least && up.reduce((n, u) => n + u.part! * u.cores, 0) < FITS * up.reduce((n, u) => n + (u === least ? 0 : u.cores), 0) ? least.s.id : undefined
 
   for (const s of list.filter(s => s.rented.state === "awake")) {
-    // Hardly used for some minutes: it takes nothing new, its agents go on elsewhere after their turn, and it sleeps. Work that waits opens it again.
     const part = use.full(s.id, now), tested = shopJobs().some(j => j.server === s.id)
-    // An owner wake for a parked checkout cannot be converted to capacity, even on an image rollback.
     if (s.rented.recoveryUntil !== undefined) {
       if (!spent && !halted && r.on && s.rented.recoveryUntil > now && project && !project.archived &&
           takes(project, s) && !differentSize(s, true) && parkedWork(s, project)) continue
@@ -1252,47 +1104,35 @@ function laneTick(l: Lane, { p, upcomingWork, request }: Shortage, now: number, 
       if (now - l.failed > Math.min(retryMs, 30_000)) step(l, () => rest(s.id, spent || halted ? "force" : "idle"))
       return
     }
-    // A disabled workspace closes admission immediately. Reservations already made can finish.
     if (disabled && !spent && !halted) {
       if (s.rented.drain) change(s.id, { on: false }, { drain: undefined })
       if (!inUse(s.id) && now - l.failed > Math.min(retryMs, 30_000)) return step(l, () => rest(s.id, "idle"))
       continue
     }
-    // Only an automatic drain can reopen, and only while its account is still allowed to run.
     if (!spent && !halted && s.rented.drain && p && takes(p, s) && !otherSize(s)) return change(s.id, { on: true }, { drain: undefined })
-    // CPU usage misses checkout I/O and compiler waits. Allow a registered
-    // proof to finish before automatic consolidation or image rotation.
     if (!spent && !halted && proving.has(s.id)) continue
-    // One that always has work never sleeps, and so would never be replaced. One after the other finishes what it has, and the next work gets a new one.
     if (otherSize(s) && s.on && !fitting.has(s.id) && !inLane(l.id).some(o => o.rented.drain && o.rented.state === "awake")) change(s.id, { on: false }, { drain: true })
     if (!s.rented.drain && s.on && !p && !upcomingWork && part !== undefined && ((part < LITTLE && !tested && !r.adaptive) || s.id === spare) && !fitting.has(s.id) && !hasReservation(s.id)) change(s.id, { on: false }, { drain: true })
     const idle = !inUse(s.id)
     if (idle && s.rented.idle_since === undefined) change(s.id, {}, { idle_since: now })
     const since = s.rented.idle_since
-    // A quiet workspace need not pay the full warm window. Keep it for a burst of upcoming tests.
     const idleMinutes = !upcomingWork && !p ? Math.min(r.idle_min, 2) : r.idle_min
-    // One that was switched off, or whose key is no longer used, takes nothing new and sleeps as soon as it is done.
     if (spent || halted || (idle && since !== undefined && (!s.on || outdated(s) || now - since > idleMinutes * 60_000))) {
-      // What failed before is no reason to let an idle machine cost money for minutes.
       if (now - l.failed > Math.min(retryMs, 30_000)) step(l, () => rest(s.id, spent || halted ? "force" : "idle"))
       return
     }
   }
-  // With its work saved an outdated one is ended at once, unless somebody still has a thread or open question there.
-  // A protected leaving record must not block another idle machine in the same workspace. One that the operator named waits for the operator.
   const canLeave = (s: Machine) => !archivedDisk(s) && !s.rented.why && !running(s.id).length && !inUse(s.id) && !hasOpenQuestions(s.id) && !protectedDisk(s.id)
   const old = list.find(s => s.rented.state === "leaving" ? !s.rented.retire && canLeave(s) : (s.rented.state === "asleep" && canLeave(s)
     && (now - (s.rented.idle_since ?? now) > r.delete_days * 86_400_000 || outdated(s) || (otherSize(s) && !s.rented.recovered))))
   if (old && ready) return step(l, () => leave(old))
 
   if (!r.on || halted || spent || !ready) return
-  // A thread on a sleeping machine wants to go on.
   const sleeper = list.find(called)
   if (sleeper) return step(l, () => launch(l, opts, { reason: "recovery", sleeper }))
   if (request) step(l, () => launch(l, opts, request))
 }
 
-/** What is wrong with an older key, for the settings of its workspace. */
 function olderKeys(id: string) {
   const list = inLane(id).filter(outdated)
   const refused = list.filter(s => s.rented.key !== undefined || shared() ? account(s.rented.key).bad : true)
@@ -1331,7 +1171,6 @@ function shareCapacity(waiting: Map<string, Shortage>, demand: Map<string, numbe
   }
 }
 
-/** Only active workspaces may pay to validate an image. Retired keys remain available for cleanup. */
 const activeKeys = () => new Set(all("project").flatMap(p => {
   if (p.archived || !rentOf(p.id).on) return []
   const k = keyNow(p.id)
@@ -1350,7 +1189,6 @@ function tick(opts: Timing) {
     const s = get("server", id), p = get("project", q.project)
     if (s && p && !p.archived && takes(p, s) && rentOf(p.id).on && proofHandoff(q, s, now, began, shopBusy(id))) proving.add(id)
   }
-  // The tokens of the machines that are awake go on, and what has lost its right is cut off.
   for (const s of awakeOnes) relay.keep(s.rented.instance)
   relay.sweep()
   const pingMs = opts.pingMs ?? PING_MS
@@ -1362,14 +1200,12 @@ function tick(opts: Timing) {
     }
   }
   for (const s of machines()) { const job = shopJobs().filter(j => j.server === s.id).map(j => j.what).join(", ") || undefined; if (job !== s.rented.job) change(s.id, {}, { job }) }
-  // A new version of Ichor in the middle of a wake-up left it awake and no workshop: nobody gave it work.
   const serving = halted ? [] : awakeOnes.filter(s => {
     const p = s.rented.project && get("project", s.rented.project)
     return s.on && s.rented.state === "awake" && !s.rented.drain && s.rented.recoveryUntil === undefined &&
       p && !p.archived && rentOf(p.id).on && takes(p, s)
   })
   for (const s of serving) if (!s.rented.shop && now - (fitted.get(s.id) ?? 0) > RETRY_MS) fitOut(s.id)
-  // How full they are, for the page and to know when one is hardly used.
   const ms = Math.min(ALONE_MS, now - counted_at)
   counted_at = now
   use.count(machines().filter(s => s.rented.state === "awake" && s.load?.online).map(s => ({ server: s.id, project: s.rented.project ?? "", kind: `${size(s).type} ${size(s).cpu}/${size(s).memory_gb}`, made: s.rented.made, ms, part: s.load!.load1 / Math.max(1, s.load!.cores), usd: hourly(size(s)) * ms / 3_600_000 })), now)
@@ -1377,7 +1213,6 @@ function tick(opts: Timing) {
     shown_at = now
     for (const s of machines()) {
       const u = use.usedOf(s.id, now), lately = use.full(s.id, now, 0)
-      // A minute tick must not advance the revision of an unchanged sleeping disk.
       if (s.rented.state === "asleep" && (archivedDisk(s) || u?.awake_ms && s.rented.used?.today === +(u.work_ms / u.awake_ms).toFixed(2) &&
         s.rented.used.tests === u.tests && s.rented.used.usd === +u.usd.toFixed(4) && s.rented.used.now === undefined)) continue
       if (u?.awake_ms) change(s.id, {}, { used: { today: +(u.work_ms / u.awake_ms).toFixed(2), tests: u.tests, usd: +u.usd.toFixed(4), ...(lately !== undefined && s.rented.state === "awake" && { now: +lately.toFixed(2) }) } })
@@ -1407,10 +1242,8 @@ function tick(opts: Timing) {
   }
 }
 
-/** Whether somebody needs the shared key: a workspace without its own, or a machine that was made with it. */
 const needsShared = () => all("project").some(p => !p.archived && !keyNow(p.id).own) || !all("project").length || machines().some(s => s.rented.key === undefined)
 
-/** Runs the rented-machine loop until aborted (default timings are used by `elastic()`). */
 export async function runElastic(opts: Timing & { signal?: AbortSignal } = {}): Promise<void> {
   halted = settings().rent_state?.halted
   while (!opts.signal?.aborted) {
@@ -1440,15 +1273,12 @@ export async function elastic(): Promise<never> {
   throw new Error("The rented-machine loop ended.")
 }
 
-/** The emergency switch: ends the turns on rented machines, saves their work and puts all of them to sleep, whatever key they have. */
 export async function stopAll() {
   stops++
   halted = true
   count()
   tell("Everything is stopped until you say go.")
   relay.revokeAll()
-  // A step that runs sees the switch and ends early. Then this is the step, so that the loop does not put a
-  // machine to sleep while its turns are still being stopped.
   await waitUpTo(Promise.all([...lanes.values()].map(l => l.busy)), 30_000)
   await Promise.all(laneIds().map(async id => {
     const l = lane(id)
@@ -1470,7 +1300,6 @@ export async function stopAll() {
   for (const a of accounts.values()) a.looked = 0
 }
 
-/** Ends every machine for good. One whose work could not be saved stays asleep, and its card says why. */
 export async function endAll() {
   await stopAll()
   await Promise.all(machines().filter(s => s.rented.state === "asleep" && !s.rented.why).map(s => leave(s).catch(e => fail(lane(s.rented.project), e))))
@@ -1487,7 +1316,6 @@ export function go() {
   tell(undefined)
 }
 
-/** The owner has ended a machine at Agent 37 whose key is refused there: only then its document may go without a call. */
 export function forgetMachine(id: string) {
   const s = get("server", id) as Machine | undefined
   if (!s?.rented) return

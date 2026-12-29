@@ -1,6 +1,3 @@
-/**
- * Line-number selection and cite jump-back handling for changed lines in ChangesView.
- */
 import { useCallback, useEffect, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react"
 import { formatChangeWhere } from "../../cite.ts"
 import {
@@ -87,10 +84,8 @@ export function useChangesCite({
     clearLineCiteSelection({ notify: false })
   }, [])
 
-  // Clear published line-number selection on unmount.
   useEffect(() => () => { clearLineCiteSelection({ notify: false }) }, [])
 
-  // Line-number selection handler (mouse click/drag/Shift-click, phone tap + 2nd tap range, keyboard Enter/Shift+Arrow).
   const handleLineSelectionEnd = useCallback((
     file: ChangeFile,
     partIndex: number,
@@ -167,7 +162,6 @@ export function useChangesCite({
     })
   }, [projectId, citeDisabled, questId, questN, summaryRef])
 
-  // Register `openCite` jump-back handler for changed lines of this quest.
   const viewRef = useRef(view)
   viewRef.current = view
   const onPlaceRef = useRef(onPlace)
@@ -188,7 +182,6 @@ export function useChangesCite({
     })
   }, [questId])
 
-  // Fulfill an active cite jump: open file, load parts up to the line, verify passage, mark & scroll or show gone notice.
   useEffect(() => {
     if (!pendingCiteJump) return
     const { req } = pendingCiteJump

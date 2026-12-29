@@ -1,4 +1,3 @@
-/** Orders of the page: on-demand loading of older finished quests (and their tasks, tavern notes, and attached media). */
 import type { Orders } from "../orders.ts"
 import { id, no, num, opt } from "../asked.ts"
 import { OLDER_QUESTS_MAX, OLDER_QUESTS_PAGE } from "../quest-window.ts"

@@ -1,7 +1,3 @@
-/**
- * "Take it back" on the page of a live quest: the quiet button, the one question before it, and what came of it.
- * The question comes from `q.undo`, so a reload or a second device shows the same. The words are in src/undo-words.ts.
- */
 import { useEffect, useId, useRef, useState } from "react"
 import { can } from "../../rights.ts"
 import type { Quest, Undo } from "../../types.ts"
@@ -15,7 +11,6 @@ import css from "./takeback.css" with { type: "text" }
 
 injectStyleOnce("takeback", css)
 
-/** An order that nothing answers lets its button be tapped again after this long. */
 const ANSWER_MS = 10_000
 const PREVIEW_FAILED = "Ichor could not look right now. Nothing was changed."
 const MISSING_TOKEN = "Ichor could not prepare a confirmation token. Look again before acting."
@@ -28,7 +23,6 @@ type LocalPreview = {
 
 export type TakeBackProps = {
   q: Quest
-  /** The workspace puts its work live somewhere. */
   live?: boolean
   canAct: boolean
   tell: (what: string, text?: string) => boolean
@@ -50,7 +44,6 @@ export function TakeBack({ q, live, canAct, tell }: TakeBackProps) {
         make: undefined,
       }
     : rawView
-  /** Changes with every answer or local preview update. */
   const source = u ? "q" : local ? `p:${local.seq}` : ""
   const key = effectiveUndo ? `${source} ${effectiveUndo.state} ${effectiveUndo.at} ${effectiveUndo.made ?? ""}` : ""
   const [sent, setSent] = useState<string>()
@@ -75,7 +68,6 @@ export function TakeBack({ q, live, canAct, tell }: TakeBackProps) {
   const reqIdRef = useRef(0)
   const activeQuestRef = useRef(q.id)
   activeQuestRef.current = q.id
-  /** The owner opened the question here, so the focus follows it. */
   const tapped = useRef(false)
   const closing = useRef(false)
   const asked = effectiveUndo?.state === "looking" || effectiveUndo?.state === "asks"
@@ -115,7 +107,6 @@ export function TakeBack({ q, live, canAct, tell }: TakeBackProps) {
     return () => clearTimeout(t)
   }, [sent])
 
-  // After the page's own focus on its title, which comes later in the same turn.
   useEffect(() => {
     const raf = requestAnimationFrame(() => {
       if (asked) {
@@ -201,7 +192,6 @@ export function TakeBack({ q, live, canAct, tell }: TakeBackProps) {
     setWriting(false)
   }
 
-  // A guest, a member and an archived workspace read only what happened.
   if (!may) {
     if (u?.state !== "taken" && u?.state !== "bringing") return null
     return (

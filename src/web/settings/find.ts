@@ -1,4 +1,3 @@
-/** The search over all settings: every written word has to be there, and a hit in the name comes first. */
 import type { Project } from "../../types.ts"
 import { may, seesTab, type Named, type Place, type Seen, type Tab } from "./tab.ts"
 
@@ -34,7 +33,6 @@ export function find(tabs: readonly Tab[], query: string, s: Seen, projects?: re
   return ranked(tabs, query).filter(({ hit }) => visible(hit, s)).map(o => o.hit)
 }
 
-/** Rank each description once. Check visibility against each actual workspace, including custom tab predicates. */
 export function findPlaces(tabs: readonly Tab[], query: string, s: Seen, projects: readonly Project[]): Found[] {
   const matches = ranked(tabs, query)
   if (!matches.length) return []

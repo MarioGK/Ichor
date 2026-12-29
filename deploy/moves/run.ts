@@ -1,4 +1,3 @@
-/** Gives this work tree the new shape: bun deploy/moves/run.ts NAME. Run it again after joining main as often as you like, until it is live. */
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { apply, doneFile, typescript, type Move } from "./move.ts"

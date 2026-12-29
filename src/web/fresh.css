@@ -1,5 +1,3 @@
-/* Start fresh: head actions, phone menu, native confirmation dialog, and divider line. */
-
 .fresh-desktop-actions {
   display: inline-flex;
   align-items: center;
@@ -52,8 +50,6 @@
   background: var(--raise);
   border-color: var(--seam);
 }
-
-/* --- Native confirmation dialog --- */
 
 .fresh-dialog {
   margin: auto;
@@ -131,8 +127,6 @@
   padding-top: var(--space-half);
 }
 
-/* --- "Fresh start" line in chat --- */
-
 .fresh-line {
   display: grid;
   gap: var(--space-1);
@@ -181,8 +175,6 @@
   color: var(--text);
   border-color: var(--seam-2);
 }
-
-/* --- Phone breakpoint (<= 759px) & coarse touch --- */
 
 @media (max-width: 759px) {
   .fresh-desktop-actions {

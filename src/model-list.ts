@@ -1,15 +1,10 @@
-/** Pure model list types and helpers, shared between the server and the page. */
-
 import { GOD_HOME } from "./server-role.ts"
 
 export type ModelServer = {
   id: string
   can: boolean
-  /** True only when that provider on that server actually returned the model; false for synthetic disabled-provider rows. */
   listed?: boolean
-  /** Levels reported by this server for this model, when listed. */
   levels?: string[]
-  /** Default level reported by this server for this model, when listed. */
   level?: string
   why?: string
   until?: number
@@ -26,12 +21,10 @@ export type ModelSound = {
 }
 
 export type Model = {
-  /** "provider/id" */
   key: string
   name: string
   maker: string
   levels: string[]
-  /** Default level, when the server names one. */
   level?: string
   servers: ModelServer[]
   star: boolean
@@ -41,7 +34,6 @@ export type Model = {
 export type ServerCatalog = {
   id: string
   at: number
-  /** Last successful read time for this server, carried across failed refreshes and cache reloads. */
   goodAt?: number
   ok: boolean
   more: number
@@ -51,12 +43,10 @@ export type ServerCatalog = {
 export type ModelList = {
   at: number
   models: Model[]
-  /** Owner-only Flash accounts omitted from the ordinary picker. */
   routineRoutes?: Model[]
   servers: ServerCatalog[]
 }
 
-/** A failed initial read supplies no evidence. A later failure retains the last good catalog. */
 export function hasAngelCatalog(list: Pick<ModelList, "servers">): boolean {
   return list.servers.some(s => s.id === GOD_HOME && (s.ok || !!s.goodAt))
 }
@@ -66,17 +56,14 @@ export function angelRoute(model: string) {
   return modelRouteAllowed(model) && (makerOf(provider, id).toLowerCase() !== "deepseek" || isFlash(model))
 }
 
-/** A worker listing alone cannot qualify an Angel model on beta. */
 export function angelAvailable(list: Pick<ModelList, "servers" | "models">, model: string): boolean {
   if (!angelRoute(model)) return false
   const { key } = splitModel(model)
   return !hasAngelCatalog(list) || list.models.some(m => m.key === key && m.servers.some(s => s.id === GOD_HOME && s.can && s.listed !== false))
 }
 
-/** How long a successful server catalog read is considered fresh (30 minutes). */
 export const CATALOG_FRESH_MS = 30 * 60_000
 
-/** Same shape that `model` in main.ts accepts (without or with `:level`). */
 export const MODEL_KEY_RE = /^(?=.{3,120}$)[\w.-]+\/[\w./[\]-]+$/
 export const MODEL_SPEC_RE = /^(?=.{3,120}$)[\w.-]+\/[\w./[\]-]+(:[\w-]+)?$/
 export const LEVEL_RE = /^[\w-]+$/
@@ -91,12 +78,10 @@ const PROVIDER_OPTION: Record<string, LevelOptionId> = {
   codex: "reasoningEffort",
 }
 
-/** Default level option id for a provider when the catalog has no entry for the model. */
 export function defaultOptionId(provider: string): LevelOptionId {
   return PROVIDER_OPTION[provider] ?? "effort"
 }
 
-/** Exact OpenCode route. Direct DeepSeek and OpenCode without CLI Proxy are different accounts. */
 export const FLASH_ANGEL = "opencode/cliproxy/opencode-go/deepseek-v4.1-flash"
 export const API_FLASH = "opencode/cliproxyapi/opencode-go/deepseek-v4.1-flash"
 export const OPEN_CODE_FLASH = "opencode/opencode-go/deepseek-v4.1-flash"
@@ -110,16 +95,12 @@ export const OPEN_CODE_GLM = "opencode/zai-coding-plan/glm-5.4"
 export const GLM_53_FAST = "opencode/cliproxy/opencode-go/glm-5.3-fast"
 export const OPEN_CODE_CHOICE = "OpenCode offers DeepSeek V4.1 Flash and GLM 5.3 Fast through OpenCode Go and GLM 5.4 through Z.ai Coding Plan."
 
-/** This is a model selection policy. A thinking level does not change the provider route. */
 export function modelRouteAllowed(value: string): boolean {
   const { provider, key } = splitModel(value)
-  // Rental Codex clients also list the proxy's Go catalog. Those aliases
-  // bypass the chosen account and duplicate Flash in provider searches.
   if (/^codex\/opencode-go\//i.test(key)) return false
   return provider.toLowerCase() !== "opencode" || key === OPEN_CODE_GLM || key === GLM_53_FAST || GO_FLASH_ROUTES.includes(key)
 }
 
-/** Prefer CLI Proxy for Go Flash when available. Keep each account's limits and servers separate. */
 export function modelChoices<T extends { key: string; servers: readonly { can: boolean }[] }>(models: readonly T[]): T[] {
   const routes = GO_FLASH_ROUTES.map(key => models.find(m => m.key === key))
   const flash = routes.find(m => m?.servers.some(s => s.can)) ?? routes.find(Boolean)
@@ -128,7 +109,6 @@ export function modelChoices<T extends { key: string; servers: readonly { can: b
 
 export const validModelKey = (key: string) => MODEL_KEY_RE.test(key)
 
-/** Splits "provider/id:level" into its parts. Model ids may contain "/". */
 export function splitModel(text: string): { key: string; provider: string; id: string; level?: string } {
   const colon = text.indexOf(":")
   const key = colon < 0 ? text : text.slice(0, colon)
@@ -142,13 +122,6 @@ export function splitModel(text: string): { key: string; provider: string; id: s
 const LEVEL_ORDER = ["none", "minimal", "auto", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"] as const
 const levelRank = (level: string) => LEVEL_ORDER.indexOf(level.toLowerCase() as (typeof LEVEL_ORDER)[number])
 
-/**
- * Resolves a requested level against the levels a model supports.
- * - No requested level -> undefined (send no option).
- * - `levels === undefined` (model not in catalog) -> keep `wanted` as typed.
- * - `levels.length === 0` (known model with no levels) -> undefined (send no option).
- * - Unsupported level -> nearest lower level the model has, else its lowest.
- */
 export function pickLevel(wanted: string | undefined, levels: readonly string[] | undefined): string | undefined {
   if (!wanted) return undefined
   if (levels === undefined) return wanted
@@ -181,7 +154,6 @@ export function pickLevel(wanted: string | undefined, levels: readonly string[] 
 
 export type RawOption = { id?: unknown; values?: unknown; default?: unknown }
 
-/** Picks the first recognized level option and strips `t3:default`. */
 export function extractLevelOption(options: readonly RawOption[] | undefined): { optionId?: LevelOptionId; levels: string[]; level?: string } {
   if (!Array.isArray(options)) return { levels: [] }
   for (const opt of options) {
@@ -229,7 +201,6 @@ function isSlugLike(text: string, id: string, bare: string): boolean {
   return !/\s/.test(t) && /^[a-z0-9._/-]+$/.test(t)
 }
 
-/** Human-readable model name from a label, or generated from the id when missing or slug-like. */
 export function humanName(id: string, label?: string): string {
   const bare = id.split("/").at(-1) ?? id
   if (typeof label === "string" && !isSlugLike(label, id, bare)) return label.trim()
@@ -260,7 +231,6 @@ export function humanName(id: string, label?: string): string {
   return out.join(" ") || bare
 }
 
-/** Maker inferred from the model id: Anthropic, Google, OpenAI, Z.ai, DeepSeek, else the provider. */
 export function makerOf(provider: string, id: string): string {
   const s = id.toLowerCase()
   if (/(?:^|\/|\b)claude(?:[-.]|\b)|anthropic\//.test(s)) return "Anthropic"
@@ -271,7 +241,6 @@ export function makerOf(provider: string, id: string): string {
   return provider
 }
 
-/** Translates raw provider constraints or server errors into short plain words (never raw errors, never "T3 Code"). */
 export function plainWhy(raw: string | readonly string[] | undefined, kind: "provider" | "server"): string {
   const text = typeof raw === "string" ? raw : (raw?.join(" ") ?? "")
   if (kind === "provider") {
@@ -288,7 +257,6 @@ export function plainWhy(raw: string | readonly string[] | undefined, kind: "pro
   return "Could not read models from this server"
 }
 
-/** Matches a usage-limit window to a model id for a driver. */
 export function windowMatches(driver: string, windowId: string, modelId: string): boolean {
   const d = driver.toLowerCase()
   const w = windowId.toLowerCase()

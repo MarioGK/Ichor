@@ -1,13 +1,10 @@
-/** Agent 37 usage and the owner’s private workspace credentials, shown on Servers. */
 import { useState, type FormEvent } from "react"
 import type { Project, Server } from "../../types.ts"
 import { Button } from "../game/kit.tsx"
 import { change, useLiveStore, useShallow } from "../live.ts"
 
-/** Small amounts need a third digit: a small machine costs $0.014 an hour. */
 export const price = (n: number) => `$${n.toFixed(n < 0.1 ? 3 : 2)}`
 
-/** How full it was while it was awake, and what each test cost. */
 export function Usage({ r }: { r: NonNullable<Server["rented"]> }) {
   const u = r.used
   if (!u) return null
@@ -15,7 +12,6 @@ export function Usage({ r }: { r: NonNullable<Server["rented"]> }) {
   return <>{u.now !== undefined && `${part(u.now)} of its processors at work now · `}{part(u.today)} today while awake{u.tests > 0 && ` · ${u.tests} ${u.tests === 1 ? "test" : "tests"} today, $${(u.usd / u.tests).toFixed(3)} each`}</>
 }
 
-/** Keep a credential form bound to the selected workspace until the owner closes it. */
 export function WorkspaceKeys({ projects }: { projects: Project[] }) {
   const [id, choose] = useState("")
   const [editing, setEditing] = useState(false)
@@ -32,10 +28,8 @@ export function WorkspaceKeys({ projects }: { projects: Project[] }) {
   </div>
 }
 
-/** The Agent 37 key of one workspace. Its value goes out once and is never shown, kept in the page or written anywhere. */
 function OwnKey({ p, onEdit }: { p: Project; onEdit: (open: boolean) => void }) {
   const k = useLiveStore(s => s.settings.find(x => x.id === "main")?.rents?.[p.id]?.key), own = !!k?.own
-  /** Machines that Ichor cannot end itself, because their key is refused. */
   const stuck = useLiveStore(useShallow(s => k?.why?.includes("cannot end") ? s.server.filter(m => m.rented?.project === p.id && k.why!.includes(m.rented.instance || m.id)) : []))
   const [open, setOpen] = useState(false), [text, setText] = useState(""), [state, setState] = useState<{ busy?: string; bad?: string; good?: string }>({})
   const old = k?.old ? `${k.old === 1 ? "One machine still runs" : `${k.old} machines still run`} with an older key. It is erased when ${k.old === 1 ? "that one has" : "those have"} ended.` : undefined

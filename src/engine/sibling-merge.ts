@@ -4,8 +4,6 @@ import { parkedRef } from "../park.ts"
 import type { Project } from "../types.ts"
 import { branchOf, type Kept, type KeptTask } from "./kept.ts"
 
-// mergeAndFinish fast-forwards to the first repair. Each later join has
-// the previous tip on the left and exactly one remaining repair on the right.
 const inspect = `export GIT_NO_REPLACE_OBJECTS=1
 [ "$(git remote get-url origin)" = "$URL" ]
 [ "$(git remote get-url --push origin)" = "$URL" ]
@@ -51,8 +49,6 @@ export async function exactSiblingMerge(p: Project, q: Kept, t: KeptTask, siblin
   return verifyMerge(p, q, t, siblings, tip, t.sleepCopy.commit, "", pickup, recheck)
 }
 
-// The original branch is already inside the quest tip. Any save, old
-// destination or pickup is unexpected for a never-submitted owned repair.
 export async function ownedSiblingMerge(p: Project, q: Kept, t: KeptTask, siblings: KeptTask[],
   tip: string, source: string, first: string, recheck: () => Promise<boolean>) {
   if (!first || !sameGitObjectFormat(first, source)) return false
@@ -75,6 +71,5 @@ async function verifyMerge(p: Project, q: Kept, t: KeptTask, siblings: KeptTask[
     result.ready && result.ok && result.out.trim().split("\n").sort().join("\n") === expected.sort().join("\n")
   if (!matches(await gitRead(p, verify, env, { need: [first, source, q.commit!, tip, ...commits] }))) return false
   if (recheck && !await recheck()) return false
-  // A fetch or a long merge can outlive a remote change.
   return matches(await gitRead(p, inspect + "\ninspect", env))
 }

@@ -1,5 +1,3 @@
-/** Dictation on the server: the word list of the owner, the pieces of speech and their finished text, and recordings whose text
- *  comes later because the speech service was away or used up. Nothing of it is in `main.ts` but its addresses. */
 import { createHash } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 import { belongs, NOT_HERE } from "./access.ts"
@@ -17,10 +15,8 @@ import { joinParts } from "./seam.ts"
 import { containsWords } from "./transcript.ts"
 import { fold, type Part, type Word } from "./words.ts"
 
-/** True when `Media.voice` holds a pending/deferred late-voice job object rather than a boolean marker. */
 export const isLateVoice = (v: Media["voice"]): v is LateVoice => typeof v === "object" && v !== null
 
-// A legacy LateVoice object represents explicit deferred dictation. Automatic retries use hearing alone.
 function suppressed(m: VoiceMedia): boolean {
   return tooLarge(m.size) || !!m.skipVoiceSTT || (!isLateVoice(m.voice) && !!m.project && deferVoiceSTT(get("project", m.project)))
 }
@@ -32,7 +28,6 @@ function recordingOnly(m: VoiceMedia): VoiceMedia {
   return save("media", kept)
 }
 
-/** True for non-WAV audio over 25 MB, whose words arrive from browser-cut WAV pieces at POST /media/<id>/words. */
 const isBrowserSplitAudio = (m: Pick<Media, "size" | "type">) => {
   const mime = m.type.split(";")[0]!.trim().toLowerCase()
   return m.size > PROXY_MAX_BYTES && mime.startsWith("audio/") && mime !== "audio/wav" && mime !== "audio/wave" && mime !== "audio/x-wav"
@@ -46,10 +41,7 @@ const flag = (v: unknown) => typeof v === "boolean" ? v : no("That is a yes or a
 const id = (v: unknown) => typeof v === "string" && /^[\w.-]{1,80}$/.test(v) ? v : no("That is not there.")
 const opt = <T>(v: unknown, f: (v: unknown) => T) => v === undefined ? undefined : f(v)
 
-/** Whether Ichor is about to end. Then nothing new begins. */
 let ending = () => false
-
-// --- The owner's own words ---
 
 function cleanWordEntry(v: unknown): Word {
   if (!v || typeof v !== "object" || Array.isArray(v)) no("Each word needs a word and a heard list.")
@@ -99,8 +91,6 @@ export function setWords(x: Record<string, unknown>) {
   save("settings", { ...cur, id: "main", words })
 }
 
-// The editor sends the entry it showed, or null when adding a new spelling.
-// A correction made on another device must survive an older open form.
 function checkWord(actual: Word | undefined, expected: unknown) {
   if (expected !== undefined && !isDeepStrictEqual(actual ?? null, expected))
     no("This word changed. Review the saved spelling and try again.")
@@ -173,23 +163,15 @@ export function removeWord(x: Record<string, unknown>) {
   if (next.length !== cur.words.length) save("settings", { ...cur, id: "main", words: next })
 }
 
-
-// --- The text of a recording that came later ---
-
 const MISSES = 3
 function together(before: string, more: string): string {
   const a = before.trim(), b = more.trim()
   if (!b) return before
   if (containsWords(a, b)) return before
-  // Keep the complete words on the attached recording when they cannot fit as editable text.
   const combined = a ? `${a}\n\n${b}` : b
   return combined.length > 20_000 ? before : combined
 }
 
-/**
- * Brings the words to the message that carries the recording. While the God has not read it they stand in that message; after that
- * the God gets them once as a new note. False when the message itself has not arrived yet.
- */
 export function deliverText(media: string, raw: string): boolean {
   const file = get("media", media)
   if (file && (file.voice === true || suppressed(file))) return false
@@ -199,8 +181,6 @@ export function deliverText(media: string, raw: string): boolean {
     const p = get("project", m.project)
     const read = !!p && [p.reading ?? [], ...Object.values(p.turns ?? {}).map(t => t.notes)].some(notes => notes.includes(m.id))
     if (m.note && p && !p.archived && (read || m.note !== "open" || (m.missed ?? 0) >= MISSES)) {
-      // A reply includes the original recording through noteMedia. Reattaching it
-      // would make the generated note itself eligible for another late delivery.
       const id = createHash("sha256").update(`late-voice:${m.id}:${media}:${p.id}`).digest("hex").slice(0, 24)
       const re = { message: m.id, project: p.id, from: m.from, by: m.by, text: m.text.slice(0, 200), files: m.media?.length }
       const source = text.length > 20_000
@@ -215,7 +195,6 @@ export function deliverText(media: string, raw: string): boolean {
   return true
 }
 
-/** Only deferred dictation adds text to a message. A caption never supplies recording words. */
 export function withText(words: string, media: readonly string[], me: Pick<Me, "id" | "owner">): string {
   for (const m of media) {
     const doc = get("media", m)
@@ -228,7 +207,6 @@ export function withText(words: string, media: readonly string[], me: Pick<Me, "
   return words
 }
 
-/** Non-blocking wait (up to `maxMs`, default 60 s) for a background transcription (`Media.hearing` / `LateVoice`) to finish. */
 export function waitForWords(mediaId: string, maxMs = 60_000): Promise<string | undefined> {
   const cur = get("media", mediaId)
   if (!cur) return Promise.resolve(undefined)
@@ -263,10 +241,6 @@ export function waitForWords(mediaId: string, maxMs = 60_000): Promise<string | 
   })
 }
 
-// Persistent late background transcriptions for audio uploaded with voice=later or interrupted mid-transcription.
-// Open jobs live on the Media document (`media.voice` and/or `media.hearing`), resume after restart, run oldest first
-// one after the other, wait as long as the speech service says (else 30 s growing to 15 min),
-// and expire after 7 days.
 const LATE_VOICE_MAX_AGE = 7 * 86_400_000
 const LATE_VOICE_MIN_BACKOFF = 30_000
 const LATE_VOICE_MAX_BACKOFF = 15 * 60_000
@@ -379,8 +353,6 @@ async function runLateVoice() {
         }
         lateTries.delete(target.id)
         lateNext.delete(target.id)
-        // Only a deferred take needs a message edit or a late reply. Keep the proxy
-        // original on the recording even when the composer uses tidied dictation.
         if (isLateVoice(latest.voice)) {
           const edited = text.length > 20_000 ? text : await makeRight([{ text }], opts).then(r => r.text || text, () => text)
           if (ending()) break
@@ -418,8 +390,6 @@ async function runLateVoice() {
   }
 }
 
-// --- Addresses ---
-
 async function readBytes(r: Request, max: number): Promise<Uint8Array> {
   const limitLabel = max === VOICE_PIECE_MAX ? "700 KB" : `${Math.round(max / (1024 * 1024))} MB`
   if (Number(r.headers.get("content-length") ?? 0) > max) throw new VoiceTooBigError(`A speech piece may be at most ${limitLabel}.`)
@@ -443,7 +413,6 @@ async function body(r: Request, max: number): Promise<Record<string, unknown>> {
   return x && typeof x === "object" && !Array.isArray(x) ? x as Record<string, unknown> : no("Send a JSON object.")
 }
 
-/** `/voice`, `/voice/words` and `/voice/right`. `ours`: the request comes from Ichor's own page. */
 export async function route(r: Request, url: URL, ours: boolean, longer: (seconds: number) => void): Promise<Response | undefined> {
   const path = url.pathname
   if (path === "/voice/words" && (r.method === "GET" || r.method === "HEAD")) {
@@ -508,13 +477,10 @@ export async function route(r: Request, url: URL, ours: boolean, longer: (second
   }
 }
 
-// --- Multi-piece browser transcription for non-WAV audio files > 25 MB (POST /media/<id>/words) ---
-
 const MAX_MEDIA_PIECES = 200
 const MEDIA_PARTS_TTL_MS = 30 * 60_000
 const inFlightPieces = new Set<string>()
 
-/** Handles `POST /media/<id>/words?n=<index>&of=<count>` for browser-cut 16 kHz mono WAV pieces. */
 export async function mediaWordsPiece(
   r: Request,
   url: URL,
@@ -564,7 +530,6 @@ export async function mediaWordsPiece(
   const ct = (r.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase()
   if (ct && !["audio/wav", "audio/wave", "audio/x-wav", "application/octet-stream"].includes(ct)) return wrong(400, "Send audio/wav.")
 
-  // Persist acknowledged pieces so the browser can continue at the next index after a restart.
   if (m.hearingParts && m.hearingParts.of !== of) return wrong(400, "Piece count does not match earlier pieces.")
   if (isBrowserSplitAudio(m) && m.words) return Response.json({ n, of, done: true, got: of, words: m.words })
   const previous = m.hearingParts?.parts[n]
@@ -599,7 +564,6 @@ export async function mediaWordsPiece(
   return Response.json({ n, of, done: true, got, text, words })
 }
 
-/** A recording that was sent as a file: `later` means that the page asks for its text when it can be had. */
 export async function recorded(file: Media, me: Me, project: string | undefined, mode: string | null): Promise<VoiceMedia & { text?: string }> {
   const current: VoiceMedia = get("media", file.id) ?? file
   if (tooLarge(current.size) || current.skipVoiceSTT || mode === "audio" || (mode !== "later" && suppressed(current))) {
@@ -609,18 +573,14 @@ export async function recorded(file: Media, me: Me, project: string | undefined,
     return { ...file, words: current.words, hearing: current.hearing }
   }
   if (mode === "done") {
-    // Persist before returning. The boolean marker keeps this out of deferred message delivery.
     const pending = save("media", { ...current, voice: true, hearing: Date.now() })
     wakeLateVoice()
     return pending
   }
   if (mode === "later") { scheduleLateVoice(file, { me, project }); return file }
-  // Non-WAV audio files over 25 MB are transcribed via browser-made WAV pieces at POST /media/<id>/words.
-  // Register pending hearing right away so words-only recipients wait for the browser transcript.
   if (isBrowserSplitAudio(file)) {
     return save("media", { ...(get("media", file.id) ?? file), hearing: Date.now() }) as Media
   }
-  // Mark hearing while transcribing so starting()/agent() can wait if needed and restarts pick it up.
   activeForeground.add(file.id)
   const startAt = Date.now()
   save("media", { ...(get("media", file.id) ?? file), hearing: startAt })
@@ -637,9 +597,7 @@ export async function recorded(file: Media, me: Me, project: string | undefined,
     return { ...saved, text: cleanWords || undefined }
   } catch (e) {
     if (e instanceof VoiceRetryError) {
-      // The worker ignores foreground files. Release it before waking the retry queue.
       activeForeground.delete(file.id)
-      // Keep the existing hearing timestamp. A file retry must never become deferred dictation.
       wakeLateVoice()
       return file
     }
@@ -652,7 +610,6 @@ export async function recorded(file: Media, me: Me, project: string | undefined,
   }
 }
 
-/** What the page is told when something of this went wrong. */
 export function failed(e: unknown): Response | undefined {
   if (e instanceof VoiceTooBigError) return wrong(413, e.message)
   if (e instanceof VoiceBadError) return wrong(400, e.message)

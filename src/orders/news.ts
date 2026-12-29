@@ -1,4 +1,3 @@
-/** Orders of the page: news. */
 import type { Orders } from "../orders.ts"
 import { NEWS_KEY } from "../reply.ts"
 import { isMember } from "../member.ts"

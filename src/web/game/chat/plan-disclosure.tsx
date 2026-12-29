@@ -1,8 +1,3 @@
-/**
- * Accessible expand/collapse disclosure for truncated plan summaries in the
- * asking QuestGoldCard. Uses native details/summary so keyboard, touch and
- * screen-reader behavior stay standard and never trigger quest actions.
- */
 import { useState } from "react"
 import { Icon } from "../../icons.tsx"
 import { firstSentenceOf } from "./helpers.ts"

@@ -1,4 +1,3 @@
-/** What runs here, which keys are there, and the download of one's own data. */
 import { $ } from "bun"
 import { belongs } from "./access.ts"
 import { session, tooMany, type Me } from "./auth.ts"
@@ -12,10 +11,8 @@ import { all, get, save, secret } from "./store.ts"
 import type { Docs, Kind } from "./types.ts"
 
 const KEEP = 10, NEWS = 5
-/** The first lines of what came in, the newest first. Joining branches and half-done work is no news. */
 export const news = (messages: string[]) => [...new Set(messages.map(m => hide(m.split("\n")[0]!.trim())).filter(m => m && !/^(?:merge|join|wip)\b/i.test(m)).map(m => m.length > 240 ? `${m.slice(0, 239)}…` : m))].slice(0, NEWS)
 
-/** What is between two versions, as GitHub knows it: a release holds only its own last commit, which mostly just joins two branches. */
 async function between(before: string | undefined, version: string): Promise<string[]> {
   const repo = nameOf(process.env.ICHOR_REPO ?? "https://github.com/MarioGK/Ichor")
   if (!repo) return []
@@ -25,7 +22,6 @@ async function between(before: string | undefined, version: string): Promise<str
   return r.status === 200 && Array.isArray(list) ? news(list.map(c => c.commit?.message ?? "")) : []
 }
 
-/** Remembers since when this version runs, and what is new in it. It never holds up the start, and is not told twice. */
 export async function noteVersion(version: string, cwd = `${import.meta.dir}/..`, look = between) {
   const settings = get("settings", "main")
   const versions = settings?.versions ?? []
@@ -50,13 +46,11 @@ export async function noteVersion(version: string, cwd = `${import.meta.dir}/..`
   enrich(await look(older[0]?.version, version).catch(() => []))
 }
 
-/** Only whether each is there: never a value, nor a part of one. */
 const keysThere = () => ({
   store: !!secret("TS_KEY"), signin: !!secret("TS_OAUTH"), github: appThere() || !!secret("GITHUB_TOKEN"), models: !!secret("MODEL_URL") && !!secret("MODEL_KEY"), rent: !!secret("AGENT37_KEY"), speech: !!secret("SPEECH"),
 })
 export type KeysThere = ReturnType<typeof keysThere>
 
-/** The owner gets every document; a member their own words and who they are here. One line for each, so that nothing large is held at once. */
 function* lines(me: Me) {
   yield `{"made":${JSON.stringify(new Date().toISOString())},"note":"Pictures and recordings are listed here, but are not inside.","docs":[\n`
   let first = true
@@ -72,7 +66,6 @@ function* lines(me: Me) {
   yield "\n]}\n"
 }
 
-/** GET /about/keys for the owner and GET /about/data for everybody who is signed in. Another site may not ask for them. */
 export function about(r: Request, what: string): Response | undefined {
   if (r.method !== "GET" || (what !== "keys" && what !== "data")) return
   const from = r.headers.get("sec-fetch-site")

@@ -1,6 +1,3 @@
-/**
- * Remote synchronization, 3-way union merge, and flushing queued pending saves via own servers.
- */
 import type { TakenBackCut } from "../cut.ts"
 import { homeGit } from "../git.ts"
 import { looksSecret } from "../secret.ts"
@@ -176,7 +173,6 @@ export async function syncNow(url: string): Promise<Cache | undefined> {
   } else {
     state.syncFails = 0
     state.nextSyncAt = Date.now() + homeTiming.syncMs
-    // Create the first instruction once if it has never existed in history.
     if (!hadInstructions && !files.has("god/INSTRUCTIONS.md") && !qById.get(url, FIRST_ID)) {
       const hasPendingInst = qLiveForUrl.all(url).some(row => {
         try { return (JSON.parse(row.ops) as ChangeOp[]).some(o => o.path === "god/INSTRUCTIONS.md") } catch { return false }
@@ -209,7 +205,6 @@ export async function waitInitialLoad(url: string, waitMs: number) {
   if (waitMs > 0) await waitUpTo(loading, waitMs)
 }
 
-/** Runs `git merge-file -p --union` on the own server so concurrent edits keep both texts. */
 async function unionMerge(url: string, ours: string, base: string, theirs: string): Promise<string> {
   const nl = (s: string) => s.length > 0 && !s.endsWith("\n") ? `${s}\n` : s
   const payload = [
@@ -279,7 +274,6 @@ export async function flushOne(
   state.flushingId = row.id
   try {
     for (let attempt = 0; attempt < MAX_SAVE_RETRIES; attempt++) {
-      // 1. Fetch newest state, check Ichor-Save trailer, and read affected files + bases.
       const uniqueBases = new Map<string, string>()
       for (const op of ops) {
         if (!uniqueBases.has(op.path)) uniqueBases.set(op.path, op.base ?? "")
@@ -321,7 +315,6 @@ export async function flushOne(
         }
       }
 
-      // In interactive strict mode (UI editor), report a conflict instead of silently merging when someone else changed the file.
       if (strict) {
         for (const op of ops) {
           const hasCommitBase = op.base !== undefined
@@ -346,7 +339,6 @@ export async function flushOne(
         }
       }
 
-      // 2. Apply operations and 3-way merge where needed.
       const working = new Map<string, string | null>(theirsMap)
       const touched = new Set<string>()
       try {
@@ -370,14 +362,12 @@ export async function flushOne(
               const idx = cur.indexOf(op.old)
               working.set(op.path, cur.slice(0, idx) + op.text + cur.slice(idx + op.old.length))
             } else if (cur === null && mergeBase && mergeBase.includes(op.old)) {
-              // Change against a removal keeps the changed text.
               const idx = mergeBase.indexOf(op.old)
               working.set(op.path, mergeBase.slice(0, idx) + op.text + mergeBase.slice(idx + op.old.length))
             } else {
               throw new PermanentError(`Could not find the passage to replace in ${op.path}.`)
             }
           } else if (op.op === "remove") {
-            // A change against a removal keeps the changed text.
             if (hasAnyBase && cur !== null && !unchanged) {
               working.set(op.path, cur)
             } else {
@@ -385,7 +375,6 @@ export async function flushOne(
             }
           } else if (op.op === "write") {
             if (cur === null) {
-              // Brand new file or change against a removal: keep our text.
               working.set(op.path, op.text)
             } else if (!hasAnyBase || unchanged) {
               working.set(op.path, op.text)
@@ -408,7 +397,6 @@ export async function flushOne(
           }
         }
 
-        // Validate all resulting files before committing.
         for (const path of touched) {
           const val = working.get(path)
           if (val === null || val === undefined) continue
@@ -434,7 +422,6 @@ export async function flushOne(
         return { pushed: false, offline: reason }
       }
 
-      // 3. Commit and push atomically without force.
       const manifest: string[] = []
       for (const path of touched) {
         const val = working.get(path)
@@ -505,9 +492,7 @@ export async function drainReady(url: string, force = false) {
     const row = force ? qLiveForUrl.all(url)[0] : qReadyForUrl.get(url, Date.now())
     if (!row) return
     const res = await flushOne(url, row)
-    // On permanent failure, continue immediately so one bad save never blocks later saves.
     if (res.permanent) continue
-    // On offline/transient failure, stop draining and wait for backoff.
     if (!res.pushed) return
   }
 }

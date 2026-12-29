@@ -1,6 +1,3 @@
-/** A historical task save could lag behind the quest across a restart.
- * Use the recorded completion time for activity only. Never write a run,
- * release a checkout, grant proof or complete a quest from this projection. */
 import type { Kept, KeptTask } from "../engine/kept.ts"
 import { all, get } from "../store.ts"
 import type { Task } from "../types.ts"
@@ -10,7 +7,6 @@ const timestamp = (value?: number): value is number => value !== undefined && Nu
 export function activityTask(q: Kept | undefined, task: Task): Task {
   if (!q || q.state !== "delivered" || !q.closed || !q.cleaned || q.id !== task.quest ||
       task.state !== "running" || !task.run || task.run.ended !== undefined) return task
-  // A pending retry or a newly paused quest can supersede a caller's snapshot.
   if (get("quest", q.id) !== q || get("task", task.id) !== task) return task
   const t: KeptTask = task
   const run = task.run
@@ -25,8 +21,6 @@ export function activityTask(q: Kept | undefined, task: Task): Task {
   const events = q.events ?? []
   const last = events.at(-1)
   if (last?.what !== "delivered" || last.at !== q.ended) return task
-  // A new claim, interruption, repeated completion or out-of-order write is
-  // ambiguous. Do not use an older attempt on the same thread as evidence.
   const activity = events.filter(e => e.n === t.n)
   const [began, joined, done] = activity.slice(-3)
   if (!began || !joined || !done || began.what !== "begun" || joined.what !== "step" || joined.step !== "join" ||
@@ -38,8 +32,6 @@ export function activityTask(q: Kept | undefined, task: Task): Task {
       activity.slice(0, -3).some(e => !timestamp(e.at) || e.at >= run.started)) return task
   if (events.some(e => !timestamp(e.at) || e.at > last.at ||
       (e.at >= run.started && ["stopped", "paused", "resumed", "stuck"].includes(e.what)))) return task
-  // Only the rare inconsistent row incurs a lookup across all tasks, including
-  // any which the bounded activity page could not include.
   const matches = all("task").filter(other => other.quest === q.id && other.n === t.n)
   if (matches.length !== 1 || matches[0] !== t) return task
   return { ...task, state: "done", run: { ...run, ended: done.at } }

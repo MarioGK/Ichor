@@ -9,7 +9,6 @@ export type GatewayReport = {
 
 let checking: Promise<GatewayReport> | undefined
 
-// Reuse a running check across open owner sessions. Never start a worker to check it.
 export function checkGateway(): Promise<GatewayReport> {
   if (checking) return checking
   const targets = all("server").filter(s => queryable(s, true))

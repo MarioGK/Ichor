@@ -10,8 +10,6 @@ import { reviewCommits } from "./seraphim.ts"
 import { get } from "./store.ts"
 import type { Finding, Proof, Run } from "./types.ts"
 
-// A batch can differ from the quest branch. A replacement receipt for the
-// same checkout must also go to a fresh Angel.
 export function candidate(q: Kept) {
   const t = q.tested
   if (q.short || !t || !Array.isArray(t.with) || !t.with.includes(q.n) ||
@@ -32,12 +30,10 @@ export function currentReview(q: Kept, expected: Run | undefined = q.judge) {
     !!expected && "candidate" in expected && expected.candidate === run.candidate
 }
 
-/** Keep the observed commit and compiler output outside Flash's compact command summary. */
 export async function ichorReviewProof(proof: Proof, findings?: readonly Finding[]) {
   const run = proof.now!
   const command = proof.what.run!
   const output = clean(await readRunBody(run, read), 1_500)
-  // testFailed stores proofText, including its command header, even after a finding closes.
   const earlier = (findings ?? []).filter(f => f.text.split("\n", 1)[0] === `$ ${command}`)
     .slice(-3).reverse().map(f => clean(f.text, 1_500)).join("\n")
   return [

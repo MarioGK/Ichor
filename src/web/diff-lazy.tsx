@@ -1,8 +1,3 @@
-/**
- * Lazy wrappers for the diff viewer and ChangesView so neither changes.tsx nor @pierre/diffs
- * ever enters Ichor's first page. Shows plain words while loading and offers a retry/reload button
- * if loading fails (for example when a new version of Ichor went live while the page stayed open).
- */
 import { Button } from "./game/kit.tsx"
 import { Component, Suspense, lazy, useState, type ComponentType, type ReactNode } from "react"
 import type { ChangesViewProps } from "./changes.tsx"
@@ -29,7 +24,6 @@ export type {
   SelectedLineRange,
 }
 
-/** Small inline `+12 -3` count with tabular numbers and plain-English screen-reader text. */
 export function ChangeCount({
   added,
   removed,
@@ -60,13 +54,11 @@ type ChangesModule = typeof import("./changes.tsx")
 let moduleLoader: () => Promise<DiffModule> = () => import("./diff.tsx")
 let changesLoader: () => Promise<ChangesModule> = () => import("./changes.tsx")
 
-/** Replaces the dynamic importer (used by tests to verify the failure recovery button). */
 export function setDiffModuleLoader(loader: () => Promise<DiffModule>) {
   moduleLoader = loader
   resetLazyComponents()
 }
 
-/** Replaces the dynamic ChangesView importer (used by tests to verify stale-version recovery). */
 export function setChangesModuleLoader(loader: () => Promise<ChangesModule>) {
   changesLoader = loader
   resetLazyComponents()

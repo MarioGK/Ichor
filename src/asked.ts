@@ -1,4 +1,3 @@
-/** Whatever the page, an agent or the CLI sends is checked here before anything is done with it. */
 import * as v from "valibot"
 import { normalizeEmail } from "./auth.ts"
 import { MAX_CITES } from "./cite.ts"
@@ -8,14 +7,10 @@ import { inTrash } from "./project-trash.ts"
 import { get } from "./store.ts"
 import type { Tier } from "./types.ts"
 
-// --- What an order may hold: every field is checked, and nothing unknown gets into a document ---
-
-/** A temporary refusal of "say", so the page knows to try again. */
 export class Retry extends Error {}
 export const no = (why: string): never => { throw new Error(why) }
 export const again = (why: string): never => { throw new Retry(why) }
 
-/** Runs a Valibot schema and throws a plain `Error` with the first issue message on failure. */
 export function parse<T>(schema: v.BaseSchema<unknown, T, v.BaseIssue<unknown>>, input: unknown, fallbackMessage = "That is not valid."): T {
   const res = v.safeParse(schema, input, { abortEarly: true })
   if (!res.success) return no(res.issues[0]?.message || fallbackMessage)
@@ -28,7 +23,6 @@ const BAD_LIST = "That is no list, or too long a one."
 const ONE_LINE = /^[^\x00-\x1f\x7f]+$/
 
 export const SERVER = /^[a-z0-9][a-z0-9-]{0,39}$/
-// A name that begins with "-" would be an option of ssh.
 export const SSH = /^(?:[A-Za-z0-9_][\w.@-]{0,200}|ssh:\/\/[A-Za-z0-9_][\w.-]{0,60}@[A-Za-z0-9][\w.-]{0,120}(?::\d{1,5})?)$/
 export const TIERS = ["god", "leader", "party", "judge", "helper"] as const
 export const WHAT = ["go", "push", "stop", "pause", "resume", "again", "anyway", "first", "change", "say", "model", "later", "make", "join", "back"] as const
@@ -130,7 +124,6 @@ export const opt = <T>(x: unknown, f: (x: unknown) => T) => x === undefined ? un
 export const model = (x: unknown) => parse(vModel, x)
 export const tiers = <T>(x: unknown, each: (item: unknown) => T): Partial<Record<Tier, T>> => parse(vTiers(fnSchema(each)), x)
 export const email = (x: unknown) => parse(vEmail, x)
-// What belongs to a deleted project is not there until it is put back.
 const there = <T>(doc: T | undefined, project: string | undefined) => inTrash(project) ? undefined : doc
 export const workspace = (x: unknown) => there(get("project", id(x)), id(x)) ?? no("There is no such workspace.")
 export const quest = (x: unknown) => { const q = get("quest", id(x)); return there(q, q?.project) ?? no("There is no such quest.") }

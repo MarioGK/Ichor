@@ -11,8 +11,6 @@ import { readyTasks } from "./ready-tasks.ts"
 
 type Part = Pick<Task, "n" | "role" | "files" | "after">
 
-/** A modest plan with distinct ownership can go directly to builders when
- * their current slots cover the ready order in at most two waves. */
 export function fitsParallelPlan(parts: readonly Part[], slots: number): boolean {
   if (parts.length <= PARTS_MOST || parts.length > FILES_MOST || slots < 1) return false
   const owned: string[] = []
@@ -39,9 +37,6 @@ export function ownerPlanFitsWorkers(p: Project, q: Quest, parts: readonly (Part
     /\b(?:split|cut|break|divide)\b[^.!?\n]*\b(?:quests|campaign)\b/i.test(text))) return false
   if (!fitsParallelPlan(parts, parts.length)) return false
 
-  // A prerequisite must finish in wave one and its dependents run in wave
-  // two. Independent edits can use either wave. The depth check above rules
-  // out chains that would require both waves for the same task.
   const parents = new Set(parts.flatMap(part => part.after))
   const pool = partyPool(p)
   const { workers } = pool
@@ -70,8 +65,6 @@ export function ownerPlanFitsWorkers(p: Project, q: Quest, parts: readonly (Part
   return uncoveredWorkers(options, slots) === 0
 }
 
-// The general parser can recover older plans by dropping invalid entries.
-// Only use the wider first-plan path when every task and dependency survived.
 export function intactPlan(raw: unknown, parts: readonly Part[]) {
   if (!Array.isArray(raw) || raw.length !== parts.length) return false
   const numbers = new Map(raw.map((item, i) => [Number(item?.n), parts[i]!.n]))

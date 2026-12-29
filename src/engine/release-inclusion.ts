@@ -6,14 +6,10 @@ import type { Kept } from "./kept.ts"
 const oid = (s?: string): s is string => !!s && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(s)
 const reviewed = (q: Kept) => q.tip ?? q.passed ?? q.commit
 
-/** The target may have advanced since the push. A tested tree can also have been
- * rebuilt as a different merge, so only commits reachable from the target count. */
 export async function recoverRelease(p: Project, q: Kept): Promise<{ commit: string; base?: string; tip: string } | undefined> {
   const tip = reviewed(q)
   if (q.project !== p.id || !oid(tip)) return
   const peers = (all("quest") as Kept[]).filter(o => o.project === p.id && o.n !== q.n)
-  // One quest may have been saved before its companions. Only use a peer's
-  // group as a hint. Both its release and this quest's tip must still verify.
   const tracked = peers.find(o => o.tip && o.base && o.tested?.with.includes(q.n) && o.commit === o.tested.commit)
   const tested = q.tested?.with.includes(q.n) ? q.tested : tracked?.tested
   const group = peers.filter(o => tested?.with.includes(o.n))

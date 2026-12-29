@@ -6,15 +6,10 @@ import { spareWorkshop } from "./build-workers.ts"
 
 type Request = Parameters<typeof prove>[1] & { sharedBuilds?: boolean }
 
-/** One occupied worker stays reserved for the caller's optional release retry. */
 export type ReleaseWorkshop = { current: Shop }
 
-// A regression and its original version stay together. Spare owned workshops
-// are optional. Never wait for one, wake a rental or preempt another job.
 export async function proveAcross(p: Project, x: Request, releaseWaiting: boolean, release?: ReleaseWorkshop) {
   const primary = x.on
-  // A generated old-side script checks HEAD without compiling it. Its one
-  // real build can overlap the separate candidate on another workshop.
   const room = (s: Server) => x.sharedBuilds ? buildSlots(s) : perServer(s.id)
   const work = x.wants.map(w => w.run?.trim() ? w.before && !x.sharedBuilds ? 2 : 1 : 0)
   const weight = work.reduce<number>((sum, n) => sum + n, 0)
@@ -54,9 +49,6 @@ export async function proveAcross(p: Project, x: Request, releaseWaiting: boolea
         freshChecks: new Set(indexes.flatMap((i, j) => x.freshChecks?.has(i) ? [j] : [])),
         onUpdate: proofs => { merge(proofs); x.onUpdate?.(combined.slice()) },
       })
-      // A slow sibling no longer holds every workshop. Transfer the remaining
-      // reservation before releasing the previous one. The retry must never
-      // target a worker that has already been given to the next quest.
       if (shop) {
         shops.delete(shop)
         if (release?.current === shop) release.current = shops.values().next().value ?? shop

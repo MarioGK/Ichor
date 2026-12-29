@@ -31,7 +31,6 @@ let controls: Controls | undefined
 let target: { project: string; listener: Listener } | undefined
 let current: GodCaption | null = null
 
-// The mounted chat owns presentation only. The shared queue owns all time and data.
 export function subscribeGodCaption(project: string, listener: Listener): () => void {
   target?.listener(null)
   const subscription = { project, listener }

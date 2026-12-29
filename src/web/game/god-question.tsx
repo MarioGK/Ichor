@@ -46,13 +46,9 @@ export function GodQuestionView({ note, connected, person, projects, quests, med
   const labels = note.answers ?? quickAnswers(note.options)
   const safe = !protectedQuestionText(note.text) && !asksForSecret(note.text) && !restrictedMetadata(note) &&
     !labels.some(label => typeof label === "string" && protectedQuestionText(label))
-  // Only recover missing labels on ordinary questions. Explicit answers,
-  // including an empty list, always take precedence over preview metadata.
   const offered = note.answers ?? (safe && note.asks && !note.notice && !note.question ? labels : [])
   const canonical = new Set(offered.filter(answer => typeof answer === "string" && answer.trim() && !looksSecret(answer)))
   const multi = safe && note.multi === true
-  // A suggestion is display metadata. Never let stripping it alias two distinct
-  // replies or attach the other option's preview to the button being pressed.
   const answers = new Map<string, string>()
   for (const answer of canonical) {
     const label = answer.replace(RECOMMENDATION_SUFFIX, "").trim()
@@ -70,12 +66,9 @@ export function GodQuestionView({ note, connected, person, projects, quests, med
     const label = byAnswer.get(option?.label)
     return label ? [{ ...option, label }] : []
   })
-  // Splitting raw markup can separate closing tags or expose discarded content.
   const formatted = safe && (!!options || multi || /[<>*_`~[\]]|^\s*(?:[-+#]|\d+\.)\s/m.test(text))
   const { head, rest } = formatted ? { head: "", rest: "" }
     : questionParts(plain(text, { brackets: true, workspace: project?.name }))
-  // Track the exact outbox message, even if the queue drops it before the
-  // corresponding live document arrives.
   let sentId = pending?.id
   return <QuestionCard
     godState={live => {

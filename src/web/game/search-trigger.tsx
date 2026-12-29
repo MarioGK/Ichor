@@ -1,6 +1,3 @@
-/**
- * Lightweight search trigger button for the side menu so search.tsx stays out of first load.
- */
 import { Icon } from "../icons.tsx"
 import { openSearch } from "./search-state.ts"
 import "./search-trigger.css"

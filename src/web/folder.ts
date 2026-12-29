@@ -1,10 +1,3 @@
-/**
- * Turns dropped or picked folders into single uncompressed zip files in the browser.
- * Loose files pass through unchanged; each folder becomes one `<folder>.zip` built from
- * Blob parts, reading one file at a time after checking file count and total size.
- */
-
-// Same 50 MB limit as MOST in src/media.ts (move to src/limits.ts when that file exists).
 export const MOST = 50 * 1024 * 1024
 export const MAX_FILES = 2_000
 
@@ -37,7 +30,6 @@ type FileSlot = { path: string; file: File }
 
 const utf8 = new TextEncoder()
 
-// Standard IEEE 802.3 CRC-32 lookup table.
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256)
   for (let n = 0; n < 256; n++) {
@@ -107,7 +99,7 @@ function makeLocalHeader(nameBytes: Uint8Array, crc: number, size: number, dosTi
   v.setUint32(0, 0x04034b50, true)
   v.setUint16(4, VERSION_NEEDED, true)
   v.setUint16(6, UTF8_FLAG, true)
-  v.setUint16(8, 0, true) // method 0: stored (no compression)
+  v.setUint16(8, 0, true)
   v.setUint16(10, dosTime, true)
   v.setUint16(12, dosDate, true)
   v.setUint32(14, crc >>> 0, true)
@@ -133,17 +125,17 @@ function makeCentralHeader(
   v.setUint16(4, VERSION_MADE_BY, true)
   v.setUint16(6, VERSION_NEEDED, true)
   v.setUint16(8, UTF8_FLAG, true)
-  v.setUint16(10, 0, true) // method 0: stored (no compression)
+  v.setUint16(10, 0, true)
   v.setUint16(12, dosTime, true)
   v.setUint16(14, dosDate, true)
   v.setUint32(16, crc >>> 0, true)
   v.setUint32(20, size >>> 0, true)
   v.setUint32(24, size >>> 0, true)
   v.setUint16(28, nameBytes.length, true)
-  v.setUint16(30, 0, true) // extra length
-  v.setUint16(32, 0, true) // comment length
-  v.setUint16(34, 0, true) // disk start
-  v.setUint16(36, 0, true) // internal attrs
+  v.setUint16(30, 0, true)
+  v.setUint16(32, 0, true)
+  v.setUint16(34, 0, true)
+  v.setUint16(36, 0, true)
   v.setUint32(38, UNIX_FILE_ATTRS, true)
   v.setUint32(42, localOffset >>> 0, true)
   buf.set(nameBytes, 46)
@@ -164,7 +156,6 @@ function makeEocd(count: number, cdSize: number, cdOffset: number): Uint8Array<A
   return buf
 }
 
-/** Reads one file to compute its CRC-32 and returns a BlobPart so the zip does not hold all files twice. */
 async function readForZip(file: File): Promise<{ crc: number; size: number; part: BlobPart }> {
   const isBlob = typeof Blob !== "undefined" && file instanceof Blob
   const customArrayBuffer = !isBlob || file.arrayBuffer !== Blob.prototype.arrayBuffer
@@ -199,7 +190,6 @@ async function readForZip(file: File): Promise<{ crc: number; size: number; part
   return { crc, size: buf.byteLength, part }
 }
 
-/** Validates count and total size before reading any file content, then builds `<folder>.zip` one file at a time. */
 async function packFiles(folderName: string, slots: FileSlot[], notes: string[]): Promise<File | undefined> {
   const label = safeFolderName(folderName)
   if (slots.length === 0) {
@@ -213,7 +203,7 @@ async function packFiles(folderName: string, slots: FileSlot[], notes: string[])
 
   const prepared: Array<{ path: string; nameBytes: Uint8Array; file: File }> = []
   let rawBytes = 0
-  let zipBytes = 22 // EOCD
+  let zipBytes = 22
   for (const slot of slots) {
     const path = normalizeRelPath(slot.path) || cleanSegment(slot.file.name || "file") || "file"
     const nameBytes = utf8.encode(path)
@@ -427,11 +417,6 @@ async function processDropped(captured: CapturedItem[]): Promise<FolderResult> {
   return { files, notes }
 }
 
-/**
- * Reads dropped files and folders from a DataTransfer.
- * Captures `webkitGetAsEntry()` synchronously before any await; falls back to `data.files` when unavailable.
- * Never throws.
- */
 export function dropped(data: DataTransfer | null | undefined): Promise<FolderResult> {
   const fallbackFiles: File[] = []
   const captured: CapturedItem[] = []
@@ -475,10 +460,6 @@ export function dropped(data: DataTransfer | null | undefined): Promise<FolderRe
   return processDropped(captured)
 }
 
-/**
- * Turns files from a `<input type="file" webkitdirectory>` (or mixed FileList/File[]) into loose files
- * and one `<folder>.zip` per top-level folder in `webkitRelativePath`. Never throws.
- */
 export async function picked(list: FileList | File[] | null | undefined): Promise<FolderResult> {
   const files: File[] = []
   const notes: string[] = []
@@ -528,7 +509,6 @@ export async function picked(list: FileList | File[] | null | undefined): Promis
   return { files, notes }
 }
 
-/** True only on pointer/mouse environments where `<input>` supports `webkitdirectory`. */
 export function canPickFolder(): boolean {
   try {
     if (typeof window === "undefined" || typeof document === "undefined") return false

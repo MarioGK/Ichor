@@ -1,4 +1,3 @@
-/** Pages that are not needed at once. Each is a file of its own, so that the first page stays light. */
 import { Component, useEffect, useState, type ComponentType, type ReactNode } from "react"
 import { shouldPrefetch } from "../net-budget.ts"
 import { Button, Skeleton } from "./kit.tsx"
@@ -45,10 +44,8 @@ class LaterErrorBoundary extends Component<
   }
 }
 
-/** A page that loads when it is first shown, or before by `loadRest`. Once it is there it shows without any wait. */
 export function later<P extends object>(get: () => Promise<ComponentType<P>>, as: BoxTag = "main"): Later<P> {
   let ready: ComponentType<P> | undefined, pending: Promise<ComponentType<P>> | undefined
-  // A failed try is forgotten, so that the next one asks again.
   const load = () => pending ??= Promise.resolve().then(get).then(c => (ready = c), e => { pending = undefined; throw e })
 
   const Page = (props: P) => {
@@ -57,8 +54,6 @@ export function later<P extends object>(get: () => Promise<ComponentType<P>>, as
     const [failed, setFailed] = useState(false)
     const Comp = loaded ?? ready
 
-    // Keep the boundary in place through live updates. Paint the component as soon as
-    // its import finishes, without an extra fallback delay or a second mount.
     useEffect(() => {
       if (loaded || failed) return
       if (ready) {
@@ -86,7 +81,6 @@ export function later<P extends object>(get: () => Promise<ComponentType<P>>, as
   return Object.assign(Page, { load })
 }
 
-/** A part that lies over the page. It shows nothing until its file is there, and tries again with the next connection. */
 export function quiet<P extends object>(get: () => Promise<ComponentType<P>>): Later<P> {
   let ready: ComponentType<P> | undefined, pending: Promise<unknown> | undefined
   const load = () => pending ??= get().then(c => { ready = c }, e => { pending = undefined; throw e })
@@ -106,7 +100,6 @@ export function quiet<P extends object>(get: () => Promise<ComponentType<P>>): L
   return Object.assign(Part, { load })
 }
 
-/** Fetches the other pages one after the other while nothing else is to do. Skipped on constrained/mobile-unknown/hidden/save-data connections. */
 export function loadRest(pages: readonly { load: () => Promise<unknown> }[]): () => void {
   if (!shouldPrefetch()) return () => {}
   let stop = false

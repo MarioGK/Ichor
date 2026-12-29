@@ -1,5 +1,3 @@
-/** Start a reviewed plan once. A durable reservation precedes all quest writes.
- * The separate release record opens the whole set only after storage confirms it. */
 import { myGod } from "../access.ts"
 import { sha, type Me } from "../auth.ts"
 import { deletedQuests } from "../deleted-quests.ts"
@@ -17,12 +15,10 @@ type Reservation = { by: string; version: number; review: string; release: strin
 const reservations = () => privateTable<Reservation>("plan_launch")
 const changed = "The reviewed plan changed. Reopen it before starting."
 
-/** Includes interruptions after reserving the IDs but before every quest was written. */
 export function planLaunched(id: string): string[] | undefined {
   return reservations().get(id)?.ids.slice()
 }
 
-/** The private draft can miss its final update if the app restarts after release. */
 export function planReleased(id: string): string[] | undefined {
   const reservation = reservations().get(id)
   return reservation && planRelease(reservation.release) ? reservation.ids.slice() : undefined
@@ -52,7 +48,6 @@ export function reviewed(d: PlanDraft) {
         b.after.some(n => !Number.isInteger(n) || n < 0 || n >= i)) throw new Error(changed)
     titles.add(title)
   }
-  // Encode fields in a stable order even when the stored object keys were reordered.
   const data = [d.projects, reply.proof, briefs.map(b => [b.project, b.title, b.goal, b.proof, b.after, !!b.reviewOnly])]
   return { briefs, review: sha(JSON.stringify(data)) }
 }
@@ -68,7 +63,6 @@ export async function launchPlan(d: PlanDraft, me: Me, recheck?: () => void): Pr
   const { ids, release } = receipt
   if (receipt.by !== me.id || receipt.version !== d.version || receipt.review !== review ||
       ids.length !== briefs.length || new Set(ids).size !== ids.length) throw new Error(changed)
-  // Never recreate a quest deleted after a successful Start.
   if (planRelease(release)) return ids.slice()
 
   const rows: PlanRelease["rows"] = briefs.map((b, i) => ({ id: ids[i]!, project: b.project, after: b.after }))
@@ -81,11 +75,8 @@ export async function launchPlan(d: PlanDraft, me: Me, recheck?: () => void): Pr
         q.words[0] !== goalOf(b) || !!q.reviewOnly !== !!b.reviewOnly || q.media?.length)) throw new Error(changed)
     return q
   }
-  // Allocate local numbers only as each quest is saved, just like ordinary posting.
-  // During a restart only the missing reservations need numbers.
   for (const [i, b] of briefs.entries()) {
     const staged = checkQuest(i)
-    // A retry may have filled an earlier gap using a new local number.
     const after = b.after.filter(n => rows[n]!.project === b.project).map(n => get("quest", ids[n]!)!.n).sort((a, b) => a - b)
     if (staged) {
       if (!sameNums(staged.after, after)) save("quest", { ...staged, after })

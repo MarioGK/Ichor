@@ -1,8 +1,3 @@
-/**
- * Request composer and sender-scoped pending progress wiring for God chat.
- * Reuses the shared Composer so drafts, reply targets, attachments, voice, answer sessions,
- * and offline queue behavior remain identical across chat and reconnects.
- */
 import { useMemo } from "react"
 import type { Message, Project, Quest } from "../../../types.ts"
 import { Composer, Outbox } from "../../composer.tsx"
@@ -13,7 +8,6 @@ import { messageProgress } from "./message-progress.ts"
 import { MessageProgressList } from "./message-progress.tsx"
 import type { GoldItem } from "./stream.tsx"
 
-/** Collect open God question message IDs from the chat stream's gold items. */
 export function openQuestionIds(gold: readonly GoldItem[]): string[] {
   const ids: string[] = []
   const seen = new Set<string>()
@@ -42,7 +36,6 @@ export type ChatRequestsProgressProps = {
   showRecent?: boolean
 }
 
-/** Pure/SSR-friendly pending progress list computed for one person and workspace. */
 export function ChatRequestsProgress({
   project,
   projects,
@@ -104,7 +97,6 @@ export type ChatRequestsProps = {
   onOpenQuestion?: (messageId: string) => void
 }
 
-/** Renders the chat composer with sender-scoped pending progress, or the archived bar. */
 export function ChatRequests({
   project,
   projects,

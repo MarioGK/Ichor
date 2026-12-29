@@ -1,4 +1,3 @@
-/* Desktop rail and the phone's Gods menu share one workspace list. */
 .mn-rail {
   display: flex;
   flex-direction: column;
@@ -215,7 +214,6 @@
 .mn-dot { margin-right: var(--space-2); }
 .mn-add { color: var(--text-2); font-weight: 520; }
 
-/* The owner also has Agents. Keep two equal columns at every width. */
 .mn-rail .mn-foot {
   flex: none;
   max-height: 50%;
@@ -272,7 +270,6 @@
   user-select: all;
 }
 
-/* Phone tabs. Number and icon occupy adjacent tracks, even with three-digit counts. */
 .mn-phonebar {
   display: none;
   grid-row: 2;
@@ -320,7 +317,6 @@
   .app[data-view="menu"] > .mn-rail { display: flex; border: 0; }
   .mn-phonebar { display: grid; }
   .app:has(.write:focus-within) .mn-phonebar { display: none; }
-  /* Keep a tapped result in place when the search field blurs before click. */
   .app:has(.wd-page .wd-search-input:focus) .mn-phonebar { display: grid; visibility: hidden; }
   .mn-row { gap: var(--space-3); padding-block: var(--space-3); }
   .mn-row-name { font-size: var(--size-4); }

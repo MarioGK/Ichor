@@ -13,7 +13,6 @@ const evidence = (q: Kept) => ({
   n: q.n, title: q.title, built: q.built, base: q.base, tip: q.tip ?? q.passed, commit: q.commit,
 })
 
-/** Simulate older shared deliveries without backfilling any quest. Include even work beyond the displayed list. */
 export function inputs(p: Project, q: Kept) {
   const project = (all("quest") as Kept[]).filter(o => o.project === q.project).sort((a, b) => a.n - b.n)
   const recovered = foundTrain(q, project)
@@ -27,7 +26,6 @@ export function inputs(p: Project, q: Kept) {
   })
   const target = { ...undoTarget(now), built: now.built, delivered: now.state === "delivered" }
   const made = madeOf(now, quests)
-  // A dependency declared while still waiting can invalidate a review before it has begun changing files.
   const pending = quests.filter(o => o.state !== "stopped" && o.after?.includes(now.n)).map(o => o.id)
   const revision = digest([p.id, p.url, p.branch, p.live, now.id, now.at, now.goal, now.train, target, later, keep, made, pending])
   return { target, later, keep, mates: now.train ? mates : undefined, made, revision }
@@ -83,7 +81,6 @@ export async function previewBack(q: Kept, owner: string) {
   return { undo, token }
 }
 
-/** Claim before waiting. The caller commits synchronously after checking the current quest again. */
 export async function confirmBack(q: Kept, owner: string, action: string, token: string) {
   const ticket = tickets.get(token)
   if (!ticket || ticket.owner !== owner || ticket.quest !== q.id || ticket.project !== q.project ||

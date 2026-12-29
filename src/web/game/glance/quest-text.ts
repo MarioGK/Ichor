@@ -1,4 +1,3 @@
-// --- Quest text builders (plain human words, <= 90 chars per line) ---
 import { estimateEta, type EtaModel } from "../../../eta.ts"
 import { inferCause } from "../../../history.ts"
 import { isRecoveryReviewWait, isTechnicalHold, recoveryTaskNumber, technicalHoldLine } from "../../../recovery-hold.ts"
@@ -39,12 +38,6 @@ export const isJoinTask = (t: Task, q: Quest): boolean => {
   return lastBackIsMerge(q)
 }
 
-/**
- * Picks `gets` (<= 90 chars, never cut mid-sentence):
- * 1. `plan.gets` when present (future Ichor field).
- * 2. `quest.built` or `plan.summary` ONLY when single-clause, free of programmer words, and <= 90 chars.
- * 3. Otherwise prefers the quest's own title, cleaned of Git/file jargon.
- */
 export function pickGets(q: Quest): string {
   const planGets = (q.plan as PlanWithGets | undefined)?.gets
   if (planGets?.trim()) {
@@ -186,7 +179,6 @@ export function buildWhy(
     return age ? `Paused ${age} ago; resumes when you press Resume.` : "Paused until you press Resume."
   }
 
-  // What a member may not do waits for the owner.
   if (q.may && !needsYou(q)) {
     if (q.state === "asking") return "The plan waits for the owner."
     if (q.state === "push?") return "It passed. The owner puts it live."
@@ -296,7 +288,6 @@ export function buildWhy(
     return "This was not small after all, so a Leader is planning it."
   }
 
-  // Explain long times from real rounds, joins, replans, retries, or lost runs.
   const clauses: string[] = []
   if (an.judgeBacks > 0) clauses.push(`The Angel found something ${timesWord(an.judgeBacks)}`)
   if (an.mergeBacks > 0) {
@@ -331,7 +322,6 @@ export function buildStateLabel(
     return { state: "Archived", tone: "calm" }
   }
   if (!opts.guest && q.wants && q.state !== "delivered" && q.state !== "stopped" && q.state !== "paused") {
-    // With every model at its limit there is nothing to choose: it goes on by itself.
     return needsYou(q) ? { state: "Choose model", tone: "you" } : { state: "Waiting", tone: "wait" }
   }
   if (!opts.guest && CASE_STATES.has(q.state) && q.help?.case) {

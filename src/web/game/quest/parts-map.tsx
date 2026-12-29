@@ -1,4 +1,3 @@
-/** Parts map: parallel stages, blood-vein curves, folded done parts, inline proof details. */
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { isMultiRepo, taskRepo } from "../../../repos.ts"
 import { hide } from "../../../secret.ts"
@@ -366,7 +365,6 @@ export const PartsMap = memo(function PartsMap({
         </div>
       </div>
 
-      {/* Inline Proof & Details panel (in-Ichor links only) */}
       {selectedTask && (() => {
         const ts = taskSay(selectedTask, q, tasks)
         const st = taskVis(selectedTask, q)

@@ -6,7 +6,6 @@ import { failureWords, olderFailure, outageReason, type OlderFailure } from "./o
 
 export type OlderPages = {
   more: number
-  /** Which button is at work. */
   loading?: "page" | "all"
   failed?: { what: "page" | "all"; why: string }
   onLoad: (what: "page" | "all") => void
@@ -14,7 +13,6 @@ export type OlderPages = {
 
 type Job = { project: string; what: "page" | "all"; hellos: number; more: number; failure?: OlderFailure }
 
-/** The older quests of one workspace. A failure is forgotten when Ichor is back, or when the quests came after all. */
 export function useOlderPages(project: string): OlderPages {
   const more = useMoreQuests(project)
   const hellos = useLiveStore(s => s.hellos)
@@ -39,7 +37,6 @@ export function useOlderPages(project: string): OlderPages {
 
   const failedWhat = mine?.failure && mine.hellos === hellos && mine.more === more ? mine.what : undefined
   const why = failedWhat && failureWords(mine?.failure, connected, reason)
-  // The page with its charts is drawn again only when something here changed.
   return useMemo(
     () => ({ more, loading, failed: failedWhat && { what: failedWhat, why: why ?? "" }, onLoad }),
     [more, loading, failedWhat, why, onLoad],

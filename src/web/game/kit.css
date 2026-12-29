@@ -1,4 +1,3 @@
-/* Tones set the seam, surface, lettering and narrow status bar. */
 [data-tone="calm"], [data-tone="wait"] {
   --gk-accent: var(--silver);
   --gk-accent-text: var(--text-2);
@@ -98,7 +97,6 @@ button.gk-line, button.gk-now-row, button.gk-stat, .gk-done-toggle {
   outline-offset: -3px;
 }
 
-/* Plates meet at straight seams. Two corner locks mark the frame. */
 .gk-plate {
   position: relative;
   min-width: 0;
@@ -313,7 +311,6 @@ button.gk-line, button.gk-now-row, button.gk-stat, .gk-done-toggle {
 .gk-field > span { color: var(--text-2); font-size: var(--size-2) }
 .gk-field > [role="alert"] { color: var(--bad-bright) }
 
-/* Match the visual viewport even when Safari pans it above the keyboard. */
 .gk-sheet-backdrop {
   position: fixed;
   inset: auto 0 var(--gk-kb, 0px);
@@ -323,7 +320,6 @@ button.gk-line, button.gk-now-row, button.gk-stat, .gk-done-toggle {
   z-index: 70;
   display: flex;
   justify-content: flex-end;
-  /* The edge animates separately. Fading this parent blends the sheet's text with the page below. */
   background: color-mix(in srgb, var(--ground) 86%, transparent);
 }
 .gk-sheet {
@@ -457,7 +453,6 @@ button.gk-line, button.gk-now-row, button.gk-stat, .gk-done-toggle {
 .gk-toast-body { flex: 1; min-width: 0 }
 .gk-toast-close { color: var(--text-2); border: 0 }
 
-/* Compact rows share a continuous seam beneath the plate header. */
 .gk-you { display: grid; gap: var(--space-2) }
 .gk-you-head, .gk-section-head {
   display: flex;

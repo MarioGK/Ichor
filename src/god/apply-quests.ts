@@ -91,8 +91,6 @@ export type QuestsAndSteersResult = {
   instead?: string
 }
 
-// A pickup owns one wake and can hand it to one quest. A saved quest or
-// improvement can survive a crash before close() or the next turn checkpoint.
 export function pickupAnswer(p: Project, m: Note, turn: RunTurn, a: Answer, noteOf: (id: unknown) => Note | undefined, asked?: Message): Answer {
   const targets = new Set<number>()
   for (const outcome of [m.became, ...(m.became?.also ?? [])]) {
@@ -116,7 +114,6 @@ export function pickupAnswer(p: Project, m: Note, turn: RunTurn, a: Answer, note
 
   if (asked || m.note === "done" || m.became) return { asks: true, reply: asked?.text || m.became?.why }
 
-  // A wake cannot grant permission, change priority, or mark its own work done.
   if (a.asks === true) return { asks: true, reply: a.reply, answers: a.answers }
   if (list(a.answer, 1).length) return { asks: true, reply: OWNER_ONLY + " Please answer in the Inbox." }
   const notes = list(a.notes, 2), quests = list(a.quests, 2), steer = list(a.steer, 2)
@@ -141,7 +138,6 @@ export function pickupAnswer(p: Project, m: Note, turn: RunTurn, a: Answer, note
     if (steer.length && (action?.do !== "add" || Number(action.quest) !== Number(note.quest)
       || (action.note && noteOf(action.note) !== m))) return {}
     const target = localNumber(p.id, Number(note.quest))
-    // add() can otherwise reopen a plan or answer a recovery question.
     if (target && ["posted", "planning", "working"].includes(target.state) && refinementStage(target) === "open"
       && target.help?.state !== "asked" && !openQuestions(p.id).some(x => x.quest.id === target.id)) return { notes, steer }
   }
@@ -198,8 +194,6 @@ export function applyQuestsAndSteers(x: {
 
   const localAuthor = projectFirstAuthor(p.id, notePool)
   function putFirst(q: Quest, from: Note[], created?: Record<string, unknown>) {
-    // The model can supply first:true for an ordinary wish. Creation still succeeds
-    // without a queue change unless the request is grounded in the original note.
     const quote = typeof created?.firstRequest === "string" ? created.firstRequest.trim() : ""
     const local = localAuthor && from.length > 0 && from.every(m => openSources.has(m.id))
       && (!created || (quote.length > 0 && from.some(m => m.text.includes(quote))))
@@ -219,16 +213,12 @@ export function applyQuestsAndSteers(x: {
     return result.ok
   }
 
-  // What the God is asked about once: a quest near to an open one, words for one that takes no more, and a promise that nobody keeps.
   const theirs = ofMembers(notePool)
   const ask: string[] = [], held: Held[] = []
   const askable = followCapable && !turn.asked && !readTargets.length && !hasSave
   const several = (m: Note) => new Set(said.filter(s => s.m === m && s.kind !== "dropped" && s.kind !== "answer").map(s => `${s.kind} ${s.quest}`)).size > 1 || wanted.filter(x => list(x?.notes, 100).some(id => noteOf(id) === m)).length + new Set(list(rawSteer, 20).map(x => Number(x?.quest))).size > 1
-  // A continued read can finish a second explicit wish. Replayed answers from
-  // other turns and already handled targets have no further authority.
   const continuing = (m: Note) => !!run.turn && (turn.reads > 0 || turn.asked || turn.saveRetries > 0)
     && (turn.done.quests?.some(d => d.notes.includes(m.id)) || turn.done.steers?.some(d => d.notes.includes(m.id)))
-  // A retry may finish a separate request, but a word lifted from a handled request is not one.
   const anotherWish = (m: Note, title: string) => {
     if (!continuing(m) || m.todo || m.habit || otherGodNote(m) || title.length < 4) return false
     const name = title.toLowerCase()
@@ -252,7 +242,6 @@ export function applyQuestsAndSteers(x: {
     return nums.size === 1 ? byNumber([...nums][0]!) : undefined
   }
 
-  // 1. Apply quests at once and guard against duplicates across steps.
   let questFirstUsed = (turn.done.steers ?? []).some(ds => ds.do === "first")
   const newQuests: Quest[] = []
   const answerNotes = new Set(parseAnswers(rawAnswer).flatMap(a => noteOf(a.note)?.id ?? []))
@@ -268,7 +257,6 @@ export function applyQuestsAndSteers(x: {
   }
   const proposals = new Set(wanted.filter(w => clean(w?.title, 120) && clean(w?.goal, 6_000)).flatMap(sources).map(m => m.id))
   const actions = list(rawSteer, 20)
-  // A note may fall back to its reply target. An unmatched priority action must never imply an addition.
   const unmatchedPriority = actions.some(a => a?.do === "priority"
     && (!Number.isSafeInteger(a.quest) || !said.some(s => s.kind === "steer" && s.quest === a.quest)))
   const decisions = new Set<string>()
@@ -302,7 +290,6 @@ export function applyQuestsAndSteers(x: {
       && !explicitRefs(clean(wanted[0]?.title, 120) + " " + clean(wanted[0]?.goal, 6_000)).length
     const afterSibling = !actions.length && !priorityTurn && entries.every(s => s.kind === "quest" && !(s.quest > 0))
       && wanted.some(w => {
-        // Only explicit source IDs can bind a short edit to another message. The fallback pool may contain unrelated wishes.
         if (w?.first === true || !(Array.isArray(w?.notes) && w.notes.length || Array.isArray(w?.items) && w.items.length)) return false
         const joined = sources(w)
         return followsWork(m, joined) && !explicitRefs(clean(w?.title, 120) + " " + clean(w?.goal, 6_000)).length
@@ -367,8 +354,6 @@ export function applyQuestsAndSteers(x: {
     const report = (reason: string, state: "pending" | "refused" = "refused") => {
       const remaining = rows.filter(row => row.state === "pending" && !reservations.some(e => e.result === row))
       if (remaining.length) disposition(remaining, state, reason)
-      // Invalid inventory entries already have their own refusal. Only add a
-      // proposal row for an unknown key, unkeyed work or a repeated assignment.
       if (!keys.length || keys.some(k => typeof k !== "string" || !coverage.some(r => r.key === k.trim()))
         || (!remaining.length && evidence.length)) {
         coverage.push({ key: `proposal-${place}`, note: from[0]?.id ?? "", label: title || `Quest proposal ${place}`, state, reason })
@@ -399,13 +384,10 @@ export function applyQuestsAndSteers(x: {
     }
     const groups = new Set(evidence.map(e => e.group).filter(Boolean))
     const single = from.some(m => singleQuest(m.text))
-    // Reserve one numbered Angel wish for the goal and one for explicit whole-note context.
     if (evidence.length + 1 + Number(single) > FINDINGS_MAX) {
       report("Too many outcomes for one Angel review", "pending")
       continue
     }
-    // A numbered omission or unavailable attachment may only be visible in
-    // the checkpoint. Posting part of a single quest would strand the rest.
     if (single && structured && from.some(m => {
       const ledger = get("message", m.id)?.coverage
       return ledger && (ledger.remaining.length || ledger.items.some(i => !rows.some(r => r.note === m.id && r.key === i.key)))
@@ -463,7 +445,6 @@ export function applyQuestsAndSteers(x: {
     })
   }
 
-  // Match against already-existing quests 1-to-1: exact title first, then alike, so similar titles in one answer stay distinct.
   const doneNotesById = new Map<string, string[]>()
   for (const dq of turn.done.quests ?? []) {
     const id = dq.questId ?? byNumber(dq.n)?.id
@@ -481,7 +462,6 @@ export function applyQuestsAndSteers(x: {
   const usedExisting = new Set<string>()
   const sharesNote = (poolNotes: Set<string>, from: Note[]) => from.some(m => poolNotes.has(m.id))
 
-  // Resolve durable identities first. Never let an alike title consume a keyed sibling.
   const blocked = new Set<number>()
   for (const [i, entry] of parsedQuests.entries()) {
     if (!entry.evidence.length) continue
@@ -526,7 +506,6 @@ export function applyQuestsAndSteers(x: {
     }
   }
 
-  // A named inventory group may have only one member in this batch. Preserve its ID across batches.
   const campGroups = new Map<string, number[]>()
   for (let i = 0; i < parsedQuests.length; i++) {
     const entry = parsedQuests[i]!
@@ -566,8 +545,6 @@ export function applyQuestsAndSteers(x: {
   }
 
   const settlements: { from: Note[]; q: Quest }[] = []
-  // A continuation can list only the unfinished items. Restore the links and
-  // dispositions of the earlier batch without counting those quests as new.
   if (rawCoverage !== undefined) for (const { quest } of existingPool) {
     for (const item of quest.sourceItems ?? []) {
       const source = notePool.find(m => m.id === item.note && m.note === "open" && quest.notes?.includes(m.id))
@@ -652,8 +629,6 @@ export function applyQuestsAndSteers(x: {
       ...priority,
       title, goal,
       ...(scoped && { sourceItems: entry.rows.map(({ note, key }) => ({ note, key })) }),
-      // The first words correspond to the keys in order, so each gets a numbered
-      // Angel wish. Retain the complete explicit one-quest instruction as well.
       words: [
         ...(scoped && (!single || entry.rows.length > 1) ? entry.evidence.map(e => e.quote) : []),
         ...(!scoped || single ? from.map((m, j) => entry.excerpts[j] || questWords(m)).filter(Boolean) : []),
@@ -675,7 +650,6 @@ export function applyQuestsAndSteers(x: {
       if (!hold || !pendingHeld(p, turn, hold) || !said.some(s => s.kind === "quest" && s.why)) continue
       const prior = byNumber(hold.near)
       if (!prior || prior.state === "stopped") continue
-      // An explanation alone cannot distinguish two identical requests.
       if (prior.title === title && prior.goal === goal) continue
     }
     if (near && askable) {
@@ -689,7 +663,6 @@ export function applyQuestsAndSteers(x: {
       ? h.sourceItems.every(a => made.sourceItems?.some(b => a.note === b.note && a.key === b.key))
       : h.notes.some(n => made.notes.includes(n)) && (wanted.length === 1 || alike(h.title, title)))
     if (before?.chain && made.chain && before.chain !== made.chain) continue
-    // A previous sibling write can notify listeners and change access during this batch.
     if (!existing && from.some(m => (scoped || guest(m)) && !authorizedOutcomeSource(get("project", p.id), m))) {
       disposition(entry.rows, "refused", "Source no longer authorized")
       continue
@@ -719,25 +692,20 @@ export function applyQuestsAndSteers(x: {
     }
     settlements.push({ from, q })
   }
-  // Leave the source open until all sibling writes have succeeded. Recovery can
-  // then reuse each saved identity even if the process died between two posts.
   for (const { from, q } of settlements) for (const m of from) {
     if (rawCoverage !== undefined && coverage.some(row => row.state === "pending" && (!row.note || row.note === m.id))) continue
     doneNote(m, "quest", q)
   }
 
-  // 1.4. Deterministically apply authenticated owner replies to `settled-*` repeat messages before model redirection.
   const corrRes = applySettledCorrection(p, notePool, doneNote)
   for (const line of corrRes.notices) addDecideNotice(line)
 
-  // 1.5. Apply answers to open agent questions (owner-only, exact words, secret/unread guards, TurnDone dedup).
   const ansRes = applyAnswers({ p, notePool, noteOf, raw: rawAnswer, turnDone: turn.done, doneNote })
   for (const id of corrRes.handled) ansRes.touchedNotes.add(id)
   if (ansRes.accepted > 0) otherAccepted = true
   if (ansRes.refused) decideRefused = true
   for (const line of ansRes.notices) addDecideNotice(line)
 
-  // 2. Apply steers at once and guard against duplicates across steps.
   const replyQuests = new Set(notePool.flatMap(m => { const rq = reQuestOf(m); return rq ? [rq.n] : [] }))
   const singleFallback = fallbackQuests.size === 1
     ? [...fallbackQuests][0]
@@ -818,8 +786,6 @@ export function applyQuestsAndSteers(x: {
         }
         continue
       }
-      // A model action alone cannot turn an answer into a quest change.
-      // An explicit source must itself be a steer for this quest.
       if ((s.do === "add" || s.do === "pause" || s.do === "resume" || s.do === "first")
         && (!from.length || (s.hasNote && !from.some(m => noteOf(s.note) === m)))) continue
       if (s.do === "add" && from.some(m => decisions.has(m.id))) continue
@@ -831,11 +797,8 @@ export function applyQuestsAndSteers(x: {
           continue
         }
       }
-      // Of a message with several wishes only the part that is meant goes in.
       const joined = joinQuestWords(from) || (from.some(m => m.media?.length) ? "See the attached files." : "")
       const steerText = s.do === "add" ? (from.length && !(s.text && from.some(several)) ? joined || s.text : s.text || joined) : undefined
-      // A crash may leave the follow-up saved but its source still open.
-      // Match only that source and never merge separate wishes from one note.
       if (s.do === "add" && from.length && from.every(m => !several(m) && m.note === "open")) {
         const prior = all("quest").filter(o => o.project === p.id && from.every(m =>
           o.notes?.includes(m.id) || o.better?.some(b => b.notes?.includes(m.id))))
@@ -883,7 +846,6 @@ export function applyQuestsAndSteers(x: {
         ranBasicSteer = true
         otherAccepted = true
       } else if (s.do === "pause" || s.do === "resume") {
-        // Whoever may not do it with a button may not have the God do it either.
         const what = s.do
         if (from.some(m => guest(m) && !moves(now, m.by!).includes(what))) {
           tellChat(`may-not-${first.id}-${n}-${what}`, p.id, `Quest ${n} goes on: only the owner, or whoever wished for it, can ${what} it.`)
@@ -906,7 +868,6 @@ export function applyQuestsAndSteers(x: {
           now = get("quest", now.id) ?? now
         }
       } else if (s.do === "add" && steerText) {
-        // The person's exact words travel with the quest, and the God's only when there are none.
         const privateSource = (from.length ? from : notePool).some(m => !m.wake && ownerOnlyMessage(m))
         const verified = steerText === from[0]?.text ? chatDecision(now, "add", from, turn.done, turn.notes) : undefined
         const target = tryImprove(now, { text: steerText, change: verified ? undefined : s.text, decision: verified?.decision, media: noteMedia(p, from), by: from.find(m => m.by)?.by, note: from.length > 0 && from.every(m => m.about === q.id && !guest(m)), ...(from.length && { notes: from.map(m => m.id) }), ...(privateSource && { privateSource: true }) })
@@ -929,8 +890,6 @@ export function applyQuestsAndSteers(x: {
     else if (firstResults.some(r => !r.ok && r.quest === n)) for (const m of from) doneNote(m, "answer")
   }
 
-  // The same as a quest that is there. A quest that nobody does is no answer: then it is asked once more, and after that made.
-  // Its reply says that somebody does it, and that is untrue: then Ichor says what is.
   let instead: string | undefined = outcomes.join(" ") || undefined
   for (const s of said) if (s.kind === "same" && !resolved.has(s.m.id) && !decisions.has(s.m.id) && !answerNotes.has(s.m.id) && !ansRes.touchedNotes.has(s.m.id)) {
     if (preClosed.has(s.m.id)) continue
@@ -971,7 +930,6 @@ export function applyQuestsAndSteers(x: {
   if (!pickup && turn.asked && turn.held?.length) {
     for (const h of turn.held) {
       if (h.sourceItems?.length || !pendingHeld(p, turn, h) || h.notes.some(id => resolved.has(id) || decisions.has(id) || closed.has(id) || ansRes.touchedNotes.has(id))) continue
-      // A reply about a different note cannot confirm a possible duplicate.
       if (!h.notes.every(id => said.some(s => s.m.id === id && s.kind === "quest"))) continue
       if (said.some(s => h.notes.includes(s.m.id) && s.kind !== "quest") || steers.some(s => s.do === "add" && s.n === h.near)) continue
       const q = postNear(p, canPrioritize ? h : { ...h, priority: undefined, priorityReason: undefined })
@@ -982,7 +940,6 @@ export function applyQuestsAndSteers(x: {
     turn.held = undefined
   }
 
-  // 3. Apply dropped notes at once.
   for (const s of said) {
     if (closed.has(s.m.id)) continue
     if (s.kind === "dropped" && s.why) doneNote(s.m, "dropped", undefined, s.why)

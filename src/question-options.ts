@@ -5,8 +5,6 @@ export type QuestionOption = { label: string; detail?: string; preview?: string;
 const colour = /^#[0-9a-f]{6}$/i
 const mediaId = /^[A-Za-z0-9_-]{4,64}$/
 
-// Example request: “Show nine Inbox layouts with a small formatted example of each.”
-// Samples are display text for QuestionContent only. Accept its inert tags without attributes.
 const sampleTags = /<\/?(?:p|strong|b|em|i|del|code|pre|blockquote|ul|ol|li)>|<br\s*\/?>/gi
 function usefulSample(value: unknown, label: string): value is string {
   if (typeof value !== "string" || value.length > 360 || !value.trim()) return false
@@ -20,7 +18,6 @@ export function validOptionImage(value: unknown): value is string {
   return typeof value === "string" && mediaId.test(value)
 }
 
-// Only canonical labels determine the order and the reply. Ambiguous matches get no decoration.
 export function normalizeOptions(raw: unknown, labels: string[]): QuestionOption[] {
   const byLabel = new Map<string, Record<string, unknown> | undefined>()
   const ambiguous = new Set<string>()
@@ -44,7 +41,6 @@ export function normalizeOptions(raw: unknown, labels: string[]): QuestionOption
     if (usefulSample(entry.sample, label)) option.sample = entry.sample.trim()
     if (validOptionImage(entry.image)) option.image = entry.image
     for (const field of ["detail", "pros", "cons"] as const) {
-      // The question tools that models know call it a description.
       const value = field === "detail" ? entry.detail ?? entry.description : entry[field]
       if (typeof value !== "string" || value.length > 360 || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]|(?:javascript|data|https?):|<\/?(?!b>|i>|em>|strong>|code>|br>|p>)[a-z]/i.test(value)
         || protectedQuestionText(value)) continue

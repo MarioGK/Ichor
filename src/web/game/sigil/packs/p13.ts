@@ -1,7 +1,3 @@
-/**
- * Lazy pack p13 (8 jury-approved beings) — approved from origin/art/leaders-c.
- */
-
 import type { BeingPack } from "../types.ts"
 import maris from "../portraits/maris.png" with { type: "dataurl" }
 import vault from "../portraits/vault.png" with { type: "dataurl" }

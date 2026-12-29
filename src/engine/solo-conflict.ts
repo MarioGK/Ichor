@@ -1,5 +1,3 @@
-/** An accepted solo branch can clash while another release lands. Verify the
- * conflict on its turn before spending another workshop or Angel on that tip. */
 import { git } from "../git.ts"
 import { sameGitObjectFormat } from "../git-object-format.ts"
 import { pendingRefinement } from "../god/pending-refinement.ts"
@@ -18,8 +16,6 @@ export function soloConflict(p: Project, q: Kept) {
     !q.judge && !q.short && !q.reviewOnly && !isMultiRepoQuest(p, tasksOf(q), q)
 }
 
-// git() fetches both branch tips under the repository lock. merge-tree
-// produces a temporary tree and the conflicting paths without moving refs.
 const probe = `head=$(git rev-parse --verify "origin/$B^{commit}")
 main=$(git rev-parse --verify "origin/$MAIN^{commit}")
 printf '@solo %s %s\\n' "$head" "$main"
@@ -42,8 +38,6 @@ export async function checkSoloConflict(p: Project, q: Kept) {
     const files = [...new Set(match[4]!.split("\0").filter(Boolean))].slice(0, 40)
     return askTurn(project, q, { files, from: mainFrom(q), other: q.moved?.by })
   }
-  // A changed tip or a resolved conflict needs the ordinary independent
-  // proof and approval path. This probe is never permission to push.
   move(q, { commit: head, turn: undefined, smallChecked: undefined, provedCommit: undefined,
     trying: undefined, tested: undefined, reviewCheckpoint: undefined, why: undefined }, ...closeWait(q))
 }

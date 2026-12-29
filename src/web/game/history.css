@@ -1,11 +1,4 @@
-/* ==========================================================================
-   GAME HISTORY — 4-Question SVG Analytics Cockpit + Accessible Single-Quest Table
-   True black, forged silver, arterial crimson, gold only for owner/attention.
-   Phone-first (360/390) and dense 2x2 strategy dashboard at 1440 px.
-   ========================================================================== */
-
 .hist-page {
-  /* Hidden labels stay inside the scrolling page, otherwise body grows and scrollIntoView shifts the whole app. */
   position: relative;
   container-type: inline-size;
 }
@@ -41,8 +34,6 @@
   white-space: nowrap;
   border: 0;
 }
-
-/* --- Compact Ground Header (<= 112px on phone, zero frames, zero gold) --- */
 
 .ghist-topbar {
   display: grid;
@@ -109,8 +100,6 @@
   }
 }
 
-/* --- 4-Question Cockpit Grid on Clean Hairline Ground --- */
-
 .ghist-cockpit {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -170,8 +159,6 @@
   font-size: var(--size-3);
   color: var(--dim);
 }
-
-/* --- Chart 1: Speed Trend SVG --- */
 
 .ghist-trend {
   display: grid;
@@ -298,7 +285,6 @@
   font-family: var(--mono);
 }
 
-/* Interactive bar overlay for tooltips & click-to-inspect */
 .ghist-hit-row {
   position: absolute;
   top: 6px;
@@ -379,8 +365,6 @@
 .ghist-dot-recent { background: var(--blood); }
 .ghist-dot-before { background: var(--silver-mid); opacity: 0.72; }
 .ghist-dot-retry { background: var(--blood-bright); border-radius: 50%; }
-
-/* --- Chart 2: Where does the time go? --- */
 
 .ghist-split-wrap {
   display: grid;
@@ -512,8 +496,6 @@
   font-size: var(--size-1);
 }
 
-/* --- Chart 3: What goes wrong most? --- */
-
 .ghist-reasons {
   display: grid;
   gap: var(--space-2);
@@ -605,8 +587,6 @@
   text-decoration-color: var(--blood);
 }
 
-/* --- Chart 4: What could be better? + What changed --- */
-
 .ghist-ideas {
   display: grid;
   gap: var(--space-2);
@@ -678,8 +658,6 @@
   font-weight: 600;
 }
 
-/* --- Single Quests Section --- */
-
 .hist-section {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -696,8 +674,6 @@
   border-bottom: 1px solid var(--seam);
   padding-bottom: var(--space-2);
 }
-
-/* --- Legend & Swatches --- */
 
 .hist-legend-wrap {
   display: grid;
@@ -747,8 +723,6 @@
   width: 100%;
   height: 100%;
 }
-
-/* --- Row Time Bar --- */
 
 .hist-bar-wrap {
   display: grid;
@@ -834,7 +808,6 @@
   min-width: 0;
 }
 
-/* Keep the distinguishing patterns visible without overpowering the time labels. */
 .hist-seg svg, .hist-swatch svg, .ghist-stack-seg svg { opacity: .32 }
 .hist-bar-top .hist-swatch {
   width: 12px;
@@ -848,8 +821,6 @@
   color: var(--dim);
   line-height: 1.35;
 }
-
-/* --- Single Quests Table --- */
 
 .hist-table-wrap {
   background: var(--plate);
@@ -1059,8 +1030,6 @@
   font-size: var(--size-2);
 }
 
-/* --- Expanded Detail Row --- */
-
 .hist-detail-row > td {
   padding: 0;
   border-bottom: 1px solid var(--seam);
@@ -1089,7 +1058,6 @@
   color: var(--dim);
 }
 
-/* Attribution inside expanded History rows */
 .hist-detail .gq-attrib-row {
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-half);
@@ -1193,8 +1161,6 @@
   justify-content: flex-start;
   margin-top: var(--space-1);
 }
-
-/* --- Responsive: narrow container / phone (360/390 px) --- */
 
 @container (max-width: 740px) {
   .hist-table-wrap {

@@ -25,8 +25,6 @@ export type GoalView = {
 
 export const goalWeek = 7 * 86_400_000
 
-// History is workspace-scoped, but the verification receipts in eta-release
-// are private server records. Never send them or the cohort to the page.
 export const approvedMetrics: readonly GoalMetric[] = Object.freeze([Object.freeze({
   id: "working-ms",
   label: "Shorter working time for comparable delivered quests",
@@ -45,7 +43,6 @@ export type GoalHistory = {
   receipts: readonly EtaReceipt[]
 }
 
-// Retain this evidence privately with the baseline. Project only sample into GoalView.
 export type GoalEvidence = {
   sample: GoalSample
   metric: string
@@ -64,8 +61,6 @@ function delivery(q: Quest, receipts: readonly EtaReceipt[] | undefined) {
   if (kind === "live" || kind === "repository") return kind
 }
 
-/** The caller checks current access before loading history and again before display.
- * Undefined means no authority or unknown metric. Missing observations have n=0. */
 export function sampleMetric(metric: string, target: Quest, period: "baseline" | "outcome",
   history: GoalHistory): GoalEvidence | undefined {
   const definition = approvedMetrics.find(m => m.id === metric)
@@ -97,10 +92,6 @@ export function sampleMetric(metric: string, target: Quest, period: "baseline" |
   if (!n) return missing
   values.sort((a, b) => a - b)
   const value = (values[Math.floor((n - 1) / 2)]! + values[Math.floor(n / 2)]!) / 2
-  // With independent observations the chance that all n fall on one side
-  // of the population median is at most 2^(1-n). At n >= 7 the two ranges
-  // together miss either median at most 3.125% of the time (union bound).
-  // Full ranges deliberately leave noisy weeks inconclusive. No causal claim.
   return { ...identity, sample: { from, to, value, n }, low: values[0], high: values[n - 1] }
 }
 

@@ -1,4 +1,3 @@
-/** A private conversation. Only the explicit Start control can release reviewed briefs. */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { phases, type PlanDraft, type PlanReply, type PlanRequest } from "../../plan-draft.ts"
 import type { User } from "../../types.ts"
@@ -77,7 +76,6 @@ function writePicks(key: string, labels: string[]) {
 
 export function Brainstorm(props: Props) {
   const { reader, readOnly } = useLiveSlice(s => ({ reader: s.me, readOnly: s.readOnlySession }))
-  // Bookmarks and Plan first can bypass the private directory entirely.
   if (readOnly) return <Sheet open title="Planning" onClose={props.close}>
     <p role="status">Planning is unavailable in this read-only session.</p>
   </Sheet>
@@ -209,7 +207,6 @@ function Conversation({ me, project, onMove, template, templateKey, freshTemplat
       }
       return
     }
-    // Receiving a saved turn must not restore the new-wish ID cleared on acknowledgement.
     if (plan) return
     remember(origin, newId)
     if (project) copyPlanInput("plan " + newId, project)
@@ -365,8 +362,6 @@ function Conversation({ me, project, onMove, template, templateKey, freshTemplat
     const preserveChoices = action.action === "get" && (changed || editing)
     try {
       const found = await planRequest(action).catch(async reason => {
-        // The server may have saved the first turn before the connection failed.
-        // Read that exact id before offering to send again.
         if (action.action !== "send" || planRef.current) throw reason
         return planRequest({ action: "get", id: action.id }).catch(() => { throw reason })
       })
@@ -399,8 +394,6 @@ function Conversation({ me, project, onMove, template, templateKey, freshTemplat
       if (action.action === "get" && found.id === reqPlanId) {
         ackAttempted.current.delete(`${reqUser}:${found.id}:${found.turns.length - 1}:${replySig(found.turns.at(-1)?.reply)}`)
       }
-      // The owner may have deliberately replaced the workspace named in a chat link.
-      // Move only after the server confirms this exact selection and author.
       if (action.action === "send" && onMove && project && !found.projects.includes(project)) {
         onMove(found.projects[0]!)
         return

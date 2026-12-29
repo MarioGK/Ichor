@@ -1,4 +1,3 @@
-/** A retry cannot substitute a sender or turn shared words into an owner command. */
 import type { Me } from "./auth.ts"
 import { isOwnerNote } from "./decide.ts"
 import { projectOwnerAuthor } from "./note-author.ts"

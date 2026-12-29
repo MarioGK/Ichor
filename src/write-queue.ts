@@ -3,8 +3,6 @@ import { writeHistory, type Recovery } from "./write-history.ts"
 import { isDeepStrictEqual } from "node:util"
 import type { DatabaseClient, SdkError, TransactionResponse } from "@terrascale/sdk"
 
-// One slot owns a key until its latest immutable snapshot is durable. Replacing
-// the snapshot never releases the lock or discards an uncertain predecessor.
 export type Write = Readonly<{
   key: string
   collection: string
@@ -12,14 +10,11 @@ export type Write = Readonly<{
   rev: number
   json: string | null
   newer?: (data: Record<string, unknown>, updatedAt?: string) => void
-  /** For records where the first one wins. Returns how to keep the stored one, or nothing when it is not that record. */
   first?: (data: Record<string, unknown>, updatedAt?: string) => (() => void) | undefined
 }>
 type Slot = {
   current: Write
   base?: number
-  // Every snapshot that may have reached the server, newest last. A late
-  // commit can be older than the last attempt, and is still our own.
   sent: Write[]
   since: number
   cause?: string
@@ -49,8 +44,6 @@ const MAX_SENT = 32
 const unknown: Failure = { kind: "network", status: null, outcomeUnknown: true }
 const conflict: Failure = { kind: "http", status: 412 }
 
-/** Current servers return ordered receipts even when document echoes are off.
- * Older servers can acknowledge the whole transaction with a count. */
 export function confirmed(reply: TransactionResponse & { committed?: boolean; operations?: number },
   rows: readonly Pick<Write, "collection" | "id">[], op: "Upsert" | "Create") {
   if (!reply || reply.committed === false) return false
@@ -60,20 +53,14 @@ export function confirmed(reply: TransactionResponse & { committed?: boolean; op
     return item?.op === op && item.collection === row.collection && item.id === row.id && !item.missing
   })
 }
-/** Only counts, an age and bounded labels. Never a key, a collection, an id or a message. */
 export type WriteDiagnostics = {
   pending: number
-  /** Requests of fresh work under way, at most two. */
   writing: number
-  /** Requests of recovering work under way, at most two. */
   recovering: number
-  /** Unconfirmed writes that wait for their next try. */
   waiting: number
   oldestMs: number
-  /** Why writes are unconfirmed. "conflict": other data is stored, and is never replaced. */
   causes: Record<string, number>
 }
-// Match the SDK's isSocketReset traversal (bounded to 5 cause links).
 function isSocketReset(cause: unknown) {
   for (let depth = 0; depth < 5 && typeof cause === "object" && cause !== null; depth++) {
     if ("code" in cause && (cause.code === "ECONNRESET" || cause.code === "UND_ERR_SOCKET")) return true
@@ -81,7 +68,6 @@ function isSocketReset(cause: unknown) {
   }
   return false
 }
-// Retain only a bounded label. SDK messages, codes and causes can contain request data.
 function failureClass(error: Failure) {
   if (error === unknown) return "unknown"
   const { kind, status, cause } = error
@@ -96,8 +82,6 @@ function failureClass(error: Failure) {
 }
 
 export function terraStorage(db: DatabaseClient): Storage {
-  // Reuse only a receipt for the exact local base. The server still checks
-  // the version atomically, and recovery always reads the current document.
   const MAX_VERSIONS = 4096
   const versions = new Map<string, { rev: number; at: string }>()
   function setVersion(key: string, rev: number, at: string) {
@@ -123,7 +107,6 @@ export function terraStorage(db: DatabaseClient): Storage {
       let r = await db.collection(row.collection).get(row.id, freshRead)
       if (!r.ok && failureClass(r.error) === "network_reset") {
         await Bun.sleep(30)
-        // Force a fresh socket on retry so a second stale pooled connection cannot cascade ECONNRESET.
         r = await db.collection(row.collection).get(row.id, freshReadClose)
       }
       if (!r.ok) return missing(r.error) ? { value: null } : { error: r.error }
@@ -172,8 +155,6 @@ export function terraStorage(db: DatabaseClient): Storage {
   }
 }
 
-// TerraScale materializes absent declared fields as null. Nested nulls and
-// explicit nulls (including ssh) are part of the value.
 function matches(row: Write, value: Remote) {
   if (!value || !row.json) return !value && row.json === null
   return value.data.rev === row.rev && sameContent(row, value)
@@ -216,8 +197,6 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
     schedule()
   }
 
-  // Separate capacity for new work and recovery, including stalled reads.
-  // Only arm one alarm, and reconsider it on every arrival and completion.
   function due(slot: Slot) {
     if (slot.after?.some(s => slots.get(s.current.key) === s)) return Infinity
     return slot.failures ? Math.max(slot.verifyAt ?? slot.due, retryReadsAt) : slot.due
@@ -272,12 +251,10 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
   function acknowledged(slot: Slot, row: Write) {
     slot.resets = 0
     slot.base = row.json === null ? undefined : row.rev
-    // An earlier delete cannot explain a row that goes missing after this.
     slot.sent = slot.sent.filter(s => s.json !== null)
     if (slot.changed) defer(slot, unknown)
     else if (slot.current === row) slots.delete(row.key)
     else {
-      // This save is durable. The edit that waits behind it is new work, not a failure.
       slot.failures = 0
       slot.split = slot.verifyAt = slot.cause = undefined
       slot.since = slot.due = time.now()
@@ -291,7 +268,6 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
     const transient = error.outcomeUnknown || error.retryable || error.kind !== "http" || (error.status ?? 0) >= 500
     const delay = Math.min(30_000, (transient ? 300 : 5000) * 2 ** Math.min(slot.failures - 1, 8))
     slot.due = time.now() + Math.max((error.retryAfterSeconds ?? 0) * 1000, delay * (0.8 + time.random() * 0.2))
-    // Move behind already waiting work even with a continuously edited key.
     slots.delete(slot.current.key)
     slots.set(slot.current.key, slot)
   }
@@ -299,8 +275,6 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
   async function run(batch: Slot[]) {
     const rows = batch.map(slot => slot.current)
     const slot = batch[0]!
-    // A lost response may precede the original commit. Guard the first
-    // mutation too, so a late request cannot undo a replacement or delete.
     let guard = slot.base === undefined ? null : io!.version?.(slot.current.key, slot.base)
     if (slot.failures || guard === undefined || slot.current.json === null && guard === null) {
       slot.changed = false
@@ -315,14 +289,11 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
       if ("error" in result) {
         defer(slot, result.error)
         if ((result.error.status ?? 500) >= 500 || result.error.status === 429) {
-          // Throttle outage probes across keys, but only share a long delay when the server requests it.
           const until = time.now() + 1000 * Math.max(1, result.error.retryAfterSeconds ?? 0)
           retryReadsAt = Math.max(retryReadsAt, Math.min(slot.due, until))
         }
         return
       }
-      // A recovery read checks the remote document, so local edits can
-      // share it. Recheck deletes and any overlapping remote change.
       const row = slot.current
       if (slot.changed || (row !== requested && (row.json === null || requested.json === null))) {
         slot.due = Math.max(slot.due, time.now() + 15)
@@ -331,12 +302,7 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
       rows[0] = row
       const remote = result.value
       if (matches(row, remote)) return acknowledged(slot, row)
-      // A read before the retry deadline can only confirm. If the original
-      // request may still be in flight, read again at the normal deadline.
       if (early) return
-      // A strictly newer durable revision wins, but cannot acknowledge a
-      // local worker intent. Remove the old slot before notifying listeners
-      // so that a synchronous save from a listener gets a new slot.
       const rev = remote?.data.rev
       if (remote && row.newer && typeof rev === "number" && Number.isSafeInteger(rev) && rev > row.rev) {
         slots.delete(row.key)
@@ -351,9 +317,6 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
           return
         }
       }
-      // Only the known base, our own unacknowledged predecessor or the very
-      // same content can authorize replacement. Missing after an update can
-      // be a remote delete.
       const predecessor = slot.sent.some(s => matches(s, remote)) || sameContent(row, remote)
       if (!predecessor && (remote ? slot.base === undefined || remote.data.rev !== slot.base : slot.base !== undefined)) {
         history.request("check", time.now(), time.now(), slots.size, slot.failures + 1, "conflict")
@@ -361,14 +324,11 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
       }
       if (predecessor) {
         const base = remote ? Number(remote.data.rev) : undefined
-        // Each newly stored attempt is progress, although its reply was lost and
-        // a later edit waits. Seeing the same one again keeps the backoff.
         if (base !== slot.base && slot.sent.some(s => matches(s, remote))) {
           slot.failures = 0
           slot.resets = 0
           slot.cause = undefined
           slot.since = time.now()
-          // As after a receipt: an earlier delete cannot explain a later absence.
           if (remote) slot.sent = slot.sent.filter(s => s.json !== null)
         }
         slot.base = base
@@ -390,19 +350,14 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
       batch.forEach((s, i) => acknowledged(s, rows[i]!))
       return
     }
-    // A conflict can be the replay of a request that did commit. Matching
-    // compares revision and content, so remembering it never claims other data.
     if (error.outcomeUnknown || error.kind !== "http" || (error.status ?? 0) >= 500 || error.status === 409 || error.status === 412) {
       const refused = error.status === 409 || error.status === 412
       batch.forEach((s, i) => {
-        // A refused delete did not happen. The row may since be gone by another hand.
         if (refused && !error.outcomeUnknown && rows[i]!.json === null) return
         if (s.sent.at(-1) !== rows[i]) s.sent.push(rows[i]!)
         if (s.sent.length > MAX_SENT) s.sent.shift()
       })
     }
-    // Only subdivide a definite document rejection, never an outage or an
-    // ambiguous commit. Acknowledged deletes and puts have separate requests.
     if (batch.length > 1 && !error.outcomeUnknown && !error.retryable && !error.retryAfterSeconds &&
         (error.kind === "invalid" || [400, 409, 413, 422].includes(error.status ?? 0))) {
       firstFailure ??= failureClass(error)
@@ -416,8 +371,6 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
       })
       return
     }
-    // Probe small, ambiguous resets once, using the two existing recovery
-    // lanes. Large batches and rate limits keep the ordinary backoff.
     const probe = batch.length <= 2 && error.outcomeUnknown && !error.retryAfterSeconds && failureClass(error) === "network_reset"
     batch.forEach((s, i) => {
       defer(s, error)
@@ -428,8 +381,6 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
   return {
     enqueue,
     start(storage: Storage) { io ??= storage; schedule() },
-    // Remote changes invalidate an overlapping read or acknowledgement.
-    // A live event itself is never a durable acknowledgement.
     changed(key: string) {
       const slot = slots.get(key)
       if (!slot) return
@@ -460,7 +411,6 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
   }
 }
 
-/** One deadline across both stores, even if writes arrive during shutdown. */
 export async function waitForWrites(pending: () => boolean, ms: number,
   now = () => Date.now(), sleep: (ms: number) => Promise<void> = ms => Bun.sleep(ms)) {
   const end = now() + ms

@@ -1,7 +1,3 @@
-/**
- * Pure formatting, patch inspection, search, tree building, and small DOM helpers
- * for the changes view.
- */
 import type { RectBox } from "../cite.tsx"
 import type {
   ChangeFile,
@@ -80,7 +76,6 @@ export function patchContainsLine(patch: string, line: number, side: "additions"
   return false
 }
 
-/** Extracts patch lines for a line range on one side: single line returns its words, multi-line returns raw +/-/space patch lines without line numbers. */
 export function extractPatchLines(
   patch: string,
   start: number,
@@ -257,7 +252,6 @@ export function sortFilesLikeTree(files: readonly ChangeFile[]): ChangeFile[] {
   })
 }
 
-/** Sorts files by folders first (like blood's tree_key) and returns flat indented folder + file rows. */
 export function buildFileTree(files: readonly ChangeFile[]): TreeRow[] {
   const sorted = sortFilesLikeTree(files)
   const rows: TreeRow[] = []

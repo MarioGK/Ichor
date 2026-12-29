@@ -1,6 +1,3 @@
-/**
- * Tiny keyboard shortcut listener (Cmd/Ctrl+K, `/`) that lazy-loads `search.tsx` only when opened.
- */
 import { useEffect, useState } from "react"
 import type { Project } from "../../types.ts"
 import { addIsOpen } from "../add-state.ts"

@@ -1,6 +1,3 @@
-/**
- * Pure glance, ETA, chain-grouping, done-splitting, and telemetry logic for the Quest Board.
- */
 import { pickFirst } from "../../../first.ts"
 import { isMultiRepo } from "../../../repos.ts"
 import type { ModelNames } from "../../../model-words.ts"
@@ -94,7 +91,6 @@ export function toneFor(q: Quest, status: Status, owner: boolean, live?: string)
   return status.group === "you" ? "you" : "calm"
 }
 
-/** Keep older rows and Priorities on the same release terms as today's results. */
 export function boardState(q: Quest, state: string, live?: string): string {
   if (q.state === "delivered") return deliveryLabel(q, live)
   if (!live && q.state === "push?" && state === "Ready for live") return "Ready to deliver"
@@ -190,7 +186,6 @@ export function questToGlance(
   })
   const etaVal = opts.owner && status.group === "run" ? rawGlance.eta : undefined
   const glance: QuestGlance = {
-    // A spread would build the full history and stats for every collapsed card.
     id: rawGlance.id,
     n: rawGlance.n,
     title: rawGlance.title,
@@ -265,7 +260,6 @@ export function buildChainGroups(
   if (!waitingQuests.length) return []
   const owner = opts?.owner ?? true
   const activeFirst = owner ? resolveActiveFirst(allQuests, opts?.archived) : undefined
-  // The priority override is global, but blocker numbers are local to a workspace.
   const byProject = new Map<string, Map<number, Quest>>()
   for (const q of waitingQuests) {
     if (!byProject.has(q.project)) byProject.set(q.project, new Map())
@@ -421,7 +415,6 @@ export type BoardTelemetry = {
   }
 }
 
-/** True when a running quest is actively compiling/testing in Ichor without an active Angel thread. */
 function isActiveHostCheck(q: Quest, qTasks: readonly Task[]): boolean {
   const judgeActive = !!(q.judge && q.judge.ended === undefined)
   const last = q.events?.at(-1)
@@ -432,7 +425,6 @@ function isActiveHostCheck(q: Quest, qTasks: readonly Task[]): boolean {
   return qTasks.some(t => t.proofs?.some(p => p.state === "runs"))
 }
 
-/** Computes plain-word developer telemetry ("5 agents active", "usually 35 min"), conditional capacity delay warning, and calibrated next-live ETA. */
 export function computeBoardTelemetry({
   quests,
   tasksByQuest,
@@ -550,7 +542,6 @@ export function computeBoardTelemetry({
     ? `Median time from wish to completion across ${durations.length} delivered quests.`
     : "Not enough delivered quests to measure usual time."
 
-  // The estimator floors remaining time at one minute, even for malformed live samples.
   const invalidLiveDurs = usualMap?.forecast?.model.liveDurs.some(d => !Number.isFinite(d) || d <= 0)
   let nextLive: BoardForecast | undefined
   for (const q of runningList) {

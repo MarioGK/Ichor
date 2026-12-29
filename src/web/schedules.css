@@ -1,5 +1,3 @@
-/* Schedules share the same spacing and controls in Settings and at #schedules. */
-
 .st-main[data-tab="schedules"] .st-grid {
   columns: auto;
 }
@@ -142,8 +140,6 @@
   color: var(--dim);
 }
 
-/* --- Open care suggestion cards at top of page --- */
-
 .sched-suggests {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -170,8 +166,6 @@
   font-weight: 600;
   color: var(--dim);
 }
-
-/* --- T3-style grouped list surface for Built-in schedules --- */
 
 .sched-cards {
   display: grid;
@@ -353,8 +347,6 @@
   color: var(--bad-bright);
 }
 
-/* Immediate wait / skipped notices */
-
 .sched-notices {
   display: grid;
   gap: var(--space-1);
@@ -406,8 +398,6 @@
   align-items: center;
 }
 
-/* Inline schedule time editor + T3-style natural quick presets */
-
 .sched-editor {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -449,8 +439,6 @@
   color: var(--text);
   box-shadow: inset 0 -2px var(--bright);
 }
-
-/* Own servers quiet-threads block inside Clear away threads */
 
 .sched-own {
   display: grid;
@@ -538,8 +526,6 @@
   min-width: 72px;
   font-variant-numeric: tabular-nums;
 }
-
-/* Folded last runs & progressive disclosures */
 
 .sched-fold {
   border-top: 1px solid var(--seam);
@@ -657,8 +643,6 @@
   color: var(--dim);
   line-height: 1.38;
 }
-
-/* --- Owner routines (habits), grouped by workspace in T3 SettingsGroup panels --- */
 
 .sched-ws-groups {
   display: grid;
@@ -849,8 +833,6 @@
   color: var(--text);
 }
 
-/* --- T3-style Empty state & Starter templates --- */
-
 .sched-empty-block {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -941,8 +923,6 @@
   padding-top: var(--space-2);
   display: flex;
 }
-
-/* --- Phone & touch adjustments (360px / 390px) --- */
 
 @media (max-width: 759px), (pointer: coarse) {
   .sched-head {

@@ -1,7 +1,3 @@
-/** Platform-wide browser and headless display discovery for isolated proof checkouts.
- * Proofs run with a fresh HOME, so expose already-installed chromium and Xvfb via a private shim
- * directory on PATH when they are not directly on PATH. Never downloads or overrides existing PATH tools. */
-
 export const browserTools = `ichor_bin=
 expose_tool() {
   local bin="$1" path bundle

@@ -1,7 +1,3 @@
-/**
- * Browser audio capture resources: wake lock, PCM durability flushing,
- * MediaRecorder setup/stop, AudioWorklet graph setup/teardown, and stream cleanup.
- */
 import { appendMedia, appendPcm, MEMORY_ONLY_NOTE } from "../keep.ts"
 import { floatToInt16, SAMPLE_RATE } from "../wav.ts"
 import { emitLevel, persistTakeMeta, state, touch } from "./store.ts"
@@ -20,8 +16,6 @@ import {
   WORKLET_WATCHDOG_MS,
 } from "./types.ts"
 
-// --- Wake Lock ---
-
 export async function acquireWakeLock(sess: ActiveSession) {
   if (state.active !== sess || sess.stopping || typeof navigator === "undefined") return
   if (sess.wakeLock) return
@@ -38,7 +32,6 @@ export async function acquireWakeLock(sess: ActiveSession) {
       if (sess.wakeLock === sentinel) sess.wakeLock = undefined
     })
   } catch {
-    // Wake Lock can be denied in background tabs or battery saver; ignore quietly.
   }
 }
 
@@ -47,8 +40,6 @@ export function releaseWakeLock(sess: ActiveSession) {
   sess.wakeLock = undefined
   if (lock) void lock.release().catch(() => {})
 }
-
-// --- Durability & Teardown ---
 
 export async function flushSessionPcm(sess: ActiveSession): Promise<void> {
   if (!sess.pcmPending.length) return
@@ -136,8 +127,6 @@ export function stopRecorderGracefully(sess: ActiveSession): Promise<void> {
     try { rec.stop() } catch { finish() }
   })
 }
-
-// --- MediaRecorder & AudioWorklet setup ---
 
 export function startMediaRecorder(sess: ActiveSession, stream: MediaStream) {
   const rec = sess.rec
@@ -282,7 +271,6 @@ export async function attachWorklet(
         }
       }
 
-      // If AudioWorklet delivers nothing within 2 s, fall back to MediaRecorder-only mode.
       sess.workletWatchdog = setTimeout(() => {
         sess.workletWatchdog = undefined
         if (state.active === sess && !sess.stopping && !sess.gotWorkletFrame) {
@@ -290,7 +278,6 @@ export async function attachWorklet(
         }
       }, WORKLET_WATCHDOG_MS)
 
-      // Monitor AudioContext state changes (iOS phone call / lock screen 'interrupted' or 'suspended').
       const onCtxState = () => {
         if (state.active !== sess || sess.stopping || !sess.ctx) return
         const st = sess.ctx.state as string

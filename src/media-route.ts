@@ -7,7 +7,6 @@ import type { Media } from "./types.ts"
 
 export type MediaRouteResult = { status: "found"; doc: Media } | { status: "missing" } | { status: "unavailable" }
 
-/** Loads a lazy media row, rechecks the caller's live access, and keeps storage outages distinct from absence. */
 export async function lookupMediaRoute(me: Me | undefined, id: string): Promise<MediaRouteResult> {
   const result = await lookupMedia(id)
   if (result.status === "unavailable") return { status: "unavailable" }

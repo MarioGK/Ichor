@@ -7,7 +7,6 @@ export const tools = [
 ] as const
 export type Tool = typeof tools[number]
 
-// A shelf is only a way to find a skill. It never changes what a worker receives.
 const shelves: [RegExp, string, IconName][] = [
   [/audit|accessibility|contrast|phone/, "Improve a page", "tests"],
   [/front.?end|design|layout|\bui\b|css/, "Improve a page", "picture"],

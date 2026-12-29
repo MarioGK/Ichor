@@ -57,7 +57,6 @@ export function quotaWait(p: Project, q: Kept, t: KeptTask, why: string, retryAt
     if (!why.includes(deadline)) why += ` Retry at ${deadline}.`
   }
   const now = Date.now()
-  // Stop pick() from dispatching concurrent quests into the same 429'd or exhausted model.
   if (signal?.kind === "quota") {
     const model = limitModelOf(t.run)
     if (signal.failureClass === "usage_limit") {
@@ -85,8 +84,6 @@ export function quotaWait(p: Project, q: Kept, t: KeptTask, why: string, retryAt
   }
 }
 
-/** The task snapshot is the in-process compare-and-set. Only a confirmed claim
- * may touch the worker. A crash after preservation requires a fresh inspection. */
 export async function recoverProvider(p: Project, q: Kept, t: KeptTask, why: string, signal?: ProviderSignal, quota?: Look, said?: string) {
   const r = t.run, old = t.providerRecovery
   if (!r || active.has(t.id) || !current(p, q, t)) return
@@ -106,7 +103,6 @@ export async function recoverProvider(p: Project, q: Kept, t: KeptTask, why: str
   const deadline = old?.retryAt ?? (!queued && old?.phase === "waiting" ? old.providerRetryAt : undefined)
   if (old && deadline && deadline > Date.now() && !(old.rolling && stalled)) return void wait(q, old.why, t.id)
   const attempts = old?.attempts ?? 0
-  // A lost reply may mean that the stop was sent. Never send it again.
   const previousStop = old?.stop ?? (old?.phase === "preserving" ? "unconfirmed" : undefined)
   if (!Number.isSafeInteger(attempts) || attempts < 0 || attempts > 3 || (!queued && attempts === 3)) {
     const reason = why.startsWith("Automatic recovery stopped") ? why : `Automatic recovery stopped after three attempts. ${why}`
@@ -121,8 +117,6 @@ export async function recoverProvider(p: Project, q: Kept, t: KeptTask, why: str
       providerWhy: previousStop ? old?.providerWhy : stalled ? why : old?.providerWhy,
       providerRetryAt: previousStop ? old?.providerRetryAt : stalled ? signal.retryAt : old?.providerRetryAt,
       thread: r.thread, started: r.started, token: old?.token ?? newId() }
-    // Inspect the original reservation in place. Even a well-formed claim
-    // can belong to another fingerprint. Never rewrite it to pass inspection.
     let task = repair && old ? t : store(t, { ...claim })
     const owns = () => current(p, q, task) && task.providerRecovery?.token === claim.token
     const confirm = async () => {
@@ -152,13 +146,9 @@ export async function recoverProvider(p: Project, q: Kept, t: KeptTask, why: str
       return block(report.why)
     }
     const original = report.evidence.find(e => e.thread === r.thread && e.server === r.server)
-    // A timed-out task can have a completed follow-up. It must pass a fresh
-    // terminal check and gets a new pickup branch for the exact revision.
     if (queued && !attempts && task.parked?.verifyTerminal && original?.active === false) claim.runId = original.runId
     if (claim.runId && original?.runId && claim.runId !== original.runId) return block("The worker turn changed.")
     claim.runId ??= original?.runId
-    // Inspection can identify a terminal worker whose files still need saving.
-    // Only reconciliation itself can grant clearance, including after a crash.
     const terminal = original?.active === false && original.runId && !original.saved &&
       ["completed", "interrupted", "failed", "cancelled", "stopped"].includes(original.status)
     if (report.state !== "clear" && !terminal && !(stalled && report.state === "owned" && !previousStop))
@@ -194,8 +184,6 @@ export async function recoverProvider(p: Project, q: Kept, t: KeptTask, why: str
       if (repair && !report.failedRepair) return block("Missing verified failed repair evidence.")
       if (report.failedRepair) {
         if (!report.stillClear?.()) return block("Repair ownership changed during verification.")
-        // Reserve once per failed turn. Restarts after pickup reuse this same
-        // reservation. Pickup failures and proven-empty starts share the cap.
         if (!claim.failedRepair) {
           claim.attempts++
           claim.failedRepair = report.failedRepair
@@ -222,7 +210,6 @@ export async function recoverProvider(p: Project, q: Kept, t: KeptTask, why: str
         ...(said?.trim() && { said: clean(said, 1_500) }) }, retryRun: undefined,
       providerRecovery: { ...claim, phase: "waiting", attempts: attempts + 1, why: reason, retryAt } } as KeptTask) as KeptTask
     if (!await confirm() || !owns()) return
-    // Provider retries have their own budget. Do not open an unrelated missing-answer case.
     const cause = /429|quota|limit/i.test(why) ? "limit" : "server"
     record(fresh(q)!, { what: "lost", who: "task", n: t.n, server: r.server, model: r.model, cause, why })
     wait(q, reason, t.id)

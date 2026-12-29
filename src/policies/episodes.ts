@@ -5,14 +5,11 @@ import { createPrivateOnce, privateTable } from "../private-store.ts"
 import { looksSecret } from "../secret.ts"
 
 const freshness = 60_000
-// Missing on pre-watcher grants. Never shorten either reviewed interval.
 export function policyRecoveryMs(terms: PolicyTerms) {
   const quota = terms.conditions.find(c => c.kind === "partyQuotaExhausted")
   return terms.recoveryMs ?? Math.max(freshness, terms.cooldownMs, quota?.sustainedMs ?? 0)
 }
 
-// Only boundaries need durable writes. Restart loses proof of continuity,
-// never the outstanding occurrence or its minimum recovery period.
 type Boundary = { project: string; slot: number; at: number; id: string | null; recoveryMs: number }
 type Sample = { at: number; model: string; exhausted: boolean; since: number; slot: number }
 const namespace = "policy_episodes"
@@ -70,8 +67,6 @@ export function assertEpisode(project: string, occurrenceId: string): void {
     throw Error("Fresh exhaustion evidence required for this workspace.")
 }
 
-// Pre-watcher Party callers supplied their own occurrence until the first durable sample.
-// Once tracking starts, even a closed episode rejects arbitrary replacement IDs.
 export function assertObservedEpisode(terms: PolicyTerms, occurrenceId: string, model: string): void {
   const project = terms.project
   if (terms.recoveryMs === undefined && terms.actions[0]?.id === "setting.god.models.party" && !latest(project)) return

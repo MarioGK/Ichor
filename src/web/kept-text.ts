@@ -1,29 +1,18 @@
-/** What somebody writes to a quest or into the tavern stays when the page loads again or Ichor starts anew, as in the chat. */
 import { useCallback, useEffect, useRef, useState } from "react"
 import { hide } from "../secret.ts"
 import type { Project, Quest, User } from "../types.ts"
 import { useLiveStore, type LiveStore } from "./live.ts"
 
 export type KeptTextOptions = {
-  /** Explicit reader ID override (pass `undefined` explicitly for anonymous/guest/revoked). */
   reader?: string
-  /** Role paired with explicit `reader` (`"guest"` is treated as revoked/no-draft). */
   role?: User["role"]
-  /** Project associated with the field (used to decide private-workspace legacy key eligibility). */
   project?: Project
-  /** Project ID associated with the field (resolved via live store if `project` is omitted). */
   projectId?: string
-  /** Disables persisted draft reads/writes (e.g. before a quest ID is resolved). */
   disabled?: boolean
 }
 
 const kept = (text: string) => hide(text).slice(0, 20_000)
 
-/**
- * In-memory fallback used ONLY when `localStorage` is unavailable or throws (e.g. private mode / quota full).
- * Always keyed by the full reader-scoped storage key so two accounts can never share an entry,
- * and anonymous (`undefined`) drafts are never stored here.
- */
 const memoryFallback = new Map<string, string>()
 
 function isOwnerOnlyField(field: string): boolean {
@@ -72,8 +61,6 @@ function resolveKeptKey(
   const projectId = targetProjectId(field, store.quest, opts) ?? knownProjectId
   const hasProjectInStore = projectId ? store.projectById.has(projectId) : false
 
-  // Revocation check: when a live session has loaded workspaces and no longer grants access
-  // to this field's workspace (or previously granted it and removed it), hide and block drafts.
   if (projectId && !opts?.project) {
     if (knownProjectId && !hasProjectInStore) return undefined
     if (store.seen && store.projectById.size > 0 && !hasProjectInStore) return undefined
@@ -120,33 +107,27 @@ function writeStored(storageKey: string | undefined, next: string): void {
   }
 }
 
-/** Clears a specific reader-scoped draft key only if its stored value still matches `sent`. */
 export function clearStoredIfMatches(storageKey: string | undefined, sent: string): void {
   if (!storageKey) return
   if (readStored(storageKey) !== kept(sent)) return
   writeStored(storageKey, "")
 }
 
-/** Reads the persisted draft for `field` under the current (or explicit) signed-in reader. */
 export function readKeptText(field: string, opts?: KeptTextOptions): string {
   return readStored(resolveKeptKey(field, useLiveStore.getState(), opts))
 }
 
-/** Writes or clears the persisted draft for `field` under the current (or explicit) signed-in reader. */
 export function writeKeptText(field: string, text: string, opts?: KeptTextOptions): void {
   writeStored(resolveKeptKey(field, useLiveStore.getState(), opts), text)
 }
 
-/** Clears the persisted draft for `field` under the current (or explicit) signed-in reader. */
 export function clearKeptText(field: string, opts?: KeptTextOptions): void {
   writeStored(resolveKeptKey(field, useLiveStore.getState(), opts), "")
 }
 
-/** Whether something half written waits there for the current (or explicit) signed-in reader. */
 export const hasText = (field: string, opts?: KeptTextOptions) =>
   !!readStored(resolveKeptKey(field, useLiveStore.getState(), opts)).trim()
 
-/** Reactive hook returning `[text, setText, storageKey]` scoped to the active signed-in reader. */
 export function useKeptTextState(
   field: string,
   opts?: KeptTextOptions,
@@ -178,8 +159,6 @@ export function useKeptTextState(
   const knownProjectId = matchedTracked
   const storageKey = useLiveStore(s => resolveKeptKey(field, s, opts, knownProjectId))
 
-  // Track both the storage key and the logical identity (reader + field) so anonymous edits
-  // (where storageKey is undefined) reset immediately when signing in or switching fields.
   const scopeId = `${storageKey ?? ""}\0${currentReader ?? ""}\0${field}`
   const [state, setState] = useState<{ scopeId: string; text: string }>(() => ({
     scopeId,
@@ -195,7 +174,6 @@ export function useKeptTextState(
     return () => { mountedRef.current = false }
   }, [])
 
-  // Synchronously resolve text on render so an account switch or revocation never flashes the previous reader's draft.
   const text = state.scopeId === scopeId ? state.text : readStored(storageKey)
 
   useEffect(() => {
@@ -203,7 +181,6 @@ export function useKeptTextState(
   }, [scopeId, storageKey])
 
   const put = useCallback((next: string, sent?: string) => {
-    // Reject stale callbacks from an earlier account, revoked session, or different field.
     if (activeRef.current.scopeId !== scopeId || activeRef.current.storageKey !== storageKey) {
       if (sent !== undefined && !next.trim() && storageKey) {
         clearStoredIfMatches(storageKey, sent)
@@ -216,7 +193,6 @@ export function useKeptTextState(
       }
       return
     }
-    // A panel may have reopened with a new draft before the old save finishes.
     setState(current => {
       const base = current.scopeId === scopeId ? current.text : readStored(storageKey)
       if (sent !== undefined && base !== sent) return current
@@ -230,7 +206,6 @@ export function useKeptTextState(
   return [text, put, storageKey]
 }
 
-/** Like `useState("")`, but kept on this device per signed-in reader until it is sent or emptied. A key is never kept. */
 export function useKeptText(field: string, opts?: KeptTextOptions): [string, (text: string, sent?: string) => void] {
   const [text, put] = useKeptTextState(field, opts)
   return [text, put]

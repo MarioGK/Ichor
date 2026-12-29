@@ -1,6 +1,5 @@
 import type { resetDetail, WriteRoute } from "./write-recovery.ts"
 
-/** Volatile, bounded operator diagnostics. No payload, key, URL or exception is retained. */
 export type WritePhase = "read" | "create" | "replace" | "delete" | "check"
 type Counters = { count: number; failed: number; totalMs: number; maxMs: number }
 type ResetEntry = ReturnType<typeof resetDetail> & { at: number; attempt: number; phase: WritePhase; incident: number }
@@ -25,7 +24,6 @@ export type Recovery = {
   failures: Record<string, number>
 }
 
-/** A short, bounded and content-free summary for service logs. */
 export function failureSummary(failures: Record<string, number>, limit = SUMMARY_LIMIT) {
   const entries = Object.entries(failures).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
   if (!entries.length) return "none"
@@ -37,7 +35,7 @@ export function writeHistory() {
   const operations: Partial<Record<WritePhase, Counters>> = {}
   const incidents: Incident[] = []
   const routes: Partial<Record<WriteRoute, { count: number; failed: number }>> = {}
-  // Cumulative counters across every incident since this process started.
+
   const failures: Record<string, number> = {}
   const resets = {
     count: 0,

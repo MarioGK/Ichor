@@ -1,5 +1,3 @@
-/** Stable causes from engine records. A model's proposed action, free-form
- * question or repository output alone never authorizes posting a quest. */
 import { failedParts } from "../engine/findings.ts"
 import type { Kept } from "../engine/kept.ts"
 import { isInconclusiveRun, verdict } from "../proof-evidence.ts"
@@ -14,8 +12,6 @@ export type Defect = RepairDiagnosis & { target: Project; command?: string; at: 
 const protectedText = /model|provider|quota|credential|password|secret|token|access|permission|auth|billing|spend|delet|deploy|release|approval|migrat|\(hidden\)/i
 const digest = (s: string) => new Bun.CryptoHasher("sha256").update(s).digest("hex")
 
-// These complete messages come from t3.ts before dispatch. A server name or
-// the size of an oversized prompt changes between reports of the same defect.
 function dispatch(why: string) {
   const overflow = /^The message has (\d+) characters, and an agent takes at most 120000\.$/.exec(why)
   if (overflow && Number(overflow[1]) > 120000) return {
@@ -33,8 +29,6 @@ function dispatch(why: string) {
   }
 }
 
-// Accept only a single concrete, repeated failing check with independent run
-// evidence on the affected commit. Never copy arbitrary log lines into a goal.
 function recurringCheck(q: Kept) {
   const bad = q.proofs?.filter(pr => pr.state !== "ok")
   const proof = bad?.[0], run = proof?.now, command = proof?.what.run
@@ -44,8 +38,6 @@ function recurringCheck(q: Kept) {
     || protectedText.test(command.replace("deploy/tests/", "") + " " + run.last) || looksSecret(run.last)) return
   const signature = [...failedParts(run.last)].sort()
   if (!signature.length || !/^(?:FAIL\b|Failed: |\(fail\)|✗|×|\w*error:)/im.test(run.last)) return
-  // Each run's elapsed time and commit can give the same failing assertion
-  // a new finding number. Compare the tested command and failure signatures.
   const matching = q.findings?.filter(f => {
     if (f.weight !== "must" || !f.text.startsWith("$ " + command + "\nNow: ")
       || protectedText.test(f.text.slice(command.length + 2)) || looksSecret(f.text)) return false
@@ -86,8 +78,6 @@ export function diagnoseDefect(p: Project, q: Kept, task?: Task): Defect | undef
   return result
 }
 
-/** A delivered review, bypassed release or unrelated passing command is not
- * proof. The tested join can differ from the Angel's quest branch commit. */
 export function verifiedRepair(r: Kept, d: Defect) {
   if (r.state !== "delivered" || !r.pushed || !r.commit || !r.passed || r.provedCommit !== r.passed
     || r.reviewOnly || r.report || r.broke || r.undo || r.backWanted || !r.ended || r.ended < d.at

@@ -1,7 +1,3 @@
-/**
- * Shared types, constants, and small pure helpers for quest and task status.
- * Browser-safe leaf module: imports only shared words, rights, and types.
- */
 import { proofWaitKey, type ProofWaitKind } from "../proof-waits.ts"
 import { RIDE_WAIT } from "../train.ts"
 import { TURN_WAIT } from "../turn.ts"
@@ -64,7 +60,6 @@ export type SayOpts = {
   modelNames?: ModelNames
   guest?: boolean
   ask?: boolean
-  /** A boolean is enough for plans. Only a matching address can verify a finish. */
   live?: boolean | string
   archived?: boolean
   title?: (n: number) => string | undefined
@@ -155,34 +150,23 @@ export type GroupWaitKind =
 export type SpaceLine = {
   text: string
   ask: boolean
-  /** True when the line shows a relative delivery time ("Delivered ... ago") that updates as time passes. */
   fresh?: boolean
 }
 
 export type SpaceLineInput = {
   quests: readonly Quest[]
-  /** Tasks for the quests, used when ready counts are not passed. */
   tasks?: readonly Task[]
-  /** Ready counts (e.g. from src/web/counts.ts) so callers do not recount. */
   counts?: { needsYou?: number; running?: number; waiting?: number }
-  /** Whether the workspace of a quest has a live address. */
   live?: boolean | ((projectId: string) => boolean)
-  /** True when a God is currently reading in this workspace. */
   reading?: boolean
-  /** Timestamp of the newest non-state-line message written in this chat. */
   lastWroteAt?: number
-  /** Current time in ms; defaults to Date.now(). */
   now?: number
-  /** True for guests: never mentions anything waiting for the owner. */
   guest?: boolean
-  /** True when the workspace is archived. */
   archived?: boolean
-  /** Archived workspace ids whose quests must not count. */
   archivedProjects?: ReadonlySet<string>
 }
 
 export const WAIT_PLACE = "Waits for free memory on the servers."
-/** Exact `why` text (and shown sentence) while finished work waits until a server is free to compile and test it. */
 export const WAIT_SHOP = "Waits for its turn to be compiled and tested."
 export const WAIT_RELEASE_SHOP = "A release check goes live first."
 export function workshopWaitKey(why?: string): "workshop:release" | "workshop:queue" | ProofWaitKind | undefined {
@@ -196,7 +180,6 @@ export const WORKER_QUEUE = "The original worker has no matching launch. Returni
 export const workerChecking = (why?: string) =>
   why === UNVERIFIED_SLEEP || why === QUEUED_TURN || /^Checking whether the agent started on (?:[\w.-]+|the original server)\. Waiting for a matching thread before continuing\.$/.test(why ?? "")
 
-/** Our own fixed sentences about a place, which may be shown as they are. */
 export const plainRoom = (why: string | undefined): why is string =>
   workerChecking(why)
   || why === WORKER_QUEUE
@@ -221,7 +204,6 @@ export const JOINING_BEFORE_ANGEL = "Joining finished work with other changes be
 
 export const CASE_STATES: ReadonlySet<QuestState> = new Set(["posted", "planning", "working", "judging", "pushing"])
 
-/** Whether a quest can be put first right now (for pages, the God, and say().act). */
 export function canBeFirst(
   q: Pick<Quest, "id" | "state" | "first" | "projectFirst" | "anyway" | "behind" | "wants" | "why" | "events" | "leader" | "may">,
   tasks: readonly Pick<Task, "quest" | "state">[] = [],
@@ -244,7 +226,6 @@ export function canBeFirst(
   return false
 }
 
-/** A quest that only looks: it changes nothing, so nothing is judged, pushed or put live. */
 export const lookOnly = (tasks: readonly Pick<Task, "role">[]) => tasks.length > 0 && tasks.every(t => t.role === "scout")
 
 export const oneLine = (s: string) => s.replace(/\s+/g, " ").trim()
@@ -266,7 +247,6 @@ export function firstSentence(text?: string, max = MAX_SENTENCE): string | undef
   return clip(m ? m[0]! : s, max)
 }
 
-/** Keep the same name on the status button and the quest's model moves. */
 export function modelChoiceName(raw: string, catalog?: ModelNames): string {
   return clip(modelName(raw, catalog), 40) || "another model"
 }
@@ -283,12 +263,10 @@ export const isWaitCause = (x: unknown): x is WaitCause =>
 export const isStuckCause = (x: unknown): x is StuckCause =>
   x === "plans" || x === "rounds" || x === "merge" || x === "send" || x === "live" || x === "answer" || x === "error"
 
-/** Open questions on a quest visible to the owner. */
 export function shownQuestions(q: Pick<Quest, "questions">, now = Date.now()): Question[] {
   return (q.questions ?? []).filter(x => x.state === "open")
 }
 
-/** One function deciding whether a quest currently waits for the owner. */
 export function waitsForOwner(
   q: Pick<Quest, "state" | "wants"> & Partial<Pick<Quest, "events" | "questions" | "help">>,
   now = Date.now(),
@@ -296,7 +274,6 @@ export function waitsForOwner(
   return needsYou(q, now)
 }
 
-/** Plain label for who is asking, shared by messages, cards, and quest pages. */
 export function whoLabel(who: QuestionWho, task?: number): string {
   if (who === "leader") return "The Leader"
   if (who === "judge") return "The Angel"
@@ -304,7 +281,6 @@ export function whoLabel(who: QuestionWho, task?: number): string {
   return task !== undefined ? `The builder of task ${task}` : "The builder"
 }
 
-/** The open wait from a quest's events, matching src/quests.ts. */
 export function openWait(q: Pick<Quest, "events">): { open: boolean; cause?: WaitCause } {
   const events = q.events ?? []
   for (let i = events.length - 1; i >= 0; i--) {
@@ -317,7 +293,6 @@ export function openWait(q: Pick<Quest, "events">): { open: boolean; cause?: Wai
   return { open: false }
 }
 
-/** Infers why a quest got stuck from its latest stuck event or fixed quests.ts wording. */
 export function inferStuckCause(q: Pick<Quest, "events" | "why">): StuckCause {
   const events = q.events ?? []
   let stuckEv: Happened | undefined
@@ -367,7 +342,6 @@ export function lookingLine(help: QuestHelp, active?: QuestHelpCase): string {
   return active ? caseLookingLine(active) : "This got stuck and the God is looking into it."
 }
 
-/** Plain sentence for a rented-server wait, shared by conversation, card and notification. */
 export function rentWaitSentence(
   why?: string,
   opts?: { owner?: boolean; halted?: boolean; rentOn?: boolean },

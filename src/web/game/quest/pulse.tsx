@@ -1,4 +1,3 @@
-/** Sculptural being avatar, live Now/Left pulse rows, and quiet developer telemetry line. */
 import { memo, useMemo } from "react"
 import { clockSay } from "../../../clock.ts"
 import { isMultiRepoQuest } from "../../../repos.ts"
@@ -69,13 +68,11 @@ const GENERIC_ROLES = new Set([
   "ichor",
 ])
 
-/** Now keys carry the saved task ID. Left uses the part number instead. */
 export function doingTask(d: Doing, tasks: readonly Task[]) {
   const id = /^(?:task|check|ichor)-(.+)$/.exec(d.key)?.[1]
   return id ? tasks.find(t => t.id === id) : undefined
 }
 
-/** Custom Now section: uses sculptural beings/Angel face, never doubles "Angel Angel" or "Tester Builder". */
 export const QuestNow = memo(function QuestNow({
   items,
   hero,
@@ -146,7 +143,6 @@ export const QuestNow = memo(function QuestNow({
   )
 })
 
-/** Custom Left section: repairs are RED WITH A STITCH (never gold!), no duplicate ETA, deduplicated against Now. */
 export const QuestLeft = memo(function QuestLeft({
   items,
   nowItems,
@@ -160,7 +156,6 @@ export const QuestLeft = memo(function QuestLeft({
   tasks: readonly Task[]
   actionFor: (key: string) => (() => void) | undefined
 }) {
-  // Drop lines that merely repeat what Now is already showing right above
   const nowTexts = nowItems.map(d => d.does.toLowerCase())
   const nowTaskNums = new Set<number>()
   for (const d of nowItems) {
@@ -234,7 +229,6 @@ export const QuestLeft = memo(function QuestLeft({
 
 export type DevChip = { key: string; label: string; tip: string }
 
-/** Builds one quiet, human-readable developer line without boxed shouty cards or "P5m B4h58m" letter soup. */
 export function buildDevChips(
   q: Quest,
   tasks: Task[],
@@ -245,7 +239,6 @@ export function buildDevChips(
 ): DevChip[] {
   const chips: DevChip[] = []
 
-  // Round
   if (q.round > 1 || q.state === "judging" || q.state === "delivered") {
     const stat = glance.stats.find(s => s.key === "round")
     chips.push({
@@ -255,7 +248,6 @@ export function buildDevChips(
     })
   }
 
-  // Parts
   if (tasks.length > 0) {
     const doneCount = q.state === "delivered" ? tasks.length : tasks.filter(t => t.state === "done").length
     const stat = glance.stats.find(s => s.key === "parts")
@@ -266,7 +258,6 @@ export function buildDevChips(
     })
   }
 
-  // Agents + Server combined naturally ("1 agent on north" or "2 agents on north, south") from src/web/counts.ts
   const liveAgents = counts({
     projects: project ? [project] : [],
     quests: [q],
@@ -294,10 +285,8 @@ export function buildDevChips(
     })
   }
 
-  // Its hour
   chips.push({ key: "clock", label: clockSay(q), tip: "The 60-minute budget pauses while waiting for you or when a prerequisite blocks all work." })
 
-  // Model ("spark, medium")
   const activeModel =
     liveAgents.find(d => d.model)?.model
     ?? humanModel(q.judge?.model)
@@ -313,7 +302,6 @@ export function buildDevChips(
     })
   }
 
-  // Checks (if any ran)
   const checksStat = glance.stats.find(s => s.key === "checks")
   const checkedN = tasks.filter(t => t.checked || t.check?.ended).length
   if (checkedN > 0) {
@@ -324,7 +312,6 @@ export function buildDevChips(
     })
   }
 
-  // Repositories (when a quest spans multiple repos or targets an extra repo)
   const repoEntries = !q.may && project && isMultiRepoQuest(project, tasks, q) ? questRepoEntries(project, q, tasks) : []
   if (repoEntries.length > 0) {
     chips.push({
@@ -334,7 +321,6 @@ export function buildDevChips(
     })
   }
 
-  // Commit (when present)
   const repoCommits = repoEntries.filter(e => e.commit)
   if (repoCommits.length > 1) {
     chips.push({
@@ -351,7 +337,6 @@ export function buildDevChips(
     })
   }
 
-  // Human duration of active/main step ("built 4 h 58", "planned 5 min", "tried 10 min")
   const buildStep = stepList.find(s => s.step === "build" && s.ms !== undefined && s.ms > 0)
   const judgeStep = stepList.find(s => s.step === "judge" && s.ms !== undefined && s.ms > 0)
   const planStep = stepList.find(s => s.step === "plan" && s.ms !== undefined && s.ms > 0)

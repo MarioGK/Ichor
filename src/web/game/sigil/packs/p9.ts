@@ -1,7 +1,3 @@
-/**
- * Lazy pack p9 (9 jury-approved beings) — approved from origin/art/leaders-b.
- */
-
 import type { BeingPack } from "../types.ts"
 import burgon from "../portraits/burgon.png" with { type: "dataurl" }
 import reeve from "../portraits/reeve.png" with { type: "dataurl" }

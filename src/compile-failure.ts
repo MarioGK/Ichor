@@ -1,4 +1,3 @@
-/** Extracts complete C#/MSBuild/Razor compiler diagnostics from proof output and guards clean checkouts. */
 import { classifyBeforeOutputFailure } from "./proof-evidence.ts"
 
 const SOURCE = /^([^():]+\.(cs|cshtml|razor))\([1-9][0-9]*,[1-9][0-9]*(,[1-9][0-9]*,[1-9][0-9]*)?\): error (CS|RZ|CA|IDE)[0-9]+: .+/
@@ -30,8 +29,6 @@ export function sourceErrors(text: string) {
   return sourceDiagnostics(text) !== undefined
 }
 
-// Only the fresh transport reply can carry this observation. Never add it to
-// the command, its key, or a worker cache.
 export const cleanBuild = `clean_checkout() {
   local changed
   local -a scope=(--)

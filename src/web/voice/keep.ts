@@ -1,8 +1,3 @@
-/**
- * IndexedDB persistence for voice takes, 16 kHz PCM audio chunks, and MediaRecorder blobs.
- * Scoped per signed-in person, expires after 7 days, and falls back to memory when
- * IndexedDB is unavailable or full (e.g. private browsing).
- */
 import type { Target } from "../outbox.ts"
 import { int16ToFloat } from "./wav.ts"
 
@@ -144,7 +139,6 @@ function cloneTake(take: StoredTake): StoredTake {
   }
 }
 
-/** Saves or updates take metadata. Returns true if stored in IndexedDB, false if memory-only. */
 export async function saveTake(take: StoredTake): Promise<boolean> {
   const copy = cloneTake(take)
   memTakes.set(copy.id, copy)
@@ -161,7 +155,6 @@ export async function saveTake(take: StoredTake): Promise<boolean> {
   }
 }
 
-/** Appends a 16 kHz Int16 PCM chunk to IndexedDB (and memory fallback if needed). */
 export async function appendPcm(takeId: string, seq: number, pcm: Int16Array): Promise<boolean> {
   const copy = new Int16Array(pcm)
   const buf = copy.buffer.slice(copy.byteOffset, copy.byteOffset + copy.byteLength)
@@ -183,7 +176,6 @@ export async function appendPcm(takeId: string, seq: number, pcm: Int16Array): P
   }
 }
 
-/** Appends a MediaRecorder chunk to IndexedDB (and memory fallback if needed). */
 export async function appendMedia(takeId: string, seq: number, data: ArrayBuffer, type: string): Promise<boolean> {
   const copy = data.slice(0)
   let bySeq = memMedia.get(takeId)
@@ -204,7 +196,6 @@ export async function appendMedia(takeId: string, seq: number, data: ArrayBuffer
   }
 }
 
-/** Removes a take and all its chunks from IndexedDB and memory. */
 export async function removeTake(takeId: string): Promise<void> {
   memTakes.delete(takeId)
   memPcm.delete(takeId)
@@ -221,11 +212,9 @@ export async function removeTake(takeId: string): Promise<void> {
     for (const key of keys) store.delete(key)
     await txDone(tx)
   } catch {
-    // Best-effort deletion if storage is unavailable.
   }
 }
 
-/** Deletes all takes older than 7 days (along with their audio chunks). */
 export async function pruneOld(now = Date.now()): Promise<number> {
   const cutoff = now - KEEP_MAX_AGE_MS
   const expired: string[] = []
@@ -253,7 +242,6 @@ export async function pruneOld(now = Date.now()): Promise<number> {
   return expired.length
 }
 
-/** Lists all stored takes belonging strictly to `person`, after pruning takes older than 7 days. */
 export async function listTakes(person: string, now = Date.now()): Promise<StoredTake[]> {
   if (!person) return []
   await pruneOld(now)
@@ -281,7 +269,6 @@ export async function listTakes(person: string, now = Date.now()): Promise<Store
   return [...byId.values()].sort((a, b) => a.since - b.since || a.id.localeCompare(b.id))
 }
 
-/** Reads all 16 kHz PCM audio chunks for a take in sequence order and returns Float32 samples. */
 export async function readPcm(takeId: string, preserveBytes = false): Promise<Float32Array> {
   const bySeq = new Map<number, Int16Array>()
   const mem = memPcm.get(takeId)
@@ -316,14 +303,12 @@ export async function readPcm(takeId: string, preserveBytes = false): Promise<Fl
     offset += arr.length
   }
   const pcm = int16ToFloat(joined)
-  // Invert floatToInt16's asymmetric scale when re-encoding the original WAV.
   if (preserveBytes) {
     for (let i = 0; i < joined.length; i++) if (joined[i]! > 0) pcm[i] = joined[i]! / 32767
   }
   return pcm
 }
 
-/** Reads all MediaRecorder chunks for a take in sequence order. */
 export async function readMedia(takeId: string): Promise<{ data: ArrayBuffer; type: string }[]> {
   const bySeq = new Map<number, { data: ArrayBuffer; type: string }>()
   const mem = memMedia.get(takeId)
@@ -351,7 +336,6 @@ export async function readMedia(takeId: string): Promise<{ data: ArrayBuffer; ty
   return seqs.map(seq => bySeq.get(seq)!)
 }
 
-/** Closes the open IndexedDB connection and resets volatile caches (used for clean teardown/tests). */
 export function closeKeep(): void {
   if (dbInstance) {
     dbInstance.close()

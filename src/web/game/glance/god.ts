@@ -1,4 +1,3 @@
-// --- GodGlance ---
 import { overAt } from "../../../clock.ts"
 import type { Leader, Message, Project, Quest, Routine, Server, Settings, Task, User } from "../../../types.ts"
 import { counts, formatCountLine, type ScopeCounts } from "../../counts.ts"
@@ -46,7 +45,6 @@ function buildGodLine(
   return "All quiet. No quests yet."
 }
 
-/** Projects a workspace (God) and all of its quests into a GodGlance. */
 export function godGlance(project: Project, ctx: GodGlanceCtx): GodGlance {
   const now = ctx.now ?? Date.now()
   const guest = !!ctx.guest

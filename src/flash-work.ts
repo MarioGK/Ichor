@@ -1,22 +1,14 @@
 import { forbiddenPathReason } from "./small.ts"
 import type { Quest, Task } from "./types.ts"
 
-// Workers on CLI Proxy can read text tool results only. Proof commands and
-// pictures collected independently by Ichor and the Angel aren't worker tools.
 const media = /\b(?:images?|screenshots?|pictures?|photos?|audio|recordings?|videos?|movies?|binar(?:y|ies)|multimodal|visual(?:ly)?|browser screenshots?|screen shots?|watch video|listen to|view[-_]image|input_image|pixels?|preview_screenshot|pdf|png|jpe?g|webp|gif|wav|mp[34]|webm|non[- ]text)\b/i
 const broad = /\b(?:repo(?:sitory)?[- ]wide|codebase|(?:entire|whole) (?:repo(?:sitory)?|project|system)|(?:all|every) (?:files?|modules?|components?|packages?)|unbounded|everything|across (?:the )?(?:repo(?:sitory)?|project))\b/i
 const difficult = /\b(?:complex|difficult|architecture|redesign|rewrite|overhaul|cross[- ](?:cutting|server)|concurren\w*|deadlocks?|race(?: conditions?)?|persistence|migrat\w*|security|auth(?:entication|orization)?|permissions?|secrets?|credentials?|billing|payments?|deployments?|production|merge(?: conflicts?| repairs?)?|rebase|benchmarks?|responsive layout|keyboard navigation)\b/i
 const research = /\b(?:research|investigate|trace|find|locate|list|inspect|read|review|summari[sz]e|compare|identify|document|explain|map|reports?|check|audit|scout|analy[sz]e|synthesi[sz]e|findings?|join (?:the )?(?:answers|reports|findings))\b/i
 const edit = /\b(?:edit|update|add|fix|format|rename|replace|adjust|correct|implement|write|document|change|link|label|extract|simplify|count|render|tests?|fixtures?|assertions?|coverage|regression|typo|copy|formatting|documentation)\b/i
 
-// Fold accents before matching so word boundaries also work in Portuguese.
 const fold = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "")
-// In Portuguese, gravação also means a database write. Match just the
-// unambiguous save phrase so a separate request to inspect media still wins.
 const dataWritePt = /\b(?:dispensar a gravacao(?=[.,;:!?\n]|$)|versao antes da gravacao(?=[.,;:!?\n]|$)|gravacao (?:n[oa]|d[oa]s?) (?:banco de dados|registros?|dados|alteracoes|tabelas?))\b/gi
-// “Print” can mean a screenshot in Portuguese. A code identifier, function
-// call or print operation in a proof log needs no image. Ignore only that
-// token, so a second request to inspect an actual screenshot still wins.
 const printOperation = /(?<=[a-z0-9_]-)print(?=-)|\bprint(?=\(|\s+(?:call|function)\b)/gi
 const mediaPt = /\b(?:imagem|imagens|capturas? (?:de |da )?(?:tela|ecra)|prints?|fotos?|fotografias?|audios?|gravac(?:ao|oes)|videos?|filmes?|binari[oa]s?|visuais|visualmente|midias?|nao[- ]textua(?:l|is)|ouvir|ouca|escut(?:e|ar))\b/i
 const broadPt = /\b(?:tod[oa]s? (?:[oa]s? )?(?:codigo|arquivos?|ficheiros?|modulos?|componentes?|pacotes?|repositorios?|projetos?|sistemas?|classes?|pastas?|soluc(?:ao|oes)|base de codigo)|(?:codigo|repositorio|projeto|sistema|solucao|base de codigo) (?:inteir[oa]|complet[oa])|base de codigo|em massa|sem limites?|tudo)\b/i
@@ -46,8 +38,6 @@ export function textWork(t: Partial<Task>, q: Partial<Quest>): boolean {
 
 export function flashWork(t: Partial<Task>, q: Partial<Quest>): boolean {
   const files = t.files ?? []
-  // Keep ambiguous, repeated, mixed or merge repairs with a stronger worker.
-  // Only fresh, bounded Angel findings naming the assigned files can qualify.
   if (t.role === "repair") {
     if (t.tries !== 0 || t.run || t.tried?.length || t.why || (q.round ?? 1) > 2 ||
         !files.length || files.length > 2 || files.some(f => !t.brief?.includes(f)) ||
@@ -59,7 +49,6 @@ export function flashWork(t: Partial<Task>, q: Partial<Quest>): boolean {
   if (broad.test(checked) || broadPt.test(checked) || difficult.test(checked) || difficultPt.test(checked)) return false
   const scope = fold([t.title, t.brief].join(" ")).trim()
   if (!scope) return false
-  // A scout cannot turn an unscoped write into read-only work by its role alone.
   const readScope = scope.replace(/\b(?:do not|don't|never|without)\s+(?:edit|modify|rewrite|write to|patch|update)(?=\s+(?:any|the|a)?\s*(?:files?|code|src\/|docs\/))/gi, "")
   if (t.role === "scout" && /\b(?:edit|modify|rewrite|write to|patch|update) (?:the |a )?(?:files?|code|src\/|docs\/)/i.test(readScope)) return false
   if (t.role === "scout") {

@@ -1,4 +1,3 @@
-/** Resumable browser uploads with real byte progress, offline recovery, server-restart survival and cancel. */
 import { ATTACHMENT_MAX_BYTES, PART } from "../limits.ts"
 import type { VoiceMedia } from "../voice-intent.ts"
 import { uploadChunkBytes } from "./rtt.ts"
@@ -21,19 +20,12 @@ export type UploadState =
 
 export type UploadOptions = {
   onState?: (s: UploadState) => void
-  /** URL prefix for tests (default ""). */
   base?: string
-  /** Override part size in tests (clamped to PART). */
   partSize?: number
-  /** Abort a stalled part after this many ms without progress (default 30_000). */
   stallMs?: number
-  /** Give up after this many ms without forward progress (default 5 * 60_000). */
   maxWaitMs?: number
-  /** Initial retry delay in ms (default 500). */
   retryBaseMs?: number
-  /** Maximum retry delay in ms (default 15_000). */
   retryMaxMs?: number
-  /** Force multi-part protocol even for small files (for tests). */
   chunked?: boolean
 }
 
@@ -56,7 +48,6 @@ export class UploadError extends Error {
 class ReadError extends Error {}
 
 let inFlight = 0
-/** True while at least one upload is active (for live.ts `holds` so reloads wait). */
 export const active = () => inFlight > 0
 
 function randomToken(): string {
@@ -102,14 +93,12 @@ type NetResult =
   | { kind: "stall" }
   | { kind: "cancelled" }
 
-/** Sends one file with real byte progress, automatic resume after disconnects or server restarts, and cancel. */
 export function send(file: Blob, target: UploadTarget, opts: UploadOptions = {}): UploadHandle {
   const name = target.name || (file instanceof File && file.name ? file.name : "file")
   const type = file.type || "application/octet-stream"
   const total = file.size
   const emit = (s: UploadState) => { try { opts.onState?.(s) } catch {} }
 
-  // Refuse oversized and empty files before sending a single byte.
   if (total > ATTACHMENT_MAX_BYTES) {
     const why = tooLargeMessage(total, file.type, name)
     emit({ state: "failed", why, retry: false, sent: 0, total })
@@ -167,14 +156,12 @@ export function send(file: Blob, target: UploadTarget, opts: UploadOptions = {})
       throw new ReadError("This file changed while it was going up. Pick it again.")
     }
     const expected = end - start
-    // Blob reads cannot be aborted. Release the chat's upload queue even if a cloud file never responds.
     const cancelled = new Promise<never>((_, reject) => {
       cancelActive = () => reject(new UploadError("Upload cancelled.", { retry: false, cancelled: true }))
     })
     const read = (blob: Blob) => Promise.race([blob.arrayBuffer(), cancelled])
     try {
       const slice = file.slice(start, end)
-      // Probe start and end byte so revoked or truncated phone files fail cleanly without copying megabytes into JS RAM.
       if (typeof slice.slice === "function" && expected > 16) {
         const head = await read(slice.slice(0, 1))
         const tail = await read(slice.slice(expected - 1, expected))
@@ -346,8 +333,6 @@ export function send(file: Blob, target: UploadTarget, opts: UploadOptions = {})
       }
       cancelActive = finish
       if (typeof addEventListener === "function") addEventListener("online", onOnline)
-      // While offline, wake immediately on `online`, or probe periodically (30 s) in case a
-      // browser misreports `navigator.onLine` during cellular handoff.
       const waitMs = isOffline() ? Math.min(remaining, 30_000) : Math.min(rawDelay, remaining)
       timer = setTimeout(finish, Math.max(1, waitMs))
     })
@@ -384,7 +369,6 @@ export function send(file: Blob, target: UploadTarget, opts: UploadOptions = {})
     for (;;) {
       if (stopped) throw new UploadError("Upload cancelled.", { retry: false, cancelled: true })
 
-      // After any error following an attempt, check whether the server already finished storing it.
       if (attempted) {
         const check = await requestJson("GET", `${base}/media/up?once=${encodeURIComponent(once)}`, Math.max(stallMs, 15_000))
         if (check.kind === "cancelled") throw new UploadError("Upload cancelled.", { retry: false, cancelled: true })
@@ -462,7 +446,6 @@ export function send(file: Blob, target: UploadTarget, opts: UploadOptions = {})
     for (;;) {
       if (stopped) throw new UploadError("Upload cancelled.", { retry: false, cancelled: true })
 
-      // Step 1: Begin upload and obtain a server key.
       if (!key) {
         if (file.size !== total || (initialModified !== undefined && file instanceof File && file.lastModified !== initialModified)) {
           throw new ReadError("This file changed while it was going up. Pick it again.")
@@ -491,7 +474,6 @@ export function send(file: Blob, target: UploadTarget, opts: UploadOptions = {})
         continue
       }
 
-      // Step 2: After any interruption, ask the server how many bytes are safely there.
       if (needStatus) {
         const status = await requestJson("GET", `${base}/media/up/${encodeURIComponent(key)}`, Math.max(stallMs, 15_000))
         if (status.kind === "cancelled") throw new UploadError("Upload cancelled.", { retry: false, cancelled: true })
@@ -527,7 +509,6 @@ export function send(file: Blob, target: UploadTarget, opts: UploadOptions = {})
         continue
       }
 
-      // Step 3: Send the next part starting at `confirmed`.
       if (confirmed < total) {
         const end = Math.min(total, confirmed + partSize)
         const bytes = await readSlice(confirmed, end)
@@ -599,7 +580,6 @@ export function send(file: Blob, target: UploadTarget, opts: UploadOptions = {})
         continue
       }
 
-      // Step 4: All bytes are on the server; finish and store.
       emit({ state: "storing", sent: total, total })
       const fin = await requestJson("POST", `${base}/media/up/${encodeURIComponent(key)}`, Math.max(stallMs, 90_000))
       if (fin.kind === "cancelled") throw new UploadError("Upload cancelled.", { retry: false, cancelled: true })

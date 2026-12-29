@@ -1,10 +1,8 @@
-/** Cheap ZIP-aware file kind detection reading only the leading bytes and (for ZIPs) the end of the file. */
 import { kindOf } from "./kinds.ts"
 import { names as zipNames } from "./zip.ts"
 
 export type ReadRange = (start: number, length: number) => Promise<Uint8Array> | Uint8Array
 
-// 22-byte EOCD + max 65,535-byte comment + ZIP64 locator/EOCD
 const ZIP_TAIL_BYTES = 65_664
 
 function hasZipMagic(b: Uint8Array): boolean {
@@ -15,10 +13,6 @@ function hasZipMagic(b: Uint8Array): boolean {
   )
 }
 
-/**
- * Classifies a file using its leading bytes, name, declared MIME type, and (for ZIP files)
- * entry names read only from the end of the file via `names()` of src/zip.ts.
- */
 export async function kindOfFile(
   head: Uint8Array,
   name: string,
@@ -38,7 +32,6 @@ export async function kindOfFile(
         entries = await zipNames(tail, readRange, { totalSize: size })
       }
     } catch {
-      // Truncated or malformed zip: fall back to head/name detection without entry list.
     }
   }
   return kindOf({ head, name, type: said, entries })

@@ -1,4 +1,3 @@
-/** Match a pending wish to a saved change without replaying that change. */
 import { live, type Me } from "../auth.ts"
 import { mayRetryNote } from "../note-retry.ts"
 import { conversationOwner, verifiedOwnerNote } from "../owner-action.ts"
@@ -16,8 +15,6 @@ type Confirmation = {
   request: string; change: string; subject: string; outcome: string
 }
 
-// The human selects both passages and confirms the complete texts. Reject a
-// clipped word or amount (19 does not establish 19:00), ambiguity and reversal.
 function matches(text: string, subject: string, outcome: string) {
   const s = text.toLowerCase(), what = subject.toLowerCase(), result = outcome.toLowerCase()
   if (!/\p{L}/u.test(what) || !/[\p{L}\p{N}]/u.test(result) || what.trim() !== what || result.trim() !== result) return false
@@ -29,8 +26,6 @@ function matches(text: string, subject: string, outcome: string) {
     && !/\b(?:not|never|don['’]t|n[ãa]o)\b/iu.test(s) && !separateRequest(text)
 }
 
-// Ordinary project messages have no decision receipt. Never treat a
-// targeted command, withdrawn receipt or private reply as an ordinary wish.
 function ordinarySource(p: Project, note: Note) {
   return validSource(p, note) && !note.back && !note.went?.length && !note.soundCheck
     && !note.asks && !note.notice && !note.to && !note.routineLaunch
@@ -58,8 +53,6 @@ function verifiedMatch(p: Project, m: Note, edit: Note) {
   return q
 }
 
-// A candidate is a lookup hint only. Validate the current records and role
-// again before linking, even when the quest collection hasn't changed.
 const hints = new WeakMap<Note, { revision: number; id?: string }>()
 function identicalEdit(m: Note) {
   const revision = generation("quest")
@@ -81,15 +74,11 @@ export function recoverIdentical(m: Note) {
   if (!p || !edit || edit.text !== m.text || (p.reading?.includes(m.id) && p.reading.length !== 1)) return false
   const q = verifiedMatch(p, m, edit)
   if (!q) return false
-  // Invalidate any result already being read for this one message. applyStep
-  // rejects a stale generation before applying even an unrelated command.
   save("message", { ...m, note: "done", state: undefined, missed: undefined, coverage: undefined,
     retrySeq: (m.retrySeq ?? 0) + 1, quest: q.id, became: { kind: "same", quest: q.id, why: "The same request is already on this quest." } })
   return true
 }
 
-// No model response can reach this path. Only the normal signed retry order
-// may link non-identical messages after a person has checked both snapshots.
 export function confirmOutcome(p: Project, m: Note, me: Me, c: Confirmation) {
   const actor = live(me.session)
   if (!actor || actor.id !== me.id || actor.owner !== me.owner || !mayRetryNote(actor, m)

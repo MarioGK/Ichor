@@ -1,7 +1,3 @@
-/**
- * Pure quest history: turns quests, tasks and their events into times, retry causes, runs,
- * comparisons and plain-text summaries. Imports only types, overAt() and hide(), so it runs on the server and in the browser.
- */
 import { overAt } from "./clock.ts"
 import { hide } from "./secret.ts"
 import type { FailCause, Happened, MergeFrom, Quest, QuestState, Run, Task, WaitCause } from "./types.ts"
@@ -14,7 +10,6 @@ export const CAUSES: readonly Cause[] = ["fault", "merge", "limit", "server", "a
 
 export const partialNote = "The early steps of this quest were not written down."
 
-/** Word for a quest state in plain text; keeps stored "judging" out of sight. */
 export const stateWord = (state: QuestState): string => state === "judging" ? "angel" : state
 
 export const partWords: Record<Part, string> = {
@@ -80,14 +75,10 @@ export type Past = {
   n: number
   title: string
   state: QuestState
-  /** It was live and the owner took it back. */
   takenBack?: true
-  /** True when the quest ran in the fast lane for small changes. */
   small?: boolean
-  /** Minutes from the owner's wish (`wished`, else `at`) to delivery (`ended`), only for delivered small quests. */
   wishToLive?: number
   at: number
-  /** The day it was over (taken back: when it was taken back). For the date only, never for a length. */
   ended?: number
   minutes: number
   parts: Record<Part, number>
@@ -95,7 +86,6 @@ export type Past = {
   runs: PastRun[]
   rounds: number
   merges: number
-  /** True when the quest's events do not begin with "posted" (early steps were not written down). */
   partial?: boolean
 }
 
@@ -138,7 +128,6 @@ const isCause = (x: unknown): x is Cause => x === "fault" || x === "merge" || x 
 const isWaitCause = (x: unknown): x is WaitCause => x === "room" || x === "quest" || x === "owner" || x === "limit" || x === "git"
 const asWho = (x: unknown): Who => x === "leader" || x === "task" || x === "check" || x === "judge" ? x : "task"
 
-/** Gives old `again` and `back` events without a cause one from their fixed sentences in quests.ts. */
 export function inferCause(e: Happened): Cause {
   if (isCause(e.cause)) return e.cause
   const w = (e.why ?? "").toLowerCase()
@@ -164,7 +153,6 @@ function collectDocRuns(q: Quest, tasks: Task[]): DocRun[] {
   return out
 }
 
-/** Classifies [from, to] using only the stored runs on the documents; whatever is left is 'unknown'. */
 function addFromDocs(partsMs: Record<Part, number>, q: Quest, docRuns: DocRun[], from: number, to: number, end: number) {
   if (to <= from) return
   const points = new Set<number>([from, to])
@@ -270,11 +258,8 @@ function buildRuns(q: Quest, tasks: Task[], events: Happened[], docRuns: DocRun[
     }
   }
 
-  // Close runs that ended on a finished quest even if the final event was missing.
   if (q.ended !== undefined) closeAll(end)
 
-  // Fill models on event-derived runs from matching document runs, and add any document runs
-  // not represented in events (for old quests with no events or half events).
   for (const d of docRuns) {
     const match = runs.find(r =>
       r.who === d.who && r.n === d.n && r.server === d.run.server
@@ -285,7 +270,6 @@ function buildRuns(q: Quest, tasks: Task[], events: Happened[], docRuns: DocRun[
       if (match.ended === undefined && d.run.ended !== undefined) match.ended = d.run.ended
       continue
     }
-    // Also avoid duplicating if an event-derived run of the same (who, n) spans this doc run.
     const overlapping = runs.some(r =>
       r.who === d.who && r.n === d.n
       && r.started <= (d.run.ended ?? end) + 5_000
@@ -307,7 +291,6 @@ function buildRuns(q: Quest, tasks: Task[], events: Happened[], docRuns: DocRun[
   return runs
 }
 
-/** Turns one quest and its tasks into times, parts, retries and runs. */
 export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
   const qTasks = tasks.filter(t => t.quest === q.id).sort((a, b) => a.n - b.n)
   const taskByN = new Map(qTasks.map(t => [t.n, t]))
@@ -320,7 +303,6 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
 
   const partialQuest = !rawEvents.length || rawEvents[0]!.what !== "posted"
 
-  // Collect `again` entries from events (`again`, `back`, `lost`), and older `pushing` -> `judge` re-judges.
   const again: Again[] = []
   let pushingOpen = false
   for (const e of rawEvents) {
@@ -381,7 +363,6 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
   if (!rawEvents.length) {
     addFromDocs(partsMs, q, docRuns, start, end, end)
   } else {
-    // Augment old event streams that lack a `leader` event with `q.leader.started` when known.
     const hasLeaderEvent = rawEvents.some(e => e.what === "leader")
     const events: Happened[] = [...rawEvents]
     if (!hasLeaderEvent && q.leader) {
@@ -413,7 +394,6 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
       return (w === "task" || w === "check") && e.n !== undefined ? `${w}:${e.n}` : w
     }
 
-    // For partial event streams, seed state from document runs active at `evStart`.
     if (partial) {
       for (const d of docRuns) {
         const active = d.run.started < evStart && (d.run.ended === undefined || d.run.ended > evStart)
@@ -690,7 +670,6 @@ export function past(q: Quest, tasks: Task[], now = Date.now()): Past {
   const minutes = totalMs / 60_000
   const runs = buildRuns(q, qTasks, rawEvents, docRuns, end)
   const takenBack = q.state === "stopped" && !!q.undo
-  // Taken back days later: no run reaches past the moment it went live.
   if (takenBack) for (const r of runs) if (r.ended !== undefined && r.ended > end) r.ended = Math.max(r.started, end)
   const over = overAt(q)
   const sawJudge = !!q.judge || !!q.evidence?.length || !!q.found?.length || q.state === "delivered"
@@ -791,7 +770,6 @@ function describeChanges(last: Summary | null, before: Summary | null): string[]
     lines.push("No second tries or lost runs in either group.")
   }
 
-  // Highlight up to 2 parts with the largest median shift of at least 1 minute.
   const shifts = PARTS
     .filter(p => p !== "unknown")
     .map(p => ({ p, now: last.parts[p], prev: before.parts[p], diff: Math.abs(last.parts[p] - before.parts[p]) }))
@@ -810,7 +788,6 @@ function describeChanges(last: Summary | null, before: Summary | null): string[]
   return lines
 }
 
-/** Summarizes delivered and stopped quests (newest first) for one workspace (or all when project is omitted). */
 export function history(quests: Quest[], tasks: Task[], project?: string, now = Date.now()): History {
   const filtered = quests
     .filter(q => (!project || q.project === project) && (q.state === "delivered" || q.state === "stopped") && q.joined === undefined)
@@ -825,7 +802,6 @@ export function history(quests: Quest[], tasks: Task[], project?: string, now = 
 
   const pastQuests = filtered.map(q => past(q, byQuest.get(q.id) ?? [], now))
 
-  // Aggregate retry/lost reasons across all finished quests.
   const reasonMap = new Map<Cause, { count: number; quests: number[]; example: string }>()
   for (const q of pastQuests) {
     for (const a of q.again) {
@@ -850,7 +826,6 @@ export function history(quests: Quest[], tasks: Task[], project?: string, now = 
   return { quests: pastQuests, reasons, last, before, changes }
 }
 
-/** Builds a fixed-width letter bar representing where a quest's time went. */
 export function bar(parts: Record<Part, number>, width = 20): string {
   const total = PARTS.reduce((sum, p) => sum + Math.max(0, parts[p]), 0)
   if (total <= 0) return ".".repeat(width)
@@ -880,7 +855,6 @@ function fmtWish(m: number): string {
   return rem ? `${h} h ${rem} min` : `${h} h`
 }
 
-/** Plain-text report of history, for terminals and for the nightly improve agent. */
 export function tell(h: History): string {
   const lines: string[] = []
   lines.push("Comparison")
@@ -930,7 +904,6 @@ export function tell(h: History): string {
   return lines.join("\n")
 }
 
-/** What a scout may read of the quests it is given: two files, never a key, nothing of the God or the settings. */
 export function scoutFiles(quests: Quest[], tasks: Task[], now = Date.now()): Record<"history.txt" | "quests.json", string> {
   const rows = [...quests].sort((a, b) => a.n - b.n).map(q => {
     const mine = tasks.filter(t => t.quest === q.id).sort((a, b) => a.n - b.n)
@@ -944,6 +917,5 @@ export function scoutFiles(quests: Quest[], tasks: Task[], now = Date.now()): Re
       tasks: mine.map(t => ({ n: t.n, title: t.title, role: t.role, model: t.run?.model, result: t.result, summary: t.summary, tries: t.tries, reasons: t.tried })),
     }
   })
-  // Each text on its own, so that hiding never breaks the file.
   return { "history.txt": hide(tell(history(quests, tasks, undefined, now))), "quests.json": JSON.stringify(rows, (_, v) => typeof v === "string" ? hide(v) : v, 1) }
 }

@@ -1,7 +1,3 @@
-/**
- * Lazy pack p10 (9 jury-approved beings) — approved from origin/art/leaders-b.
- */
-
 import type { BeingPack } from "../types.ts"
 import raja from "../portraits/raja.png" with { type: "dataurl" }
 import tyrant from "../portraits/tyrant.png" with { type: "dataurl" }

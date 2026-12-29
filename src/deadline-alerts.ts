@@ -38,8 +38,6 @@ function observe(q: Quest, now: number, forecastAt?: number, dependencyN?: numbe
   let late = old?.late ?? false
   let warnedAt = old?.warnedAt
 
-  // Either document can reach storage first. A message is also a receipt, even
-  // when the server restarted before the quest recorded its new episode.
   for (;;) {
     const receipt = get("message", warningId(q, episode + 1))
     if (!receipt || receipt.project !== q.project || receipt.notice?.quest !== q.id ||
@@ -72,7 +70,6 @@ function observe(q: Quest, now: number, forecastAt?: number, dependencyN?: numbe
   if (saved && get("quest", q.id) === saved) warn(saved, next)
 }
 
-/** The server observes the same workspace history and available capacity as the owner API. */
 export function reconcileDeadlineAlerts(now: number): void {
   const quests = all("quest")
   const targets = quests.filter(q => q.deadline && q.deadlineRev && q.state !== "delivered" && q.state !== "stopped")
@@ -96,7 +93,6 @@ export function reconcileDeadlineAlerts(now: number): void {
   }
 }
 
-/** Start only after store hydration and load restoration. Coalesce bursts of worker updates. */
 export function watchDeadlineAlerts(stopping: () => boolean) {
   let queued = false, running = false
   function run() {

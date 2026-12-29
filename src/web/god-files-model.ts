@@ -1,4 +1,3 @@
-/** Per account and God, in this tab only. A pending Git reply can outlive the page that sent it. */
 import { holds } from "./live.ts"
 import { requestLocal } from "./local-files.ts"
 
@@ -25,7 +24,6 @@ export type Edit = {
 }
 
 export const dirty = (edit?: Edit) => !!edit && (!edit.base || edit.saved !== edit.text)
-// The textarea exposes LF offsets even when Git contains CRLF. Keep its ink and selection in the same coordinates.
 export const editorText = (text: string) => text.replace(/\r\n?/g, "\n")
 export const gitText = (edit: Edit) => edit.eol === "\n" ? edit.text : edit.text.replaceAll("\n", edit.eol)
 export const savedVersion = (text: string, base: string) => ({
@@ -37,7 +35,6 @@ export function opened(text: string, base: string): Edit {
 }
 
 function remember(stack: Snapshot[], edit: Edit) {
-  // Bound the extra text even for the largest editable files.
   const keep = [{ text: edit.text, ...edit.selection }]
   let size = edit.text.length
   for (const entry of stack) {
@@ -48,7 +45,6 @@ function remember(stack: Snapshot[], edit: Edit) {
   return keep
 }
 
-/** A file keeps its own undo history across switches. Group adjacent typing, never paste or a selection change. */
 export function written(edit: Edit, text: string, selection: Selection, typing = false): Edit {
   const now = Date.now()
   const group = typing && edit.typed && now - edit.typed < 750 && edit.selection.start === edit.selection.end &&
@@ -107,7 +103,6 @@ export class WorkspaceFiles {
   close(path: string, discard = false) {
     const edit = this.edits.get(path)
     if (edit?.saving) return
-    // Closing an unsaved tab leaves a recoverable Draft in the explorer.
     if (discard || !dirty(edit)) {
       this.edits.delete(path)
       if (this.drafts.has(path)) {
@@ -151,7 +146,6 @@ export function stateFor(account: string | undefined, id: string) {
   return state
 }
 
-// Keep a live update from reloading drafts, even on a different page or after closing the tab in the editor.
 holds.add(() => {
   for (const cache of caches.values()) {
     for (const edit of cache.edits.values()) if (dirty(edit) || edit.saving) return true

@@ -1,9 +1,3 @@
-/**
- * Isolated ZIP unpacker child process for bringing safe archive entries to agents.
- * Runs unpack() of src/zip.ts in a clean-environment child with the same concurrency (2),
- * timeout (~20 s), RSS (~500 MB via /proc/<pid>/statm), and output caps as src/readable.ts.
- * Never imports src/store.ts and never throws for a bad, damaged, or hostile archive.
- */
 import { readFileSync, statSync } from "node:fs"
 import { dirname, parse, resolve } from "node:path"
 import { inspect as inspectZip, unpack as unpackZip, type BadEntry, type ZipEntry } from "./zip.ts"
@@ -73,11 +67,6 @@ const MAX_PEEK_TAIL_BYTES = 65_535 + 22
 const MAX_PEEK_CD_BYTES = 512 * 1024
 const MAX_PEEK_HEADERS = MAX_INSPECT_ENTRIES
 
-/**
- * Cheap, bounded look at the end of a zip (EOCD + bounded central-directory header walk)
- * that never decompresses anything and is never trusted to allow unsafe unpacking.
- * Returns undefined for malformed or non-zip data so the isolated worker can handle it.
- */
 export function peekZipFileCount(bytes: Uint8Array, maxFiles = DEFAULT_MAX_FILES): ZipCountPeek | undefined {
   if (bytes.length < 22) return undefined
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
@@ -181,15 +170,10 @@ export function peekZipFileCount(bytes: Uint8Array, maxFiles = DEFAULT_MAX_FILES
   return { files, total, exact }
 }
 
-// ---------------------------------------------------------------------------
-// Parent-side concurrency pool, clean environment, and /proc/<pid>/statm RSS
-// ---------------------------------------------------------------------------
-
 let activeWorkers = 0
 let spawnedWorkers = 0
 const waitQueue: (() => void)[] = []
 
-/** Total number of unpack worker child processes started in this parent process. */
 export function unpackWorkerCount(): number {
   return spawnedWorkers
 }
@@ -243,7 +227,6 @@ function pageSize(): number {
       return best
     }
   } catch {
-    // Non-Linux or unreadable /proc
   }
   cachedPageSize = 4096
   return 4096
@@ -286,7 +269,6 @@ async function readStreamBounded(
       total += value.length
     }
   } catch {
-    // Process was likely killed mid-stream
   } finally {
     reader.releaseLock()
   }
@@ -382,7 +364,6 @@ async function unpackOnce(
       try {
         proc.kill(9)
       } catch {
-        // already exited
       }
     }
 
@@ -424,7 +405,6 @@ async function unpackOnce(
       try {
         proc.kill(9)
       } catch {
-        // already exited
       }
       await proc.exited.catch(() => {})
     }
@@ -433,10 +413,6 @@ async function unpackOnce(
   }
 }
 
-/**
- * Unpacks a zip file inside an isolated child process with clean env, concurrency cap,
- * wall-clock timeout, and RSS memory limit. Retries once only if killed for time. Never throws.
- */
 export async function unpackSafe(file: string, opts?: SafeUnpackOptions): Promise<SafeUnpackResult> {
   const maxFiles = opts?.maxFiles ?? DEFAULT_MAX_FILES
   const maxEntryBytes = opts?.maxEntryBytes ?? DEFAULT_MAX_ENTRY_BYTES
@@ -450,17 +426,12 @@ export async function unpackSafe(file: string, opts?: SafeUnpackOptions): Promis
   return unpackOnce(absFile, maxFiles, maxEntryBytes, maxTotalBytes, timeoutMs, maxRssBytes)
 }
 
-// ---------------------------------------------------------------------------
-// Child worker implementation
-// ---------------------------------------------------------------------------
-
 function formatMb(bytes: number): string {
   const mb = bytes / (1024 * 1024)
   return Number.isInteger(mb) ? `${mb} MB` : `${mb.toFixed(1)} MB`
 }
 
 function encodeWire(header: WireHeader, payloads: Uint8Array[]): Uint8Array {
-  // Trim list/bad if the JSON header itself would exceed MAX_HEADER_BYTES
   let headerBytes = new TextEncoder().encode(JSON.stringify(header))
   while (headerBytes.byteLength > MAX_HEADER_BYTES && (header.list.length > 1 || header.bad.length > 1)) {
     if (header.list.length > 1) {

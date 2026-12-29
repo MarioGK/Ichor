@@ -28,7 +28,6 @@ export function reportAccess(read: Read, s = liveSnapshot()) {
 
 const live = { access: reportAccess, subscribe: onLive, post: (init: RequestInit) => fetch("/report", init) }
 
-// One lifetime per open control. Even after success, forget its text on loss of access.
 export function readBody(read: Read, show: (result: Result) => void, io = live, match?: Match) {
   const session = io.access(read)
   const controller = new AbortController()
@@ -104,7 +103,6 @@ function Content({ body, place }: { body: ReturnType<typeof useBody>; place?: Pl
   </div>
 }
 
-// The caller keys this control by quest, position and revision.
 export function ReportFold({ read, folds, children }: {
   read: Body & Location
   folds?: ReportFolds

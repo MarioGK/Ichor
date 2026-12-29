@@ -1,4 +1,3 @@
-/** Every field below is re-derived. Never accept a caller's list of holds, or touch a task, run or launch. */
 import { conns, pending } from "./agents/machine-state.ts"
 import { wanted } from "./agent37.ts"
 import { unsentCorrections } from "./answer-delivery.ts"
@@ -49,9 +48,6 @@ export function archiveState(d: Disk, actor: string, provider = stamp("provider 
       !isUnsaved("quest", q.id) && !isUnsaved("task", t.id) && q.commit && t.commit === q.commit &&
       retainedOn(t, s) && handDeliveryHold(q, t) && tasks.filter(a => a.quest === q.id && a.n === t.n).length === 1, stale)
     if (x) {
-      // A legacy key identifies an attempt. It cannot dispatch a delivered task.
-      // No in-flight submission in this process can predate the original sleep.
-      // Its historical outcome stays unknown, even with a clean archive.
       requireProof(started > d.asleep && x.phase === undefined && !x.lookupReceipt && !x.origin &&
         x.server === s.id && x.key && x.token && x.branch !== run.branch && x.base === "origin/ichor/q" + q.n &&
         !quests.some(other => other.project === p.id && other.agents?.some(a => a.branch === x.branch)) &&
@@ -66,7 +62,6 @@ export function archiveState(d: Disk, actor: string, provider = stamp("provider 
       ...(x && { launch: { branch: x.branch, record: stamp(x) } }) })
   }
   requireProof(members.length && threads.size === members.length && branches.size === members.length + members.filter(m => m.launch).length, stale)
-  // Queued turns outside the retained set also have to belong to delivered tasks.
   for (const item of proof?.queue ?? []) {
     const [, n, part] = /^ichor\/q(\d+)-(\d+)-/.exec(item.branch)!
     const matches = quests.filter(q => q.project === p.id && q.n === Number(n))
@@ -81,7 +76,6 @@ export function archiveState(d: Disk, actor: string, provider = stamp("provider 
     threads.add(record.thread)
     branches.add(item.branch)
   }
-  // Bind other worker records as well. A completed and restored task still advances its revision.
   const revisions: string[] = []
   const bind = (kind: "quest" | "task", id: string) => {
     requireProof(!isUnsaved(kind, id), quiet)

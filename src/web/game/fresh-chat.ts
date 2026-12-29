@@ -8,8 +8,6 @@ export type FreshView = {
   fetched?: boolean
 }
 
-/** Supplemental documents can answer a dialog or show a decision without
- * filling the gap between them and the oldest page we actually fetched. */
 export function freshChat(
   messages: readonly Message[],
   quests: readonly Quest[],
@@ -22,7 +20,6 @@ export function freshChat(
   const latest = lines.at(-1)
   const pending = new Set(latest && canAct && !archived ? quests.filter(needsYou).map(q => q.id) : [])
   const suggestion = (m: Message) => !!latest && owner && !archived && m.suggest?.state === "open"
-  // A capped targeted reply can reach the hit without closing the gap.
   const inPage = (m: Message) => m.at >= since || (fetched && m.id === jump?.messageId)
   const page = messages.filter(inPage)
   const lastAt = new Map<string, number>()

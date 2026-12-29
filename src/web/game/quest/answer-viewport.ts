@@ -1,7 +1,5 @@
 import { revealEditor } from "../answer-visibility.ts"
 
-/** A keyboard or an incoming notice can shrink the whole quest pane.
- * Only adjust on focus and layout changes. The reader can still scroll away. */
 export function keepQuestEditorVisible(pane: HTMLDivElement | null) {
   if (!pane) return
   const viewport = window.visualViewport

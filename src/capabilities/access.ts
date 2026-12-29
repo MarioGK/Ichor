@@ -54,8 +54,6 @@ function resolve({ policy, me, project, quest, audience, socket, device, checkTu
 }
 type Access = ReturnType<typeof resolve>
 
-/** Rebuild diagnostic inputs from the store. No command output, addresses, provider
- * identities, free text, raw session rows or credentials enter the evidence bag. */
 function evidence({ owner, p, actor, settings, audience }: Access) {
   const server = settings.role === "guest" ? [] : all("server").flatMap(s => {
     const r = s.rented, l = s.load
@@ -92,7 +90,6 @@ function evidence({ owner, p, actor, settings, audience }: Access) {
 
 function snapshot(a: Access): Context {
   const { actor, owner, view, p, q, audience } = a
-  // Even the global owner speaks with member visibility in a shared conversation.
   const visible = audience === "shared" && p
     ? { ...view, gods: new Set([p.id]), owned: new Set<string>() } : view
   const w = owner ? p : p && member(visible, "project", p) as Project | undefined
@@ -109,18 +106,13 @@ function snapshot(a: Access): Context {
     at: task.at, by: task.by, instead: task.instead, may: task.may,
     ...(owner && { deadlineRev: task.deadlineRev }),
   }
-  // Search and explanation need no metrics. Materialize this turn's immutable
-  // evidence only on first use by an authorized adapter.
   const base = structuredClone({ me: { ...actor, owner }, project, quest, audience, ...(a.device && { device: a.device }), now: Date.now() })
-  // Party projections read the current catalog. They need no account,
-  // fleet or other policy evidence from the general diagnostic snapshot.
   if (a.policy) return { ...base, snapshot: {} }
   let data: Context["snapshot"] | undefined
   const result: Context = { ...base, get snapshot() {
     if (!data) {
       const fresh = resolve({ me: actor, project: p?.id, quest: q?.id, audience, socket: a.socket, device: a.device, checkTurn: a.checkTurn })
       const inputs = structuredClone(evidence(fresh))
-      // Keep the private ledger out of general evidence and serialized snapshots.
       if (owner && p) Object.defineProperty(inputs, "policyState", { get() {
         const access = current(result)
         if (!access.owner || !access.p || access.p.archived) deny()
@@ -151,7 +143,6 @@ function freeze<T>(value: T): T {
   return value
 }
 
-/** Only the authenticated server turn supplies these arguments. Never accept a serialized Context. */
 export function context(me: Me, { project, quest, audience }: Scope, socket?: object, checkTurn?: () => void): Context {
   const binding = { me: { ...me }, project, quest, audience, socket, checkTurn, device: socket && adminDevice(socket, me) }
   const result = freeze(snapshot(resolve(binding)))
@@ -159,8 +150,6 @@ export function context(me: Me, { project, quest, audience }: Scope, socket?: ob
   return result
 }
 
-/** Background authority has no session or socket. Only the Party writer and
- * read-only comparison of the other model roles are available. */
 export function policyContext(policy: string): Context {
   const binding: Binding = { policy, ...policyScope(policy), audience: "private" }
   const result = freeze(snapshot(resolve(binding)))
@@ -174,7 +163,6 @@ function current(c: Context) {
   return resolve(binding)
 }
 
-// An explicit quest may narrow a workspace turn. A quest turn cannot be retargeted.
 function narrow(a: Access, e: Entry, target?: string): Access {
   if (e.scope !== "quest" || a.q || !a.p || !valid(target)) return a
   const q = get("quest", target)
@@ -202,7 +190,6 @@ function permits(a: Access, e: Entry, target: string | undefined, change: boolea
       break
     }
     case "personal":
-      // Only the private review reader accepts a draft ID. The adapter checks authorship and every workspace.
       if (target !== undefined && (change || e.id !== "order.brainstorm.reviewed")) return false
       break
     default: if (target !== undefined) return false
@@ -249,7 +236,6 @@ export function authorized(c: Context, entry: Entry, target: string | undefined,
   } catch { return false }
 }
 
-/** A synchronous read checks the session once and collects evidence only for a permitted entry. */
 export function reader(c: Context) {
   const a = current(c)
   return {
@@ -259,7 +245,6 @@ export function reader(c: Context) {
     inspect(e: Entry, target?: string) {
       const fresh = narrow(current(c), e, target)
       if (!permits(fresh, e, target, false)) deny()
-      // Device evidence and the private policy ledger are bound to the original context.
       const bound = e.scope === "device" || e.id.startsWith("control.policy.")
       const result = e.adapter.inspect(bound ? c : snapshot(fresh), target)
       if (target && e.id === "control.fleet.capacity" && result.at === undefined) {
@@ -270,7 +255,6 @@ export function reader(c: Context) {
   }
 }
 
-/** Server-only identity, never taken from a device message or from snapshot data. */
 export function preferenceOrigin(c: Context) {
   const a = current(c)
   if (a.audience !== "private" || !a.p || a.p.archived || !c.device ||

@@ -1,5 +1,3 @@
-/* Proof of work section, task proof line, card count line, and plan proof list. */
-
 .proof-section {
   gap: var(--space-2);
 }
@@ -267,7 +265,6 @@
   border-style: dashed;
 }
 
-/* Distinct forged icon marks per proof state */
 .proof-mark {
   display: inline-grid;
   place-items: center;
@@ -294,7 +291,6 @@
   color: var(--dim);
 }
 
-/* Opened proof details body */
 .proof-detail {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -443,7 +439,6 @@
   font-size: var(--size-3);
 }
 
-/* Task checklist proof line */
 .task-proof {
   display: flex;
   flex-wrap: wrap;
@@ -468,7 +463,6 @@
   overflow-wrap: anywhere;
 }
 
-/* Quest card proof count link */
 .card-proof {
   display: inline-flex;
   align-items: center;
@@ -504,7 +498,6 @@
   color: var(--bright);
 }
 
-/* Plan proof list while asking */
 .proof-plan-list {
   display: grid;
   gap: var(--space-2);
@@ -555,7 +548,6 @@
   font-weight: 550;
 }
 
-/* Delivered / built section placed after ProofList */
 .qp-delivered-section {
   gap: var(--space-2);
 }

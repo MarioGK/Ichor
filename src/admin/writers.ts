@@ -8,8 +8,6 @@ import { fleetWriters } from "./fleet.ts"
 import { personalWriters } from "./personal.ts"
 import { deviceWriters } from "./device.ts"
 
-/** No prefix matching, order dispatch or fallback. Protected rental simulations
- * have fleet intent too, so intent alone never authorizes registration. */
 export function buildWriters(entries: readonly Entry[], groups: readonly (readonly Writer[])[]): ReadonlyMap<string, Writer> {
   const expected = new Map<string, Entry>()
   const result = new Map<string, Writer>()

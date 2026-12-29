@@ -13,20 +13,15 @@ export function unsentRepair(question: Question): boolean {
   return question.state === "closed" && question.why === pending && !question.sent
 }
 
-// Reservations are process-local until dispatch. A validated owner reply must
-// also release the ledger's per-quest lock, even if dispatch never starts.
 const reservations = new WeakMap<Question, { diagnosis: RepairDiagnosis; token: string }>()
 
 export function cancelQuestionRepair(q: Quest, question: Question) {
   const reservation = reservations.get(question)
   if (!reservation || !unsentRepair(question)) return
-  // Only delivery can tell whether its final send guard already passed.
-  // Keep the attempt charged when the owner wins during that interval.
   finishRepair(q, reservation.diagnosis, reservation.token, "uncertain")
   reservations.delete(question)
 }
 
-/** A draft must never be published as open between reservation and storage. */
 export function prepareRepairQuestion(q: Quest, question: Question): Quest | undefined {
   return prepareRepairRecord(q, question)?.quest
 }
@@ -45,7 +40,6 @@ export function prepareRepairRecord(q: Quest, question: Question) {
   if (!d) return
   const token = `agent:${question.id}:${atRunCount}`
   let next: KeptQuestion
-  // Reconcile an interrupted final reservation before checking the limit.
   if (pendingRepair(q, d, token) || (!repairExhausted(q, d) && reserveRepair(q, d, token))) {
     next = { ...question, state: "closed", why: pending }
     reservations.set(next, { diagnosis: d, token })
@@ -62,7 +56,6 @@ export function prepareRepairRecord(q: Quest, question: Question) {
     }
     const history = repairHistory(q, d).map((line, i) => `${i + 1}. ${line}`).join("\n")
     const context = hide(`${d.cause}\n${d.evidence}\nAfter 3 automatic attempts:\n${history}`)
-    // Keep an already published card addressable by the owner editing its answer.
     const published = get("message", `ask-${question.id}`)
     next = {
       ...question, id: published ? question.id : id, why: escalated, repairEscalation: id,
@@ -73,14 +66,11 @@ export function prepareRepairRecord(q: Quest, question: Question) {
   if (index < 0) questions.push(next)
   else questions[index] = next
   const saved = save("quest", { ...q, questions })
-  // Store listeners run synchronously and can commit an authenticated reply
-  // before save returns. Neither dispatch nor the caller may use a stale slot.
   if (unsentRepair(next) && !bindRepairQuestion(q, saved, d, token)) cancelQuestionRepair(q, next)
   const current = get("quest", q.id) ?? saved
   return { quest: current, question: current.questions?.find(x => x.id === next.id) ?? next, created: index < 0 }
 }
 
-/** Read the current document so a saved tick snapshot cannot undo an owner reply. */
 export function reviewRepairQuestions(q: Quest): Quest {
   q = get("quest", q.id) ?? q
   for (const question of q.questions ?? []) {

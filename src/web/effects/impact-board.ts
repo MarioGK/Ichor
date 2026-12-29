@@ -1,12 +1,3 @@
-/**
- * Quests board impact scenes (indices 0–2) ported from the approved Ichor-Impact reference.
- * - Scene 0 (1750ms): Task finished on a Running row (badge charge, completed segment sweep, red sparks, count-up, tally ribbon).
- * - Scene 1 (2050ms): Angel approved release decision (gold hit on Needs you count, clear-gutter trace, bracket & ping on real release control).
- * - Scene 2 (2400ms): Confirmed delivery (mint charge on departed Running row, curved real sigil flight with fading echoes, mint burst & winged LIVE).
- *
- * Uses viewport CSS coordinates measured live from real DOM elements. Heavy canvas
- * painter helpers and sigil images are created lazily on first draw().
- */
 import { measureDeparture, readGlide, type RectBox } from "../game/glide.ts"
 import { ribbonSpace } from "./impact-space.ts"
 import { IMPACT_COLORS as COLORS } from "./palette.ts"
@@ -87,7 +78,6 @@ function clipOf(clip: DOMRect | RectBox | null | undefined): RectBox {
   return { x: 0, y: 0, w, h, r: w, b: h, cx: w / 2, cy: h / 2 }
 }
 
-/** True when `r` intersects `clip` with non-zero area. */
 export function isBoxVisible(r: RectBox | null | undefined, clip: RectBox | null | undefined): boolean {
   if (!r || !(r.w > 0 && r.h > 0)) return false
   if (!clip) return true
@@ -165,7 +155,6 @@ function findLiveTile(root: HTMLElement, questId: string): HTMLElement | null {
   return null
 }
 
-/** Determines which board scene (0–2) applies to `detail`, applying strict release & live gating. */
 export function selectBoardScene(detail: MomentDetail): 0 | 1 | 2 | null {
   const impact = (detail as DetailWithImpact).impact
   if (detail.name === "vein" || detail.name === "task") {
@@ -195,8 +184,6 @@ export function selectBoardScene(detail: MomentDetail): 0 | 1 | 2 | null {
   }
   return null
 }
-
-// --- Lazy canvas painter (instantiated only on first draw()) ---
 
 type Painter = {
   rect: (ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, col: string | CanvasGradient, a?: number) => void
@@ -564,8 +551,6 @@ function getPainter(): Painter {
   return cachedPainter
 }
 
-// --- Frame-diffing DOM mutation & rollback (avoids reset+rewrite style thrashing every frame) ---
-
 type TrackedProp = "translate" | "scale" | "filter" | "opacity"
 
 function createStyleTracker() {
@@ -661,8 +646,6 @@ function clipDraw(ctx: CanvasRenderingContext2D, clip: RectBox, fn: () => void) 
   }
 }
 
-// --- Scene builders ---
-
 function buildScene0(detail: DetailWithImpact, root: HTMLElement): ImpactScene | null {
   const questId = detail.questId!
   const impact = detail.impact!
@@ -681,8 +664,6 @@ function buildScene0(detail: DetailWithImpact, root: HTMLElement): ImpactScene |
   const timing = BOARD_IMPACT_TIMING[0]
   const resting = createStyleTracker()
   const badgeEl = row.querySelector<HTMLElement>(".gb-being-badge")
-  // Keep React's text nodes (the board renders "%" separately). Change only
-  // whole steps and never roll back a newer live update during cleanup.
   const pctEl = row.querySelector<HTMLElement>(".gb-row-percent")
   const partyWhoEl = row.querySelector<HTMLElement>(".gb-row-party-who")
   const digits = pctEl?.firstChild
@@ -735,8 +716,6 @@ function buildScene0(detail: DetailWithImpact, root: HTMLElement): ImpactScene |
       }
       const { r, m, badge, pct, partyWho } = cached
 
-      // Retain a translation between recoil frames. Switching to and from
-      // "none" forces layout of the entire scroll pane at every measurement.
       for (const el of [row, badgeEl]) if (el?.style && !el.style.translate) resting.put(el, "translate", "0 0")
       tracker.beginFrame()
       const p = getPainter()
@@ -953,7 +932,6 @@ function buildScene2(detail: DetailWithImpact, root: HTMLElement): ImpactScene |
     const grid = tile.parentElement
     const childCount = grid ? grid.children.length : 0
 
-    // Keep the active row reserve stable across frames until layout reflows.
     if (
       savedRowStyles.size > 0 &&
       reservedGrid === grid &&
@@ -984,8 +962,6 @@ function buildScene2(detail: DetailWithImpact, root: HTMLElement): ImpactScene |
     if (!destBox) return
     const rowTiles = collectRowTiles(grid, destBox)
 
-    // Opt every tile in the destination row out of CSS grid stretching so each
-    // keeps its natural visible height while the row reserves crest clearance.
     for (const el of rowTiles) {
       saveTileStyle(el)
       if (el.style) el.style.alignSelf = "start"
@@ -1048,9 +1024,6 @@ function buildScene2(detail: DetailWithImpact, root: HTMLElement): ImpactScene |
         return
       }
 
-      // Reserve the crest's space on the destination grid row before sampling
-      // landing geometry and masks so lone, side-by-side and stacked rows all
-      // keep clear room below without stretching sibling tiles.
       const hadReserve = savedRowStyles.size > 0
       if (big && t > .34) {
         if (!hadReserve || !cache || cache.isDirty()) ensureRowReserve()
@@ -1091,7 +1064,6 @@ function buildScene2(detail: DetailWithImpact, root: HTMLElement): ImpactScene |
           return
         }
 
-        // Curved flight of the real captured sigil with up to 5 fading echoes.
         const f = at(0.34, 0.74)
         const v = smooth(f)
         const arc = min(28, max(12, Math.hypot(destFace.cx - srcSigil.cx, destFace.cy - srcSigil.cy) * 0.14))
@@ -1127,7 +1099,6 @@ function buildScene2(detail: DetailWithImpact, root: HTMLElement): ImpactScene |
           }
         }
 
-        // Landing burst, tile edge, kick, winged LIVE and pixel rain below the tile.
         p.hit(ctx, destFace.cx, destFace.cy, at(0.7, 1), COLORS.mint, 40, wild)
         p.edge(ctx, dest, at(0.67, 0.99), COLORS.mint, wild, 0.18)
         tracker.kick(tile, at(0.7, 0.94), 7, wild)
@@ -1163,10 +1134,6 @@ function buildScene2(detail: DetailWithImpact, root: HTMLElement): ImpactScene |
   }
 }
 
-/**
- * Builds the board impact scene (0–2) for a live MomentDetail inside `root`,
- * or returns null so the caller falls back to a named notice.
- */
 export function boardImpact(detail: MomentDetail, root: HTMLElement): ImpactScene | null {
   if (!detail || !root) return null
   const index = selectBoardScene(detail)

@@ -1,4 +1,3 @@
-/** Agents of a quest: start one, look at it, write to it, stop it. */
 import { launchedBuilder, pendingTurnEvidence, type TurnSource } from "./repair-turns.ts"
 import { voiceDeliveryFor } from "../voice-delivery.ts"
 import { ensureReviewGroup } from "../groups.ts"
@@ -52,35 +51,26 @@ import { attemptKey, checking, recoverWorker, workerSlot, type Selection, type W
 import { stuck } from "./say.ts"
 
 export const LOOK_MS = 2_500
-/** A thread that has just been written to can look finished before it began. */
 export const QUIET_MS = 60_000
 export const LOST_MS = 180_000
-
-// --- Threads ---
 
 export type Pause = { at: number; runCount?: number; text: string }
 export type LookEntry = { at: number; look: t3.Look; started: number; lost?: number; empty?: number; pause?: Pause; refused?: number }
 export { sending }
 export const looks = new Map<string, LookEntry>()
-/** A turn can end in the middle of the work, and T3 Code begins the next one by itself. Without the asked answer an end counts only after this. */
 export const pauseTiming = { ms: QUIET_MS, lookMs: LOOK_MS, lostMs: LOST_MS }
 export type Seen = t3.Look & { lost?: boolean }
 export type WaitAnswer = {
   source?: TurnSource
-  /** A replan or review follow-up cannot use the previous turn, even after the quiet time. */
   requireFresh?: boolean
-  /** Whether `text` holds the asked answer for this role. */
   answer: (text: string) => boolean
   flashReview?: boolean
   followUp?: string | ((text: string) => string)
   correctionGuard?: () => boolean
-  /** Stores an updated Run (mark before/after asking). Returns false when the run is no longer current. */
   keep: (r: KeptRun) => boolean
-  /** While true, hold any new question until the quest works again. */
   paused?: () => boolean
 }
 
-/** Looks at a thread, not more often than needed. A server that does not answer for a while is no failure yet. Only the God uses this, because a person waits; the others go through `patientAnswer()`. */
 export async function patient(r: KeptRun): Promise<Seen> {
   const now = Date.now(), last = looks.get(r.thread)
   const busy = (l?: t3.Look): Seen => ({ text: "", link: r.link, ...l, state: "busy" })
@@ -106,7 +96,6 @@ export async function patient(r: KeptRun): Promise<Seen> {
   looks.set(r.thread, { at: now, look, started: r.started, lost, empty })
   if (lost) return now - lost > LOST_MS ? { ...look, state: "failed", lost: true, why: `The server ${r.server} did not answer for three minutes.` } : busy(look)
   if (empty && now - Math.max(r.started, empty) < QUIET_MS) return busy(look)
-  // The same words as before the last message: the new answer is not there yet.
   const sameTurn = r.seenCount === undefined || look.runCount === undefined || look.runCount <= r.seenCount
   if (look.state === "done" && sameTurn && r.seen && hash(look.text) === r.seen && now - r.started < QUIET_MS) return busy(look)
   if (look.state !== "busy") looks.delete(r.thread)
@@ -123,11 +112,6 @@ function imageError(r: Run, e: unknown): Seen | undefined {
   return { state: "failed", text: "", link: r.link, ...error }
 }
 
-/**
- * Like `patient()`, but a turn that finishes without the asked answer waits a quiet time, asks once in the same thread,
- * and waits the quiet time again before counting the loss. One clock covers empty and in-between answers alike.
- * A question the server refuses is asked again, and after the patience of a silent server the server counts as lost.
- */
 export async function patientAnswer(r: KeptRun, opts: WaitAnswer): Promise<Seen> {
   const now = Date.now()
   const rawLast = looks.get(r.thread)
@@ -196,7 +180,6 @@ export async function patientAnswer(r: KeptRun, opts: WaitAnswer): Promise<Seen>
     looks.delete(r.thread)
     return look
   }
-  // A restart can lose the acknowledgement. Without a turn count a resend could duplicate it.
   const resumeSend = curRun.asked?.state === "sending" &&
     (!opts.flashReview || (curRun.asked.count !== undefined && look.runCount === curRun.asked.count))
   const textHash = look.text ? hash(look.text) : ""
@@ -253,10 +236,8 @@ export async function patientAnswer(r: KeptRun, opts: WaitAnswer): Promise<Seen>
   }
 }
 
-/** When the time of a run began: to be asked for its answer gives it no new time. */
 export const runSince = (r: KeptRun) => r.asked?.since ?? r.started
 
-/** Writes into a thread that runs or ran, one message after the other. `keep` stores the run before anybody looks again. */
 export function tellRun(r: Run, text: () => Promise<TellPayload> | TellPayload, keep: (r: KeptRun) => void, opts?: TellOpts): Promise<boolean> {
   const repair = !!r.ended && !!opts?.guard && /^ichor\/q\d+-\d+-/.test(r.branch ?? "")
   const send = async () => {
@@ -320,33 +301,25 @@ export function tellRun(r: Run, text: () => Promise<TellPayload> | TellPayload, 
   return next.finally(() => { if (sending.get(r.thread) === next) sending.delete(r.thread) })
 }
 
-// Both may throw at once, when the server is gone.
-/** A turn ending alone proves nothing. Quest cleanup reads the final saved receipt separately. */
 export const settle = async (_: Run) => {}
 export const halt = (r: Run) => Promise.resolve().then(() => t3.stop(r)).then(() => {}, e => console.error("A thread could not be stopped:", message(e)))
 export const over = (r: Run, link = r.link): Run => ({ ...r, link, ended: Date.now() })
 export const serverOf = (r: Run): Server | undefined => get("server", r.server)
 
-/** Match the provider route used by T3 on a machine without logins. */
 function receivingModel(s: Server | undefined, model: string) {
   return (s?.rented || s?.proxied ? rentedName(model)?.model : undefined) ?? model
 }
 
 export async function bring(s: Server | undefined, ids: string[] | undefined, project?: string, model = ""): Promise<string> {
-  // Legacy text-only callers cannot carry attachments.
   return (await bringFilesWithSound(s, ids, { project, model: receivingModel(s, model), forceWords: true })).text
 }
 
-/** Puts files on a server and routes audio files as sound or words for the target model. */
 export async function bringWithSound(s: Server | undefined, ids: string[] | undefined, opts: BringSoundOptions & { party?: boolean }) {
-  // Use only a current probe for this exact destination. Only the owner's hearing order may run a probe.
   const model = receivingModel(s, opts.model)
   const project = opts.project && get("project", opts.project)
   const audio = !!project && voiceDeliveryFor(project, model) === "audio"
   const textOnly = opts.party && isFlash(model) && !!ids?.length
   const route = { ...opts, model, forceWords: audio ? false : opts.forceWords, completeSources: textOnly || opts.completeSources }
-  // These tasks were admitted on the strength of transcripts alone. Never let
-  // a probe switch them to audio or a late edit send stale or missing words.
   const notes = textOnly && ids?.map(id => get("media", id))
   if (notes) {
     if (!project || !readyVoiceNotes(project, ids, model))
@@ -381,7 +354,6 @@ export async function bringWithSound(s: Server | undefined, ids: string[] | unde
   }
 }
 
-/** Build both transport forms from the same guarded answer or steering message. */
 export async function voiceTurn(r: Run, project: string, ids: string[] | undefined, format: (files: string) => string,
   options: { forceWords?: boolean; party?: boolean } = {}): Promise<TellPayload> {
   if (!ids?.length) return format("")
@@ -405,7 +377,6 @@ export const pickFor = (p: Project, tier: Tier, q?: Quest, wanted?: string, inst
   return tier === "leader" ? pickAdaptive(p, tier, x) : pick(p, tier, x)
 }
 
-/** The models that wrote the quest, used to prefer a different stand-in only at a limit. */
 export const builtWith = (quest: string) => [...new Set(all("task").filter(t => t.quest === quest && t.role !== "scout" && t.run?.model).map(t => splitModel(t.run!.model).key))]
 
 export const dispatchTask = (p: Project, t: Partial<KeptTask> & Pick<Task, "title" | "brief">, q: Quest) =>
@@ -422,7 +393,6 @@ export function limitReason(p: Project, q: Quest, tier: "leader" | "judge", mode
 export const decisionFor = (p: Project, q: Quest, t: KeptTask) =>
   t.merge ? pickFor(p, "leader", q) : dispatchTask(p, t, q)
 
-/** Puts the history of this workspace's quests on a scout's server, and says where. */
 export async function bringHistory(s: Server, q: Quest): Promise<string> {
   const quests = all("quest").filter(o => o.project === q.project)
   const paths: string[] = []
@@ -439,10 +409,9 @@ export const placeFlashAngel = (p: Project, quest?: string) => reviewServer(p, F
 type Prompt = { branch: string; message: (files: string, extra?: string) => string }
 const dispatching = new Set<string>()
 export const isDispatching = (key: string): boolean => dispatching.has(key)
-type Start = { reviewGuard?: () => boolean; /** Takes only a place that leaves one for the next. */ spare?: boolean; /** Independent Seraph subtask: prefers idle allowed Flash in Auto. */ seraph?: boolean; onIntent?: (token?: string) => void; had?: number; fields?: Selection; prepare?: () => Promise<string | Wait>; title: string; base: string; media?: string[]; model?: string; effort?: string; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; task?: KeptTask; n?: number; noteText?: string; forceWords?: boolean; extra?: (s: Server) => Promise<string> }
+type Start = { reviewGuard?: () => boolean;  spare?: boolean;  seraph?: boolean; onIntent?: (token?: string) => void; had?: number; fields?: Selection; prepare?: () => Promise<string | Wait>; title: string; base: string; media?: string[]; model?: string; effort?: string; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; task?: KeptTask; n?: number; noteText?: string; forceWords?: boolean; extra?: (s: Server) => Promise<string> }
   & (Prompt | { review: (model: string) => Promise<Prompt> })
 
-/** Starts an agent of a tier where there is room, or says why it waits. */
 export function agent(p: Project, tier: Tier, quest: string | undefined, x: Start): Promise<Run | Wait> {
   if (x.task) return queueBuilder(x.task, commit => placeAgent(get("project", p.id) ?? p, tier, quest, x, commit), x.model)
   const placed = placeAgent(p, tier, quest, x)
@@ -498,7 +467,6 @@ async function placeAgent(p: Project, tier: Tier, quest: string | undefined, x: 
   }
   const supports = tier === "party" && p.partyOrder === "configured" ? exactPartyServer
     : x.task || tier === "judge" ? supportsTask : canRun
-  // Merge repairs use the Leader model on workers.
   if (tier !== "judge" || x.task) {
     if (!q || q.project !== p.id) return { wait: "The quest is missing." }
     const slot = workerSlot(p, q, x.task), key = attemptKey(q, x.task)
@@ -510,7 +478,6 @@ async function placeAgent(p: Project, tier: Tier, quest: string | undefined, x: 
         x.onIntent?.(pending.token)
         return await recoverWorker(p, q, pending, x.task)
       }
-      // A retry changes the worker, not the checkout prepared for this turn.
       const prepare = x.prepare
       let prepared: Promise<string | Wait> | undefined
       if (prepare) x = { ...x, prepare: () => prepared ??= prepare() }
@@ -592,8 +559,6 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
     if (missing()) return changed
     const here = whyHere(s)
     if (quest) stepEvent(quest, "start", x.n)
-    // Quest history can be shortened or omitted in an agent prompt. Only suppress
-    // a transcript if the actual prompt already carries the complete words.
     const brought = x.media?.length
       ? await bringWithSound(s, x.media, { project: p.id, model: runModel, party: tier === "party", noteText: x.noteText && prompt("").includes(x.noteText) ? x.noteText : undefined, forceWords: x.forceWords })
       : undefined
@@ -629,7 +594,6 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
         } }) })
       hold(); hold = undefined
       const r = await starting
-      // A pre-existing match on the replacement branch belongs to someone else.
       if (x.task?.parked?.ownedMerge && !submission?.submitted())
         throw new t3.SendCancelled("An existing launch cannot belong to this unsent repair.")
       if (x.task?.collisionRetry && !submission?.submitted()) return checking(s.id)
@@ -659,8 +623,6 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
           if (!await saving) return { wait: "The worker assignment changed." }
           return checking(s.id)
         }
-        // T3 only raises SendCancelled at a guard before sending. An interrupted
-        // transport (even one reporting a model limit) gives no such guarantee.
         if (e instanceof t3.SendCancelled) {
           if (!submission.cancelledBeforeSend()) return checking(s.id)
           submission.cancel(true)
@@ -701,8 +663,6 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
         return { wait: e.message }
       }
       if (e instanceof t3.BranchTaken && quest) {
-        // Leave the old checkout untouched. Persist the new name before another
-        // attempt so recovery after a restart looks for exactly the same work.
         if (x.task) {
           const task = get("task", x.task.id) as KeptTask | undefined
           if (task?.state === "waiting" && task.quest === quest && task.branchRetry === x.task.branchRetry)
@@ -744,7 +704,6 @@ export const keepJudge = (q: Quest) => (r: Run) => {
   if (now?.judge?.thread === r.thread) save("quest", { ...now, judge: r })
 }
 
-/** The words of a quest with one more, the newest 30. What was cut away stays counted. */
 export function withWord(q: Quest, text: string, newMedia = false): Pick<Quest, "words" | "part" | "wordsCut" | "whole"> {
   const kept = { ...(q.part && { part: q.part }), ...(q.wordsCut !== undefined && { wordsCut: q.wordsCut }) }
   if (!newMedia && q.words?.includes(text)) return { words: q.words, ...kept }
@@ -752,7 +711,6 @@ export function withWord(q: Quest, text: string, newMedia = false): Pick<Quest, 
   return { words: all_.slice(dropped), ...kept, ...(q.whole && { whole: Math.max(0, q.whole - dropped) || undefined }), ...(dropped && { wordsCut: (q.wordsCut ?? 0) + dropped }), ...(q.part && { part: { ...q.part, words: Math.max(0, q.part.words - dropped) } }) }
 }
 
-/** A Leader or a judge that gave nothing to go on with. */
 export function unusable(q: Kept, tier: "leader" | "judge", r: Run, l: Seen, what: string, noVerdictFor?: string) {
   const flash = tier === "judge" && isFlash(r.model)
   if (flash && flashImageFailure(l)) {

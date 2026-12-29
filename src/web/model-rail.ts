@@ -1,4 +1,3 @@
-/** Pure rail, grouping, and search logic for the model selector. */
 import { API_FLASH, FLASH_ANGEL, OPEN_CODE_FLASH, OPEN_CODE_GLM } from "../model-list.ts"
 import { isThere, splitModel } from "../model-words.ts"
 import { matchesSearch, type CatalogModel, type ModelGroup } from "./models.tsx"
@@ -32,7 +31,6 @@ export function markOf(maker: string): string {
   return s.slice(0, 1).toUpperCase() + s.slice(1, 2)
 }
 
-/** Compare the full catalogue, even when the current tab or search shows only one provider. */
 export function providerLabels(models: readonly CatalogModel[]): Map<string, string> {
   const groups = new Map<string, CatalogModel[]>()
   for (const model of models) {

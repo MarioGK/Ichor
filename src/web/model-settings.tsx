@@ -1,4 +1,3 @@
-/** Workspace "Models" settings section: ready sets with preview, five tiers, reorderable allowed chips, limit fallback, and Teach link. */
 import { ProviderLogo } from "./brand/provider-logo.tsx"
 import { Button } from "./game/kit.tsx"
 import { useMemo, useState } from "react"
@@ -50,7 +49,6 @@ const MAX_ALLOWED = 20
 
 function PreviewLimit({ model }: { model: CatalogModel }) {
   const now = Math.max(useNow(), Date.now())
-  // When the first server resets, the others may still be limited.
   const limit = model.limit?.until !== undefined && model.limit.until <= now
     ? limitFor(model.key, model.servers, undefined, now)
     : model.limit
@@ -65,13 +63,11 @@ export function ModelSettings({
   initialPreview,
 }: {
   p: Project
-  /** Optional overrides for tests. */
   initialPreview?: SetId
   catalog?: ModelsHook
   history?: Record<string, ModelStats>
 }) {
   const fetched = useModels()
-  // The words about models speak for the owner, so only the owner writes them.
   const owner = useOwner()
   const quest = useQuests()
   const tasks = useAllTasks()
@@ -82,7 +78,6 @@ export function ModelSettings({
 
   const [why, setWhy] = useState("")
   const keep = (x: object) => change("project", { id: p.id, ...x })
-  // For what is no field: a refusal shows here, and nothing is lost by it.
   const send = async (x: Partial<Project>) => { const a = await keep(x); setWhy(a.ok ? "" : a.why) }
 
   const hasAvailable = useMemo(() => cat.models.some(isThere), [cat.models])

@@ -1,8 +1,3 @@
-/**
- * Core Pack 2 (12 Monster / Abstract Beings) — lazy-loaded chunk.
- * Includes the repaired Scorn (crossed iron chain-jaw instead of comb) and bespoke Lv 5/10/20 growth for every being.
- */
-
 import type { BeingPack } from "../types.ts"
 import fenris from "../portraits/fenris.png" with { type: "dataurl" }
 import bramble from "../portraits/bramble.png" with { type: "dataurl" }
@@ -25,7 +20,6 @@ export const PACK_P2: BeingPack = {
     { id: "scorn", name: "Scorn", archetype: "Shackled Fiend", world: "fire-forge", group: "monster", finish: "crimson", mood: "mad", role: "warden", pack: "p2", line: "Curved horns and X-shackled fanged maw; clamps down on sloppy code and never lets go." },
   ],
   sculpts: {
-    // 13. FENRIS — Lv5: jagged wolf mane bristles out; Lv10: bares gleaming white fangs in snarling crimson maw; Lv20: wild towering blood-mane erupts
     fenris: {
       lo: "M13 6L25 18H39L51 6L49 24L54 33L42 44L32 57L22 44L10 33L15 24Z",
       mid: "M39 18L51 6L49 24L54 33L42 44L32 57L34 40L41 25Z",
@@ -42,7 +36,6 @@ export const PACK_P2: BeingPack = {
       ],
     },
 
-    // 14. BRAMBLE — Lv5: antlers fork wider + blood tips; Lv10: inner brow-tines sprout + crimson veins climb rack; Lv20: towering blood-crowned forest monarch
     bramble: {
       lo: "M6 8L12 20L14 10L18 19L23 5L26 23L32 21L38 23L41 5L46 19L50 10L52 20L58 8L54 27L43 32L40 48L32 58L24 48L21 32L10 27Z",
       mid: "M32 21L38 23L41 5L46 19L50 10L52 20L58 8L54 27L43 32L40 48L32 58L35 42Z",
@@ -59,7 +52,6 @@ export const PACK_P2: BeingPack = {
       ],
     },
 
-    // 15. KILN — Lv5: broken right horn erupts in molten arterial fire; Lv10: forge tusks lengthen + ember beard; Lv20: colossal flaming oni horns & forge-mantle
     kiln: {
       lo: "M10 3Q5 16 15 26L8 34L17 44L14 55L24 51L32 58L40 51L50 55L47 44L56 34L49 25L53 16L45 19L41 13L37 21L26 20Q16 14 10 3Z",
       mid: "M32 21L37 21L41 13L45 19L53 16L49 25L56 34L47 44L32 58L35 41L46 31Z",
@@ -76,7 +68,6 @@ export const PACK_P2: BeingPack = {
       ],
     },
 
-    // 16. FLARE — Lv5: arterial mane surges higher & wider; Lv10: blazing flame-braids stream past cheeks; Lv20: consuming fire-wing halo
     flare: {
       lo: "M32 3Q38 11 39 18Q47 9 50 19Q46 25 46 31Q41 40 43 49L38 59L32 49L26 59L21 49Q23 40 18 31Q18 25 14 19Q17 9 25 18Q26 11 32 3Z",
       mid: "M32 19L45 25Q41 38 43 49L38 59L32 49L34 36Z",
@@ -93,7 +84,6 @@ export const PACK_P2: BeingPack = {
       ],
     },
 
-    // 17. SHRIKE — Lv5: raptor crest-plume spikes up; Lv10: swept twin falcon-wings flare from brow; Lv20: full storm-wing pinion mantle behind the beak
     shrike: {
       lo: "M6 15L22 14L32 10L42 14L58 15L49 32L40 38L32 59L24 38L15 32Z",
       mid: "M32 10L42 14L58 15L49 32L40 38L32 59L33 34Z",
@@ -110,7 +100,6 @@ export const PACK_P2: BeingPack = {
       ],
     },
 
-    // 18. MARROW — Lv5: weeping blood tears pour past the jaw; Lv10: tears become twin crimson rivers pooling beneath the chin; Lv20: cracked cranium blooms with arterial veins & blood-crown
     marrow: {
       lo: "M32 10L45 14L50 25L49 36L42 42L41 54L32 57L23 54L22 42L15 36L14 25L19 14Z",
       mid: "M34 11L45 14L50 25L49 36L42 42L32 45L36 35L41 22Z",
@@ -127,7 +116,6 @@ export const PACK_P2: BeingPack = {
       ],
     },
 
-    // 19. SCYTHE — Lv5: whip-antennae sweep longer & sharper; Lv10: curved mantis raptorial blades unfold under cheeks; Lv20: full serrated scythe-wing carapace
     scythe: {
       lo: "M8 6Q17 8 24 18L32 21L40 18Q47 8 56 6Q49 14 45 21L58 26L50 38L36 58L32 50L28 58L14 38L6 26L19 21Q15 14 8 6Z",
       mid: "M32 21L45 21L58 26L50 38L36 58L32 50L35 34Z",
@@ -144,7 +132,6 @@ export const PACK_P2: BeingPack = {
       ],
     },
 
-    // 20. CINDER — Lv5: forge-chimney flame vents ignite above brow; Lv10: heavy anvil-horns widen + molten throat opens; Lv20: colossal industrial furnace-crown & molten core
     cinder: {
       lo: "M4 18L20 13H44L60 18L50 28L47 47L32 56L17 47L14 28Z",
       mid: "M34 13H44L60 18L50 28L47 47L32 56L36 42L44 26Z",
@@ -161,7 +148,6 @@ export const PACK_P2: BeingPack = {
       ],
     },
 
-    // 21. VIPER — Lv5: cobra hood spreads wider + brow jewel ignites; Lv10: twin venom-fangs drop low + hood ribs multiply; Lv20: full sovereign king-cobra flare
     viper: {
       lo: "M32 9L46 15L59 29L51 43L41 37L38 49L35 58L32 51L29 58L26 49L23 37L13 43L5 29L18 15Z",
       mid: "M32 9L46 15L59 29L51 43L41 37L38 49L35 58L32 51L35 31Z",
@@ -178,7 +164,6 @@ export const PACK_P2: BeingPack = {
       ],
     },
 
-    // 22. GABLE — Lv5: stone spire rises between wing-ears; Lv10: secondary lower cathedral wings unfold; Lv20: towering gothic gargoyle belfry
     gable: {
       lo: "M7 6L24 19L32 13L40 19L57 6L52 29L43 37L38 56H26L21 37L12 29Z",
       mid: "M32 13L40 19L57 6L52 29L43 37L38 56H32V38L44 27Z",
@@ -195,7 +180,6 @@ export const PACK_P2: BeingPack = {
       ],
     },
 
-    // 23. VEIL — Lv5: moth-plume antennae sweep taller; Lv10: lower hindwings unfold symmetrically; Lv20: full lunar death's-head moth wings
     veil: {
       lo: "M6 12Q18 6 29 19H35Q46 6 58 12Q53 26 42 29L43 44L32 58L21 44L22 29Q11 26 6 12Z",
       mid: "M35 19Q46 6 58 12Q53 26 42 29L43 44L32 58L35 37Z",
@@ -212,8 +196,6 @@ export const PACK_P2: BeingPack = {
       ],
     },
 
-    // 24. SCORN (REPAIRED — jaw no longer reads as a comb!)
-    // Curved wide devil horns + crossed diagonal X-shackle jaw-clamp over sharp interlocking fangs & crazed uneven eyes.
     scorn: {
       lo: "M9 8Q8 22 18 25L24 14H40L46 25Q56 22 55 8Q60 23 51 35L46 50L32 59L18 50L13 35Q4 23 9 8Z",
       mid: "M32 14H40L46 25Q56 22 55 8Q60 23 51 35L46 50L32 59L35 41Z",

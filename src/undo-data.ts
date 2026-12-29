@@ -1,10 +1,4 @@
-/**
- * Did a change touch stored data or payments? Read from the changed lines and their paths only.
- * "no" means that everything was read and understood; every doubt is "unsure".
- */
-
 export type UndoTouch = "yes" | "unsure" | "no"
-/** One changed file. lines: the added and the removed lines, without + or -. cut: there was more than could be read. */
 export type UndoFile = { path: string; old?: string; binary?: boolean; cut?: boolean; lines: string[] }
 
 type Found = { data: UndoTouch; payments: UndoTouch }
@@ -13,10 +7,8 @@ const LONG = 1500
 
 const words = (list: string) => new Set(list.split(" "))
 
-/** Docs, styles, pictures, fonts, sound and video. */
 const HARMLESS = words("md mdx txt rst css scss less png jpg jpeg gif webp svg ico bmp avif heic tif tiff woff woff2 ttf otf eot mp3 wav ogg m4a flac aac opus mp4 webm mov avi mkv")
 const TEST_FOLDERS = words("test tests __tests__ spec fixtures")
-/** Endings of code whose lines can be judged. Every other ending that is not harmless is unknown (also json, yaml, toml, ini, conf and lock). */
 const CODE = words("ts tsx js jsx mjs cjs mts cts py rb go rs java kt kts swift c h cc cpp hpp cs php scala sh bash zsh fish ps1 lua ex exs erl clj dart vue svelte astro html htm pl r zig m mm blood")
 const DATA_ENDINGS = words("sql prisma db sqlite sqlite3")
 const DATA_PARTS = words("migration migrations migrate alembic flyway liquibase drizzle")
@@ -24,13 +16,11 @@ const STORE_PARTS = words("store stores storage repo repos repository repositori
 const DEPLOY_FOLDERS = words(".github .circleci deploy deployment docker k8s kubernetes helm infra terraform ansible")
 const PAY = words("payment payments checkout checkouts billing invoice invoices refund refunds subscription subscriptions payout payouts price prices pricing stripe paypal adyen braintree paddle mollie klarna")
 
-/** The parts of a name or path: cut at / . _ - and at capital letters, in small letters. */
 const CAMEL = /(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/
 function parts(name: string): string[] {
   return name.split(/[\\/._\- ]+/).flatMap((p) => p.split(CAMEL)).filter(Boolean).map((p) => p.toLowerCase())
 }
 
-/** A payment word as a whole part of a name; PayPal and checkOut count, "reprice" and "check out" do not. */
 function paying(text: string): boolean {
   for (const name of text.split(/[^A-Za-z0-9]+/)) {
     if (!name) continue
@@ -50,7 +40,6 @@ function nameOf(path: string) {
   return { folders: folders.map((f) => f.toLowerCase()), base: base.toLowerCase(), stem: (dot > 0 ? base.slice(0, dot) : base).toLowerCase(), ending: dot >= 0 ? base.slice(dot + 1).toLowerCase() : "" }
 }
 
-/** Package lists that look like plain text. */
 const TEXT_PACKAGES = /^(?:(?:requirements|constraints)[\w.-]*|cmakelists|runtime)\.txt$/
 
 function harmless(path: string): boolean {
@@ -66,7 +55,6 @@ function judgePath(path: string, found: Found) {
   if (DATA_ENDINGS.has(ending) || all.some((p) => DATA_PARTS.has(p)) || (stem === "schema" && CODE.has(ending))) raise(found, "data", "yes")
   else if (all.some((p) => STORE_PARTS.has(p))) raise(found, "data", "unsure")
   if (paying(path)) raise(found, "payments", "yes")
-  // Settings, packages, containers, deploy files and unknown endings: what they do cannot be told from their lines.
   if ((!CODE.has(ending) && ending !== "sql" && ending !== "prisma") || folders.some((f) => DEPLOY_FOLDERS.has(f)) || parts(stem).some((p) => p === "deploy" || p === "docker")) doubt(found)
 }
 
@@ -86,15 +74,12 @@ const SQL = [
   /\b(?:insert(?:\s+or\s+\w+)?|replace|merge)\s+into\b/i,
   /\bupdate\s+[\w."'`\[\]${}]+\s+set\b/i,
   /\bdelete\s+from\b/i,
-  // "truncate" alone is also a style class and a text helper, so small letters need more beside them.
   /\bTRUNCATE\b/,
   /\btruncate\s+table\b/i,
   /\btruncate\s+\w+\s*(?:;|cascade\b|restart\b)/i,
 ]
 const WRITING_CALLS = /\b(?:createTable|alterTable|renameTable|dropTable|addColumn|renameColumn|removeColumn|dropColumn|createIndex|dropIndex|insertOne|insertMany|updateOne|updateMany|replaceOne|deleteOne|deleteMany|bulkWrite|bulkCreate|bulkInsert|findOneAndUpdate|findOneAndReplace|findOneAndDelete|findByIdAndUpdate|findByIdAndDelete)\s*[(<]/
-/** Pieces of a longer SQL statement, a quoted "truncate x" (SQL or a style), and files that are written or removed. */
 const MAYBE = [/\b(?:WHERE|VALUES)\b/, /["'`]\s*truncate\s+\w/i, /\b(?:writeFile|writeFileSync|appendFile|appendFileSync|unlink|unlinkSync|rmSync)\s*\(|\bBun\.write\s*\(/]
-/** A write whose receiver stands on a line that did not change. */
 const DANGLING = /^\s*\??\.\s*(?:insert|create|update|upsert|save|put|set|delete|remove)\s*(?:<[^<>()]{0,100}>)?\s*\(/
 
 const VERBS = words("insert create update upsert save put set delete remove")
@@ -102,7 +87,6 @@ const STORES = words("db tx prisma knex database repo repository store collectio
 const isStore = (name: string) => STORES.has(name.toLowerCase()) || /(?:Db|DB|_db|Store|_store|Repo|_repo|Repository|Collection)$/.test(name)
 const CANVAS = /^(?:ctx|context|canvas|g)$|(?:Ctx|Context|Canvas)$/
 
-/** Where each opening bracket closes; brackets in a quoted text on one line do not count. */
 function brackets(text: string): Map<number, number> {
   const match = new Map<number, number>()
   const open: number[] = []
@@ -123,7 +107,6 @@ function brackets(text: string): Map<number, number> {
   return match
 }
 
-/** Calls on something named like a store: a writing one is "yes", any other one "unsure". */
 function judgeCalls(text: string, found: Found) {
   const match = brackets(text)
   const seen = new Set<number>()
@@ -143,7 +126,6 @@ function judgeCalls(text: string, found: Found) {
       if (!CANVAS.test(name) && past(saving, at) !== at) raise(found, "data", "unsure")
       continue
     }
-    // Follow the chain: db.users.insert(…), knex("users").insert(…), db.collection("a").doc(id).set(…).
     let method = ""
     while (!seen.has(at)) {
       seen.add(at)
@@ -175,7 +157,6 @@ function judgeLines(lines: readonly string[], found: Found) {
     if (DANGLING.test(line)) raise(found, "data", "unsure")
     if (paying(line)) raise(found, "payments", "yes")
   }
-  // Read as one text, so that a statement or a chain over several lines is still seen.
   const text = lines.join("\n")
   if (SQL.some((p) => p.test(text)) || WRITING_CALLS.test(text)) raise(found, "data", "yes")
   if (MAYBE.some((p) => p.test(text))) raise(found, "data", "unsure")
@@ -186,7 +167,6 @@ export function undoTouches(files: readonly UndoFile[], whole: boolean): { data:
   const found: Found = { data: "no", payments: "no" }
   if (!whole || files.length === 0) doubt(found)
   for (const file of files) {
-    // Partly read is never "no", whatever the file is.
     if (file.cut) doubt(found)
     const names = (file.old === undefined ? [file.path] : [file.path, file.old]).filter((n) => !harmless(n))
     if (names.length === 0) continue

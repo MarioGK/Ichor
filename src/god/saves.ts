@@ -9,7 +9,6 @@ import { freshAt, privateTurn, shortHash, type Note, type ParsedSave } from "./s
 const STRAY_SKILL_PATH = /^god\/(?:[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?\/)?skills\/([a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)\/SKILL\.md$/i
 const SKILL_CASE_PATH = /^skills\/([a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)\/SKILL\.md$/i
 
-/** Maps common model mistakes like god/<ws>/skills/<k>/SKILL.md to skills/<k>/SKILL.md while leaving bad paths (e.g. ../) untouched. */
 export function normalizeSavePath(raw: string): string {
   const trimmed = raw.trim().replace(/^(?:\.\/|\/)+/, "")
   const stray = STRAY_SKILL_PATH.exec(trimmed)
@@ -355,13 +354,11 @@ export function applyFolderSaves(x: {
     }
   }
 
-  // Resolve earlier refusals against files genuinely saved on THIS step (never by order).
   if (turn.refused.length && newlySavedInfo.length) {
     const used = new Set<number>()
     const resolved = new Set<number>()
     const take = (refIdx: number, saveIdx: number) => { resolved.add(refIdx); used.add(saveIdx) }
 
-    // Pass 1: exact same path (resolves non-badPath refusals including secret:true once really saved cleanly).
     for (let ri = 0; ri < turn.refused.length; ri++) {
       const r = turn.refused[ri]!
       if (r.forbidden || r.badPath || !r.path || r.path === "(hidden)") continue
@@ -369,7 +366,6 @@ export function applyFolderSaves(x: {
       if (si >= 0) take(ri, si)
     }
 
-    // Pass 2: badPath refusals matched explicitly via "replaces".
     for (let ri = 0; ri < turn.refused.length; ri++) {
       if (resolved.has(ri)) continue
       const r = turn.refused[ri]!
@@ -378,7 +374,6 @@ export function applyFolderSaves(x: {
       if (si >= 0) take(ri, si)
     }
 
-    // Pass 3: badPath refusals matched by body textHash (ignoring YAML front matter).
     for (let si = 0; si < newlySavedInfo.length; si++) {
       if (used.has(si)) continue
       const s = newlySavedInfo[si]!
@@ -398,7 +393,6 @@ export function applyFolderSaves(x: {
       }
     }
 
-    // Pass 4: badPath refusals matched by unique normalized path stem (e.g. docs/beta.md -> skills/beta/SKILL.md).
     for (let si = 0; si < newlySavedInfo.length; si++) {
       if (used.has(si)) continue
       const s = newlySavedInfo[si]!
@@ -413,7 +407,6 @@ export function applyFolderSaves(x: {
       if (cands.length === 1) take(cands[0]!, si)
     }
 
-    // Pass 5: badPath refusals matched by unique strongest body line-hash overlap (>= 50% of refused lines).
     for (let si = 0; si < newlySavedInfo.length; si++) {
       if (used.has(si)) continue
       const s = newlySavedInfo[si]!

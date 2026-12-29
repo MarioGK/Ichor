@@ -1,6 +1,3 @@
-/** Format folder instructions and skill summaries within the folder prompt budget. */
-
-
 export const FOLDER_LIMIT = 1_500
 
 export const FOLDER_HEAD = "\nInstructions from the folder:\n"
@@ -32,7 +29,6 @@ export type FolderInput = {
   skills: { name: string; path: string; description: string }[]
 }
 
-/** Formats general instructions, workspace instructions and skill summaries so the whole section fits in FOLDER_LIMIT (1,500) chars. */
 export function formatFolder(x: FolderInput): string {
   const blocks: { label: string; path: string; body: string }[] = []
   const gen = x.general?.trim()
@@ -54,7 +50,6 @@ export function formatFolder(x: FolderInput): string {
   const joined = full.join("\n\n")
   if (joined.length <= FOLDER_BODY_LIMIT) return joined
 
-  // Water-fill budget across blocks so small files are never starved by one huge file.
   const sepTotal = 2 * (blocks.length - 1)
   let rem = FOLDER_BODY_LIMIT - sepTotal
   const alloc = new Array<number>(blocks.length).fill(0)

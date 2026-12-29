@@ -1,7 +1,3 @@
-/** The progress display is written before the workshop has prepared a checkout.
- * Keep an already completed side of an interrupted comparison through that
- * write. The runner still checks the execution key and copied file manifest
- * against a fresh checkout. This function never issues a verdict. */
 import { read } from "../media.ts"
 import { proofWaitSentences } from "../proof-waits.ts"
 import { canReuseCachedRun } from "../proof-evidence.ts"
@@ -28,8 +24,6 @@ export function keepProgress(next: Proof, prior: Proof | undefined, j: Joined, b
 
 export const evidenceWait = { wait: proofWaitSentences["workshop:output"], cause: "room" as const }
 
-/** A temporary storage failure is different from a missing or torn log.
- * The same raw output may serve several checks, so fetch it only once. */
 export function proofLogs(project: string, readFile = read) {
   const logs = new Map<string, Promise<string | undefined>>()
   return (run?: ProofRun) => {

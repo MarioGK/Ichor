@@ -1,4 +1,3 @@
-/** Late thread settling and safe worktree removal after a quest ends (and once for older quests). */
 import { checkout, writeCleanup } from "./repair-admission.ts"
 import { cleanRepair, type Repair, type RepairOutcome } from "./repair-cleanup.ts"
 import { questSnapshot } from "./quest-thread-snapshot.ts"
@@ -18,7 +17,6 @@ import { all, automationPaused, confirmWrite, get, manualOnly, save } from "./st
 import * as t3 from "./t3.ts"
 import type { Cleanup, LeftOver, Project, Quest, Server } from "./types.ts"
 
-/** Waits between cleanup retries when a thread refuses to settle or a server does not answer; replaceable in trials. */
 export const cleanupTiming = {
   waits: [
     10 * 60_000,
@@ -30,7 +28,6 @@ export const cleanupTiming = {
   ],
 }
 
-/** Whether a quest's next cleanup retry is due now (or it has not been tried yet). */
 export function due(q: Quest, now = Date.now()): boolean {
   return !q.closed || !q.cleanup?.next || q.cleanup.next <= now ||
     (!!q.cleanup.repairDue && q.cleanup.repairDue.at <= now && repairsEnabled())
@@ -51,10 +48,6 @@ function stillOver(q: Quest): Quest | undefined {
   return cur
 }
 
-/**
- * Removes safe worktrees of the selected branches on one server, holding the same lock file as ready() in src/t3.ts.
- * Never uses --force, rm -rf, git worktree prune, or git branch -D.
- */
 const WORKTREE_SCRIPT = `set -e
 ${threadGitSafety}
 case "\${ID:-}" in ''|*[!A-Za-z0-9_.-]*|.|..) echo "Invalid project id" >&2; exit 2 ;; esac
@@ -464,7 +457,6 @@ function parseLine(line: string, prefix: string): { head: string; path: string }
   return { head: rest.slice(0, tab), path: rest.slice(tab + 1) }
 }
 
-/** A deleted quest has no public record on which to save cleanup progress. */
 export async function sweepQuestServers(p: Project, n: number, valid: () => boolean, recovery?: Map<string, Repair>,
   reserve?: (id: string) => Promise<boolean>) {
   const hosts = new Map<string, Server[]>()
@@ -524,8 +516,6 @@ export async function sweepQuestServers(p: Project, n: number, valid: () => bool
       left.push({ kind: "server", server: s.id, why: "incomplete thread list" })
       return { left, transientUnsettled }
     }
-    // Serialize sibling Git probes on this host. A failed identity check must
-    // never fall through to the title-based pass or to general folder removal.
     if (quest) for (const proof of members) {
       const id = proof.thread
       const worker = aliases.find(a => a.id === proof.server)
@@ -572,8 +562,6 @@ export async function sweepQuestServers(p: Project, n: number, valid: () => bool
       if (!repairsEnabled()) {
         const branch = ("branch" in t && typeof t.branch === "string" ? t.branch : undefined) ??
           await t3.threadBranch(s, id).catch(() => undefined)
-        // Turning off thread settlement must not release parked refs discovered
-        // only by the branch lookup. The final Git cleanup runs independently.
         const reserved = held()?.branches
         if (holdsBranch(reserved, branch) || (reserved?.size && branch === undefined)) retainedIds.add(id)
         const item: LeftOver = { kind: "thread", server: s.id, thread: id, title: sanitize(t.title, 120),
@@ -583,15 +571,12 @@ export async function sweepQuestServers(p: Project, n: number, valid: () => bool
       const res = await withQuestThread(s.id, id, async (): Promise<t3.Settled> => {
         if (!current()) return { ok: false }
         if (!repairsEnabled()) return { ok: false, why: "thread cleanup is paused or disabled" }
-        // A concurrent open-quest pass or Take back may have won the guard.
         const initial = liveSnapshot()
         if (initial.repairReuses.has(id)) return { ok: false, why: "repair evidence changed" }
         const before = initial.claims.get(id)
         const info = await t3.threadInfo(s, id, true)
         if (!info.ok) return info.gone ? { ok: true } : { ok: false, why: info.unavailable ? "Thread details unavailable" : info.why }
         const shown = info.thread
-        // Some inventories omit the branch. Even a thread without a stored
-        // claim can point at the retained worktree on the final read.
         if (holdsBranch(held()?.branches, shown.branch)) {
           retainedIds.add(id)
           return { ok: true }
@@ -699,7 +684,6 @@ export async function sweepQuestServers(p: Project, n: number, valid: () => bool
     return { left, transientUnsettled }
   }))
   if (!valid()) return
-  // A newly observed alias can also have its own parked ref in the quest history.
   const latest = quest && get("quest", quest.id) as Kept | undefined
   const prior = latest?.retainedCheckouts
   if (latest && prior && retainedIds.size) {
@@ -712,14 +696,12 @@ export async function sweepQuestServers(p: Project, n: number, valid: () => bool
   for (const proof of repairs.values()) if (!cleared.has(proof.thread)) {
     retained.push(proof.branch)
     if (left.some(x => x.kind === "thread" && x.thread === proof.thread)) continue
-    // A missing inventory must not erase the only index entry for a worker return.
     const old = quest?.cleanup?.left.find(x => x.kind === "thread" && x.thread === proof.thread && x.server === proof.server)
     left.push(old ?? { kind: "thread", thread: proof.thread, server: proof.server, why: "repair checkout unavailable" })
   }
   return { outcomes, cleared, retained, left, transientWorktree, hasRetryable: left.some(x => x.kind !== "worktree" || !x.final) }
 }
 
-/** Settle non-repair leftover threads recorded on an already-cleaned terminal quest (thread UI only, never removes folders). */
 export function recoverTerminalThreads(q: Quest, ids: Set<string>) {
   return writeCleanup(q.id, async () => {
     const start = stillOver(q)
@@ -852,8 +834,6 @@ export function recoverTerminalThreads(q: Quest, ids: Set<string>) {
   })
 }
 
-/** Resume only the recorded members. Keep delivery, branch retirement and the
- * ordinary finish deadline independent of this bounded repair pass. */
 export function recoverRepairs(q: Quest, ids: Set<string>) {
   return writeCleanup(q.id, async () => {
     const now = stillOver(q)
@@ -861,8 +841,6 @@ export function recoverRepairs(q: Quest, ids: Set<string>) {
   })
 }
 
-// An early ordinary pass is restricted to old, exhausted records with a
-// pending ordinary deadline. It never increments or resets repairTries.
 async function inspectRecorded(q: Quest, ids: Set<string>, ordinary: boolean) {
   const p = get("project", q.project), cleanup = q.cleanup
   if (!p || !cleanup || (q.state !== "delivered" && !(q.state === "stopped" && q.cleaned && !ordinary)) || !repairsEnabled()) return
@@ -959,10 +937,6 @@ function busyThread(t: t3.Listed | Extract<t3.ThreadInfo, { ok: true }>["thread"
     ("activeRunId" in t && t.activeRunId != null)
 }
 
-/**
- * Settles all unsettled [Q<n>] threads and removes safe worktrees across own servers that are on.
- * With `once: true`, runs the first pass for an older already-cleaned quest and hands retryable left-overs to finish().
- */
 export async function cleanQuest(q: Quest, opts: { once?: boolean; after?: (retained: string[]) => Promise<void> } = {}): Promise<void> {
   return writeCleanup(q.id, () => finishCleanup(q, opts))
 }
@@ -1026,7 +1000,6 @@ async function finishCleanup(q: Quest, opts: { once?: boolean; after?: (retained
   save("quest", { ...done, cleaned: waitMs === undefined, cleanup })
 }
 
-/** One-time cleanup pass for an older quest that was already cleaned before cleanup records existed. */
 export async function sweepOld(q: Quest): Promise<void> {
   await cleanQuest(q, { once: true })
 }
@@ -1048,8 +1021,6 @@ function isAllowedExactCheck(questN: number, branch: string): boolean {
   return EXACT_CHECK_TARGETS.some(([n, b]) => n === questN && b === branch)
 }
 
-/** A batch includes only the listed quest numbers plus care/old-God branches.
- * The legacy single-quest mode also accepts an exact allowlisted check branch. */
 export async function runWorktreeCleanup(...args: Parameters<typeof cleanFolders>): Promise<WorktreeResult> {
   return await checkout(args[0], args[1], () => cleanFolders(...args)) ??
     { ok: false, deferred: true, err: "Checkout busy", removed: [], kept: [] }
@@ -1092,7 +1063,6 @@ async function cleanFolders(
   }
   const r = await run(s, WORKTREE_SCRIPT, env, "", 180_000, recheck).catch((e): Ran => ({ ok: false, out: "", err: String(e) }))
   const repair = opts.mode === "quest" && opts.repair
-  // This exact failure precedes dispatch_wt, so no removal was attempted.
   if (repair && !r.ok && !r.lost && !r.out && r.err.trimEnd() === "Worktrees changed during fetch")
     return { ok: false, deferred: true, err: r.err.trimEnd(), removed: [], kept: [] }
   if (r.notStarted || (!r.ok && !r.lost && !r.err && r.out.trim() === "@checkout-busy"))
@@ -1103,7 +1073,7 @@ async function cleanFolders(
   const removed: WorktreeResult["removed"] = []
   const kept: WorktreeResult["kept"] = []
   const lines = r.out.trimEnd().split("\n")
-  lines.pop() // @done
+  lines.pop()
   const footer = opts.mode === "batch" ? lines.pop() : undefined
   const seen = new Set<string>()
   let target: string | undefined
@@ -1135,8 +1105,6 @@ async function cleanFolders(
       return { ok: false, err: "Unexpected exact check cleanup result", removed: [], kept: [] }
     }
   }
-  // Only a single, complete pre-removal retry for this exact checkout
-  // can defer the reservation. Mixed or uncertain replies stay charged.
   if (repair) {
     if (lines.length !== 1) return invalid
     const retry = parseLine(lines[0]!, "@retry ")

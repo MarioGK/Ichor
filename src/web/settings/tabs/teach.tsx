@@ -1,4 +1,3 @@
-/** The "Teach" settings tabs: model rule cards, live "Try it", and (for one God) the earlier routing words kept unchanged. */
 import { Button } from "../../game/kit.tsx"
 import { useMemo, useState } from "react"
 import { missing } from "../../../model-sets.ts"

@@ -1,7 +1,3 @@
-/**
- * Clearing ended Ichor threads and quiet owner threads, removing safe worktrees of ended quests
- * and old care/God runs, and taking back settled threads without touching owner worktrees.
- */
 import { checkpoint, completed } from "./thread-progress.ts"
 import { sending } from "./thread-sending.ts"
 import { eligibility, type Lifecycle } from "./thread-eligibility.ts"
@@ -31,12 +27,10 @@ const QUEST_BRANCH = /^ichor\/q(\d+)-/
 const sanitize = (text: string, max = 240) => hide(text.slice(0, max * 2)).replace(/\s+/g, " ").trim().slice(0, max)
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
-/** Whether a thread title carries an Ichor tag ([Q<n>], [GOD] or [CARE]). */
 export function isIchorTitle(title: string): boolean {
   return ICHOR_TITLE.test(title)
 }
 
-/** Extracts the quest number from an Ichor quest title or branch, if any. */
 export function questNumberFromThread(title: string, branch?: string | null): number | undefined {
   const tm = QUEST_TITLE.exec(title)
   if (tm) return Number(tm[1])
@@ -68,7 +62,6 @@ const addMapSet = <K, V>(map: Map<K, Set<V>>, key: K, val: V) => {
   set.add(val)
 }
 
-/** Builds a pure index of every Ichor thread, active run, quest membership and protected branch in the store. */
 export function collectStoreThreads(docs: {
   projects: readonly Project[]
   quests: readonly Kept[]
@@ -239,10 +232,6 @@ export function collectStoreThreads(docs: {
 
 export type ThreadOwner = "ichor" | "own" | "unknown"
 
-/**
- * Classifies each listed thread as Ichor's, the owner's, or unknown (when a lost-start title could not have its
- * branch checked). A child thread inherits Ichor ownership from its parent chain.
- */
 export function classifyThreads(
   list: readonly t3.Listed[],
   branches: ReadonlyMap<string, string | null | undefined>,
@@ -295,14 +284,12 @@ export function classifyThreads(
   return out
 }
 
-/** God thread title used by t3.start() for a workspace's owner chat or member chat. */
 export function expectedGodTitle(p: Project, members = false): string {
   const freshId = p.fresh?.at(-1)?.id ?? ""
   if (members) return `${t3.titles.god(p).slice(0, 100).trimEnd()} · members${freshId && ` #${freshId.slice(-6)}`}`
   return t3.titles.god(p, freshId || undefined)
 }
 
-/** Thread IDs of the God's present thread(s) on one server: project.god, memberGod, and newest unsettled [GOD] fallback. */
 export function protectedGodIds(p: Project, list: readonly t3.Listed[]): Set<string> {
   const out = new Set<string>()
   if (p.god?.thread) out.add(p.god.thread)
@@ -351,7 +338,6 @@ export type QuietCheckInput = {
 
 export type QuietCheckResult = { ok: true } | { ok: false; unknown?: boolean; why: string }
 
-/** Checks whether a thread satisfies every quietness and age rule of points 2 and 4. */
 export function checkQuiet(
   t: QuietCheckInput,
   opts: {
@@ -419,7 +405,6 @@ export type IchorDecision =
   | { action: "settle"; category: IchorCategory; questN?: number }
   | { action: "skip"; unknown?: boolean; why: string }
 
-/** Finds which quest number a thread (or an ancestor in the same list) belongs to for one project. */
 export function threadQuestNumber(
   t: t3.Listed,
   projectId: string,
@@ -440,7 +425,6 @@ export function threadQuestNumber(
   return undefined
 }
 
-/** Pure decision for one already-classified Ichor thread in one workspace. */
 export function chooseIchorThread(
   t: t3.Listed,
   ctx: {
@@ -521,7 +505,6 @@ export function chooseIchorThread(
   return { action: "settle", category: "lost", ...(questN !== undefined ? { questN } : {}) }
 }
 
-/** Merges newly kept thread IDs into Schedule.keep, deduplicating and keeping at most the newest `limit` IDs. */
 export function mergeKeep(existing: readonly string[] | undefined, added: readonly string[], limit = KEEP_LIMIT): string[] {
   const uniqueAdded: string[] = []
   const addedSet = new Set<string>()
@@ -535,7 +518,6 @@ export function mergeKeep(existing: readonly string[] | undefined, added: readon
   return [...kept, ...uniqueAdded].slice(-limit)
 }
 
-/** Takes settled threads and removed/gone worktrees on `hostServers` out of `quest.cleanup.left`. */
 export function pruneQuestCleanupLeft(
   left: readonly LeftOver[],
   hostServers: ReadonlySet<string>,
@@ -557,7 +539,6 @@ export function pruneQuestCleanupLeft(
 const PROJECTS_MISSING = "The list of projects was not found."
 const PROJECTS_UNREADABLE = "Could not read the list of projects."
 
-/** Parses `@projects <json>` or `@err <reason>` output from the read-only SQLite project lister. */
 export function parseSqliteProjects(out: string): { ok: true; projects: { id: string; dir: string }[] } | { ok: false; why: string } {
   const lines = out.split(/\r?\n/)
   for (let i = lines.length - 1; i >= 0; i--) {
@@ -593,7 +574,6 @@ export function parseSqliteProjects(out: string): { ok: true; projects: { id: st
   return { ok: false, why: PROJECTS_UNREADABLE }
 }
 
-/** Runs `fn` over `items` with at most `concurrency` in flight at once, preserving result order. */
 export async function poolLimit<T, R>(items: readonly T[], concurrency: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out = new Array<R>(items.length)
   let next = 0
@@ -611,7 +591,6 @@ export async function poolLimit<T, R>(items: readonly T[], concurrency: number, 
 const PROJECTS_SQL = "SELECT project_id, workspace_root FROM projection_projects WHERE deleted_at IS NULL OR deleted_at = ''"
 const PROJECTS_SQL_JSON = "SELECT project_id AS id, COALESCE(workspace_root, '') AS dir FROM projection_projects WHERE deleted_at IS NULL OR deleted_at = '';"
 
-/** Strictly read-only project list from T3 Code's SQLite database (mode=ro, busy timeout 5 s: python3 -I, sqlite3, node). */
 const LIST_PROJECTS_SCRIPT = `db="\${T3CODE_HOME:-$HOME/.t3}/userdata/statev2.sqlite"
 if [ ! -e "$db" ]; then
   echo "@err ${PROJECTS_MISSING}"
@@ -670,7 +649,6 @@ async function readT3Projects(s: Server): Promise<{ ok: true; projects: { id: st
   return { ok: false, why: parsed.why, answered: r.out.includes("@err ") }
 }
 
-/** Finds threads whose branch must be fetched to classify lost starts (including settled ancestors of unsettled threads). */
 function needBranchForClassification(list: readonly t3.Listed[], knownIds: ReadonlySet<string>): t3.Listed[] {
   const byId = new Map(list.map(t => [t.threadId, t]))
   const wanted = new Set<string>()
@@ -688,7 +666,6 @@ function needBranchForClassification(list: readonly t3.Listed[], knownIds: Reado
 }
 
 export function mergeListAndShow(listed: t3.Listed, shown: Extract<t3.ThreadInfo, { ok: true }>["thread"]): QuietCheckInput {
-  // A detail response cannot cancel activity reported by the inventory.
   return {
     ...shown,
     threadId: listed.threadId,
@@ -705,7 +682,6 @@ export function mergeListAndShow(listed: t3.Listed, shown: Extract<t3.ThreadInfo
   }
 }
 
-/** Even a settled intermediate child can have a live descendant. */
 export function hasLiveDescendant(id: string, list: readonly t3.Listed[], snap: StoreThreads, now: number, lifecycle?: Lifecycle) {
   const parents = new Map(list.map(t => [t.threadId, t.parentThreadId]))
   for (const t of list) {
@@ -736,7 +712,6 @@ function threadDocuments() {
 function buildSnapshot(docs: ReturnType<typeof threadDocuments>, checking?: Routine["pendingThread"], lifecycle?: Lifecycle, owner?: string) {
   const snap = collectStoreThreads({
     ...docs,
-    // Ignore only this candidate's own reservation, retaining every other protection.
     routines: docs.routines.map(r => checking && (owner === undefined || r.id === owner) && r.pendingThread === checking
       ? { ...r, pendingThread: undefined } : r),
   }, lifecycle)
@@ -752,13 +727,11 @@ export function liveSnapshot(checking?: Routine["pendingThread"], lifecycle?: Li
   return buildSnapshot(threadDocuments(), checking, lifecycle)
 }
 
-// Compare document identities, including silent writes, before reusing an index.
 function snapshotReader(id: string) {
   let previous: unknown[] = []
   let cached: StoreThreads | undefined
   return (checking?: Routine["pendingThread"]): StoreThreads => {
     const docs = threadDocuments()
-    // Progress writes and this candidate's own intent do not change protections.
     const refs: unknown[] = [...docs.projects, ...docs.quests, ...docs.tasks, ...sending.keys()]
     for (const routine of docs.routines) {
       if (routine.id !== id) refs.push(routine)
@@ -772,13 +745,8 @@ function snapshotReader(id: string) {
   }
 }
 
-// Progress records must never contain personal titles or worktree paths.
 const revision = (value: unknown) => new Bun.CryptoHasher("sha256").update(JSON.stringify(value)).digest("hex")
 
-/**
- * Clears ended Ichor threads across all own servers and active workspaces, cleans safe worktrees of ended quests
- * and old care/God threads, and counts (and optionally settles) quiet owner threads without touching their worktrees.
- */
 export async function clearThreads(r: Routine, opts?: { now?: number; paused?: () => boolean }): Promise<Partial<Routine>> {
   const checkActive = () => {
     const current = get("routine", r.id)
@@ -794,7 +762,6 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
   }
   const liveSnapshot = snapshotReader(r.id)
   const now = opts?.now ?? Date.now()
-  // Historical direct callers predate schedule identity. Timed retries retain the original manual flag.
   const direct = r.slot === undefined && r.manual === undefined && r.restartAttempt === undefined
   const allowOwn = direct || r.manual === true
   const ownServers = all("server").filter(s => s.on && !s.rented).sort((a, b) => a.id.localeCompare(b.id))
@@ -806,12 +773,10 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
     addMapSet(serversByHost, key, s.id)
   }
 
-  // What an earlier run was settling when it was cut off is counted on its own record first.
   await reconcileAll()
 
   const settled: NonNullable<Routine["threads"]> = [...get("routine", r.id)?.threads ?? []]
   let unsure = !!get("routine", r.id)?.pendingThread
-  /** Settles one thread and counts it. Resolves to why it was not cleared, or nothing. */
   const clear = async (pending: Awaited<ReturnType<typeof prepareSettlement>>): Promise<string | undefined> => {
     checkActive()
     const res = await pending.settle()
@@ -830,7 +795,7 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
   for (const s of ownServers) {
     checkActive()
     const days = s.quietThreads?.days ?? 7
-    const ownQuietMs = days * DAY_MS + 1 // Personal threads must be older than the selected number of days.
+    const ownQuietMs = days * DAY_MS + 1
     const hostKey = s.ssh ?? "@local"
     if (visitedHosts.has(hostKey)) continue
     const key = (phase: string, project: string, evidence: unknown) =>
@@ -887,8 +852,6 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
             }, listLimit + 2_000)
           }),
         ])
-        // The CLI reports timeouts and project errors alike as undefined.
-        // Only a full wait exhausts this host's budget, even after earlier success.
         if (!rows) {
           if (Date.now() - started >= listLimit) listTimedOut = true
           return
@@ -909,8 +872,6 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
       return info
     }
 
-    // Recovered chunks supply only classification hints. Every mutation still
-    // requires a fresh direct inspection and a current store decision.
     const classify = async (project: string, items: t3.Listed[], snap: StoreThreads, owner = false) => {
       const expected = (t: t3.Listed) => snap.claims.get(t.threadId)?.branch
       for (let i = 0; i < items.length; i += OWNER_LIST_CONCURRENCY * 4) {
@@ -931,8 +892,6 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
         if (owner && !allowOwn && results.every((info, i) => info.ok && info.thread.projectId === project &&
             info.thread.updatedAt === chunk[i]!.updatedAt && info.thread.branch !== undefined &&
             !info.thread.branch?.startsWith("ichor/"))) await record(personal)
-        // A single token can represent this group only if every result is
-        // reconstructible. Personal hints above are only used for counting.
         if (chunk.every(t => {
           const branch = allBranchMap.get(t.threadId)
           return expected(t) ? expected(t) === branch : owner && branch?.startsWith("ichor/")
@@ -940,7 +899,6 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
       }
     }
     const probeDeadline = Date.now() + 10_000
-    // --- Part A: Ichor's own threads & worktrees across non-archived workspaces ---
     for (const p of activeProjects) {
       const repoTargets: (WorkspaceRepo | undefined)[] = isMultiRepo(p) ? projectRepos(p) : [undefined]
       for (const repo of repoTargets) {
@@ -1038,7 +996,6 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
           if (failure !== undefined) { left(failure); continue }
         }
 
-        // A child, a new turn or a launch reservation can appear during the Git check.
         const freshList = await readList(p, repo)
         checkActive()
         const matches = freshList?.filter(x => x.threadId === id)
@@ -1106,7 +1063,6 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
         }
       }
 
-      // Ended quests (cleaned === true): re-run WORKTREE_SCRIPT and remove gone items from quest.cleanup.left.
       const snapAfter = liveSnapshot()
       const targets = (snapshot: StoreThreads) => [...(snapshot.endedCleanedQuests.get(p.id)?.values() ?? [])]
         .filter(q =>
@@ -1116,8 +1072,6 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
         .sort((a, b) => a.n - b.n)
       const endedQuests = targets(snapAfter)
 
-      // Never reuse classification reads for deletion. Even a personal thread with
-      // an unrelated title can hold a branch matching the worktree script's prefix.
       const sweep = async () => {
         if (listTimedOut || r.state !== "running" || unsure || !available()) return
         const rows = await readList(p, repo)
@@ -1140,8 +1094,6 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
         ])
         const initial = folderKey(snapshot, protectedIds)
         if (finished(initial)) return "finished" as const
-        // An update can cut the connection after the worker has removed a
-        // checkout. A reservation alone never proves removal or permits replay.
         const intent = (token: string) => key("folder-intent", targetId, token)
         if (finished(intent(initial))) {
           failedLines.push(`Folder cleanup on ${s.id} for ${p.name} was not confirmed. Left for the next pass.`)
@@ -1228,20 +1180,17 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
       for (const q of endedQuests) {
         if (!q.cleanup || get("quest", q.id) !== q || !available() ||
             [...hostServers].some(id => get("server", id)?.ssh !== s.ssh)) continue
-        // Absence from a targeted result cannot prove that an unlisted path is gone.
         const left = pruneQuestCleanupLeft(q.cleanup.left, hostServers, nowSettled, removed.get(q.n) ?? new Set())
         if (left.length !== q.cleanup.left.length) {
           save("quest", { ...q, cleanup: { ...q.cleanup, left } })
           pruned = true
         }
       }
-      // Capture our own confirmed pruning, never a concurrent worker's new targets.
       await record(unchanged && pruned ? result.folderKey(liveSnapshot(), result.keep) : token)
       }
       if (listTimedOut || !available()) break
     }
 
-    // --- Part B: The owner's threads (strictly read-only SQLite, never touching any worktree, never logging titles) ---
     checkActive()
     if (listTimedOut) visitedHosts.add(hostKey)
     if (activeProjects.length && !serverAnswered) {
@@ -1419,12 +1368,6 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
 
 const restoring = new Map<string, Promise<Routine>>()
 
-/**
- * Unsettles exactly the threads settled by `r`, records any failures, and adds unsettled thread IDs to
- * `Schedule.keep` (newest 500) so the next run leaves them alone. Removed folders never come back.
- * A run that was cut off, or still has a thread in doubt, keeps its state and its retry: only what came back
- * leaves its list.
- */
 export function takeBackThreads(r: Routine): Promise<Routine> {
   const active = restoring.get(r.id)
   if (active) return active
@@ -1488,11 +1431,9 @@ async function restoreThreads(r: Routine): Promise<Routine> {
   }
 
   const latest = get("routine", r.id) ?? cur
-  // Taking back a recovery attempt must not turn its failure into a successful schedule slot.
   const remaining = (latest.threads ?? []).filter(item => !restored.has(key(item)))
   const failedRecovery = latest.state === "failed" && (!!latest.resumes || (latest.restartAttempt ?? 0) > 0)
   const open = latest.state === "interrupted" || failedRecovery || !!latest.pendingThread || !!latest.lifecyclePending?.length
-  // Why it was cut off stays in front of what Take back says.
   const history = open ? (latest.why ?? "").split(/ ?(?:Brought back|Could not bring back)/)[0] : ""
   const warning = " Removed folders do not come back."
   const report = [history, ...parts].filter(Boolean).join(" ")

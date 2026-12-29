@@ -1,5 +1,3 @@
-/** A verified return to the queue needs a dispatch turn before the old
- * deadline can replan the quest. The original clock and retry limit stay put. */
 import { HOUR } from "../clock.ts"
 import { WORKER_QUEUE } from "../status/shared.ts"
 import { get, save } from "../store.ts"
@@ -18,15 +16,11 @@ function recovered(q: Kept, t: KeptTask) {
 
 export function awaitingScout(q: Kept, t: KeptTask) {
   const at = t.workerRepairs?.scoutQueuedAt
-  // A quick scout can finish between ticks. Give its dependents the same
-  // bounded window, without resetting it when the scout starts or finishes.
   return !!at && t.role === "scout" && at <= Date.now() && Date.now() - at < HOUR.write &&
     ((t.state === "waiting" && recovered(q, t)) || (t.state === "done" && t.tries === 1 &&
       recovered(q, { ...t, tries: 0, run: undefined })))
 }
 
-// Older recoveries could immediately time out, leaving an unsent Leader lookup
-// for the unchanged plan. Never cancel a submission or touch an active worker.
 export async function resumeScoutQueue(p: Project, q: Kept) {
   const x = q.workerStart
   if (!x || x.phase !== "lookup" || !q.replanned?.startsWith("Not done in time:") ||

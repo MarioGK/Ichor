@@ -1,7 +1,3 @@
-/**
- * Gives back the God's last counted repair try when the hour ended the quest before any agent began.
- * Never gives back twice in a row. Pure, without store or waiting.
- */
 import type { Happened, Quest, QuestHelp, Task } from "./types.ts"
 
 const AGENT_EVENTS: ReadonlySet<Happened["what"]> = new Set([
@@ -33,10 +29,6 @@ function agentBeganSince(
   return false
 }
 
-/**
- * Takes one lost repair try off the God's count when no agent began since the try was recorded.
- * Returns `q.help` itself unchanged when nothing should be given back.
- */
 export function giveBack(
   q: Pick<Quest, "help" | "leader" | "judge" | "events">,
   tasks: Pick<Task, "run" | "check">[],

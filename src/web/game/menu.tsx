@@ -1,4 +1,3 @@
-/** Desktop rail, workspace switcher and phone navigation. */
 import { hasInbox, inboxNeeds } from "../decisions.ts"
 import { useCallback, useMemo, useSyncExternalStore, useTransition } from "react"
 import { godAt } from "../device.ts"
@@ -22,12 +21,10 @@ import { multiRepoCountLabel, repoSummaryTip } from "./repo-ui.ts"
 import { SearchTrigger } from "./search-trigger.tsx"
 import "./menu.css"
 
-/** Half-minute clock for "Delivered N min ago" lines; shares the pause-when-hidden 30s timer. */
 function useHalfMinute(override?: number): number {
   return useSlowClock(override)
 }
 
-// From this width on, `/menu` shows All Gods beside the rail. On a phone it is only the menu itself.
 const besideRail = typeof matchMedia === "function" ? matchMedia("(min-width: 760px)") : undefined
 const useBesideRail = () => useSyncExternalStore(
   f => { besideRail?.addEventListener("change", f); return () => besideRail?.removeEventListener("change", f) },
@@ -46,11 +43,6 @@ function Wordmark() {
     </picture>
   )
 }
-
-// ==========================================================================
-// 1. SIDE MENU (Desktop rail + Phone #menu view)
-// ==========================================================================
-
 
 export type MenuProps = {
   route: Route
@@ -79,7 +71,6 @@ const onLiveTasks = (f: () => void) => useLiveStore.subscribe((s, prev) => {
 })
 const readAllTasks = () => useLiveStore.getState().allTasks
 
-/** Live Inbox badge count from the authoritative store, matching Inbox's own live counts while typing. */
 export function useLiveInboxCount(): number {
   const snap = useSyncExternalStore(onLive, liveSnapshot, liveSnapshot)
   const tasks = useSyncExternalStore(onLiveTasks, readAllTasks, readAllTasks)
@@ -184,7 +175,6 @@ function MenuView({
           </button>
         )}
 
-        {/* GODS (urgent first, then work running, then recent; held steady while interacted with) */}
         {!guest && (
           <>
             {orderedProjects.length <= 1 && <div className="mn-sec-head">
@@ -196,7 +186,6 @@ function MenuView({
                 const s = projectSummary(p, live as State)
                 const pc = allCounts.forProject(p.id)
                 const sl = spaceLine({
-                  // Role changes can arrive before the replacement quest documents.
                   quests: owner ? s.quests : s.quests.filter(q => !needsYou(q) || pc.needs.some(n => n.quest === q.id)),
                   tasks,
                   counts: pc,
@@ -210,7 +199,6 @@ function MenuView({
                 const fallback = s.lastMessage
                   ? `${s.lastMessage.from === "god" ? "God" : "You"}: ${snippet(s.lastMessage, live) || (s.lastMessage.cites?.length ? "Cited a passage" : "Attached a file")}`
                   : "No messages yet"
-                // A specific update adds context. A line made only of totals is already in the count row.
                 const totals = pc.needsYou > 0 || pc.running > 1
                 const showWaiting = !totals && pc.waiting > 0 && (pc.running > 0 || s.reading)
                 const detail = sl?.ask ? (sl.text === needsLabel(pc.needsYou) ? "" : sl.text)
@@ -282,7 +270,6 @@ function MenuView({
         )}
       </div>
 
-      {/* FOOTER: Servers -> Quota -> Agents (owner) -> Settings */}
       <footer className="mn-foot">
         {!guest && (
           <button
@@ -370,21 +357,15 @@ function MenuView({
 
 export const Rail = Menu
 
-// ==========================================================================
-// 2. PHONE BOTTOM BAR — Gods, God, Quests, Inbox and Agents
-// ==========================================================================
-
 export type PhoneBarProps = {
   route: Route
   view: string
   project?: Project
   live?: State
   tasks?: Task[]
-  /** The global owner and project Owners have an Inbox. */
   onOpenInbox?: () => void
   inboxCount?: number
   inboxActive?: boolean
-  /** Only the global owner has the Agents dashboard. */
   onOpenAgents?: () => void
   agentsActive?: boolean
   onGo?: (to: string) => void

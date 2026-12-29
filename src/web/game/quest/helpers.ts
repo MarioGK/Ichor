@@ -1,4 +1,3 @@
-/** Shared types, constants, and pure helpers for the Game-HUD Quest Page. */
 import type { ChangesInitial, ChangesLoader } from "../../changes.tsx"
 import { hasLocalFileRef, parsePlace, questHref, type PlaceScope } from "../../places.ts"
 import { shortModel } from "../../promises.tsx"
@@ -26,7 +25,6 @@ export const PROOF_TARGETS = new Set([
   "proof", "evidence", "rounds", "shots", "checks", "later",
 ])
 
-/** Present "Angel" in all visible UI text even if older stored/status strings still say the old name. */
 export function angelWords(s: string): string {
   return s
     .replace(/\bThe Judge\b/g, "The Angel")
@@ -38,12 +36,10 @@ export function angelWords(s: string): string {
     .replace(/\bjudged\b/g, "tried")
 }
 
-/** Normalize prose for exact/near-exact deduplication (title vs gets, why vs you). */
 export function normProse(s?: string): string {
   return (s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
 }
 
-/** Human-friendly duration without letter soup ("4 h 58", "30 min", "12 s"). */
 export function humanDuration(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000))
   if (s < 60) return `${s} s`
@@ -54,7 +50,6 @@ export function humanDuration(ms: number): string {
   return rem > 0 ? `${h} h ${rem} m` : `${h} h`
 }
 
-/** Human-friendly model phrase ("spark, medium"). */
 export function humanModel(raw?: string): string | undefined {
   if (!raw) return undefined
   const s = shortModel(raw)
@@ -119,7 +114,6 @@ export function parseChangesTarget(
   return { view: "quest" }
 }
 
-/** Determines which of the four tabs a jump target opens. */
 export function tabForTarget(target?: string, q?: Quest, hasRounds = false): QuestTab {
   if (!target) return "quest"
   if (target === "agents" || target === "threads") return "agents"
@@ -131,7 +125,6 @@ export function tabForTarget(target?: string, q?: Quest, hasRounds = false): Que
   return "quest"
 }
 
-/** Synthesizes AgentRun records from a quest and its tasks when no preloaded/server list is available (for SSR/tests). */
 export function synthQuestAgents(q: Quest, tasks: readonly Task[]): AgentRun[] {
   const byThread = new Map<string, AgentRun>()
   for (const a of q.agents ?? []) byThread.set(a.thread, a)
@@ -159,7 +152,6 @@ export function synthQuestAgents(q: Quest, tasks: readonly Task[]): AgentRun[] {
   return [...byThread.values()].sort((a, b) => a.started - b.started || a.thread.localeCompare(b.thread))
 }
 
-/** Checks whether any agent-written text on this quest contains a local file or worktree path. */
 export function questHasLocalPaths(q: Quest, tasks: readonly Task[]): boolean {
   if (hasLocalFileRef(q.built) || hasLocalFileRef(q.look) || hasLocalFileRef(q.why) || hasLocalFileRef(q.goal)) return true
   if (q.plan) {
@@ -216,19 +208,13 @@ export type QuestPageViewProps = {
   onGo?: (hash: string) => void
   openProofKeys?: ReadonlySet<string>
   proofOutputs?: Readonly<Record<string, string>>
-  /** Optional preloaded agents list for Agents tab (SSR/tests). */
   agents?: readonly AgentRun[]
   loadAgents?: (questId: string, signal?: AbortSignal) => Promise<AgentRun[]>
-  /** Optional preloaded changed file paths for `place` resolution (SSR/tests). */
   changedFiles?: readonly string[]
-  /** Optional preloaded quest-level changes count (SSR/tests). */
   questChanges?: TaskChangeCount
-  /** Optional preloaded per-task change counts (SSR/tests). */
   taskCounts?: Readonly<Record<number, TaskChangeCount>>
   loadTaskCount?: ((questId: string, taskN: number, signal?: AbortSignal) => Promise<TaskChangeCount | undefined>) | null
-  /** Optional overrides for ChangesView (tests). */
   changesLoad?: Partial<ChangesLoader>
   changesInitial?: ChangesInitial
-  /** True while an unloaded older quest is being fetched on demand. */
   loadingQuest?: boolean
 }

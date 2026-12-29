@@ -1,4 +1,3 @@
-/** Split folder instruction formatting and budget helpers from the prompt entry point. Run: bun deploy/moves/run.ts prompt-folder */
 import type { Move } from "./move.ts"
 
 export const move: Move = {

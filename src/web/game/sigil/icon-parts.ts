@@ -1,6 +1,3 @@
-/** Command icons keep the subject above the same action mark across screens.
- * Reserve the lower-right 18 × 18 pixels for the mark.
- * This keeps the cutouts clear when any action mark is added. */
 import { pixelPath } from "./pixel-icon.ts"
 import type { Shape } from "./icons.ts"
 

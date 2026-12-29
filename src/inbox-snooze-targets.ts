@@ -10,8 +10,6 @@ function unique<T>(items: readonly T[], key: (item: T) => string | number) {
 
 const open = (q: Quest) => q.state !== "delivered" && q.state !== "stopped" && !q.joined
 
-/** Inputs are the viewer's current documents. The server also runs this against
- * unredacted dependencies before accepting or projecting a reminder. */
 export function questSnoozeTargets(need: Need, quests: readonly Quest[], messages: readonly Message[]): Quest[] {
   if (need.kind !== "question" || !need.project) return []
   const local = quests.filter(q => q.project === need.project)
@@ -44,7 +42,6 @@ export function questSnoozeTargets(need: Need, quests: readonly Quest[], message
     for (const n of [...(source.after ?? []), ...(source.behind ?? []), source.laterQuest]) add(byNumber(n)?.id)
   }
 
-  // Only follow explicit outcomes and references on the request or its originating notes.
   function outcomes(m: Message) {
     if (m.quest && m.became?.quest && m.quest !== m.became.quest) return
     add(m.quest)
@@ -75,8 +72,6 @@ export function questSnoozeTargets(need: Need, quests: readonly Quest[], message
     if (note) linked(note)
   }
 
-  // Engine-inferred waits may veto a choice, never create a link. A missing
-  // or ambiguous prerequisite cannot prove that a path is safe.
   const rests = new Map<number, number[]>()
   for (const q of local) if (q.rest?.quest && open(q)) {
     const prior = rests.get(q.rest.quest) ?? []

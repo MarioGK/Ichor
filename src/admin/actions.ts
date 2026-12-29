@@ -62,8 +62,6 @@ async function applyMove(c: Context, move: Move, change: Change, guard: () => vo
     await orders.quest({ id: q.id, what: move, confirmation: reviewed, ...(model && { text: model }) }, c.me)
   }
 
-  // A decision must be new, attributed to this actor and accompanied by the
-  // corresponding state transition. Engine progress after admission is separate.
   const next = get("quest", q.id)
   if (!next || next === q || next.project !== p.id || !next.events?.some(event =>
     !oldEvents.has(event) && event.decision?.action === move && event.decision.actor.id === c.me.id))
@@ -112,7 +110,6 @@ function observed(c: Context, move: Move, x: Change) {
   }
   const retry = move === "again" && ((q.state === "stuck" || q.state === "stopped") || (c.me.owner && hasOwnerRecoveryHold(q, tasksOf(q) as KeptTask[]))) && !q.undo
     ? confirmation(c, move) : undefined
-  // Changing priority can replace a different mark. Bind that selection too.
   const priority = move === "first" && all("quest").filter(o => c.me.owner ? o.first || o.firstFor :
     o.project === p.id && o.projectFirst).map(o => [o.id, documentRevision("quest", o.id)])
   return {

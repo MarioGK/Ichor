@@ -1,4 +1,3 @@
-/** Role selection for Seraphim: use idle allowed DeepSeek Flash capacity in Auto without changing the lead Angel or permissions. */
 import { outOfQuota } from "./adaptive.ts"
 import { isIll } from "./ill.ts"
 import { atCapacity } from "./model-capacity.ts"
@@ -19,15 +18,9 @@ function hostHasFlashRoom(p: Project, s: Server, quest: string | undefined, mode
   if (!supportsTask(s, model)) return false
   if (!checkRoom) return true
   const c = crowd(s.id, quest, s.load)
-  // Leave the last place free for the lead Angel or other work, matching angelPlace(..., spare: true).
   return room(s, quest, c) > 0 && room(s, undefined, { ...c, agents: c.agents + 1, fresh: c.fresh + 1, memoryPending: c.memoryPending + 1 }) > 0
 }
 
-/**
- * In Auto, independent Seraph checks prefer an idle, permitted, non-author DeepSeek Flash route
- * from the workspace's Angel choices. Outside Auto, under overrides, or when no Flash route can
- * run safely, fall back to the ordinary Angel selection.
- */
 export function routeSeraph(
   p: Project,
   q: Partial<Quest>,
@@ -40,7 +33,6 @@ export function routeSeraph(
   if (!primary || p.fallback !== "auto" || p.partyOrder === "configured") return routeAngel(p, q, built, skip, eligible)
   if (q.own?.judge?.trim() || q.instead?.judge?.trim()) return routeAngel(p, q, built, skip, eligible)
   if (voiceDeliveryFor(p, primary) === "audio") return routeAngel(p, q, built, skip, eligible)
-  // Keep no author self-review intact across all Flash proxy routes.
   if (built.some(isFlash)) return routeAngel(p, q, built, skip, eligible)
 
   const avoided = new Set(built)

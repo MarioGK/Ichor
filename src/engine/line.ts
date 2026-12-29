@@ -1,4 +1,3 @@
-/** The order in which quests begin. */
 import { projectOrder } from "../project-first.ts"
 import { onlyQuestions } from "../ask.ts"
 import { compareLine, decideLine, type LineQuest } from "../line.ts"
@@ -106,7 +105,6 @@ export function holdRoom(q: Kept, now: number) {
   }
 }
 
-/** Refreshes the single "This one first" mark and decides once per tick which unbegun `working` quests may begin and which wait. */
 export function admitLine() {
   const now = Date.now()
   const { lineQuests, byId, byProjectN } = lineSnapshot()
@@ -165,8 +163,6 @@ export function admitLine() {
         (a, b) => compareLine(a, b, now),
       ).map(x => x.id)
     : []
-  // Rank pending starts from the same snapshot, including already admitted quests
-  // competing for their next builder. A live Leader only needs to be polled.
   const starts = lineQuests.filter(q => !q.archived && !q.small && !sync.groupIds.has(q.id) && (
     q.state === "posted" || (q.state === "planning" && !byId.get(q.id)?.leader) ||
     (q.state === "working" && q.open)

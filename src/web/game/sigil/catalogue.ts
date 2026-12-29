@@ -1,10 +1,3 @@
-/**
- * Catalogue for 48 subjects, 12 acts, 6 grounds, 4 states:
- *   - plain meaning, when to use, when not to, EN/PT/DE near words
- *   - honest avoided-pair list
- *   - compact Leader prompt (< 3,000 chars)
- *   - validateSigilChoice() and multilingual chooseFor(title, goal) fallback (returns "none" rather than guessing wrong)
- */
 import {
   ACT_IDS,
   GROUND_IDS,
@@ -23,12 +16,10 @@ export interface PieceEntry<T extends string> {
   meaning: string
   useWhen: string
   avoidWhen: string
-  /** Plain near-words & short phrases in English, Portuguese, and German. */
   near: readonly string[]
 }
 
 export const SUBJECT_CATALOGUE: Record<SubjectId, PieceEntry<SubjectId>> = {
-  // ── 16 Core Subjects ───────────────────────────────────────────────────────
   map: {
     name: "map",
     meaning: "A page with a sidebar for navigation, layout, and routes.",
@@ -142,7 +133,6 @@ export const SUBJECT_CATALOGUE: Record<SubjectId, PieceEntry<SubjectId>> = {
     near: ["angel", "judge", "helper check", "helper checks", "check", "checks", "test", "tests", "lamina", "espada", "juiz", "teste", "verificacao", "klinge", "richter", "prufung"],
   },
 
-  // ── 13 Real-Quest Subjects ─────────────────────────────────────────────────
   server: {
     name: "server",
     meaning: "A three-tier armored monolith rack for servers, fleet nodes, CPU cores, and memory state.",
@@ -235,7 +225,6 @@ export const SUBJECT_CATALOGUE: Record<SubjectId, PieceEntry<SubjectId>> = {
     near: ["proof of work", "proof", "empirical", "evidence", "attestation", "signature", "selo", "prova", "evidencia", "siegel", "nachweis", "beweis"],
   },
 
-  // ── 19 Additional Subjects (48 total across all 15 fields) ─────────────────
   grid: {
     name: "grid",
     meaning: "Four chamfered steel tiles for dashboards, tables, galleries, and multi-column layouts.",
@@ -370,7 +359,6 @@ export const SUBJECT_CATALOGUE: Record<SubjectId, PieceEntry<SubjectId>> = {
     near: ["vitality", "fitness", "care", "wellness", "habit", "coracao", "saude", "bem-estar", "habito", "herz", "gesundheit", "pflege", "gewohnheit"],
   },
 
-  // ── Artist A Pack (33 subjects passing the 9/10 jury gate; lazy-loaded) ───
   panel: {
     name: "panel",
     meaning: "A split sidebar frame for side panels, drawers, inspectors, and detail panes.",
@@ -918,7 +906,6 @@ function hasTerm(haystack: string, padded: string, term: string): boolean {
   return padded.includes(` ${term} `)
 }
 
-// Catalogue entries are static. Normalize each multilingual synonym once across all quest cards.
 const foldedTerms = new WeakMap<PieceEntry<string>, string[]>()
 function synonyms(entry: PieceEntry<string>) {
   let terms = foldedTerms.get(entry)
@@ -943,7 +930,6 @@ function scoreCatalogue<T extends string>(
     let score = 0
     const terms: string[] = []
 
-    // Deduplicate singular/plural roots while always keeping the highest score per root (so title beats goal).
     const rootOf = (w: string) => w.split(" ").map(p => p.replace(/(ies|es|s)$/, "")).join(" ")
     const bestByRoot = new Map<string, { pts: number; label: string }>()
     const record = (term: string, pts: number, label: string) => {
@@ -980,24 +966,16 @@ function scoreCatalogue<T extends string>(
   return results
 }
 
-/** Drawn, but too weak at small sizes to be chosen. */
 const NOT_CHOSEN = new Set(["pendulum", "comet", "crate", "port"])
 const CHOSEN_FROM = Object.fromEntries(Object.entries(SUBJECT_CATALOGUE).filter(([id]) => !NOT_CHOSEN.has(id))) as typeof SUBJECT_CATALOGUE
 
-/** The subject that the title names clearly, also when nothing says which act it is. */
 export function subjectFor(title: string): SubjectId | undefined {
   const best = scoreCatalogue(fold(title), "", CHOSEN_FROM)[0]
   return best && best.score >= 3 ? best.id : undefined
 }
 
-/**
- * Fallback chooser when a Leader did not name a sigil.
- * Matches English, Portuguese, and German words in the catalogue, avoids semantic doubles,
- * and returns "none" rather than guessing wrong when signal is too weak.
- */
 export function chooseFor(title: string, goal = ""): AutoChoice | "none" {
   const tFold = fold(title)
-  // Cap goal scan to the primary wish/opening (~450 chars) so trailing cross-references to other quests don't hijack the match
   const gFold = fold(goal.slice(0, 450))
   if (!tFold && !gFold) return "none"
 
@@ -1006,13 +984,11 @@ export function chooseFor(title: string, goal = ""): AutoChoice | "none" {
   const gndScores = scoreCatalogue(tFold, gFold, GROUND_CATALOGUE)
 
   const bestSub = subScores[0]
-  // Require real subject signal (>= 3 points: e.g. 1 title match or 2 goal matches) — otherwise honestly say "none"
   if (!bestSub || bestSub.score < 3) return "none"
 
   const bestAct = actScores[0]
   if (!bestAct || bestAct.score < 1.5) return "none"
 
-  // Pick the highest-scoring non-doubled (subject, act) pair
   let subject = bestSub.id
   let subTerms = bestSub.terms
   let act = bestAct.id
@@ -1033,7 +1009,6 @@ export function chooseFor(title: string, goal = ""): AutoChoice | "none" {
     }
   }
 
-  // Ground: strong explicit cue wins (e.g., "one small quest" -> tile, "flagship" -> crest), else infer cleanly by domain
   let ground: GroundId = "shield"
   let groundTerms: string[] = []
   const topGnd = gndScores[0]
@@ -1055,10 +1030,6 @@ export function chooseFor(title: string, goal = ""): AutoChoice | "none" {
   }
 }
 
-/**
- * Compact prompt form for a Leader (LLM) to pick a quest's sigil.
- * Covers all 48 subjects, 12 acts, and 6 grounds well under the 3,000-character limit.
- */
 export const LEADER_CATALOGUE = [
   "QUEST SIGIL = subject + act + ground (exact names). State is drawn by Ichor.",
   "",

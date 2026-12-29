@@ -1,4 +1,3 @@
-/** Middle-truncated file name component (keeping the extension visible) and MIME-to-filename helper. */
 import type { CSSProperties } from "react"
 
 const WRAP_STYLE: CSSProperties = {
@@ -35,7 +34,6 @@ const SR_STYLE: CSSProperties = {
   userSelect: "none",
 }
 
-/** Splits a file name so the head can take an ellipsis while the ending stays intact. */
 export function splitName(name: string): { head: string; tail: string } {
   if (!name) return { head: "", tail: "" }
   const dot = name.lastIndexOf(".")
@@ -52,7 +50,6 @@ export function splitName(name: string): { head: string; tail: string } {
   return { head: name.slice(0, name.length - tailLen), tail: name.slice(name.length - tailLen) }
 }
 
-/** Renders a file name cut in the middle when tight so the ending stays visible, with the full name as title and for screen readers. */
 export function FileName({ name, className }: { name: string; className?: string }) {
   const { head, tail } = splitName(name)
   return (
@@ -65,7 +62,6 @@ export function FileName({ name, className }: { name: string; className?: string
 }
 
 const MIME_EXT: Record<string, string> = {
-  // Office (OpenXML, macro-enabled, templates, legacy, OpenDocument)
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
   "application/vnd.ms-word.document.macroenabled.12": "docm",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.template": "dotx",
@@ -90,7 +86,6 @@ const MIME_EXT: Record<string, string> = {
   "application/rtf": "rtf",
   "text/rtf": "rtf",
 
-  // PDF & archives
   "application/pdf": "pdf",
   "application/zip": "zip",
   "application/x-zip-compressed": "zip",
@@ -105,7 +100,6 @@ const MIME_EXT: Record<string, string> = {
   "application/zstd": "zst",
   "application/epub+zip": "epub",
 
-  // Text, tables, web & code
   "text/plain": "txt",
   "text/markdown": "md",
   "text/x-markdown": "md",
@@ -135,7 +129,6 @@ const MIME_EXT: Record<string, string> = {
   "application/sql": "sql",
   "text/x-sql": "sql",
 
-  // Pictures
   "image/png": "png",
   "image/jpeg": "jpg",
   "image/jpg": "jpg",
@@ -149,7 +142,6 @@ const MIME_EXT: Record<string, string> = {
   "image/x-icon": "ico",
   "image/vnd.microsoft.icon": "ico",
 
-  // Sound
   "audio/mpeg": "mp3",
   "audio/mp3": "mp3",
   "audio/wav": "wav",
@@ -163,14 +155,12 @@ const MIME_EXT: Record<string, string> = {
   "audio/flac": "flac",
   "audio/aac": "aac",
 
-  // Video
   "video/mp4": "mp4",
   "video/webm": "webm",
   "video/ogg": "ogv",
   "video/quicktime": "mov",
   "video/x-matroska": "mkv",
 
-  // Programs & packages
   "application/vnd.android.package-archive": "apk",
   "application/java-archive": "jar",
   "application/x-apple-diskimage": "dmg",
@@ -197,7 +187,6 @@ function extForMime(type: string): string {
   return ""
 }
 
-/** Builds a file name with a fitting extension for a given MIME type and stem (never emitting `.vnd...` or `.octet-stream`). */
 export function nameFor(type: string, stem = "file"): string {
   const cleaned = stem
     .replace(/[\x00-\x1f\x7f/\\]+/g, " ")

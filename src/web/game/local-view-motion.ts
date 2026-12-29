@@ -1,8 +1,3 @@
-/**
- * Shared local selection motion for tabs, route-backed sections, filters, and segmented controls.
- * Coordinates panel and selected-indicator motion through moveView while avoiding double playback
- * with feel("switch")'s standalone sliding tap line.
- */
 import { useLayoutEffect, useRef } from "react"
 import { feel } from "../effects/feel.ts"
 import { moveView } from "../effects/view-motion.ts"
@@ -51,11 +46,6 @@ function stripQuery(target?: string): string | undefined {
   return idx >= 0 ? target.slice(0, idx) : target
 }
 
-/**
- * Recognizes route transitions that stay inside the same local view group:
- * - same-workspace board sections (board / todo / leaders / trophies)
- * - same-quest top-level tabs (quest / agents / changes / proof)
- */
 export function isLocalViewChange(from: string, to: string): boolean {
   const a = parseRoute(from)
   const b = parseRoute(to)
@@ -75,7 +65,6 @@ export function isLocalViewChange(from: string, to: string): boolean {
   return false
 }
 
-/** Computes directional travel (-1 backward, 1 forward) from item order. */
 export function viewDirection(order: readonly string[], fromKey: string, toKey: string): -1 | 1 {
   const fromIdx = order.indexOf(fromKey)
   const toIdx = order.indexOf(toKey)
@@ -83,7 +72,6 @@ export function viewDirection(order: readonly string[], fromKey: string, toKey: 
   return 1
 }
 
-/** Returns true when an element is connected and visibly rendered. */
 export function isVisiblePanel(el: HTMLElement | null | undefined): el is HTMLElement {
   if (!el || !el.isConnected) return false
   if (el.hidden || el.getAttribute("aria-hidden") === "true") return false
@@ -102,12 +90,6 @@ function isCandidatePanel(el: Element, tablist: HTMLElement): el is HTMLElement 
   return isVisiblePanel(el)
 }
 
-/**
- * Resolves the visible content panel associated with a tablist or segmented control:
- * 1. Explicit panel ref/element
- * 2. Selected tab's aria-controls target
- * 3. Tightly scoped sibling relationship within the owning container
- */
 export function resolveTabPanel(
   tablist: HTMLElement | null | undefined,
   selected?: HTMLElement | null,
@@ -148,33 +130,19 @@ export function resolveTabPanel(
   return null
 }
 
-/**
- * Plays switch sound/haptics/gesture tracking without spawning feel.ts's duplicate
- * sliding tap-line overlay, because moveView animates the selected indicator and panel together.
- */
 export function switchFeedback(opts?: { silent?: boolean; vibrate?: boolean }): boolean {
   return feel("switch", { el: null, silent: opts?.silent, vibrate: opts?.vibrate })
 }
 
 export type LocalViewMotionOptions = {
-  /** Stable identifier for this selection group (e.g. "board-sections:p1"). */
   scope: string
-  /** Committed selection key. Motion runs only when this value changes after mount. */
   key: string
-  /** Ordered keys defining left (-1) vs right (1) direction. */
   order: readonly string[]
-  /** Resolver for the visible panel element after commit. */
   content: () => HTMLElement | null
-  /** Resolver for the selected tab/segment element after commit. */
   selected: () => HTMLElement | null
-  /** Disable motion when a group is hidden or inactive. */
   enabled?: boolean
 }
 
-/**
- * Animates a local tab/filter/segmented view only after the committed selection key changes.
- * Keeps live counters, typing, initial mount, and unchanged values completely quiet.
- */
 export function useLocalViewMotion({
   scope,
   key,

@@ -14,15 +14,12 @@ function canvas(width: number, read: boolean) {
   return el.getContext("2d", { willReadFrequently: read })
 }
 
-// Each metal has a cut edge, shadow, base, reflection, rim and point light.
 const iron = [0x0d0e17, 0x1d1f2e, 0x343849, 0x525871, 0x8792ab, 0xbdc8db]
 const steel = [0x1d1f2e, 0x343849, 0x60687e, 0x8792ab, 0xbdc8db, 0xf3f3ef]
 const ivory = [0x343849, 0x656d85, 0xaab7ca, 0xd7dfea, 0xf3f3ef, 0xfff8eb]
 const crimson = [0x370e18, 0x581217, 0x92151b, 0xc51c21, 0xf03228, 0xff7960]
 const ember = [0x581217, 0x92151b, 0xc51c21, 0xf03228, 0xff7960, 0xffce9f]
 
-// The original masks keep their individual growth paths and eye poses. Sample
-// all seven planes in one read, leaving room below the chin for the clasp.
 function mask(spec: BeingSpec, sc: Sculpt, level: number, state: BeingState) {
   const key = `${level}-${state}`
   const forms = cache.get(sc) ?? new Map<string, string>()
@@ -54,8 +51,6 @@ function mask(spec: BeingSpec, sc: Sculpt, level: number, state: BeingState) {
     }
   }
 
-  // Shade the original cells, so a bevel never propagates into the next
-  // pixel. The reflected band crosses the brow, then breaks at each facet.
   const hot = state === "fighting" || spec.finish === "crimson"
   const won = state === "won"
   const rest = state === "resting"
@@ -95,8 +90,6 @@ function mask(spec: BeingSpec, sc: Sculpt, level: number, state: BeingState) {
   return portrait
 }
 
-/** Native faces and forged masks share one wardrobe. No network requests, no
- * wearer strings in the image and no raster work when only the size changes. */
 export function pixelBeing(spec: BeingSpec, sc: Sculpt, index: number, level: number, state: BeingState, options: BeingOptions, seed: number) {
   if (index < 0 || options.theme?.startsWith("mono") || typeof document === "undefined") return
   const form = level >= 20 ? 20 : level >= 10 ? 10 : level >= 5 ? 5 : 1
@@ -108,8 +101,6 @@ export function pixelBeing(spec: BeingSpec, sc: Sculpt, index: number, level: nu
   const size = options.size ? ` width="${options.size}" height="${options.size}"` : ""
   const title = options.title ? `<title>${options.title.replaceAll("&", "&amp;").replaceAll("<", "&lt;")}</title>` : ""
   const shade = unlit ? ' style="filter:grayscale(1)" opacity=".46"' : pose === "resting" ? ' opacity=".72"' : ""
-  // Downsample small rows so a one-pixel eye is not dropped. At dossier size
-  // keep the original pixels, even when the page enlarges them to 240px.
   const sampling = options.size && options.size < side ? "" : ' image-rendering="pixelated"'
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" shape-rendering="crispEdges"${sampling}${size} data-being="${spec.id}" data-lv="${level}" data-state="${state}">${title}<g${shade}>${back}<image width="128" height="128" href="${face}"/>${front}</g></svg>`
 }

@@ -1,4 +1,3 @@
-/** Automatic rentals have one account switch. Only the original protected disk can offer recovery. */
 import { useEffect, useState } from "react"
 import type { KeysThere } from "../../about.ts"
 import { hourly, TYPES } from "../../rent-sizes.ts"
@@ -24,7 +23,6 @@ const keys: [keyof KeysThere, string][] = [
   ["signin", "Sign-in"], ["speech", "Speech"],
 ]
 
-/** Provider failures can contain command output, service credentials or paths. Only fixed messages reach this page. */
 function problem(why: string) {
   if (/past due/i.test(why)) return "Payment is overdue at Agent 37."
   if (/balance|wallet/i.test(why)) return "The Agent 37 balance is too low."
@@ -36,7 +34,6 @@ function problem(why: string) {
   return "Check Agent 37 before trying again."
 }
 
-/** Read presence only, and only when the operator opens this section. */
 function Connections() {
   const [status, setStatus] = useState<KeysThere | null>()
   const [attempt, setAttempt] = useState(0)
@@ -149,7 +146,6 @@ function RecoverDisk({ id, offer, rate }: { id: string; offer: Offer; rate: stri
   </div>
 }
 
-/** This is part of the machine card. Ordinary sleepers have no manual start action. */
 export function RentalStatus({ live, server }: { live: ServersRentPanelLive; server: Server }) {
   const r = server.rented
   if (!operator(live) || !r) return null

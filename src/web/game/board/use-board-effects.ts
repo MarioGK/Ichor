@@ -1,4 +1,3 @@
-/** Short-lived board feedback for real changes, independent of unrelated feed updates. */
 import { useEffect, useRef, useState } from "react"
 import type { Project, Quest, Task } from "../../../types.ts"
 import { confirmedDelivery } from "../delivery.ts"
@@ -43,7 +42,6 @@ export function useQuestChangeMarks(
     }))
   }, [quests, tasksByQuest, projectById])
 
-  // One timer for the next deadline. New marks may extend their own deadline only.
   useEffect(() => {
     let first = Infinity
     for (const map of Object.values(marks)) for (const end of map.values()) first = Math.min(first, end)

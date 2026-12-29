@@ -1,4 +1,3 @@
-/* Private reusable skill draft editor. Deferred with skill-draft.tsx. */
 .sd-body {
   display: grid;
   gap: var(--space-3);

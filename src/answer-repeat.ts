@@ -1,7 +1,3 @@
-/**
- * Storage, reconciliation, deterministic conversation messages, and owner correction
- * handling for bounded automatic answer repeats. Keeps src/ask.ts compact.
- */
 import {
   isBoundedDecision,
   repeatEvidence,
@@ -15,7 +11,6 @@ import { hide, looksSecret } from "./secret.ts"
 import { all, get, save } from "./store.ts"
 import type { Happened, Message, Quest, Question, QuestionAbout, QuestionKind, QuestionPart, QuestionWho, RepeatEvidence, Run } from "./types.ts"
 
-/** Answered agent questions of a quest, included in prompts. Never passes unverified automatic repeat history. */
 export function answeredQuestions(q: Pick<Quest, "questions"> & Partial<Pick<Quest, "id" | "project">>): string | undefined {
   const list = (q.questions ?? []).filter(x => {
     if (x.state !== "answered" || x.kind !== "asked" || !x.answer) return false
@@ -35,7 +30,6 @@ export function answeredQuestions(q: Pick<Quest, "questions"> & Partial<Pick<Que
   }).join("\n").slice(-20_000)
 }
 
-/** Builds the settled automatic repeat question record for atomic storage in `recordQuestion`. */
 export function buildSettledRepeat(draft: KeptQuestionRepeat, evidence: RepeatEvidence, now: number): KeptQuestionRepeat {
   return {
     ...draft,
@@ -49,7 +43,6 @@ export function buildSettledRepeat(draft: KeptQuestionRepeat, evidence: RepeatEv
   }
 }
 
-/** Builds the updated question record when an authenticated owner answers, overrides, or corrects. */
 export function buildAnsweredUpdate(
   question: KeptQuestionRepeat,
   mode: "ordinary" | "override" | "correction",
@@ -97,7 +90,6 @@ export function appendQuestionEvent(q: Quest, ev: Omit<Happened, "at">, now = Da
   return [...(q.events ?? []), entry].slice(-EVENTS_MAX)
 }
 
-/** Stores a newly accepted automatic repeat atomically and publishes its one deterministic `settled-*` message. */
 export function commitSettledRepeat(
   cur: Quest,
   draft: KeptQuestionRepeat,
@@ -121,7 +113,6 @@ export type KeptQuestionRepeat = Question & {
 const cleanTitle = (x: unknown, max = 120): string =>
   typeof x === "string" ? hide(x.trim().slice(0, max * 2)).trim().slice(0, max) : ""
 
-/** Deterministic room-safe text for one settled automatic repeat message (`settled-<question.id>`). */
 export function repeatMessageText(q: Quest, question: Question): string {
   const title = cleanTitle(q.title, 120) || "Quest"
   const ev = question.repeat
@@ -134,10 +125,6 @@ export function repeatMessageText(q: Quest, question: Question): string {
   ].join("\n")
 }
 
-/**
- * Posts one deterministic non-asking message (`settled-${question.id}`) in the originating God's chat.
- * Never creates a duplicate and never exposes private source contents.
- */
 export function ensureRepeatMessage(q: Quest, question: Question, now = Date.now()): Message | undefined {
   if (!question.repeat || question.repeat.project !== q.project || question.repeat.quest !== q.id || !currentQuestion(q, question)) return undefined
   const id = `settled-${question.id}`
@@ -155,7 +142,6 @@ export function ensureRepeatMessage(q: Quest, question: Question, now = Date.now
   })
 }
 
-/** Crash-recovery helper: repairs any missing `settled-<question.id>` message without creating duplicates. */
 export function ensureRepeatMessages(q: Quest, now = Date.now()): void {
   if (q.state === "delivered" || q.state === "stopped") return
   if (get("project", q.project)?.archived) return
@@ -164,7 +150,6 @@ export function ensureRepeatMessages(q: Quest, now = Date.now()): void {
   }
 }
 
-/** True only when the live quest/task slot matches the recording request's role, task, thread, and server. */
 export function matchesLiveSlot(
   q: Quest,
   x: { who: QuestionWho; task?: number; run: Run },
@@ -201,11 +186,6 @@ export function matchesLiveSlot(
     && task.check.started === x.run.started
 }
 
-/**
- * Evaluates repeat eligibility and verifiable owner evidence immediately before committing a new question.
- * Returns RepeatEvidence only when caller passed `repeatEligible: true`, the live slot matches,
- * the decision is strictly bounded, and unique consistent owner evidence exists.
- */
 export function evaluateDraftRepeat(
   cur: Quest,
   draft: KeptQuestionRepeat,
@@ -229,11 +209,6 @@ export function evaluateDraftRepeat(
   return repeatEvidenceForDraft(cur, draft)
 }
 
-/**
- * Re-validates an unsent automatic repeat against live evidence, answer, and scope.
- * If invalid, revoked, conflicted, or tampered with, immediately reopens through the normal owner path
- * (posting `ask-${question.id}` so the owner sees it at once).
- */
 export function reconcileRepeatWith(
   questId: string,
   questionId: string,
@@ -248,7 +223,6 @@ export function reconcileRepeatWith(
   const item = list[idx]!
   if (!item.repeat) return false
 
-  // If an authenticated owner took over or corrected the repeat, validate as owner answer.
   if (item.correction || item.by === "owner") {
     return validOwner(questId, questionId)
   }
@@ -281,14 +255,6 @@ export function reconcileRepeatWith(
   return true
 }
 
-/**
- * Classifies an authenticated owner answer against a question that already has `repeat`.
- * Returns:
- * - "override": beats a pending (unsent) automatic repeat in place
- * - "correction": corrects an already-sent repeat (follow-up message to the agent writer)
- * - "duplicate": duplicate correction note or identical pending correction
- * - "ordinary": not a repeat question
- */
 export function classifyRepeatOwnerReply(
   question: KeptQuestionRepeat,
   effectiveText: string,

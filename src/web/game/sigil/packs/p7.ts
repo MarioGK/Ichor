@@ -1,7 +1,3 @@
-/**
- * Lazy pack p7 (11 jury-approved beings) — approved from origin/art/leaders-b.
- */
-
 import type { BeingPack } from "../types.ts"
 import hussar from "../portraits/hussar.png" with { type: "dataurl" }
 import sallet from "../portraits/sallet.png" with { type: "dataurl" }

@@ -1,4 +1,3 @@
-/** The way of a quest's tasks: blood fills from start to delivery, parallel tasks stand side by side, and every task opens inline. */
 import { Button } from "./game/kit.tsx"
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { taskSay } from "../status.ts"
@@ -75,7 +74,6 @@ export const Way = memo(function Way({
   const ordered = useMemo(() => stages.flat(), [stages])
   const maxParallel = useMemo(() => Math.max(1, ...stages.map(s => s.length)), [stages])
 
-  // Switch to top-to-bottom stages when horizontal would crowd or on narrow phones.
   const vertical = tasks.length > 0 && width > 0 && (
     width < stages.length * (large ? 104 : 90) + 78 ||
     (width < 360 && stages.length > 1) ||
@@ -85,14 +83,12 @@ export const Way = memo(function Way({
   const shownN = hovered ?? pinned ?? (focused !== null && focused !== dismissed ? focused : null)
   const activeTask = shownN !== null ? tasks.find(t => t.n === shownN) : undefined
 
-  // Clear selection if the task no longer exists.
   useEffect(() => {
     if (pinned !== null && !tasks.some(t => t.n === pinned)) setPinned(null)
     if (focused !== null && !tasks.some(t => t.n === focused)) setFocused(null)
     if (hovered !== null && !tasks.some(t => t.n === hovered)) setHovered(null)
   }, [tasks, pinned, focused, hovered])
 
-  // Draw crisp SVG blood-vein curves between measured start, task buttons, and goal.
   const measureLines = () => {
     const g = graphRef.current
     if (!g || !tasks.length) return
@@ -204,7 +200,6 @@ export const Way = memo(function Way({
     ro.observe(el)
     const g = graphRef.current
     if (g) ro.observe(g)
-    // When rendered inside a closed <details>, re-measure as soon as it opens.
     const details = el.closest("details")
     const onToggle = () => {
       if (!details?.open) return

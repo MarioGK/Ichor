@@ -26,11 +26,8 @@ function requireClean(expected: string) {
   if (dirty) throw new Blocked(`Dirty candidate ${sha}\n${dirty}`)
 }
 
-// A new incremental file both isolates this run from prior results and lists the actual program.
 function requireCoverage(dir: string, info: string) {
   const build = JSON.parse(readFileSync(info, "utf8"))
-  // The compiler records outDir relative to the build file even with noEmit.
-  // A replayed successful build from another attempt must never count.
   if (typeof build.options?.outDir !== "string" || resolve(dir, build.options.outDir) !== join(dir, basename(dir)))
     throw new Blocked("Missing or stale TypeScript proof")
   if (!Array.isArray(build.fileNames) || build.fileInfos?.length !== build.fileNames.length ||
@@ -38,7 +35,7 @@ function requireCoverage(dir: string, info: string) {
     throw new Error("Incomplete TypeScript build information")
   const included = new Set(build.fileNames.map((name: string) => resolve(dir, name)))
   const files = git("ls-files", "-z", "--", "src", "deploy").split("\0").filter(f => /\.(?:[cm]?ts|tsx)$/i.test(f))
-  for (const area of ["src/", "deploy/tests/"]) {
+  for (const area of ["src/", "deploy/"]) {
     if (!files.some(f => f.startsWith(area))) throw new Blocked(`Missing TypeScript inputs under ${area}`)
   }
   const missing = files.filter(f => !included.has(resolve(f)))

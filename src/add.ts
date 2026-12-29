@@ -1,4 +1,3 @@
-/** Adding a workspace: list GitHub repositories, look at a repository, inspect its logo and facts, create it and greet. */
 import { worker } from "./server-role.ts"
 import { session, sha, tooMany } from "./auth.ts"
 import {
@@ -22,8 +21,6 @@ import { all, get, newId, save, secret } from "./store.ts"
 import { repoKey } from "./suggest.ts"
 import type { Project, Server } from "./types.ts"
 
-// --- Exported contract types (imported with `import type` by the page) ---
-
 export type Repo = {
   name: string
   url: string
@@ -37,7 +34,6 @@ export type ReposReply = {
   key: boolean
   repos: Repo[]
   why?: string
-  /** The list comes from the Ichor app: only repositories that it may use. */
   app?: true
 }
 
@@ -84,8 +80,6 @@ export type Facts = {
 export type ParsedAddress =
   | { ok: true; url: string; host: string; github?: { owner: string; repo: string }; name: string }
   | { ok: false; kind: "address" | "secret"; text: string }
-
-// --- Constants and bounded caches ---
 
 const REPOS_CACHE_MS = 60_000
 const LOOK_CACHE_MS = 10 * 60_000
@@ -143,12 +137,9 @@ type CachedGhRepo = { status: 200; data: GhRepoData }
 const reposCache = new Map<string, Timed<RawRepo[]>>()
 const ghRepoCache = new Map<string, Timed<CachedGhRepo>>()
 const seeCache = new Map<string, Timed<{ reply: SeeReply; facts: Facts }>>()
-// Undefined means still looking, null means the files could not be read.
 const factsCache = new Map<string, Timed<Facts | null>>()
 const inspectionKey = (url: string, branch: string) => `${repoKey(url)}\0${branch}`
 const aboutCache = new Map<string, Timed<string>>()
-
-// --- Address parsing ---
 
 const SECRET_FAULT: ParsedAddress = { ok: false, kind: "secret", text: "Take the key out of the address." }
 const BAD_ADDRESS = (text = "That does not look like a repository address. Paste a link or type owner/name."): ParsedAddress => ({
@@ -167,7 +158,6 @@ function repoLabel(raw: string): string {
   return name || "Workspace"
 }
 
-/** Parses and validates a repository address. Never echoes credentials or tokens. */
 export function parseAddress(raw: unknown): ParsedAddress {
   if (typeof raw !== "string") return BAD_ADDRESS("Paste a repository address or type owner/name.")
   const s = raw.trim()
@@ -178,11 +168,9 @@ export function parseAddress(raw: unknown): ParsedAddress {
   }
   if (s.startsWith("-")) return BAD_ADDRESS()
 
-  // Catch scp-style user:pass@host:path or embedded credentials before anything else.
   const scpCred = /^[^/@:\s]+:[^/@\s]+@[^/\s]+:/.test(s)
   if (scpCred) return SECRET_FAULT
 
-  // 1. Short form: owner/name (optional .git and trailing slash)
   if (!s.includes("://") && !s.includes("@") && !s.includes(":")) {
     const clean = s.replace(/\/+$/, "")
     const parts = clean.split("/")
@@ -192,7 +180,6 @@ export function parseAddress(raw: unknown): ParsedAddress {
       if (!validSlug(owner, true) || !validSlug(repo)) return BAD_ADDRESS()
       return { ok: true, url: `https://github.com/${owner}/${repo}`, host: "github.com", github: { owner, repo }, name: repo.slice(0, 80) }
     }
-    // Host without scheme, such as github.com/owner/name[/tree/main]
     if (/^(?:www\.)?github\.com\//i.test(s)) {
       return parseAddress(`https://${s}`)
     }
@@ -200,7 +187,6 @@ export function parseAddress(raw: unknown): ParsedAddress {
     return BAD_ADDRESS()
   }
 
-  // 2. SCP-style SSH: git@host:path
   if (!s.includes("://") && s.includes("@")) {
     const m = /^([A-Za-z0-9._-]+)@([A-Za-z0-9.-]+):([^\s'"]+)$/.exec(s)
     if (!m) return looksSecret(s) ? SECRET_FAULT : BAD_ADDRESS()
@@ -223,7 +209,6 @@ export function parseAddress(raw: unknown): ParsedAddress {
     return { ok: true, url, host, name: repoLabel(trimmed) }
   }
 
-  // 3. URL form: https://... or ssh://...
   let u: URL
   try {
     u = new URL(s)
@@ -263,7 +248,6 @@ export function parseAddress(raw: unknown): ParsedAddress {
     return { ok: true, url: `https://github.com/${owner}/${repo}`, host: "github.com", github: { owner, repo }, name: repo.slice(0, 80) }
   }
 
-  // Non-GitHub https:// or ssh://
   const cleanPath = pathParts.join("/")
   const auth = proto === "ssh:" && u.username ? `${u.username}@` : ""
   const port = u.port ? `:${u.port}` : ""
@@ -272,28 +256,21 @@ export function parseAddress(raw: unknown): ParsedAddress {
   return { ok: true, url, host, name: repoLabel(cleanPath) }
 }
 
-// --- Untrusted text sanitizing, facts, hello text and wishes (all pure & exported) ---
-
-/** Sanitizes untrusted text from a repository: one line, max 120 chars, secrets hidden, Markdown and @ neutralised. */
 export function cleanRepoText(raw: string): string {
   if (!raw || typeof raw !== "string") return ""
   let s = hide(raw)
-  // Drop HTML tags and Markdown images/links while keeping readable label text.
   s = s.replace(/<[^>]*>/g, " ")
   s = s.replace(/!\[([^\]]*)\]\([^)]*\)/g, " $1 ")
   s = s.replace(/\[([^\]]+)\]\([^)]*\)/g, " $1 ")
-  // Neutralise Markdown formatting characters and @ mentions.
   s = s.replace(/^[#\s>*-]+/, "")
   s = s.replace(/[`*_~<>[\]|\\]/g, " ")
   s = s.replace(/@+/g, "")
-  // Single line, no control chars, collapse whitespace.
   s = s.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim()
   s = hide(s)
   return s.slice(0, 120).trim()
 }
 
 function firstHeading(readme: string, allowSubheading: boolean): string | undefined {
-  // Drop fenced code blocks and HTML comments first.
   const stripped = readme
     .replace(/```[\s\S]*?```/g, "\n")
     .replace(/~~~[\s\S]*?~~~/g, "\n")
@@ -358,7 +335,6 @@ const DEP_FILES = new Set([
   "package.swift", "bun.lock", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "cargo.lock", "poetry.lock", "uv.lock",
 ])
 
-/** Computes repository facts purely from file paths and optional README/description text. */
 export function factsFrom(
   paths: readonly string[],
   opts: { readme?: string; about?: string; totalFiles?: number } = {},
@@ -442,7 +418,6 @@ function joinWords(items: readonly string[], conjunction = "and"): string {
   return `${items.slice(0, -1).join(", ")} ${conjunction} ${items.at(-1)}`
 }
 
-/** Builds a 2 to 4 short line God greeting using only what was really seen. */
 export function helloText(name: string, facts?: Facts | null): string {
   const cleanName = cleanRepoText(name) || "this workspace"
   const greet = `I am the God of ${cleanName}. Tell me what you want built, and I will turn it into quests.`
@@ -488,7 +463,6 @@ const GENERAL_WISHES: readonly string[] = [
   "Review the codebase for rough edges, bugs and outdated dependencies, and fix the highest-impact one safely.",
 ]
 
-/** Chooses exactly 3 complete wishes purely from structural facts (never from untrusted repo text). */
 export function helloWishes(facts?: Facts | null): string[] {
   if (!facts) return [...GENERAL_WISHES]
   const out: string[] = []
@@ -505,8 +479,6 @@ export function helloWishes(facts?: Facts | null): string[] {
   add("Review error handling and edge cases across the main flows and fix any gaps you find.")
   return out.slice(0, 3)
 }
-
-// --- Safe HTTP fetch (same-origin redirects only, key never leaves API origin) ---
 
 type FetchResult =
   | { ok: true; status: number; bytes: Uint8Array; contentType: string; rateLimited: boolean }
@@ -595,7 +567,6 @@ async function safeFetch(
       } catch {
         return { ok: false, status: res.status, rateLimited: false, network: true }
       }
-      // Never follow a redirect to another host: the key must never leave GitHub's API origin.
       if (next.origin !== baseOrigin) {
         return { ok: false, status: res.status, rateLimited: false, redirectedOut: true }
       }
@@ -617,8 +588,6 @@ async function safeFetch(
 
 const encodePath = (p: string) => p.split("/").map(encodeURIComponent).join("/")
 
-// --- Servers and git ls-remote ---
-
 const ownOnlineServers = (): Server[] =>
   all("server")
     .filter(s => s.on && !s.rented && worker(s) && s.load?.online)
@@ -627,7 +596,6 @@ const ownOnlineServers = (): Server[] =>
 const LS_REMOTE = `GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=6' git -c protocol.ext.allow=never ls-remote --symref -- "$URL"`
 const LS_REMOTE_SCRIPT = `${LS_REMOTE} HEAD 'refs/heads/*'`
 
-/** Parses `git ls-remote --symref HEAD refs/heads/*` output into emptiness and default branch. */
 export function parseLsRemote(out: string): { empty: boolean; branch?: string } {
   let symref: string | undefined
   let headSha: string | undefined
@@ -671,21 +639,15 @@ async function lsRemote(server: Server, url: string, timeoutMs: number): Promise
   return { ok: true, ...parseLsRemote(r.out) }
 }
 
-// --- Existing workspaces ---
-
 function existingFor(url: string): Project | undefined {
   const key = repoKey(url)
   if (!key) return
-  // A deleted one is out of the way: the repository can be added anew.
   const matches = shownProjects().filter(p => repoKey(p.url) === key)
   return matches.find(p => !p.archived) ?? matches[0]
 }
 
 const thereInfo = (p?: Project) => (p ? { id: p.id, name: p.name, archived: !!p.archived } : undefined)
 
-// --- 1. GET /add/repos ---
-
-/** The repositories where the Ichor app is installed. Undefined when there is no app. */
 async function listOfApp(): Promise<ReposReply | undefined> {
   if (!known()) return
   try {
@@ -698,7 +660,6 @@ async function listOfApp(): Promise<ReposReply | undefined> {
     return { key: true, app: true, repos: repos.sort((a, b) => b.pushed - a.pushed || a.name.localeCompare(b.name)) }
   } catch { return { key: true, app: true, repos: [], why: "GitHub does not answer right now. Paste a repository address instead, or try again." } }
 }
-/** What Ichor may use to look at a repository: a token of the app for it alone, the personal key, or nothing. */
 const keyFor = (owner: string, repo: string) => tokenFor(`${owner}/${repo}`, "read").then(x => x.token, () => undefined)
 
 async function listRepos(): Promise<ReposReply> {
@@ -797,8 +758,6 @@ async function listRepos(): Promise<ReposReply> {
   }
 }
 
-// --- 2. POST /add/look ---
-
 type GhRepoData = {
   name?: string
   full_name?: string
@@ -856,7 +815,6 @@ async function lookRepo(rawText: unknown, opts: { fresh?: boolean } = {}): Promi
           apiStatus = 0
         }
         if (apiData) {
-          // If GitHub reports size 0 (or no default branch), verify whether any branch/commit exists.
           const maybeEmpty = apiData.size === 0 || !apiData.default_branch
           if (maybeEmpty) {
             const left = deadline - Date.now()
@@ -970,7 +928,6 @@ async function lookRepo(rawText: unknown, opts: { fresh?: boolean } = {}): Promi
       }
     }
 
-    // API returned 401/403/404/429 or did not answer: fall back to own servers via git ls-remote.
     let anyServerSlow = false
     for (const s of servers) {
       const left = deadline - Date.now()
@@ -1020,7 +977,6 @@ async function lookRepo(rawText: unknown, opts: { fresh?: boolean } = {}): Promi
     return { ok: false, url, name: parsed.name, ...(there && { there }), fault }
   }
 
-  // Non-GitHub host: check from own online servers via git ls-remote.
   if (!servers.length) {
     return {
       ok: false,
@@ -1069,7 +1025,6 @@ async function lookRepo(rawText: unknown, opts: { fresh?: boolean } = {}): Promi
   }
 }
 
-// Only an explicit branch choice needs this extra lookup.
 async function checkBranch(rawUrl: unknown, branch: unknown): Promise<Response> {
   const parsed = parseAddress(rawUrl)
   if (!parsed.ok) return wrong(400, parsed.text)
@@ -1093,7 +1048,6 @@ async function checkBranch(rawUrl: unknown, branch: unknown): Promise<Response> 
         if (data?.name === branch) return Response.json({ exists: true })
       } catch {}
     } else if (res.status === 404) {
-      // GitHub hides inaccessible repositories behind the same 404 as missing branches.
       const list = await read("?per_page=1")
       if (list.ok) {
         try {
@@ -1118,8 +1072,6 @@ async function checkBranch(rawUrl: unknown, branch: unknown): Promise<Response> 
   }
   return wrong(503, "I could not check that branch. Check access to the repository and try again.")
 }
-
-// --- 3. POST /add/see ---
 
 async function poolMap<T, R>(items: readonly T[], concurrency: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out = new Array<R>(items.length)
@@ -1154,14 +1106,12 @@ function toDataUrl(bytes: Uint8Array, type: string): string | undefined {
 
 function recordInspection(url: string, branch: string, facts: Facts | null) {
   const key = inspectionKey(url, branch)
-  // A slower failed attempt must never displace a successful read.
   if (!facts && cacheGet(factsCache, key, FACTS_CACHE_MS)) return
   cacheSet(factsCache, key, facts, 200, FACTS_CACHE_MS)
   const p = existingFor(url)
   if (!p || p.archived || p.branch !== branch) return
   const old = get("message", `hello-${p.id}`)
   if (!old) return
-  // A retry can improve a failed greeting, but never replace facts or a conversation.
   if (old.text !== helloText(p.name) && !(facts && old.text === helloText(p.name, null))) return
   if (all("message").some(m => m.project === p.id && m.from === "you")) return
   save("message", { ...old, text: helloText(p.name, facts), wishes: helloWishes(facts) })
@@ -1206,7 +1156,6 @@ async function fetchGhBlob(
     }
     return res.bytes.byteLength <= maxBytes ? res.bytes : undefined
   }
-  // Without a key: fetch file bytes from the raw host (never counts against the 60/hour API limit).
   const url = `${rawBase()}/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodePath(branch)}/${encodePath(entry.path)}`
   const res = await safeFetch(url, { timeoutMs: Math.min(left, 15_000), accept: "*/*", apiHeaders: false, maxBytes })
   return res.ok ? res.bytes : undefined
@@ -1246,7 +1195,6 @@ async function seeViaApi(
     treeEntries.push({ mode: item.mode, sha: item.sha, size, path: item.path })
   }
 
-  // Pick up to 12 text files (README, index.html, manifests), shallowest first, within 1 MB total.
   const textCandidates = treeEntries
     .filter(e => e.size > 0 && e.size <= MAX_TEXT_FILE && isLogoTextPath(e.path))
     .sort((a, b) => (a.path.split("/").length - b.path.split("/").length) || a.size - b.size || a.path.localeCompare(b.path))
@@ -1399,8 +1347,6 @@ async function seeRepo(rawUrl: unknown, rawBranch: unknown): Promise<SeeReply | 
   return result.reply
 }
 
-// --- 4. POST /add/new ---
-
 function createWorkspace(
   x: Record<string, unknown>,
   make: (input: Record<string, unknown>) => Project | undefined,
@@ -1433,8 +1379,6 @@ function createWorkspace(
 
   return { id: project.id }
 }
-
-// --- HTTP route handler under /add/* ---
 
 const wrong = (status: number, why: string) => Response.json({ wrong: why }, { status })
 

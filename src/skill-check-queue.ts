@@ -7,7 +7,6 @@ type Job = {
   done: Promise<void>
 }
 
-/** Only idle hosts enter the ready set. After one turn a host rejoins at the back. */
 export class SkillCheckQueue {
   private pending = new Map<string, Job[]>()
   private active = new Map<string, AbortController>()
@@ -24,7 +23,6 @@ export class SkillCheckQueue {
 
   check(id: string, request: Check): Promise<void> {
     const tail = this.pending.get(id)?.at(-1)
-    // Never merge across an explicit bring or take, or into an already running check.
     if (tail?.check) {
       tail.check.full ||= request.full
       tail.check.manual ||= request.manual
@@ -52,7 +50,6 @@ export class SkillCheckQueue {
     jobs.push({ check, done: promise, reject, start: removed => run(removed).then(resolve, reject) })
     this.pending.set(id, jobs)
     if (!this.active.has(id)) this.ready.add(id)
-    // Let simultaneous requests for the same snapshot join before starting it.
     queueMicrotask(() => this.dispatch())
     return promise
   }

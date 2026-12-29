@@ -1,7 +1,3 @@
-/**
- * Lightweight shared open/close state and jump signal for the command & search palette,
- * allowing callers (Menu, App, worker, pages) to avoid pulling search.tsx into first load.
- */
 import { useSyncExternalStore } from "react"
 import { feel } from "../effects/feel.ts"
 

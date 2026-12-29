@@ -1,5 +1,3 @@
-/* Used by the board and the previews in Settings, Effects. */
-/* Localized live-change / part-done flash (GPU opacity only, zero layout jump) */
 .gb-row-flash {
   position: absolute;
   inset: 0;

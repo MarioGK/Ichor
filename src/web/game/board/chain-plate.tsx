@@ -1,6 +1,3 @@
-/**
- * Dependency chain plate ("8 wait for Quest 11") for the forged Quest Board.
- */
 import { memo, useMemo, useState } from "react"
 import { badge, canBeFirst, needsYou, type Status } from "../../../status.ts"
 import type { Project, Quest, Task } from "../../../types.ts"

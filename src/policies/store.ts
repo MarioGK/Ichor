@@ -1,5 +1,3 @@
-/** Private, append-only policy ledger. A lifecycle decision and a reservation
- * compete for the same next slot. No queued replacement can erase either. */
 import { isDeepStrictEqual as equal } from "node:util"
 import { parseRequest, validId } from "../admin/input.ts"
 import { assertObservedEpisode } from "./episodes.ts"
@@ -16,7 +14,6 @@ function check(ok: unknown): asserts ok {
   if (!ok) throw Error("Policy unavailable. Check the terms, limits and current review.")
 }
 
-// Reuse the administration boundary for bounded, canonical, secret-free JSON.
 function copy<T>(value: T): T {
   return parseRequest({ requestId: "policy", changes: [{ id: "policy", value }] }).changes[0]!.value as T
 }
@@ -98,8 +95,6 @@ function scope(c: Context) {
   return { actor: c.me.id, project: c.project.id }
 }
 
-// Keep the original manual configuration boundary private and durable. A
-// later review of the same policy revision gets its own independent baseline.
 export function reviewedRevision(id: string, reviewId: string) {
   for (const row of rows.all()) {
     if (row.id === id && row.kind === "decision" && row.command.action === "review" &&
@@ -201,8 +196,6 @@ function eligible(input: PolicyReservationInput, ledger: Ledger, now: number) {
     now - e.observedAt <= 60_000 && e.observedAt >= view.authorizedAt!)
 }
 
-// Every non-draft event competes for the same next workspace slot, including
-// stops and settlements. Legacy events retain their policy-local keys.
 function workspace(project: string) {
   const events = rows.all().filter(r => r.project === project)
   const slots = events.filter(r => r.workspaceSlot !== undefined).sort((a, b) => a.workspaceSlot! - b.workspaceSlot!)
@@ -227,8 +220,6 @@ function availableEpisode(project: string, occurrenceId: string) {
 }
 
 export function createPolicyStore(clock: () => number = Date.now) {
-  // Only the original invocation receives a dispatch handle. Recovery can
-  // settle a handle reconstructed from storage, never use it for dispatch.
   const live = new WeakSet<Reservation>()
   function inspect(c: Context, id?: string): PolicyView[] {
     const { actor, project } = scope(c)
@@ -255,7 +246,6 @@ export function createPolicyStore(clock: () => number = Date.now) {
         winner = await createPrivateOnce(namespace, key, row)
       } catch { throw Error("Policy storage unavailable. Inspect history before continuing.") }
       if (winner.nonce === row.nonce) return row
-      // Re-evaluate against the winning event, including a concurrent stop.
     }
     throw Error("Policy changed. Inspect it again.")
   }

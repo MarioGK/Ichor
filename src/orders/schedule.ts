@@ -1,4 +1,3 @@
-/** Orders of the page: schedule. */
 import * as v from "valibot"
 import type { Orders } from "../orders.ts"
 import { runNow, SCHEDULE_IDS, setSchedule } from "../schedules.ts"

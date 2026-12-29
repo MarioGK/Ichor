@@ -1,5 +1,3 @@
-/** The text of agents and people: paragraphs, lists, bold, code, diff blocks, safe links, tables, charts and optional chat blocks.
- *  Uses marked's Lexer to build React elements only — never HTML. */
 import { Lexer, type Token, type Tokens } from "marked"
 import { Button } from "./game/kit.tsx"
 import { OutputFence, previewFence } from "./game/output-fence.tsx"
@@ -12,13 +10,10 @@ import outputCss from "./game/markdown-output.css" with { type: "text" }
 
 injectStyleOnce("markdown-output", outputCss)
 
-// Readers with a file index can opt in to resolving relative paths in prose and inline code.
 type PlaceFn = Resolver & { file?: Resolver }
 
 export type { PlaceFn }
 
-// Fenced Markdown is a display surface. It cannot navigate, even by an
-// internal fragment, resolve an agent link or open a file through the host.
 const previewText: PlaceFn = (target, label) => ({ text: label ?? (isT3Link(target) ? "agent" : target) })
 
 const DIFF_FOLD_LINES = 2_000
@@ -170,10 +165,6 @@ class FenceBoundary extends Component<{ code: string; children: ReactNode }, { f
   }
 }
 
-/**
- * Renders a ```diff or ```patch block via @pierre/diffs (DiffBlock) only once it comes into view.
- * Shows plain code until then and whenever loading fails. Blocks over 2,000 lines start folded.
- */
 function LazyDiffFence({ code, lang }: { code: string; lang?: string }) {
   const lineCount = code ? code.split("\n").length : 0
   const huge = lineCount > DIFF_FOLD_LINES
@@ -446,7 +437,6 @@ function LineSvg({ block, srText }: { block: ChartBlock; srText: string }) {
     ? `${coords[0]!.x.toFixed(1)},${baseY.toFixed(1)} ${linePts} ${coords.at(-1)!.x.toFixed(1)},${baseY.toFixed(1)}`
     : ""
 
-  // Choose readable X tick indices without collisions on a 360px phone screen.
   const xTickIndices: number[] = []
   if (points.length <= 6) {
     for (let i = 0; i < points.length; i++) xTickIndices.push(i)
@@ -505,7 +495,6 @@ export const Markdown = memo(function Markdown({ text, names = [], place, render
   text: string
   names?: string[]
   place?: PlaceFn
-  /** Allow static previews only on agent-authored results. */
   output?: boolean
   renderBracket?: (block: BracketBlock, key: string) => ReactNode
   renderFence?: (lang: string, code: string, key: string) => ReactNode

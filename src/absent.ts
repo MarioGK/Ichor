@@ -1,8 +1,3 @@
-/**
- * Detects when a Leader's plan names files that exist only on another open quest's branch
- * (not on main and not on this quest's own branch when keeping finished work), and decides
- * whether this quest can wait for those quests or must plan without them (Start anyway / cycle).
- */
 import { git } from "./git.ts"
 import { cleanPath } from "./leaders.ts"
 import type { Project, Quest } from "./types.ts"
@@ -14,14 +9,9 @@ export type CycleQuest = Pick<
   "n" | "title" | "goal" | "words" | "whole" | "after" | "behind" | "state" | "pushed" | "anyway"
 >
 
-/** Open quests in a workspace: same rule as buildOnBlockers (delivered, stopped, and pushed-stuck are done). */
 export const isOpenQuest = (q: Pick<Quest, "state" | "pushed">): boolean =>
   q.state !== "delivered" && q.state !== "stopped" && !(q.state === "stuck" && !!q.pushed)
 
-/**
- * Extracts quest number N from a quest or task ref (origin/ichor/qN, origin/ichor/qN-*,
- * refs/remotes/origin/ichor/qN, etc.). Ensures q3 never matches q36.
- */
 export function branchQuestNumber(ref: string): number | undefined {
   const s = ref.trim()
     .replace(/^refs\/remotes\/origin\//, "")
@@ -33,7 +23,6 @@ export function branchQuestNumber(ref: string): number | undefined {
   return Number.isSafeInteger(n) && n > 0 ? n : undefined
 }
 
-/** Collects cleaned, unique, safe paths from `files` only (excluding scouts; never reading brief text). */
 export function planPaths(tasks: readonly { role?: string; files?: readonly string[] }[]): string[] {
   const seen = new Set<string>()
   const out: string[] = []
@@ -51,7 +40,6 @@ export function planPaths(tasks: readonly { role?: string; files?: readonly stri
   return out
 }
 
-/** Parses `waits` quest numbers from a Leader's JSON answer, keeping only open quests in the same workspace. */
 export function readWaits(raw: unknown, selfN: number, open: ReadonlySet<number>): number[] {
   if (!Array.isArray(raw)) return []
   const out = new Set<number>()
@@ -62,14 +50,6 @@ export function readWaits(raw: unknown, selfN: number, open: ReadonlySet<number>
   return [...out].sort((a, b) => a - b)
 }
 
-/**
- * Single git script run under flock via `git()`:
- * - Checks which paths in $PATHS are missing from origin/$MAIN (and origin/$OWN when keeping finished work).
- * - For only those missing paths, checks origin/ichor/qN and origin/ichor/qN-* for each N in $OPEN.
- * - Batch-checks exact ref:path objects, so folders and their children are independent.
- * - Only paths absent at that ref's merge base with main are new.
- * - All paths and quest numbers arrive strictly through environment variables.
- */
 export const ABSENT_SCRIPT = `paths=()
 while IFS= read -r p; do
   if [ -n "$p" ]; then paths+=("$p"); fi
@@ -180,7 +160,6 @@ for n in \${OPEN:-}; do
 done
 `
 
-/** Parses output of ABSENT_SCRIPT into sorted quest hits with deduplicated matched file/folder paths. */
 export function parseAbsentOutput(
   out: string,
   open: ReadonlySet<number>,
@@ -229,10 +208,6 @@ export function parseAbsentOutput(
     .map(([quest, files]) => ({ quest, files: [...files] }))
 }
 
-/**
- * True if waiting on `target` would form a cycle because `target` already waits for `q.n`
- * directly or transitively (via `after`, `behind`, or words via `buildsOn`).
- */
 export function wouldCycle(
   q: Pick<Quest, "n">,
   target: number,
@@ -261,7 +236,6 @@ export function wouldCycle(
   return false
 }
 
-/** Splits hits into quests that `q` can wait for vs quests it cannot wait for (`anyway` or cycle). */
 export function splitWaitable(
   q: Pick<Quest, "n" | "anyway">,
   hits: readonly AbsentHit[],
@@ -278,7 +252,6 @@ export function splitWaitable(
   return { wait: [...wait].sort((a, b) => a - b), cannot }
 }
 
-/** The single message sent to the same Leader thread when waiting on those open quest(s) is not possible. */
 export function absentPrompt(hits: readonly AbsentHit[]): string {
   const withFiles = hits.filter(h => h.files.length > 0)
   let head: string
@@ -297,7 +270,6 @@ export function absentPrompt(hits: readonly AbsentHit[]): string {
   return `${head}\n\nPlan without them or make them new under this quest, and send the whole plan again in the same JSON block as before.`
 }
 
-/** Runs one `git()` call to check whether any planned file exists only on another open quest's branch. */
 export async function findAbsentFiles(
   p: Project,
   q: Pick<Quest, "n" | "project">,
@@ -315,7 +287,6 @@ export async function findAbsentFiles(
   const res = await git(p, ABSENT_SCRIPT, env, false, opts.repo)
   if (!res.ready) return { wait: `Git waits: ${res.err}` }
   if (!res.ok) {
-    // @missing marks the end of the base lookup. Git output can contain private paths and credentials.
     const stage = /^@missing /m.test(res.out) ? "open quest branch scan" : "base branch lookup"
     const context = `paths=${paths.length}, openQuests=${validOpen.length}, keepBranch=${!!opts.keepBranch}`
     const reason = res.err === "It took too long." ? "timeout" : res.err.trim() ? "stderr withheld" : "no stderr"

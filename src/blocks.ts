@@ -1,5 +1,3 @@
-/** Pure reading of rich chat forms (quest cards, pictures, workspace logo, tables and charts) and plain-text summaries.
- *  Has no page or React imports so both the server and the page share one definition. */
 import { Lexer, type Token, type Tokens } from "marked"
 import { outputLabel } from "./output-format.ts"
 
@@ -65,7 +63,6 @@ function parseBracket(line: string): BracketBlock | undefined {
   if (LOGO_LINE.test(trimmed)) return { kind: "logo", raw: trimmed }
 }
 
-/** Splits one Markdown table row into trimmed cells, honoring escaped pipes (\|) and pipes inside inline code. */
 function splitTableRow(line: string): string[] | undefined {
   const s = line.trim()
   if (!s) return
@@ -196,7 +193,6 @@ export function isDrawingBlock(b: Block): boolean {
   return b.kind === "quest" || b.kind === "pictures" || b.kind === "logo" || b.kind === "table" || b.kind === "chart"
 }
 
-/** Parses message text into ordered blocks via marked's Lexer. Set `brackets: true` for God messages so bracket forms are recognized. */
 export function parseBlocks(text: string, opts?: { brackets?: boolean }): Block[] {
   const allowBrackets = !!opts?.brackets
   const normalized = text.replace(/\r\n?/g, "\n")
@@ -274,7 +270,6 @@ export function parseBlocks(text: string, opts?: { brackets?: boolean }): Block[
   return out
 }
 
-/** Formats one chart value with its optional unit. */
 export function formatValue(value: number, unit: string): string {
   const num = Object.is(value, -0) ? "0" : Number(value.toFixed(4)).toString()
   if (!unit) return num
@@ -299,7 +294,6 @@ function tokenText(tokens: readonly Token[]): string {
   return out
 }
 
-/** Strips lightweight inline Markdown markers for snippets and push notifications. */
 function stripInline(text: string): string {
   const parts: string[] = []
   const walk = (list: readonly Token[]) => {
@@ -325,15 +319,11 @@ function stripInline(text: string): string {
 }
 
 export type PlainOptions = {
-  /** Whether bracket forms ([quest N], [pictures N], [logo]) are recognized. Defaults to true. */
   brackets?: boolean
-  /** Returns the quest title for quest number `n`, when visible to the reader. */
   questTitle?: (n: number) => string | undefined
-  /** Workspace name for [logo] when known. */
   workspace?: string
 }
 
-/** Turns rich chat forms into short plain words suitable for rail snippets and notifications. */
 export function plain(text: string, opts?: PlainOptions): string {
   const brackets = opts?.brackets ?? true
   const blocks = parseBlocks(text, { brackets })
@@ -374,7 +364,6 @@ export function plain(text: string, opts?: PlainOptions): string {
   return parts.join(" ").replace(/\s+/g, " ").trim()
 }
 
-/** True when the last non-drawing block in `text` is text whose last non-empty line ends with "?". */
 export function lastTextEndsWithQuestion(text: string, brackets = true): boolean {
   const blocks = parseBlocks(text, { brackets })
   let i = blocks.length - 1

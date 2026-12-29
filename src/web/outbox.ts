@@ -1,4 +1,3 @@
-/** Sent messages wait here until the server confirms them with "got". */
 import { useSyncExternalStore } from "react"
 import type { Kind } from "../kinds.ts"
 import { cut, MAX_CITE_CHARS, MAX_CITE_NOTE, MAX_CITES, MAX_CITES_TOTAL } from "../cite.ts"
@@ -8,7 +7,6 @@ import { currentRttMs } from "./rtt.ts"
 
 export type Target = { project?: string; questChat?: string }
 
-/** Stable draft/outbox/composer identity per person, workspace and quest. */
 export function questChatKey(person: string, projectId: string, questId: string): string {
   return `quest-chat:${person}:${projectId}:${questId}`
 }
@@ -112,7 +110,6 @@ export function parseDraftCiteChange(x: unknown): DraftCiteChange | undefined {
   return { view, path, line, ...(to !== undefined && to >= line ? { to } : {}), side }
 }
 
-/** Parses one DraftCite keeping only known fields. Drops unknown or malformed fields. */
 export function parseDraftCite(x: unknown, makeKey: () => string = makeId): DraftCite | undefined {
   if (!x || typeof x !== "object" || Array.isArray(x)) return undefined
   const o = x as Record<string, unknown>
@@ -164,7 +161,6 @@ export function parseDraftCites(x: unknown, makeKey: () => string = makeId): Dra
   return out
 }
 
-/** Strips client-only display metadata before sending cites over the WebSocket: pointer, passage and comment only. */
 export function toWireCite(c: DraftCite): WireCite {
   const note = c.note?.trim()
   return {
@@ -181,7 +177,6 @@ export function toWireCite(c: DraftCite): WireCite {
   }
 }
 
-/** Water-fills total passage characters across DraftCites so total stays within `MAX_CITES_TOTAL`. */
 function fitDraftCites(cites: readonly DraftCite[]): DraftCite[] {
   if (!cites.length) return []
   const capped = cites.slice(0, MAX_CITES).map(c => {
@@ -222,7 +217,6 @@ export const HIDDEN_NOTICE = "A key was hidden. Ichor does not keep keys or show
 const KEY = "ichor.outbox"
 const resendMs = () => Math.max(10_000, Math.min(30_000, Math.round(currentRttMs() * 6)))
 
-/** 12 hex digits of the time, then 12 random ones. Works without HTTPS. */
 export function makeId(at = Date.now()): string {
   const bytes = new Uint8Array(6)
   crypto.getRandomValues(bytes)
@@ -306,8 +300,6 @@ function parse(raw: string | null): OutboxItem[] {
   }
 }
 
-// A stored wish can outlive a failed write of its rejection or removal.
-// Apply those changes before replay and retry saving when space returns.
 const pending = new Map<string, { person: string; wrong?: string }>()
 function readStored(): OutboxItem[] {
   try {
@@ -334,7 +326,6 @@ function writeStored(list: OutboxItem[]): boolean {
   }
 }
 
-// Memory-only fallback when localStorage cannot take writes (full or private window).
 let volatile: OutboxItem[] = []
 let snapshot: OutboxItem[] = []
 const listeners = new Set<() => void>()
@@ -342,8 +333,6 @@ const subscribe = (f: () => void) => (listeners.add(f), () => void listeners.del
 const emit = () => { for (const f of listeners) f() }
 
 function refresh(stored = readStored()) {
-  // Storage is append-ordered even when the device clock moves backwards.
-  // Keep memory-only submissions in their previous positions as storage recovers.
   if (volatile.length && stored.length) {
     const seen = new Set(stored.map(m => m.id))
     const prior = new Map(snapshot.map((m, i) => [m.id, i]))
@@ -415,8 +404,6 @@ function drain(): void {
     }
   }
 
-  // Per-chat FIFO: only the first unsent item in each chat may go next, so a backed-off chat
-  // never blocks unrelated chats behind it.
   const seenChats = new Set<string>()
   const heads: OutboxItem[] = []
   for (const m of mine) {
@@ -437,7 +424,6 @@ function drain(): void {
   if (next.re?.question && checkReply) {
     const state = checkReply(next)
     if (state !== "open") {
-      // The acknowledgement can be lost even when the accepted reply is already in the feed.
       if (state === "sent") onGot(next.id)
       else onRefused(next.id, "This question changed or closed. Your reply was not sent.", false)
       return
@@ -517,7 +503,6 @@ export function removeQueued(id: string) {
   drain()
 }
 
-// Only the exact draft rendered by the composer can enter the outgoing queue.
 export const visibleCites = new WeakSet<DraftCite[]>()
 
 export function enqueue(input: { person?: string; chat: string; target: (text: string) => Target; text: string; files: StoredFile[]; re?: DraftReply; cites?: DraftCite[] }): { ok: true } | { ok: false; note: string } {

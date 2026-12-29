@@ -1,4 +1,3 @@
-/** Orders of the page: model. */
 import type { Orders } from "../orders.ts"
 import { canRun, setStar } from "../catalog.ts"
 import { forceHear } from "../hearing.ts"
@@ -9,7 +8,6 @@ import { flag, match, no, opt, SERVER } from "../asked.ts"
 
 function canHear(serverId: string, key: string): boolean {
   const s = get("server", serverId)
-  // Read only recorded rental answers so checking eligibility never queues a rental probe.
   if (s?.rented) return rentedCan(key) && (s.rented.answers?.[key] ?? 0) > 0
   return canRun(serverId, key)
 }

@@ -15,8 +15,6 @@ export function watchAdminPage(page: object, send: Sender) {
 
 const sent = new WeakMap<AdminBinding, Stage>()
 
-/** A turn can end in a private question. Completion means the answer arrived,
- * never that a proposed change was verified. No replay on a different socket. */
 export function adminProgress(binding: AdminBinding, stage: Stage, message?: string) {
   try {
     const last = sent.get(binding)
@@ -32,10 +30,9 @@ export function adminProgress(binding: AdminBinding, stage: Stage, message?: str
       if (!send(project, { kind: "progress", requestId, stage, message: detail })) return
     }
     sent.set(binding, stage)
-  } catch { /* A stale binding or disconnected page gets no follow-up. */ }
+  } catch { }
 }
 
-/** A failed delivery must not announce a completed reply. */
 export function adminDelivered(binding: AdminBinding, result: AdminResult) {
   if (sent.get(binding) !== "processing") return
   adminProgress(binding, result.presentation?.kind === "clarification" ? "clarification" : "completed")

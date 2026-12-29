@@ -1,6 +1,3 @@
-/** No worker exists during preparation. The normal scheduler keeps trying.
- * Record each idle interval once and retire legacy model wakes without acting
- * on their prose. Never touch a pending action or an actual owner question. */
 import { get, save } from "../store.ts"
 import type { Quest, QuestHelpCase } from "../types.ts"
 import { closeWakeNote, wakeNoteId } from "./shared.ts"

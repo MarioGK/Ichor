@@ -3,7 +3,6 @@ import type { PlaceFn } from "../places.ts"
 import { ProofEntry } from "./fight.tsx"
 
 export function taskEvidence({ checked, notes }: Pick<Task, "checked" | "notes">): string[] {
-  // Compare trimmed text but keep the original indentation and line breaks for ProofEntry.
   const entries = checked?.trim() ? [checked] : []
   const seen = new Set<string>()
   for (const note of notes ?? []) {

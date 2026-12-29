@@ -1,5 +1,3 @@
-/** Greeting and updates share one queue state. The grace period delays only the
- * visible warning. Neither a quick retry nor a new connection implies success. */
 export type StoreStatus = { kind: string; ok: boolean; checking?: true; why?: string }
 const grace = 3_000
 const clock = {
@@ -31,7 +29,7 @@ export function createStoreStatus(time = clock) {
         const clear = time.alarm(deadline - now, () => {
           if (clear !== cancel) return
           cancel = undefined
-          observe(current) // A timer can fire early.
+          observe(current)
         })
         cancel = clear
       }

@@ -1,4 +1,3 @@
-/** The owner's dictionary loads only in Voice. Unsubmitted edits stay in this tab's memory. */
 import { useState, type FormEvent } from "react"
 import { looksSecret } from "../../secret.ts"
 import { fold, type Word } from "../../words.ts"

@@ -40,7 +40,6 @@ function splitPartAnswers(answer: string, count: number): string[] | undefined {
   return undefined
 }
 
-/** Formats the exact answer text sent into the agent's thread (pairing each question with its own answer when available). */
 export function formatAnswerForAgent(question: KeptQuestion, steerBlock?: string): string {
   const answer = question.answer ?? ""
   let base: string

@@ -1,7 +1,3 @@
-/**
- * Compact live progress list shown directly above the God chat composer.
- * Tracks only the signed-in sender's pending messages without duplicating question forms.
- */
 import { useState } from "react"
 import type { Message, Project, Quest } from "../../../types.ts"
 import { OutboxCites } from "../../cite.tsx"
@@ -204,7 +200,6 @@ export type MessageProgressListProps = {
   guest: boolean
   onEdit: (m: OutboxItem) => void
   onOpenQuestion?: (messageId: string) => void
-  /** When false (default in God chat), completed entries are removed at their terminal stage. */
   showRecent?: boolean
 }
 

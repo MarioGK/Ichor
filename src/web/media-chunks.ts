@@ -1,9 +1,3 @@
-/**
- * On-demand dynamic loaders for the heavy media chunks (picture viewer, drawing surface,
- * photo preparation, video stills/sound, resumable upload), with a network-scaled time limit
- * so a stalled part never hangs (and slow 3G doesn't abort prematurely), plus quiet idle prefetch
- * only on fast, visible, non-constrained connections.
- */
 import { shouldPrefetch, slowNetworkScale } from "./net-budget.ts"
 
 export type PictureModule = typeof import("./picture.tsx")
@@ -57,7 +51,6 @@ function makeLoader<T>(load: () => Promise<T>) {
               cached = val as T
               resolve(val as T)
             } else {
-              // Never cache a failed or timed-out load; bump `tries` so "Try again" bypasses any stuck/poisoned ES module map entry.
               tries++
               reject(val)
             }
@@ -111,10 +104,6 @@ function waitIdle(delayMs: number): Promise<void> {
 
 let prefetchStarted = false
 
-/**
- * Quietly fetches the lazy media chunks once the page has finished loading and is idle,
- * unless the browser asks to save data or is offline. Failures are ignored silently.
- */
 export function scheduleMediaPrefetch() {
   if (prefetchStarted || typeof window === "undefined") return
   prefetchStarted = true

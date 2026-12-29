@@ -15,12 +15,9 @@ type GodTurn = NonNullable<ReturnType<typeof takeAdminTurn>> & { source: "god"; 
 type PageTurn = Pick<GodTurn, "me" | "project" | "role" | "revision" | "socket" | "device" | "expires" | "turn"> & {
   source: "human"; audience: "private"; quest?: undefined; running: () => boolean
 }
-// No model-supplied source, role or grant is accepted here.
 const turns = new WeakMap<AdminBinding, GodTurn | PageTurn>()
 function deny(): never { throw Error("Control unavailable.") }
 
-/** The server transport takes the accepted Run object once and keeps the
- * resulting handle in its own closure. Neither is a tool argument. */
 export function bindAdminTurn(run: Run): AdminBinding {
   const request = takeAdminTurn(run)
   if (!request) deny()
@@ -30,8 +27,6 @@ export function bindAdminTurn(run: Run): AdminBinding {
   return binding
 }
 
-/** Private UI requests have no model-supplied turn. The origin must already be
- * registered by the authenticated page upgrade. This never upgrades a God turn. */
 export function bindAdminPage(socket: object, me: Me, project: string, running: () => boolean): AdminBinding {
   const device = adminDevice(socket, me), role = projectRole(me, project)
   const p = get("project", project)
@@ -80,7 +75,6 @@ export function resolveAdmin(binding: AdminBinding): Context {
   const grant = policyGrant(binding)
   if (grant) return policyContext(grant.policy)
   const { me, project, quest, audience, socket } = active(binding)
-  // Previously issued contexts must also lose access when the turn ends.
   return context(me, { project, quest, audience }, socket, () => active(binding))
 }
 
@@ -88,7 +82,6 @@ export function endAdminTurn(binding: AdminBinding) {
   turns.delete(binding)
 }
 
-/** Never use a tool argument or the operation id to identify an outbox row. */
 export function adminSubmission(binding: AdminBinding) {
   const { socket, project } = active(binding)
   const t = turns.get(binding)!

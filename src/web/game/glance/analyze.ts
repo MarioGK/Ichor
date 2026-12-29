@@ -1,4 +1,3 @@
-// --- Fast single-pass O(E + T) quest analysis ---
 import { inferCause } from "../../../history.ts"
 import type { Quest, Task, WaitCause } from "../../../types.ts"
 import {
@@ -18,10 +17,6 @@ import {
 } from "./analyze-runs.ts"
 import { EMPTY_NUMS, sameArray, TIME_BUCKET_MS } from "./shared.ts"
 
-/**
- * Single-pass O(E + T) quest timeline analyzer matching src/history.ts and src/status.ts semantics
- * without quadratic array slicing.
- */
 function analyzeQuest(q: Quest, qTasks: readonly Task[], now: number): QuestAnalysis {
   const rawEv = q.events ?? []
   const events = isSortedEvents(rawEv) ? rawEv : [...rawEv].sort((a, b) => a.at - b.at)
@@ -377,6 +372,5 @@ export function getAnalysis(q: Quest, qTasks: readonly Task[], now: number): Que
   return value
 }
 
-/** The Angel passed it in the first round and nothing came back. The one meaning of "first try" on every page. */
 export const passedFirstTry = (q: Pick<Quest, "round" | "events">) =>
   (q.round || 1) <= 1 && !(q.events ?? []).some(e => e.what === "back")

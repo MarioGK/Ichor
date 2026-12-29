@@ -1,5 +1,3 @@
-/** HTTP response helpers and handlers for `/changes/<questId>/<view>/{file,text,image}` sub-routes. */
-
 import { randomBytes } from "node:crypto"
 import { gitRead } from "../git.ts"
 import { sniff } from "../media.ts"
@@ -40,8 +38,6 @@ import {
   type FileEntry,
   type MarkData,
 } from "./types.ts"
-
-// --- Response helpers ---
 
 export const jsonRes = (data: unknown, status = 200, headers: Record<string, string> = NO_STORE) =>
   Response.json(data, { status, headers })

@@ -1,9 +1,3 @@
-/**
- * Pure everyday-work savings comparison across base models in measured time (milliseconds).
- * Compares each DeepSeek base model separately against each non-DeepSeek base model,
- * including full handoff and repair duration on the initial model's side.
- * Runs in the browser and on the server.
- */
 import { MIN_TASKS, type EverydaySample } from "./model-history.ts"
 import { makerOf } from "./model-list.ts"
 import { splitModel } from "./model-words.ts"
@@ -16,7 +10,6 @@ export type SavingComparison = {
   cheapCount: number
   otherCount: number
   firstSavingMs: number
-  /** Extra repair and handoff time per task for DeepSeek. Negative means less time. */
   repairMs: number
   netSavingMs: number
   verdict: SavingVerdict
@@ -102,10 +95,6 @@ function classify(
   return "slower"
 }
 
-/**
- * Compares each actual DeepSeek base model separately against each non-DeepSeek base model
- * using deduplicated, complete, non-contradictory everyday samples.
- */
 export function compareEveryday(samples: readonly EverydaySample[]): SavingComparison[] {
   if (!Array.isArray(samples) || samples.length === 0) return []
 
@@ -144,7 +133,6 @@ export function compareEveryday(samples: readonly EverydaySample[]): SavingCompa
   const out: SavingComparison[] = []
   for (const [cheap, cb] of cheapBuckets) {
     for (const [other, ob] of otherBuckets) {
-      // Subtract on a common denominator so equal fractional milliseconds cancel before division.
       const saving = (field: "sumFirstMs" | "sumRepairMs" | "sumTotalMs") =>
         (ob[field] * cb.count - cb[field] * ob.count) / (cb.count * ob.count)
       const firstSavingMs = cleanZero(saving("sumFirstMs"))

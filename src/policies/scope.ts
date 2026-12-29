@@ -3,8 +3,6 @@ import { requireAdmin, validId } from "../admin/input.ts"
 import { privateTable } from "../private-store.ts"
 import { get } from "../store.ts"
 
-// The immutable draft identifies the ledger's owner. The store independently
-// checks every event against this scope, including review and authorization.
 type Root = { actor: string; project: string; id: string; slot: number; kind: string }
 const roots = privateTable<Root>("policy_events")
 export function policyIds() {

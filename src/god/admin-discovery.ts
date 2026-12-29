@@ -1,12 +1,9 @@
-// Keep the ordinary God queue independent of registry initialization. The
-// action domain itself imports shared chat, including prompt construction.
 import { policyCandidate } from "./admin-policy-intent.ts"
 import { voiceAddition } from "../voice-vocabulary.ts"
 
 const coding = /^(?:(?:can|could|would) you (?:please )?)?(?:build|implement|fix|redesign|test|write|create (?:a )?quest|remind|schedule|reschedule|(?:add|edit|update|move|drop) (?:a |the |my )?to-?do)\b/i
 const productDefault = /\b(?:by default|opt[- ]?out|opt[- ]?in)\b/i
 const topic = /\b(?:fallback|backup models?|quota|switch(?:ing)? models?|model switching|inbox priority|workspace|branch|settings?|preferences?|sounds?|volume|loudness|texto|letras?|fonte|ramo|sons?|reading|font|letters|effects|enter key|voice playback|project owner|promote|demote|(?:setting|order|move|control)\.[\w.-]+)\b/i
-// Explicit existing controls only. Creating or editing a wish stays on its usual path.
 const existingControl = /^(?:please +)?(?:set|change|clear|remove|pause|resume|enable|disable|turn on|turn off) (?:the )?(?:(?:existing|saved|built-in) (?:schedule|habit|routine|recurring wish)|(?:reminder|trigger) (?:for|on) (?:the |my )?(?:existing |open )?to-?do)\b/i
 const namedAction = /^(?:please +)?(?:retry|prioritize|start|put|try|make a follow-up|create a follow-up|use|replace|star|unstar|favorite|unfavorite|clear|remove) .*(?:\bquest\b|#\d|\b(?:workers|servers|alternatives|models?)\b|[\w.-]+\/)/i
 export function adminCandidate(text: string) {
@@ -25,7 +22,6 @@ export function adminCandidate(text: string) {
 }
 
 const typedTopic = /\b(?:models?|repository|repositories|live version|quiet hours?|care at night|night care|nightly care|notifications?|rental key)\b/i
-// Detect two different instructions without handing either fragment to a writer.
 const join = /(?:[,;.!\n]|\b(?:and|then|also|plus)\b)\s*(?:please\s+)?/i
 const work = /^(?:build|implement|fix|redesign|test|write|deploy|create (?:a )?quest)\b/i
 const change = /^(?:set|change|turn|enable|disable|mute|unmute|switch|rename|pause|resume|use|star|unstar)\b/i
@@ -35,8 +31,6 @@ export function mixedRequest(text: string) {
     parts.some(part => voiceAddition.test(part.trim()) || change.test(part) && (topic.test(part) || typedTopic.test(part)))
 }
 
-// A proposal needs a single, unambiguous subject in the current message.
-// These are discovery hints, not authority to write or to select a target.
 const subjects = [
   ["setting.ichor.look.read", /\b(?:text|font|letters|reading size|letras?|texto|fonte)\b/i],
   ["setting.ichor.look.volume", /\b(?:volume|loudness)\b/i],

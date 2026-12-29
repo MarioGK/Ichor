@@ -1,4 +1,3 @@
-/** Step 4: the Angel tries it. */
 import { closeQuestions, hear, unheard, wordsTotal } from "../ask.ts"
 import { HOUR, replacedWhy } from "../clock.ts"
 import { FLASH_BRANCH, FLASH_REVIEW_MINUTES, canResumeReview, flashFinishPrompt } from "../angel-review.ts"
@@ -71,8 +70,6 @@ export function providerFailureDetail(l: Pick<t3.Look, "state" | "diagnostic" | 
   return safe || undefined
 }
 
-// Wish 1 is the goal. A verdict about the goal cannot stand in for an
-// observation on each of the source excerpts that follow it.
 export function groupedEvidence(raw: unknown, count: number) {
   if (!Array.isArray(raw)) return false
   const rows = raw.slice(0, FINDINGS_MAX)
@@ -133,7 +130,6 @@ async function judgeStep(p: Project, q: Kept) {
   const initial = current()
   if (!initial) return
   q = initial
-  // A finished quest that clashes with main is tried on its own version while it waits. When the Angel has passed it, it waits for its turn.
   if (q.unjoin && !testing.has(q.id)) {
     const back = await git(p, `git push -q -f origin "origin/$B:refs/heads/$B-was"
 git cat-file -e "$BEFORE^{commit}" 2>/dev/null || git fetch -q origin "$BEFORE"
@@ -174,7 +170,7 @@ git push -q -f origin "$BEFORE:refs/heads/$B"`, { B: branchOf(q), BEFORE: q.unjo
   if (ichor && (invalid || q.short || (q.judge ? !currentReview(q) : q.provedCommit !== undefined && !candidate(q)))) {
     const why = "The Angel needs current TypeScript proof and a fresh review."
     const keep = !invalid && !q.short && refreshGroup(q)
-    if (keep && !q.judge) return // testTick refreshes only the compiler, retaining the Angel wait.
+    if (keep && !q.judge) return
     const active = reviewOf(q)
     const ended = active && !active.over ? endReview(active, why) : undefined
     const reset = keep ? move(q, { judge: undefined, passed: undefined, ...(ended && { review: ended.review }) }) :
@@ -188,7 +184,6 @@ git push -q -f origin "$BEFORE:refs/heads/$B"`, { B: branchOf(q), BEFORE: q.unjo
     }
     return
   }
-  // The Angel had passed it before the short helper check went away. The test before going live takes its place.
   if (q.short && pendingRefinement(p, q)) return
   if (q.short && q.short.by && q.judge && !q.judge.ended && q.judge.thread !== q.short.by.thread) void halt(q.judge)
   if (q.short) return void move(q, { state: "pushing", judge: q.short.by ?? q.judge, short: undefined, why: undefined }, ...closeWait(q), { what: "pushing" })
@@ -233,8 +228,6 @@ git push -q -f origin "$BEFORE:refs/heads/$B"`, { B: branchOf(q), BEFORE: q.unjo
         cur = stored
       }
     } else if (!cur.commit) {
-      // One quest = one branch: test and review the quest's own branch directly without re-joining main.
-      // Main movement is reconciled at landing (land.ts) after the Angel passes.
       const cars = early ? [] : riding(cur)
       if (!cars.length) {
         const own = await git(p, `head=$(git rev-parse "origin/$B")
@@ -262,7 +255,6 @@ fi`, { B, ...(cur.small && { SMALL: "1" }) })
         if (!stored) return
         cur = stored
       } else {
-        // Explicit conflict-resolution train: join riders onto the lead branch once.
         stepEvent(cur, "join")
         const m = await git(p, `git checkout -q -B judge "origin/$B"
 onto=$(git rev-parse "origin/$MAIN")
@@ -325,9 +317,8 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
       cur = checked
     }
     if (cur.provedCommit !== cur.commit) {
-      if (ichor) return // Even an empty plan waits for the workshop.
+      if (ichor) return
       const plan = collectQuestProofs(tasksOf(cur), cur.proofs, cur.scope)
-      // The next free workshop takes it, together with other quests that are ready.
       if (plan.runWants.length) return
       const proven = move(cur, { ...(plan.entries.length && { proofs: mergeQuestProofs(plan) }), provedCommit: cur.commit, tested: undefined })
       if (!proven) return
@@ -340,7 +331,7 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     const checked = ichor ? candidate(beforeJudge) : undefined
     if (ichor && (!checked || !protectedReview())) return
     const starts = (beforeJudge.starts ?? 0) + 1
-    if (blockerWaits(p, beforeJudge)) return // seraphTick sends it to repair.
+    if (blockerWaits(p, beforeJudge)) return
     const opened = await openReview(p, beforeJudge)
     if (!current() || current()!.judge || !protectedReview()) return
     let reserved = false
@@ -353,12 +344,9 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
       reviewGuard: ichor ? canStart : undefined,
       base: reviewBase(p, beforeJudge),
       media: beforeJudge.media, noteText: (beforeJudge.words ?? []).join("\n"), forceWords: !!beforeJudge.soundFailed?.judge,
-      // Build the prompt after placement so quest choices and stand-ins get their own review format.
       review: async model => {
         const flash = isFlash(model)
         const proofs = await reviewProofs(p, beforeJudge, flash)
-        // Reserve the branch before submission. After a crash T3 can otherwise
-        // rediscover an earlier thread by title and branch alone.
         const cur = current()
         if (ichor && flash && cur?.state === "judging" && !cur.judge && cur.starts === beforeJudge.starts &&
             candidate(cur) === checked && protectedReview()) {
@@ -392,7 +380,6 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     return
   }
   groupReview(q, q.judge)
-  // It is done with its part. The verdict waits for the evidence of every check.
   const turn = leadStep(p, q)
   if (turn === "wait") return
   if (turn === "ask") {
@@ -410,7 +397,6 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
   const flash = isFlash(r.model)
   if (l.state === "busy") {
     const cur = l.link && l.link !== r.link ? save("quest", { ...now, judge: { ...r, link: l.link } }) as Kept : now
-    // Its time begins anew once the question has arrived.
     if (sending.has(r.thread)) return
     const finalLook = cur.small || !!verdictOf(p, cur, r) || (flash && (!!cur.passed || narrowReview(cur, prompts.wishesOf(cur), isMultiRepoQuest(p, tasksOf(cur), cur))))
     const nudgeAt = finalLook ? HOUR.look : flash ? FLASH_REVIEW_MINUTES * 60_000 : undefined
@@ -423,9 +409,7 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
       return
     }
     const replaceAt = nudgeAt ? 2 * nudgeAt : HOUR.angel
-    // Sending the nudge starts a fresh interval for the same thread.
     const overMs = elapsed - (nudgeAt ?? HOUR.angel)
-    // A Flash review has a short, known budget, so each one that hangs counts as an attempt on this commit. Any other Angel is replaced once.
     if ((flash || !cur.slow?.judge) && overMs > 0 && clockMayReplace(cur, "judge", r, overMs)) {
       const why = replacedWhy("judge", replaceAt)
       if (flash) {
@@ -459,7 +443,6 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
   const review = liveReview(p, now), final = verdictOf(p, now, r)
   if (review && !final) {
     const own = flash ? flashFindings(a) : [...readRawFindings(a), ...readMissingAsked(a.asked)]
-    // A blocker is repaired at once. Anything else is only its part.
     if (a.passed && own && !own.some(f => f.weight === "must")) {
       if (partDone(p, now, r, a) || !liveReview(p, fresh(now) ?? now)) return
       return unusable(now, "judge", r, l, "The Angel gave no usable answer for its part")
@@ -469,13 +452,11 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
   if (open) return unusable(now, "judge", r, l, `The Angel gave no complete verdict: ${open}`)
   const gone = readGone(a.gone)
   let rawFindings = flash ? flashFindings(a) : [...readRawFindings(a), ...readMissingAsked(a.asked)]
-  // What Seraphim noted for later is kept with the verdict.
   if (final && a.passed) rawFindings?.push(...final.checks.flatMap(c => c.answer && c.run ? checkFindings(c.answer, c.run.model).filter(f => f.weight === "later") : []))
   if (!rawFindings) return unusable(now, "judge", r, l, "The Angel gave an incomplete wish or a blocker without an observed failure")
   let applied = applyFindings(now.findings, rawFindings, now.round, gone, true)
   if (!applied.musts.length && !a.passed && !rawFindings.length) {
     if (flash) return unusable(now, "judge", r, l, "The Angel rejected the change without identifying a material failure")
-    // Some say why only in their notes: that is what has to be repaired.
     const why = clean(texts(a.notes, FINDINGS_MAX, FINDING_MAX).join("\n"), FINDING_MAX)
     rawFindings = [{ text: why || "The Angel did not say why.", weight: "must" }]
     applied = applyFindings(now.findings, rawFindings, now.round, gone, true)
@@ -495,7 +476,6 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
         return unusable(now, "judge", r, l, `The Angel passed without saying whether earlier blockers ${missing.map(f => `#${f.n}`).join(", ")} are repaired`)
       }
     }
-    // Flash can provide useful proof in evidence without filling out every optional field.
     if (!flash && hasLater && !askedUsable(a.asked, wishes)) return unusable(now, "judge", r, l, "The Angel gave no usable check of what was asked")
   }
   const judge = over(r, l.link)
@@ -510,7 +490,6 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     if (now.small && now.round >= 2) {
       return void leaveLane(now, `Second quick look still found problems: ${applied.musts.map(m => m.text).join("; ")}`, lastTryBranch(now))
     }
-    // An earlier blocker that nobody spoke of stays open for the next Angel.
     if (flash) for (const f of unansweredBlockers(a, openBlockers(now))) for (const x of applied.findings) if (x.n === f.n) x.open = true
     await sendBack(p, now, applied, judge, asked, after => {
       const baseSeen = reviewed(after, wishes, asked)
@@ -552,14 +531,12 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     takenShots = await fetchBounded(pictures(judge, p.id, judgeShots, shotsRoom), [])
   }
   const after = current()
-  // A report can arrive while pictures are fetched. Keep this Angel available to read it.
   if (after?.state === "judging" && unchanged(after.judge, r) && (unheard(after, after.judge).length || pendingRefinement(p, after))) return
   if (!protectedReview() || get("project", q.project)?.archived || after?.state !== "judging" || !after.judge || !unchanged(after.judge, r) || (ichor && !currentReview(after, r))) return
   void settle(judge)
   const oldPair = (after.shots ?? []).filter(s => !!s.pair)
   const existingShots = (after.shots ?? []).filter(s => !s.pair)
   const left = angelRoom(existingShots)
-  // Passed before and only joined since: what was seen then still holds, also when this short look says nothing new about it.
   const pair = takenPair.length === 2 ? takenPair : after.passed ? oldPair : []
   const keptPair = left >= 2 ? pair : []
   const addedShots = left - keptPair.length > 0
@@ -586,7 +563,6 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
   }
   const ev: Event[] = [{ what: "passed", n: after.round, server: judge.server, model: judge.model }, ...(after.clash ? [] : p.push === "alone" ? [{ what: "pushing" as const }] : [])]
   const next = move(after, { built, customers, look, evidence: final ? [...evidence, ...checkEvidence(final, a)].slice(0, 20) : evidence, ...(review && { review: { ...reviewOf(after)!, over: true } }), ...(asked && { asked }), ...shotsUpdate, ...(proofs && { proofs }), ...(applied.findings.length && { findings: applied.findings }), left: undefined, learned, ...(after.godNote?.step === "judge" && { godNote: undefined }), passed: after.commit, reviewed: reviewed(after, wishes, asked), ...(passedRepos && { repos: passedRepos }), tries: 0, why: undefined,
-    // Passed on its own version: now it waits for its turn, is joined once, and the Angel looks only at the join.
     ...(after.clash ? { state: "judging" as const, judge: undefined, commit: undefined, provedCommit: undefined, tested: undefined, trying: undefined } : { judge, state: p.push === "alone" ? "pushing" as const : "push?" as const }) }, ...ev)
   if (next) wakeEngine()
   if (next?.state === "push?") {

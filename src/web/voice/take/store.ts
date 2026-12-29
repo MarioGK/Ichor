@@ -1,7 +1,3 @@
-/**
- * In-memory store, cross-tab Web Locks, quota tracking, snapshot builder,
- * notification bus, and IndexedDB metadata persistence for voice takes.
- */
 import { holds } from "../../live.ts"
 import { isMemoryOnly, MEMORY_ONLY_NOTE, saveTake, type StoredPiece, type StoredTake } from "../keep.ts"
 import { trimOverlap } from "../seam.ts"
@@ -38,10 +34,6 @@ export const state = {
   recovering429: false,
   globalRetryUntil: 0,
   retryTimer: undefined as ReturnType<typeof setTimeout> | undefined,
-  /**
-   * Set from an answer with used: true until a real piece succeeds again. Nothing is asked before
-   * this time, whatever the network or the page do, and it is kept so that a reload knows it too.
-   */
   usedUntil: readUsedUntil(),
   usedSince: 0,
   globalListenersAttached: false,
@@ -56,8 +48,6 @@ export function onNotify(fn: () => void): () => void {
   notifyHooks.add(fn)
   return () => { notifyHooks.delete(fn) }
 }
-
-// --- Cross-tab Web Locks ---
 
 export function holdTabLock(takeId: string) {
   if (state.tabLocks.has(takeId)) return
@@ -95,8 +85,6 @@ export async function isLockedByOtherTab(takeId: string): Promise<boolean> {
   }
 }
 
-// --- Quota state ---
-
 export function setUsedUntil(at: number) {
   state.usedUntil = at
   try {
@@ -112,7 +100,6 @@ export function quotaUsed(retrySec: number) {
   setUsedUntil(Math.max(state.usedUntil, state.usedSince + Math.min(QUOTA_MOST_MS, (retrySec > 0 ? retrySec : 60) * 1000)))
 }
 
-/** A real piece succeeded. An answer to a request from before the refusal says nothing about now. */
 export function quotaBack(sentAt: number) {
   if (!state.usedUntil || sentAt < state.usedSince) return
   for (const rec of state.takes.values()) {
@@ -121,7 +108,6 @@ export function quotaBack(sentAt: number) {
   setUsedUntil(0)
 }
 
-// Prevent live.ts from auto-reloading the page during a recording, upload, or memory-only take.
 holds.add(() => {
   if (state.active) return true
   for (const t of state.takes.values()) {
@@ -130,8 +116,6 @@ holds.add(() => {
   }
   return false
 })
-
-// --- Level, snapshots, notify, persistence ---
 
 export function emitLevel(loudness: number) {
   const v = loudness <= 0 ? 0 : loudness >= 1 ? 1 : loudness
@@ -157,7 +141,6 @@ export function buildSnapshot(rec: TakeRecord): Voice {
           })
         }
       }
-      // Hold subsequent pieces until this earlier piece settles so texts stay strictly in speaking order.
       return finalizeSnapshot(rec, parts)
     }
     if (p.rawText?.trim()) {
@@ -173,7 +156,6 @@ export function buildSnapshot(rec: TakeRecord): Voice {
     }
   }
 
-  // All cut pieces so far are done: append live early preview of the currently active utterance if any.
   if (rec.early && rec.early.n >= sorted.length && rec.early.text.trim()) {
     const trimmed = trimOverlap(prevRaw, rec.early.text, rec.early.overlapped)
     if (trimmed) {
@@ -264,8 +246,6 @@ export async function persistTakeMeta(rec: TakeRecord): Promise<void> {
     touch(rec)
   }
 }
-
-// --- Selectors & subscription ---
 
 export function getVoiceForField(field: string, person?: string): Voice | undefined {
   if (state.active && state.active.rec.field === field && (!person || state.active.rec.person === person)) return state.active.rec.snapshot

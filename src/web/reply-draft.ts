@@ -2,15 +2,11 @@ import { hide } from "../secret.ts"
 import { liveSnapshot } from "./live.ts"
 import { parseDraftReply, type DraftReply } from "./outbox.ts"
 
-// The local owner keeps the original question, tray and citation keys.
-// Other sign-ins (including a second owner login) never inherit those keys.
 export function readerKey(id: string, reader = liveSnapshot().me?.id): string {
   if (reader === "owner" || (!reader && typeof window === "undefined")) return id
   return JSON.stringify([reader, id])
 }
 
-// Write words and destination together. A partial storage write must never
-// leave today's text paired with yesterday's reply target.
 export function readReplyDraft(chat: string, reader: string | undefined, privateChat: boolean) {
   if (!reader) return { text: "" }
   function targetOf(raw: unknown) {
@@ -41,7 +37,6 @@ export function saveReplyDraft(chat: string, reader: string | undefined, text: s
   const key = replyKey(reader, chat)
   try {
     const legacy = readerKey(chat, reader)
-    // Keep an empty record if it shadows a legacy draft, including after Send.
     if (!text && !re && !(localStorage.getItem(`reply ${legacy}`) || localStorage.getItem(`draft ${legacy}`))) {
       localStorage.removeItem(key)
       return

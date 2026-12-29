@@ -1,7 +1,3 @@
-/**
- * Lazy pack p14 (10 jury-approved beings) — approved from origin/art/leaders-c.
- */
-
 import type { BeingPack } from "../types.ts"
 import hunch from "../portraits/hunch.png" with { type: "dataurl" }
 import lector from "../portraits/lector.png" with { type: "dataurl" }

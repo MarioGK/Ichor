@@ -1,9 +1,6 @@
 import { scrubEngineText } from "../owner-view.ts"
-/** Shared constants, timings, internal stored extensions, and tiny pure helpers for agent transcripts. */
 import { hide } from "../secret.ts"
 import type { AgentRun, GodTurn } from "../types.ts"
-
-// --- Limits and replaceable timings ---
 
 export const MAX_AGENTS = 120
 export const MAX_TURNS = 40
@@ -26,21 +23,14 @@ export const agentsTiming = {
   retryWaits: [5_000, 15_000, 45_000, 120_000, 300_000, 900_000],
 }
 
-// --- Internal stored extensions on AgentRun / GodTurn (never sent to browsers) ---
-
 export type KeptAgent = AgentRun & {
-  /** Short hashes of owner-written texts sent through agent.say, used to classify `who: "owner"`. */
   said?: string[]
-  /** Processed agent.say ids for idempotency across resends and restarts. */
   saidIds?: string[]
-  /** Timestamp when the transcript was last written. */
   capturedAt?: number
-  /** True once the server confirmed the thread is gone, so retries stop. */
   missing?: boolean
 }
 
 export type KeptTurn = GodTurn & {
-  /** Thread turn ordinal (`ordinal:N`) captured for this God turn. */
   ordinal?: number
   capturedAt?: number
   missing?: boolean
@@ -69,8 +59,6 @@ export type StoredTranscript = {
   pendingRequestCount?: number
   question?: AgentQuestion
 }
-
-// --- Tiny pure text helpers ---
 
 export const textHash = (s: string) => Bun.hash(s.trim()).toString(36)
 export const plainWhy = (why?: string) => why ? scrubEngineText(hide(why).replace(/\s+/g, " ").trim()).slice(0, 240) || undefined : undefined

@@ -22,7 +22,6 @@ export type AdminItem = {
   undo: boolean
 }
 
-/** Private receipt only. No context, authorizing token, journal revision or inverse. */
 export type AdminResult = {
   presentation?: {
     workspaceName?: string

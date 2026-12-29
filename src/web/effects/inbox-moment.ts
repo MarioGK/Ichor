@@ -1,8 +1,3 @@
-/**
- * Inbox offscreen moment presenter for wound, back and stuck events.
- * Owns its local FIFO queue, responsive non-overlapping geometry, lazy canvas
- * drawing, paired high-contrast caption, reading-time clock and full cleanup.
- */
 import { onLive } from "../live.ts"
 import { inboxAccess } from "./inbox-routing.ts"
 import { IMPACT_COLORS } from "./palette.ts"
@@ -25,17 +20,11 @@ export type InboxSafeInsets = {
 }
 
 export type InboxLayoutInput = {
-  /** Visual viewport rectangle in CSS pixels (including offsetLeft / offsetTop). */
   viewport: InboxRect
-  /** Safe-area insets (notch, home indicator, rounded corners) in CSS pixels. */
   safe: InboxSafeInsets
-  /** Occupied regions to keep clear (tabbar, nav, editor, headers, caption bar, dialogs). */
   occupied: readonly InboxRect[]
-  /** Optional Inbox content column rect so desktop can prefer free side space. */
   content?: InboxRect
-  /** Returns wrapped caption box dimensions for a given maximum width. */
   measureText: (maxWidth: number) => { width: number; height: number }
-  /** Current visual strength setting. */
   strength: Strength
 }
 
@@ -44,17 +33,11 @@ export type InboxPlacementMode = "beside" | "band-bottom" | "band-top" | "text-o
 export type InboxPlacement = {
   mode: InboxPlacementMode
   axis: "row" | "column"
-  /** Safe viewport bounds after applying safe-area insets and outer padding. */
   container: InboxRect
-  /** Canvas rect for artwork, or null when deferred due to constrained space or strength="none". */
   art: InboxRect | null
-  /** Wrapped text rect for state + quest + title + explanation, or null for strength="none". */
   caption: InboxRect | null
-  /** Combined non-overlapping region around art and caption. */
   region: InboxRect | null
-  /** Responsive scale derived from both available axes. */
   scale: number
-  /** Pixel gap between artwork and caption (0 when either is absent). */
   gap: number
 }
 
@@ -159,10 +142,6 @@ function clampRect(r: InboxRect, bounds: InboxRect): InboxRect {
   }
 }
 
-/**
- * Pure vertical free-interval splitter for a given horizontal span [left, right].
- * Excludes occupied rects that horizontally overlap [left, right].
- */
 function freeVerticalBands(
   left: number,
   right: number,
@@ -262,12 +241,6 @@ function horizontalFreeSpan(container: InboxRect, occupied: readonly InboxRect[]
   return { left: Math.round(left), right: Math.round(right) }
 }
 
-/**
- * Deterministic placement planner for Inbox offscreen moments.
- * Prefers free side gutter space on wide desktops, otherwise a clear bottom or
- * top band sized from both available axes. When space is constrained, keeps
- * readable wrapping text and defers artwork (`art: null`).
- */
 export function planInboxPlacement(input: InboxLayoutInput): InboxPlacement {
   const { viewport, safe, occupied, content, measureText, strength } = input
   const rawLeft = viewport.x + safe.left + PAD
@@ -316,7 +289,6 @@ export function planInboxPlacement(input: InboxLayoutInput): InboxPlacement {
 
   const factor = STRENGTH_SCALE[strength]
 
-  // 1. Try free side gutter beside the Inbox content column (desktop).
   if (content) {
     const gutters: { left: number; right: number; side: "right" | "left" }[] = [
       { left: content.x + content.width + GAP, right, side: "right" },
@@ -368,7 +340,6 @@ export function planInboxPlacement(input: InboxLayoutInput): InboxPlacement {
     }
   }
 
-  // 2. Try horizontal safe bands inside the container (bottom preferred so top stays calm).
   const bands = freeVerticalBands(left, right, top, bottom, occupied)
   const orderedBands = bands
     .map(([bt, bb]) => ({ bt, bb, h: bb - bt, anchor: bb >= (top + bottom) / 2 ? "band-bottom" as const : "band-top" as const }))
@@ -380,7 +351,6 @@ export function planInboxPlacement(input: InboxLayoutInput): InboxPlacement {
   for (const band of orderedBands) {
     const availW = container.width
     const availH = band.h
-    // Wide viewport: row layout pairs large artwork beside readable wrapping caption.
     if (availW >= 560) {
       const targetArtW = Math.floor(clamp(availW * 0.28 * factor, 180, Math.min(360 * factor, availW * 0.44)))
       const capMaxW = Math.min(520, availW - targetArtW - GAP)
@@ -428,7 +398,6 @@ export function planInboxPlacement(input: InboxLayoutInput): InboxPlacement {
       }
     }
 
-    // Phone / narrow width: column layout gives full width to BOTH distinctive art and wrapping text.
     const capMaxW = availW
     const measured = measureText(capMaxW)
     const textH = Math.ceil(measured.height)
@@ -469,8 +438,6 @@ export function planInboxPlacement(input: InboxLayoutInput): InboxPlacement {
     }
   }
 
-  // 3. Constrained space: keep readable wrapping text only when a clear band fits;
-  // otherwise defer until safe rather than painting over Inbox content.
   const caption = bestTextOnly(container, occupied, measureText)
   if (!caption) {
     return {
@@ -496,10 +463,6 @@ export function planInboxPlacement(input: InboxLayoutInput): InboxPlacement {
   }
 }
 
-/**
- * Deterministic text size estimator used by tests when no DOM measurement is available.
- * Approximates wrapping at ~7.6px per character and 18.5px per line plus padding.
- */
 export function estimateCaptionSize(state: string, caption: string, maxWidth: number): { width: number; height: number } {
   const usable = Math.max(88, maxWidth - 24)
   const charsPerLine = Math.max(10, Math.floor(usable / 7.4))
@@ -537,8 +500,6 @@ export function estimateCaptionSize(state: string, caption: string, maxWidth: nu
   return { width, height }
 }
 
-// --- Lazy dark-language Canvas rendering (no cardVeil, no app-wide dimming) ---
-
 function drawWoundMotif(
   c: CanvasRenderingContext2D,
   w: number,
@@ -554,10 +515,8 @@ function drawWoundMotif(
   const rx = w * 0.45
   const ry = h * 0.45
 
-  // Local arterial origin glow (no dark veil).
   halo(c, cx, cy, Math.min(w, h) * 0.56 * pulse, `rgba(237, 28, 43, ${clamp(0.36 * power, 0.22, 0.55)})`)
 
-  // Primary jagged fault + 3 branching secondary fissures sized from both axes.
   const branches: readonly [number, number][][] = [
     [
       [cx - rx, cy - ry * 0.86],
@@ -615,7 +574,6 @@ function drawWoundMotif(
     c.stroke()
   }
 
-  // Sharp shard diamond ticks radiating from fault center.
   const tickProg = out3(span(t, 0.08, len * 0.55))
   const spread = (14 + 26 * tickProg) * strokeScale
   const shards: readonly [number, number, number][] = [
@@ -657,10 +615,8 @@ function drawBackMotif(
   const cy = h / 2
   const s = clamp(Math.min(w / 220, h / 100), 0.72, 1.55)
 
-  // Local crimson flash on right origin.
   halo(c, cx + w * 0.16, cy, Math.min(w, h) * 0.5, `rgba(237, 28, 43, ${clamp(0.38 * power, 0.22, 0.55)})`)
 
-  // Fracture rays behind the return arrow.
   const rays: readonly [number, number][][] = [
     [[cx + w * 0.14, cy], [cx + w * 0.32, cy - h * 0.38], [cx + w * 0.44, cy - h * 0.26]],
     [[cx + w * 0.14, cy], [cx + w * 0.3, cy + h * 0.36], [cx + w * 0.42, cy + h * 0.42]],
@@ -690,7 +646,6 @@ function drawBackMotif(
     c.stroke()
   }
 
-  // Large, unmistakable leftward return arrow sliding cleanly left.
   const shift = lerp(w * 0.06, -w * 0.04, slide)
   const tipX = cx - w * 0.36 + shift
   const tailX = cx + w * 0.34 + shift
@@ -718,7 +673,6 @@ function drawBackMotif(
   c.strokeStyle = IMPACT_COLORS.ivory
   c.stroke()
 
-  // Trailing echo chevron on the right.
   const echoX = tailX - 20 * s
   c.beginPath()
   c.moveTo(echoX + headW * 0.45, cy - headH * 0.55)
@@ -746,11 +700,9 @@ function drawStuckMotif(
   const r = Math.max(24, baseR * (0.94 + 0.1 * Math.sin(Math.min(1, k * 1.4) * Math.PI * 0.65)))
   const s = clamp(Math.min(w / 220, h / 100), 0.72, 1.55)
 
-  // Local crimson warning halo (no dark veil, no roundRect perimeter).
   halo(c, cx, cy, r * 1.65, `rgba(212, 19, 40, ${clamp(0.36 * power + 0.16 * thump, 0.24, 0.58)})`)
 
   c.save()
-  // Flanking stall barrier bars so the ring reads wide and unmistakably halted.
   const armOuterX = w * 0.43
   const armInnerX = Math.min(armOuterX - 10, r + 14 * s)
   if (armOuterX > armInnerX) {
@@ -780,7 +732,6 @@ function drawStuckMotif(
     c.stroke()
   }
 
-  // Heavy stalled dashed outer ring.
   c.setLineDash([14 * s, 9 * s])
   c.lineDashOffset = -t * 14 * (1 - inOut(span(t, 0.1, len * 0.75)))
   c.beginPath()
@@ -793,14 +744,12 @@ function drawStuckMotif(
   c.stroke()
   c.setLineDash([])
 
-  // Crisp inner ring ticks.
   c.beginPath()
   c.arc(cx, cy, r * 0.76, 0, TAU)
   c.lineWidth = 2.2 * s
   c.strokeStyle = "rgba(255, 244, 238, 0.7)"
   c.stroke()
 
-  // Heavy crossed halt mark (X) centered inside the stalled ring.
   const arm = r * 0.48 * out3(span(t, 0.02, 0.32))
   const traceX = () => {
     c.beginPath()
@@ -844,8 +793,6 @@ function drawMotif(
   else drawStuckMotif(c, w, h, t, power)
   c.restore()
 }
-
-// --- Local queue, active presenter and strict cleanup ---
 
 const queue: QueuedMoment[] = []
 let active: ActiveInboxScene | null = null
@@ -1504,11 +1451,6 @@ function pumpNext() {
   teardownWatchingIfIdle()
 }
 
-/**
- * Shows an offscreen Inbox moment (wound, back or stuck) paired with its
- * state and explanation caption. Overlapping occurrences queue in order and
- * each stays readable alongside its recognizable artwork for durationMs.
- */
 export function showInboxMoment(
   detail: MomentDetail,
   state: string,
@@ -1536,7 +1478,6 @@ export function showInboxMoment(
   pumpNext()
 }
 
-/** Immediately ends the active Inbox moment, empties the queue and removes all listeners. */
 export function clearInboxMoments(): void {
   queue.length = 0
   if (active) {
@@ -1547,15 +1488,11 @@ export function clearInboxMoments(): void {
   teardownWatchingIfIdle()
 }
 
-// Pixel art belongs to the same foreground row as its words. Queued pictures
-// start when mounted and disappear with their caption, with no frame timers.
 export function illustrateInbox(node: HTMLElement, d: MomentDetail) {
   const canvas = document.createElement("canvas")
   canvas.width = 80
   canvas.height = 32
   canvas.setAttribute("aria-hidden", "true")
-  // Keep the destination and body from the shared caption. A finding
-  // without a state change gets its event name in the same heading slot.
   if (!node.querySelector("[data-effect-state]")) {
     const title = document.createElement("strong")
     title.textContent = MOMENT_INFO[d.name].label
@@ -1578,7 +1515,6 @@ export function illustrateInbox(node: HTMLElement, d: MomentDetail) {
   for (let side = 0; side < 2; side++) {
     c.save()
     if (side) { c.translate(80,0); c.scale(-1,1) }
-    // Stepped pinions flank the return, broken stone flanks the fracture.
     for (let i = 0; i < 6; i++) {
       const y = d.name === "back" ? 3 + 3*i : 15 - (i%3)
       const x = d.name === "back" ? 3 + 3*i : 2 + 4*i

@@ -1,6 +1,3 @@
-/**
- * Lazy-loaded quest sigil pack (catalogue + quest SVG generator) kept out of first-load kit.tsx.
- */
 import { ACT_CATALOGUE, chooseFor, subjectFor, SUBJECT_CATALOGUE } from "../sigil/catalogue.ts"
 import {
   ACT_IDS,
@@ -42,10 +39,8 @@ export function toneToSigilState(tone?: Tone, stateText?: string): SigilQuestSta
   return "building"
 }
 
-// A title appears in chat and on the board. Cache only its artwork, never its live state.
 const titleArt = new Map<string, Omit<QuestSigilSpec, "state">>()
 
-/** Picks a fitting deterministic (subject, act, ground, state) for any quest from its title/gets/id. */
 export function pickQuestSigil(q: {
   id?: string
   n?: number
@@ -56,7 +51,6 @@ export function pickQuestSigil(q: {
   subject?: SubjectId
   act?: ActId
   ground?: GroundId
-  /** What the Leader chose. It wins over what the title says. */
   sigil?: { subject: SubjectId; act: ActId; ground: GroundId }
   sigilState?: SigilQuestState
 }): QuestSigilSpec {
@@ -67,10 +61,8 @@ export function pickQuestSigil(q: {
   const title = !q.subject && !q.act && !q.ground ? q.title : undefined
   const cached = title && titleArt.get(title)
   if (cached) return { ...cached, state }
-  // Else only the title counts: every page knows it, so a quest has the same picture everywhere.
   const auto = q.subject && q.act && q.ground ? "none" : chooseFor(q.title ?? "")
   const picked = auto !== "none" ? auto : undefined
-  // Nearly every wish names the God, so that word says nothing about it.
   const hay = (q.title ?? "").toLowerCase().replace(/\bgod\b/g, "")
   const seed = hashStr(q.title || q.id || String(q.n ?? 0))
 

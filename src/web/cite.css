@@ -1,15 +1,7 @@
-/* Cited passages: floating mouse Cite button, standalone touch bar, composer chips with inline comments,
- * sent message cite cards, and CSS Custom Highlight API passage highlight.
- * Palette: black, silver, and blood red. No gold (gold is only for what waits for the owner). */
-
-/* --- Exact passage highlight (CSS Custom Highlight API) --- */
-
 ::highlight(ichor-cite) {
   background-color: color-mix(in srgb, var(--blood) 42%, transparent);
   color: var(--text);
 }
-
-/* --- Desktop floating Cite button (mouse / fine pointer only) --- */
 
 .cite-float {
   position: fixed;
@@ -49,8 +41,6 @@
   outline-offset: 2px;
 }
 
-/* --- Standalone touch Cite bar (for pages without a writing box, above bottom bar & keyboard) --- */
-
 .cite-touch-bar {
   position: fixed;
   left: max(8px, env(safe-area-inset-left));
@@ -89,7 +79,7 @@
 .cite-touch-who {
   flex: 0 1 auto;
   min-width: 0;
-  max-width: calc(50% - 3px); /* Half the header after its 6px gap. */
+  max-width: calc(50% - 3px);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -123,8 +113,6 @@
   border-color: var(--blood);
   background: color-mix(in srgb, var(--blood) 14%, var(--raise));
 }
-
-/* --- Quiet bottom bar after citing away from the chat --- */
 
 .cite-away-bar {
   position: fixed;
@@ -250,8 +238,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* --- Gone / changed cited passage banner on quest page --- */
-
 .cite-gone-banner {
   position: relative;
   display: grid;
@@ -335,13 +321,9 @@
   overflow-wrap: anywhere;
 }
 
-/* --- Hold bar Cite button (inside quest 20's HoldBar) --- */
-
 .hold-btn-cite {
   border-color: color-mix(in srgb, var(--blood) 65%, var(--seam-2));
 }
-
-/* --- Composer chips above the writing box --- */
 
 .cite-tray {
   display: flex;
@@ -525,8 +507,6 @@
   outline: none;
 }
 
-/* --- Outbox cite summary --- */
-
 .outbox-cites {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -580,8 +560,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
-/* --- Sent message cite cards (under reply line, above message text) --- */
 
 .cite-list {
   display: grid;
@@ -740,8 +718,6 @@
   overflow-wrap: anywhere;
 }
 
-/* --- Phone & touch sizing (keep composer + Send visible with open keyboard at 360px) --- */
-
 @media (max-width: 820px) {
   .gchat-msg[data-from="god"] .cite-list {
     margin-left: 0;
@@ -801,7 +777,6 @@
   }
 }
 
-/* Extra bottom room in stream ONLY while a touch selection is active so HoldBar never covers the selected text. */
 .scroller[data-touch-cite] .gchat-stream {
   padding-bottom: calc(2 * var(--tap) + var(--space-6) + var(--space-1));
 }

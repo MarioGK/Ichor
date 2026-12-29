@@ -1,9 +1,4 @@
 import { reviewed } from "../../quest-confirmation.ts"
-/**
- * Fast keyboard command & search palette:
- * Finds quests, messages, heroes (Leaders), settings, and executable moves ("pause quest 14", "open servers")
- * instantly at 0ms locally (even offline), merged with debounced server deep search for tasks/results/tavern/memory.
- */
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react"
 import type { Hit, HitKind } from "../../search.ts"
 import { parseQuestSearch, type QuestFilters, type QuestSearch } from "../../search-language.ts"
@@ -36,14 +31,6 @@ import { closeSearch, emitJump, getSearchOpen, openSearch, subscribeSearchOpen, 
 export { closeSearch, emitJump, openSearch, useJumpSeq } from "./search-state.ts"
 export { SearchTrigger } from "./search-trigger.tsx"
 import "./search.css"
-
-// ==========================================================================
-// 1. SHARED OPEN/CLOSE STATE & JUMP SIGNAL (re-exported from ./search-state.ts)
-// ==========================================================================
-
-// ==========================================================================
-// 2. RESULT TYPES, ICONS & LOCAL MATCHING
-// ==========================================================================
 
 export type SearchGroupKind = "move" | "decision" | "quest" | "hero" | "setting" | "message" | "task" | "result" | "tavern" | "memory"
 
@@ -144,10 +131,6 @@ function Snippet({ text, marks }: { text: string; marks?: [number, number][] }) 
   return <p className="sr-snip">{parts}</p>
 }
 
-// ==========================================================================
-// 3. INSTANT LOCAL SEARCH & COMMAND MOVES ENGINE
-// ==========================================================================
-
 type MoveVerb = "pause" | "resume" | "go" | "push" | "again" | "anyway" | "stop" | "open"
 
 const VERB_MATCHERS: { verb: MoveVerb; re: RegExp; label: string; asksFirst?: boolean; allowed: (q: Quest) => boolean }[] = [
@@ -179,7 +162,6 @@ function plainState(q: Quest, live?: string): string {
 }
 
 type SearchLiveState = Pick<State, "state" | "me" | "project" | "quest" | "task" | "leader" | "server" | "message" | "user" | "tavern" | "hellos" | "first">
-
 
 function canAccessProject(projectId: string | undefined, state: SearchLiveState, scopedId: string | undefined): boolean {
   if (!state.me) return false
@@ -223,9 +205,7 @@ export function buildLocalEntries(opts: {
     return true
   })
 
-  // --- A. MOVES (commands) ---
   if (!guest) {
-    // A1. Quest command verbs ("pause quest 14", "resume 14", "go 12", "push 8", "stop 14")
     if (raw) {
       for (const vm of VERB_MATCHERS) {
         const m = vm.re.exec(raw)
@@ -266,7 +246,6 @@ export function buildLocalEntries(opts: {
         }
       }
 
-      // A2. Server pause/resume commands ("pause server north", "use server south")
       const srvMatch = /^(pause|use|resume)\s+(?:server|machine)\s+(.+)$/i.exec(raw)
       if (srvMatch) {
         const verb = srvMatch[1]!.toLowerCase()
@@ -291,7 +270,6 @@ export function buildLocalEntries(opts: {
       }
     }
 
-    // A4. "Angel" / "with the angel" quick moves to jump to quests currently with the Angel
     if (qNorm && /\bangel\b/.test(qNorm)) {
       const angelQuests = live.quest.filter(q => !projectMap.get(q.project)?.archived && q.state === "judging")
       for (const q of angelQuests.slice(0, 5)) {
@@ -310,7 +288,6 @@ export function buildLocalEntries(opts: {
       }
     }
 
-    // A3. Navigation moves ("open servers", "open world", "open settings", "open quota", "add workspace", "open <God>")
     const navMoves: { id: string; title: string; snippet: string; keywords: string; run: () => void }[] = [
       { id: "move:nav:world", title: "Open All Gods (World)", snippet: "See all Gods, what is new since you left, what needs you and agents at work.", keywords: "open world all gods overview home dashboard", run: () => onNavigate("") },
       { id: "move:nav:servers", title: "Open Servers", snippet: "Base machines, load, active agents, rented machines and today's orders.", keywords: "open servers machines pool base load rented cpu", run: () => onNavigate("servers") },
@@ -373,7 +350,6 @@ export function buildLocalEntries(opts: {
   const qNumMatch = /^(?:#|q|quest\s*)(\d+)$/i.exec(raw)
   const qNum = qNumMatch ? Number(qNumMatch[1]) : undefined
 
-  // --- B. LOCAL QUESTS (0ms, works offline too) ---
   for (const q of scopeQuests) {
     const pName = projectMap.get(q.project)?.name ?? ""
     const stateText = plainState(q, projectMap.get(q.project)?.live)
@@ -397,7 +373,6 @@ export function buildLocalEntries(opts: {
     })
   }
 
-  // --- C. HEROES / LEADERS (owner only) ---
   if (!guest) {
     for (const l of live.leader) {
       const p = projectMap.get(l.project)
@@ -425,8 +400,6 @@ export function buildLocalEntries(opts: {
     }
   }
 
-  // --- D. SETTINGS ---
-  // The tabs of the settings. The settings themselves have a search of their own over every single one.
   const settingsItems: { id: string; title: string; snippet: string; keywords: string; ownerOnly?: boolean; dest: string }[] = [
     { id: "set:effects", title: "Look and sound", snippet: "How much moves, and what you hear.", keywords: "settings device effects sound audio mute volume strength calm strong wild", dest: "settings/look" },
     { id: "set:notify", title: "Notifications", snippet: "What reaches you when Ichor is closed.", keywords: "settings notifications push alerts bell quiet hours", dest: "settings/notifications" },
@@ -461,7 +434,6 @@ export function buildLocalEntries(opts: {
     })
   }
 
-  // --- E. LOCAL MESSAGES (0ms, works offline too) ---
   const scopeMsgs = live.message
     .filter(m => {
       if (!searchAll) {
@@ -497,10 +469,6 @@ export function buildLocalEntries(opts: {
   return out
 }
 
-// ==========================================================================
-// 4. SEARCH PANEL COMPONENT
-// ==========================================================================
-
 export type SearchPanelProps = {
   project?: Project
   live?: State
@@ -511,7 +479,6 @@ export function SearchPanel({ project, live: propLive }: SearchPanelProps) {
   const inputRef = useRef<HTMLInputElement>(null)
   const escHandlerRef = useRef<(() => boolean) | undefined>(undefined)
 
-  // Global Ctrl+K / Cmd+K (anywhere) and `/` (when not typing in a field), unless Add workspace is open.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const isOpen = getSearchOpen()
@@ -609,7 +576,6 @@ function SearchPanelBody({
   const listboxId = useId()
   const baseOptId = useId()
 
-  // Compute current visibility/identity/scope signature for immediate invalidation.
   const activeProjectIds = useMemo(
     () => live.project.filter(p => !p.archived).map(p => p.id).sort(),
     [live.project],
@@ -725,7 +691,6 @@ function SearchPanelBody({
     inputRef.current?.focus()
   }
 
-  // Register Escape precedence: close open filter editor -> disarm move -> close panel.
   escHandlerRef.current = () => {
     if (editingFilter) {
       handleCloseEdit(editingFilter)
@@ -738,7 +703,6 @@ function SearchPanelBody({
     return false
   }
 
-  // Focus input, reset scope, and drop any pre-mount request state when opened/closed.
   useEffect(() => {
     setSearchAll(false)
     setArmedId(undefined)
@@ -756,7 +720,6 @@ function SearchPanelBody({
     }
   }, [inputRef])
 
-  // Track mobile virtual keyboard height via visualViewport while open.
   useEffect(() => {
     const vv = window.visualViewport
     if (!vv) return
@@ -766,7 +729,6 @@ function SearchPanelBody({
     return () => vv.removeEventListener("resize", sync)
   }, [])
 
-  // Subscribe to server deep search answers, dropping stale or revoked ones immediately.
   useEffect(() => onFound(res => {
     const cur = liveRef.current
     if (cur.state !== "open") return
@@ -777,7 +739,6 @@ function SearchPanelBody({
     setSearching(false)
   }), [])
 
-  // Debounced server deep search (120ms); invalidates immediately on any query/filter/identity/visibility/scope/reconnect change.
   useEffect(() => {
     invalidate()
     if (!hasActiveRequest || live.state !== "open") return
@@ -873,7 +834,6 @@ function SearchPanelBody({
   }
 
   const { groups, flat } = useMemo(() => {
-    // Filtered quest searches never merge unfiltered local entries.
     const local = filteredMode || scopeRevoked || !live.me
       ? []
       : buildLocalEntries({
@@ -889,7 +849,6 @@ function SearchPanelBody({
           },
         }).filter(e => canAccessProject(e.projectId, live, scopeProject))
 
-    // Merge server hits while deduplicating local quests & messages by ID.
     const seenQuestIds = new Set<string>()
     const seenMsgIds = new Set<string>()
     for (const e of local) {

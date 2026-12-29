@@ -1,4 +1,3 @@
-/** Faults go back to be repaired, or it is said that it does not get on. */
 import type { Finding, MergeFrom, Quest, Run } from "../types.ts"
 import { scoutsOnly } from "../review-only.ts"
 import { ROUNDS, type Kept, tasksOf, fresh } from "./kept.ts"
@@ -10,12 +9,9 @@ import { clearReposTransient } from "./quest-repos.ts"
 import type { Fix } from "./together.ts"
 
 export const ROUNDS_MOST = 6
-/** A single slow test of one quest held up the workshop for all the others for minutes (25 December 2026). */
 export const TEST_MOST = { seconds: 240 }
-/** So often the shared test may fail before it is said that it does not get on. */
 export const TEST_ROUNDS = 6
 
-/** Back to the party, three rounds (up to six while every must finding is new), and then stuck with what is left. */
 export function repair(
   from: Kept,
   problems: string[],

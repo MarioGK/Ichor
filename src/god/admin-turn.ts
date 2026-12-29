@@ -19,7 +19,6 @@ import type { IchorCall } from "../admin/mcp-contract.ts"
 import { allowedChange, resolveScoped } from "./admin-scoped.ts"
 import type { compare } from "../capabilities/preview.ts"
 
-// Keep neither observations nor proposed values in conversation history.
 const topics = new Map<string, Topic & { expires: number }>()
 const unavailable = "I couldn't verify that request. Check private settings or send one fresh request."
 const clarify = "Which setting and value do you mean? Send one request in the intended workspace."
@@ -52,8 +51,6 @@ function readResult(text: string, items: AdminItem[], lines: string[]) {
   } else items.push(readItem(data))
 }
 
-// A protected control has no writer hint. Resolve the destination from
-// the signed words and visible registry, never from a rejected tool call.
 function protectedAnswer(c: Context, text: string) {
   const subject = text.trim().replace(/^please +/i, "").replace(/[.!?]$/, "")
     .replace(/^(?:show|explain|inspect|set|change|enable|disable|turn on|turn off) (?:the |my )?/i, "")
@@ -72,8 +69,6 @@ function protectedAnswer(c: Context, text: string) {
   return message(item.reason, [item])
 }
 
-// Hidden fields may be omitted from a proposal. Only fill them from a
-// complete independent match. Reject any supplied replacement or extra key.
 function bindProposal(c: Context, decision: unknown, x: Change) {
   if (!decision || typeof decision !== "object" || !("name" in decision) ||
       (decision.name !== "ichor_execute" && decision.name !== "ichor_preview")) return decision
@@ -196,7 +191,6 @@ export async function handleAdminTurn(run: Run, call: unknown): Promise<{ handle
   } catch {
     return { handled: true, text: binding ? deliverAdmin(binding, message(unavailable)) : unavailable }
   } finally {
-    // The authenticated page now owns any successfully transferred review.
     if (binding) endAdminTurn(binding)
   }
 }

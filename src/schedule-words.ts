@@ -1,4 +1,3 @@
-// Schedules keep the original errors. The owner view already rewrites routine reasons.
 export function threadText(text: string): string {
   const unreadable = "Could not read the project list."
   return text

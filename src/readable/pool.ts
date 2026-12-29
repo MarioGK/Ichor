@@ -1,7 +1,3 @@
-/**
- * Parent-side concurrency pool, clean environment, /proc/<pid>/statm RSS watchdog,
- * bounded stdout/stderr readers, and isolated child process launcher.
- */
 import { readFileSync } from "node:fs"
 import { dirname, join, parse, resolve } from "node:path"
 import type { Kind, Readable } from "../kinds.ts"
@@ -71,7 +67,6 @@ function pageSize(): number {
       return best
     }
   } catch {
-    // Non-Linux or unreadable /proc
   }
   cachedPageSize = 4096
   return 4096
@@ -114,7 +109,6 @@ async function readStreamBounded(
       total += value.length
     }
   } catch {
-    // Process was likely killed mid-stream
   } finally {
     reader.releaseLock()
   }
@@ -130,12 +124,10 @@ async function readStreamBounded(
 const transientResults = new WeakSet<Readable>()
 let spawnedWorkers = 0
 
-/** True when a Readable failed for a passing process reason (timeout, memory, crash, start failure) and should not be cached. */
 export function isTransient(res: Readable): boolean {
   return transientResults.has(res)
 }
 
-/** Total number of reader child processes started in this parent process. */
 export function workerCount(): number {
   return spawnedWorkers
 }
@@ -146,10 +138,6 @@ function transientFallback(kind: Kind, reason: string): Readable {
   return res
 }
 
-/**
- * Safely reads a file on disk inside an isolated child process and returns a Readable.
- * Never throws for a bad, damaged, encrypted, or hostile file.
- */
 export async function readable(
   file: string,
   kind: Kind,
@@ -186,7 +174,6 @@ export async function readable(
       try {
         proc.kill(9)
       } catch {
-        // already exited
       }
     }
 
@@ -236,7 +223,6 @@ export async function readable(
       try {
         proc.kill(9)
       } catch {
-        // already exited
       }
       await proc.exited.catch(() => {})
     }

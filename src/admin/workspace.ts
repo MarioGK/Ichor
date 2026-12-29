@@ -67,10 +67,8 @@ type Choices = { models: Project["models"]; allowed: NonNullable<Project["allowe
 function saved(p: Project, x: Change) {
   const field = fields.get(x.id), tier = primary.get(x.id), alt = alternatives.get(x.id)
   if (field) {
-    // resolve() validates that the saved list can be replayed exactly.
     if (field === "repos") return p.repos ?? []
     const value = p[field] ?? null
-    // A masked address cannot safely become an inverse or appear in history.
     if ((field === "url" || field === "live") && value && /[?#]|:\/\/[^/]*@/.test(value)) deny()
     return value
   }
@@ -107,8 +105,6 @@ function observe(c: Context, x: Change): Observed {
     identity = x.id === voice ? voiceRoute(x) : null
   }
   const effective = x.id === voice || x.id === star ? current : inspected.effective ?? null
-  // Bind the canonical proposal to this authorized read. Verification and
-  // receipts need neither the primary address nor a second workspace lookup.
   const value = { saved: current, effective,
     ...(fields.get(x.id) === "repos" && { proposedRepos: parseExtraRepos(x.value, p!.url, p!.name) }),
     ...(x.id === star && { position, count, inherited: !get("settings", "main")?.stars }) }
@@ -148,8 +144,6 @@ function restoreChoices(r: Reading, x: Change) {
   return { restore: true, models, allowed }
 }
 
-// Store the exact forward edit in the same form as the reverse edit. A
-// preset name can resolve differently later, and a removed star has an index.
 export function workspaceReceipt(before: Observed, x: Change, back: Change) {
   const r = reading(before)
   if (x.id === preset) return restoreChoices({ ...r, saved: expectedChoices(r.saved as Choices, x) }, back)

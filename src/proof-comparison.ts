@@ -1,9 +1,3 @@
-/**
- * Pure proof comparison selection: resolves duplicate proof declarations across tasks and repairs,
- * preserves original main-branch comparisons vs repair-only bases, resolves Ichor filtered trial
- * scenario files from the candidate commit without copying product code, and plans proveAll batches.
- * No store, server, or filesystem imports.
- */
 import { hasVerifiedBefore } from "./before-proof-reuse.ts"
 import { proveKey, required, type ProofScope } from "./proof-scope.ts"
 import {
@@ -17,10 +11,8 @@ import type { Proof, ProofRun, Prove, Task } from "./types.ts"
 
 export { proveKey }
 
-/** The old code that a test must fail on: the main branch without this quest, and for a repair the quest as it was before the repair. */
 export const OLD_MAIN = "main"
 
-/** A command that checks the whole project. It says the same for every part, so it runs once for the quest, just before the Angel. */
 export const checksAll = (run: string) =>
   /(?:^|&&|;)\s*(?:(?:bun|npm|pnpm|yarn)(?: run)? (?:check|test|ci|verify|phone)|bun (?:run )?(?:\.\/)?deploy\/(?:check|tests|phone)\.ts|make(?: check| test| ci)?|cargo test|go test \.\/\.\.\.|dotnet test|pytest|just (?:check|test|ci))\s*$/.test(run.trim())
 
@@ -70,7 +62,6 @@ function splitShellWords(cmd: string): string[] | undefined {
   return words
 }
 
-/** Extracts the scenario filter from Ichor's filtered trial command, or undefined for any other command. */
 export function parseTrialFilter(cmd: string | undefined): string | undefined {
   if (!cmd?.trim()) return undefined
   const words = splitShellWords(cmd.trim())
@@ -102,7 +93,6 @@ export function parseTrialFilter(cmd: string | undefined): string | undefined {
   return filter.trim() ? filter : undefined
 }
 
-/** Extracts a scenario name from an `await scenario("...")` source line. */
 export function readScenarioName(line: string): string | undefined {
   return SCENARIO_LINE.exec(line)?.[1]
 }
@@ -112,22 +102,11 @@ export function isTrialScenarioPath(path: string): boolean {
 }
 
 export type TrialCandidate = {
-  /** Blob hash in the candidate commit for scanned deploy/ paths (deploy/trial.ts, deploy/trials/*.ts, and helpers). */
   blobs: ReadonlyMap<string, string>
-  /** Scenario names declared in each scanned trial path. */
   scenarios: ReadonlyMap<string, readonly string[]>
-  /** Source text of matched candidate scenario files and their referenced compatible deploy/ helpers. */
   sources?: ReadonlyMap<string, string>
 }
 
-/**
- * Resolves the `before` checkout files for a proof command.
- * For Ichor's filtered trial command, resolves all matching scenario files under `deploy/trials/`
- * (and `deploy/trial.ts` only if it declares a matching scenario) plus their required compatible
- * `deploy/` test helpers from the candidate commit, excluding runner files, unrelated helpers,
- * and production files.
- * For unrelated projects and non-trial commands, preserves explicit `declaredFiles` unchanged.
- */
 export function resolveBeforeFiles(
   cmd: string,
   declaredFiles: readonly string[],
@@ -192,11 +171,6 @@ function normalizeProveDecl(entry: Prove): Prove {
   return files.length ? { ...rest, files } : rest
 }
 
-/**
- * Merges two matching `Prove` declarations (same command + expected exit) without dropping `before: true`
- * or silently unioning product files. Preserves compatible trial helpers across repeated declarations
- * while keeping explicit manifest corrections and rejecting obsolete runner downgrades.
- */
 export function mergeProveDecl(prev: Prove, next: Prove): Prove {
   const a = normalizeProveDecl(prev)
   const b = normalizeProveDecl(next)
@@ -228,7 +202,6 @@ export function mergeProveDecl(prev: Prove, next: Prove): Prove {
   return out
 }
 
-/** Combines planned and agent-added proofs, merging matching entries instead of dropping later revisions. */
 export function mergeProve(planned?: readonly Prove[], added?: readonly Prove[]): Prove[] {
   const out: Prove[] = []
   const at = new Map<string, number>()
@@ -250,7 +223,6 @@ export function mergeProve(planned?: readonly Prove[], added?: readonly Prove[])
 }
 
 export type QuestProofPlan = {
-  /** All quest proof entries in stable ID order (commands, pictures, pages). */
   entries: {
     id: string
     n?: number
@@ -260,15 +232,11 @@ export type QuestProofPlan = {
     status?: number
     why?: string
     base?: string
-    /** It runs when the quest is live. */
     after?: boolean
   }[]
-  /** Indices into `entries` that are command runs to execute at the quest commit. */
   runIndexes: number[]
-  /** Wants to pass to `prove()` (matching `runIndexes`), and the old code that a test with `before` must fail on. */
   runWants: Prove[]
   runBases: (string | undefined)[]
-  /** Stable IDs matching `runIndexes`. */
   runIds: string[]
 }
 
@@ -277,14 +245,11 @@ type ResolvedEntry = QuestProofPlan["entries"][number] & {
   firstRepairBase?: string
 }
 
-/** Reserved for the independent compiler receipt; it never identifies a planned proof. */
 const RESERVED_PROOF_IDS = new Set(["ichor-tsc"])
 
-/** Collects the required quest-level proof entries from done tasks with stable P1, P2 IDs across rounds. */
 export function collectQuestProofs(tasks: readonly Task[], existing?: readonly Proof[], scope?: ProofScope): QuestProofPlan {
   const idByKey = new Map<string, string>()
   let maxId = 0
-  // A superseded check keeps its ID where no active one has it. Two entries never share one: the later result would hide the other.
   const claimed = new Set<string>()
   for (const p of [...(existing ?? []), ...(scope?.history ?? [])]) {
     const m = /^P(\d+)$/.exec(p.id)
@@ -375,9 +340,6 @@ export function collectQuestProofs(tasks: readonly Task[], existing?: readonly P
       for (const what of t.prove ?? []) absorb(t, what)
       continue
     }
-    // When a task already has stored `t.proofs`, keep `t.proofs` authoritative instead of
-    // resurrecting replaced non-`before` entries from `t.prove`, while still merging matching
-    // planned declarations and preserving planned `before: true` comparisons.
     const proofKeys = new Set(t.proofs.map(pr => proveKey(normalizeProveDecl(pr.what), t.n)))
     for (const what of t.prove ?? []) {
       const k = proveKey(normalizeProveDecl(what), t.n)
@@ -418,10 +380,6 @@ export function collectQuestProofs(tasks: readonly Task[], existing?: readonly P
   return { entries, runIndexes, runWants, runBases, runIds }
 }
 
-/**
- * Before going live only one thing counts for the whole: that it starts. With such a test in the repository, the whole check of the
- * parts runs afterwards. `only` leaves out the tests of the parts too, when the Angel has seen them pass already.
- */
 export function startFirst(plan: QuestProofPlan, starts: string | undefined, only = false, older = false): QuestProofPlan {
   if (!starts && !older) return plan
   const keep = plan.runIndexes.map((_, i) => i).filter(i => !only && !checksAll(plan.runWants[i]!.run ?? ""))
@@ -437,7 +395,6 @@ export function startFirst(plan: QuestProofPlan, starts: string | undefined, onl
   }
 }
 
-/** Merges `prove()` output (or live updates) back into the full quest proof list, preserving fresh `before` results over older task data. */
 export function mergeQuestProofs(plan: QuestProofPlan, ran?: readonly Proof[], had?: readonly Proof[]): Proof[] {
   const byRunIdx = new Map<number, Proof>()
   if (ran) {
@@ -468,7 +425,6 @@ export function mergeQuestProofs(plan: QuestProofPlan, ran?: readonly Proof[], h
       return merged
     }
     if (e.after) return { id: e.id, ...(e.n !== undefined && { n: e.n }), what: e.what, state: "waits", why: "It runs as soon as this is live." }
-    // Not asked for this time: what it said the last time stands.
     const prev = had?.find(p => p.id === e.id)
     if (prev && e.what.run && !plan.runIds.includes(e.id)) return prev
     return {
@@ -492,11 +448,8 @@ export type ProveAllQuest = {
 }
 
 export type ProveAllOpts<T extends Proof = never> = {
-  /** Unique merge base of each pending task and the main used for this join. */
   forks?: ReadonlyMap<string, string>
-  /** Task commits already reachable from the main used for this join. */
   included?: ReadonlySet<string>
-  /** Mandatory checks also block when the same failure occurs on main. */
   mandatory?: { plan: (started: QuestProofPlan, priorProofs?: readonly Proof[]) => QuestProofPlan; key: (what: Prove) => string | undefined; timed?: (what: Prove) => boolean }
   merged?: {
     plan: (collected: QuestProofPlan, priorProofs?: readonly Proof[]) => QuestProofPlan
@@ -526,11 +479,6 @@ function comparisonBatchKey(w: Prove, resolvedBase: string | undefined): string 
   ])
 }
 
-/**
- * Plans the deduplicated `prove()` batch for `proveAll`.
- * Keeps `before: true` intact outside landing so `prove()` only reuses cached runs with an exact
- * comparison identity (resolved base tree + candidate file blobs + command + time limit).
- */
 export function planProveAll<T extends Proof = never>(quests: readonly ProveAllQuest[], opts: ProveAllOpts<T> = {}): ProveAllPlan<T> {
   const wants: Prove[] = []
   const bases: (string | undefined)[] = []
@@ -542,8 +490,6 @@ export function planProveAll<T extends Proof = never>(quests: readonly ProveAllQ
     const collected = collectQuestProofs(q.tasks, q.proofs, q.scope)
     const started = opts.merged?.plan(collected, q.proofs) ?? startFirst(collected, opts.starts, !!opts.landing, !!opts.older)
     const plan = opts.merged ? started : opts.mandatory?.plan(started, q.proofs) ?? started
-    // Folded originals disappear from the progress list. On a resumed
-    // release their regenerated IDs must not renumber unchanged checks.
     if (opts.landing && opts.mandatory?.timed && q.proofs) {
       const taken = new Set([...plan.entries, ...q.scope?.history ?? []].map(e => e.id))
       for (const [i, at] of plan.runIndexes.entries()) {
@@ -559,14 +505,11 @@ export function planProveAll<T extends Proof = never>(quests: readonly ProveAllQ
     const where = plan.runWants.map((full, i) => {
       const { before: _b, files: _f, ...nowOnly } = full
       const rawBase = plan.runBases[i]
-      // Main cannot demonstrate the old behavior once it contains this task.
       const owner = full.before && rawBase === OLD_MAIN && opts.included?.size
         ? q.tasks.find(t => t.n === plan.entries[plan.runIndexes[i]!]!.n) : undefined
       const prior = owner?.commit && opts.included?.has(owner.commit) ? owner.base : undefined
-      // A pending follow-up keeps current main even if a sibling already shipped.
       const pending = owner?.base && owner.commit && owner.commit !== owner.base && !opts.included?.has(owner.commit)
         && q.tasks.some(t => t.commit && opts.included?.has(t.commit))
-      // A missing quest-wide base need not block a separately verified follow-up.
       const verified = owner?.commit && owner.base && opts.forks?.get(owner.commit) === owner.base
       const comparison = pending && (q.comparisonMain !== "" || verified) ? opts.main : q.comparisonMain ?? prior ?? opts.main
       const resolvedBase = rawBase === OLD_MAIN ? comparison : rawBase

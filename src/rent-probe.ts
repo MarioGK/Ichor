@@ -1,4 +1,3 @@
-/** All probes share one Bun process on the rental. Each route needs its own valid tool call. */
 export async function probeModel(tool: string, model: string, env: NodeJS.ProcessEnv,
   request: (url: string, init: RequestInit) => Promise<Response> = fetch, now = () => performance.now()) {
   let route = tool === "claude" ? "messages" : "responses"
@@ -13,7 +12,6 @@ export async function probeModel(tool: string, model: string, env: NodeJS.Proces
   const body = route === "responses" ? { model, input: messages, tools: [{ type: "function", ...fn }] } :
     route === "messages" ? { model, messages, max_tokens: 512, tools: [{ name: fn.name, description: fn.description, input_schema: parameters }] } :
     { model, messages, tools: [{ type: "function", function: fn }] }
-  // One 60 s exec includes loading Bun, the retry pause, response bodies and writing all results.
   const end = now() + 55_000, pause = Math.max(0, Math.min(2_500, Number(env.ICHOR_PROBE_RETRY_MS ?? 2_500)))
   for (let attempt = 0; ; attempt++) {
     const left = Math.floor(end - now())

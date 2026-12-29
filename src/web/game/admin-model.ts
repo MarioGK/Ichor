@@ -1,8 +1,3 @@
-/**
- * Pure protocol, validation, link resolution, status explanation, draft isolation,
- * and Undo eligibility helpers for the private administration surface.
- * Zero DOM or React dependencies so UI and isolated tests share the exact rules.
- */
 import { looksSecret } from "../../secret.ts"
 
 export type AdminScope = "global" | "workspace" | "quest" | "server" | "personal" | "device"
@@ -272,10 +267,6 @@ function safeText(value: unknown, maxLen = 280): string | undefined {
   return trimmed.length > maxLen ? `${trimmed.slice(0, maxLen)}…` : trimmed
 }
 
-/**
- * Safely reads optional task-4 `AdminResult.presentation` metadata without coupling
- * to a rigid server schema or leaking secrets.
- */
 export function readAdminPresentation(raw: unknown): AdminPresentation | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined
   const obj = raw as Record<string, unknown>
@@ -319,7 +310,6 @@ export function readAdminPresentation(raw: unknown): AdminPresentation | undefin
   return Object.keys(out).length > 0 ? out : undefined
 }
 
-/** True when a value is a plain object holding saved/effective state like `{ saved: "auto", effective: "auto" }`. */
 export function unwrapSavedEffective(value: unknown): { saved?: unknown; effective?: unknown; wrapped: boolean } {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return { saved: value, wrapped: false }
@@ -338,7 +328,6 @@ export function unwrapSavedEffective(value: unknown): { saved?: unknown; effecti
   return { saved: value, wrapped: false }
 }
 
-/** Resolves a value using trusted Settings choice labels, falling back to safe formatting. */
 export function formatAdminChoiceLabel(
   itemId: string | undefined,
   value: unknown,
@@ -376,7 +365,6 @@ export function isInternalTargetId(target: string | undefined): boolean {
   return false
 }
 
-/** Human-readable target label; suppresses internal IDs and secrets. */
 export function formatAdminTarget(item: Pick<AdminItem, "target" | "targetLabel" | "scope">, workspaceName?: string): string | undefined {
   const explicit = safeText(item.targetLabel, 120)
   if (explicit) return explicit
@@ -412,8 +400,6 @@ function maybeRaw(value: unknown, label: string): string | undefined {
 }
 
 export function formatAdminItemValues(item: AdminItem, showAfter: boolean): FormattedAdminItemValues {
-  // An addition has no previous spelling. History keeps the verified outcome
-  // without retaining the owner's free text, so a missing value is intentional.
   if (item.id === "setting.ichor.voice.words" && item.before.current === null) {
     const word = safeText(item.proposed.proposed ?? item.proposed.current, 80)
     const added = showAfter && item.status === "verified"
@@ -729,7 +715,6 @@ export function canUndoReceipt(receipt: AdminReceipt, ctx: AdminUndoContext): { 
   return { allowed: true, reason: "Revert to the verified before value." }
 }
 
-/** Checks whether `rawLink` points to the same target after resolution. */
 export function resolveSingleAdminLink(
   primary: string | undefined,
   items: readonly AdminItem[],
@@ -764,10 +749,6 @@ const SAFE_GLOBAL_PREFIXES = [
   "history",
 ] as const
 
-/**
- * Resolves a registry `link` into a safe in-app hash href (`#...`) only when authorized
- * and scoped to the allowed workspace. Rejects external URLs, scripts, traversal, and secrets.
- */
 export function resolveAdminSettingLink(rawLink: string | undefined, ctx: AdminLinkContext): string | undefined {
   if (!rawLink || !ctx.authorized || ctx.guest) return undefined
   if (typeof rawLink !== "string") return undefined
@@ -811,10 +792,6 @@ export function resolveAdminSettingLink(rawLink: string | undefined, ctx: AdminL
   return undefined
 }
 
-/**
- * Isolates private administration state to the active actor and workspace.
- * On account mismatch or revoked authorization, all private items are cleared.
- */
 export function sanitizeAdminSnapshot(
   raw: AdminSnapshot | undefined,
   expectedActorId?: string,
@@ -853,10 +830,6 @@ export function sanitizeAdminSnapshot(
     history: raw.history.filter(belongs),
   }
 }
-
-// ==========================================================================
-// Scoped private confirmation note drafts (never mixed with shared chat drafts)
-// ==========================================================================
 
 const draftMap = new Map<string, string>()
 

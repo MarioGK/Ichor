@@ -1,6 +1,3 @@
-/**
- * ZIP reader: lists entries and safely unpacks text entries (nested zips are only listed).
- */
 import { kindOf, type Readable } from "../kinds.ts"
 import { inspect as inspectZip, unpack as unpackZip } from "../zip.ts"
 import {
@@ -38,7 +35,6 @@ export function readZip(bytes: Uint8Array): Readable {
     missing.push(`Could not unpack zip entries safely (${msg})`)
   }
 
-  // Merge any bad reasons discovered during real-byte unpacking onto entries
   if (unpacked) {
     const badByPath = new Map<string, string>()
     for (const b of unpacked.bad) {
@@ -55,9 +51,8 @@ export function readZip(bytes: Uint8Array): Readable {
     }
   }
 
-  // Enforce a byte budget on listed entries so very long paths never exceed parent stdout limit
   const keptEntries: typeof info.entries = []
-  let usedEntryBytes = 2 // "[]"
+  let usedEntryBytes = 2
   let entriesCutByBudget = false
   for (const e of info.entries) {
     const cost = 24 + jsonStringBytes(e.path) + String(e.size).length + (e.bad ? 9 + jsonStringBytes(e.bad) : 0)
@@ -102,7 +97,6 @@ export function readZip(bytes: Uint8Array): Readable {
       if (usedChars >= MAX_TEXT_CHARS || usedTextBytes >= MAX_TEXT_BYTES) break
       if (entry.bytes.length === 0) continue
       const detected = kindOf({ head: entry.bytes.subarray(0, 4096), name: entry.path })
-      // Nested zips are only listed, never unpacked
       if (detected.kind === "zip" || /\.zip$/i.test(entry.path)) {
         nestedZipCount++
         continue

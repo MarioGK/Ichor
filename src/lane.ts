@@ -1,11 +1,6 @@
-/**
- * Pure fast lane times: how long a delivered quest took from the wish to live, step by step, from
- * what Ichor recorded. What is missing stays missing. Imports only types and src/history.ts.
- */
 import { past, PARTS, partWords } from "./history.ts"
 import type { Quest, Task } from "./types.ts"
 
-/** Minutes from the wish to live that a small change aims at. */
 export const LANE_AIM = 10
 
 export type LaneQuest = Quest & { small?: boolean; wished?: number }
@@ -24,14 +19,12 @@ export type LaneRow = {
   steps: LaneStep[]
   longest?: LaneStep
   over?: boolean
-  /** Unknown when history is incomplete or a wait has no recorded cause. */
   waited?: number
   beside: number[]
   clashed: number[]
   pictures: number
 }
 
-/** Whether an agent of `q`, or its going live, is recorded between `from` and `to` while it was not paused. */
 function active(q: Quest, from: number, to: number): boolean {
   const until = q.ended ?? to
   const spans = past(q, [], until).runs.map(r => [r.started, r.ended ?? until] as const)
@@ -54,7 +47,6 @@ function active(q: Quest, from: number, to: number): boolean {
   })
 }
 
-/** Whether `q` recorded between `from` and `to` that it had to join again: a merge conflict, or a join with no new work since its last one. */
 function joinedAgain(q: Quest, from: number, to: number): boolean {
   const inside = (at: number) => at >= from && at < to
   if (past(q, [], q.ended ?? from).again.some(a => a.cause === "merge" && inside(a.at))) return true
@@ -68,7 +60,6 @@ function joinedAgain(q: Quest, from: number, to: number): boolean {
   return false
 }
 
-/** The times of one delivered quest. `others` are the quests to compare with; `wished` counts when the quest has none. */
 export function laneRow(q: LaneQuest, tasks: Task[], others: LaneQuest[], wished?: number): LaneRow | undefined {
   const live = q.ended
   if (q.state !== "delivered" || live === undefined) return undefined
@@ -87,7 +78,6 @@ export function laneRow(q: LaneQuest, tasks: Task[], others: LaneQuest[], wished
   const mates = others.filter(o => o.id !== q.id && o.project === q.project)
   const open = mates.filter(o => o.at < live && (o.ended ?? Infinity) > q.at).sort((a, b) => a.n - b.n)
   const beside = open.filter(o => active(o, q.at, live))
-  // Until the next quest of the project was delivered, joining again elsewhere came right after this one.
   const next = Math.min(...mates.flatMap(o => o.state === "delivered" && o.ended !== undefined && o.ended > live ? [o.ended] : []))
   const clashed = open.filter(o => joinedAgain(o, live, next))
 
@@ -112,7 +102,6 @@ export function laneRow(q: LaneQuest, tasks: Task[], others: LaneQuest[], wished
   }
 }
 
-/** `45 s`, `8 min 12 s` or `1 h 5 min`; a part that is zero after a larger one is left out. */
 function time(minutes: number): string {
   const seconds = Math.round(minutes * 60)
   if (seconds < 60) return `${seconds} s`
@@ -140,7 +129,6 @@ function block(r: LaneRow, link?: (row: LaneRow) => string): string {
   ].join("\n")
 }
 
-/** The rows in plain text, the newest first. */
 export function tellLane(rows: LaneRow[], link?: (row: LaneRow) => string): string {
   if (!rows.length) return "No small change is live yet."
   return [...rows].sort((a, b) => b.live - a.live).map(r => block(r, link)).join("\n\n")

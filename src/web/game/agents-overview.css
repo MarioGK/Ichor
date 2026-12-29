@@ -56,7 +56,6 @@
 .ao-notice { color: var(--bad-bright) }
 .ao-notice button,
 .ao-applied button { flex: none }
-/* Preserve the complete query in Filters. The summary must leave room for the results. */
 .ao-applied [role="status"] {
   min-width: 0;
   display: -webkit-box;
@@ -117,7 +116,6 @@
   padding-top: var(--space-2);
 }
 
-/* The name opens the team. The assignment and its proof each have their own destination. */
 .ao-activity { min-width: 0; container-type: inline-size; outline: none }
 .ao-run-item {
   display: grid;
@@ -179,7 +177,6 @@
   white-space: normal;
   overflow: visible;
 }
-/* The disclosure keeps the full IDs selectable even for long, unbroken names. */
 .ao-model-name, .ao-server-name {
   min-width: 0;
   overflow: hidden;
@@ -226,7 +223,6 @@
   .ao-details > div:first-child { grid-column: span 2 }
 }
 
-/* One comparison column, with tabular alternatives for the charts. */
 .ao-analytics { min-width: 0; font-size: var(--size-2); color: var(--text-2); border-bottom: 1px solid var(--seam) }
 .ao-analytics .ao-expand.gk-btn { width: 100%; background: var(--ground); border: 0; padding-inline: 0; font-size: var(--size-2) }
 .ao-analytics .ao-expand[aria-expanded="true"] { position: sticky; top: 0; z-index: 1; border-bottom: 1px solid var(--seam) }

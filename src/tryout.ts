@@ -1,7 +1,3 @@
-/**
- * Tries a project's live page in a real headless browser on an own server, or with a guarded plain fetch
- * when no browser server is available, and compares what is broken now with what was broken before.
- */
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { goodAddress, guardedGet, resolvePublic } from "./going.ts"
@@ -23,7 +19,6 @@ const CACHE_NO_MS = 10 * 60_000
 
 const serverCache = new Map<string, { ok: boolean; at: number }>()
 
-/** Formats one plain sentence for `saw`, at most 200 characters, hiding secrets and any session cookie. */
 function cleanSaw(raw: string, cookieValue?: string): string {
   let text = raw
   if (cookieValue && cookieValue.length >= 4) text = text.replaceAll(cookieValue, "(hidden)")
@@ -41,7 +36,6 @@ function cookieSecret(raw?: string): string | undefined {
   return (eq < 0 ? first : first.slice(eq + 1)).trim() || undefined
 }
 
-/** Resolves `look.path` against the live page's origin and refuses any other origin or credentials. */
 export function resolveLookUrl(origin: string, path?: string): { url: string } | { why: string } {
   let base: URL
   try { base = new URL("/", origin) } catch { return { why: "The live address is not valid." } }
@@ -58,7 +52,6 @@ export function resolveLookUrl(origin: string, path?: string): { url: string } |
   return { url: next.href }
 }
 
-/** True when `p.live` has the same origin as `ICHOR_ORIGIN` and `ICHOR_RELEASES` is set. */
 export function isOwn(p: Project): boolean {
   const releases = process.env.ICHOR_RELEASES?.trim()
   const own = process.env.ICHOR_ORIGIN?.trim()
@@ -75,26 +68,20 @@ export function isOwn(p: Project): boolean {
 
 function wasAlready(c: TryCheck, now: Tried, before?: Tried): boolean {
   if (!before) return false
-  // `look` checks for what this quest added, so a `look` entry in `before` proves nothing.
   if (c.what === "look") return false
   const prev = before.checks.find(x => x.what === c.what)
   if (prev && !prev.ok) return true
-  // A plain check before cannot know about browser-only page errors, so do not blame this quest.
   if (c.what === "page" && now.how === "browser" && before.how === "plain") return true
   return false
 }
 
-/** `saw` of what fails now and did not fail before. */
 export function broken(now: Tried, before?: Tried): string[] {
   return now.checks.filter(c => !c.ok && !wasAlready(c, now, before)).map(c => c.saw)
 }
 
-/** `saw` of what fails now and failed before too. */
 export function already(now: Tried, before?: Tried): string[] {
   return now.checks.filter(c => !c.ok && wasAlready(c, now, before)).map(c => c.saw)
 }
-
-// --- Plain fallback (guarded fetch of HTML and its own scripts and styles) ---
 
 function mimeOf(contentType: string): string {
   return contentType.split(";")[0]?.trim().toLowerCase() ?? ""
@@ -112,7 +99,6 @@ function htmlHasContent(html: string): boolean {
     .replace(/\s+/g, " ")
     .trim()
   if (text.length > 0) return true
-  // An SPA shell like `<div id="app"></div><script src=...>` has an element/script even before JS runs.
   return /<(?:div|main|section|article|header|nav|h[1-6]|p|form|canvas|svg|img|script)\b/i.test(area)
 }
 
@@ -207,8 +193,6 @@ async function tryPlain(pageUrl: string, opts: { retryMs?: number; retries?: num
   }
   return { at: Date.now(), how: "plain", checks: [check] }
 }
-
-// --- Self-contained Bun program sent over stdin to drive headless Chromium via CDP ---
 
 const FIND_CHROME_FN = `
 function worksAsChrome(bin) {
@@ -1072,7 +1056,6 @@ function eligibleServers(p: Project): Server[] {
     })
 }
 
-/** Right after a new version of Ichor started, its servers are not measured yet, and that is just when it looks. */
 export async function measured(p: Project, ms = 45_000): Promise<void> {
   const unknown = () => all("server").some(s => !s.rented && s.on && !s.load && allowed(p, s))
   for (const end = Date.now() + ms; Date.now() < end && !eligibleServers(p).length && unknown(); await Bun.sleep(100));
@@ -1088,12 +1071,10 @@ async function hasBrowser(s: Server): Promise<boolean> {
   return ok
 }
 
-/** Runs the browser tryout program directly on this machine. Used by tests against local made-up pages. */
 export type BrowserRunOpts = {
   url: string
   look?: LiveLook
   cookie?: string
-  /** The God whose chat and quests are looked at. */
   space?: string
   publicOnly?: boolean
   totalMs?: number
@@ -1133,7 +1114,6 @@ export async function runBrowserLocally(
   return { ok: true, tried: { at: Date.now(), how: "browser", checks: parsed.checks } }
 }
 
-/** Tries a project's live page, with a real browser on an own server or a guarded plain fetch. Never throws. */
 export async function tryPage(p: Project, x: { look?: LiveLook; cookie?: string } = {}): Promise<Tried> {
   const secretVal = cookieSecret(x.cookie)
   try {
@@ -1195,7 +1175,6 @@ export async function tryPage(p: Project, x: { look?: LiveLook; cookie?: string 
   }
 }
 
-/** Why the follower could not even start this version of Ichor, once it has tried it twice. */
 function failedStart(p: Project, commit: string): string | undefined {
   if (!isOwn(p)) return
   try {
@@ -1204,5 +1183,4 @@ function failedStart(p: Project, commit: string): string | undefined {
   } catch { return }
 }
 
-/** Replaceable in trials, like `probe` in going.ts. */
 export const trying = { page: tryPage, own: isOwn, failed: failedStart }

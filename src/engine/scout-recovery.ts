@@ -1,5 +1,3 @@
-/** A lost launch reply may hide a writer. Only an initial read-only scout
- * can be retried once after two independent, complete absence checks. */
 import { gitRead } from "../git.ts"
 import { ORIGIN, relayUrl } from "../park.ts"
 import { allowed, run } from "../servers.ts"
@@ -35,8 +33,6 @@ export async function missingScout(p: Project, q: Kept, t: KeptTask, s: Server, 
     return false
   }
 
-  // Throttle expensive probes. Evidence is scoped to this exact stored object,
-  // expires quickly and is discarded after any inconclusive read or restart.
   const previous = sightings.get(x)
   if (previous && Date.now() - previous.at < (previous.proof ? 15_000 : 60_000)) return false
   sightings.set(x, { at: Date.now() })

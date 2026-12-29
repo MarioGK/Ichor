@@ -1,6 +1,3 @@
-/**
- * Deferred file-tree filtering and in-diff word search for ChangesView.
- */
 import {
   useCallback,
   useDeferredValue,

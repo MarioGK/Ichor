@@ -10,7 +10,6 @@ function describe(c: Context, e: Entry, target?: string) {
   const { id, title, description, scope, risk, reversibility, choices, consequences, policyEligible } = e
   const project = encodeURIComponent(c.project?.id ?? "")
   const quest = encodeURIComponent(c.quest?.id ?? (scope === "quest" ? target : undefined) ?? "")
-  // The registered destination also covers server settings that no longer have a browser tab.
   const link = e.link.replaceAll("{project}", project).replaceAll(":workspace", project)
       .replaceAll("{quest}", quest).replaceAll(":quest", quest)
   const appliesTo = scope === "workspace" ? c.project?.id : scope === "quest" ? c.quest?.id ?? target
@@ -37,7 +36,7 @@ export function explain(c: Context, id: string, target?: string) {
   try {
     const found = lookup(c, id, target)
     if (found) return describe(c, found.entry, target)
-  } catch { /* A missing and a forbidden control have the same result. */ }
+  } catch {  }
 }
 
 function observation(o: Observation, e: Entry) {
@@ -65,5 +64,5 @@ export function inspect(c: Context, id: string, target?: string) {
     } catch {
       return { ...detail, ...observation({ freshness: "unknown", evidence: [], unknown: "Evidence unavailable." }, found.entry) }
     }
-  } catch { /* Do not echo supplied identifiers or provider errors. */ }
+  } catch {  }
 }

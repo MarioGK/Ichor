@@ -1,7 +1,5 @@
-/** Place the floating button without covering the selected words. */
 import type { RectBox } from "../cite.tsx"
 
-/** Computes a floating button position near the end of the selection, inside the viewport and never overlapping selected words. */
 export function placeFloatButton(
   selRect: RectBox,
   endRect: RectBox,

@@ -1,4 +1,3 @@
-/** Reads Ichor's own container CPU and memory once every 2 seconds while pages watch servers, and sends it to owners and members. */
 import type { Me } from "./auth.ts"
 import { isMember } from "./member.ts"
 import { ownName, readOwnUse, type OwnSample, type OwnUse } from "./own-use.ts"
@@ -16,7 +15,6 @@ let last: OwnUse | undefined
 
 const maySee = (me: Me) => me.owner || isMember(me)
 
-/** Latest container usage reading, if any watcher or listener is active. */
 export const latestOwn = (): OwnUse | undefined => last
 
 function tell(p: Page, text: string) {
@@ -38,7 +36,6 @@ function hasSubscribers(): boolean {
 }
 
 function readNext(): OwnUse | undefined {
-  // First tick after nobody listened has no earlier sample, so busy is left out until the next tick.
   const next = readOwnUse({ prev: sample })
   if (!next) return undefined
   sample = next.sample
@@ -86,7 +83,6 @@ onServerWatchersChange(count => {
   else stopIfIdle()
 })
 
-/** A page listens directly for Ichor's own CPU and memory. Starts one shared timer only while somebody listens. */
 export function hearOwn(me: Me, send: (text: string) => void) {
   const p: Page = { me, send }
   pages.add(p)

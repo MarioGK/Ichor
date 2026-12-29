@@ -38,8 +38,6 @@ export function actionOverflow(a: Answer) {
   })
 }
 
-// Write before post(). Even a crash between two posts must not let closeLinked
-// conclude that the entire message has been handled.
 export function checkpoint(notes: Note[], a: Answer, resolve: (id: unknown) => Note | undefined,
   started: number, errors: string[] = []): Batch {
   const batch: Batch = new Map()
@@ -63,8 +61,6 @@ export function checkpoint(notes: Note[], a: Answer, resolve: (id: unknown) => N
     const proposed = new Set(proposals.filter(q => object(q) && (Array.isArray(q.notes)
       ? q.notes.some(id => resolve(id)?.id === m.id) : sources.length === 1)))
     const claims = Array.isArray(a.notes) && a.notes.some(x => resolve(x?.id)?.id === m.id && x?.became === "quest")
-    // An attachment on a legacy correction belongs to the existing quest, and one that does not say which quest needs a question.
-    // Keep its proposal available for applyRefinement to verify and settle, or to ask.
     if (m.media?.length && sections.length < 2 && m.text.length <= 8000 && isOwnerNote(m)
       && !m.coverage && raw === undefined && !errors.length && proposals.length <= QUEST_BATCH
       && ![...proposed].some(q => q.items !== undefined)
@@ -120,12 +116,10 @@ export function checkpoint(notes: Note[], a: Answer, resolve: (id: unknown) => N
         remaining.add(`Missing numbered entry — ${clean(section.split("\n")[0], 180)}`)
       }
     }
-    // A repeated complete flag alone cannot resolve an explicitly named omission.
     for (const gap of m.coverage?.unlisted ?? []) {
       if (!items.some(i => i.key === gap || i.quote.includes(gap) || gap.includes(i.quote))) unlisted.add(gap)
     }
     for (const gap of unlisted) remaining.add(gap)
-    // A truncated continuation cannot erase a previously named gap.
     for (const gap of m.coverage?.remaining ?? []) {
       if (inventory?.complete !== true || !entries.length) remaining.add(gap)
     }
@@ -142,8 +136,6 @@ function persisted(project: string, row: Row) {
   return q && q.project === project && q.state !== "stopped" ? q : undefined
 }
 
-// Save the link and clear the failed checkpoint together. Never edit the
-// quest or repeat the addition while repairing a missing acknowledgement.
 function closeAddition(m: Note, q: Quest, receipt?: OutcomeResult["addition"]) {
   save("message", { ...m, note: "done", state: undefined, coverage: undefined, quest: q.id,
     ...(receipt && !m.done && { done: { steers: [receipt] } }),

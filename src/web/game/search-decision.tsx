@@ -1,9 +1,3 @@
-/**
- * Decision journal hit types, strict access/destination validation, metadata formatting,
- * and row component for the Search palette.
- * Kept independent of `src/search.ts`'s `HitKind` union so it compiles both before and
- * after `HitKind` includes `"decision"`.
- */
 import type { ReactNode } from "react"
 import { formatServerTime } from "../../quest-timeline.ts"
 import { isOwner } from "../../rights.ts"
@@ -104,7 +98,6 @@ function canSeeLoadedMessage(m: Message, me: DecisionAccessLive["me"]): boolean 
   return true
 }
 
-/** Strict workspace access check for decision hits against the latest live snapshot. */
 export function canAccessDecisionProject(live: DecisionAccessLive, projectId: string): boolean {
   if (!projectId || !live.me || live.me.role === "guest") return false
   const proj = live.project.find(p => p.id === projectId)
@@ -113,11 +106,6 @@ export function canAccessDecisionProject(live: DecisionAccessLive, projectId: st
   return true
 }
 
-/**
- * Resolve valid destinations for a decision hit using project-qualified IDs.
- * Prefers directly affected work: `task` > `quest` > `chat`, and preserves a
- * separate source conversation link whenever available and distinct.
- */
 export function resolveDecisionLinks(hit: DecisionHit, live: DecisionAccessLive): DecisionLinks {
   if (!canAccessDecisionProject(live, hit.project)) {
     return { missingReason: "You no longer have access to this workspace." }
@@ -141,7 +129,6 @@ export function resolveDecisionLinks(hit: DecisionHit, live: DecisionAccessLive)
         sourceChat = `w/${hit.project}/chat/${encodeURIComponent(loadedMsg.id)}`
       }
     } else if (live.first?.[hit.project] !== true) {
-      // Full project history has not been loaded yet; rely on server authorization for jump.
       sourceChat = `w/${hit.project}/chat/${encodeURIComponent(msgId)}`
     }
   }
@@ -190,7 +177,6 @@ export type FormattedDecisionMeta = {
   authorUnknown: boolean
 }
 
-/** Format decision metadata without guessing unknown authors, missing times, or missing reasons. */
 export function formatDecisionMeta(hit: DecisionHit): FormattedDecisionMeta {
   const d = hit.decision
   const rawAction = typeof d?.action === "string" ? d.action.trim() : ""

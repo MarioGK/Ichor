@@ -7,8 +7,6 @@ import type { Quest, Question, Run, Task } from "./types.ts"
 
 export type RepairDiagnosis = { key: string; cause: string; evidence: string; action: string }
 
-// Only retry failures for which repeating the same step is a bounded remedy.
-// The canonical code is also the only diagnostic text copied into a response.
 const failures = [
   ["ECONNRESET", /\b(?:ECONNRESET|connection reset by peer)\b/i],
   ["ETIMEDOUT", /\b(?:ETIMEDOUT|connection timed out|connect timeout)\b/i],
@@ -23,8 +21,6 @@ function unsafe(text: string) {
   return looksSecret(text) || asksForSecret(text) || text.includes("(hidden)")
 }
 
-// Treat unrecognized clauses as additional decisions, even if a transport
-// code appears somewhere in them. Permit only ordinary diagnostic context.
 function identify(text: string, codes: Set<string>) {
   if (typeof text !== "string" || unsafe(text) || /\b(?:40[123]|429)\b/.test(text)) return false
   let rest = text
@@ -40,8 +36,6 @@ function identify(text: string, codes: Set<string>) {
     .replace(/[\s\d.,:#()[\]{}"'-]/g, "")
 }
 
-// Match the complete request, including any alternatives. A recommendation
-// can narrow a choice but cannot make an unrecognized operation safe.
 const request = /^(?:(?:should|shall|can|may) (?:i|we) )?(?:retry|try again|try once more|fix|repair|reconnect|resume|continue)(?: (?:it|this|that|(?:the |this )?(?:failed |same |current )?(?:step|task|check|build|connection|network error|failure|issue|problem|error|quest|run|test|tests)))?(?: (?:once|again|once more|and (?:retry|continue|resume)))?[?.!]?(?: yes or no\.)?$/i
 const affirmative = /^(?:yes|go ahead|go on)[.!]?$/i
 const negative = /^(?:no|stop|wait|cancel|ask me)[.!]?$/i
@@ -70,15 +64,11 @@ function delegated(x: Question, code: string) {
   return !secretQuestion(x)
 }
 
-// recordQuestion evaluates a draft before publishing it. A replaced or
-// already answered question must never be mistaken for the next draft.
 function currentRequest(q: Quest, x?: Question) {
   const list = q.questions ?? []
   const open = list.filter(item => item.state === "open")
   if (!x) return !open.length
   if (open.length) return open.length === 1 && open[0] === x
-  // Delivery rechecks the stored request after reservation. A detached copy,
-  // a different closure or a new open decision cannot authorize a send.
   if (x.state !== "open") return x.state === "closed" && x.why === "System repair pending" && list.includes(x)
   const next = 1 + Math.max(0, ...list.map(item => item.n))
   return x.n === next && x.id === `${q.id}-q${next}` && !list.some(item => item.id === x.id)
@@ -88,8 +78,6 @@ function currentRequest(q: Quest, x?: Question) {
 function recoveryRequest(q: Quest, code: string, text = q.help?.question) {
   if (!text) return false
   if (routine(text, code)) return true
-  // Older fallbackAsk cards include a title and a fixed description. Match
-  // only an intact local template, never a free-form prefix ending in Retry.
   if (!/^[a-z0-9 _.-]{1,70}$/i.test(q.title) || unsafe(text) || /delet|wipe|spend|pay|key|token|access|permission|deploy|release|live|model|scope|migrat|approv/i.test(q.title)) return false
   const cause = q.events?.findLast(e => e.what === "stuck")?.cause
   const reason = cause === "error" ? "something went wrong" : cause === "plans" ? "two plans failed" : undefined
@@ -98,8 +86,6 @@ function recoveryRequest(q: Quest, code: string, text = q.help?.question) {
 
 function ready(q: Quest, tasks: Task[], task?: Task) {
   const h = q.help
-  // A saved wait belongs to the wait resolver, even when its target has just
-  // delivered. Never infer permission from a missing or circular link.
   if (q.wait || q.wants || h?.afterId !== undefined || h?.after !== undefined
     || ((h?.state === "waiting" || h?.until !== undefined) && !dueReconnect(q))
     || h?.forIchor || h?.then || h?.pending || h?.blocked || h?.mustAsk
@@ -125,8 +111,6 @@ export function repairDependenciesReady(q: Quest, tasks: Task[], task?: Task) {
 
 export function withinRepairScope(q: Quest, task?: Task, question?: Question) {
   const n = task?.n
-  // Past replies can constrain this step, never authorize a new action.
-  // A bare "No" on another task is not an instruction to stop this one.
   const replies = q.questions?.filter(x => x.by === "owner" && x.state === "answered" && x.task === n
     && (!question || x.who === question.who)).map(x => x.correction?.text ?? x.answer) ?? []
   if (replies.some(s => !s || negative.test(s.trim()) || /^(?:no|wait|cancel)\b/i.test(s.trim()))) return false
@@ -146,14 +130,10 @@ function currentRun(q: Quest, task: Task | undefined, x: Question): Run | undefi
 }
 
 export function diagnoseRepair(q: Quest, question?: Question): RepairDiagnosis | undefined {
-  // Store documents are replaced on write. Reject stale snapshots, including
-  // an old request whose thread or contents were replaced under the same id.
   if (automationPaused || manualOnly || get("quest", q.id) !== q || repairAnswerActive(q.id)) return
   const p = get("project", q.project)
   if (!p || p.archived !== undefined || q.pushed !== undefined || q.broke || q.undo || q.backWanted
     || q.joined || q.closed || q.ended !== undefined || q.short || q.before || q.left) return
-  // A wake has no agent thread. Validate its entire draft against the help
-  // template below, keeping the stored quest and all its open decisions intact.
   const h = q.help, c = h?.case
   let draft: string | undefined
   if (q.state === "stuck" && h && question?.id === `wake-${q.id}-${h.n}`) {
@@ -228,8 +208,6 @@ export function diagnoseRepair(q: Quest, question?: Question): RepairDiagnosis |
       diagnostics.push(agent.why)
     }
   }
-  // Only the current checkout's infrastructure error is evidence. Never
-  // turn a failed assertion, prior baseline or old commit into a retry.
   const target = task ?? q
   for (const proof of target.proofs ?? []) {
     if (proof.state === "ok") continue

@@ -1,4 +1,3 @@
-/* The same routine controls are used in Schedules and workspace settings. */
 .routine-row .habit-toggle {
   min-inline-size: var(--tap);
   min-block-size: var(--tap);

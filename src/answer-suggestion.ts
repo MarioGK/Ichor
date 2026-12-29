@@ -5,7 +5,6 @@ import type { AnswerSuggestion, QuestionPart } from "./types.ts"
 
 type Context = { kind: string; about: string; secret?: boolean; parts: readonly QuestionPart[] }
 
-// A later provider envelope or option can carry a restriction absent from the first request.
 export function restrictedMetadata(value: unknown): boolean {
   if (Array.isArray(value)) return value.some(restrictedMetadata)
   if (!value || typeof value !== "object") return false
@@ -18,7 +17,6 @@ export function restrictedMetadata(value: unknown): boolean {
     || ["ask", "questions", "choices", "options", "input", "args", "arguments", "payload", "params"].some(k => restrictedMetadata(obj[k]))
 }
 
-// Classify the words independently of the provider's category. Keep the original spelling for display.
 const protectedTopics = [
   /\b(?:lgtm|works for me|fine with (?:it|me|this|that)|do this|let s do (?:it|this)|you can go|sounds fine|sounds great)\b/,
   /\b(?:premium plan|upgrade (?:to|the|my|our)|top up|credits?|(?:company|corporate|debit|bank) card|free trial)\b/,
@@ -35,9 +33,6 @@ const protectedTopics = [
   /\b(?:aprov\w*|aprob\w*|autoriz\w*|permit\w*|permis\w*|pagar\w*|gast\w*|compr\w*|dinheiro|dinero|custo\w*|apagar\w*|exclu\w*|elimin\w*|borrar\w*|deletar\w*|publicar\w*|producao|produccion|liberar\w*|senha\w*|chaves?|contrasena\w*|segur\w*|acesso|acceso|sim|pode seguir)\b/,
 ]
 
-// Protected decision topics that must never get adaptive options/multi-select or recommendations,
-// without false-positiving on ordinary UI wording (such as "Would you like...", "live status",
-// "clear header", "remove border", "dropdown", "hidden panel", "a11y", or hex colours).
 const sensitiveDecisionTopics = [
   /\b(?:approv\w*|authori[sz]\w*|sign\s*off|aprov\w*|aprob\w*|autoriz\w*)\b/,
   /\b(?:spen[dt]\w*|buy\w*|bought|purchas\w*|rent\w*|pay\w*|paid|bill\w*|charg\w*|cost\w*|pric\w*|fees?|renew\w*|checkout|credit card|card details|per month|budget\w*|money|fund\w*|invoice\w*|subscri\w*|refund\w*|transfer\w*|dollars?|euros?|pounds?|usd|eur|gbp|brl|reais|premium plan|upgrade (?:to|the|my|our)|top up|credits?|(?:company|corporate|debit|bank) card|free trial|pagar\w*|gast\w*|compr\w*|dinheiro|dinero|custo\w*|plano premium|renovar\w*)\b|\p{Sc}/u,
@@ -74,14 +69,12 @@ function plain(value: unknown, max: number): value is string {
     && !/[\p{C}\p{Zl}\p{Zp}<>{}\[\]`*]|__|~~|^\s*(?:#|[-+]\s)|:\/\//u.test(value) && !unsafeQuestionText(value)
 }
 
-/** Only written parts may use this. A protected sibling also rules out a suggested reply. */
 export function safeSuggestion(raw: unknown, context: Context): AnswerSuggestion | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)
     || !Object.hasOwn(raw, "text") || Object.keys(raw).some(key => key !== "text" && key !== "why")) return
   const { text, why } = raw as Record<string, unknown>
   if (!plain(text, 400) || ("why" in raw && !plain(why, 160))) return
   const { kind, about, secret, parts } = context
-  // Recovered provider questions have no category and are stored as unknown.
   if (kind !== "asked" || (about !== "other" && about !== "unknown") || secret
     || restrictedMetadata({ ...context, about: "other" })
     || parts.some(p => !p || restrictedMetadata(p) || typeof p.text !== "string" || !Array.isArray(p.choices) || p.choices.some(c => typeof c !== "string"))

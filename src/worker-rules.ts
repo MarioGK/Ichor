@@ -1,4 +1,3 @@
-/** Owner-selected examples for Ichor's Teach models cards. These do not replace other workspaces' settings. */
 import { FLASH_ANGEL } from "./model-sets.ts"
 import type { TeachRule } from "./types.ts"
 

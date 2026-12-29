@@ -1,4 +1,3 @@
-/** Pure comparison of a complete plan review with the last review the user opened. */
 import type { PlanBrief, PlanDraft, PlanReply, PlanTurn } from "../../plan-draft.ts"
 import { hasPlanDecisionFields } from "../../plan-questions.ts"
 
@@ -120,7 +119,6 @@ function matchBriefs(before: PlanBrief[], after: PlanBrief[]) {
         }
       }
     }
-    // Only a single old and single new brief in the component makes a rename unambiguous.
     if (olds.length === 1 && news.length === 1) {
       oldToNew.set(olds[0]!, news[0]!)
       newToOld.set(news[0]!, olds[0]!)
@@ -151,7 +149,6 @@ function goalChanges(before: string, after: string): GoalChange[] {
   if (before === after) return []
   const oldLines = lines(before)
   const newLines = lines(after)
-  // Very long goals stay one bounded change instead of reporting hundreds of lines.
   if (oldLines.length > MAX_GOAL_LINES || newLines.length > MAX_GOAL_LINES) {
     return [{ kind: "revised", before: bound(before), after: bound(after) }]
   }
@@ -258,11 +255,6 @@ function compareReviews(before: Review, after: Review): PlanChange[] {
   return changes
 }
 
-/**
- * Compare the latest complete review with the review acknowledged before it.
- * The latest complete review compares against compareTurn when it is the reviewed turn,
- * otherwise against reviewedTurn. Missing, invalid or non-review turns yield undefined.
- */
 export function planChanges(draft: PlanDraft): PlanComparison | undefined {
   if (!draft || !Array.isArray(draft.turns)) return undefined
   const current = lastReview(draft.turns)

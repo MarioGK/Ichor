@@ -1,8 +1,3 @@
-/**
- * Audio player for voice messages and attached sound files (composer tray, chat, and quest page),
- * delivery lines from Message.went / Run.went, words below attached sound files,
- * and browser-side 16 kHz mono WAV splitting for non-WAV sound files over 25 MB.
- */
 import { Button } from "./game/kit.tsx"
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react"
 import { MOST } from "../limits.ts"
@@ -44,8 +39,6 @@ export {
   type ChosenRecording,
   type WavPieceRange,
 }
-
-// --- Shared playback speed (1x, 1.5x, 2x), remembered per device ---
 
 import { SPEEDS, parseSpeed, type PlaybackSpeed } from "../device-preferences.ts"
 export { SPEEDS, parseSpeed, type PlaybackSpeed } from "../device-preferences.ts"
@@ -97,8 +90,6 @@ export function usePlaybackSpeed(): [PlaybackSpeed, () => PlaybackSpeed] {
   return [cur, cyclePlaybackSpeed]
 }
 
-// --- Single active player coordination (playing one stops any other) ---
-
 type ActivePlayer = { id: string; pause: () => void }
 let activePlayer: ActivePlayer | null = null
 
@@ -110,9 +101,6 @@ export function stopAllPlayers(exceptId?: string): void {
   }
 }
 
-// --- Pure time, peaks, words, and delivery-line helpers ---
-
-/** Validates and clamps waveform peaks to 0..100 integers (at most 64 bars). */
 export function normalizePeaks(peaks: readonly number[] | undefined): number[] | undefined {
   if (!Array.isArray(peaks) || peaks.length === 0) return undefined
   const out: number[] = []
@@ -124,7 +112,6 @@ export function normalizePeaks(peaks: readonly number[] | undefined): number[] |
   return out.length ? out : undefined
 }
 
-/** Formats elapsed seconds as M:SS (or H:MM:SS for >= 1 hour). */
 export function formatClock(sec: number | undefined): string {
   if (typeof sec !== "number" || !Number.isFinite(sec) || sec <= 0) return "0:00"
   const total = Math.floor(sec)
@@ -135,14 +122,12 @@ export function formatClock(sec: number | undefined): string {
   return `${m}:${String(s).padStart(2, "0")}`
 }
 
-/** Formats total recording length as M:SS (or H:MM:SS); sub-second non-zero audio reads 0:01. */
 export function formatDurationClock(sec: number | undefined): string {
   if (typeof sec !== "number" || !Number.isFinite(sec) || sec <= 0) return "0:00"
   const rounded = Math.max(1, Math.round(sec))
   return formatClock(rounded)
 }
 
-/** Spoken duration for screen readers (e.g. "1 minute 5 seconds"). */
 export function spokenSeconds(sec: number | undefined): string {
   if (typeof sec !== "number" || !Number.isFinite(sec) || sec <= 0) return "0 seconds"
   const total = Math.round(sec)
@@ -156,7 +141,6 @@ export function spokenSeconds(sec: number | undefined): string {
   return parts.join(" ")
 }
 
-/** Spoken slider position for aria-valuetext (e.g. "15 seconds of 1 minute 20 seconds"). */
 export function spokenTime(cur: number, total?: number): string {
   const nowText = spokenSeconds(cur)
   if (typeof total === "number" && Number.isFinite(total) && total > 0) {
@@ -198,13 +182,11 @@ export function wordsState(
   return { kind: "empty", text: "No words are available for this recording." }
 }
 
-/** True when a delivery failure reason means the outcome is uncertain and must be checked before retrying. */
 export function isUncertainDelivery(why?: string): boolean {
   const w = (why ?? "").trim().toLowerCase()
   return w.includes("uncertain") || w.includes("unconfirmed") || w.includes("ambiguous") || w.includes("may already have")
 }
 
-/** Plain, user-safe reason phrase for a `Went` entry (never exposes raw errors). */
 export function plainWentWhy(way: Went["way"], why?: string): string {
   const w = (why ?? "").trim().toLowerCase()
   if (way === "sound") return ""
@@ -267,7 +249,6 @@ function plainModelName(model: string | undefined, models: readonly Pickable[] =
   const { key } = splitModel(model.trim())
   if (!key) return ""
   const raw = modelLabel(key, models).trim()
-  // Clean up e.g. "Gemini 4 Neon" -> "Gemini Neon" if catalog isn't loaded yet.
   return raw.replace(/\bGemini \d+(?:\.\d+)? (Neon|Hydrogen|Helium|Carbon|Argon)\b/i, "Gemini $1")
 }
 
@@ -291,7 +272,6 @@ function formatOneWent(w: Went, models: readonly Pickable[] = []): string {
   return reason ? `${base}: ${reason}` : base
 }
 
-/** One small line below a chat message from Message.went; empty string before anything went. */
 export function formatWent(went: readonly Went[] | undefined, models: readonly Pickable[] = []): string {
   if (!went?.length) return ""
   const seen = new Set<string>()
@@ -312,10 +292,6 @@ function joinList(items: readonly string[]): string {
   return `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`
 }
 
-/**
- * One small line below a sound file on the quest page from Run.went across quest agents.
- * Joins agents that received the file the same way; returns "" before anything went.
- */
 export function formatQuestWent(
   mediaId: string,
   runs: readonly { who: string; run?: Run }[],
@@ -343,11 +319,8 @@ export function formatQuestWent(
   return parts.join(" · ")
 }
 
-// --- Browser-side 16 kHz mono WAV splitting for non-WAV sound files > 25 MB ---
-
 export const PROXY_MAX_BYTES = 25 * 1024 * 1024
 
-/** True when an uploaded sound file is > 25 MB and not WAV, so the browser must send WAV pieces to POST /media/<id>/words. */
 export function needsBrowserWords(file: { skipVoiceSTT?: boolean; size: number; type?: string; kind?: string }, serverType?: string): boolean {
   if (file.skipVoiceSTT) return false
   const mime = (serverType || file.type || "").split(";")[0]!.trim().toLowerCase()
@@ -371,7 +344,6 @@ function clampPieceSamples(samples: Float32Array): Float32Array {
   return padded
 }
 
-/** Tells the server that browser-side decoding/piece upload could not finish so Media.hearing is cleared. */
 export async function clearLargeAudioHearing(mediaId: string): Promise<void> {
   if (!mediaId || typeof fetch !== "function") return
   try {
@@ -382,11 +354,6 @@ export async function clearLargeAudioHearing(mediaId: string): Promise<void> {
   } catch {}
 }
 
-/**
- * Decodes a large non-WAV sound file to 16 kHz mono in the browser via OfflineAudioContext,
- * then sends ordered WAV pieces (each under 4 MiB / 130 s, safely under 24 MB) sequentially to
- * POST /media/<id>/words, freeing each piece's buffer immediately after upload.
- */
 export async function transcribeLargeAudio(
   mediaId: string,
   blob: Blob,
@@ -506,7 +473,6 @@ export async function transcribeLargeAudio(
         }
       }
 
-      // Free the piece WAV buffer immediately after uploading.
       wav = null
 
       if (!ok) {
@@ -525,16 +491,12 @@ export async function transcribeLargeAudio(
   }
 }
 
-// --- Error wording for <audio> playback failures ---
-
 function audioErrorMessage(err: MediaError | null | undefined): string {
   if (!err) return "This recording could not be played."
   if (err.code === 4 || err.code === 2) return "This recording is gone or cannot be played."
   if (err.code === 3) return "This recording cannot be played."
   return "This recording could not be played."
 }
-
-// --- <VoicePlayer> component ---
 
 export type VoicePlayerProps = {
   src?: string
@@ -572,20 +534,17 @@ export function VoicePlayer({
   const peaks = useMemo(() => normalizePeaks(rawPeaks), [rawPeaks])
   const labelName = name?.trim() || "voice recording"
 
-  // Keep known duration updated when server/recorder provides seconds before metadata loads.
   useEffect(() => {
     if (typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0) {
       setDuration(prev => (prev > 0 ? prev : seconds))
     }
   }, [seconds])
 
-  // Sync playbackRate whenever the device speed preference changes.
   useEffect(() => {
     const el = audioRef.current
     if (el) el.playbackRate = speed
   }, [speed])
 
-  // Cleanup on unmount: stop playback and release activePlayer slot.
   useEffect(() => {
     mountedRef.current = true
     return () => {
@@ -641,7 +600,6 @@ export function VoicePlayer({
       setCurrentTime(0)
     }
 
-    // Start play() synchronously inside the tap gesture (required by Safari on iPhone).
     try {
       const p = el.play()
       if (p && typeof p.then === "function") {
@@ -865,8 +823,6 @@ export function VoicePlayer({
   )
 }
 
-// --- <SoundAttachment> for chat messages and quest pages ---
-
 export type QuestRunEntry = { who: string; run?: Run }
 
 function QuestWentLine({ mediaId, runs }: { mediaId: string; runs: readonly QuestRunEntry[] }) {
@@ -893,15 +849,10 @@ export function SoundAttachment({
   messageText?: string
   wentLine?: string
   questRuns?: readonly QuestRunEntry[]
-  /** Optional safe failure or uncertain-delivery reason shown alongside the retained recording. */
   failure?: string
-  /** True when delivery outcome is uncertain and should be checked before retrying. */
   uncertain?: boolean
-  /** Optional retry action for a retained failed recording. */
   onRetry?: () => void
-  /** Optional label for a secondary recovery action (for example changing the model or preference). */
   recoveryLabel?: string
-  /** Optional secondary recovery action callback. */
   onRecover?: () => void
 }) {
   const url = `/media/${encodeURIComponent(id)}`
@@ -1026,8 +977,6 @@ export function SoundAttachment({
     </div>
   )
 }
-
-// --- <WentLine> below chat messages ---
 
 export function WentLine({ went }: { went?: readonly Went[] }) {
   const { models } = useModels()

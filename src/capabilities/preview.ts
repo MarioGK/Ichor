@@ -10,8 +10,6 @@ import type { Change, Context, Entry, Observation, Preview } from "./types.ts"
 const unsafe = new Set(["__proto__", "constructor", "prototype"])
 function invalid(): never { throw new TypeError("Invalid capability proposal.") }
 
-// Only bounded JSON data crosses this boundary. Examine descriptors before reading
-// fields so even an in-process caller cannot run a getter while parsing a proposal.
 function parseData(input: unknown) {
   let remaining = 65_536, nodes = 4096
   function visit(value: unknown, depth: number): void {
@@ -73,8 +71,6 @@ const uncertain = (o: Observation) => o.freshness !== "fresh" || !!o.unknown || 
 const same = (a: Observation, b: Observation) =>
   isDeepStrictEqual(a.current, b.current) && isDeepStrictEqual(a.effective, b.effective)
 
-// Fleet adapters validate the shape and server identity before this projection.
-// Keep the other servers in the draft so a placement rule sees every toggle.
 function fleetOverlay(c: Context, { id, target, value }: Change): Context {
   if (id === "setting.god.servers.rule" && c.project && (value === "any" || value === "only" || value === "but"))
     return { ...c, project: { ...c.project, rule: value } }
@@ -100,8 +96,6 @@ function simulate(authority: Context, proposal: Change[]) {
     const entry = registry.find(e => e.id === change.id)
     return entry && authorized(authority, entry, change.target, "preview") ? entry : undefined
   })
-  // Quest revisions belong to the authenticated context, outside its public
-  // projection. A structured clone loses that binding and fails the stage check.
   const inputFor = (entry: Entry, draft: Context) =>
     entry.scope === "device" || entry.adapter.intent.kind === "move" ? authority : draft
   const base = allowed.some(Boolean) ? freeze(structuredClone(authority)) : authority
@@ -157,8 +151,6 @@ function simulate(authority: Context, proposal: Change[]) {
     }
   }
 
-  // Never use simulated state to grant authority. Re-evaluate dependencies after
-  // the last edit, keeping the original baseline for every before value.
   for (const { entry, change, result } of steps) {
     try {
       const { adapter } = entry
@@ -188,8 +180,6 @@ function simulate(authority: Context, proposal: Change[]) {
       block(change, "Could not verify the combined result.")
     }
   }
-  // A fallback, override or worker restriction can change Party dispatch even
-  // when the proposal leaves the primary field untouched.
   const effects: { id: string; before: Observation; after: Observation }[] = []
   if (steps.some(s => ["workspace", "fleet"].includes(s.entry.adapter.intent.kind))) {
     for (const role of ["party", "leader", "helper", "god", "judge"]) {

@@ -1,4 +1,3 @@
-/** The rows of the settings. Each shows its name, what it does, its value, a "?", and says at its own place whether a change was kept. */
 import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react"
 import type { Project } from "../../types.ts"
 import { cancelControlMotion } from "../effects/control-motion.ts"
@@ -9,11 +8,9 @@ import { useMe } from "../live.ts"
 import { same, useKeeper, type Keeper, type Kept } from "./save.ts"
 import { may, roleOf, type Named, type Role, type Who } from "./tab.ts"
 
-/** Whose settings these are, so that the same setting of two Gods is not mixed up. */
 export const Space = createContext("ichor")
 export const useRole = () => roleOf({ me: useMe() })
 
-/** Things that belong together. It needs a title only when the names in it do not say it. `note` stands beside the title. */
 export function Section({ title, note, who, wide, children }: { title?: string; note?: string; who?: Who; wide?: boolean; children: ReactNode }) {
   if (!may(who, useRole())) return null
   return <Plate as="section" flush className="st-section" data-wide={wide || undefined}>
@@ -73,16 +70,12 @@ type Common<T> = {
   value: T
   save: (v: T) => Kept | Promise<Kept>
   usual?: T
-  /** What has to be confirmed before a dangerous change, or nothing. */
   ask?: (v: T) => string | undefined
-  /** It also changes with another setting beside it. */
   follows?: boolean
   children?: ReactNode
 }
-/** What every row with a value does. `text` says a value in words. */
 function useRow<T>({ s, value, save, usual, ask, follows, children }: Common<T>, text: (v: T) => string) {
   const id = useId(), k = useKeeper(`${useContext(Space)}/${s.id}`, value, save, follows)
-  // The sentence is made anew each time it shows: a limit of money in it may have changed meanwhile.
   const [asked, setAsked] = useState<{ v: T }>()
   const put = (v: T) => { const why = same(v, k.has) ? undefined : ask?.(v); if (why) setAsked({ v }); else { setAsked(undefined); void k.keep(v) } }
   const below = <>
@@ -92,19 +85,16 @@ function useRow<T>({ s, value, save, usual, ask, follows, children }: Common<T>,
     {children}
   </>
   const sure = useRef(ask); sure.current = ask
-  // Closing the tab in the middle of writing keeps what was written.
   useEffect(() => () => { if (k.now.state === "typing" && !sure.current?.(k.now.shown)) void k.keep() }, [k])
   return { id, k, put, row: { s, id, k, put, below, usual: usual === undefined ? undefined : { value: usual, label: text(usual) } } }
 }
 
-/** Yes or no. */
 export function Switch(p: Common<boolean>) {
   const { id, k, put, row } = useRow(p, v => v ? "on" : "off")
   return <Row {...row} side={<span className="st-switch switch"><input id={id} type="checkbox" role="switch" aria-describedby={`${id}-w`} checked={k.now.shown} onChange={e => put(e.target.checked)} /></span>} />
 }
 
 export type Option<T extends string> = readonly [value: T, label: string, what?: string]
-/** One of a few. They are all seen at once; from nine on it is a list to open. */
 export function Choice<T extends string>({ options, ...p }: Common<T> & { options: readonly Option<T>[] }) {
   const { id, k, put, row } = useRow(p, v => options.find(o => o[0] === v)?.[1] ?? v)
   if (options.length > 8) return <Row {...row}><select id={id} aria-describedby={`${id}-w`} value={k.now.shown} onChange={e => put(e.target.value as T)}>{options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Row>
@@ -117,7 +107,6 @@ export function Choice<T extends string>({ options, ...p }: Common<T> & { option
   </Row>
 }
 
-/** Several of many. */
 export function Several({ options, empty, ...p }: Common<string[]> & { options: readonly { id: string; label: ReactNode }[]; empty: string }) {
   const { id, k, put, row } = useRow(p, v => v.length ? v.join(", ") : "none")
   return <Row {...row} id={undefined}>
@@ -129,7 +118,6 @@ export function Several({ options, empty, ...p }: Common<string[]> & { options: 
 }
 
 type TextExtra = { placeholder?: string; lines?: number; max?: number; list?: string; type?: "url" | "text"; need?: string }
-/** Words. They are kept when one leaves the field or presses Enter. `need`: what to say when it is empty but may not be. */
 export function Text({ placeholder, lines, max = 500, list, type = "text", need, ...p }: Common<string> & TextExtra) {
   const { id, k, put, row } = useRow(p, v => v || "empty"), skip = useRef(false)
   const done = () => {
@@ -152,7 +140,6 @@ export function Text({ placeholder, lines, max = 500, list, type = "text", need,
   </Row>
 }
 
-/** A number, with a button for one less and one more. `say` puts it in words, such as with its unit. */
 export function Num({ least, most, step = 1, unit, before, ...p }: Common<number> & { least: number; most: number; step?: number; unit?: string; before?: string }) {
   const { id, k, put, row } = useRow(p, v => `${before ?? ""}${v}${unit ? ` ${unit}` : ""}`)
   const [text, write] = useState<string>(), fit = (n: number) => Math.min(most, Math.max(least, Math.round(n * 100) / 100))
@@ -168,13 +155,11 @@ export function Num({ least, most, step = 1, unit, before, ...p }: Common<number
   </Row>
 }
 
-/** A time of the day, as HH:MM. */
 export function Time(p: Common<string>) {
   const { id, k, put, row } = useRow(p, v => v)
   return <Row {...row}><input id={id} className="st-time" type="time" aria-describedby={`${id}-w`} value={k.now.shown} onChange={e => { if (/^\d\d:\d\d$/.test(e.target.value)) put(e.target.value) }} /></Row>
 }
 
-/** From quiet to loud, or the like. It is kept when one lets go. */
 export function Slide({ least = 0, most = 100, unit = "%", done, ...p }: Common<number> & { least?: number; most?: number; unit?: string; done?: () => void }) {
   const { id, k, put, row } = useRow(p, v => `${v}${unit}`)
   const end = () => { if (k.now.state === "typing") { put(k.now.shown); done?.() } }
@@ -183,13 +168,11 @@ export function Slide({ least = 0, most = 100, unit = "%", done, ...p }: Common<
   </Row>
 }
 
-/** A value with a field of its own. `text` says it in words. */
 export function Any<T>({ draw, text, ...p }: Common<T> & { draw: (v: T, put: (v: T) => void) => ReactNode; text: (v: T) => string }) {
   const { k, put, row } = useRow(p, text)
   return <Row {...row} id={undefined}>{draw(k.now.shown, put)}</Row>
 }
 
-/** Anything else: buttons, lists and forms of their own. */
 export function Own({ s, id, children, side, p, role }: { s: Named; id?: string; children?: ReactNode; side?: ReactNode; p?: Pick<Project, "projectOwner">; role?: Role }) {
   return <Row s={s} id={id} side={side} p={p} role={role}>{children}</Row>
 }

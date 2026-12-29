@@ -1,7 +1,3 @@
-/**
- * "Try it": a made-up wish goes to the real Leader model, which simulates the God’s small flag and describes the parts.
- * The answer is read the way the tasks of a real plan are, and kept as the last try in the settings.
- */
 import { canRun } from "./catalog.ts"
 import { allowedFor, LIMIT, limitHit, limitSaid, pick, spent, type Wait } from "./models.ts"
 import { modelGuide } from "./prompts.ts"
@@ -16,9 +12,7 @@ import { routeTask } from "./task-routing.ts"
 import type { Project, Run, Server, TeachPart, TeachTry } from "./types.ts"
 
 const MOST_WISH = 1_000, MOST_PARTS = 6, MOST_WHAT = 90
-/** A try that asks for longer than this was lost, for example by a restart of Ichor. */
 const LOST_MS = 5 * 60_000
-/** Replaceable in tests. */
 export const tryTiming = { lookMs: 4_000, longestMs: 4 * 60_000 }
 
 export function tryAsk(p: Project, wish: string): string {
@@ -38,7 +32,6 @@ End with one \`\`\`json block, exact shape, nothing after:
 {"small":false,"parts":[{"what":"","role":"builder","title":"","brief":"","done_means":"","files":[],"rule":""}]}`
 }
 
-/** The parts of an answer with their models, or nothing when it cannot be read. */
 export function readTry(p: Project, wish: string, text: string): TeachPart[] | undefined {
   const outcome = readTryOutcome(p, wish, text)
   return outcome.kind === "done" ? outcome.parts : undefined
@@ -55,7 +48,6 @@ export function readTryOutcome(p: Project, _wish: string, text: string):
     if (parts.length >= MOST_PARTS) break
     const what = typeof x?.what === "string" ? hide(x.what.replace(/\s+/g, " ").trim()).slice(0, MOST_WHAT) : ""
     if (!x || !what) continue
-    // Older previews supplied only "what". Use the production defaults and card parser.
     const [task] = readTasks([{
       n: 1, role: x.role, title: x.title || what, brief: x.brief || x.what,
       done_means: x.done_means, files: x.files, rule: x.rule,
@@ -68,7 +60,6 @@ export function readTryOutcome(p: Project, _wish: string, text: string):
   return parts.length ? { kind: "done", parts } : { kind: "invalid" }
 }
 
-/** Changes the last try, but only while it is still the one with this id. */
 function end(id: string, change: Partial<TeachTry>) {
   const s = get("settings", "main")
   if (s?.teachTry?.id !== id) return
@@ -76,10 +67,6 @@ function end(id: string, change: Partial<TeachTry>) {
 }
 const failed = (id: string, why: string) => end(id, { state: "failed", why })
 
-/**
- * Takes away the folder and the branch of a try. Only a clean folder below T3 Code's worktree folder, without --force,
- * and only a branch whose commit the repository has anyway. It holds the same lock as ready() in src/t3.ts.
- */
 export const TIDY = `set -e
 d="$HOME/ichor/projects/$ID"
 [ -d "$d/.git" ] || exit 0
@@ -116,7 +103,6 @@ const tools = (p: Project): TryTools => ({
   },
 })
 
-/** Waits for the answer of the Leader, keeps what it says and puts the thread and its folder away. */
 export async function finishTry(id: string, p: Project, wish: string, run: Run, x: TryTools = tools(p)) {
   let link = run.link
   const tidy = () => x.tidy(run).catch(e => console.warn("The folder of a try is not tidied:", e))
@@ -134,7 +120,6 @@ export async function finishTry(id: string, p: Project, wish: string, run: Run, 
         spent(run.model, limitSaid(l))
         return failed(id, "The Leader's model is at its limit. Try again later.")
       }
-      // A thread that has just been started can look finished before it began.
       const busy = l.state === "busy" || l.state === "unknown" || (l.state === "done" && !l.text && Date.now() - run.started < 20_000)
       if (busy) {
         if (Date.now() - run.started < tryTiming.longestMs) continue
@@ -159,7 +144,6 @@ export async function finishTry(id: string, p: Project, wish: string, run: Run, 
   }
 }
 
-/** An own server that has room, else any that is there. Never one that would have to be woken or rented. */
 function tryServer(p: Project, model: string): Server | undefined {
   const can = (s: Server) => canRun(s, model) && (!s.rented || s.rented.state === "awake")
   const own = all("server").filter(s => s.on && !s.rented && allowed(p, s) && room(s) > 0 && canRun(s, model))
@@ -168,7 +152,6 @@ function tryServer(p: Project, model: string): Server | undefined {
 }
 
 async function ask(id: string, p: Project, wish: string) {
-  // The order is answered first, with the try still asking.
   await Bun.sleep(0)
   const got = pick(p, "leader")
   if (!("model" in got)) return failed(id, got.wait)
@@ -186,7 +169,6 @@ async function ask(id: string, p: Project, wish: string) {
   await finishTry(id, p, wish, run)
 }
 
-/** The order "teach.try": it is saved as asking at once, and the answer comes later. */
 export function tryTeach(x: Record<string, unknown>): void {
   const said = typeof x.wish === "string" ? x.wish.trim() : ""
   if (!said) throw new Error("Write a wish to try.")

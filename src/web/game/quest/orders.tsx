@@ -1,4 +1,3 @@
-/** Quiet quest controls row, inline composer, dictation, and owner addition status lines. */
 import { useEffect, useRef, useState } from "react"
 import { sortsThroughGod } from "../../../additions.ts"
 import { canRejectPlan } from "../../../reject-quest.ts"

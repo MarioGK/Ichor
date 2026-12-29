@@ -1,7 +1,3 @@
-/**
- * The God of a workspace and its board. Every message of a person is an open note the moment it arrives, and only
- * a turn of the God that says what became of it closes it. Ichor keeps the board, not the model.
- */
 import * as prompts from "./prompts.ts"
 
 if (process.env.ICHOR_DEV && prompts.GOD.length > prompts.GOD_LIMIT) {

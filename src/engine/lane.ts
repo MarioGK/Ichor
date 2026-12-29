@@ -1,4 +1,3 @@
-/** The fast lane for small wishes, and leaving it. */
 import { remove } from "../store.ts"
 import type { Happened, Quest, Run } from "../types.ts"
 import { type Kept, type KeptTask, clean, tasksOf, fresh } from "./kept.ts"
@@ -19,7 +18,6 @@ export function lastTryBranch(q: Quest): string | undefined {
   return tasksOf(q).filter(t => t.run?.branch).at(-1)?.run?.branch
 }
 
-/** Leaves the fast lane cleanly and hands the quest to the normal planning flow. */
 export function leaveLane(q: Kept, why: string, branch?: string) {
   const now = fresh(q)
   if (!now || now.state === "delivered" || now.state === "stopped") return

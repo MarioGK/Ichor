@@ -1,4 +1,3 @@
-/** Publish static metadata only. No context, adapter calls, observations or choice values. */
 import { registry, exclusions, sourceKey } from "../src/capabilities/registry.ts"
 import type { Entry } from "../src/capabilities/types.ts"
 import * as workspace from "../src/capabilities/workspace.ts"
@@ -73,9 +72,8 @@ export function capabilityDocs() {
       return anchor(excluded(key)) + "\n**" + code(key) + "** (" + x.kind + ") — " + x.reason
     }),
     "## Verify coverage",
-    "See [Settings coverage before release](delivery.md#settings-coverage-before-release) for the automatic check and the separate [writer tests](../../deploy/tests/admin-writers.ts) that verify saved changes.",
-    "For quest 131, the independent Flash Angel must check coverage, diagnostic evidence, authorization and unchanged state after inspection and previews. The integrated campaign still needs phone, WebKit, desktop and safe beta checks before claiming the full workflow works.",
-    "Run `bun deploy/product-docs.ts --write` to refresh this [generated guide](../../deploy/capability-docs.ts). See the [handbook checks](../../deploy/tests/capability-docs.ts), [independent inventory](../../deploy/tests/capability-audit.ts), [permission and evidence checks](../../deploy/tests/capability-read.ts) and [preview checks](../../deploy/tests/capability-preview.ts).")
+    "See [Settings coverage before release](delivery.md#settings-coverage-before-release) for the automatic check.",
+    "Run `bun deploy/product-docs.ts --write` to refresh this [generated guide](../../deploy/capability-docs.ts).")
   const body = lines.join("\n\n") + "\n"
   if (looksSecret(body)) throw Error("Possible secret in capability metadata")
   return body

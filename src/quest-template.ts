@@ -9,13 +9,11 @@ function unavailable(): never {
   throw new Error("This quest is unavailable as a template.")
 }
 
-// Later private amendments can share the notes array with the original request.
 function sharedOrigin(q: Kept) {
   const notes = q.notes ?? []
   const changes = new Set(q.better?.flatMap(b => b.notes ?? []))
   if (q.posting && (!Number.isInteger(q.posting.notes) || q.posting.notes < 0 || q.posting.notes > notes.length)) return false
   const ids = new Set(q.posting ? notes.slice(0, q.posting.notes) : notes.filter(id => !changes.has(id)))
-  // Some historical posts only recorded the link on the message.
   for (const m of all("message")) {
     if ([m.became, ...(m.became?.also ?? [])].some(a => a?.kind === "quest" && a.quest === q.id)) ids.add(m.id)
   }
@@ -34,7 +32,6 @@ export function questTemplate(me: Me, project: string, quest: string): { brief: 
   if (p.archived || !q || q.project !== p.id || q.state !== "delivered" || q.undo || q.backWanted ||
       !canCopyQuest(q) || !sharedOrigin(q) || (q.wish === undefined && q.better?.length)) unavailable()
 
-  // Even a global owner's template can later become a shared wish.
   const original = q.wish ?? q.goal
   const shown = memberText(q)
   const excluded = [
@@ -50,7 +47,6 @@ export function questTemplate(me: Me, project: string, quest: string): { brief: 
   }
   if ((shown.wish ?? shown.goal) !== original || !reusable(original)) unavailable()
 
-  // goalOf in engine/plan-launch.ts appends exactly one proof section.
   const [goal, proof, extra] = original.split(/\r?\n\r?\nProof required\r?\n/)
   const brief = goal?.trim()
   if (!brief || extra !== undefined) unavailable()

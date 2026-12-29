@@ -1,4 +1,3 @@
-/** Split citation controls, cards and shadow selection from the public entry point. */
 import type { Move } from "./move.ts"
 
 export const move: Move = {
@@ -27,7 +26,6 @@ export const move: Move = {
     },
   },
   unfold(_, code) {
-    // Keep the page listeners and status region mounted even when the controls are absent.
     const layer = code.indexOf("export function CiteLayer()")
     if (layer < 0) return code
     const pointer = code.indexOf("      const path =", code.indexOf("    const onPointerDown", layer))
@@ -36,7 +34,6 @@ export const move: Move = {
     const track = code.slice(pointer, after).trimEnd().replace(/^    /gm, "")
     code = code.slice(0, pointer) + "      const hitDiffGutter = diffPointerDown(e)\n\n" + code.slice(after)
     code += "\nfunction diffPointerDown(e: PointerEvent) {\n" + track + "\n  return hitDiffGutter\n}\n"
-    // The receiving page and the deferred jump both update the pending request.
     code = code.replace("let pendingCiteRequest: CiteOpenRequest | undefined", "const pendingJump: { current?: CiteOpenRequest } = {}")
       .replaceAll("pendingCiteRequest", "pendingJump.current")
     const refs = code.indexOf("  const touchBarRef", layer)

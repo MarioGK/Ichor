@@ -1,13 +1,6 @@
-/** Shared worker path and curated language list for the lazy diff viewer (browser-safe, zero dependencies). */
-
 export const DIFF_WORKER_PREFIX = "/diff-worker/"
 export const DIFF_WORKER_URL = `${DIFF_WORKER_PREFIX}worker.js`
 
-/**
- * Canonical Shiki language IDs bundled for Ichor, with the aliases that
- * @pierre/diffs's filename detector or markdown fences may ask for.
- * Anything outside this list renders safely as plain text.
- */
 export const DIFF_LANGUAGES: Readonly<Record<string, readonly string[]>> = {
   typescript: ["ts", "cts", "mts"],
   tsx: [],
@@ -56,7 +49,6 @@ export const DIFF_LANGUAGES: Readonly<Record<string, readonly string[]>> = {
   proto: ["protobuf"],
 }
 
-/** Fast lookup from any language name or alias to its canonical @shikijs/langs ID. */
 export const DIFF_LANG_LOOKUP: ReadonlyMap<string, string> = (() => {
   const m = new Map<string, string>()
   for (const [id, aliases] of Object.entries(DIFF_LANGUAGES)) {

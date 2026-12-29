@@ -35,8 +35,6 @@ export function pickupHold(q: Kept, t: KeptTask): Wait | undefined {
   if (!t.parked || t.workerStart) return
   const repairs = t.workerRepairs
   const count = workerRepairs(q, t)
-  // The queue already charged this dispatch. It cannot authorize a fourth
-  // attempt or spend the third slot again on a pickup.
   if (t.collisionRetry && detachedRepair(t) && count === 3 && t.collisionRetry.count === count &&
       t.branchRetry === 1 && !repairs?.pickup && !repairs?.scoutQueuedAt) return
   if (count === 3 && t.parked.siblingMerge && t.parked.unsentRepair && t.state === "waiting" &&
@@ -58,8 +56,6 @@ export function pickupAllowed(q: Kept, t: KeptTask) {
     !unsentAnswerForThread(q, thread) && !unsentCorrectionForThread(q, thread)
 }
 
-// Only the verified source itself is accepted as a restart publication.
-// A different descendant could contain another writer's unreviewed changes.
 export async function repairPickup(p: Project, q: Kept, t: KeptTask, branch: string) {
   const saved = t.providerRecovery?.saved
   if (!saved || saved !== t.failedRepair?.saved || !commit(saved) || !q.commit || !commit(q.commit) || !t.run?.branch) return false
@@ -75,8 +71,6 @@ git ls-remote --refs origin "refs/heads/$B" "refs/heads/$OLD" "refs/heads/$B-$N-
     lines.includes(saved + "\trefs/heads/" + t.run.branch) && lines.includes(saved + "\trefs/heads/" + branch + "-parked")
 }
 
-// NEW is stable across process restarts. PICKUP checks an existing publication
-// against the required source before attempting another merge or push.
 export async function preparePickup(p: Project, q: Kept, t: KeptTask, branch: string, revision?: string):
   Promise<Wait | { base: string; parked: boolean; conflict?: string }> {
   const repair = repairReceipt(t)
@@ -96,14 +90,8 @@ export async function preparePickup(p: Project, q: Kept, t: KeptTask, branch: st
   if (!current()) return changed
   const hold = pickupHold(q, t)
   if (hold) return hold
-  // This receipt names a complete join with no parked work. A generic
-  // pickup could publish or retire an unexpected save between our checks.
-  // Submission re-reads the exact remote join and terminal checkout.
   if (old.ownedMerge) return branch === taskBranch(B, q, t)
     ? { base: "origin/" + B, parked: false } : previousWorkerWait
-  // The original pickup returned @none. Never run PICKUP (which can
-  // publish a merge) for a collision retry. Both submission probes verify
-  // the remote tips and absence of saves again before transport.
   if (t.collisionRetry) {
     const now = fresh(q)
     return now && branch === taskBranch(B, now, t) && currentRepair(p, now, t)
@@ -111,7 +99,6 @@ export async function preparePickup(p: Project, q: Kept, t: KeptTask, branch: st
   }
   const failed = async (why: string): Promise<Wait> => {
     if (!current()) return changed
-    // Share the attempt's durable repair count with preflight recovery.
     const count = workerRepairs(q, t) + 1
     const exhausted = count + (t.providerRecovery?.attempts ?? 0) >= 3
     if (exhausted) why = stopped
@@ -126,13 +113,9 @@ export async function preparePickup(p: Project, q: Kept, t: KeptTask, branch: st
       (old.verifyTerminal && (!revision || !r)) || (r && (r.thread !== old.thread || !r.ended ||
         (old.branch && old.branch !== r.branch) || (old.from && old.from !== r.server)))) return previousWorkerWait
 
-  // A detached offer still needs the exact save at submission. Require
-  // PICKUP to keep it alongside the publication until the quest finishes.
   let expected = old.siblingMerge?.copy.commit ?? sleep ?? ""
   if (r && !old.snapshot && !expected) {
     if (!server || !readableWorker(server, p) || !server.load?.online) return previousWorkerWait
-    // Legacy records lack the terminal flag and sometimes the original host.
-    // Keep their original NEW name so an interrupted publication is found.
     revision ??= await terminalRevision(p, { ...t, parked: { ...old, from: r.server, branch: r.branch } }, true)
     if (!current()) return changed
     if (!revision) return previousWorkerWait
@@ -165,7 +148,6 @@ export async function preparePickup(p: Project, q: Kept, t: KeptTask, branch: st
       : reason.owner ? { wait: "Git needs repository access to check the saved work.", cause: "owner", owner: true } : reason
   }
   if (!result.ok || result.lost) {
-    // Never pass arbitrary Git or transport diagnostics through to the task.
     const stage = /^Pickup (lookup|fetch|merge-base|merge-tree|commit-tree|push|verification|retirement) failed\b/m.exec(result.err)?.[1]
     return failed(stage ? "Saved work pickup failed during " + stage + "." : "Git could not verify the saved work.")
   }

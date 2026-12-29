@@ -1,7 +1,3 @@
-/**
- * Top bar and controls toolbar for ChangesView: view picker, uncommitted badge, layout/wrap/fold
- * toggles, and in-diff word search.
- */
 import { useRef } from "react"
 import { Button } from "../game/kit.tsx"
 import { switchFeedback, useLocalViewMotion } from "../game/local-view-motion.ts"
@@ -223,7 +219,6 @@ export function ChangesHeader({
       )}
     </div>
 
-    {/* Uncommitted banner */}
     {isOpenView && !summaryError && (
       <div className="chg-open-banner" role="status">
         <SmallIcon kind="diamond" />
@@ -240,7 +235,6 @@ export function ChangesHeader({
       </div>
     )}
 
-    {/* Controls toolbar: layout, wrap, generated, fold/unfold, search words */}
     {summary && summary.files.length > 0 && (
       <div className="chg-toolbar">
         <div className="chg-controls">

@@ -1,4 +1,3 @@
-/** Owner-only local quest deadline display and responsive Sheet editor. */
 import { useCallback, useEffect, useRef, useState } from "react"
 import { deadlineInput, formatDeadline, resolveDeadline } from "../../../quest-deadline.ts"
 import { isOwner } from "../../../rights.ts"
@@ -199,7 +198,6 @@ export function QuestDeadline({
       zone: saved ? saved.zone : browserZone(),
       refNow: now ?? Date.now(),
     }
-    // Offer the saved wall time without writing an untouched edit into the draft.
     setPrefill(!draft && saved ? deadlineInput(saved) : "")
     writeMeta(q.id, nextMeta, reader)
     setMeta(nextMeta)

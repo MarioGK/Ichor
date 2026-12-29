@@ -1,6 +1,3 @@
-/**
- * Item actions for Chat: reply, cite, copy, keyboard navigation, and touch hold bar.
- */
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react"
 import { visibleMarkdown } from "../../../cite.ts"
 import { snippet as replySnippet } from "../../../reply.ts"
@@ -292,7 +289,6 @@ export function useChatActions(opts: {
   const touchLabel = touchCiteSel ? citeLabel(touchCiteSel.source) : undefined
   const showHoldBar = Boolean(heldEntry || touchCiteSel)
 
-  // If a touch selection lies near the bottom where HoldBar sits, nudge the stream up so HoldBar never covers it.
   useEffect(() => {
     if (!touchCiteSel) return
     const raf = requestAnimationFrame(() => {

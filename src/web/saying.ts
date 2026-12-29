@@ -1,4 +1,3 @@
-/** What the Gods are saying right now. Apart from the documents, so that a new piece draws only its own line again. */
 import { useSyncExternalStore } from "react"
 
 export type Piece = { key: string; end?: true; project?: string; questChat?: string; at?: number; from?: number; text?: string }
@@ -10,7 +9,6 @@ const listeners = new Set<() => void>()
 const subscribe = (f: () => void) => (listeners.add(f), () => void listeners.delete(f))
 const change = (next: Said[]) => { now = next.length ? next : NONE; for (const f of listeners) f() }
 
-// Keep only manual choices for the lifetime of the page, including row remounts and socket reconnects.
 const identity = (project: string, id: string) => JSON.stringify([project, id])
 const choices = new Map<string, Map<string | undefined, boolean>>()
 function choiceKey(project: string, id: string) {
@@ -28,7 +26,6 @@ export function setMessageExpanded(reader: string | undefined, project: string, 
   choices.set(key, readers)
 }
 
-// End and save can arrive in either order. Keep recent identities without retaining private text.
 type Stream = Pick<Said, "project" | "questChat" | "key" | "at">
 const ended = new Map<string, Stream>()
 const watched = new Map<string, string>()
@@ -48,7 +45,6 @@ function handoff(s: Stream, id: string) {
   ended.delete(temp)
   const readers = choices.get(temp)
   if (readers) {
-    // A click on the saved row wins over a replay of the stream.
     for (const [reader, value] of choices.get(saved) ?? []) readers.set(reader, value)
     choices.delete(temp)
     choices.set(saved, readers)
@@ -56,11 +52,9 @@ function handoff(s: Stream, id: string) {
   return s.key
 }
 
-/** Adds a piece. False when it is an end, which waits for `endSaying` so that the real message comes in the same moment. */
 export function takePiece(p: Piece): boolean {
   if (p.end) return false
   const old = now.find(s => s.key === p.key), from = p.from ?? 0
-  // Something was missed. The next hello brings all of it.
   if (from > (old?.text.length ?? 0)) return true
   const questChat = p.questChat ?? old?.questChat
   const next: Said = {
@@ -83,7 +77,6 @@ export function takePiece(p: Piece): boolean {
   change(old ? now.map(s => s === old ? next : s) : [...now, next])
   return true
 }
-/** Match the run that wrote the reply. Member projections can omit turn. */
 export function replaces(m: { id: string; project: string; questChat?: string; text: string; turn?: number; at?: number }): string | undefined {
   const previous = watched.get(m.id)
   if (previous && finished.get(identity(m.project, previous)) === m.id) return previous
@@ -119,7 +112,6 @@ export const stillSaying = (p: Piece) => !finished.has(identity(p.project ?? "",
 export function forgetSaying() { endSaying(sayingKeys()) }
 export const useSaying = () => useSyncExternalStore(subscribe, () => now, () => now)
 
-// Chat placement needs the start of a reply, without redrawing the log for every token.
 export const streamForMessage = (id: string) => watched.get(id)
 export function useStreamKeys(project: string) {
   const snapshot = () => JSON.stringify(now.filter(s => s.project === project).map(s => s.key))

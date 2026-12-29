@@ -1,9 +1,3 @@
-/**
- * Source collection, validation, and prompt construction for nightly "Learn" (`improve`) runs.
- * Collects quests, Angel findings, failed task checks, owner chat corrections (EN & PT),
- * repeated wishes within 21 days, things taken back (undone routines, declined cards, stopped quests,
- * folder take-back commits), and proved Leader skills. Never includes rooms with guests or secrets.
- */
 import { overAt } from "./clock.ts"
 import { inferCause, stateWord } from "./history.ts"
 import * as home from "./home.ts"
@@ -45,17 +39,11 @@ export type Source = {
   id: string
   kind: SourceKind
   at: number
-  /** Plain words stored in Memory.from, Skill.from, Suggest.from, and Routine.changes. */
   label: string
-  /** Prompt line(s) for the agent, with secrets already hidden. */
   detail: string
-  /** True when this source arrived after the last done/undone learn run. */
   fresh: boolean
-  /** Set when this source is a delivered quest (used to prove folder-skill proposals). */
   deliveredQuest?: number
-  /** Set when this source is a stopped quest. */
   stoppedQuest?: boolean
-  /** Set when this source is a Leader skill with tried >= 2. */
   provedSkill?: { leaderId: string; skillId: string; name: string; tried: number }
 }
 
@@ -80,12 +68,10 @@ const clipSection = (text: string, max: number): string => {
   return `${text.slice(0, Math.max(0, max - 12)).trimEnd()}\n…(trimmed)`
 }
 
-/** Formats a timestamp as e.g. "12 June" for plain-words source labels. */
 export function formatSourceDate(at: number): string {
   return new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" })
 }
 
-/** True when a room has (or invites) any guest, or does not exist in store (safe default). */
 export function isGuestRoom(roomId?: string): boolean {
   if (!roomId) return false
   const room = get("room", roomId)
@@ -95,26 +81,21 @@ export function isGuestRoom(roomId?: string): boolean {
   return room.members.some(id => id !== "owner" && !ownerIds.has(id))
 }
 
-/** True when a user id belongs to a guest. */
 export function isGuestUser(userId?: string): boolean {
   if (!userId) return false
   return get("user", userId)?.role === "guest"
 }
 
-/** True when a quest was posted by a guest/member. */
 export function isGuestQuest(q: Pick<Quest, "by">): boolean {
   return isGuestUser(q.by)
 }
 
-/** Timestamp of the last completed or undone learn ("improve") run for a workspace. */
 export function lastImproveAt(projectId: string): number {
   const last = all("routine")
     .filter(r => r.project === projectId && r.kind === "improve" && (r.state === "done" || r.state === "undone"))
     .sort((a, b) => b.at - a.at)[0]
   return last?.at ?? 0
 }
-
-// --- Correction candidate detection (English & Portuguese, tolerant of dictation) ---
 
 const STRONG_EN = [
   /\bno[,.]?\s+(?:i\s+meant?|not\s+that|not\s+this|don'?t|do\s+not|stop|never|that'?s\s+not|that\s+is\s+not)\b/,
@@ -131,9 +112,7 @@ const STRONG_PT = [
 ]
 
 const FALSE_FRIEND_AGAIN = [
-  // English action requests like "run it again", "try again", "check the tests again", "deploy it again".
   /\b(?:please\s+|can\s+you\s+|could\s+you\s+|let'?s\s+)?(?:run|re-?run|try|re-?try|test|check|build|deploy|push|start|restart|send|do|play|open|load|reload|fetch|sync|compile|execute|call|click|tap|press|show|read|look(?:\s+at)?|pull|merge|install)\s+(?:(?:it|that|this|them|those|(?:the\s+)?[a-z0-9._/-]+(?:\s+[a-z0-9._/-]+){0,2})\s+)?again\b/g,
-  // Portuguese action requests like "roda de novo", "roda isso de novo", "tenta de novo", "testa o build de novo".
   /\b(?:por\s+favor\s+|pode\s+|vamos\s+)?(?:rodar?|tentar?|testar?|checar?|verificar?|compilar?|subir?|mandar?|enviar?|fazer?|faz|abrir?|abre|carregar?|puxar?|executar?|clicar?|tocar?|mostrar?|ler?|olhar?)\s+(?:(?:isso|isto|ele|ela|tudo|(?:o|a|os|as)\s+[a-z0-9._/-]+(?:\s+[a-z0-9._/-]+)?)\s+)?(?:de\s+novo|novamente)\b/g,
 ]
 
@@ -148,10 +127,6 @@ function foldForMatch(text: string): string {
     .trim()
 }
 
-/**
- * Heuristic detector for owner chat correction candidates (English & Portuguese).
- * Leaves final meaning judgment to the agent, while filtering obvious false friends like "run it again".
- */
 export function isCorrectionCandidate(text: string): boolean {
   const s = foldForMatch(text)
   if (!s) return false
@@ -169,9 +144,6 @@ function routineKindWord(kind: Routine["kind"]): string {
   return kind
 }
 
-// --- Source collection ---
-
-/** Collects all verifiable learn sources for a workspace, newest first, excluding guest rooms and hiding secrets. */
 export function collectSources(
   p: Project,
   opts?: { takeBacks?: readonly home.CommitEntry[]; since?: number },
@@ -207,7 +179,6 @@ export function collectSources(
     else tasksByQuest.set(t.quest, [t])
   }
 
-  // 1. Quests (delivered, stopped, stuck), Angel findings, and failed task checks.
   const reviewedQuests = safeQuests
     .filter(q => q.state === "delivered" || q.state === "stopped" || q.state === "stuck")
     .sort((a, b) => (overAt(b) ?? b.at) - (overAt(a) ?? a.at) || b.at - a.at || b.n - a.n)
@@ -244,7 +215,6 @@ export function collectSources(
       })
     }
 
-    // 1b. Angel findings on quest: Q12-F3
     for (const f of q.findings ?? []) {
       const rounds = f.rounds?.length ? f.rounds.join(", ") : String(q.round || 1)
       const summary = f.plain && f.text && f.plain !== f.text
@@ -262,7 +232,6 @@ export function collectSources(
       findings.push(fSource)
     }
 
-    // 1c. Failed checks of tasks: task.tried + "again" events with cause fault (Q12-T2)
     const qTasks = tasksByQuest.get(q.id) ?? []
     const taskByNum = new Map(qTasks.map(t => [t.n, t]))
     const faultByNum = new Map<number, { whys: string[]; latestAt: number }>()
@@ -305,7 +274,6 @@ export function collectSources(
     }
   }
 
-  // 2. Owner chat corrections & repeated wishes (never guests/members, other Gods, or habits).
   const chat = all("message")
     .filter(m => m.project === p.id && !m.wake && !m.todo && !m.todos && !m.todoOnly && !m.ownerOnly && !isGuestUser(m.by))
     .sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))
@@ -333,7 +301,6 @@ export function collectSources(
     corrections.push(src)
   }
 
-  // 2b. Repeated wishes within 21 days on messages that became quests.
   const noteToQuest = new Map<string, Quest>()
   for (const q of safeQuests) {
     for (const mid of q.notes ?? []) noteToQuest.set(mid, q)
@@ -387,7 +354,6 @@ export function collectSources(
     }
   }
 
-  // 3. Things taken back: declined suggestion cards, undone routines, folder "Take back" commits.
   const declinedMsgs = all("message")
     .filter(m => m.project === p.id && m.suggest?.state === "no")
     .sort((a, b) => (b.suggest?.at ?? b.at) - (a.suggest?.at ?? a.at) || b.id.localeCompare(a.id))
@@ -439,7 +405,6 @@ export function collectSources(
     corrections.push(src)
   }
 
-  // 4. Leader skills (always valid to cite; tried >= 2 proves a folder-skill proposal).
   const crew = all("leader")
     .filter(l => l.project === p.id && !l.archived)
     .sort((a, b) => a.at - b.at)
@@ -459,7 +424,6 @@ export function collectSources(
     }
   }
 
-  // Sort priority lists: fresh first, then newest first.
   const byFreshThenNewest = (a: Source, b: Source) =>
     Number(b.fresh) - Number(a.fresh) || b.at - a.at || a.id.localeCompare(b.id)
   findings.sort(byFreshThenNewest)
@@ -475,12 +439,10 @@ export function collectSources(
   return { since, sources, findings, checks, corrections, recentQuests, skillIds, hasFresh }
 }
 
-/** True when at least one new source exists since the last done/undone learn run. */
 export function hasNewSources(p: Project, opts?: { takeBacks?: readonly home.CommitEntry[] }): boolean {
   return collectSources(p, opts).hasFresh
 }
 
-/** Loads fresh folder take-back commits and skill names before starting an async Learn run. */
 export async function loadLearnContext(p: Project): Promise<{ ctx: LessonContext; folderSkills: home.SkillSummary[] }> {
   let takeBacks: home.CommitEntry[] = []
   let folderSkills: home.SkillSummary[] = []
@@ -495,9 +457,6 @@ export async function loadLearnContext(p: Project): Promise<{ ctx: LessonContext
   return { ctx: collectSources(p, { takeBacks }), folderSkills }
 }
 
-// --- Validation helpers ---
-
-/** Validates `source: string[]` against the IDs Ichor actually issued. Drops missing, empty, or invented IDs. */
 export function resolveSources(raw: unknown, sources: ReadonlyMap<string, Source>): Source[] | undefined {
   if (!Array.isArray(raw) || raw.length === 0) return undefined
   const out: Source[] = []
@@ -516,7 +475,6 @@ export function resolveSources(raw: unknown, sources: ReadonlyMap<string, Source
   return out.length ? out : undefined
 }
 
-/** Formats validated sources into plain words for Memory.from, Skill.from, Suggest.from, and Routine.changes. */
 export function formatSourceLabels(matched: readonly Source[]): { labels: string[]; text: string } {
   const labels: string[] = []
   const seen = new Set<string>()
@@ -532,7 +490,6 @@ export function formatSourceLabels(matched: readonly Source[]): { labels: string
   return { labels, text }
 }
 
-/** Proved rule for `folder-skill`: names a Leader's skill with tried >= 2, or at least two distinct delivered quests. */
 export function isProvedForSkill(matched: readonly Source[]): boolean {
   if (matched.some(s => s.provedSkill && s.provedSkill.tried >= 2)) return true
   const delivered = new Set<number>()
@@ -542,12 +499,6 @@ export function isProvedForSkill(matched: readonly Source[]): boolean {
   return delivered.size >= 2
 }
 
-/**
- * Adds a lesson note to the God's workspace memory:
- * - skips when `alike()` already finds it there;
- * - keeps at most 60 notes;
- * - never drops a note with `said: true` to make room (returns undefined if all 60 notes have `said: true`).
- */
 export function addGodNote(existing: readonly Memory[], note: Memory): Memory[] | undefined {
   if (existing.some(m => alike(m.text, note.text))) return undefined
   const next = [...existing, note]
@@ -569,23 +520,15 @@ export function addGodNote(existing: readonly Memory[], note: Memory): Memory[] 
   return next
 }
 
-// --- Prompt builder ---
-
 export type BuildLearnPromptOpts = {
   cut?: string
-  /** Model change schema line (supplied by src/care.ts). */
   modelKindLine: string
-  /** Already-built `## Refused, taken back, already done, or still open` body. */
   pastDecisions: string
-  /** Formats quest history within the given character budget. */
   historyReport: (max: number) => string
-  /** Optional list of skills already in the God's folder. */
   folderSkills?: readonly home.SkillSummary[]
-  /** Present models block. */
   presentModels: string
 }
 
-/** Builds the Learn (`improve`) prompt with findings & corrections prioritized ahead of older history, always < 30,000 chars. */
 export function buildLearnPrompt(p: Project, ctx: LessonContext, opts: BuildLearnPromptOpts): string {
   const crew: Leader[] = all("leader")
     .filter(l => l.project === p.id && !l.archived)
@@ -633,7 +576,6 @@ Own servers: ${serversLine}
 Ichor workspace for wishes: ${ichor ? ichor.name : "none (do not propose wish)"}
 God's folder: ${folderSt.state === "off" ? "off" : `on (${folderSkills.length ? `existing skills: ${folderSkills.map(s => s.name).join(", ")}` : "no skills yet"})`}`
 
-  // Priority 1: Findings & failed task checks (newest first).
   const fcLines = [...ctx.findings, ...ctx.checks]
     .sort((a, b) => Number(b.fresh) - Number(a.fresh) || b.at - a.at || a.id.localeCompare(b.id))
     .map(s => s.detail)
@@ -642,26 +584,22 @@ God's folder: ${folderSt.state === "off" ? "off" : `on (${folderSkills.length ? 
     5_500,
   )
 
-  // Priority 2: Owner corrections, repeated wishes, and things taken back (newest first).
   const corrSec = clipSection(
     `## Corrections and things taken back\n${ctx.corrections.length ? ctx.corrections.map(s => s.detail).join("\n") : "None."}`,
     5_500,
   )
 
-  // Priority 3: Recent quests since last learn.
   const recentSec = clipSection(
     `## Recent quests since last learn\n${ctx.recentQuests.length ? ctx.recentQuests.map(s => s.detail).join("\n") : "None."}`,
     3_500,
   )
 
-  // God's existing memory (so the agent does not duplicate it).
   const godMem = (get("project", p.id)?.memory ?? p.memory ?? []).slice(-20)
   const godMemSec = clipSection(
     `## God's memory\n${godMem.length ? godMem.map(m => `- ${cleanOne(m.text, 220)}`).join("\n") : "None yet."}`,
     2_200,
   )
 
-  // Leaders and their skills (tagged with [S-xxxxxx] and tried counts) + memory.
   const leadersSec = clipSection(
     crew.length
       ? crew.map(l => {
@@ -678,7 +616,6 @@ God's folder: ${folderSt.state === "off" ? "off" : `on (${folderSkills.length ? 
 
   const priorSec = clipSection(`## Refused, taken back, already done, or still open\n${opts.pastDecisions}`, 2_800)
 
-  // Old quest history comes AFTER findings, corrections, and recent quests in budget allocation.
   const fixedParts = [head, findingsSec, corrSec, recentSec, godMemSec, leadersSec, ...(opts.cut ? [opts.cut] : []), settingsSec, priorSec]
   const fixedLen = fixedParts.reduce((sum, s) => sum + s.length + 2, 0) + 40
   const historyBudget = Math.max(1_200, MAX_LEARN_ASK - fixedLen)
@@ -687,7 +624,6 @@ God's folder: ${folderSt.state === "off" ? "off" : `on (${folderSkills.length ? 
   const full = [...fixedParts, historySec].join("\n\n")
   if (full.length < 30_000) return full
 
-  // If still tight, trim old history first while preserving findings and corrections.
   const overflow = full.length - MAX_LEARN_ASK
   const tighterHistory = `## Quest history\n${opts.historyReport(Math.max(600, historyBudget - overflow - 40))}`
   const trimmed = [...fixedParts, tighterHistory].join("\n\n")

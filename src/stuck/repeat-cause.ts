@@ -1,5 +1,3 @@
-/** Bounded diagnostic labels for repeated failures. Never include titles, goals,
- * questions, task names, branches, servers, raw errors or other private text. */
 import type { StuckCause } from "../types.ts"
 
 export type RepeatCause = { cause: string; detail: string }

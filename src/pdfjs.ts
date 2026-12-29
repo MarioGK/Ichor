@@ -1,4 +1,3 @@
-/** Serves a fixed allowlist of pdf.js browser assets under PDF_PATH: no request-derived paths, no wasm, no quickjs, no sandbox. */
 import { existsSync, readdirSync, statSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -51,7 +50,6 @@ addDir(join(pdfjsDir, "wasm"), `${PDF_PATH}wasm/`, name =>
   /^[A-Za-z0-9_.-]+_nowasm_fallback\.js$/.test(name) ? JS : undefined,
 )
 
-/** Serves a listed pdf.js asset by exact URL path, or undefined when the path is not on the fixed list. */
 export function servePdfjs(path: string): Response | undefined {
   const asset = assets.get(path)
   if (!asset) return

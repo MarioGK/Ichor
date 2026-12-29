@@ -1,7 +1,3 @@
-/**
- * Owner authorization, prompt context, secret-note shielding, and execution for
- * answering open agent questions and making quest decisions through the God.
- */
 import {
   SECRET_CHOICES,
   SECRET_NOTICE,
@@ -30,10 +26,8 @@ export const OWNER_DECISIONS: ReadonlySet<string> = new Set<DecisionAction>([
 
 export const OWNER_ONLY = "Only the owner can answer open questions or decide on quests."
 
-/** A project Owner has these rights, but a chat message is not where they are used. */
 export const PROJECT_OWNER_PLACE = "As a project Owner, use the question card, the quest or the Inbox to answer this project's questions and approve its releases."
 
-/** Why these notes decide nothing, true for whoever wrote them. */
 export const refusal = (project: string, notes: readonly Message[]) =>
   projectOwnerAuthor(project, notes) ? PROJECT_OWNER_PLACE : OWNER_ONLY
 
@@ -41,10 +35,6 @@ export function isOwnerDecision(action: string): action is DecisionAction {
   return OWNER_DECISIONS.has(action)
 }
 
-/**
- * True only for a note written by the owner directly:
- * from "you", no habit or to-do, no hops, not back, not wake, and by empty or a user with role "owner" (or key id "owner").
- */
 export function isOwnerNote(m: Pick<Message, "from" | "by" | "habit" | "hops" | "back" | "wake" | "todo">): boolean {
   if (m.from !== "you") return false
   if (m.wake || m.todo || m.habit || m.back) return false
@@ -56,18 +46,14 @@ export function isOwnerNote(m: Pick<Message, "from" | "by" | "habit" | "hops" | 
   return m.by === "owner"
 }
 
-/** True only when a turn contains notes and every one of them is the owner's own. */
 export function isOwnerTurn(notes: readonly Pick<Message, "from" | "by" | "habit" | "hops" | "back" | "wake" | "todo">[]): boolean {
   return notes.length > 0 && notes.every(isOwnerNote)
 }
 
-/** Short unique tag for an open question in the God's prompt, e.g. "q2-1". */
 export const questionTag = (q: Pick<Quest, "n">, question: Pick<Question, "n">) => `q${q.n}-${question.n}`
 
-/** Shield direct replies and short passwords that general key detection misses, before saving a note. */
 export function hideSecretReply(project: string, text: string, replyTo?: string): boolean {
   if (matchSecretChoice(text)) return false
-  // A direct reply can race a close or another device's answer.
   if (replyTo && all("quest").some(q => q.project === project && q.questions?.some(x =>
     (replyTo === "ask-" + x.id || replyTo === "settled-" + x.id) && secretQuestion(x)))) return true
   if (!openQuestions(project).some(x => secretQuestion(x.question))) return false
@@ -87,7 +73,6 @@ export type WaitingDecision = {
   detail?: string
 }
 
-/** Quests in scope that currently wait for an owner decision (plan review, ready to finish, stuck, or standing behind another). */
 export function waitingDecisions(p: Project): WaitingDecision[] {
   const out: WaitingDecision[] = []
   const qs = all("quest")
@@ -122,11 +107,6 @@ export function waitingDecisions(p: Project): WaitingDecision[] {
   return out
 }
 
-/**
- * Builds the DECIDE prompt line and the data block right below it from workspace state only.
- * Sent on every turn (first or later) in which a question or decision is open and the notes are the owner's.
- * On non-owner turns, DECIDE is omitted and one short reminder is returned when quests or questions are open.
- */
 export function decidePromptData(
   p: Project,
   notes: readonly Message[],
@@ -185,14 +165,12 @@ export function decidePromptData(
 
 const normChoice = (s: string) => s.trim().replace(/[.!?]+$/, "").replace(/\s+/g, " ").toLowerCase()
 
-/** Matches only one of the two fixed choices for a secret question. */
 export function matchSecretChoice(text: string): string | undefined {
   const n = normChoice(text)
   if (!n) return undefined
   return SECRET_CHOICES.find(c => normChoice(c) === n)
 }
 
-/** Finds a question (open, answered, or closed) by short tag (e.g. "q2-1") or full id within workspace scope. */
 export function findQuestion(p: Project, rawTag: string): { quest: Quest; question: Question } | undefined {
   const t = rawTag.trim().replace(/^\[|\]$/g, "").trim()
   if (!t) return undefined
@@ -240,10 +218,6 @@ export type ApplyAnswersResult = {
   notices: string[]
 }
 
-/**
- * Deterministically routes an authenticated owner reply to `settled-<question.id>` as a correction
- * BEFORE any model can redirect it. Never consumes the same note twice and preserves secret shielding.
- */
 export function applySettledCorrection(
   p: Project,
   notePool: readonly Message[],
@@ -287,7 +261,6 @@ export function applySettledCorrection(
   return { handled, notices }
 }
 
-/** Applies the model's `"answer"` entries with strict owner checks, exact note words, secret/unread guards, and TurnDone dedup. */
 export function applyAnswers(x: {
   p: Project
   notePool: Message[]
@@ -431,7 +404,6 @@ export type DecisionResult = {
   notice?: string
 }
 
-/** Applies one owner-only quest decision (go, change, push, again, anyway, stop) with strict authorization and TurnDone dedup. */
 export function applyOwnerDecision(x: {
   q: Quest
   action: DecisionAction
@@ -471,7 +443,6 @@ export function applyOwnerDecision(x: {
   const nowQ = get("quest", x.q.id)
   if (!nowQ || nowQ.project !== x.q.project || named.some(m => m.project !== nowQ.project))
     return { ok: false, refused: true, notice: OWNER_ONLY }
-  // Retry of a pending agent question stays on the answer receipt path below.
   const questionRetry = x.action === "again" && nowQ.state !== "stuck" && nowQ.state !== "stopped"
   const verified = chatDecision(nowQ, x.action, named, x.turnDone, x.turnIds)
   if (!questionRetry && !verified) {

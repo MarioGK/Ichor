@@ -1,19 +1,3 @@
-/**
- * Release operator only, after the new order is live. Use the service's existing
- * TS configuration for read-only confirmation and ICHOR_URL for the same origin.
- * ICHOR_OWNER_COOKIE_FILE and optional ICHOR_ACCOUNT_COOKIE_FILE point to protected
- * files containing an existing session cookie (name=value only). Never log these.
- *
- * Confirm exact IDs in People / owner state. For Q32 use the approved email,
- * Bryta ID first and Ichor ID second. Run from the released checkout:
- *   bun deploy/project-owner-assignment.ts EMAIL BRYTA_ID ICHOR_ID
- *   bun deploy/project-owner-assignment.ts EMAIL BRYTA_ID ICHOR_ID --apply REV1 REV2
- *   bun deploy/project-owner-assignment.ts EMAIL BRYTA_ID ICHOR_ID
- * Review both revisions before apply. On refusal, timeout or partial progress,
- * inspect again before retrying. Pending needs a verified sign-in. Repeat inspection
- * with the authorized account session for fresh scope and open question evidence.
- * Save only the redacted report. Never send a live answer to test permissions.
- */
 import { readFileSync } from "node:fs"
 import { isDeepStrictEqual } from "node:util"
 import { createClient, type DatabaseClient } from "@terrascale/sdk"
@@ -27,7 +11,6 @@ function requireEvidence(ok: unknown): asserts ok {
   if (!ok) throw new Error("Assignment evidence missing or inconsistent. Inspect again.")
 }
 
-// One full snapshot per connection. Never replay a write on disconnect.
 function live(origin: string, cookie: string, invite?: Invite) {
   const url = new URL(origin)
   requireEvidence(url.origin === origin && (url.protocol === "https:" || url.protocol === "http:" && url.hostname === "127.0.0.1"))

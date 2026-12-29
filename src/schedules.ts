@@ -1,8 +1,3 @@
-/**
- * One clock for all built-in schedules ("memory", "learn", "threads"): defaults, validation, DST-safe slots,
- * quiet-moment waits with 6-hour fallback, single retry on failure, manual Run now (including owner habits),
- * and Take back dispatch.
- */
 import * as care from "./care.ts"
 import { wish } from "./god.ts"
 import { defaultZone, habitMessageId, parseWhen } from "./habits.ts"
@@ -30,7 +25,6 @@ const CARE_KIND: Record<"memory" | "learn", "tidy" | "improve"> = {
   learn: "improve",
 }
 
-/** Replaceable in unit tests so tests never start real models or touch real T3 threads. */
 export const scheduleHooks = {
   begin: (p: Project, kind: "tidy" | "improve", opts?: { at?: number } & Partial<Launch>, previous?: Routine) =>
     care.begin(p, kind, opts, { previous }),
@@ -38,7 +32,6 @@ export const scheduleHooks = {
 }
 
 const no = (why: string): never => { throw new Error(why) }
-/** Whether care comes here by itself. With "Care at night" off it runs only when the owner presses Run now. */
 const byItself = (p: Project) => !p.archived && p.care !== false
 const isScheduleId = (v: unknown): v is ScheduleId => typeof v === "string" && (SCHEDULE_IDS as readonly string[]).includes(v)
 
@@ -76,7 +69,6 @@ function normalizeSchedule(s: Schedule): Schedule {
   return out
 }
 
-/** Saves a schedule document only when something actually changed. */
 function saveIfChanged(old: Schedule | undefined, next: Schedule): Schedule {
   const clean = normalizeSchedule(next)
   if (old && JSON.stringify(normalizeSchedule(old)) === JSON.stringify(clean)) return old
@@ -89,7 +81,6 @@ function patchSchedule(id: ScheduleId, fn: (cur: Schedule) => Schedule): Schedul
   return saveIfChanged(cur, fn(cur))
 }
 
-/** Missing schedules start paused. Only an explicit opt-in schedules a run. Never overwrites existing ones. */
 export function ensureDefaults(now = Date.now()): Schedule[] {
   const tz = defaultZone()
   const out: Schedule[] = []
@@ -108,7 +99,6 @@ export function ensureDefaults(now = Date.now()): Schedule[] {
   return out
 }
 
-/** Updates one built-in schedule. Turning on or changing the time sets `from` to `now` so earlier slots never run. */
 export function setSchedule(
   x: { id: unknown; on?: unknown; when?: unknown; tz?: unknown; model?: unknown },
   now = Date.now(),
@@ -152,12 +142,10 @@ export function setSchedule(
   })
 }
 
-/** Computes the active due slot (> from, <= now) and the next upcoming slot (> now). */
 function computeSlot(s: Schedule, now: number): { slot?: number; next: number } {
   let cur = s.slot !== undefined && s.slot > s.from && s.slot <= now ? s.slot : s.from
   let slot = s.slot !== undefined && s.slot > s.from && s.slot <= now ? s.slot : undefined
 
-  // Every valid When repeats within 7 days; avoid long walks if now is far ahead of cur.
   if (now - cur > 14 * 86_400_000) cur = now - 10 * 86_400_000
 
   let next = nextRun(s.when, s.tz, cur)
@@ -227,7 +215,6 @@ function advanceSlot(id: ScheduleId, now: number): number | undefined {
     const active = all("project").filter(byItself)
     const activeIds = new Set(active.map(p => p.id))
 
-    // Drop stale active waits for workspaces that are archived, removed or have care switched off.
     if (places) {
       for (const pid of Object.keys(places)) {
         if (!activeIds.has(pid) && places[pid]?.waits) {
@@ -238,7 +225,6 @@ function advanceSlot(id: ScheduleId, now: number): number | undefined {
       }
     }
 
-    // When a newer slot arrives before an older slot finished for a workspace, record it as skipped with time and reason.
     const movedPastOldSlot = s.slot !== undefined && slot !== undefined && slot > s.slot
     const missedWhileAway = s.slot === undefined && s.next !== undefined && slot !== undefined && s.next < slot
     if (movedPastOldSlot || missedWhileAway) {
@@ -314,7 +300,6 @@ async function stepCareWorkspace(id: "memory" | "learn", launch: Launch, project
     if (!sched?.on || sched.slot !== slot) return
     const st = slotStatus(p.id, kind, slot)
     if (st !== "pending" && st !== "retry") return
-    // A failed manual run can also satisfy this slot. Absence of a pin is itself a snapshot.
     if (st === "retry") previous = all("routine").find(r => r.project === p.id && r.kind === kind
       && r.state === "failed" && (r.slot ?? r.at) >= slot)
     launch = { ...launch, routineModel: previous ? previous.routineModel : sched.model }
@@ -343,7 +328,6 @@ async function stepCareWorkspace(id: "memory" | "learn", launch: Launch, project
     return
   }
 
-  // Clear active wait as the run begins; if it fails once, the next look() retries it in the same slot.
   patchSchedule(id, s => {
     const prev = s.places?.[p.id]
     if (!prev?.waits) return s
@@ -384,7 +368,6 @@ const clearing = () => !!threadRun || all("routine").some(r => r.kind === "threa
 let schedulesStopping = false
 let threadRun: { id: string; done: Promise<void> } | undefined
 
-/** Keep the process alive briefly for cleanup. Any unfinished cleanup remains recoverable after deployment. */
 export async function drainSchedules(ms = 5_000) {
   schedulesStopping = true
   const active = threadRun
@@ -416,7 +399,6 @@ async function finishThreads(r: Routine) {
   } catch (e) {
     result = { state: "failed", why: reason(e) }
   } finally {
-    // Startup recovery can interrupt the record while its hook still owns remote operations.
     if (threadRun?.id === r.id) threadRun = undefined
   }
   const cur = get("routine", r.id)
@@ -429,7 +411,6 @@ async function finishThreads(r: Routine) {
   }))
 }
 
-// No await between checking ownership and saving the new running record.
 async function recover({ id, source, launch, due }: Recovery, now: number) {
   if (due > now || get("routine", source.id) !== source) return
   if (id === "threads") {
@@ -439,7 +420,6 @@ async function recover({ id, source, launch, due }: Recovery, now: number) {
   }
 }
 
-/** One clock step across all built-in schedules. Tests may call this with any timestamp `now`. */
 export async function look(now = Date.now()): Promise<void> {
   if (schedulesStopping) return
   ensureDefaults(now)
@@ -461,7 +441,6 @@ export async function look(now = Date.now()): Promise<void> {
       }
       return
     }
-    // One run at a time per workspace; different workspaces may run side by side.
     await Promise.all(active.map(async p => {
       for (const { id, slot } of readyCare) {
         if (waiting.some(job => job.id === id && job.source.project === p.id)) continue
@@ -470,7 +449,6 @@ export async function look(now = Date.now()): Promise<void> {
     }))
   })()
 
-  // The threads job never waits for care.
   const threadsTask = (async () => {
     const slot = advanceSlot("threads", now)
     if (slot === undefined || waiting.some(job => job.id === "threads") || clearing()) return
@@ -484,7 +462,6 @@ export async function look(now = Date.now()): Promise<void> {
   await Promise.all([careTask, threadsTask, ...retries])
 }
 
-/** Runs one built-in schedule or an owner habit ("habit:<id>") right now. */
 export function runNow(id: string, project?: string): Routine | Routine[] | Message {
   if (schedulesStopping) return no("Ichor is restarting. Try again in a moment.")
   const now = Date.now()
@@ -539,7 +516,6 @@ export function runNow(id: string, project?: string): Routine | Routine[] | Mess
   return started
 }
 
-/** Takes back a routine: sends tidy/improve/fresh to care.undo and threads to takeBackThreads. */
 export async function takeBack(routineId: string): Promise<Routine> {
   const r = get("routine", routineId) ?? no("There is no such routine.")
   if (r.kind === "threads") return await threads.takeBackThreads(r)
@@ -560,11 +536,9 @@ function nextSleepMs(now = Date.now()): number {
   return wait
 }
 
-/** Background loop started alongside the other loops in main.ts. */
 export async function schedules(): Promise<void> {
   ensureDefaults()
   while (!schedulesStopping) {
-    // Running records guard overlapping ticks while unrelated jobs are still awaiting their agents.
     void look().catch(e => console.error("Schedules:", e))
     await Bun.sleep(nextSleepMs())
   }

@@ -1,6 +1,3 @@
-/** One old release wrote the same intent for a failed lookup and a send.
- * Only the original worker's continuous launch journal can distinguish this
- * specific obstruction. No absence-only, cross-worker or modern fallback. */
 import { gitRead } from "../git.ts"
 import { ORIGIN, relayUrl } from "../park.ts"
 import { run } from "../servers.ts"
@@ -11,8 +8,6 @@ import { fresh, hash, type Kept, type KeptTask } from "./kept.ts"
 import { pickupAllowed } from "./parked-pickup.ts"
 import { readableWorker, terminalRevision } from "./worker-terminal.ts"
 
-// bbfb0ddca:src/t3.ts:369-380,1162-1168 rejected a different-branch,
-// same-title unsettled worker BEFORE beforeSubmit. Bound to its live interval.
 const deployed = Date.parse("2026-12-27T00:15:47.041Z")
 const replaced = Date.parse("2026-12-27T00:59:13.520Z")
 
@@ -108,8 +103,6 @@ refs=$(git ls-remote --refs origin "refs/heads/$TARGET" "refs/heads/$TARGET-park
     TITLE: x.title, SINCE: new Date(at).toISOString(), UNTIL: new Date(obstruction.at).toISOString() }, "", 15_000).catch(() => undefined)
   if (!evidence?.ok || evidence.lost || evidence.out.trim() !== "@obstructed" || !valid() ||
       revision !== await verify() || !valid()) return false
-  // The writer still belongs to this task. Reconciliation and verified pickup
-  // must both succeed on the next tick before any launch can be submitted.
   save("task", { ...t, workerStart: undefined, workerRepairs: { key: x.key, count: 1 }, parked } as KeptTask)
   await confirmWrite("task", t.id)
   return true

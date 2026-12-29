@@ -1,18 +1,12 @@
-/** Exhaustive decision tables for what needs the owner. */
 import type { Happened, Kind, QuestState, WaitCause } from "./types.ts"
 
 export type RuleEntry = { readonly yes: boolean; readonly why: string }
 
-// The page also loads these tables. Share explanations for identical decisions.
 export const progress = { yes: false, why: "Progress only. The current quest state determines whether work needs you." } as const
 export const background = { yes: false, why: "Changes here do not create a need on their own." } as const
 export const mirror = { yes: false, why: "The quest itself reports this need." } as const
 export const notice = { yes: false, why: "Information in chat, with no answer required." } as const
 
-/**
- * Exhaustive decision tables over every quest state, wait cause, quest event, document kind and chat notice prefix.
- * Every entry is typed with `satisfies Record<...>` so TypeScript fails when a new kind is added without deciding it.
- */
 export const RULE = {
   questState: {
     posted: { yes: false, why: "Waiting for a Leader to claim it." },

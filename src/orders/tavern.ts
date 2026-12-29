@@ -1,4 +1,3 @@
-/** Orders of the page: tavern. */
 import type { Orders } from "../orders.ts"
 import { speak } from "../leaders.ts"
 import { no, text, workspace } from "../asked.ts"

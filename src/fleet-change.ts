@@ -1,4 +1,3 @@
-/** Pure rental order validation and projection. No store, provider or credentials. */
 import { defaults, notOffered, TYPES, type RentType } from "./rent-sizes.ts"
 import type { Settings } from "./types.ts"
 
@@ -18,7 +17,6 @@ const FIELDS: { [K in Exclude<keyof Rent, "most">]-?: (v: unknown) => NonNullabl
   use: v => v === "both" || v === "tests" || v === "write" ? v : no("That is no use for a machine."),
 }
 const SIZE = ["type", "cpu", "memory_gb", "disk_gb"] as const
-/** Only what is named is changed. Null takes a value away, so that the one for all, or the usual one, counts again. */
 function read(x: Record<string, unknown>, names: readonly (keyof typeof FIELDS)[]) {
   const set: Partial<Rent> = {}, gone: (keyof Rent)[] = []
   for (const k of names) {

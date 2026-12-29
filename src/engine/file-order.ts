@@ -9,16 +9,11 @@ function overlap(paths: string[], prior: string[]) {
   for (const x of paths) for (const y of prior) if (touches(x, y)) return x.length >= y.length ? x : y
 }
 
-/** Tasks arrive in dependency order. Try filling gaps before adding file locks.
- * For example, edits to A, A+B and B can run as [A, B] then [A+B].
- * Keep the original order unless the longest chain actually gets shorter. */
 export function fileOrder<T extends Edit>(ordered: T[]) {
   const paths = new Map<number, { repo: string; files: string[] }>()
   const collisions = new Map<string, string>()
   const sharedPath = (a: number, b: number) => collisions.get(pair(a, b))
   const original = new Map<number, number>(), packed = new Map<number, number>()
-  // A writer in a declared chain may expect the file as it stood at that point.
-  // Only swap writers when both edits were independently ready in the plan.
   const pinned = new Set(ordered.flatMap(t => t.after.length ? [t.n, ...t.after] : []))
   const waves: T[][] = []
   for (const task of ordered) {
@@ -35,7 +30,6 @@ export function fileOrder<T extends Edit>(ordered: T[]) {
       }
       paths.set(task.n, { repo, files })
     }
-    // Both schedules honor every explicit prerequisite, including on replans.
     original.set(task.n, start([...task.after, ...conflicts], original) + 1)
     const fixed = conflicts.filter(n => pinned.has(task.n) || pinned.has(n))
     let wave = start([...task.after, ...fixed], packed)

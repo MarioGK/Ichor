@@ -1,7 +1,3 @@
-/**
- * Recording session controls: starting a session, stopping, dropping (with 10 s undo snapshot),
- * marking transcript handled, and consuming/deleting a take.
- */
 import { makeId, type Target } from "../../outbox.ts"
 import { Cutter } from "../cut.ts"
 import { isMemoryOnly, MEMORY_ONLY_NOTE, removeTake } from "../keep.ts"
@@ -70,7 +66,6 @@ export async function startSession(
   const mostSec = Math.max(1, x.most ?? DEFAULT_MAX_SECONDS)
   const target = cleanTarget(x.target)
 
-  // Clear any stale failed take on the same field before starting fresh.
   for (const [id, t] of state.takes) {
     if (t.field === x.field && t.state === "failed") state.takes.delete(id)
   }
@@ -110,8 +105,6 @@ export async function startSession(
     return
   }
 
-  // Safari on iPhone: create and resume AudioContext synchronously inside the tap gesture
-  // BEFORE awaiting microphone permission, and do NOT force 16000 Hz on the AudioContext.
   let ctx: AudioContext | undefined
   const AudioCtx = typeof window !== "undefined"
     ? (window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext)
@@ -191,7 +184,6 @@ export async function startSession(
     return
   }
 
-  // If stop() or drop() ran while permission dialog was open, immediately release everything.
   if (state.active !== sess || gen !== state.startGen || sess.stopping) {
     stopStreamTracks(stream)
     teardownAudioGraph(sess)
@@ -222,7 +214,6 @@ export async function startSession(
     }
   }
 
-  // Monitor audio track interruptions (headset unplugged, phone call mute, OS revoked).
   for (const track of stream.getAudioTracks()) {
     const onEnded = () => {
       if (state.active === sess && !sess.stopping) void finishSession(sess, WHY_TRACK_ENDED)
@@ -239,7 +230,6 @@ export async function startSession(
     })
   }
 
-  // Persist immediately on pagehide (closing tab / locking screen) and guard bfcache.
   if (typeof window !== "undefined") {
     const onPageHide = () => {
       void flushSessionPcm(sess)
@@ -254,7 +244,6 @@ export async function startSession(
     })
   }
 
-  // Periodic durability flush (< 1 s) and status tick (seconds, quiet check, early=1, max time).
   sess.flushTimer = setInterval(() => {
     void flushSessionPcm(sess)
   }, FLUSH_INTERVAL_MS)
@@ -275,7 +264,6 @@ export async function startSession(
       changed = true
     }
 
-    // Quiet / all-zero mic warning after 5 s with no speech.
     if (!rec.whole && sess.gotWorkletFrame && !rec.quiet && tNow - sess.lastHeardAt >= QUIET_MS) {
       rec.quiet = true
       rec.why = sess.allSamplesZero ? WHY_ALL_ZERO : WHY_QUIET
@@ -284,7 +272,6 @@ export async function startSession(
 
     if (changed) touch(rec)
 
-    // One early preview, only for the opening words: every later request is a real piece.
     if (
       !rec.recordingOnly && !rec.whole &&
       !sess.previewed &&
@@ -312,7 +299,6 @@ export function stop(): void {
   const sess = state.active
   if (!sess) return
 
-  // Stopped while permission prompt was still open: cancel cleanly with no ghost take.
   if (sess.rec.state === "asking") {
     state.startGen++
     state.active = null
@@ -358,7 +344,6 @@ export function drop(): void {
   releaseTabLock(rec.id)
   void removeTake(rec.id)
 
-  // Save snapshot for 10 s undo() if recording actually captured audio.
   const pcm = concatFloat32(sess.pcmAll)
   if (!wasAsking && (pcm.length > 0 || sess.mediaBuffers.length > 0 || sess.mediaBlobs.length > 0 || rec.pieces.length > 0)) {
     const media = [...sess.mediaBuffers]
@@ -374,7 +359,6 @@ export function drop(): void {
   notify()
 }
 
-/** Keep the audio, but don't insert this transcript again after reload. */
 export function markTextHandled(id: string): void {
   const rec = state.takes.get(id)
   if (rec?.state !== "done") return

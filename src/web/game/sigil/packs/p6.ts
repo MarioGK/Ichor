@@ -1,8 +1,3 @@
-/**
- * Batch 4 (Pack 6 — 12 New Beings: 6 Human + 6 Monster → 72 Total!).
- * Worlds: Monks & Prophets, Theatre & Carnival, Fire & Forge, Kings & Queens, Machines of Bone, Sea & Depth, Hunters & Wood.
- */
-
 import type { BeingPack } from "../types.ts"
 import noon from "../portraits/noon.png" with { type: "dataurl" }
 import stoker from "../portraits/stoker.png" with { type: "dataurl" }
@@ -12,14 +7,12 @@ import vein from "../portraits/vein.png" with { type: "dataurl" }
 export const PACK_P6: BeingPack = {
   portraits: { noon, stoker, czar, vein },
   specs: [
-    // 6 HUMAN
     { id: "bell", name: "Bell", archetype: "Cracked Temple Bell", world: "monks-prophets", group: "human", finish: "silver", mood: "calm", role: "warden", pack: "p6", line: "Inverted forged iron temple bell with a split rim and glowing clapper-eye; tolls when guards fail." },
     { id: "censer", name: "Censer", archetype: "Hanging Thurible", world: "monks-prophets", group: "human", finish: "split", mood: "wise", role: "healer", pack: "p6", line: "Pierced gothic incense-cage suspended from a top ring; burns out stale corruption slowly." },
     { id: "noon", name: "Noon", archetype: "Comedy-Tragedy Split", world: "theatre-carnival", group: "human", finish: "silver", mood: "sly", role: "seer", pack: "p6", line: "Two overlapping stage masks joined diagonally—one smiling, one weeping; reads both sides of every diff." },
     { id: "stoker", name: "Stoker", archetype: "Furnace-Visor Smith", world: "fire-forge", group: "human", finish: "crimson", mood: "grim", role: "smith", pack: "p6", line: "Sloped iron welding-cowl with glaring ember eyes and a respirator snout; runs hot builds non-stop." },
     { id: "czar", name: "Czar", archetype: "Onion-Dome Sovereign", world: "kings-queens", group: "human", finish: "split", mood: "proud", role: "mason", pack: "p6", line: "Bulbous imperial spire-crown over a high-collared court mask; rules architecture with iron calm." },
     { id: "vein", name: "Vein", archetype: "Sinew-Mask Alchemist", world: "machines-bone", group: "human", finish: "silver", mood: "calm", role: "healer", pack: "p6", line: "Narrow alabaster mask wired with arterial tubes into her jaw; mends live systems without downtime." },
-    // 6 MONSTER
     { id: "pyre", name: "Pyre", archetype: "Brazier Fire-Skull", world: "fire-forge", group: "monster", finish: "crimson", mood: "mad", role: "smith", pack: "p6", line: "Open iron brazier-skull erupting with jagged flames; burns legacy hacks into clean ashes." },
     { id: "slag", name: "Slag", archetype: "Molten-Jaw Titan", world: "fire-forge", group: "monster", finish: "split", mood: "grim", role: "mason", pack: "p6", line: "Brooding volcanic brow and lava-split iron jaw; tempers brittle code into bedrock." },
     { id: "bore", name: "Bore", archetype: "Ram-Engine Minotaur", world: "machines-bone", group: "monster", finish: "silver", mood: "proud", role: "warden", pack: "p6", line: "Horned bone-engine bull with bolted steel cheek-pistons and a commanding brow; breaks bottlenecks." },
@@ -28,7 +21,6 @@ export const PACK_P6: BeingPack = {
     { id: "tusk", name: "Tusk", archetype: "Mammoth-Skull Sage", world: "hunters-wood", group: "monster", finish: "crimson", mood: "wise", role: "seer", pack: "p6", line: "Domed crimson mammoth skull with solemn deep-set eyes and sweeping carved ivory tusks." },
   ],
   sculpts: {
-    // BELL — Inverted forged iron temple bell worn as a helm, top loop, flared cracked lip & swinging clapper-eye
     bell: {
       lo: "M27 5H37V11Q48 15 49 34L57 52H39L32 59L25 52H7L15 34Q16 15 27 11Z",
       mid: "M34 11Q48 15 49 34L57 52H33V38L44 31Z",
@@ -45,7 +37,6 @@ export const PACK_P6: BeingPack = {
       ],
     },
 
-    // CENSER — Hanging gothic incense-cage suspended from a top chain ring with diamond ember vents
     censer: {
       lo: "M32 3A5 5 0 1 1 31.9 3ZM22 14L32 10L42 14L50 32L42 52L32 59L22 52L14 32Z",
       mid: "M32 10L42 14L50 32L42 52L32 59V40L44 32Z",
@@ -62,7 +53,6 @@ export const PACK_P6: BeingPack = {
       ],
     },
 
-    // NOON — Twin overlapping comedy/tragedy split stage mask (left tilted smiling silver, right lower frowning shadow)
     noon: {
       lo: "M10 15L28 9L41 17L55 21L52 46L37 58L24 51L12 45L8 29Z",
       mid: "M35 15L55 21L52 46L37 58L29 48L35 28Z",
@@ -79,7 +69,6 @@ export const PACK_P6: BeingPack = {
       ],
     },
 
-    // STOKER (Broad sloped flat-topped foundry welding-hood with bolted cheek-vents, glaring ember eyes & respirator jaw)
     stoker: {
       lo: "M12 10H52L58 29L51 39L42 57H22L13 39L6 29Z",
       mid: "M34 10H52L58 29L51 39L42 57H32V42L46 31Z",
@@ -96,7 +85,6 @@ export const PACK_P6: BeingPack = {
       ],
     },
 
-    // CZAR — Tall onion-domed imperial iron crown (bulb + needle spire) over a high-collared court mask
     czar: {
       lo: "M32 2L35 12Q46 16 44 27L52 34L48 56L32 60L16 56L12 34L20 27Q18 16 29 12Z",
       mid: "M32 2L35 12Q46 16 44 27L52 34L48 56L32 60V43L43 36Z",
@@ -113,7 +101,6 @@ export const PACK_P6: BeingPack = {
       ],
     },
 
-    // VEIN (Redrawn as a serene bone-wired alchemist — narrow aristocratic mask with sad calm eyes & curved crimson sinew tubes feeding her jaw)
     vein: {
       lo: "M32 7Q45 9 47 24L45 43L32 58L19 43L17 24Q19 9 32 7ZM17 29Q7 34 11 49L22 51L21 46Q14 44 16 35ZM47 29Q57 34 53 49L42 51L43 46Q50 44 48 35Z",
       mid: "M32 7Q45 9 47 24L45 43L32 58V41L41 32Z",
@@ -130,7 +117,6 @@ export const PACK_P6: BeingPack = {
       ],
     },
 
-    // PYRE — Open iron brazier-skull whose entire top is a fire-basket erupting with towering jagged flames
     pyre: {
       lo: "M15 21L19 7L26 17L32 3L38 17L45 7L49 21L56 24L49 41L42 56H22L15 41L8 24Z",
       mid: "M32 24H56L49 41L42 56H32V42L45 36Z",
@@ -147,7 +133,6 @@ export const PACK_P6: BeingPack = {
       ],
     },
 
-    // SLAG (Redrawn as a brooding molten-jawed volcanic titan with heavy furrowed brow-plates, glaring ember eyes & split lava-jaw)
     slag: {
       lo: "M14 12L26 8L32 14L38 8L50 12L56 27L47 41L43 56L32 51L21 56L17 41L8 27Z",
       mid: "M32 14L38 8L50 12L56 27L47 41L43 56L32 51V36L45 27Z",
@@ -164,7 +149,6 @@ export const PACK_P6: BeingPack = {
       ],
     },
 
-    // BORE (Replaced Piston: proud horned bone-engine minotaur with curved forged ram-horns, fierce commanding brow & heavy iron jaw)
     bore: {
       lo: "M6 8Q16 5 23 15H41Q48 5 58 8Q60 22 48 27L52 39L43 56H21L12 39L16 27Q4 22 6 8Z",
       mid: "M33 15H41Q48 5 58 8Q60 22 48 27L52 39L43 56H32V40L44 31Z",
@@ -181,7 +165,6 @@ export const PACK_P6: BeingPack = {
       ],
     },
 
-    // WEFT (Replaced Spindle: predatory six-eyed bone-weaver arachnid with sculpted spider-head, arched sly brow & curved interlocking fangs)
     weft: {
       lo: "M17 11L32 7L47 11L55 26L50 42L42 58L36 47L32 51L28 47L22 58L14 42L9 26Z",
       mid: "M32 7L47 11L55 26L50 42L42 58L36 47L32 51V36L45 27Z",
@@ -198,7 +181,6 @@ export const PACK_P6: BeingPack = {
       ],
     },
 
-    // TRENCH (Replaced Maw: terrifying abyssal shark-fiend with swept dorsal crest, scarred gill-cheeks, slanted predator eyes & razor grin)
     trench: {
       lo: "M32 3L41 16L54 22L58 34L48 48L32 59L16 48L6 34L10 22L23 16Z",
       mid: "M32 3L41 16L54 22L58 34L48 48L32 59V41L46 31Z",
@@ -215,7 +197,6 @@ export const PACK_P6: BeingPack = {
       ],
     },
 
-    // TUSK (Redrawn as a majestic ancient mammoth-skull sage — real domed skull, solemn hooded brow, long trunk-ridge & sweeping ivory tusks)
     tusk: {
       lo: "M17 10Q32 4 47 10L53 26L48 41L38 45L35 59H29L26 45L16 41L11 26ZM11 33Q3 44 13 58L19 52Q13 44 16 37ZM53 33Q61 44 51 58L45 52Q51 44 48 37Z",
       mid: "M32 7Q41 8 47 10L53 26L48 41L38 45L35 59H32V38L44 28Z",

@@ -1,5 +1,3 @@
-/** Small magic-byte photo sniffer kept out of photo.ts so attach.ts stays light on first load. */
-
 export type PhotoMime =
   | "image/png"
   | "image/jpeg"
@@ -34,7 +32,6 @@ function readFtypBrands(b: Uint8Array): { major: string; compat: string[] } | un
   return { major, compat }
 }
 
-/** Sniffs a supported picture type from its first bytes only; never trusts file names or MIME types. */
 export function sniffPhoto(b: Uint8Array): PhotoMime | undefined {
   if (b.length >= 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 &&
       b[4] === 0x0d && b[5] === 0x0a && b[6] === 0x1a && b[7] === 0x0a) return "image/png"

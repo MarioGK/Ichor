@@ -1,6 +1,3 @@
-/**
- * Sub-pieces rendered inside unfolded quest rows and standalone QuestCardView.
- */
 import { memo, useEffect, useMemo, useRef, useState, type FormEvent } from "react"
 import { sortsThroughGod } from "../../../additions.ts"
 import { canRejectPlan } from "../../../reject-quest.ts"
@@ -104,7 +101,6 @@ export const LiveWorkers = memo(function LiveWorkers({
   )
 })
 
-/** Compact live party summary on a running row: Leader + who works with it + ticking time. */
 export const RunningPartySummary = memo(function RunningPartySummary({
   hero,
   workers,
@@ -143,7 +139,6 @@ export const RunningPartySummary = memo(function RunningPartySummary({
         ? `${helpers.length} at work`
         : undefined,
   ].filter(Boolean)
-  // Keep compact status crisp when badge already shows With the Angel / Planning / Going live
   const compactNow = statusNow
     .replace(/^(?:The Angel|An Angel|A Judge) is trying the whole quest(?: \(round \d+\))?\.?$/i, "Trial in progress")
     .replace(/^A Leader is writing the plan\.?$/i, "Writing plan")
@@ -189,7 +184,6 @@ export function CardAge({ q, now: overrideNow }: { q: Quest; now?: number }) {
   return <small className="gb-age">{span(Math.max(0, end - q.at))}</small>
 }
 
-/** Readable step words (>=12.5px) — rendered ONLY inside unfolded rows or standalone full cards. */
 export function CardStepLine({
   qSteps,
   questEta,
@@ -257,7 +251,6 @@ function AdditionLines({ additions }: { additions: readonly QuestAddition[] }) {
   )
 }
 
-/** The lines of a card that waits for Go live: it has no row of orders, which shows them otherwise. */
 export function GoLiveAdditions({ q, pending }: { q: Quest; pending: readonly string[] }) {
   const messages = useMessages()
   const quests = useQuests()

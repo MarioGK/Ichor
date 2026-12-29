@@ -1,8 +1,3 @@
-/**
- * Pure slowness and silent-end checks, plus signs of life for an open run.
- * Knows what is usual in a workspace from its own history, when a step is over its limit,
- * when an agent ended twice in a row without a result, and whether a slow agent is still alive.
- */
 import { replacedByClock } from "./clock.ts"
 import { inferCause } from "./history.ts"
 import { run, type Ran } from "./servers.ts"
@@ -16,7 +11,6 @@ const MIN = 60_000
 
 export type SlowKind = "plan" | "build" | "repair" | "check" | "judge" | "prepare"
 
-/** Timings and limits for noticing slow or silently ending work; replaceable in trials. */
 export const slowTiming = {
   factor: 3,
   leastMs: 10 * MIN,
@@ -36,12 +30,9 @@ export const slowTiming = {
   quietMs: 20 * MIN,
   holdMs: 10 * MIN,
   lifeTimeoutMs: 10_000,
-  /** A step that goes on is looked at again after this, then after twice as long each time. */
   relookMs: 30 * MIN,
-  /** The same for a step that nobody could look at. */
   missedLookMs: 10 * MIN,
   relookMaxMs: 240 * MIN,
-  /** An unreadable worker is read again after this, twice as long each time, up to unreadMaxMs. */
   unreadMs: MIN,
   unreadMaxMs: 10 * MIN,
   stopRetryMs: 10 * MIN,
@@ -142,10 +133,6 @@ function proofActive(proofs?: readonly Proof[]): boolean {
   return proofs?.some(p => p.state === "waits" || p.state === "runs") ?? false
 }
 
-/**
- * Median of real running times in this workspace (newest 30 runs that ended with a result).
- * Returns undefined when fewer than slowTiming.minSamples samples exist.
- */
 export function usualOf(
   kind: SlowKind,
   project: string,
@@ -219,7 +206,6 @@ export function usualOf(
 
 const CAPPED_KINDS: ReadonlySet<SlowKind> = new Set(["plan", "build", "repair", "judge"])
 
-/** 3x usual (never under 10 minutes), capped at fixedMs for clock-replaced steps, or the fixed limit when history is too thin. */
 export function limitOf(kind: SlowKind, usual?: UsualSample | number, opts?: { scout?: boolean }): StepLimit {
   const isScout = !!opts?.scout
   const med = typeof usual === "number" ? usual : usual?.median
@@ -237,7 +223,6 @@ export function limitOf(kind: SlowKind, usual?: UsualSample | number, opts?: { s
   return { ms: isScout ? slowTiming.scoutMs : slowTiming.fixedMs[kind], fromHistory: false }
 }
 
-/** Every open step of a quest that is over its time limit. */
 export function slowSteps(
   quest: Quest,
   tasks: readonly Task[],
@@ -295,7 +280,6 @@ export function slowSteps(
     return out
   }
 
-  // No agent is running: check whether prepare is over its limit.
   const w = openWait(quest)
   if (w.open && w.cause && EXCLUDED_WAIT_CAUSES.has(w.cause)) return []
   if (quest.wants) return []
@@ -325,10 +309,6 @@ type Streak = {
 
 export const endedStepKey = (step: EndedStep, n?: number) => (n === undefined ? step : `${step}:${n}`)
 
-/**
- * Steps where an agent ended twice in a row with cause 'answer' or 'server'
- * since that step's last real result or since resumed/stopped (or a God restart of that step).
- */
 export function endedTwice(quest: Quest, _tasks: readonly Task[] = []): EndedTwiceCase[] {
   const streaks = new Map<string, Streak>()
   const resetAt = quest.twiceReset
@@ -383,7 +363,6 @@ export function endedTwice(quest: Quest, _tasks: readonly Task[] = []): EndedTwi
       continue
     }
 
-    // cause is "answer" or "server"
     const why = (e.why ?? "").trim()
     if (PLAN_ANSWERED.test(why)) continue
 
@@ -418,18 +397,10 @@ export function endedTwice(quest: Quest, _tasks: readonly Task[] = []): EndedTwi
   return out
 }
 
-/** True when a silent-end case should hold the next automatic retry until the God decides or 10 minutes pass. */
 export function held(c: EndedTwiceCase, now = Date.now()): boolean {
   return c.causes[1] === "answer" && c.step !== "check" && now - c.at < slowTiming.holdMs
 }
 
-/**
- * True when an ended-twice case currently holds its step, worked out purely from stored data:
- * - While the God's question for this key is still open, or a stored `smaller` decision for this key
- *   waits for other running tasks, it stays held even after 10 minutes.
- * - Otherwise it is held iff `held(c, now)` is true and the God has not decided this key yet
- *   (not in `quest.looked`, or still active in `quest.help.case` with this key).
- */
 export function isCaseHeld(
   quest: Pick<Quest, "help" | "looked">,
   c: EndedTwiceCase,
@@ -443,7 +414,6 @@ export function isCaseHeld(
   return !(quest.looked ?? []).includes(c.key)
 }
 
-/** Returns the ended-twice case currently holding `(step, n)` on `quest`, if any. */
 export function heldStep(
   quest: Quest,
   step: EndedStep,
@@ -468,7 +438,6 @@ function fmtMinutes(ms: number): string {
   return rounded === 1 ? "1 minute" : `${rounded} minutes`
 }
 
-/** Plain English line describing the usual or fixed time limit for a file the God reads. */
 export function limitWords(x: Pick<SlowStep, "limit" | "usual" | "count" | "fromHistory"> | StepLimit): string {
   const limitMs = "limit" in x ? x.limit : x.ms
   if (x.fromHistory && x.usual !== undefined && x.count !== undefined) {
@@ -506,7 +475,6 @@ if [ -n "$wt" ] && [ -d "$wt" ]; then
   '
 fi`
 
-/** Reads the three signs of life for a running agent: thread updatedAt/status, newest commit, newest changed file. Never throws. */
 export async function readLife(
   r: Run,
   project: Pick<Project, "id"> | string,
@@ -551,7 +519,6 @@ export async function readLife(
   return life
 }
 
-/** 'alive' when any sign is younger than 20 minutes; 'quiet' only when all three were read and all are older; else 'unknown'. */
 export function quietFor(life: Pick<Life, "threadAt" | "commitAt" | "fileAt">, now = Date.now()): QuietState {
   const signs = [life.threadAt, life.commitAt, life.fileAt]
   const known = signs.filter((t): t is number => typeof t === "number" && Number.isFinite(t))

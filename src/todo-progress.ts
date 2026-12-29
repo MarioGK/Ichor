@@ -32,8 +32,6 @@ export function ownerNotes(project: string, notes: readonly Message[]) {
   })
 }
 
-// Only a direct confirmation naming the item counts. Never use the model's
-// explanation, a quoted passage, or an unrelated "done" in a batch.
 export function confirmed(t: Todo, notes: readonly Message[], unique: boolean) {
   const names = [t.id, `[${t.id.slice(-6)}]`]
   if (unique) names.push(t.text)
@@ -45,8 +43,6 @@ export function confirmed(t: Todo, notes: readonly Message[], unique: boolean) {
   }))
 }
 
-// A saved reply can itself perform a one-off reminder. Require its actual
-// payload, not merely a claim that the reminder was sent.
 export function reminded(t: Todo, wake: Message) {
   if (!t.due || !["now", "time", "live"].includes(t.due.why)) return false
   const payload = /^(?:remind (?:me|the owner|owner)(?: to| about)?|reminder)[: ]+(.+)$/i.exec(words(t.text))?.[1]
@@ -61,15 +57,12 @@ export function reminded(t: Todo, wake: Message) {
 export const wantsReopen = (text: string) =>
   /\b(reopen|put back|restore|bring back|undo|reabrir|restaurar|reabra|restaure)\b/i.test(text)
 
-// A null field on a rename alone must not cancel a saved reminder.
 export function requestedClear(t: Todo, notes: readonly Message[]) {
   return notes.some(m => m.id !== t.from && m.at >= t.changed &&
     /\b(clear|remove|unschedule|cancel|without|no longer|remova|remover|cancelar|sem)\b/i.test(m.text) &&
     (words(m.text).includes(words(t.text)) || m.text.includes(t.id.slice(-6)) || /\b(that|this|it)\b/i.test(m.text)))
 }
 
-// Never replace a saved date or dependency on the strength of an unrelated
-// conversation. A fresh owner instruction can change an existing plan.
 export function requestedEdit(t: Todo, notes: readonly Message[]) {
   return notes.some(m => {
     if (m.id === t.from || m.at < t.changed) return false
@@ -82,7 +75,6 @@ export function requestedEdit(t: Todo, notes: readonly Message[]) {
 }
 
 export function trigger(t: Todo, now: number, oldMs: number) {
-  // A restart can leave only the due record of a quest wake.
   const w = t.when ?? (t.due?.quest ? { after: t.due.quest } : undefined)
   if (!w) {
     if (t.due?.why === "now") return { why: "now", occasion: `now:${t.changed}` } as const

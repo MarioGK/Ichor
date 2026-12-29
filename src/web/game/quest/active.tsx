@@ -1,4 +1,3 @@
-/** The active quest keeps one decision, editor and history across all screen sizes. */
 import { keepQuestEditorVisible } from "./answer-viewport.ts"
 import type { ReactNode, RefObject } from "react"
 import { sortsThroughGod } from "../../../additions.ts"
@@ -189,13 +188,10 @@ export function QuestActiveView({
   watch: QuestWatchController
 }) {
   const rejectPlan = canAct && q.state === "asking" && canRejectQuest(q)
-  // A full quest gives QuestionCard a guarded rejection. Only the first eligible
-  // question needs it, and the plan decision already has one during review.
   const rejectQuestion = canAct && canRejectQuest(q) && !rejectPlan
     ? openQuestions.find(item => item.state === "open" && item.kind === "asked" && !secretQuestion(item))
     : undefined
   const questionContext = { id: q.id, n: q.n, title: q.title, project: q.project, may: q.may }
-  // The open plan and its decision already provide review and approval on this page.
   const left = q.state === "asking" ? glance.left.filter(line => line.key !== "step-approve-plan") : glance.left
   const hasPulse = !isGoLive && (glance.now.length > 0 || left.length > 0)
   const hasBattlefield = showFight || tasks.length > 0 || !!proofSection
@@ -221,7 +217,6 @@ export function QuestActiveView({
     </div>
     <QuestJourney steps={stepList} progress={glance.progress} live={!!project?.live} />
   </>
-  // A passed Angel round alone cannot clear a failed check or an offline warning.
   const releaseWarning = q.state === "push?" && !q.wants && (!connected || liveSummary.blocker !== RELEASE_APPROVAL)
   const decisionFirst = isGoLive && narrow && !releaseWarning
   const answeringHelp = canAct && !guest && hasHelpAnswer(q)

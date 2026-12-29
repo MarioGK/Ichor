@@ -4,7 +4,6 @@ import type { UndoLater, UndoQuest } from "./undo.ts"
 
 type Preview = NonNullable<UndoFound["preview"]>
 
-// Only short public sentences and titles. Never substitute the goal, a patch or file names.
 function plain(value = "") {
   const s = value.trim()
   if (s.length > 160 || looksSecret(s) || /[\r\n/\\`<>{}=]|@@|^[-+]|\w\.\w|\(hidden\)|…|\.\.\./.test(s)) return ""
@@ -19,7 +18,6 @@ function outcome(q: UndoQuest) {
   return s
 }
 
-/** Retained indices are positive tree comparisons, never inferred from absence on the bounded warning list. */
 export function undoPreview(q: UndoQuest, later: readonly UndoLater[], found: UndoFound, retained: ReadonlySet<number>,
   landed: boolean, complete: boolean, limit: number): Preview {
   const possible = landed && found.can === "yes"

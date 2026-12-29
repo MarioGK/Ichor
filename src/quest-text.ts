@@ -1,13 +1,10 @@
-/** The same cuts and formatting for writing a quest and verifying its public sources. */
 import { formatMessageCites } from "./cite.ts"
 import { exact } from "./reply.ts"
 import { hide } from "./secret.ts"
 import type { Message, Quest } from "./types.ts"
 
-/** Text of an agent, before it is saved or shown: cut, and without keys. */
 export function clean(x: unknown, max = 1_000): string {
   if (typeof x !== "string") return ""
-  // Only the key goes: a builder has to be able to read what the Judge found, also when it is about keys.
   return hide(x.trim().slice(0, max * 2)).trim().slice(0, max)
 }
 

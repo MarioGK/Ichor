@@ -1,6 +1,3 @@
-/**
- * Shared types for the changes view modules under src/web/changes/.
- */
 import type {
   ChangeCommit,
   ChangeFile,
@@ -66,7 +63,6 @@ export type ChangesViewProps = {
   onPlace: (view: string, path?: string) => void
   now?: number
   load?: Partial<ChangesLoader>
-  /** Optional preloaded snapshot for static rendering and tests. */
   initial?: ChangesInitial
 }
 

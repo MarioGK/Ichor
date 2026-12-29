@@ -1,8 +1,3 @@
-/**
- * Batch 3 (Pack 5 — 12 New Beings: 6 Human + 6 Monster).
- * Worlds: Hunters & Wood, Birds & Storm, Insects & Swarm, Stone & Ruin, Plague & Surgery.
- */
-
 import type { BeingPack } from "../types.ts"
 import trapper from "../portraits/trapper.png" with { type: "dataurl" }
 import druid from "../portraits/druid.png" with { type: "dataurl" }
@@ -15,14 +10,12 @@ import stryx from "../portraits/stryx.png" with { type: "dataurl" }
 export const PACK_P5: BeingPack = {
   portraits: { trapper, druid, tempest, crag, relic, cleaver, stryx },
   specs: [
-    // 6 HUMAN
     { id: "trapper", name: "Trapper", archetype: "Pelt-Hooded Hunter", world: "hunters-wood", group: "human", finish: "split", mood: "grim", role: "scout", pack: "p5", line: "Wolf-pelt hood framing a scarred narrow hunter face and jagged jaw-collar; corners flaky bugs." },
     { id: "druid", name: "Druid", archetype: "Living-Bark Mask", world: "hunters-wood", group: "human", finish: "silver", mood: "wise", role: "healer", pack: "p5", line: "Asymmetric oak-bough crown and root beard; heals tangled trees without cutting roots." },
     { id: "tempest", name: "Tempest", archetype: "Lightning-Crest Helm", world: "birds-storm", group: "human", finish: "crimson", mood: "proud", role: "smith", pack: "p5", line: "Jagged twin bolt-fins framing a blazing storm visor; compiles chaos into sharp steel." },
     { id: "crag", name: "Crag", archetype: "Stone-Beard Sage", world: "stone-ruin", group: "human", finish: "silver", mood: "calm", role: "mason", pack: "p5", line: "Heavy overhanging slate brow and weathered stone beard; holds foundations steady under weight." },
     { id: "relic", name: "Relic", archetype: "Shattered Emperor", world: "stone-ruin", group: "human", finish: "split", mood: "sly", role: "warden", pack: "p5", line: "Classical marble face blown open at the temple, glaring out with one cold intact eye." },
     { id: "cleaver", name: "Cleaver", archetype: "Field-Ward Surgeon", world: "plague-surgery", group: "human", finish: "crimson", mood: "mad", role: "healer", pack: "p5", line: "Half-masked crimson battle-surgeon with wild staring eyes and a stitched chin-guard; excises rot fast." },
-    // 6 MONSTER
     { id: "boar", name: "Boar", archetype: "Ivory-Tusked Brute", world: "hunters-wood", group: "monster", finish: "crimson", mood: "grim", role: "warden", pack: "p5", line: "Broad snout and huge upward curved ivory tusks; charges straight through stale locks." },
     { id: "stryx", name: "Stryx", archetype: "Barn-Owl Disc", world: "birds-storm", group: "monster", finish: "silver", mood: "wise", role: "seer", pack: "p5", line: "Concentric heart-shaped owl facial disc and huge hypnotic eyes; watches every silent diff." },
     { id: "roc", name: "Roc", archetype: "Storm-Hawk Profile", world: "birds-storm", group: "monster", finish: "split", mood: "proud", role: "scout", pack: "p5", line: "Swept-back eagle crest streaming right with a hooked crimson beak; strikes from altitude." },
@@ -31,7 +24,6 @@ export const PACK_P5: BeingPack = {
     { id: "rune", name: "Rune", archetype: "Obelisk-Crowned Spirit", world: "stone-ruin", group: "monster", finish: "crimson", mood: "calm", role: "mason", pack: "p5", line: "Fractured stone spirit crowned by a cleaved obelisk horn and solemn gazing eyes; carves schemas to last." },
   ],
   sculpts: {
-    // TRAPPER (Redrawn as a fierce human wood-hunter in a wolf-pelt cowl, squinting predator eyes & scarred jaw)
     trapper: {
       lo: "M12 7L24 16H40L52 7L51 25L56 39L45 55L32 59L19 55L8 39L13 25Z",
       mid: "M35 16H40L52 7L51 25L56 39L45 55L32 59V44L44 33Z",
@@ -48,7 +40,6 @@ export const PACK_P5: BeingPack = {
       ],
     },
 
-    // DRUID — Carved living-bark mask framed by sweeping asymmetric oak-bough crown left & twisted root-beard
     druid: {
       lo: "M9 4Q24 4 31 15L45 19L48 39L39 51L43 60L33 54L27 61L24 51L17 42L15 24Q5 17 9 4Z",
       mid: "M31 15L45 19L48 39L39 51L43 60L33 54L36 37Z",
@@ -65,7 +56,6 @@ export const PACK_P5: BeingPack = {
       ],
     },
 
-    // TEMPEST — Winged lightning-crest storm-helm with twin jagged bolt-fins shooting diagonally from temples
     tempest: {
       lo: "M4 8L19 15L14 21L24 18L32 10L40 18L50 21L45 15L60 8L51 25L56 30L46 37L43 50L32 58L21 50L18 37L8 30L13 25Z",
       mid: "M32 10L40 18L50 21L45 15L60 8L51 25L56 30L46 37L43 50L32 58V40L42 32Z",
@@ -82,7 +72,6 @@ export const PACK_P5: BeingPack = {
       ],
     },
 
-    // CRAG (Replaced Cairn: ancient stone-bearded sage with heavy overhanging monolith brow, deep calm eyes & fractured slate beard)
     crag: {
       lo: "M15 11L32 7L49 11L53 24L47 38L44 52L32 60L20 52L17 38L11 24Z",
       mid: "M32 7L49 11L53 24L47 38L44 52L32 60V42L43 32Z",
@@ -99,7 +88,6 @@ export const PACK_P5: BeingPack = {
       ],
     },
 
-    // RELIC (Redrawn as a living defiant shattered marble emperor — proud carved brow, narrow glaring intact eye & jagged crimson temple burst)
     relic: {
       lo: "M15 11L34 7L38 15L49 12L44 24L54 27L47 41L41 54L32 59L21 53L14 39L11 23Z",
       mid: "M34 15L44 24L54 27L47 41L41 54L32 59V41L41 33Z",
@@ -116,7 +104,6 @@ export const PACK_P5: BeingPack = {
       ],
     },
 
-    // CLEAVER (Redrawn as a crazed living battle-surgeon — asymmetric crimson iron cheek-guard, wild staring eyes & stitched chin-strap)
     cleaver: {
       lo: "M19 10Q32 5 45 10L53 23L50 44L39 58H25L14 44L11 23Z",
       mid: "M32 7Q40 8 45 10L53 23L50 44L39 58H32V40L43 32Z",
@@ -133,7 +120,6 @@ export const PACK_P5: BeingPack = {
       ],
     },
 
-    // BOAR — Low brutal wild-boar snout with huge upward-sweeping curved white ivory tusks
     boar: {
       lo: "M13 13L24 19H40L51 13L49 26L56 34L60 22Q62 41 49 48L43 56H21L15 48Q2 41 4 22L8 34L15 26Z",
       mid: "M33 19H40L51 13L49 26L56 34L49 48L43 56H32V42L44 33Z",
@@ -150,7 +136,6 @@ export const PACK_P5: BeingPack = {
       ],
     },
 
-    // STRYX — Huge concentric heart-shaped barn-owl facial disc with massive hypnotic eyes & tiny hooked beak
     stryx: {
       lo: "M32 18Q44 7 55 18Q61 32 49 46L32 58L15 46Q3 32 9 18Q20 7 32 18Z",
       mid: "M32 18Q44 7 55 18Q61 32 49 46L32 58V40L46 31Z",
@@ -167,7 +152,6 @@ export const PACK_P5: BeingPack = {
       ],
     },
 
-    // ROC — Swept-back side-profile storm-hawk crest streaming right with hooked crimson beak left
     roc: {
       lo: "M24 12L58 8L46 18L60 22L46 30L56 37L38 42L27 56L19 42L6 45L14 29L18 19Z",
       mid: "M28 13L58 8L46 18L60 22L46 30L56 37L38 42L27 56L29 36Z",
@@ -184,7 +168,6 @@ export const PACK_P5: BeingPack = {
       ],
     },
 
-    // HORNET — Striped crimson-and-silver wasp head with sharp bent elbow-antennae, huge wrap-around compound eyes & needle pincers
     hornet: {
       lo: "M11 6L21 4L27 16H37L43 4L53 6L46 19L55 28L51 44L38 58L32 50L26 58L13 44L9 28L18 19Z",
       mid: "M32 16H37L43 4L53 6L46 19L55 28L51 44L38 58L32 50L35 33Z",
@@ -201,7 +184,6 @@ export const PACK_P5: BeingPack = {
       ],
     },
 
-    // LOCUST — Armored cicada/locust carapace with towering arched dorsal hood-shield & long downward cheek plates
     locust: {
       lo: "M32 4Q47 8 47 26L53 39L47 58L39 50L32 57L25 50L17 58L11 39L17 26Q17 8 32 4Z",
       mid: "M32 4Q47 8 47 26L53 39L47 58L39 50L32 57V38L42 29Z",
@@ -218,7 +200,6 @@ export const PACK_P5: BeingPack = {
       ],
     },
 
-    // RUNE (Replaced Stele: obelisk-crowned ancient stone spirit with real hollowed cheekbones, solemn eyes & carved obelisk horn)
     rune: {
       lo: "M32 2L40 16L52 24L47 43L38 58H26L17 43L12 24L24 16Z",
       mid: "M32 2L40 16L52 24L47 43L38 58H32V42L43 34Z",

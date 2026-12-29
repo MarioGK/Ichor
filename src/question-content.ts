@@ -1,6 +1,5 @@
 import { Marked } from "marked"
 
-// This is a display tree only. Never derive an answer value from its text.
 const tags = ["p", "strong", "em", "del", "code", "pre", "blockquote", "ul", "ol", "li", "br"] as const
 type Tag = typeof tags[number]
 export type QuestionNode = string | { tag: Tag; children: QuestionNode[] }
@@ -13,8 +12,6 @@ const discard = new Set([
   "canvas", "picture", "form", "button", "select", "textarea", "option", "datalist", "dialog", "title",
 ])
 
-// Private instances keep ordinary chat's configuration independent. HTML blocks
-// normally bypass inline Markdown, including **words** inside a paragraph.
 const inline = new Marked({ gfm: true, breaks: true })
 const markdown = new Marked<string, string>({
   gfm: true, breaks: true,
@@ -35,7 +32,6 @@ const entities = new Map([
   ["lt", "<"], ["gt", ">"], ["amp", "&"], ["quot", '"'], ["apos", "'"], ["nbsp", "\u00a0"],
 ])
 
-// Decode once, only at a text leaf. An encoded '<' can never become a tag.
 function literal(text: string) {
   return text.replace(/&(lt|gt|amp|quot|apos|nbsp|#\d{1,8}|#x[\da-fA-F]{1,6});/g, (whole, name: string) => {
     if (!name.startsWith("#")) return entities.get(name) ?? whole
@@ -44,8 +40,6 @@ function literal(text: string) {
   }).replace(/[\u202a-\u202e\u2066-\u2069]/g, "")
 }
 
-// Scan strings only. Even a detached document can start resource requests.
-// Quoted '>' characters stay inside discarded attributes.
 function readTree(source: string): QuestionNode[] {
   const root: QuestionNode[] = []
   const stack: { tag: Tag; children: QuestionNode[] }[] = []
@@ -100,8 +94,6 @@ function readTree(source: string): QuestionNode[] {
 
 export function parseQuestionContent(text: string): QuestionNode[] {
   const source = text.length > 16_384 ? text.slice(0, 16_384) + "…" : text
-  // Bound recursive Markdown work before lexing, including on a short but
-  // deeply nested input. The fallback still filters HTML through the same tree.
   if ((source.match(/[\n*_~`<>\[\]\\]/g)?.length ?? 0) > 512) return readTree(source)
   try {
     return readTree(markdown.parse(source, { async: false }))

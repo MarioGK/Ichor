@@ -1,15 +1,8 @@
-/**
- * Pure windowing for finished quests and proof media so WebSocket `hello` sends only what the user
- * needs right now, while older finished quests (and their tasks/tavern/media) load on demand.
- */
 import { isProofMedia } from "./proof-media.ts"
 import type { Media, Message, Quest, Task, Tavern } from "./types.ts"
 
-/** How many finished (delivered/stopped) quests per workspace are included in initial `hello` beyond the last 24 hours. */
 export const RECENT_DONE_PER_PROJECT = 10
-/** Always include finished quests ended within this window so "Live today" is complete. */
 export const RECENT_DONE_WINDOW_MS = 24 * 60 * 60_000
-/** Default batch size when the user clicks "Load older". */
 export const OLDER_QUESTS_PAGE = 25
 export const OLDER_QUESTS_MAX = 200
 
@@ -19,7 +12,6 @@ export const isFinishedQuest = (q: Pick<Quest, "state">): boolean =>
 export const questFinishedAt = (q: Pick<Quest, "ended" | "at">): number =>
   typeof q.ended === "number" && Number.isFinite(q.ended) ? q.ended : q.at
 
-/** Deterministic newest-first ordering for finished quests. */
 export function compareFinishedDesc(a: Pick<Quest, "id" | "ended" | "at">, b: Pick<Quest, "id" | "ended" | "at">): number {
   const diff = questFinishedAt(b) - questFinishedAt(a)
   return diff !== 0 ? diff : b.id.localeCompare(a.id)
@@ -34,12 +26,6 @@ export type WindowResult = {
   moreQuests: Record<string, number>
 }
 
-/**
- * Keeps all open quests, finished quests from the last 24h, the newest `RECENT_DONE_PER_PROJECT`
- * finished quests per workspace, and any quest referenced by visible messages or open-quest links.
- * Defers older finished quests along with their tasks and quest-bound tavern notes.
- * Strips auto-generated `proof-*.txt` media rows (fetched lazily via `/media/:id` when opened).
- */
 export function windowDocs(input: {
   quests: readonly Quest[]
   tasks: readonly Task[]
@@ -113,10 +99,6 @@ export function windowDocs(input: {
   return { quests, tasks, tavern, media, deferredQuests, moreQuests }
 }
 
-/**
- * Selects the next page of older finished quests strictly older than `(before, beforeId)` (or all
- * remaining if `all` is true), or a single quest by `id`, plus how many older finished quests remain.
- */
 export function selectOlderQuests(
   visibleQuests: readonly Quest[],
   opts: { project?: string; before?: number; beforeId?: string; limit?: number; all?: boolean; id?: string },

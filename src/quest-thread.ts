@@ -1,4 +1,3 @@
-/** Open quests only release a thread. The checkout remains available for repairs. */
 import { readQuestInventory } from "./quest-thread-inventory.ts"
 import { questSnapshot } from "./quest-thread-snapshot.ts"
 import { isMultiRepo, projectRepos, repoTarget, type WorkspaceRepo } from "./repos.ts"
@@ -54,8 +53,6 @@ async function inspect(s: Server, p: Project, id: string, branch: string, listed
   const rowReady = statusOk(row.status, allowFailed) && t3.endedWorker(row) && !t3.pendingTurn(row) &&
     !("activeRunId" in row && row.activeRunId != null)
   if (!rowReady) {
-    // Only allow a stale preliminary list to proceed to live threadInfo when the solely
-    // stale signal is an in-progress run status/activeRunId (never pinned/snoozed/waiting/subagents).
     const staleRunningOnly = !!listed && !row.pinned && !row.snoozed && !row.waitingForInput &&
       !row.blockedOnThreadWait && !t3.pendingTurn(row) &&
       (row.pendingBackgroundTasks == null || row.pendingBackgroundTasks === 0 ||
@@ -86,8 +83,6 @@ async function inspect(s: Server, p: Project, id: string, branch: string, listed
       now: Date.now(), minAgeMs: 0, minUpdatedMs: 0, checkSnoozed: true,
     }).ok
   if (matchesShown(row)) return { row, rows, byId }
-  // A preliminary or coalesced initial inventory can lag a just-completed turn.
-  // Refresh once when live threadInfo itself is completely quiet and eligible.
   if (!listed || !checkQuiet(shown, {
     now: Date.now(), minAgeMs: 0, minUpdatedMs: 0, checkSnoozed: true,
   }).ok) return
@@ -146,8 +141,6 @@ export async function settleFinishedQuestThreads(
   if (!enabled() || !p || p.archived) return
   const initial = snapshotNow()
   const keep = new Set(get("schedule", "threads")?.keep ?? [])
-  // Group by physical host so sibling threads share one preliminary inventory
-  // per server before settling concurrently.
   const hosts = new Map<string, { id: string; server: Server; repo?: string }[]>()
   for (const [id, proof] of initial.completions) {
     const claim = initial.claims.get(id)

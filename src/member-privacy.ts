@@ -1,4 +1,3 @@
-/** Source checks for the text shared with members. Never infer a message id from its words. */
 import { fallbackMessage, stopped } from "./leftovers.ts"
 import { fitAddText, standsInMarkdown } from "./cite.ts"
 import { clean, questFormatter, whole } from "./quest-text.ts"
@@ -11,7 +10,6 @@ const neutral = "Something was added"
 const isOwners = (m: Message) =>
   m.question !== undefined || !!m.ownerOnly || m.suggest?.kind === "rule" || m.suggest?.kind === "skill" || !!m.todo || !!m.todos || !!m.todoOnly
 
-/** A missing reply target cannot vouch for the quote saved with the reply. */
 export function ownerOnlyMessage(m: Message): boolean {
   const seen = new Set<string>()
   const pending = [m]
@@ -61,7 +59,6 @@ function parent(q: Quest, n: string) {
   return numbers.get(q.project + ":" + Number(n)) ?? undefined
 }
 
-// Older steers recorded the link on the message alone.
 function linked(q: Quest) {
   if (!targets) {
     targets = new Map()
@@ -93,7 +90,6 @@ export function canCopyQuest(q: Quest, seen = new Set<string>()): boolean {
       const m = get("message", id)
       return !!m && m.text === base && !knownNote(id, q.project)
     })) return false
-    // A missing non-wake source whose exact words also became both title and goal cannot be vouched for.
     if (ids.some(id => !get("message", id)) && q.words?.some(w => w === base || w.startsWith(`${base}\n[In reply to `))) return false
   }
   const n = /^Follow-up to quest (\d+):/.exec(q.title)?.[1] ?? follow.exec(base)?.[2]
@@ -105,7 +101,6 @@ export function canCopyQuest(q: Quest, seen = new Set<string>()): boolean {
 export const safeQuestTitle = (q: Quest) => canCopyQuest(q) ? q.title : fallback
 export const questName = (q: Quest, label = "quest") => `${label} ${q.n}${canCopyQuest(q) ? ` ("${q.title}")` : ""}`
 
-/** Old documents can embed an entire fallback title anywhere, including a citation label. */
 export function copiedTitles(project: string) {
   if (!copied.has(project)) {
     const titles = all("quest").filter(q => q.project === project && q.title && q.title !== fallback && !canCopyQuest(q))
@@ -152,7 +147,6 @@ export function knownNote(id: string, project: string): boolean {
   return true
 }
 
-// Compare both historical raw quotes and today's member quotes. Only return the rebuilt one.
 function formatter(raw: boolean) {
   return questFormatter(m => {
     const re = m.re!
@@ -193,7 +187,6 @@ function publicPieces(q: Quest) {
   for (const ids of [q.notes, ...(q.better?.map(b => b.notes) ?? [])]) {
     if (ids && ids.length > 1 && ids.every(id => notes.has(id))) group(ids.map(id => notes.get(id)!))
   }
-  // Direct guest quest actions ("change" in asking state, "say" without God sorting) add words without a Message.
   const hasJoin = !!q.joinedFrom?.length || !!q.better?.some(b => b.from) || all("quest").some(o => o.project === q.project && o.joined === q.n)
   const privateBy = new Set<string>()
   for (const id of linked(q)) {
@@ -233,7 +226,6 @@ function isHistoricalExplicit(q: Quest, text: string): boolean {
   return true
 }
 
-/** add() can copy the same source words into a task after the last task finished. */
 export function memberBrief(q: Quest, brief: string) {
   const prefix = "This was added to the quest after the other tasks:\n"
   if (brief.startsWith(prefix)) return prefix + (publicPieces(q).words.get(brief.slice(prefix.length)) ?? neutral)

@@ -6,9 +6,6 @@ import { get, newId } from "../store.ts"
 import type { Quest } from "../types.ts"
 import { reportRequesters } from "./requesters.ts"
 
-// Keep only the active occurrence. A quest can leave and re-enter the same
-// state in one millisecond, and older events eventually fall off its history.
-// Reserve the id BEFORE sending so reconciliation retries the same message id.
 const active = privateTable<{ reason: string; episode: string }>("owner_reports")
 
 function occurrence(id: string, reason?: string) {
@@ -24,7 +21,6 @@ function occurrence(id: string, reason?: string) {
 }
 
 function ownerNeed(q: Quest) {
-  // Agent questions have their own ids. They can overlap a separate wait.
   const kind = questNeedKind({ ...q, questions: undefined })
   if (kind === "plan") return { reason: kind, action: "review the plan" }
   if (kind === "ready") return { reason: kind, action: "approve the push" }

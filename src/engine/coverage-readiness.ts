@@ -16,7 +16,6 @@ import { planBlockers } from "./planning.ts"
 import { readyTasks } from "./ready-tasks.ts"
 import { builtWith, decisionFor, pickFor } from "./threads.ts"
 
-/** Snapshot for chat. Probe placement without reserving a worker or requesting a rental. */
 export function coverageReadiness(quest: Quest): "ready" | "waiting" {
   const q: Kept = quest
   const p = get("project", q.project)
@@ -50,7 +49,6 @@ export function coverageReadiness(quest: Quest): "ready" | "waiting" {
     if (decision && decision.action !== "admit") return "waiting"
   }
   if (tasks.length && tasks.every(t => t.state === "done")) return q.wait ? "waiting" : "ready"
-  // Admission prepares the branch before dispatch. File locks are already in task.after.
   const admitted = q.began === undefined ? { ...q, began: Date.now(), behind: undefined, resetBranch: undefined } : q
   return readyTasks(tasks).some(t => {
     if (!eligibleBuilder(admitted, t) || t.workerStart || (t.providerRecovery?.retryAt ?? 0) > Date.now()) return false

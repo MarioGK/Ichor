@@ -17,7 +17,6 @@ function available(p: Project, target: string, now: number) {
   const catalog = modelList(now), { key, level } = splitModel(target)
   const route = catalog.models.find(m => m.key === key)
   if (!route) return false
-  // Ask only. No placement claim, waiting demand, rental or provider call.
   const result = place(p, undefined, target, s => {
     if (!s.load?.online || s.load.at > now || now - s.load.at > freshnessMs) return false
     const listing = catalog.servers.find(row => row.id === s.id)
@@ -35,7 +34,6 @@ function replacementReady(p: Project, target: string) {
     allowedFor(p, "party").includes(target) && available(p, target, Date.now())
 }
 
-/** Bind a reservation to the original report and workspace revision. */
 export function observePolicy(project: string, replacement?: string): Readonly<PolicyEvidence> | undefined {
   const p = get("project", project), reading = partyQuota(project)
   if (!p || !reading?.exhausted || looksSecret(reading.model)) return

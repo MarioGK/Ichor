@@ -1,7 +1,3 @@
-/**
- * Inert contextual Impact miniature for Settings -> Effects.
- * Renders only the selected production-style scene (0–8) with no live hooks, orders or state.
- */
 import type { RefObject } from "react"
 import { IMPACT_FACTS } from "../effects/catalogue.ts"
 import { BeingArt, SvgArt } from "./art.tsx"

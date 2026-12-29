@@ -1,4 +1,3 @@
-/** Finds, checks, keeps and serves the logo of each workspace's repository. No agent and no model is used. */
 import { createHash } from "node:crypto"
 import { mkdirSync } from "node:fs"
 import { open, rename, rm } from "node:fs/promises"
@@ -18,7 +17,6 @@ export const MAX_LIST = 12
 
 const dir = `${home}/logos`
 mkdirSync(dir, { recursive: true, mode: 0o700 })
-// TerraScale takes no "-" in the name of a bucket.
 const BUCKET = "ichor_logos"
 const SHA256_RE = /^[0-9a-f]{64}$/
 const GIT_SHA_RE = /^[0-9a-f]{40,64}$/
@@ -27,8 +25,6 @@ const RASTER_NOTIFY = new Set(["image/png", "image/jpeg", "image/webp"])
 export class LogoTooBig extends Error { override message = "A logo may be at most 1 MB." }
 
 const sha256 = (b: Uint8Array | string) => createHash("sha256").update(b).digest("hex")
-
-// --- 1. Inspecting bytes by content (never by extension) ---
 
 export type Inspected = { type: string; size: number; w?: number; h?: number }
 
@@ -48,7 +44,6 @@ function rasterInfo(b: Uint8Array): Inspected | undefined {
   try { res = imageSize(b) } catch { return }
   const type = res.type ? RASTER_MIME[res.type] : undefined
   if (!type) return
-  // image-size's PNG validator skips byte 0 on its fallback path.
   if (res.type === "png" && b[0] !== 0x89) return
   if (res.type === "ico") {
     const imgs = res.images ?? [res]
@@ -65,8 +60,6 @@ function rasterInfo(b: Uint8Array): Inspected | undefined {
   }
   return inRange(res.width, res.height) ? { type, size: b.byteLength, w: res.width, h: res.height } : undefined
 }
-
-// --- Safe SVG inspection ---
 
 const FORBIDDEN_SVG_TAGS = new Set(["script", "foreignobject", "iframe", "object", "embed", "applet", "base", "meta", "link", "handler", "listener"])
 const REF_ATTRS = new Set(["href", "src", "action", "formaction"])
@@ -164,11 +157,9 @@ function inspectSvg(b: Uint8Array): Inspected | undefined {
   let text: string
   try { text = new TextDecoder("utf-8", { fatal: true }).decode(b) } catch { return }
   if (text.startsWith("\uFEFF")) text = text.slice(1)
-  // Refuse Git LFS pointers, ENTITY declarations and DOCTYPEs with an internal subset.
   if (/^version https:\/\/git-lfs\.github\.com\/spec\//i.test(text)) return
   if (/<!\s*entity\b/i.test(text) || /<!\s*doctype\b[^>]*\[/i.test(text)) return
 
-  // Strip XML comments, refusing unclosed ones.
   let noComments = ""
   for (let i = 0; i < text.length;) {
     const start = text.indexOf("<!--", i)
@@ -179,7 +170,6 @@ function inspectSvg(b: Uint8Array): Inspected | undefined {
     i = end + 3
   }
 
-  // Skip optional XML declaration and external DOCTYPE (without internal subset).
   let pos = 0
   const skipWs = () => { while (pos < noComments.length && /\s/.test(noComments[pos]!)) pos++ }
   skipWs()
@@ -197,7 +187,6 @@ function inspectSvg(b: Uint8Array): Inspected | undefined {
     skipWs()
   }
 
-  // Scan tags and <style> blocks; root element must be <svg>.
   let sawRoot = false, closedRoot = false, svgDepth = 0, inStyle = false
   let rootWidth: string | undefined, rootHeight: string | undefined, rootViewBox: string | undefined
   let styleText = ""
@@ -214,7 +203,6 @@ function inspectSvg(b: Uint8Array): Inspected | undefined {
     if (closedRoot && between.trim()) return
     if (inStyle) styleText += between
 
-    // CDATA section
     if (noComments.startsWith("<![CDATA[", lt)) {
       const end = noComments.indexOf("]]>", lt + 9)
       if (end < 0) return
@@ -224,10 +212,8 @@ function inspectSvg(b: Uint8Array): Inspected | undefined {
       pos = end + 3
       continue
     }
-    // No processing instructions (e.g. xml-stylesheet) or declarations inside the document.
     if (noComments[lt + 1] === "?" || noComments[lt + 1] === "!") return
 
-    // Closing tag
     if (noComments[lt + 1] === "/") {
       const gt = noComments.indexOf(">", lt + 2)
       if (gt < 0) return
@@ -248,13 +234,11 @@ function inspectSvg(b: Uint8Array): Inspected | undefined {
     }
 
     if (inStyle) {
-      // Raw "<" inside <style> text: advance one char and keep reading until </style>.
       styleText += "<"
       pos = lt + 1
       continue
     }
 
-    // Opening tag
     let i = lt + 1
     while (i < noComments.length && /[\w.:-]/.test(noComments[i]!)) i++
     const rawTag = noComments.slice(lt + 1, i)
@@ -331,7 +315,6 @@ function inspectSvg(b: Uint8Array): Inspected | undefined {
 
   const pw = parseSvgLength(rootWidth), ph = parseSvgLength(rootHeight), vb = parseViewBox(rootViewBox)
   if ((rootWidth && !rootWidth.includes("%") && pw === undefined) || (rootHeight && !rootHeight.includes("%") && ph === undefined)) {
-    // Reject explicit 0 or negative dimensions unless viewBox rescues a unit we didn't parse.
     if (/^\s*-?0+(?:\.0+)?\s*(?:px)?\s*$/i.test(rootWidth ?? "") || /^\s*-?0+(?:\.0+)?\s*(?:px)?\s*$/i.test(rootHeight ?? "")) return
   }
   const w = pw && ph ? Math.max(1, Math.round(pw)) : vb ? Math.max(1, Math.round(vb.w)) : undefined
@@ -339,7 +322,6 @@ function inspectSvg(b: Uint8Array): Inspected | undefined {
   return { type: "image/svg+xml", size: b.byteLength, ...(w !== undefined && h !== undefined && { w, h }) }
 }
 
-/** Identifies an allowed logo file purely from its bytes and checks size, dimensions and SVG safety. */
 export function inspect(b: Uint8Array): Inspected | undefined {
   if (!b.byteLength || b.byteLength > MAX_FILE) return
   if (TEXT_LEAD.has(b[0]!)) return inspectSvg(b)
@@ -358,8 +340,6 @@ async function inspectAsync(b: Uint8Array): Promise<Inspected | undefined> {
   return inspectSvg(b)
 }
 
-// --- 2. Candidates from a Git tree listing and text files ---
-
 export type TreeEntry = { mode: "100644" | "100755"; sha: string; size: number; path: string }
 export type SourceKind = "name" | "manifest" | "html-icon" | "html-touch" | "readme"
 export type Variant = "neutral" | "light" | "dark"
@@ -367,23 +347,15 @@ export type Candidate = {
   path: string
   sha: string
   size: number
-  /** Lower is better: 0-5 exact names (logo..favicon), 6-9 compound logo/icon/brand/favicon names, 10 repo-name-only or manifest, 11 readme. */
   nameRank: number
-  /** Lower is better: 0 root/public, 1 repo top dirs, 2 repo deeper, 3 frontend root/public, 4 frontend deeper, 5 pkg root/public, 6 pkg deeper. */
   placeRank: number
   variant: Variant
   sources: SourceKind[]
-  /** Set when found inside a monorepo package/folder rather than repo root or usual places. */
   pkg?: string
-  /** True when the base name matches a known logo/icon/brand/favicon word (exact or compound). */
   namedLogo: boolean
-  /** True when matched only because the filename equals the repository name, without logo/icon/brand/favicon. */
   repoNameOnly?: boolean
-  /** True when matched only by an icon-anchor filename inside a folder with several different icon-<word> files. */
   iconSetUnsure?: boolean
-  /** True when referenced in the README with alt text describing a logo or icon. */
   readmeLogoAlt?: boolean
-  /** True when referenced in the README with alt text saying screenshot, diagram, demo or preview. */
   readmeNonLogoAlt?: boolean
 }
 
@@ -405,7 +377,6 @@ const dirOf = (path: string) => {
 }
 const hasExcludedDir = (path: string) => path.split("/").slice(0, -1).some(seg => EXCLUDED_DIRS.has(seg.toLowerCase()))
 
-/** Parses `git -c core.quotePath=false ls-tree -r -l` output, dropping symlinks, submodules, quoted and excluded paths. */
 export function parseTree(out: string): TreeEntry[] {
   const entries: TreeEntry[] = []
   for (const line of out.split("\n")) {
@@ -425,7 +396,6 @@ export function parseTree(out: string): TreeEntry[] {
   return entries
 }
 
-/** Extracts the repository slug from a Git URL. */
 export function repoName(url: string): string {
   return url.trim().replace(/\/+$/, "").split(/[/:]/).at(-1)?.replace(/\.git$/i, "").toLowerCase() ?? ""
 }
@@ -442,7 +412,6 @@ function splitScope(dir: string): { pkg?: string; rel: string[]; scopeRank: numb
   return { rel: parts, scopeRank: 0 }
 }
 
-/** Returns place info if `dir` is one of the usual logo folders (or inside one level of a monorepo folder). */
 function matchPlace(dir: string): { placeRank: number; pkg?: string } | undefined {
   const { pkg, rel, scopeRank } = splitScope(dir)
   let local: number | undefined
@@ -462,14 +431,12 @@ function matchTextPlace(path: string): { placeRank: number; pkg?: string } | und
   const d = dirOf(path)
   const hit = matchPlace(d)
   if (hit) return hit
-  // Allow index.html and web manifests in src/ or src/<folder>/ (such as src/web/index.html).
   const { pkg, rel, scopeRank } = splitScope(d)
   if (rel.length >= 1 && rel.length <= 2 && rel[0] === "src") {
     return { placeRank: scopeRank === 0 ? 2 : scopeRank === 1 ? 4 : 6, ...(pkg && { pkg }) }
   }
 }
 
-/** Strips extension, trailing sizes (-512, @2x, 192x192) and variants (-light, -dark) from a filename. */
 export function normalizeStem(path: string): { base: string; variant: Variant } {
   const file = path.split("/").at(-1) ?? ""
   const dot = file.lastIndexOf(".")
@@ -535,7 +502,6 @@ const DARK_VARIANT_WORDS = new Set([
   "onlight", "lightbg",
 ])
 const COLOR_WORDS = new Set([
-  // Colours (English, Portuguese, Spanish, French, German)
   "color", "colour", "colored", "coloured", "colorful", "colourful", "multicolor", "multicolour", "fullcolor", "fullcolour",
   "gradient", "rgb", "cmyk", "tint", "tinted",
   "red", "blue", "green", "yellow", "orange", "purple", "violet", "pink", "magenta", "cyan", "teal", "indigo", "navy",
@@ -558,13 +524,10 @@ const LOGO_MODIFIER_WORDS = new Set([
   ...COLOR_WORDS,
   ...SIZE_WORDS,
   ...ICON_EXTRA_WORDS,
-  // Secondary brand/shape nouns
   "mark", "symbol", "emblem", "monogram", "glyph", "lockup", "signet", "crest", "site", "web",
-  // Role / prominence
   "primary", "secondary", "main", "default", "official", "standard", "alt", "alternate", "alternative",
   "principal", "secundario", "secundaria", "padrao", "oficial", "original", "classic", "modern", "new", "current", "final",
   "positive", "positivo", "positiva",
-  // Shape / orientation / layout / style / PWA mask
   "full", "completo", "completa", "vertical", "horizontal", "stacked", "inline", "compact", "compacto", "compacta",
   "minimal", "simple", "simples", "simplified", "short", "long", "wide", "tall", "narrow",
   "expanded", "extended", "condensed",
@@ -574,7 +537,6 @@ const LOGO_MODIFIER_WORDS = new Set([
   "mask", "any", "adaptive", "transparent", "transparente", "alpha", "clear",
   "solid", "solido", "solida", "filled", "fill", "outline", "outlined", "stroke", "line", "flat", "plain", "clean",
   "glossy", "3d", "2d", "vector", "svg", "png",
-  // Connectors used in variant names (logo-on-dark, logo-no-bg, logo-sem-fundo, logo-dark-mode)
   "on", "bg", "background", "fundo", "mode", "theme", "tema", "sem", "no", "with", "com",
 ])
 const NON_OWNER_WORDS = new Set([
@@ -594,7 +556,6 @@ function hasNonOwnerWord(path: string): boolean {
   return stem.split(/[-_.\s]+/).some(t => NON_OWNER_WORDS.has(t))
 }
 
-/** Returns the sorted non-size word key for `icon-<word>` / `<word>-icon` files, used to spot UI icon folders. */
 function iconWordKey(path: string): string | undefined {
   const file = path.split("/").at(-1) ?? ""
   const dot = file.lastIndexOf(".")
@@ -615,7 +576,6 @@ function matchLogoName(path: string, repo: string): { rank: number; variant: Var
   const r = repo.toLowerCase().replace(/_/g, "-").replace(/[^a-z0-9-]/g, "")
   const rCompact = r.replace(/-/g, "")
 
-  // Exact names (ranks 0..5)
   if (base === "logo" || base === "logomark") return { rank: 0, variant }
   if (r && (base === `${r}-logo` || base === `logo-${r}` || (rCompact && base === `${rCompact}logo`))) return { rank: 0, variant }
   if (base === "icon") return { rank: 1, variant, iconOnly: true }
@@ -625,7 +585,6 @@ function matchLogoName(path: string, repo: string): { rank: number; variant: Var
   if (base === "apple-touch-icon" || base === "apple-touch-icon-precomposed") return { rank: 4, variant }
   if (base === "favicon") return { rank: 5, variant }
 
-  // Compound names with logo/icon/brand/favicon as a whole word plus colour/shape/variant modifiers (ranks 6..9).
   const tokens = base.split(/[-.]+/).filter(Boolean)
   if (tokens.length >= 2) {
     let bestAnchor = Infinity
@@ -689,7 +648,6 @@ function matchLogoName(path: string, repo: string): { rank: number; variant: Var
     }
   }
 
-  // File named only like the repository, without logo/icon/brand/favicon in its name.
   if (r && (base === r || (rCompact && base === rCompact))) return { rank: 10, variant, repoNameOnly: true }
 }
 
@@ -708,7 +666,6 @@ function joinPosix(...parts: string[]): string | undefined {
 function resolveRef(fromFile: string, raw: string, byPath: Map<string, TreeEntry>): TreeEntry | undefined {
   let ref = raw.trim().replace(/[?#][\s\S]*$/, "").trim()
   if (!ref || /[\x00-\x1f\x7f]/.test(ref)) return
-  // Ignore any URL with a scheme or protocol-relative //: never fetch from another site.
   if (/^[a-z][a-z0-9+.-]*:/i.test(ref) || ref.startsWith("//")) return
   const tries = [ref]
   try { const dec = decodeURIComponent(ref); if (dec !== ref) tries.push(dec) } catch {}
@@ -741,7 +698,6 @@ function resolveRef(fromFile: string, raw: string, byPath: Map<string, TreeEntry
 function parseTagAttrs(tag: string): Record<string, string> {
   const out: Record<string, string> = {}
   const re = /([\w:-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g
-  // Skip the tag name itself.
   const space = tag.search(/\s/)
   if (space < 0) return out
   const body = tag.slice(space)
@@ -838,7 +794,6 @@ function isReadmeOnlyUnnamed(c: Candidate): boolean {
 }
 
 function extractReadmeImages(readmePath: string, content: string, byPath: Map<string, TreeEntry>): { entry: TreeEntry; alt: string; badge: boolean }[] {
-  // Drop fenced code blocks and HTML comments before scanning for images.
   const stripped = content
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/~~~[\s\S]*?~~~/g, " ")
@@ -872,7 +827,6 @@ function extractReadmeImages(readmePath: string, content: string, byPath: Map<st
   return resolved
 }
 
-/** Finds and pre-ranks candidate logo files from a repository listing and any loaded manifest/index.html/README texts. */
 export function candidates(
   entries: readonly TreeEntry[],
   opts: { repo?: string; texts?: Map<string, string> | Record<string, string> } = {},
@@ -939,7 +893,6 @@ export function candidates(
     if (readmeNonLogoAlt) prev.readmeNonLogoAlt = true
   }
 
-  // 1. Direct filename matches in allowed places.
   for (const e of byPath.values()) {
     const d = dirOf(e.path)
     const place = matchPlace(d)
@@ -950,7 +903,6 @@ export function candidates(
     add(e, "name", named.rank, place.placeRank, named.variant, !named.repoNameOnly, place.pkg, false, named.repoNameOnly, false, inIconSet)
   }
 
-  // 2. Web manifests and index.html in allowed places, and root README.
   let rootReadme: { path: string; text: string } | undefined
   for (const e of entries) {
     if (e.size <= 0 || e.size > MAX_TEXT_FILE) continue
@@ -1008,7 +960,6 @@ export function candidates(
         README_NON_LOGO_ALT.test(hit.alt),
       )
     }
-    // Also record non-logo alt text (screenshot, diagram, demo, preview) for any candidate referenced later in the README.
     for (const h of readmeImgs) {
       if (!README_NON_LOGO_ALT.test(h.alt)) continue
       const existing = found.get(h.entry.path)
@@ -1016,7 +967,6 @@ export function candidates(
     }
   }
 
-  // Pre-sort so the most promising candidates are fetched first (up to MAX_SCAN_FILES).
   return [...found.values()].sort((a, b) => {
     const aReadmeOnly = isReadmeOnlyUnnamed(a) ? 1 : 0
     const bReadmeOnly = isReadmeOnlyUnnamed(b) ? 1 : 0
@@ -1043,13 +993,10 @@ export function candidates(
   })
 }
 
-/** Deterministic fingerprint of the candidate files, so commits touching other files skip rescanning. */
 export function fingerprint(cands: readonly Pick<Candidate, "path" | "sha">[]): string {
   const lines = [...cands].sort((a, b) => a.path.localeCompare(b.path)).map(c => `${c.path}\0${c.sha}`)
   return sha256(lines.join("\n"))
 }
-
-// --- 3. Choosing the logo (ranking + UNSURE rules) ---
 
 export type CandidateFile = { cand: Candidate; file: LogoFile }
 export type Choice = { found?: LogoFile; list: LogoFile[]; icon?: LogoFile }
@@ -1060,48 +1007,33 @@ const FRAMEWORK_NAMES = new Set([
   "vite-logo", "react-logo", "next-logo", "nextjs-logo", "vercel-logo", "nuxt-logo", "svelte-logo", "angular-logo", "tauri-logo",
 ])
 const FRAMEWORK_HASH_OWNERS: Record<string, readonly string[]> = {
-  // Vite (create-vite)
-  "61bc9a161de58248288e6905425d7180f0624c2865007b97d763fdac12043a66": ["vite"], // public/favicon.svg (Vite 8+)
-  "4a748afd443918bb16591c834c401dae33e87861ab5dbad0811c3a3b4a9214fb": ["vite"], // public/vite.svg (Vite 3-7)
-  "17e50649ce0babbf448e8a728d4475192b60b4d096a7d9414df727128435519e": ["vite"], // src/favicon.svg (Vite 2)
-  // Next.js (create-next-app)
-  "c28fdd2a4f31e2dc64f653962286da5c82a4cdfc518b242d32812c624e9a19a4": ["next", "nextjs", "next-js", "vercel"], // app/favicon.ico & public/favicon.ico (Next 15+)
-  "2b8ad2d33455a8f736fc3a8ebf8f0bdea8848ad4c0db48a2833bd0f9cd775932": ["next", "nextjs", "next-js", "vercel"], // app/favicon.ico & public/favicon.ico (Next 13-15)
-  "f081337b2fee635b455b63275406a3e7f39d6a014e25ad90dab5a67e62a12ac4": ["vercel", "next", "nextjs", "next-js"], // public/vercel.svg
-  // Create React App
-  "3d10f7da6c603178340081668c4ac5b3ae9743ca9a262ab0fcd312fbb9f48bdd": ["react", "create-react-app"], // public/favicon.ico
-  "c386396ec70db3608075b5fbfaac4ab1ccaa86ba05a68ab393ec551eb66c3e00": ["react", "create-react-app"], // public/logo192.png
-  "9ea4f4da7050c0cc408926f6a39c253624e9babb1d43c7977cd821445a60b461": ["react", "create-react-app"], // public/logo512.png
-  // Astro
-  "2d7a310283d6f9cc753210d83224cd6db6348cb82a5536348884e5831d46203f": ["astro"], // public/favicon.svg
-  "09d2ac08d8cca9b6e1f90221f345a8c4dd0371c64a0dc52b6f96fc589b1e3d67": ["astro"], // public/favicon.ico
-  // Svelte / SvelteKit
-  "d7d9227f0fe5bfb4189fb6ba4dd9e2d524f6a1dfd02bd901c65330987675c0b3": ["svelte", "sveltekit", "kit"], // sv create favicon.svg
-  "5146ed79b486cb9e1cdcdd7814cd22ae78e70ceb30fa06b4cd9a16cf121bc9e6": ["svelte", "sveltekit", "kit"], // SvelteKit static/favicon.png
-  // Nuxt
-  "1057b17aec08a7191d134000203947f195a8aa7c84c39f1164cee8d01279762a": ["nuxt", "nuxtjs"], // public/favicon.ico
-  // Vue (create-vue)
-  "db74ab0b78338c1f778f8398c45f4103c99aea0e845a3118a7750b4eeafd3445": ["vue", "vuejs", "create-vue"], // public/favicon.ico
-  // Angular
-  "f9102be80297c0529207607be5277b4f90bca89d65988fa1771b91c7894e815f": ["angular", "angular-cli"], // public/favicon.ico (Angular 18+)
-  "2d0a4f5a77c788b084919b1b8cad5713d9dfc3388ef29969c4cb66c28092e683": ["angular", "angular-cli"], // src/favicon.ico (Angular 13-17)
-  // React Router / Remix
-  "c10d2b470d85e242fe26871931b22cd2caf3dfb69299e938d80fac0ca042feea": ["react-router", "remix"], // public/favicon.ico (React Router 7)
-  "5e69dcb9a74402ac767f18703c01b10487bbd767f7d6c75b0d65c3d0d32a5a92": ["remix"], // public/favicon.ico (Remix)
-  // Tauri
-  "b5d93c8ec365c08b11bd006e46a46e227c681d30bb295af3d017573bfc752a83": ["tauri"], // icon.png
-  "e38ca88e1d5490f3dcbc3c3fa525f7fcb7b80fff3cb2f3a4eb1b2d018c0915c1": ["tauri"], // icon.ico
-  // Docusaurus
-  "7fe55819f14792d942d86092f519b6d425e995337b482a8743e363cf5ac0ae30": ["docusaurus"], // static/img/favicon.ico
-  "c2ae4b0e5603791e869ed5bc34a60a709d1ec6343fc22f75d97937aaafafd7f7": ["docusaurus"], // static/img/logo.svg
-  // Gatsby
-  "3046660f71962450db77df27f0cc7b5ffa4a1c4bb5090a6f73f4315eb8e1926f": ["gatsby"], // src/images/gatsby-icon.png
-  // Expo
-  "a4e030697a7571b3e95d31860e4da55d2f98e5e861e2b55e414f45a8556828ba": ["expo"], // assets/favicon.png
-  // SolidStart
-  "22b961653f6ad3887172b907e0299390c640ef904ac81f2c469c15c362beb8a7": ["solid", "solidstart", "solid-start"], // public/favicon.ico
+  "61bc9a161de58248288e6905425d7180f0624c2865007b97d763fdac12043a66": ["vite"],
+  "4a748afd443918bb16591c834c401dae33e87861ab5dbad0811c3a3b4a9214fb": ["vite"],
+  "17e50649ce0babbf448e8a728d4475192b60b4d096a7d9414df727128435519e": ["vite"],
+  "c28fdd2a4f31e2dc64f653962286da5c82a4cdfc518b242d32812c624e9a19a4": ["next", "nextjs", "next-js", "vercel"],
+  "2b8ad2d33455a8f736fc3a8ebf8f0bdea8848ad4c0db48a2833bd0f9cd775932": ["next", "nextjs", "next-js", "vercel"],
+  "f081337b2fee635b455b63275406a3e7f39d6a014e25ad90dab5a67e62a12ac4": ["vercel", "next", "nextjs", "next-js"],
+  "3d10f7da6c603178340081668c4ac5b3ae9743ca9a262ab0fcd312fbb9f48bdd": ["react", "create-react-app"],
+  "c386396ec70db3608075b5fbfaac4ab1ccaa86ba05a68ab393ec551eb66c3e00": ["react", "create-react-app"],
+  "9ea4f4da7050c0cc408926f6a39c253624e9babb1d43c7977cd821445a60b461": ["react", "create-react-app"],
+  "2d7a310283d6f9cc753210d83224cd6db6348cb82a5536348884e5831d46203f": ["astro"],
+  "09d2ac08d8cca9b6e1f90221f345a8c4dd0371c64a0dc52b6f96fc589b1e3d67": ["astro"],
+  "d7d9227f0fe5bfb4189fb6ba4dd9e2d524f6a1dfd02bd901c65330987675c0b3": ["svelte", "sveltekit", "kit"],
+  "5146ed79b486cb9e1cdcdd7814cd22ae78e70ceb30fa06b4cd9a16cf121bc9e6": ["svelte", "sveltekit", "kit"],
+  "1057b17aec08a7191d134000203947f195a8aa7c84c39f1164cee8d01279762a": ["nuxt", "nuxtjs"],
+  "db74ab0b78338c1f778f8398c45f4103c99aea0e845a3118a7750b4eeafd3445": ["vue", "vuejs", "create-vue"],
+  "f9102be80297c0529207607be5277b4f90bca89d65988fa1771b91c7894e815f": ["angular", "angular-cli"],
+  "2d0a4f5a77c788b084919b1b8cad5713d9dfc3388ef29969c4cb66c28092e683": ["angular", "angular-cli"],
+  "c10d2b470d85e242fe26871931b22cd2caf3dfb69299e938d80fac0ca042feea": ["react-router", "remix"],
+  "5e69dcb9a74402ac767f18703c01b10487bbd767f7d6c75b0d65c3d0d32a5a92": ["remix"],
+  "b5d93c8ec365c08b11bd006e46a46e227c681d30bb295af3d017573bfc752a83": ["tauri"],
+  "e38ca88e1d5490f3dcbc3c3fa525f7fcb7b80fff3cb2f3a4eb1b2d018c0915c1": ["tauri"],
+  "7fe55819f14792d942d86092f519b6d425e995337b482a8743e363cf5ac0ae30": ["docusaurus"],
+  "c2ae4b0e5603791e869ed5bc34a60a709d1ec6343fc22f75d97937aaafafd7f7": ["docusaurus"],
+  "3046660f71962450db77df27f0cc7b5ffa4a1c4bb5090a6f73f4315eb8e1926f": ["gatsby"],
+  "a4e030697a7571b3e95d31860e4da55d2f98e5e861e2b55e414f45a8556828ba": ["expo"],
+  "22b961653f6ad3887172b907e0299390c640ef904ac81f2c469c15c362beb8a7": ["solid", "solidstart", "solid-start"],
 }
-/** Known sha256 hashes of unmodified starter-template icons (Vite, Next, CRA, Astro, Svelte, Nuxt, Vue, Angular, etc.). */
 export const FRAMEWORK_HASHES = new Set<string>(Object.keys(FRAMEWORK_HASH_OWNERS))
 
 export function isFrameworkDefault(path: string, id: string, repo = ""): boolean {
@@ -1112,24 +1044,20 @@ export function isFrameworkDefault(path: string, id: string, repo = ""): boolean
   }
   const { base } = normalizeStem(path)
   if (!FRAMEWORK_NAMES.has(base)) return false
-  // If the repository itself is that framework, its own name is not a foreign starter icon.
   return !r || (base !== r && base !== `${r}-logo`)
 }
 
 function shapeOf(f: LogoFile): { tier: number; nearlySquare: boolean } | undefined {
   const isSvg = f.type === "image/svg+xml"
   if (f.w === undefined || f.h === undefined) {
-    // Dimensionless SVG goes in the wide/fallback SVG tier.
     return isSvg ? { tier: 1, nearlySquare: false } : undefined
   }
   const ratio = Math.max(f.w / f.h, f.h / f.w)
   if (ratio <= 1.2) return { tier: isSvg ? 0 : 2, nearlySquare: true }
-  // Wide wordmark up to 4:1, or stacked vertical SVG logo up to 2:1 (reject tall vertical rasters and >4:1 banners).
   if ((f.w >= f.h && ratio <= 4) || (isSvg && ratio <= 2)) return { tier: isSvg ? 1 : 3, nearlySquare: false }
   return undefined
 }
 
-/** Name specificity group: 0 exact names (0..5), 1 compound names (6..9), 2 repo-name-only / manifest / readme (10+). */
 const nameGroup = (rank: number) => (rank <= 5 ? 0 : rank <= 9 ? 1 : 2)
 
 type Ranked = {
@@ -1147,19 +1075,13 @@ type Ranked = {
 
 function compareRanked(a: Ranked, b: Ranked): number {
   if (a.framework !== b.framework) return a.framework ? 1 : -1
-  // Icon-only candidates sitting in a folder with several different icon-<word> files rank behind confident logos.
   if (a.iconSetUnsure !== b.iconSetUnsure) return a.iconSetUnsure ? 1 : -1
-  // Unsure repo-name-only pictures (non-square or screenshot/diagram/demo/preview alt) rank behind confident logos.
   if (a.repoNameUnsure !== b.repoNameUnsure) return a.repoNameUnsure ? 1 : -1
-  // README-only unnamed pictures always rank behind every named, manifest or index.html icon (for SVG too).
   if (a.readmeUnnamed !== b.readmeUnnamed) return a.readmeUnnamed ? 1 : -1
-  // Exact logo/icon/brand/favicon names always rank ahead of compound names and unnamed manifest/repo-only files;
-  // within each group SVG stays preferred over rasters.
   const aGroup = nameGroup(a.item.cand.nameRank)
   const bGroup = nameGroup(b.item.cand.nameRank)
   if (aGroup !== bGroup) return aGroup - bGroup
   if (a.shapeTier !== b.shapeTier) return a.shapeTier - b.shapeTier
-  // Within square rasters: prefer the largest square picture first, then name, place and variant.
   if (a.shapeTier === 2) {
     if (b.minDim !== a.minDim) return b.minDim - a.minDim
     if (b.area !== a.area) return b.area - a.area
@@ -1181,7 +1103,6 @@ function pickNotifyIcon(show: LogoFile | undefined, pool: readonly LogoFile[]): 
   return pool.find(f => RASTER_NOTIFY.has(f.type))
 }
 
-/** Orders validated candidates, picks `found` when confident, builds `list` (max 12) and chooses a notification `icon`. */
 export function choice(items: readonly CandidateFile[], opts: { repo?: string } = {}): Choice {
   const repo = opts.repo ?? ""
   const ranked: Ranked[] = []
@@ -1205,7 +1126,6 @@ export function choice(items: readonly CandidateFile[], opts: { repo?: string } 
   }
   ranked.sort(compareRanked)
 
-  // Deduplicate by content hash, keeping the best-ranked path for each picture.
   const seen = new Set<string>()
   const unique: Ranked[] = []
   for (const r of ranked) {
@@ -1218,23 +1138,15 @@ export function choice(items: readonly CandidateFile[], opts: { repo?: string } 
   const top = unique[0]
   if (!top) return { list }
 
-  // UNSURE rules: keep the files in `list`, but leave `found` empty so the sigil stays.
   let unsure = false
-  // 1. Known starter-template default of a framework.
   if (top.framework) unsure = true
-  // 2. Icon-only filename inside a folder with several different icon-<word> files.
   if (!unsure && top.iconSetUnsure) unsure = true
-  // 3. Picture known only from the README and not named like a logo must be really about square
-  //    and have further evidence (such as alt text naming the repo or a plain logo/icon word).
   if (!unsure && top.readmeUnnamed && !(top.nearlySquare && top.item.cand.readmeLogoAlt)) {
     unsure = true
   }
-  // 4. Picture named only like the repository (without logo/icon/brand/favicon) must be nearly square
-  //    and must not have screenshot/diagram/demo/preview README alt text.
   if (!unsure && top.repoNameUnsure) {
     unsure = true
   }
-  // 5. Monorepo has different non-framework logos in several packages and nothing at root or usual place.
   const nonFramework = unique.filter(r => !r.framework)
   const confidentLogos = nonFramework.filter(
     r => !r.iconSetUnsure && !r.repoNameUnsure && (!r.readmeUnnamed || (r.nearlySquare && !!r.item.cand.readmeLogoAlt)),
@@ -1250,8 +1162,6 @@ export function choice(items: readonly CandidateFile[], opts: { repo?: string } 
   return { ...(found && { found }), list, ...(icon && { icon }) }
 }
 
-// --- 4. Owner choices and merging search results ---
-
 function cleanLogo(l: Logo): Logo {
   const out: Logo = { pick: l.pick }
   if (l.show) out.show = l.show
@@ -1265,7 +1175,6 @@ function cleanLogo(l: Logo): Logo {
   return out
 }
 
-/** Applies the owner's `logo` order (`auto`, `file`, `own`, `none`). */
 export function chooseLogo(current: Logo | undefined, pick: Logo["pick"], fileId?: string): Logo {
   const prev = current ?? { pick: "auto" as const }
   if (pick === "auto") {
@@ -1287,7 +1196,6 @@ export function chooseLogo(current: Logo | undefined, pick: Logo["pick"], fileId
   return cleanLogo({ ...prev, pick: "none", show: undefined, icon: undefined })
 }
 
-/** Merges a new search result without ever replacing what the owner chose (`file`, `own`, `none`). */
 export function mergeLogo(
   current: Logo | undefined,
   next: { found?: LogoFile; list: LogoFile[]; icon?: LogoFile; mark: string; commit?: string; at: number },
@@ -1318,8 +1226,6 @@ export function mergeLogo(
   })
 }
 
-// --- 5. Storage and HTTP serving ---
-
 let made: Promise<void> | undefined
 function bucket() {
   made ??= terrascale!.files().createBucket(BUCKET).then(r => {
@@ -1328,7 +1234,6 @@ function bucket() {
   return made.then(() => terrascale!.files().bucket(BUCKET))
 }
 
-/** Stores validated logo bytes addressed by their sha256 hex id. */
 export async function keepLogoBytes(id: string, data: Uint8Array, type: string): Promise<void> {
   if (!SHA256_RE.test(id)) throw new Error("That is no logo id.")
   if (terrascale) {
@@ -1359,7 +1264,6 @@ async function readLogoBytes(id: string): Promise<BodyInit | undefined> {
   if (await file.exists()) return file
 }
 
-/** Serves a workspace logo with a strict CSP (no scripts, no network loads) and nosniff. */
 export async function serveLogo(file: LogoFile, head = false): Promise<Response> {
   const body = await readLogoBytes(file.id)
   if (body === undefined) return new Response("This logo is gone.", { status: 404 })
@@ -1375,7 +1279,6 @@ export async function serveLogo(file: LogoFile, head = false): Promise<Response>
   })
 }
 
-/** Takes the raw body of POST /logo/<project>, checks it by content, stores it and sets pick to "own". */
 export async function uploadOwn(r: Request, projectId: string): Promise<LogoFile> {
   if (!get("project", projectId)) throw new Error("There is no such workspace.")
   if (Number(r.headers.get("content-length") ?? 0) > MAX_FILE) throw new LogoTooBig()
@@ -1402,8 +1305,6 @@ export async function uploadOwn(r: Request, projectId: string): Promise<LogoFile
   save("project", { ...cur, logo })
   return file
 }
-
-// --- 6. Reading the repository on an own server (at most two `git` calls) ---
 
 export const LIST_SCRIPT = `
 COMMIT=$(git rev-parse --verify "origin/$MAIN^{commit}" 2>/dev/null) || exit 1
@@ -1516,7 +1417,6 @@ export function parseBlobsOutput(out: string): Map<string, Uint8Array> {
   return map
 }
 
-/** Picks up to MAX_SCAN_FILES candidates within per-file and per-search byte limits, loads their bytes and validates them. */
 export async function loadCandidates(
   cands: readonly Candidate[],
   load: (picked: readonly Candidate[]) => Promise<Map<string, Uint8Array> | undefined>,
@@ -1566,7 +1466,6 @@ export async function loadCandidates(
 
 const scanning = new Set<string>()
 
-/** Looks in `p`'s repository on newest `origin/$MAIN` and updates `p.logo` only when candidate files changed. */
 export async function scan(p: Project): Promise<Logo | undefined> {
   if (p.archived || scanning.has(p.id)) return
   scanning.add(p.id)
@@ -1581,7 +1480,6 @@ export async function scan(p: Project): Promise<Logo | undefined> {
 
     const cur = get("project", p.id)
     if (!cur || cur.archived) return
-    // No candidate file changed: leave the project document completely untouched.
     if (cur.logo?.mark === mark) return cur.logo
 
     const loaded = await loadCandidates(cands, async picked => {
@@ -1621,13 +1519,10 @@ export async function scan(p: Project): Promise<Logo | undefined> {
   }
 }
 
-// --- 7. Background loop ---
-
 const REFRESH_MS = 10 * 60_000
 const RETRY_MS = 60_000
 const LOOP_MS = 15_000
 
-/** Background loop started alongside the other loops in main.ts. */
 export async function logos(opts?: {
   scan?: (p: Project) => Promise<Logo | undefined>
   signal?: AbortSignal

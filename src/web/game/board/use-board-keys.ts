@@ -1,6 +1,3 @@
-/**
- * Keyboard navigation and filter shortcuts (j/k/Enter/f/1..5) for the Quest Board.
- */
 import { useCallback, type RefObject } from "react"
 import type { Quest } from "../../../types.ts"
 import { feel } from "../../effects/feel.ts"
@@ -38,7 +35,6 @@ export function useBoardKeys({
     if (!target) return
     setSelectedId(target.id)
     feel("switch", { silent: true })
-    // Chat and the collapsed Lv panel can each contain the same quest.
     document.querySelector<HTMLElement>(`.gb-deck [data-quest="${CSS.escape(target.id)}"]`)?.scrollIntoView({
       block: "nearest",
       behavior: reducedMotion() ? "auto" : "smooth",

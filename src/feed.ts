@@ -1,7 +1,3 @@
-/**
- * What goes to a page is small: of a document only the fields that changed, and to a page that comes back only what
- * it missed. A mark says up to where a page has heard everything, and what it was allowed to see then.
- */
 import { memoryHeadroom } from "./agent-memory.ts"
 import { flushFeedLog, GONE_CAP, loadFeedLog, markFeedLogDirty, setFeedLogSource, type FeedLogState, type GoneEntry } from "./feed-log.ts"
 import { isProofMedia } from "./proof-media.ts"
@@ -12,11 +8,9 @@ import type { Change, Kind, Server } from "./types.ts"
 
 export { flushFeedLog }
 
-/** The text for one change. `old` is what was told before: with it only the fields that differ are sent. */
 export function told(kind: Kind, doc: { id: string }, old: string | undefined, now: string, created?: true): string {
   const arrival = kind === "quest" && created
   const full = () => `{"kind":"${kind}",${arrival ? '"created":true,' : ""}"doc":${now}}`
-  // A page may not have an older message, so those always go whole.
   if (old === undefined || kind === "message") return full()
   const was = JSON.parse(old) as Record<string, unknown>, is = JSON.parse(now) as Record<string, unknown>
   const set: Record<string, unknown> = {}, drop: string[] = []
@@ -28,7 +22,6 @@ export function told(kind: Kind, doc: { id: string }, old: string | undefined, n
 
 const last = new Map<string, string>()
 export const unchangedOwnerQuest = (q: { id: string }) => last.get("quest " + q.id) === JSON.stringify(q)
-/** The same for all pages of the owner, who sees every document whole. */
 export function toldOwner(c: Change): string {
   if ("gone" in c) { last.delete(`${c.kind} ${c.gone}`); return JSON.stringify(c) }
   if (c.kind === "message") return JSON.stringify(c)
@@ -36,8 +29,6 @@ export function toldOwner(c: Change): string {
   last.set(key, now)
   return text
 }
-
-// --- What a page missed ---
 
 const OWNER_ONLY_KINDS = new Set<Kind>(["settings", "room", "schedule", "routine", "habit", "todo"])
 const PROJECT_SAFE_GONE = new Set<Kind>(["project", "quest", "task", "leader", "tavern"])
@@ -49,11 +40,6 @@ const docProject = new Map<string, string>()
 const lastServer = new Map<string, Server>()
 let hydrating = false
 
-/**
- * Wraps initial `openStore()` hydration so unchanged documents loaded back from storage
- * do not bump `seq`/`changed` and invalidate returning clients' delta cursors.
- * Any document added, edited, or deleted while Ichor was down still advances `seq`.
- */
 export function setFeedHydrating(on: boolean) {
   if (on) {
     hydrating = state.seq > 0 && state.hashes.size > 0
@@ -61,7 +47,6 @@ export function setFeedHydrating(on: boolean) {
   }
   if (!hydrating) return
   hydrating = false
-  // Record tombstones for any previously known document that disappeared while Ichor was down.
   const present = new Set<string>()
   for (const k of kinds) {
     for (const d of all(k)) present.add(`${k} ${d.id}`)
@@ -116,7 +101,6 @@ function seedDocProjects() {
 }
 seedDocProjects()
 
-/** Reloads persisted feed state from disk (used by tests simulating a restart). */
 export function reloadFeedLog(dir?: string) {
   state = loadFeedLog(dir)
   docProject.clear()
@@ -124,7 +108,6 @@ export function reloadFeedLog(dir?: string) {
   seedDocProjects()
 }
 
-/** A source write also changes the quest preview at the same sequence number. */
 export const changedQuest = (id: string) => {
   state.changed.set("quest " + id, state.seq)
   markFeedLogDirty()
@@ -151,7 +134,6 @@ listen(c => {
     const prev = lastServer.get(id)
     const next = c.doc as Server
     lastServer.set(id, next)
-    // Pure volatile load ticks do not advance the persisted revision journal.
     if (isPureLoadTick(prev, next)) return
   }
   const project = projectOfDoc(c.kind, c.doc)
@@ -165,11 +147,9 @@ listen(c => {
   markFeedLogDirty()
 })
 
-/** What somebody may see is a part of the mark: when it is different now, the page gets everything anew. */
 export const mark = (sees: string) => `${state.epoch}.${state.seq}.${Bun.hash(sees).toString(36)}`
 
 type Docs = { [K in Kind]: { id: string }[] }
-/** What a page with this mark missed, or undefined when it has to get everything. */
 export function missed(
   old: string | null | undefined,
   sees: string,
@@ -186,13 +166,10 @@ export function missed(
   } else {
     safeGone = []
     for (const g of away) {
-      // Owner-only kinds are never visible to members, so never leak or force a full resync.
       if (OWNER_ONLY_KINDS.has(g.kind)) continue
       if (!allowedProjects) return
       if (g.kind === "server" || g.kind === "user" || !g.project) return
-      // Deletions in workspaces outside this member's scope are silently ignored.
       if (!allowedProjects.has(g.project)) continue
-      // Message/media deletions inside the same workspace could include owner-only items.
       if (!PROJECT_SAFE_GONE.has(g.kind)) return
       safeGone.push({ kind: g.kind, id: g.id })
     }
@@ -202,7 +179,6 @@ export function missed(
     const list = docs[k].filter(d => (state.changed.get(`${k} ${d.id}`) ?? 0) > since)
     if (list.length) out[k] = list
   }
-  // So many that some may be behind the page's first messages: then the page begins anew.
   if ((out.message?.length ?? 0) > 200) return
   return { docs: out, gone: safeGone }
 }

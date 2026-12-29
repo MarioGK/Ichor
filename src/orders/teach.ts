@@ -1,4 +1,3 @@
-/** Orders of the page: teach. */
 import type { Orders } from "../orders.ts"
 import { allowModel, setTeach } from "../taught.ts"
 import { tryTeach } from "../teach-try.ts"

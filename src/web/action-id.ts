@@ -1,4 +1,3 @@
-/** Unique 24-hex client ID for idempotent retries. Safe without HTTPS (same style as outbox.ts). */
 export function makeActionId(at = Date.now()): string {
   const bytes = new Uint8Array(6)
   crypto.getRandomValues(bytes)

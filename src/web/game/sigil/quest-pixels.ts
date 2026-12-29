@@ -1,6 +1,3 @@
-/** Keep the original facet, cut and socket geometry. Trace the edge at the centre of
- * each sprite row on a 32×32 grid. Shared edges must step identically in either
- * direction, otherwise neighbouring silver facets have holes between them. */
 const paths = new Map<string, string>()
 const snap = (v: number) => Math.round(v / 2) * 2
 
@@ -13,8 +10,6 @@ export function steppedPath(d: string): string {
   const read = () => Number(parts[i++])
 
   function edge(toX: number, toY: number) {
-    // The built-in drawings are in a 64-unit view box. Keep unfamiliar
-    // coordinates from third-party subject packs out of the row loop.
     if (!(Math.abs(y - toY) <= 128)) {
       valid = false
       return
@@ -48,7 +43,6 @@ export function steppedPath(d: string): string {
       case "L": edge(read(), read()); break
       case "Z": edge(startX, startY); out += "Z"; break
       case "C": {
-        // The quill has two curved edges.
         const x0 = x, y0 = y, ax = read(), ay = read(), bx = read(), by = read(), cx = read(), cy = read()
         for (let k = 1; k <= 8; k++) {
           const t = k / 8, u = 1 - t
@@ -57,7 +51,7 @@ export function steppedPath(d: string): string {
         }
         break
       }
-      default: return d // An external subject pack can supply other SVG commands.
+      default: return d
     }
   }
   if (!valid) return d
@@ -66,7 +60,6 @@ export function steppedPath(d: string): string {
   return out
 }
 
-/** Act markup includes negative masks, stitches and sometimes a second subject. */
 export function steppedAct(svg: string): string {
   return svg && svg.replace(/ d="([^"]+)"/g, (_, d) => ` d="${steppedPath(d)}"`)
 }

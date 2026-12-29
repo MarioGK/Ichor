@@ -21,8 +21,6 @@ type Attempt = {
 
 const pending = new Map<string, Attempt>()
 const starting = new Set<string>()
-// A refused placement keeps its position. A successful reservation rejoins
-// behind everyone already waiting, ahead of later arrivals.
 const tickets = new Map<string, number>()
 let next = 0
 
@@ -58,7 +56,6 @@ function dispatch() {
     const ordinary = quests.filter(q => ids.has(q.id) && !first.groupIds.has(q.id))
       .sort((a, b) => Number(!!b.small) - Number(!!a.small) || (a.ready ?? a.at) - (b.ready ?? b.at) || a.n - b.n)
     for (const q of ordinary) if (!tickets.has(q.id)) tickets.set(q.id, next++)
-    // Recheck priority at placement, keeping fair turns within each rank.
     const now = Date.now()
     ordinary.sort((a, b) => Number(isLeftover(a)) - Number(isLeftover(b))
       || startRank(a, now) - startRank(b, now)
@@ -69,16 +66,12 @@ function dispatch() {
         const tasks = tasksOf(q) as KeptTask[]
         return {
           quest: q.id,
-          // A submitted start can outlive the process that reserved its slot.
           active: tasks.filter(t => starting.has(t.id) || (t.state === "waiting" && t.workerStart)
             || (t.state === "running" && t.run && !t.run.ended)).length,
           tasks: readyTasks(tasks, scarcity(get("project", q.project), tasks.map(t => batch.get(t.id)))).filter(t => batch.has(t.id)).map(t => t.id),
         }
       })
       const byQuest = new Map(groups.map(g => [g.quest, g]))
-      // place + reserve happen synchronously. Never wait for Git, media or
-      // a remote start. A blocked task spends no turn, so retry its sibling
-      // before giving another quest an extra slot.
       const turns = builderRounds(groups).map(id => byQuest.get(batch.get(id)!.task.quest)!)
       for (const group of turns) {
         while (group.tasks.length) {

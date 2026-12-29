@@ -22,8 +22,6 @@ const commands = {
   resume: /^resume$/i,
 }
 
-// Match the whole instruction. Model summaries, quoted history and citations
-// never supply a verb or a missing quest number.
 function directs(q: Quest, action: Control, raw: string, contextual: boolean, level?: QuestPriority) {
   const text = raw.trim().replace(/^please[ ,]+/i, "").replace(/[.!]$/, "").replace(/ now$/i, "").trim()
   if (/["'“”‘’`?？;\r\n]|\b(?:if|unless|maybe|perhaps|or|not|never|example|suppose|imagine|later)\b/i.test(text)) return false

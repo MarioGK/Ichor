@@ -1,4 +1,3 @@
-/** Private references only. No event text, questions or quest titles enter the queue. */
 import { sha, type Me } from "./auth.ts"
 import { ETA_STEP_MS } from "./eta.ts"
 import { privateTable } from "./private-store.ts"
@@ -42,8 +41,6 @@ function events(q: Quest, since: number) {
   return result
 }
 
-// A cursor also consumes events when a device is disabled or absent. Reconnecting
-// must never turn yesterday's history into a new notification.
 type Cursor = { at: number; counts: Partial<Record<EventRef["what"], number>> }
 const cursors = privateTable<Cursor>("watch_cursor")
 function observeEvents(scope: Scope, since: number, q: Quest, now: number, queue: Queue) {
@@ -62,7 +59,6 @@ function observeEvents(scope: Scope, since: number, q: Quest, now: number, queue
   if (changed) cursors.set(scope.generation, { at, counts })
 }
 
-// Enabling milestones can rotate the generation without changing an existing deadline.
 const deadlineKey = ({ user, project, quest }: Scope) => JSON.stringify([user, project, quest])
 const evaluated = new Map<string, { deadlineAt: number; tick: number }>()
 export function observeWatches(now: number, queue: Queue, change: Change | "start" | "tick") {

@@ -1,7 +1,3 @@
-/**
- * Delivery revalidation, bounded formatting, and crash-safe correction follow-up logic
- * for automatic answer repeats. Keeps src/ask-run.ts focused on orchestration.
- */
 import {
   formatRepeatForAgent,
   isBoundedDecision,
@@ -23,10 +19,6 @@ export type DeliveryTarget =
   | { who: "task"; questId: string; taskId: string }
   | { who: "check"; questId: string; taskId: string }
 
-/**
- * Computes `repeatEligible` strictly for lossless, complete, current `report-layout-v1` requests
- * with stable `atRunCount` identity. Never grants authority by itself.
- */
 export function computeRepeatEligible(x: {
   raw?: unknown
   lossless: boolean
@@ -54,11 +46,6 @@ export function computeRepeatEligible(x: {
   })
 }
 
-/**
- * Formats the delivery text sent to the agent.
- * Automatic repeats always use the server-owned bounded presentation formatter.
- * Owner answers and owner corrections use the exact authenticated owner answer.
- */
 export function formatDeliveryText(question: KeptQuestion, steerBlock?: string): string {
   if (question.repeat && !question.correction && question.by === "god") {
     const base = formatRepeatForAgent(question.repeat)
@@ -67,7 +54,6 @@ export function formatDeliveryText(question: KeptQuestion, steerBlock?: string):
   return formatAnswerForAgent(question, steerBlock)
 }
 
-/** Formats a follow-up correction message sent to an agent after an earlier automatic answer was already sent. */
 export function formatCorrectionForAgent(question: Question): string {
   const corrected = question.correction?.text ?? question.answer ?? ""
   return [
@@ -76,7 +62,6 @@ export function formatCorrectionForAgent(question: Question): string {
   ].join("\n")
 }
 
-/** Verifies a correction follow-up's receipt and source ID without prefix heuristics. */
 export function validCorrectionAuthority(questId: string, question: Question): boolean {
   const q = get("quest", questId)
   if (!q || !question.correction || !currentQuestion(q, question) || get("project", q.project)?.archived) return false
@@ -86,10 +71,6 @@ export function validCorrectionAuthority(questId: string, question: Question): b
   return !question.correction.note || question.correction.note === question.ownerAction
 }
 
-/**
- * Re-reads quest, question, revision, authority, and (for automatic repeats) live evidence
- * right before delivery and inside `SendOpts.guard` before every transport attempt.
- */
 export function guardDelivery(x: {
   questId: string
   questionId: string
@@ -120,7 +101,6 @@ export function guardDelivery(x: {
 
   if (question.state !== "answered" || question.sent) return false
 
-  // Automatic repeat (not yet overridden or corrected by the owner).
   if (question.repeat && !question.correction && question.by === "god") {
     const fresh = repeatEvidence(q.id, question.id)
     if (!fresh || !sameEvidence(question.repeat, fresh) || question.answer !== fresh.answer) {
@@ -129,19 +109,16 @@ export function guardDelivery(x: {
     return true
   }
 
-  // Authenticated owner answer (or owner override beating an unsent repeat).
   if (question.by === "owner") {
     return validOwnerAnswer(q.id, question.id)
   }
   return false
 }
 
-/** Reconciles an unsent repeat using the standard owner fallback path when invalid. */
 export function revalidateUnsentRepeat(questId: string, questionId: string): boolean {
   return reconcileRepeatWith(questId, questionId, validOwnerAnswer, ensureQuestionMessage)
 }
 
-/** Saves `atRunCount` on an unsent correction before transmission so crashes never double-send. */
 export function stampCorrectionRunCount(questId: string, questionId: string, revision: number, runCount: number): boolean {
   const cur = get("quest", questId)
   if (!cur?.questions?.length) return false
@@ -157,7 +134,6 @@ export function stampCorrectionRunCount(questId: string, questionId: string, rev
   return updated
 }
 
-/** Marks a correction follow-up as sent only if its revision still matches. */
 export function markCorrectionSent(questId: string, questionId: string, revision: number): boolean {
   const cur = get("quest", questId)
   if (!cur?.questions?.length) return false
@@ -172,11 +148,6 @@ export function markCorrectionSent(questId: string, questionId: string, revision
   return updated
 }
 
-/**
- * Handles the completion race where an automatic repeat was dispatched right as the owner
- * submitted a newer answer/override. Marks the original send complete without losing the
- * owner's newer answer by turning it into a pending correction follow-up.
- */
 export function finishOrQueueCorrectionAfterSend(
   questId: string,
   questionId: string,
@@ -196,7 +167,6 @@ export function finishOrQueueCorrectionAfterSend(
     return markQuestionSent(questId, questionId) ? "sent" : "unchanged"
   }
 
-  // An authenticated owner override arrived while an automatic repeat was in flight.
   if (sentByGodRepeat && curRev === (sentRevision ?? 0) + 1 && item.by === "owner" && item.repeat && !item.correction && typeof item.answer === "string") {
     const sourceId = ownerAnswerSourceId(questId, questionId)
     if (sourceId === undefined) return "unchanged"
@@ -216,30 +186,25 @@ export function finishOrQueueCorrectionAfterSend(
     return "queued-correction"
   }
 
-  // Never mark a newer revision sent from an older send completion.
   return "unchanged"
 }
 
-/** Returns any unsent owner correction follow-up for a thread. */
 export function unsentCorrectionForThread(q: Pick<Quest, "questions">, thread: string): Question | undefined {
   return (q.questions ?? []).find(x =>
     x.thread === thread && x.repeat && x.correction && !x.correction.sent && x.by === "owner",
   )
 }
 
-/** Returns all unsent owner correction follow-ups on a quest. */
 export function unsentCorrections(q: Pick<Quest, "questions">): Question[] {
   return (q.questions ?? []).filter(x =>
     x.repeat && x.correction && !x.correction.sent && x.by === "owner",
   )
 }
 
-/** Ensures deterministic `settled-<question.id>` messages exist for every repeat question on active quests. */
 export function recoverRepeatMessages(q: Quest): void {
   ensureRepeatMessages(q)
 }
 
-/** Helper to check whether a question's live slot matches `who`/`task`/`thread`/`server`. */
 export function questionTarget(quest: Quest, question: Question): DeliveryTarget | undefined {
   if (question.who === "leader") return { who: "leader", questId: quest.id }
   if (question.who === "judge") return { who: "judge", questId: quest.id, short: !!quest.short }

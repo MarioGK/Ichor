@@ -1,4 +1,3 @@
-/** Orders of the page: feast. */
 import type { Orders } from "../orders.ts"
 import { NEWS_KEY } from "../reply.ts"
 import { all, get, save } from "../store.ts"

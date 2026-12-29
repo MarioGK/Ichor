@@ -18,7 +18,6 @@ function markdown(entry: FullThreadEntry) {
   return "## " + label + when + "\n\n" + body + "\n\n"
 }
 
-/** A fresh snapshot with the chosen visibility. Never offer a partial download on error. */
 export async function exportThread(url: string, title: string, tools: boolean, signal: AbortSignal) {
   const pages: string[] = []
   let before: number | undefined

@@ -4,15 +4,12 @@ import { cli } from "../t3.ts"
 import type { Project, Server } from "../types.ts"
 import type { WorkerStart } from "./worker-start.ts"
 
-// Keep addresses and repository credentials out of quest and task documents.
 const digest = (parts: unknown[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex")
 export function originOf(s: Server, p: Project) {
   return digest([p.id, p.url, p.branch, s.id, s.ssh, s.proxied, s.only, s.agent?.joined,
     s.rented?.instance, s.rented?.made, s.rented?.project])
 }
 
-// Written only by the failed preflight path. Never infer this receipt for an
-// older record from its age, missing refs, or a worker's current identity.
 export function lookupReceipt(x: WorkerStart) {
   return digest([x.key, x.token, x.origin, x.server, x.branch, x.base, x.title, x.model])
 }

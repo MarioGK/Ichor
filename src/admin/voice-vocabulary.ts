@@ -25,8 +25,6 @@ export const vocabularyWriter: Writer = {
     const word = check(c, x)
     const words = get("settings", "main")?.words ?? []
     const last = words.at(-1)
-    // Read back the exact append and fingerprint everything that must stay untouched.
-    // Other spellings and their corrections never cross the tool boundary.
     const appended = last?.word === word && last.heard.length === 0
     const revision = sha(JSON.stringify(words)) + (appended ? ":" + sha(JSON.stringify(words.slice(0, -1))) : "")
     return { value: appended ? word : null, revision, evidence: ["Owner’s global dictation dictionary."] }

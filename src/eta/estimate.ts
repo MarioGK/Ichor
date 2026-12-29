@@ -1,4 +1,3 @@
-/** Critical-path estimation, `estimateEta`, and comparison ways for `bun run eta`. */
 import type { Cause } from "../history.ts"
 import type { Quest, Task } from "../types.ts"
 import { hasPendingBack, inferLastBackInfo } from "./as-of.ts"
@@ -125,13 +124,6 @@ export function computeTaskCritPath(
   return { bLo: critPath("lo"), bMid: critPath("mid"), bHi: critPath("hi") }
 }
 
-/**
- * Estimates remaining working minutes until live from workspace history and remaining work.
- * - `mid` is set on stages where a point estimate is reliable (working, short check, going live, plan).
- * - `mid` is omitted on repairs and full Angel rounds, giving an honest "at most" (`high`) bound.
- * - Returns undefined when there is too little history (or for closed/stuck/paused quests, or
- *   for waiting/pre-plan quests unless opts.allowWaiting/allowPrePlan is set).
- */
 export function estimateEta(
   q: Quest,
   qTasks: readonly Task[],
@@ -142,7 +134,6 @@ export function estimateEta(
 ): Eta | undefined {
   if (opts.estimationVersion !== "baseline" && q.stepFails && Number.isFinite(q.stepFails.until)
     && q.stepFails.until > now && !ownerCondition(q)) {
-    // Workers already dispatched continue during a failed engine poll.
     if (q.state === "working" && qTasks.some(t => t.state !== "done")) {
       return estimateEta({ ...q, stepFails: undefined }, qTasks, model, now, slots, { ...opts, retryUntil: q.stepFails.until })
     }
@@ -179,12 +170,10 @@ export function estimateEta(
   const liveMid = tableQuantile(liveTable, 0.5)
   const liveHi = Math.max(2, tableQuantile(liveTable, LIVE_HI_P))
 
-  // Pre-plan (posted / planning)
   if (q.state === "posted" || q.state === "planning") {
     const planTable = model.planDurs.length ? model.planDurs : DEFAULT_PLAN_TABLE
     const postTable = model.postPlanDurs.length ? model.postPlanDurs : model.totalWorkDurs
     if (!postTable.length) return undefined
-    // A posted quest in the admission queue has not spent that time planning.
     const queued = opts.estimationVersion !== "baseline" && q.state === "posted" &&
       (!q.anyway && q.behind?.length || queueSince(q, now) !== undefined || opts.admission?.mid)
     const planElapsed = queued ? 0 : useElapsed && q.leader && !q.leader.ended
@@ -213,7 +202,6 @@ export function estimateEta(
     }
   }
 
-  // Going live / push?
   if (q.state === "pushing" || q.state === "going" || q.state === "push?") {
     const elapsed = useElapsed && q.pushed && q.state !== "push?" ? Math.max(0, (now - q.pushed) / MINUTE) : 0
     const low = Math.max(0, Math.floor(liveLo - elapsed))
@@ -235,7 +223,6 @@ export function estimateEta(
   const fjMed = tableQuantile(model.fromJudgeDurs, 0.5) * Math.max(0.55, hardMult)
   const fjHi = tableQuantile(model.fromJudgeDurs, 0.85) * Math.max(0.65, hardMult)
 
-  // Angel / short check
   if (q.state === "judging") {
     const elapsed = useElapsed && q.judge && !q.judge.ended ? Math.max(0, (now - q.judge.started) / MINUTE) : 0
     if (q.short) {
@@ -251,8 +238,6 @@ export function estimateEta(
         why: "Quick check after other work went live.",
       }
     }
-    // Full Angel rounds vary too much for one point estimate -> honest "at most" only,
-    // using conditional survival on recent Angel + post-Angel tail history.
     const jPool = (q.round || 1) > 1 && model.fromJudgeAnyDurs.length >= 3
       ? model.fromJudgeAnyDurs
       : model.fromJudgeDurs
@@ -268,7 +253,6 @@ export function estimateEta(
     }
   }
 
-  // Working / asking
   const backInfo = inferLastBackInfo(q, now, opts.lastBackCause)
   const pendingBack = hasPendingBack(q) || (!q.events?.length && (backInfo.cause !== undefined || (q.round || 1) > 1))
   const jScale = hard <= 1 ? 0.6 : 1
@@ -325,7 +309,6 @@ export function estimateEta(
 
   if (!open.length) {
     if (pendingBack) {
-      // Right after `back` before repair task begins.
       const repBase = model.repairDurs.length ? model.repairDurs : model.taskDurs
       const rLo = repBase.length ? tableQuantile(repBase, 0.1) : 2
       const rMid = repBase.length ? tableQuantile(repBase, 0.5) : 10
@@ -371,7 +354,6 @@ export function estimateEta(
   const rssHigh = Math.max(low + 1, Math.ceil(bMid + fjMed + Math.sqrt(dB * dB + dJ * dJ)))
 
   if (isRepairStage) {
-    // Repairs vary too much for a single middle -> give calibrated "at most" bound backed by empirical repair tails.
     const repTable = pickRepairTable()
     const repElapsed = useElapsed && backInfo.at !== undefined ? Math.max(0, (now - backInfo.at) / MINUTE) : 0
     const empRepairHi = repTable.length >= 3
@@ -405,7 +387,6 @@ export function estimateEta(
     const hazMult = Math.max(0.75, Math.min(1.25, 0.75 + 0.25 * (pExtra / avgP)))
     postMid = fjMed * hazMult
   }
-  // Empirical floor, as for repairs: how long past quests still took after their plan.
   let plannedAt = q.at
   for (const e of q.events ?? []) if (e.what === "planned" && e.at <= now && e.at > plannedAt) plannedAt = e.at
   const sincePlan = useElapsed ? Math.max(0, workingMs(q, qTasks, plannedAt, now) / MINUTE) : 0
@@ -424,8 +405,6 @@ export function estimateEta(
   }
 }
 
-// --- Comparison ways for `bun run eta` replay ---
-
 function sizeSamples(model: EtaModel, hard: number, taskCount: number, fileCount: number): EtaSample[] {
   const out: EtaSample[] = []
   for (let i = 0; i < model.sizeEntries.length; i++) {
@@ -442,7 +421,6 @@ function sizeSamples(model: EtaModel, hard: number, taskCount: number, fileCount
   return out
 }
 
-/** Evaluates any comparison way in `WAY_IDS` on a quest snapshot (used by `bun run eta` and tests). */
 export function evaluateWay(
   way: WayId,
   q: Quest,

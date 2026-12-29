@@ -1,4 +1,3 @@
-// --- Quest left & done task line projections ---
 import type { Quest, QuestState, Task } from "../../../types.ts"
 import type { Line } from "../types.ts"
 import type { QuestAnalysis } from "./analyze-runs.ts"

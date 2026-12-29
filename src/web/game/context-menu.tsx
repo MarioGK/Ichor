@@ -66,7 +66,6 @@ export function ContextMenu({ project }: { project?: string }) {
       if (e.defaultPrevented || e.shiftKey) return
       if (swallowTap) { e.preventDefault(); return }
       if (!eligible(e.target)) return
-      // Safari can deliver a plain MouseEvent after cancelling the touch pointer.
       const touch = e instanceof PointerEvent && e.pointerType ? e.pointerType === "touch" : lastTouch
       if (touch && (!e.target.closest(holds) || e.target.closest(".gchat-item"))) return
       if (show(e.target, e.clientX, e.clientY)) {
@@ -89,7 +88,6 @@ export function ContextMenu({ project }: { project?: string }) {
     function move(e: PointerEvent) {
       if (hold && Math.hypot(hold.clientX - e.clientX, hold.clientY - e.clientY) > 10) cancel()
     }
-    // A held finger lifting over the new sheet must not activate either layer.
     function click(e: MouseEvent) {
       if (!swallowTap || !e.detail) return
       swallowTap = false
@@ -135,7 +133,6 @@ export function ContextMenu({ project }: { project?: string }) {
     setPopup(undefined)
   }
   function keys(e: ReactKey<HTMLDialogElement>) {
-    // Keep page shortcuts behind the modal from consuming Enter and other menu keys.
     e.stopPropagation()
     const buttons = [...e.currentTarget.querySelectorAll<HTMLElement>("[role=menuitem]")]
     const index = buttons.indexOf(document.activeElement as HTMLElement)

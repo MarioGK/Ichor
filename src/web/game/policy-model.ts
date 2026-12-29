@@ -191,13 +191,13 @@ const draftStorageKey = (actorId: string, projectId: string) =>
 export function saveDraftToStorage(actorId: string, projectId: string, form: PolicyDraftForm): void {
   try {
     sessionStorage.setItem(draftStorageKey(actorId, projectId), JSON.stringify(form))
-  } catch { /* Private mode or storage unavailable. */ }
+  } catch {  }
 }
 
 export function clearSavedDraft(actorId: string, projectId: string): void {
   try {
     sessionStorage.removeItem(draftStorageKey(actorId, projectId))
-  } catch { /* Private mode or storage unavailable. */ }
+  } catch {  }
 }
 
 export function loadSavedDraft(actorId: string, projectId: string): PolicyDraftForm | undefined {

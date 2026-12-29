@@ -1,5 +1,3 @@
-/** Server-only. The executor supplies typed effects and an independent read-back.
- * Immutable rows separate ownership, durable evidence and the final receipt. */
 import { isDeepStrictEqual } from "node:util"
 import { onlyChatSince } from "../project-revision.ts"
 import { deviceValue } from "../admin-device-protocol.ts"
@@ -20,7 +18,6 @@ export type AdminPhase = "prepared" | "applying" | "verified" | "conflicted" | "
 type Value = string | number | boolean | null | readonly Value[] | { readonly [key: string]: Value }
 export type AdminIntent = {
   requestId: string
-  /** Canonical typed request digest supplied by the executor. */
   identity: string
   source: "human" | "god" | "policy"
   turn: string
@@ -91,8 +88,6 @@ function pairBinding(row: Intent, revision: number, second: number, saved: strin
     revision, second, saved])
 }
 
-// One immutable proof and receipt serve both items. A scalar or truncated
-// proof at the same key must never certify either endpoint.
 function complete(row: Intent, proof: Outcome) {
   if (proof.phase !== "verified" || !(proof.revision > row.items[0]!.revision)) return false
   const pair = proof.pair
@@ -128,8 +123,6 @@ export function listAdmin(c: Context) {
   return rows.all().filter(row => permittedRecord(c, row)).sort((a, b) => b.at - a.at).map(record)
 }
 
-// Only retain a workspace proposal that passes both the bounded, secret-free
-// request parser and its own field validator. Never persist an observation.
 function workspaceValue(c: Context, item: AdminIntent["items"][number], value: unknown): Value | undefined {
   const { id, target } = item
   const entry = registry.find(e => e.id === id)
@@ -137,7 +130,7 @@ function workspaceValue(c: Context, item: AdminIntent["items"][number], value: u
   try {
     const x = parseRequest({ requestId: "receipt", changes: [{ id, ...(target && { target }), value }] }).changes[0]!
     if (entry.adapter.validate(c, x).ok) return x.value as Value
-  } catch { /* Unrepresentable values cannot authorize Undo. */ }
+  } catch {  }
 }
 
 function safe(id: string, value: unknown): Value | undefined {
@@ -220,16 +213,12 @@ async function finish(row: Intent, i: number, outcome: Outcome) {
 export type AdminEffect = {
   resource: AdminTarget
   quiet?: { second: AdminTarget; saved(): string }
-  /** Recheck exact preview, authority and confirmation synchronously before dispatch. */
   ready(): boolean
-  /** Only a guarded writer can prove it never reached its synchronous save. */
   refused?(): boolean
   apply(): void | Promise<void>
   verify(): boolean | Promise<boolean>
 }
 
-// A target remains locked across a restart, even if a writer already changed
-// its revision. Only a durable terminal receipt permits a successor.
 async function acquire(resource: string, k: string) {
   const table = privateTable<{ k: string }>("admin_target")
   let slot = resource
@@ -241,7 +230,6 @@ async function acquire(resource: string, k: string) {
   }
 }
 
-/** Only the winning invocation can dispatch. An interrupted claim is never reissued. */
 export async function advanceAdmin(c: Context, operationId: string, i: number, effect: AdminEffect): Promise<AdminRecord> {
   if (!Number.isSafeInteger(i) || i < 0) throw unavailable()
   const resource = structuredClone(effect.resource)
@@ -270,8 +258,6 @@ export async function advanceAdmin(c: Context, operationId: string, i: number, e
         await effect.apply()
         if (!await effect.verify() || !permittedRecord(c, row) || !("ns" in resource) || !("ns" in second) ||
           adminRevision(resource) !== item.revision || adminRevision(second) !== row.items[1]!.revision) throw unavailable()
-        // These are private concurrency markers, never browser mutations or
-        // independent evidence. Both must settle before publishing one proof.
         const saved = effect.quiet.saved()
         const mark = (r: { ns: string; id: string }) => {
           privateTable(r.ns).set(r.id, { operation: operationId, at: Date.now() })
@@ -322,7 +308,6 @@ async function reconcile(row: Intent, i: number, attempt: number) {
   else await once("admin_uncertain", k, { at: Date.now() })
 }
 
-/** Called only after both snapshots have loaded. Repair receipts, never replay effects. */
 export async function recoverAdmin() {
   for (const row of rows.all()) for (const [i, item] of record(row).items.entries()) {
     if (i && quietEndpoints(row.items)) continue
@@ -333,7 +318,7 @@ export async function recoverAdmin() {
     active.add(k)
     try {
       await reconcile(row, i, item.attempts)
-    } catch { /* A missing receipt remains unresolved. Never log adapter or storage errors. */ }
+    } catch {  }
     finally { active.delete(k) }
   }
 }

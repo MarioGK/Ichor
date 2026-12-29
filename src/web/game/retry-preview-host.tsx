@@ -1,7 +1,3 @@
-/**
- * Tiny retry-preview interceptor mounted in app.tsx; loads `retry-preview.tsx` and its CSS
- * lazily when someone requests a quest retry (`what: "again"`).
- */
 import { useEffect, useState } from "react"
 import { onHello, registerRetryPreview, type Answer } from "../live.ts"
 import { onWhere } from "../where.ts"
@@ -26,7 +22,6 @@ export function RetryPreviewLazyHost() {
   const [activated, setActivated] = useState(false)
 
   useEffect(() => {
-    // A new connection or page must never inherit actions captured while the chunk was loading.
     const cancel = () => clearQueue({ ok: false, why: "", cancelled: true })
     const offHello = onHello(cancel)
     const offWhere = onWhere(cancel)
@@ -58,7 +53,6 @@ export function RetryPreviewLazyHost() {
   return activated ? <LazyRetryPreviewHost /> : null
 }
 
-/** Called by RetryPreviewHost on mount to replay any retry call that triggered lazy loading. */
 export function takeQueuedRetryCalls(handler: {
   order: (raw: object) => boolean
   change: (raw: object, ms?: number) => Promise<Answer>

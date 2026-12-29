@@ -1,4 +1,3 @@
-/** Shared schedule time fields and owner routines ("habits"): list row, Run now, last-run outcome, and form. */
 import { Button, pushToast } from "./game/kit.tsx"
 import { useMemo, useRef, useState, type FormEvent } from "react"
 import { looksSecret } from "../secret.ts"
@@ -82,7 +81,6 @@ export function clockInZone(at: number, tz: string): string {
   }
 }
 
-/** Builds an editable draft from a stored `When` and time zone. */
 export function draftFromWhen(when: When | undefined, tz: string): WhenDraft {
   if (!when) {
     return { mode: "at", days: [1, 2, 3, 4, 5], at: "08:00", hours: "6", minutes: "60", from: "", to: "", tz }
@@ -112,7 +110,6 @@ export function draftFromWhen(when: When | undefined, tz: string): WhenDraft {
   }
 }
 
-/** Converts an editable draft back into a `When` and validates both schedule and time zone. */
 export function evaluateDraft(d: WhenDraft): { when: When; error?: string } {
   const from = d.from.trim()
   const to = d.to.trim()
@@ -139,7 +136,6 @@ export function evaluateDraft(d: WhenDraft): { when: When; error?: string } {
   return { when, error: whenError ?? zoneError }
 }
 
-/** Shared day-picker, repeat mode (time / hours / minutes), optional window, and time-zone fields. */
 export function WhenFields({
   draft,
   onChange,
@@ -539,7 +535,6 @@ export function HabitForm({
   )
 }
 
-/** Standalone single-workspace routines section kept exported for compatibility. */
 export function Habits({ project }: { project: Project }) {
   const { habit, connected, message, quest } = useLiveSlice(s => ({ habit: s.habit, connected: s.state === "open", message: s.message, quest: s.quest }))
   const list = habit.filter(h => h.project === project.id).sort((a, b) => a.at - b.at)

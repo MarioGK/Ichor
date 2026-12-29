@@ -7,7 +7,6 @@ import { confirmWrite, get } from "../store.ts"
 import type { Writer } from "./contracts.ts"
 import { vocabularyWriter } from "./voice-vocabulary.ts"
 
-// Browser and device preferences have their own acknowledgement protocol.
 const id = "order.inbox.priority"
 const priority = entries.find(e => e.id === id)!
 

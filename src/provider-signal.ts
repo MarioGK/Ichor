@@ -13,7 +13,6 @@ export type ProviderSignal = {
 let script: Promise<string> | undefined
 export const providerScript = () => script ??= Bun.file(import.meta.dir + "/provider-signal.py").text()
 
-/** Rebuild even a worker-produced observation from an allowlist. Never forward provider diagnostics. */
 export function providerSignal(value: unknown, runs?: number): ProviderSignal | undefined {
   if (!value || typeof value !== "object" || !runs) return
   const { kind, at, runCount, reason, retryAt, repeats, failureClass, retryDelayMs, maxAttempts } = value as ProviderSignal

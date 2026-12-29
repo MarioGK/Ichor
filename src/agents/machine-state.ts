@@ -1,4 +1,3 @@
-/** Shared state, private tables, program digest, and frame helpers for the small machine agent (/agent/*). */
 import type { ServerWebSocket } from "bun"
 import { createHash, timingSafeEqual } from "node:crypto"
 import { readFileSync, statSync } from "node:fs"
@@ -21,8 +20,6 @@ export type AgentVia = "owner" | "rented" | "automatic"
 export type AgentSocketData = { kind: "agent"; server: string; keyHash: string; ip: string }
 export type AgentJoinEntry = { server: string; at: number; from: string; host: string; via: AgentVia; revoked?: number }
 
-// --- Origin & TLS ---
-
 let fallbackOrigin = ""
 export function setOrigin(url: string) {
   fallbackOrigin = url.replace(/\/+$/, "")
@@ -33,8 +30,6 @@ export const isLoopback = (addr: string) => {
   const a = addr.replace(/^::ffff:/, "")
   return a === "127.0.0.1" || a === "::1"
 }
-
-// --- Private store: server-only tables, hashes only ---
 
 export type KeyRow = { server: string; hash: string; joined: number }
 export type CodeRow = { hash: string; server: string; via: AgentVia; made: number; until: number; ssh?: string | null }
@@ -72,7 +67,6 @@ export function recordJoin(codeHash: string, now: number, fromIp: string, host: 
   if (!row || row.until <= now) return undefined
   codesTable.del(codeHash)
   if (row.via === "automatic") {
-    // Setup raced with a pause, address change or another successful pairing.
     const s = get("server", row.server)
     if (!s?.on || s.ssh !== row.ssh || s.rented || s.agent?.only || s.agent?.revoked || keysTable.has(row.server)) return undefined
   }
@@ -87,8 +81,6 @@ export function recordJoin(codeHash: string, now: number, fromIp: string, host: 
   return { server: row.server, key }
 }
 
-// --- Program bytes & sha256 ---
-
 let cachedProgram: { path: string; mtimeMs: number; size: number; bytes: Uint8Array; sha: string } | undefined
 
 export function program(): { bytes: Uint8Array; sha: string } {
@@ -102,8 +94,6 @@ export function program(): { bytes: Uint8Array; sha: string } {
   cachedProgram = { path: p, mtimeMs: st.mtimeMs, size: st.size, bytes, sha: digest }
   return { bytes, sha: digest }
 }
-
-// --- Live connections & pending commands ---
 
 export type OutboundCmd = { id: string; b64: string; parts: number; nextSeq: number; inFlight: Set<number>; sentAll: boolean }
 export type InboundRes = { parts: number; chunks: (string | undefined)[]; got: number }
@@ -217,7 +207,6 @@ export function pumpOutbound(conn: Conn, o: OutboundCmd) {
     }
     if (o.nextSeq >= o.parts) {
       o.sentAll = true
-      // Keep this beyond socket replacement, even if the final acknowledgement is lost.
       const p = pending.get(o.id)
       if (p) p.sentAll = true
     }

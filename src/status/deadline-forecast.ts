@@ -5,8 +5,6 @@ import type { Quest, Task } from "../types.ts"
 import { eta } from "./eta.ts"
 import type { EtaOpts, Usual } from "./shared.ts"
 
-// ETA propagates unknown and upper-bound waits, but an owner's decision on
-// another quest also makes the whole chain conditional.
 function currentChain(q: Quest, f: Forecast, now: number, seen = new Set<string>()): boolean {
   if (seen.has(q.id)) return false
   seen.add(q.id)
@@ -42,8 +40,6 @@ export function deadlineForecast(
   const result = { forecastAt }
   if (forecastAt <= q.deadline.at || !estimate.waitsFor) return result
 
-  // Remove one logical edge everywhere it occurs. The peer and its running
-  // tasks stay in the snapshot, so the same workers still have to free up.
   let dependencyN: number | undefined
   for (const n of new Set(forecastBlockers(q, f, now))) {
     const without = eta({

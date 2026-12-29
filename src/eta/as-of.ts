@@ -1,4 +1,3 @@
-/** Zero-leakage quest state reconstruction (`asOf`) and stage classification. */
 import { inferCause, type Cause } from "../history.ts"
 import type { Quest, QuestState, Run, Task } from "../types.ts"
 import {
@@ -9,8 +8,6 @@ import {
   type OpenRun,
   type OpenWait,
 } from "./types.ts"
-
-// --- Zero-leakage state reconstruction: asOf(q, tasks, t) ---
 
 function parseBehindFromWhy(why?: string): number[] | undefined {
   if (!why) return undefined
@@ -68,10 +65,6 @@ export function stepOfState(q: Pick<Quest, "state" | "before">, qTasks: readonly
   return "build"
 }
 
-/**
- * Rebuilds a quest and its tasks strictly as they were known at time `t`,
- * using only events with `at <= t`. Nothing after `t` may leak.
- */
 export function asOf(q: Quest, tasks: readonly Task[], t: number): AsOfResult {
   const events = (q.events ?? [])
     .filter(e => e.at <= t)

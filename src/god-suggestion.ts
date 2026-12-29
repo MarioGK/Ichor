@@ -13,7 +13,6 @@ export function writtenAsk(reply: string, a: {
   if (!reply || restrictedMetadata(a) || a.asks !== true || typeof a.reply !== "string" || reply !== a.reply.trim() ||
     (a.options !== undefined && (!Array.isArray(a.options) || a.options.length)) ||
     (a.answers !== undefined && !Array.isArray(a.answers))) return
-  // Never reinterpret rejected choices or a rewritten reply as permission to propose text.
   if (a.answers?.length) return a.answers.length === 1 ? godSuggestion(reply, a.answers[0]) : undefined
   return godSuggestion(reply, "suggestion" in a ? a.suggestion : { text: markedAnswer(reply) })
 }

@@ -1,8 +1,6 @@
 import { wordsTotal } from "./ask.ts"
 import type { Quest, Run } from "./types.ts"
 
-/** The complete set belongs to new agents. Continuing threads only need the
- * attachments added after their word stamp. Older quests have no index. */
 type Indexed = Quest & { mediaAt?: Record<string, number> }
 
 export function addMedia(q: Indexed, ids?: string[]) {

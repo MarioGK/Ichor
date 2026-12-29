@@ -1,5 +1,4 @@
 #!/bin/bash
-# Beta (Apple container on macOS 15). Only publish on the VM bridge, never on the LAN.
 set -eu
 export PATH=/usr/local/bin:$PATH
 cd "$(dirname "$0")"

@@ -1,11 +1,3 @@
-/* ==========================================================================
-   THE JUDGE'S FIGHT & VICTORY HERO (src/web/game/fight.css)
-   - Boss Judge from sigil/world.ts with quest sigil in his scales & wound marks.
-   - Repairs in arterial red with silver stitch; gold strictly forbidden here.
-   - Live victory is LIT ARTERIAL RED (never green; green ONLY on a passed proof).
-   - Phone: Boss + scales capped <= 1/3 viewport with words right beside it.
-   ========================================================================== */
-
 .jf-qsigil {
   display: inline-grid;
   place-items: center;
@@ -24,10 +16,6 @@
   flex: none;
   display: inline-block;
 }
-
-/* ==========================================================================
-   VICTORY HERO — Best second of the day (LIT ARTERIAL RED!)
-   ========================================================================== */
 
 .jf-victory-hero {
   display: grid;
@@ -157,10 +145,6 @@
   gap: var(--space-2);
 }
 
-/* ==========================================================================
-   ACTIVE JUDGE FIGHT ARENA
-   ========================================================================== */
-
 .jf-arena {
   display: grid;
   gap: var(--space-3);
@@ -208,7 +192,6 @@
   height: 128px;
 }
 
-/* Scales holding the quest sigil with wound overlays */
 .jf-scale-rig {
   width: 100%;
   display: grid;
@@ -264,7 +247,6 @@
   animation: gkPulse var(--pulse) infinite;
 }
 
-/* Battle copy beside the Judge */
 .jf-copy {
   display: grid;
   gap: var(--space-2);
@@ -336,10 +318,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-
-/* ==========================================================================
-   ROUNDS ROW (short row of Judge faces)
-   ========================================================================== */
 
 .jf-rounds-section {
   display: grid;
@@ -442,10 +420,6 @@
   overflow-wrap: anywhere;
 }
 
-/* ==========================================================================
-   WOUNDS LIST (repairs = RED WITH STITCH, zero gold)
-   ========================================================================== */
-
 .jf-wounds-section {
   display: grid;
   gap: var(--space-2);
@@ -525,10 +499,6 @@
   color: var(--text);
   overflow-wrap: anywhere;
 }
-
-/* ==========================================================================
-   PROOF IN PLACE (green check ONLY on passed proof!)
-   ========================================================================== */
 
 .jf-sub-head {
   display: flex;
@@ -628,7 +598,6 @@
   flex: 1;
 }
 
-/* Proof pictures */
 .jf-shots-wrap {
   display: grid;
   gap: var(--space-2);
@@ -733,10 +702,6 @@
   outline: 2px solid var(--blood-bright);
   outline-offset: 2px;
 }
-
-/* ==========================================================================
-   PHONE: Judge stage <= 1/3 viewport height, words right beside it
-   ========================================================================== */
 
 @media (max-width: 760px) {
   .jf-battle-head {

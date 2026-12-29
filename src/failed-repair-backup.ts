@@ -7,7 +7,6 @@ import { byAgent, run } from "./servers.ts"
 import type { Project, Run, Server } from "./types.ts"
 import { failedRepairCheckout } from "./worker-terminal-probe.ts"
 
-// Storage can reorder document fields across restarts.
 export const digest = (data: unknown) => createHash("sha256").update(JSON.stringify(data, (_, value) =>
   value && typeof value === "object" && !Array.isArray(value)
     ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value)).digest("hex")
@@ -21,8 +20,6 @@ export type FailedRepair = {
   resume?: { dependency: string; delivery: string; starts: number; at: number; brief: string }
 }
 
-// Bind the result, checkout, and original ownership as a single receipt even
-// when resume and rental cleanup happen on opposite sides of a restart.
 export function receiptSeal(f: Omit<FailedRepair, "seal">) {
   const fields = [f.starts, f.brief, f.identity, f.rental, f.runId, f.answer, f.reason, f.author, f.authorEnd, f.saved, f.checkout, f.history]
   if (f.turns === undefined && f.turnsVersion === undefined) return digest(fields)
@@ -45,8 +42,6 @@ async function probeRepair(s: Server, p: Project, r: Run, author: number, author
           const { seal, ...entry } = turn
           return seal !== digest([turns[i - 1]?.seal, entry])
         })) return
-    // At sleep compare the projection directly with the sealed answer and
-    // checkout. A new observation must never replace either of them.
     let terminal = sealed && { answer: sealed.answer, checkout: sealed.checkout }
     if (!terminal) {
       const { writerDetails, answer } = await import("./t3.ts")
@@ -59,7 +54,6 @@ async function probeRepair(s: Server, p: Project, r: Run, author: number, author
     }
     evidence = JSON.stringify({ version: 1, turns, ...terminal })
   }
-  // A draining worker must never fall back to a paid Agent 37 exec.
   const execute = guard ? byAgent.run : run
   const result = await execute?.(s, failedRepairCheckout, {
     ID: p.id, THREAD: r.thread, BRANCH: r.branch, URL: p.url, RUN_ID: runId,
@@ -75,8 +69,6 @@ async function probeRepair(s: Server, p: Project, r: Run, author: number, author
 type Task = KeptTask & { repairEvidence?: RepairEvidence }
 type Candidate = { id: string; attempt: string; rental: string; seal: string }
 
-// Freeze membership before ordinary backup, never the task document. The
-// dependency may be delivered during any of the worker or provider calls.
 export function repairCandidates(s: Server): Candidate[] {
   const rental = rentalIdentity(s)
   return (all("task") as Task[]).flatMap(t => {
@@ -131,16 +123,12 @@ export async function beforeRepairSleep(s: Server, deadline = Date.now() + 120_0
     const start = live(c)
     if (!start || start.f.asleep || !available()) continue
     const old = start.e
-    // A crash can leave the checkout verified but the server still awake.
-    // Repeat the ordinary backup and spend only the remaining read budget.
     const interrupted = old?.stage === "sleep" && !!interruptedCycle && old.cycle === interruptedCycle
     if (old && (!interrupted && (old.stage !== "capture" && old.stage !== "backup" || old.reason) ||
         !Number.isInteger(old.reads) || old.reads < 0 || old.reads > 3)) continue
     const prior = old?.stage === "backup" || interrupted ? old : undefined
     const until = Math.min(deadline, prior?.deadline ?? deadline)
     let reads = prior?.reads ?? 0
-    // The original two-turn API also serves read-only checkout inspections
-    // outside retirement. Those calls have no rental cycle to consume.
     const inspection = !s.rented?.sleepCycle && !old && !start.f.turns
     let expected = digest(old ?? null)
     const current = () => {

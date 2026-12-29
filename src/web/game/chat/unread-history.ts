@@ -5,7 +5,6 @@ import type { OlderReply } from "../../live.ts"
 export type UnreadPage = { key: string; since: number; before: number; token: symbol }
 export type UnreadStatus = "pending" | "ready" | "failed"
 
-// Fresh start includes rows at the divider. A read mark excludes its whole timestamp.
 export function unreadSince(mark: number | undefined, cut: number) {
   return mark === undefined ? undefined : Math.max(mark, cut - 1, 0)
 }
@@ -14,8 +13,6 @@ export function unreadLook(status: UnreadStatus, entries: readonly SeenEntry[], 
   return status === "ready" ? seenInOrder(entries, seen, intentionalEnd) : undefined
 }
 
-// One instance per reader, chat, visit, divider and connection. Only the live
-// store's contiguous cursor counts. A linked message can be arbitrarily older.
 export class UnreadHistory {
   private page?: UnreadPage
   private result?: { since: number; before: number; status: UnreadStatus }
@@ -40,8 +37,6 @@ export class UnreadHistory {
     if (this.page === page) this.page = undefined
   }
 
-  // A timeout, failed send or lost socket has no count. Successful answers
-  // are settled only after their messages and cursor have flushed together.
   finish(page: UnreadPage, before: number, count?: number) {
     if (this.page !== page) return false
     this.page = undefined

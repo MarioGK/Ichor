@@ -1,7 +1,3 @@
-/**
- * Unframed command header (telemetry line, summary sentence, filter tabs, search, Leader select)
- * for the forged Quest Board.
- */
 import type { RefObject } from "react"
 import { feel } from "../../effects/feel.ts"
 import { switchFeedback } from "../local-view-motion.ts"

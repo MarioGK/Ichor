@@ -51,7 +51,6 @@ export function authorizedOutcomeSource(workspace: Project | undefined, m: Note)
   return saved?.project === workspace.id && saved.by === m.by && saved.text === m.text && saved.retrySeq === m.retrySeq ? saved : undefined
 }
 
-// A direct request must still belong to the same current Owner.
 function directSource(m: Note) {
   const workspace = get("project", m.project)
   const saved: Note | undefined = authorizedOutcomeSource(workspace, m)
@@ -72,8 +71,6 @@ export function pendingOutcome(m: Note, evidence?: Evidence) {
   if (!ledger || !row || ledger.items.length !== 1 || ledger.remaining.length || ledger.unlisted?.length
     || row.state !== "pending" || row.questId !== undefined
     || (row.reason !== "No persisted quest" && row.reason !== "No quest proposed")) return
-  // On restart, run the original source checks again (including ambiguity,
-  // negation and word boundaries). The checkpoint alone grants no authority.
   const source = evidence ?? inventory(m.project, [saved], id => id === m.id ? saved : undefined,
     { items: [{ key: row.key, quote: row.quote, note: m.id }] }).available.get(row.key)
   if (!source || source.source.id !== m.id || source.quote !== row.quote || source.result.key !== row.key
@@ -81,8 +78,6 @@ export function pendingOutcome(m: Note, evidence?: Evidence) {
   return row
 }
 
-// Turn guards can be copied to every open note. Only the exact source of a
-// saved addition can claim its receipt, never a matching key or similar words.
 export function persistedAddition(m: Note, done = m.done) {
   const steers = done?.steers?.filter(s => s.notes.includes(m.id))
   const steer = steers?.[0]
@@ -118,9 +113,6 @@ export function linkAddition(m: Note, done: TurnDone, available: Map<string, Evi
   item.result.addition = done.steers!.find(s => s.notes.includes(m.id))
 }
 
-// A single outcome cannot route to two different edits. A retry can also
-// arrive between the quest write and the guard write. In that case hold it,
-// even if the proposed title and goal have changed beyond recognition.
 export function reserveAddition(m: Note, done: TurnDone, available: Map<string, Evidence>, targets: number[]) {
   if (new Set(targets).size > 1 && get("message", m.id)?.coverage?.items.length === 1) {
     disposition([...available.values()].filter(e => e.source === m).map(e => e.result),
@@ -134,7 +126,6 @@ export function reserveAddition(m: Note, done: TurnDone, available: Map<string, 
   return true
 }
 
-// A tag is resolved by the caller against the original turn, before any notes were consumed.
 export function inventory(project: string, notes: Note[], noteOf: (id: unknown) => Note | undefined, raw: unknown) {
   const data = record(raw)
   const results: OutcomeResult[] = []
@@ -176,7 +167,6 @@ export function inventory(project: string, notes: Note[], noteOf: (id: unknown) 
       sources.set(id, texts.get(id)!)
       return true
     })) continue
-    // A supplied transcript can also appear verbatim in the message.
     if (![...sources.values()].some(text => text.includes(quote))) sources.set("", m.text)
     row.reason = "Missing or ambiguous source quote"
     if (!quote || !/\p{L}/u.test(quote) || hide(quote) !== quote || /^(?:do not|don['’]t|never|n[ãa]o)\s/iu.test(quote)) continue
@@ -185,7 +175,6 @@ export function inventory(project: string, notes: Note[], noteOf: (id: unknown) 
     const [document, text] = hits[0]!
     const start = text.indexOf(quote)
     if (text.lastIndexOf(quote) !== start) continue
-    // A fragment cut out of a word or a negative instruction is not a new wish.
     const prefix = text.slice(0, start)
     if (/\p{L}$/u.test(prefix) && /^\p{L}/u.test(quote)
       || /\p{L}$/u.test(quote) && /^\p{L}/u.test(text.slice(start + quote.length))
@@ -216,13 +205,11 @@ export function overlaps(a: Evidence, b: Evidence) {
   const [first, last] = a.start < b.start ? [a, b] : [b, a]
   const end = first.start + first.quote.length
   if (end > last.start) return true
-  // Do not carve a single noun phrase into several independent commissions.
   const between = first.text.slice(end, last.start)
   return !/[.,;:!?\n/&+]|\b(?:and|also|plus|e|também|mais)\b/iu.test(between)
     && !/[.,;:!?]$/.test(first.quote) && !/^(?:and|also|plus|e|também|mais)\s/iu.test(last.quote)
 }
 
-// Old replies lack item keys. Match a distinct clause, never the number of punctuation marks.
 export function legacyExcerpt(m: Note, title: string, goal: string) {
   const clauses = m.text.split(/(?:\s+(?:and|plus|also|e|também)\s+|[;\n]+|,\s+|[.!?]\s+)/i).map(s => s.trim()).filter(Boolean)
   if (clauses.length < 2) return

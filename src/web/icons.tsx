@@ -1,8 +1,3 @@
-/**
- * Shared inline SVG icon components backed directly by the pixel shape tables
- * in src/web/game/sigil/icons.ts and icons-more.ts (no copied path strings).
- * One solid colour from CSS (src/web/icons.css) via currentColor; "k" cuts a real hole.
- */
 import { useId } from "react"
 import type { Quest, Role } from "../types.ts"
 import { EXTENDED_UI_SHAPES, type AnyUiIconName, type ExtendedUiIconName } from "./game/sigil/icons-more.ts"
@@ -61,7 +56,6 @@ function uiSpec(name: IconName): Spec {
   return { shapes: EXTENDED_UI_SHAPES[name as ExtendedUiIconName], grid: 36 }
 }
 
-/** `posted` uses the war-pennant (`quests`) so it stays distinct from `asking` (`you` diamond) at 14 px greyscale. */
 export const STATE_ICONS: Record<Quest["state"], Spec> = {
   posted: { shapes: UI_SHAPES.quests, grid: 36 },
   planning: { shapes: STEP_SHAPES.plan, grid: 36 },

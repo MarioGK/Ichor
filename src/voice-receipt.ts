@@ -1,5 +1,3 @@
-/** Only positive evidence may release an uncertain sound turn. Keep fingerprints,
- * never a second copy of the prompt (which may contain a private answer). */
 import { createHash } from "node:crypto"
 import { get } from "./store.ts"
 import * as t3 from "./t3.ts"

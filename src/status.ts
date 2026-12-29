@@ -1,7 +1,3 @@
-/**
- * Pure quest and task status and time estimates in plain words, for somebody who knows no Git.
- * Runs on the server, in the browser and in deploy/ichor.ts; uses only shared words, calculations and types.
- */
 export { needsYou } from "./needs.ts"
 export { partialNote, stateWord } from "./history.ts"
 export type { Forecast } from "./eta.ts"

@@ -1,4 +1,3 @@
-/** Safe, owner-confirmed recovery retry for tasks held on a working quest. */
 import { unsentCorrectionForThread } from "../answer-delivery.ts"
 import { openQuestionForThread, unsentAnswerForThread } from "../ask.ts"
 import { gitRead } from "../git.ts"
@@ -25,7 +24,6 @@ import { attemptKey } from "./worker-start.ts"
 const commit = (id?: string): id is string => !!id && sameGitObjectFormat(id) && !/^0+$/.test(id)
 const recovering = new Set<string>()
 
-/** Owner-facing recovery hold summary when a waiting task is blocked for owner review. */
 export function taskRecoveryHold(q: Kept, t: KeptTask): TaskRecoveryHold | undefined {
   return markTechnical(storedHold(q, t), q.why, t.n)
 }
@@ -96,12 +94,10 @@ export function hasOwnerRecoveryHold(q: Kept, tasks: KeptTask[]): boolean {
   return q.state === "working" && ownerRecoveryTasks(q, tasks).length > 0
 }
 
-/** True when a held task's ended run belongs to a permanently removed server with no sealed receipt to replay. */
 export function isRetiredUnreceiptedRun(t: KeptTask): boolean {
   return !!t.run?.ended && !get("server", t.run.server) && !t.failedRepair && !t.sleepCopy && !t.parked?.siblingMerge
 }
 
-/** Verify that the quest branch preserves completed peer work and quest base before detaching a retired-worker run. */
 export async function verifyRetiredRunOnBranch(
   p: Project,
   q: Kept,
@@ -181,7 +177,6 @@ printf '@ok %s %s\\n' "$tip" "$remote_work"`
   return { ok: true, tip, hasRemoteWork: remoteFlag === "1" }
 }
 
-/** Verify that the saved sibling-merge commit (and quest base commit when set) are ancestors of origin/$B. */
 export async function verifySiblingMergeOnBranch(
   p: Project,
   q: Kept,
@@ -256,7 +251,6 @@ function liveWorkReason(q: Kept, tasks: KeptTask[], t: KeptTask): string | undef
   return undefined
 }
 
-/** Archive recovery state and re-queue held tasks on a working quest after owner confirmation. */
 export async function recoverHeldTasks(
   p: Project,
   q: Kept,
@@ -300,7 +294,6 @@ export async function recoverHeldTasks(
       }
     }
 
-    // Recheck synchronously after async Git reads before mutating any record.
     const projectNow = get("project", p.id)
     if (!projectNow || projectNow.archived || fresh(q) !== q || q.state !== "working") {
       return { ok: false, why: "This quest has changed. Open it again to review it." }
@@ -346,7 +339,6 @@ export async function recoverHeldTasks(
       const next: KeptTask = {
         ...t,
         recoveryHistory: [...(t.recoveryHistory ?? []), entry].slice(-20),
-        // Preserve branchRetry when a sealed failedRepair receipt binds it.
         ...(t.failedRepair ? {} : { branchRetry: (t.branchRetry ?? 0) + 1 }),
         workerRepairs: undefined,
         collisionRetry: undefined,

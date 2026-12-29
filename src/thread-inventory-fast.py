@@ -1,4 +1,3 @@
-"""Read-only SQLite thread inventory for a project. Any uncertainty emits ok=false for CLI fallback."""
 import http.client
 import json
 import os
@@ -23,23 +22,19 @@ REQUIRED_TABLES = (
     f"{P}runtime_requests",
 )
 
-
 class Fallback(Exception):
     def __init__(self, reason):
         super().__init__(reason)
         self.reason = reason
 
-
 def parse_iso(value):
     if not isinstance(value, str) or not ISO_RE.fullmatch(value):
         raise ValueError("invalid timestamp")
     normalized = value[:-1] + "+00:00" if value.endswith("Z") else value
-    # Python 3.10 fromisoformat only accepts up to 6 fractional digits.
     match = re.fullmatch(r"([0-9T:.-]+)\.([0-9]+)([+-][0-9]{2}:[0-9]{2})", normalized)
     if match:
         normalized = f"{match.group(1)}.{match.group(2)[:6].ljust(6, '0')}{match.group(3)}"
     return datetime.fromisoformat(normalized).astimezone(timezone.utc)
-
 
 def runtime():
     with (DATA / "server-runtime.json").open("rb") as f:
@@ -53,7 +48,6 @@ def runtime():
         raise Fallback("bad_runtime")
     return port, version, started
 
-
 def check_server(port):
     try:
         with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=0.5)) as conn:
@@ -66,14 +60,12 @@ def check_server(port):
     except Exception:
         raise Fallback("server_unreachable")
 
-
 def optional_str(value, reason):
     if value is None:
         return None
     if not isinstance(value, str):
         raise Fallback(reason)
     return value
-
 
 def inventory():
     raw = sys.stdin.buffer.read(16385)
@@ -392,7 +384,6 @@ def inventory():
             "snoozedUntil": snoozed_until,
             "pinned": pinned,
             "readOnly": read_only,
-            # Only the presence of the handoff matters for cleanup.
             "movedTo": True if moved else None,
             "parentThreadId": parent_thread_id,
             "activeRunId": active_run_id,
@@ -404,8 +395,6 @@ def inventory():
             "worktreePath": worktree_path,
         })
 
-    # Keep active/unsettled subagents visible to parent protection checks even though
-    # subagent rows stay excluded from top-level thread lists (matching `t3 thread list`).
     active_bg = {}
 
     def add_bg(target_id, amount):
@@ -433,7 +422,6 @@ def inventory():
 
     threads.sort(key=lambda item: item["updatedAt"], reverse=True)
     return threads
-
 
 start = time.monotonic_ns()
 try:

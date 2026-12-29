@@ -1,5 +1,3 @@
-/* Dark-only token-based styles for routine model selection and invocation history. */
-
 .rm-field {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

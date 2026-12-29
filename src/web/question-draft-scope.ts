@@ -1,6 +1,3 @@
-// Keep the original session keys for existing readers. The first question to
-// use one binds it to its workspace and quest. A second question with that ID
-// gets its own key, even if the cards mount in reverse order after a reload.
 export const DRAFT_PREFIX = "ichor:qdraft:"
 export const PARTS_PREFIX = "ichor:qparts:"
 export const PICKS_PREFIX = "ichor:qpicks:"
@@ -19,8 +16,6 @@ export function bindQuestionScope(key: string, scope: string) {
   if (!existing) {
     try {
       existing = sessionStorage.getItem(SCOPE_PREFIX + key) ?? undefined
-      // Clearing the first draft also removes its marker. The second draft
-      // may still exist under its full key, even when localStorage is full.
       if (!existing && prefixes.some(p => sessionStorage.getItem(p + scope))) draft = scope
     } catch {}
   }
@@ -41,5 +36,5 @@ export function writeSessionDraft(prefix: string, key: string, value?: string) {
       sessionStorage.removeItem(prefix + key)
       if (!prefixes.some(p => sessionStorage.getItem(p + key))) sessionStorage.removeItem(SCOPE_PREFIX + key)
     }
-  } catch { /* In-memory drafts remain usable when storage is unavailable. */ }
+  } catch {  }
 }

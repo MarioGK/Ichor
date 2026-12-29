@@ -1,4 +1,3 @@
-/** Saving chooses exact versions and saves the remaining choices in dispatch order. */
 import { GLM_53_FAST, isFlash, OPEN_CODE_GLM, pickLevel } from "./model-list.ts"
 import type { ModelSet } from "./model-sets.ts"
 import type { Pickable } from "./model-words.ts"
@@ -24,10 +23,8 @@ export function savingSet(list: readonly Pickable[]): ModelSet {
       choices.push(level ? m.key + ":" + level : m.key)
     }
     const [first, ...rest] = choices
-    // A backup cannot replace Flash as the saved Angel.
     if (!first || (tier === "judge" && !isFlash(first))) return
     models[tier] = first
-    // A lone explicit primary prevents borrowing an unrelated model from another tier.
     allowed[tier] = rest.length || tier === "judge" ? rest : [first]
   }
 

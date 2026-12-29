@@ -1,8 +1,3 @@
-/**
- * Batch 1 (Pack 3 — 12 New Beings: 6 Human + 6 Monster).
- * Worlds: Sea & Depth, Plague & Surgery, Theatre & Carnival, Knights & Wardens, Insects & Swarm, Machines of Bone.
- */
-
 import type { BeingPack } from "../types.ts"
 import sutur from "../portraits/sutur.png" with { type: "dataurl" }
 import pierrot from "../portraits/pierrot.png" with { type: "dataurl" }
@@ -11,14 +6,12 @@ import rivet from "../portraits/rivet.png" with { type: "dataurl" }
 export const PACK_P3: BeingPack = {
   portraits: { sutur, pierrot, rivet },
   specs: [
-    // 6 HUMAN
     { id: "dredge", name: "Dredge", archetype: "Diving Bell", world: "sea-depth", group: "human", finish: "crimson", mood: "grim", role: "warden", pack: "p3", line: "Bolted abyssal diving dome with a caged porthole; drags sunken bugs back to light." },
     { id: "sutur", name: "Sutur", archetype: "Head-Mirror Surgeon", world: "plague-surgery", group: "human", finish: "silver", mood: "calm", role: "healer", pack: "p3", line: "Cold circular head-mirror above a strapped mouth-veil; cuts clean and stitches tight." },
     { id: "pierrot", name: "Pierrot", archetype: "Moon Clown", world: "theatre-carnival", group: "human", finish: "split", mood: "wise", role: "seer", pack: "p3", line: "Tilted lunar cone-cap and one crimson teardrop; sees the tragedy hidden in quick hacks." },
     { id: "doge", name: "Doge", archetype: "Venetian Bauta", world: "theatre-carnival", group: "human", finish: "crimson", mood: "sly", role: "scout", pack: "p3", line: "Wide tricorn shadow and jutting carnival chin; slips past guards wearing a polite grin." },
     { id: "templar", name: "Templar", archetype: "Cross Greathelm", world: "knights-wardens", group: "human", finish: "silver", mood: "proud", role: "warden", pack: "p3", line: "Flat-crowned iron bucket split by a blazing arterial cross; holds the contract unbroken." },
     { id: "joust", name: "Joust", archetype: "Frog-Mouth Helm", world: "knights-wardens", group: "human", finish: "split", mood: "grim", role: "smith", pack: "p3", line: "Side-thrusting lance-helm and streaming ribbon; drives straight through blocked queues." },
-    // 6 MONSTER
     { id: "kraken", name: "Kraken", archetype: "Deep Cephalopod", world: "sea-depth", group: "monster", finish: "crimson", mood: "sly", role: "mason", pack: "p3", line: "Bulbous crimson mantle over coiled lower tentacles; grips six services at once." },
     { id: "angler", name: "Angler", archetype: "Abyssal Lure", world: "sea-depth", group: "monster", finish: "split", mood: "mad", role: "scout", pack: "p3", line: "Gaping needle-toothed abyssal jaw under a hanging blood-lure; baits race conditions." },
     { id: "nautil", name: "Nautil", archetype: "Chambered Shell", world: "sea-depth", group: "monster", finish: "silver", mood: "wise", role: "seer", pack: "p3", line: "Asymmetric spiral shell around a sunken ocean eye; measures deep pressure without panic." },
@@ -27,7 +20,6 @@ export const PACK_P3: BeingPack = {
     { id: "rivet", name: "Rivet", archetype: "Clockwork Bone-Knight", world: "machines-bone", group: "monster", finish: "split", mood: "proud", role: "smith", pack: "p3", line: "Sculpted bone-knight with a monocle lens and bronze escapement crest; turns chaos into clockwork." },
   ],
   sculpts: {
-    // DREDGE — Bolted diving bell helm with round grated porthole viewport & side valve-wheels
     dredge: {
       lo: "M32 7Q49 8 51 25L56 29V41L50 44L53 56H11L14 44L8 41V29L13 25Q15 8 32 7Z",
       mid: "M32 7Q49 8 51 25L56 29V41L50 44L53 56H32V46L44 37V22Z",
@@ -44,7 +36,6 @@ export const PACK_P3: BeingPack = {
       ],
     },
 
-    // SUTUR — Wide offset circular surgical head-mirror disc above a strapped cloth veil & single cold eye
     sutur: {
       lo: "M22 5A12 12 0 1 1 21.9 5ZM17 24H47L45 47L32 58L19 47Z",
       mid: "M33 24H47L45 47L32 58L35 40Z",
@@ -61,7 +52,6 @@ export const PACK_P3: BeingPack = {
       ],
     },
 
-    // PIERROT — Tall conical moon-clown cap tilted hard left over a serene teardrop stage mask
     pierrot: {
       lo: "M12 4L47 22L48 41L36 57L22 54L16 37L20 22Z",
       mid: "M33 17L47 22L48 41L36 57L34 40Z",
@@ -78,7 +68,6 @@ export const PACK_P3: BeingPack = {
       ],
     },
 
-    // DOGE — Wide tricorn Venetian hat + long projecting angular bauta chin-mask + sly cat-slits
     doge: {
       lo: "M4 21L22 9L32 14L42 9L60 21L47 28L44 45L32 60L20 45L17 28Z",
       mid: "M32 14L42 9L60 21L47 28L44 45L32 60L34 40Z",
@@ -95,7 +84,6 @@ export const PACK_P3: BeingPack = {
       ],
     },
 
-    // TEMPLAR — Flat-topped bucket greathelm split by a bold arterial cross spanning brow to chin
     templar: {
       lo: "M14 10H50L52 46L32 58L12 46Z",
       mid: "M35 10H50L52 46L32 58V44L44 38V24H35Z",
@@ -112,7 +100,6 @@ export const PACK_P3: BeingPack = {
       ],
     },
 
-    // JOUST — Dramatic side-pointing frog-mouth jousting lance-helm jutting sharply right + streaming crest
     joust: {
       lo: "M16 14Q27 8 42 15L59 24L45 31L54 41L36 57L14 51L17 31L6 20Z",
       mid: "M32 14L42 15L59 24L45 31L54 41L36 57L31 40L40 27Z",
@@ -129,7 +116,6 @@ export const PACK_P3: BeingPack = {
       ],
     },
 
-    // KRAKEN — Bulbous domed crimson cephalopod mantle over coiled sweeping lower tentacles
     kraken: {
       lo: "M32 5Q51 8 49 27L46 37Q58 41 58 53Q51 60 44 52L41 44L38 59L32 49L26 59L23 44L20 52Q13 60 6 53Q6 41 18 37L15 27Q13 8 32 5Z",
       mid: "M32 5Q51 8 49 27L46 37Q58 41 58 53Q51 60 44 52L39 40L42 22Z",
@@ -146,7 +132,6 @@ export const PACK_P3: BeingPack = {
       ],
     },
 
-    // ANGLER — Gaping abyssal tooth-filled jaw beneath a curved forehead fishing-stalk & glowing blood lure
     angler: {
       lo: "M32 3Q46 3 48 16L44 17Q43 8 34 8L37 18L54 27L51 47L32 58L13 47L10 27L27 18L29 8Q22 8 22 15L16 14Q18 3 32 3Z",
       mid: "M33 18L54 27L51 47L32 58L36 42L46 30Z",
@@ -163,7 +148,6 @@ export const PACK_P3: BeingPack = {
       ],
     },
 
-    // NAUTIL — Asymmetric spiral chambered nautilus shell coiling tightly around a deep hooded ocean eye
     nautil: {
       lo: "M34 6Q57 8 56 32Q55 54 32 57Q11 56 9 36Q8 21 21 16L13 28L12 43L27 49Q39 48 41 34Q41 21 29 20Q21 20 20 28L15 24Q18 6 34 6Z",
       mid: "M34 6Q57 8 56 32Q55 54 32 57L36 46Q48 42 48 28Q47 14 34 12Z",
@@ -180,7 +164,6 @@ export const PACK_P3: BeingPack = {
       ],
     },
 
-    // MIRE (Replaced Leech: somebody with a will — hunched predatory leech-fiend with furrowed brow, narrow greedy eyes & fanged siphon-jaw)
     mire: {
       lo: "M32 7Q49 10 53 26L48 41L41 56L32 59L23 56L16 41L11 26Q15 10 32 7Z",
       mid: "M32 7Q49 10 53 26L48 41L41 56L32 59V43L43 32Z",
@@ -197,7 +180,6 @@ export const PACK_P3: BeingPack = {
       ],
     },
 
-    // PUPA — Hanging ribbed chrysalis-cocoon split cleanly open down the upper shell to reveal luminous eyes
     pupa: {
       lo: "M30 4H34V11L46 21L49 38L39 58H25L15 38L18 21L30 11Z",
       mid: "M34 11L46 21L49 38L39 58H32V42L41 34Z",
@@ -214,7 +196,6 @@ export const PACK_P3: BeingPack = {
       ],
     },
 
-    // RIVET (Redrawn as somebody with a will — proud clockwork bone-knight with monocle eye, arched escapement crest & bolted jaw-mandibles)
     rivet: {
       lo: "M22 6L32 13L42 6L46 16L53 27L47 45L38 58L32 51L26 58L17 45L11 27L18 16Z",
       mid: "M32 13L42 6L46 16L53 27L47 45L38 58L32 51L35 36Z",

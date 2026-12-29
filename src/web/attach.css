@@ -1,5 +1,3 @@
-/* Attachment tray status bar, picture thumb/mark touch targets, and inline message picture button. */
-
 .tray-wrap {
   position: relative;
   display: grid;
@@ -72,8 +70,6 @@
   color: var(--ask);
 }
 
-/* Message attachment button replacing the old <a class="shot"> new-tab link. */
-
 button.shot {
   display: block;
   padding: 0;
@@ -102,8 +98,6 @@ button.shot:focus-visible {
   outline: 2px solid var(--bright);
   outline-offset: 2px;
 }
-
-/* Lightweight loading and chunk-error shell for lazy Picture and Mark dialogs. */
 
 .media-host-dialog {
   position: fixed;

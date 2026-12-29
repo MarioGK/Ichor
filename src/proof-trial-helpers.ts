@@ -1,13 +1,5 @@
-/**
- * Pure trial-helper selection and runtime import resolution for Ichor's filtered trial proofs.
- * Preserves compatible `deploy/` test helpers across repeated declarations and resolves actual
- * candidate helper dependencies without ever copying production files, unrelated helpers, or
- * trial runner files over an old checkout. No store, server, or filesystem imports.
- */
-
 export const TRIAL_SCENARIO_FILE = /^deploy\/trials\/[^/]+\.ts$/
 
-/** Runner entry and harness files that belong to the checkout's own trial runner generation. */
 export const TRIAL_RUNNER_FILES: ReadonlySet<string> = new Set([
   "deploy/trial.ts",
   "deploy/trial-run.ts",
@@ -24,7 +16,6 @@ export function isTrialScenarioFile(path: string): boolean {
   return TRIAL_SCENARIO_FILE.test(path)
 }
 
-/** Validates and normalizes a relative path under `deploy/`, rejecting traversal and unsafe chars. */
 export function cleanTrialDeployPath(raw: string): string | undefined {
   const trimmed = raw.trim()
   if (!trimmed || /[\0\r\n\\]/.test(trimmed)) return undefined
@@ -69,12 +60,6 @@ function partitionTrialFiles(files: readonly string[]): {
   return { scenarios: dedupe(scenarios), helpers: dedupe(helpers), hasLegacyRunner }
 }
 
-/**
- * Merges two sanitized filtered-trial file lists.
- * Keeps explicit scenario/helper corrections without blindly unioning unrelated paths,
- * preserves compatible helpers across scenario-only, stale-runner, or reversed declarations,
- * and never keeps runner files alongside specific scenario or helper files.
- */
 export function mergeTrialManifestFiles(prevFiles: readonly string[], nextFiles: readonly string[]): string[] {
   const a = partitionTrialFiles(prevFiles)
   const b = partitionTrialFiles(nextFiles)
@@ -237,7 +222,6 @@ function hasRuntimeSpecifiers(tokens: readonly Token[], openIdx: number, closeId
 
 const TYPE_BEFORE_DYNAMIC_IMPORT = new Set(["satisfies", "type", "as", "extends"])
 
-/** Extracts runtime module specifiers from TS/JS source, skipping comments, template text, and type-only imports. */
 export function extractRuntimeImports(source: string): string[] {
   const tokens = tokenizeCode(source)
   const specs: string[] = []
@@ -340,11 +324,6 @@ function resolveRelativeDeployTarget(
   return undefined
 }
 
-/**
- * Walks runtime relative imports from selected scenario/helper seeds within `deploy/`,
- * returning required compatible helpers in the candidate commit while excluding runner files,
- * unrelated scenario files, and anything outside `deploy/`.
- */
 export function resolveTrialHelperDeps(
   seeds: readonly string[],
   blobs: ReadonlyMap<string, string>,

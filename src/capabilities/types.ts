@@ -17,8 +17,6 @@ export type Reversibility = "none" | "undo" | "manual"
 export type Choice = { label: string; value: unknown }
 
 type Immutable<T> = T extends object ? { readonly [K in keyof T]: Immutable<T[K]> } : T
-/** Server-resolved scope. Never serialize the context or accept it from a caller.
- * Snapshot contains only authorized, sanitized data for this turn. */
 export type Context = {
   readonly me: Readonly<Me>
   readonly project?: Readonly<Project>
@@ -49,8 +47,6 @@ export type Preview = {
 }
 export type Validation = { ok: true } | { ok: false; reason: string }
 
-/** Describes the future execution path only. The entry ID identifies the operation.
- * No caller-supplied route, arguments, credentials or executable function. */
 export type Intent =
   | { kind: "inspect" }
   | { kind: "protected-ui" }
@@ -80,7 +76,6 @@ export type Capability = {
   audience: Audience
   risk: Risk
   reversibility: Reversibility
-  /** Eligibility alone grants no authority. Only an explicit true can qualify. */
   policyEligible: boolean
 }
 export type Entry = Capability & { sources: readonly Source[]; adapter: Adapter }

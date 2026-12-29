@@ -1,4 +1,3 @@
-/** Unfinished work of a run, parked in the repository and picked up again. */
 import { seraphRuns } from "./seraphim.ts"
 import { run, type Ran } from "./servers.ts"
 import { all, get } from "./store.ts"
@@ -9,7 +8,6 @@ import type { Run, Server } from "./types.ts"
 
 const short = (r: Ran) => (r.err || r.out).trim().slice(0, 300) || "no word from it"
 
-/** What looks like a key. A parked commit goes to the repository, where a key must never land. */
 const KEYS = "-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40}|(^|[^A-Za-z0-9_-])sk[-_](ant-|proj-|live_|svcacct-)?[A-Za-z0-9_-]{32}|xox[abpr]-[A-Za-z0-9-]{20}|AIza[0-9A-Za-z_-]{35}|tskey-[a-z]+-[A-Za-z0-9-]{16}|_authToken=[A-Za-z0-9+/=_-]{20}"
 
 const PARKED_PREFIX = "refs/ichor/parked/"
@@ -46,8 +44,6 @@ const SCAN_COMMITS = `  # Everything that the repository does not have yet, also
   [ -z "$bad" ] || { no "\${bad}looks like it holds a key"; return; }
 `
 
-// Match the raw project URL before allowing exactly the rewrite installed by
-// elastic.ts. The worker's Git configuration cannot select its own relay.
 export function relayUrl(s: Server, id: string, url: string) {
   const repo = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+\/[\w.-]+)$/.exec(url)?.[1]
   if (!repo || s.rented?.project !== id || !process.env.ICHOR_ORIGIN) return ""
@@ -64,8 +60,6 @@ export const ORIGIN = `origin_ok() {
   [ "$fetch" = "$push" ] && { [ "$fetch" = "$URL" ] || { [ -n "$RELAY" ] && [ "$fetch" = "$RELAY" ]; }; }
 }`
 
-// A park pass cannot fetch. Git advertises existing refs before a push,
-// including the current tip needed for a compare-and-swap update.
 export const parkCommands = `# With a pass of Ichor's relay, that one is the password, and the stored one of the machine is left alone.
 helper='!f() { [ "$1" != get ] || printf "username=ichor\\npassword=%s\\n" "$PARK_TOKEN"; }; f'
 upload() {
@@ -160,13 +154,10 @@ for d in "$HOME"/ichor/projects/*/; do
 done
 echo @done`
 
-/** A thread's id as a part of a ref name, where no colon may stand. */
 const refName = (thread: string) => thread.replace(/[^A-Za-z0-9_-]/g, "-")
-/** The Git ref where unfinished work of a run is parked. */
 export const parkedRef = (r: Pick<Run, "thread">) => `${PARKED_PREFIX}${refName(r.thread)}`
 
 type Pass = { origin: string; token: string }
-/** Saves the uncommitted and unpushed work of every ichor worktree of a server, or only `only`'s, to refs/ichor/parked/<thread>. */
 export async function park(s: Server, onlyOrPass?: Run | Pass, maybePass?: Pass, verify?: { project: string; revision: string }): Promise<{ ok: boolean; why?: string; copies?: Backup[]; commit?: string }> {
   const only = onlyOrPass && "thread" in onlyOrPass ? onlyOrPass : undefined
   const pass = onlyOrPass && "token" in onlyOrPass ? onlyOrPass : maybePass ?? (verify && recoveryPass(s, verify.project))
@@ -209,7 +200,6 @@ export async function park(s: Server, onlyOrPass?: Run | Pass, maybePass?: Pass,
   return { ok: true, ...(copies.length && { copies }) }
 }
 
-/** Runs under the per-clone lock in git.ts. Leave its checkout and index alone. */
 export const PICKUP = `set -e
 export GIT_NO_REPLACE_OBJECTS=1 GIT_TERMINAL_PROMPT=0
 fail() { echo "Pickup $1" >&2; exit 1; }
@@ -342,15 +332,12 @@ if [ -n "$conflict" ]; then echo "@conflict $OLD"; fi
 echo "@from $commit"`
 
 const PARKED_RE = PARKED_PREFIX.replaceAll("/", "\\/")
-/** Script part for the end of a quest: deletes parked refs named in PARKED (whitespace-separated), ignoring missing ones. */
 export const DROP_PARKED = `parked_want=$(printf '%s\\n' "\${PARKED:-}" | awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^${PARKED_RE}[A-Za-z0-9_-]+$/ && !seen[$i]++) print $i }')
 if [ -n "$parked_want" ]; then
   parked_have=$(git ls-remote origin -- $parked_want | awk -v want="$parked_want" 'BEGIN { n = split(want, a, /\\n/); for (i = 1; i <= n; i++) if (a[i] != "") ok[a[i]] = 1 } ok[$2] && !seen[$2]++ { print $2 }')
   [ -z "$parked_have" ] || git push -q origin --delete $parked_have
 fi`
 
-/** The immutable tip keeps three individually recoverable parents (tracked
- * working tree, index, original HEAD). Normal pickup never consumes these refs. */
 const WRITER = `set -eo pipefail
 export GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0
 d="$HOME/ichor/projects/$ID"

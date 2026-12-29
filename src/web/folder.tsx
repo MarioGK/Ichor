@@ -1,9 +1,3 @@
-/**
- * The owner's view of the God's own folder: instructions, skills and delivered quest plans.
- * Supports listing, reading, editing, creating skills and workspace instructions, viewing history
- * with line changes, taking a save back, offline state, conflict notices, and live updates.
- * Presentational views are kept pure so they also render with react-dom/server in checks.
- */
 import { Button, Tabs } from "./game/kit.tsx"
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react"
 import type { CommitEntry, HomeFile, HomeStatus, ReadResult } from "../home.ts"
@@ -25,8 +19,6 @@ const SLUG = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/
 const WS_INST_PATH = /^god\/([a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)\/INSTRUCTIONS\.md$/
 const SKILL_MD_PATH = /^skills\/([a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)\/SKILL\.md$/
 const PLAN_PATH = /^plans\/([a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)\/([0-9]+)-([a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)\.md$/
-
-// --- Pure helpers (safe for browser and SSR) ---
 
 export function slugifyName(text: string, max = 48, fallback = ""): string {
   const s = text
@@ -72,7 +64,6 @@ function unquoteYaml(raw: string): string {
   return s
 }
 
-/** Parses SKILL.md front matter so readers see name and description instead of raw YAML lines. */
 export function parseSkillDoc(text: string): { name: string; description: string; body: string } | undefined {
   const norm = text.replace(/\r\n/g, "\n")
   if (!norm.startsWith("---\n")) return undefined
@@ -119,7 +110,6 @@ function yamlScalar(value: string): string {
   return clean
 }
 
-/** Builds a valid SKILL.md document with front matter from name, description and body text. */
 export function formatSkillDoc(name: string, description: string, body: string): string {
   const slug = slugifyName(name, 64)
   const trimmedBody = body.replace(/\r\n/g, "\n").replace(/^\n+/, "").trimEnd()
@@ -170,7 +160,6 @@ export function describeFile(path: string, projects: Project[], info?: Pick<Home
 
 export type DiffLine = { kind: "same" | "add" | "del"; line: string }
 
-/** Computes line-by-line additions and removals between two versions of a text file. */
 export function diffLines(before: string, after: string): { lines: DiffLine[]; added: number; removed: number } {
   const a = before === "" ? [] : before.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n")
   const b = after === "" ? [] : after.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n")
@@ -179,7 +168,6 @@ export function diffLines(before: string, after: string): { lines: DiffLine[]; a
   if (!a.length) return { lines: b.map(line => ({ kind: "add", line })), added: b.length, removed: 0 }
   if (!b.length) return { lines: a.map(line => ({ kind: "del", line })), added: 0, removed: a.length }
 
-  // Strip common prefix and suffix to keep the DP small and fast.
   let start = 0
   while (start < a.length && start < b.length && a[start] === b[start]) start++
   let endA = a.length - 1
@@ -246,7 +234,6 @@ export type GroupedFiles = {
   totalShown: number
 }
 
-/** Groups folder files into Instructions, Skills, and Plans (by workspace, newest first, folded when many). */
 export function groupFiles(files: HomeFile[], projects: Project[], filter: string): GroupedFiles {
   const q = filter.trim().toLowerCase()
   const matches = (f: HomeFile) => {
@@ -283,7 +270,6 @@ export function groupFiles(files: HomeFile[], projects: Project[], filter: strin
     }
   }
 
-  // Instructions: For all Gods first, then each workspace by its display name.
   instructions.sort((a, b) => {
     if (a.path === "god/INSTRUCTIONS.md") return -1
     if (b.path === "god/INSTRUCTIONS.md") return 1
@@ -292,14 +278,12 @@ export function groupFiles(files: HomeFile[], projects: Project[], filter: strin
     return la.localeCompare(lb) || a.path.localeCompare(b.path)
   })
 
-  // Skills: alphabetical by name.
   skills.sort((a, b) => {
     const na = a.name || describeFile(a.path, projects).title
     const nb = b.name || describeFile(b.path, projects).title
     return na.localeCompare(nb) || a.path.localeCompare(b.path)
   })
 
-  // Plans: grouped by workspace display name, newest first inside each workspace.
   const totalPlans = [...plansByWs.values()].reduce((s, list) => s + list.length, 0)
   const plans: PlanGroup[] = [...plansByWs.entries()]
     .map(([slug, list]) => {
@@ -324,12 +308,9 @@ function fmtWhen(at: number): string {
   return `${day(at)}, ${clock(at)}`
 }
 
-/** Strips internal short hashes from take-back commit subjects so no hash appears in visible text. */
 export function displayWhy(why: string): string {
   return why.replace(/^Take back [0-9a-f]{7,40}:\s*/i, "Take back: ")
 }
-
-// --- Draft persistence in localStorage ---
 
 type SavedDraft = { text: string; why: string; base?: string; baseText?: string; at: number }
 type NewSkillDraft = { name: string; description: string; body: string; why: string; at: number }
@@ -360,8 +341,6 @@ function clearStorage(key: string) {
     localStorage.removeItem(key)
   } catch {}
 }
-
-// --- Presentational SSR-safe components ---
 
 export function FolderStatusBanner({ status, loading, onRetry }: {
   status?: HomeStatus
@@ -775,8 +754,6 @@ export function FileHistoryView({
   </div>
 }
 
-// --- Live stateful FolderPage ---
-
 export function FolderPage({ path }: { path: string }) {
   return path === "local" || path.startsWith("local/")
     ? <LocalGodFolder id={path.slice(6)} />
@@ -821,19 +798,16 @@ function SharedFolderPage({ path }: { path: string }) {
   const askRef = useRef(1)
   const nextAsk = () => ++askRef.current
 
-  // List state
   const [files, setFiles] = useState<HomeFile[]>([])
   const [listLoading, setListLoading] = useState(() => isList && home?.state !== "off")
   const [filter, setFilter] = useState("")
   const [creating, setCreating] = useState<undefined | "skill" | "ws-inst">()
 
-  // File read / edit / history state
   const [file, setFile] = useState<ReadResult | null | undefined>(undefined)
   const [fileLoading, setFileLoading] = useState(() => !isList && home?.state !== "off")
   const [mode, setMode] = useState<"read" | "edit" | "history">("read")
   const [generalLength, setGeneralLength] = useState<number | undefined>(undefined)
 
-  // Editor state
   const [editPath, setEditPath] = useState("")
   const [draftText, setDraftText] = useState("")
   const [draftWhy, setDraftWhy] = useState("")
@@ -863,7 +837,6 @@ function SharedFolderPage({ path }: { path: string }) {
       form.style.setProperty("--editor-above", `${top - box.top}px`)
       form.style.setProperty("--editor-below", `${box.bottom - bottom}px`)
 
-      // Move only the outer page, leaving the text selection and its own scroll alone.
       const field = document.activeElement
       if (!field || !form.contains(field)) return
       const rect = field.getBoundingClientRect()
@@ -886,7 +859,6 @@ function SharedFolderPage({ path }: { path: string }) {
     }
   }, [mode, path, creating])
 
-  // New skill form state
   const [skillName, setSkillName] = useState("")
   const [skillDesc, setSkillDesc] = useState("")
   const [skillBody, setSkillBody] = useState("")
@@ -895,12 +867,10 @@ function SharedFolderPage({ path }: { path: string }) {
 
   const focusOnOpen = typeof window !== "undefined" && window.matchMedia("(min-width: 760px)").matches
 
-  // New workspace instructions form state
   const [wsTarget, setWsTarget] = useState("")
   const [wsText, setWsText] = useState("")
   const [wsWhy, setWsWhy] = useState("")
 
-  // History state
   const [historyEntries, setHistoryEntries] = useState<CommitEntry[]>([])
   const [historyLoading, setHistoryLoading] = useState(false)
   const [selectedCommit, setSelectedCommit] = useState<string | undefined>(undefined)
@@ -910,7 +880,6 @@ function SharedFolderPage({ path }: { path: string }) {
   const [takeBackError, setTakeBackError] = useState("")
   const [takeBackNote, setTakeBackNote] = useState("")
 
-  // Track latest request IDs so stale responses are ignored.
   const listAskRef = useRef(0)
   const readAskRef = useRef(0)
   const generalAskRef = useRef(0)
@@ -934,7 +903,6 @@ function SharedFolderPage({ path }: { path: string }) {
     }
   }, [])
 
-  // Hold app auto-reload while the owner has unsaved edits in the editor.
   const hasUnsavedRef = useRef(false)
   hasUnsavedRef.current = (mode === "edit" && draftText !== editBaseText)
     || (creating === "skill" && !!(skillName || skillDesc || skillBody))
@@ -945,7 +913,6 @@ function SharedFolderPage({ path }: { path: string }) {
     return () => { holds.delete(check) }
   }, [])
 
-  // Request helpers
   const fetchList = (quiet = false) => {
     if (home?.state === "off") { setListLoading(false); return }
     const ask = nextAsk()
@@ -977,7 +944,6 @@ function SharedFolderPage({ path }: { path: string }) {
     if (!order("home.history", { ask, path: target })) setHistoryLoading(false)
   }
 
-  // Reset per-route state when navigating between #folder and #folder/<path>.
   useEffect(() => {
     setSaveError("")
     setSaveNotice("")
@@ -1011,7 +977,6 @@ function SharedFolderPage({ path }: { path: string }) {
     }
   }, [path, hellos, home?.state === "off"])
 
-  // Restore draft for new skill or new workspace instructions when opening those forms.
   useEffect(() => {
     if (creating === "skill") {
       const saved = readStorage<NewSkillDraft>(draftKey("__new_skill__"))
@@ -1034,7 +999,6 @@ function SharedFolderPage({ path }: { path: string }) {
     }
   }, [creating])
 
-  // Persist new-skill / new-ws-inst drafts while typing.
   useEffect(() => {
     if (creating !== "skill") return
     if (skillName || skillDesc || skillBody) {
@@ -1049,7 +1013,6 @@ function SharedFolderPage({ path }: { path: string }) {
     }
   }, [creating, wsTarget, wsText, wsWhy])
 
-  // Persist file-edit draft on every change, strictly tied to the path it was typed for.
   useEffect(() => {
     if (mode !== "edit" || !path || editPath !== path) return
     if (draftText !== editBaseText) {
@@ -1059,7 +1022,6 @@ function SharedFolderPage({ path }: { path: string }) {
     }
   }, [mode, path, editPath, draftText, draftWhy, editBaseVersion, editBaseText])
 
-  // Live updates: refresh automatically when the God or another server changes the folder, without overwriting active edits.
   const prevHomeSigRef = useRef("")
   useEffect(() => {
     if (!home || home.state === "off") return
@@ -1074,8 +1036,6 @@ function SharedFolderPage({ path }: { path: string }) {
     if (isList) {
       fetchList(true)
     } else if (mode === "edit") {
-      // Never overwrite what is being typed, and do not trigger a conflict check while our own save is in flight
-      // (strict save already reports any real change by another writer).
       if (!savingRef.current) {
         const ask = nextAsk()
         conflictCheckAskRef.current = ask
@@ -1088,7 +1048,6 @@ function SharedFolderPage({ path }: { path: string }) {
     }
   }, [home?.state, home?.head, home?.rev, home?.pending, isList, path, mode])
 
-  // Handle all folder socket replies.
   useEffect(() => {
     return onFolder(reply => {
       if (reply.homeFiles && reply.ask === listAskRef.current) {
@@ -1122,7 +1081,6 @@ function SharedFolderPage({ path }: { path: string }) {
           const got = reply.homeFile ?? null
           setFile(got)
           setFileLoading(false)
-          // Check for a recovered unsaved draft from before an accidental reload.
           if (got && mode === "read" && isWritablePath(path)) {
             const saved = readStorage<SavedDraft>(draftKey(path))
             if (saved && saved.text !== got.text) {
@@ -1214,7 +1172,6 @@ function SharedFolderPage({ path }: { path: string }) {
     })
   }, [path, mode, draftText, editBaseText, editBaseVersion, projects])
 
-  // Actions
   const startEdit = (initialText?: string) => {
     const meta = describeFile(path, projects)
     const creatingNew = initialText !== undefined && !file
@@ -1309,7 +1266,6 @@ function SharedFolderPage({ path }: { path: string }) {
     })
     if (!sent) setSaving(false)
     else {
-      // Clear the new-skill draft on server success even if the owner navigated away before the reply.
       const off = onFolder(r => {
         if (r.homeSaved && r.ask === ask) {
           off()
@@ -1393,7 +1349,6 @@ function SharedFolderPage({ path }: { path: string }) {
     order("home.refresh", { ask: nextAsk() })
   }
 
-  // Workspaces that don't yet have workspace instructions.
   const existingWsSlugs = useMemo(
     () => new Set(files.map(f => WS_INST_PATH.exec(f.path)?.[1]).filter(Boolean)),
     [files],
@@ -1403,7 +1358,6 @@ function SharedFolderPage({ path }: { path: string }) {
     [projects, existingWsSlugs],
   )
 
-  // --- List view ---
   if (isList) {
     return <>
       <header className="bar-top">
@@ -1544,7 +1498,6 @@ function SharedFolderPage({ path }: { path: string }) {
     </>
   }
 
-  // --- Single file view (read, edit, or history) ---
   const meta = describeFile(path, projects)
   const isInst = isInstructionsPath(path)
 

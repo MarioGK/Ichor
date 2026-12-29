@@ -2836,8 +2836,6 @@ Internal steps serve Ichor itself. Protected steps stay in their original interf
 
 ## Verify coverage
 
-See [Settings coverage before release](delivery.md#settings-coverage-before-release) for the automatic check and the separate [writer tests](../../deploy/tests/admin-writers.ts) that verify saved changes.
+See [Settings coverage before release](delivery.md#settings-coverage-before-release) for the automatic check.
 
-For quest 131, the independent Flash Angel must check coverage, diagnostic evidence, authorization and unchanged state after inspection and previews. The integrated campaign still needs phone, WebKit, desktop and safe beta checks before claiming the full workflow works.
-
-Run `bun deploy/product-docs.ts --write` to refresh this [generated guide](../../deploy/capability-docs.ts). See the [handbook checks](../../deploy/tests/capability-docs.ts), [independent inventory](../../deploy/tests/capability-audit.ts), [permission and evidence checks](../../deploy/tests/capability-read.ts) and [preview checks](../../deploy/tests/capability-preview.ts).
+Run `bun deploy/product-docs.ts --write` to refresh this [generated guide](../../deploy/capability-docs.ts).

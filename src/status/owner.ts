@@ -1,6 +1,3 @@
-/**
- * Owner-facing quest status handlers per quest state.
- */
 import { isTechnicalHold, REPAIR_READ, REPAIR_RETIREMENT, technicalHoldLine } from "../recovery-hold.ts"
 import { confirmedDelivery } from "../live-proof.ts"
 import { releaseMove } from "../notice.ts"
@@ -246,7 +243,6 @@ export const ownerHandlers: Record<QuestState, OwnerFn> = {
       return { now, next, you: "You have nothing to do.", needs: false, group: "run" }
     }
 
-    // Active repair or join tasks (when all currently running tasks are repair tasks).
     if (activeRepairs.length === running.length) {
       const joining = isJoinRepair(q, activeRepairs)
       const onlyChecks = checking.length === running.length
@@ -264,7 +260,6 @@ export const ownerHandlers: Record<QuestState, OwnerFn> = {
       return { now: SMALL_NOW, next, you: "You have nothing to do.", needs: false, group: "run" }
     }
 
-    // Only helper checks running.
     if (checking.length === running.length) {
       const now = total === 1 && done === 0
         ? "1 task is being checked."
@@ -274,7 +269,6 @@ export const ownerHandlers: Record<QuestState, OwnerFn> = {
       return { now, next, you: "You have nothing to do.", needs: false, group: "run" }
     }
 
-    // Normal building (possibly alongside checks).
     const now = total === 1 && done === 0 && checking.length === 0
       ? "1 task is being built."
       : checking.length > 0

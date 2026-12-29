@@ -1,5 +1,3 @@
-/** Pure file kind detection, plain labels and shared readable shape. Runs in both Bun and the browser. */
-
 export type Kind =
   | "picture"
   | "sound"
@@ -189,14 +187,14 @@ function sniffMedia(b: Uint8Array, said: string, ext: string): { type: string; k
 }
 
 function sniffArchive(b: Uint8Array): boolean {
-  if (bytes(b, 0, 0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c)) return true // 7z
-  if (bytes(b, 0, 0x52, 0x61, 0x72, 0x21, 0x1a, 0x07)) return true // rar
-  if (bytes(b, 0, 0x1f, 0x8b)) return true // gz
-  if (bytes(b, 0, 0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00)) return true // xz
-  if (eq(b, 0, "BZh") && b.length >= 4 && b[3]! >= 0x31 && b[3]! <= 0x39) return true // bz2
-  if (eq(b, 257, "ustar")) return true // tar
-  if (bytes(b, 0, 0x28, 0xb5, 0x2f, 0xfd)) return true // zstd
-  if (bytes(b, 0, 0x04, 0x22, 0x4d, 0x18)) return true // lz4
+  if (bytes(b, 0, 0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c)) return true
+  if (bytes(b, 0, 0x52, 0x61, 0x72, 0x21, 0x1a, 0x07)) return true
+  if (bytes(b, 0, 0x1f, 0x8b)) return true
+  if (bytes(b, 0, 0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00)) return true
+  if (eq(b, 0, "BZh") && b.length >= 4 && b[3]! >= 0x31 && b[3]! <= 0x39) return true
+  if (eq(b, 257, "ustar")) return true
+  if (bytes(b, 0, 0x28, 0xb5, 0x2f, 0xfd)) return true
+  if (bytes(b, 0, 0x04, 0x22, 0x4d, 0x18)) return true
   return false
 }
 
@@ -204,7 +202,6 @@ function decodeUtf16(b: Uint8Array, stream = true): string | undefined {
   if (b.length < 2) return undefined
   let enc: "utf-16le" | "utf-16be"
   if (b[0] === 0xff && b[1] === 0xfe) {
-    // Reject UTF-32LE BOM (FF FE 00 00) as UTF-16
     if (b.length >= 4 && b[2] === 0x00 && b[3] === 0x00) return undefined
     enc = "utf-16le"
   } else if (b[0] === 0xfe && b[1] === 0xff) {
@@ -394,10 +391,10 @@ function sniffSignature(head: Uint8Array, said: string, ext: string, entries?: s
   const media = sniffMedia(head, said, ext)
   if (media) return finish(ext, media.type, media.kind, { headLen: head.length })
 
-  if (bytes(head, 0, 0x7f, 0x45, 0x4c, 0x46)) return finish(ext, OCTET, "program", { headLen: head.length }) // ELF
-  if (bytes(head, 0, 0x4d, 0x5a)) return finish(ext, OCTET, "program", { headLen: head.length }) // MZ
-  if (isMachO(head)) return finish(ext, OCTET, "program", { headLen: head.length }) // Mach-O
-  if (bytes(head, 0, 0xed, 0xab, 0xee, 0xdb)) return finish(ext, OCTET, "program", { headLen: head.length }) // RPM
+  if (bytes(head, 0, 0x7f, 0x45, 0x4c, 0x46)) return finish(ext, OCTET, "program", { headLen: head.length })
+  if (bytes(head, 0, 0x4d, 0x5a)) return finish(ext, OCTET, "program", { headLen: head.length })
+  if (isMachO(head)) return finish(ext, OCTET, "program", { headLen: head.length })
+  if (bytes(head, 0, 0xed, 0xab, 0xee, 0xdb)) return finish(ext, OCTET, "program", { headLen: head.length })
 
   if (bytes(head, 0, 0xd0, 0xcf, 0x11, 0xe0)) {
     if (ext === "msi") return finish(ext, OCTET, "program", { headLen: head.length })
@@ -414,7 +411,6 @@ function sniffSignature(head: Uint8Array, said: string, ext: string, entries?: s
   if (sniffArchive(head)) return finish(ext, OCTET, "archive", { headLen: head.length })
 }
 
-/** Only the isolated reader decodes the entire file. A sniff may end mid-character. */
 export function scriptSource(bytes: Uint8Array, name: string): string | undefined {
   const ext = extOf(name)
   if (sniffSignature(bytes, "", ext)) return undefined

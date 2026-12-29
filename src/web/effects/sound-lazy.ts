@@ -1,7 +1,3 @@
-/**
- * Lazy loader and thin wrappers around `./sound.ts` (930 L Web Audio synth) so the synth
- * stays out of the first-load entry chunk when sound is turned off.
- */
 import { prefs } from "./prefs.ts"
 import type { MomentName, MoveFeel } from "./types.ts"
 
@@ -125,7 +121,6 @@ export async function renderOfflineMoveSound(kind: MoveFeel, volume = 100, sampl
   return m.renderOfflineMoveSound(kind, volume, sampleRate)
 }
 
-// If the owner already enabled sound in localStorage, warm up the synth right away.
 if (typeof window !== "undefined" && prefs().sound) {
   void loadSound().catch(() => {})
 }

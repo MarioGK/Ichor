@@ -13,8 +13,6 @@ export const versionKey = (p: Project, commit: string) => JSON.stringify([p.id, 
 type Version = { response: Going; included: boolean; later?: boolean; older?: string }
 const checking = new Map<string, Promise<Version>>()
 
-/** Share both the request and its fresh Git read. Even an unchanged answer may
- * become verifiable on the next poll, or reach the target branch later. */
 export function releaseVersion(p: Project, commit: string, run = git, cached?: string): Promise<Version> {
   const key = versionKey(p, commit)
   const current = checking.get(key)
@@ -30,8 +28,6 @@ async function readVersion(p: Project, commit: string, run: typeof git, cached?:
   if (!currentTarget(p) || !/^[0-9a-f]{7,64}$/.test(running) || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit))
     return { response, included: false }
   if (running === cached) return { response, included: false, older: running }
-  // Resolve object ids only. A branch named like a hash or two matching
-  // abbreviations must never stand in for the version the host reported.
   const g = await run(p, `c=$(git rev-parse --disambiguate="$RUN")
 [ "$(git cat-file -t "$c")" = commit ] || exit 0
 if git merge-base --is-ancestor "$COMMIT" "$c" &&

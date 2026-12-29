@@ -1,8 +1,3 @@
-/**
- * Lightweight hosts for the full-screen Picture viewer and Mark drawing surface.
- * React at once with a quiet loading state, load the real chunks on demand via import(),
- * and show a plain sentence with "Try again" if a chunk fails or times out.
- */
 import { Button } from "./game/kit.tsx"
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { Icon } from "./icons.tsx"
@@ -102,7 +97,6 @@ function MediaChunkShell({
   )
 }
 
-/** Lazy host mounted once in App to display any picture opened via openPicture(). */
 export function Pictures() {
   const current = useSyncExternalStore(subscribePicture, openedPicture, () => null)
   const [mod, setMod] = useState<PictureModule | undefined>(() => getLoadedPicture())
@@ -140,7 +134,6 @@ export function Pictures() {
   return <MediaChunkShell kind="picture" name={current.name} failed={failed} onRetry={retry} onClose={closePicture} />
 }
 
-/** Lazy host for Mark (used by Tray and Picture) that reacts at once and retries cleanly on chunk failure. */
 export function MarkHost(props: MarkProps) {
   const [mod, setMod] = useState<MarkModule | undefined>(() => getLoadedMark())
   const [failed, setFailed] = useState(false)

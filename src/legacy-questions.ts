@@ -4,7 +4,6 @@ import type { Quest, Question, Run } from "./types.ts"
 
 type LegacyQuestion = Question & { hold?: number; settleRun?: Run }
 
-/** Discard the old automatic turns, even on ended quests. Never stop the asking agent. */
 export function releaseLegacyQuestions(q: Quest): Quest {
   const questions = q.questions as LegacyQuestion[] | undefined
   if (!questions?.some(x => "hold" in x || "settleRun" in x)) return q

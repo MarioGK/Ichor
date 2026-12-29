@@ -17,7 +17,6 @@ function timestamp(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 8_640_000_000_000_000
 }
 
-/** Copy only validated fields. Ownership is always relative to the signed-in reader. */
 export function readQuestFilters(value: unknown): QuestFilters | undefined {
   if (!record(value)) return
   const filters: QuestFilters = {}
@@ -59,7 +58,6 @@ function lastWeek(now: Date) {
   return { from: monday.setHours(0, 0, 0, 0), until }
 }
 
-// Leave palette moves and quoted searches on the ordinary search path.
 const command = /^(?:[/>!]|(?:pause|resume|unpause|go|approve|start|push|ship|live|retry|again|try again|anyway|stop|cancel|abort|open|jump|use)\s)/i
 
 export function parseQuestSearch(raw: string, now = new Date()): QuestSearch | undefined {
@@ -79,7 +77,6 @@ export function parseQuestSearch(raw: string, now = new Date()): QuestSearch | u
     const next = lower[i + 1]
     const start = i
     if (word === "my" || word === "mine" || word === "others" || word === "others’" || word === "others'") {
-      // In "my notes about delivered quests", "my" belongs to the keywords.
       if (word === "my" && next && !/^(quests?|delivered|working|stopped|last|with|without|others)$/.test(next)) {
         text.push(words[i]!)
         continue

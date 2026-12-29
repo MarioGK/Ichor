@@ -1,14 +1,9 @@
-/**
- * Each quest has its own group of threads in T3 Code, over all servers: Leader, builders, checks and the Angel.
- * Agents get a self-grouping prompt. Reviews also use the worker MCP connection independently of the model.
- */
 import { createHash } from "node:crypto"
 import { all } from "./store.ts"
 import type { Project, Quest, Run } from "./types.ts"
 import { chooseFor } from "./web/game/sigil/catalogue.ts"
 import type { SubjectId } from "./web/game/sigil/quest.ts"
 
-/** The names of lucide.dev for the subjects of the quest pictures. */
 const ICONS: Record<SubjectId, string> = {
   map: "map", voice: "mic", key: "key-round", lens: "search", scroll: "scroll-text", gate: "door-open", bell: "bell", mirror: "refresh-cw", crown: "crown", anvil: "anvil",
   slate: "smartphone", eye: "eye", chain: "link", vault: "folder", hourglass: "hourglass", blade: "sword", server: "server", mask: "venetian-mask", chronicle: "archive", banner: "image",
@@ -22,7 +17,6 @@ const ICONS: Record<SubjectId, string> = {
   badge: "badge-check", purse: "wallet", receipt: "receipt", gem: "gem", deed: "file-text", bar: "piggy-bank", dice: "dices", pawn: "gamepad-2", trophy: "trophy", owl: "graduation-cap",
   maze: "puzzle", kite: "wind", harp: "guitar", deck: "layers", roof: "house", bed: "bed", bowl: "utensils", leaf: "leaf", drop: "droplet", sun: "sun", pill: "pill",
 }
-/** What a title says plainly goes first. Words are matched from their beginning. */
 const WORDS: [RegExp, string][] = [
   [/\b(urgent|dringend|urgente)/i, "siren"], [/\b(quota|limit|credit|money|cost|price|billing)/i, "coins"], [/\b(estimate|eta\b|how long|time left)/i, "hourglass"],
   [/\b(schedule|routine|calendar|every day|nightly)/i, "calendar-clock"], [/\b(cite|quote|quotation|reply|replies|passage)/i, "quote"], [/\b(icon|sigil|symbol|logo)/i, "shapes"],
@@ -33,11 +27,9 @@ const WORDS: [RegExp, string][] = [
   [/\b(inside|everything|transparen|overview|glance)/i, "eye"], [/\b(member|people|person|guest|team|invite|room)/i, "users"], [/\b(key|login|sign[ -]?in|password|token|access)/i, "key-round"], [/\b(test|check|proof|prove|review|angel|judge)/i, "badge-check"],
   [/\b(search|find)/i, "search"], [/\b(file|files|folder|attach|upload|document)/i, "folder"], [/\b(notif|push|alert|remind)/i, "bell"], [/\b(sound|voice|music|audio|speak)/i, "audio-lines"], [/\b(map|atlas|page|board|menu|design|look)/i, "layout-grid"],
 ]
-/** Ordered so that quests beside each other look different. */
 const COLORS = ["red", "sky", "amber", "violet", "emerald", "pink", "blue", "orange", "teal", "purple", "lime", "rose", "cyan", "yellow", "indigo", "green", "fuchsia"] as const
 
 export type Group = { id: string; name: string; icon: { kind: "lucide"; name: string; color: string } }
-/** The same for every thread of a quest on every server, because it comes only from the quest. */
 export function groupOf(q: Pick<Quest, "id" | "n" | "title">): Group {
   const h = createHash("sha256").update(`ichor quest ${q.id}`).digest("hex")
   const title = q.title.replace(/\s+/g, " ").trim(), name = `#${q.n} ${title}`
@@ -49,7 +41,6 @@ export function groupOf(q: Pick<Quest, "id" | "n" | "title">): Group {
   }
 }
 
-/** What stands before the message of a new thread, when its title says that it works for a quest. */
 export function groupLine(p: Pick<Project, "id">, title: string): string {
   const n = Number(title.match(/^\[Q(\d+)\]/)?.[1])
   const q = n ? all("quest").find(q => q.n === n && q.project === p.id) : undefined
@@ -57,7 +48,6 @@ export function groupLine(p: Pick<Project, "id">, title: string): string {
   return `First of all, once: call T3 Code's tool t3_thread_group with ${JSON.stringify({ action: "group", group: groupOf(q) })} (search for the tool when it is not loaded). When there is no such tool or it refuses, go on without it. Say nothing about this.\n\n`
 }
 
-// One outstanding check per review thread. A failed worker call can retry on a later review poll.
 const checks = new Map<string, number>()
 export function ensureReviewGroup(q: Quest, r: Run, submit: (request: Record<string, unknown>) => Promise<{ ok: boolean }>) {
   const key = JSON.stringify([q.project, q.id, r.server, r.thread])

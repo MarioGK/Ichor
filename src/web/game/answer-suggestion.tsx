@@ -11,9 +11,6 @@ export function suggestedDraft(current: string, suggestion: AnswerSuggestion, si
 
 type SuggestionAction = "insert" | "clear" | "select"
 
-// Undo our own append, including the separator. After a view change the
-// draft may contain the same words, but we cannot prove who wrote them.
-// Offer selection in that case so only the person can replace those words.
 export function suggestionEdit(current: string, suggestion: AnswerSuggestion, inserted?: string, singleLine = false) {
   const suffix = (singleLine ? " " : "\n") + suggestion.text
   const clear = current === suggestion.text || (current === inserted && current.endsWith(suffix))
@@ -22,8 +19,6 @@ export function suggestionEdit(current: string, suggestion: AnswerSuggestion, in
   return { text, action, start: clear ? text.length : text.length - suggestion.text.length }
 }
 
-// Only mounted answer fields need undo state. Scope it to the exact request
-// and keep each written part independent without saving another draft.
 export function useSuggestionEdits(identity: string | undefined) {
   const inserted = useMemo(() => new Map<string, string>(), [identity])
   return (id: string, current: string, suggestion: AnswerSuggestion, singleLine = false) => {
@@ -41,7 +36,6 @@ export function useSuggestionEdits(identity: string | undefined) {
   }
 }
 
-// Called only on the answer field. Shift can change the printed key, so match its physical code.
 export function useSuggestionKey(e: KeyboardEvent, onUse: () => void, disabled: boolean): boolean {
   if (disabled || e.defaultPrevented || e.repeat || e.nativeEvent.isComposing || e.keyCode === 229 ||
     e.code !== "Period" || !e.shiftKey || e.ctrlKey === e.metaKey || e.altKey || e.getModifierState("AltGraph")) return false

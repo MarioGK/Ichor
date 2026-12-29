@@ -1,7 +1,3 @@
-/**
- * The way of a quest: a Leader claims it, plans, a party works, a judge tries it, and then it is on the main branch.
- * Every step is stored before the next one, so a restart goes on where it was. No code and no model runs here.
- */
 import { watchCleanup } from "./engine/cleanup-wake.ts"
 import { closeQuestions } from "./ask.ts"
 import { due, sweepOld } from "./cleanup.ts"
@@ -64,7 +60,6 @@ export { tellChat } from "./waits.ts"
 export { buildsOnNumbers } from "./first.ts"
 
 if (!automationPaused) listen(change => {
-  // The first tick replays saved quests once private reports and chat history are loaded.
   if (!initialSnapshotReady) return
   if (change.kind === "quest" && "doc" in change) reportQuest(change.doc)
 })
@@ -82,11 +77,8 @@ async function step(q: Kept) {
   if (q.state === "working") return working(p, q)
   if (q.state === "judging") return judging(p, q)
   if (q.state === "going") return going(p, q)
-  // A paused quest starts nothing, but what runs may still finish.
   if (q.state === "paused") for (const t of tasksOf(q)) if (t.state === "running") startTask(q.id, t.id)
 }
-
-// --- The engine ---
 
 export const busy = new Set<string>()
 let engineHalted = false
@@ -95,18 +87,15 @@ const retryWakes = new Map<string, () => void>()
 const rerun = new Map<string, () => void>()
 export const fails = new Map<string, { n: number; until: number }>()
 
-/** Stops launching new engine steps during a graceful deploy restart. */
 export function haltEngine() {
   engineHalted = true
   stopCleanup?.()
   retryWakes.clear()
   rerun.clear()
 }
-/** Waits briefly for in-flight God/quest steps to reach their next persisted checkpoint before exit. */
 export async function drainEngine(ms = 5_000) {
   for (const end = Date.now() + ms; busy.size > 0 && Date.now() < end;) await Bun.sleep(25)
 }
-/** One step at a time for each thing, and longer pauses after each error. Persists counts when `x` is a store; `x` may also set the pauses. */
 export function once(key: string, f: () => unknown, failed: (why: string, n: number) => void, x?: FailStore | ((n: number) => number)) {
   if (engineHalted) return
   const failStore = typeof x === "function" ? undefined : x, delay = typeof x === "function" ? x : failBackoffMs
@@ -147,7 +136,6 @@ const runQuest = (id: string) => once(`quest ${id}`, () => {
   else if (cur) stuck(cur, why, "error", { stepFails: undefined })
 }, questFailStore(id, "stepFails"))
 
-/** Re-checks an in-flight quest once its current step finishes, without bypassing admission or waking peers. */
 export function rerunQuestIfBusy(id: string) {
   if (engineHalted) return
   const key = `quest ${id}`
@@ -158,8 +146,6 @@ export function wakeQuest(id: string) {
   const key = `quest ${id}`
   if (busy.has(key)) rerun.set(key, () => runQuest(id))
   else runQuest(id)
-  // A direct wake can release shared capacity between ticks. Give other
-  // working quests the same admission and preparation path in this round.
   if (get("quest", id)?.state === "working") {
     const waiting = new Set(all("task").filter(t => t.state === "waiting").map(t => t.quest))
     for (const peer of waiting) {
@@ -169,8 +155,6 @@ export function wakeQuest(id: string) {
   }
 }
 
-// A tick while the old step still owns the task would lose its admission turn.
-// Keep this separate from pending thread messages in rerun.
 export function wakeAfterRetry(taskId: string, ready: () => boolean) {
   if (engineHalted) return
   const key = `task ${taskId}`
@@ -187,7 +171,6 @@ export function wakeTask(questId: string, taskId: string) {
   else startTask(questId, taskId)
 }
 
-/** A server that could not start work gets a small check from time to time, and new work as soon as that passes. */
 function illTick() {
   for (const { server, project } of illDue()) {
     const p = get("project", project)
@@ -196,7 +179,6 @@ function illTick() {
   }
 }
 
-/** The event path and the ordinary tick share a single closure and failure budget. */
 export function dispatchEnd(q: Kept) {
   const key = `end ${q.id}`
   const current = () => {
@@ -247,8 +229,6 @@ export function tick() {
     const q = byId.get(id)
     if (q) ordered.push(q)
   }
-  // Only exchange positions of ordinary starts. Keep the fast lane and the
-  // relative order of ongoing reviews, releases and cleanup untouched.
   const pending = new Set(starts.filter(q => byId.has(q.id)).map(q => q.id))
   const ranked = [...pending].map(id => byId.get(id)!)
   let next = 0
@@ -267,7 +247,6 @@ export function tick() {
     q = releaseLegacyQuestions(q) as Kept
     if (get("project", q.project)?.archived) continue
     q = governScope(q)
-    // Do this synchronously, before the independent landing and shared test queues run.
     if (q.reviewOnly !== false && !["delivered", "stopped", "stuck"].includes(q.state)) {
       const tasks = tasksOf(q)
       const reviewOnly = reviewDecision(q, tasks)
@@ -278,14 +257,12 @@ export function tick() {
     const undo = q.undo?.state
     if (undo === "looking" || undo === "taking" || undo === "bringing") {
       undoTick(q)
-      // While Git takes it out or brings it back, its branches and folders are not cleared away.
       if (undo !== "looking") continue
     }
     if (q.state === "delivered" || q.state === "stopped") {
       if ((q.questions ?? []).some(x => x.state === "open")) {
         closeQuestions(q, q.state === "delivered" ? "The quest is delivered." : "The quest was stopped.")
       }
-      // After many tries it is left as it is, and the conversation is told once.
       if (!q.cleaned) {
         dispatchEnd(q)
       }
@@ -321,7 +298,6 @@ export function tick() {
     }
   }
   for (const id of landWaits.keys()) if (get("project", id)?.archived) landWaits.delete(id)
-  // What is nearest to going live comes first in the workshop.
   const open = all("project").filter(p => !p.archived)
   for (const p of open) turnTick(p)
   for (const p of open) landTick(p)

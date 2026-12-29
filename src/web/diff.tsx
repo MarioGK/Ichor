@@ -1,7 +1,3 @@
-/**
- * Lazy-loaded diff components backed by @pierre/diffs (no editing, no WebAssembly, no external fetches).
- * Import this module only through ./diff-lazy.tsx so the first page stays light.
- */
 import {
   i18n,
   parsePatchFiles,
@@ -44,41 +40,24 @@ export type LoadDiffFilesResult =
 export type LoadDiffFiles = (fileDiff: FileDiffMetadata) => Promise<LoadDiffFilesResult>
 
 export type DiffFileProps = {
-  /** Raw unified or git diff text for one file. */
   patch?: string
-  /** Pre-parsed file diff metadata (takes precedence over patch). */
   fileDiff?: FileDiffMetadata
-  /** Optional display filename override. */
   name?: string
-  /** Unified or side-by-side layout. */
   style?: "unified" | "split"
-  /** Wrap long lines instead of scrolling horizontally. */
   wrap?: boolean
-  /** Start folded to the file header. */
   folded?: boolean
-  /** Loads both full texts when the person asks to open folded unchanged lines. */
   loadFiles?: LoadDiffFiles
-  /** Highlighted line number (addition side) or explicit line range. */
   markedLine?: number | SelectedLineRange | null
-  /** Increment to scroll the marked line into view (including inside virtualized files). */
   scrollToMarked?: number
-  /** Enable interactive line-number selection (mouse, touch, keyboard). */
   enableLineSelection?: boolean
-  /** Fires when the user finishes selecting a line or range of line numbers. */
   onLineSelectionEnd?: (range: SelectedLineRange | null) => void
-  /** Show the file header bar (defaults to true). */
   header?: boolean
-  /** Show line numbers (defaults to true). */
   lineNumbers?: boolean
-  /** Show every unchanged line when full file text is available. */
   expandUnchanged?: boolean
-  /** Optional slots for caller-provided header buttons (e.g. copy path, fold). */
   renderHeaderPrefix?: (fileDiff: FileDiffMetadata) => ReactNode
   renderHeaderMetadata?: (fileDiff: FileDiffMetadata) => ReactNode
   renderCustomHeader?: (fileDiff: FileDiffMetadata) => ReactNode
-  /** Optional explicit scroll container for virtualization. */
   scrollContainer?: HTMLElement | null
-  /** Attach a virtualizer when not already inside a DiffList (defaults to true). */
   virtualize?: boolean
   className?: string
 }
@@ -93,7 +72,6 @@ export type DiffListItem = {
   scrollToMarked?: number
   header?: boolean
   loadFiles?: LoadDiffFiles
-  /** Rendered instead of a diff when a file has no text patch (e.g. binary or image). */
   fallback?: ReactNode
   renderHeaderPrefix?: (fileDiff: FileDiffMetadata) => ReactNode
   renderHeaderMetadata?: (fileDiff: FileDiffMetadata) => ReactNode
@@ -112,24 +90,14 @@ export type DiffListProps = {
 }
 
 export type DiffBlockProps = {
-  /** Contents of a ```diff fenced block (full patch, bare hunk, or +/- lines). */
   text: string
-  /** Optional language hint for headerless snippets. */
   lang?: string
   wrap?: boolean
   className?: string
 }
 
-// --- One-time library setup: Ichor themes, plain-word i18n, and extension map ---
-
 const ICHOR_THEMES = { dark: "ichor-dark", light: "ichor-light" } as const
 
-/**
- * Dark and light TextMate themes drawn from Ichor's style.css palette
- * (--plate, --raise, --text, --dim, --blood, --bright, --done, --ask, --hist-*).
- * Every token colour keeps >= 4.5:1 WCAG contrast on normal, added, deleted,
- * changed-word, and marked-line surfaces.
- */
 const ICHOR_DARK_THEME = {
   name: "ichor-dark",
   type: "dark" as const,
@@ -212,7 +180,6 @@ function ensureInit() {
   })
 }
 
-/** Use the same local grammars and colours for code fences as for Changes. */
 export async function highlightFence(code: string, language: string) {
   ensureInit()
   const theme = ICHOR_THEMES.dark
@@ -232,11 +199,8 @@ const SHADOW_CSS = [
   `@media (max-width: 759px), (pointer: coarse) { [data-interactive-line-numbers] [data-column-number] { min-width: 44px; padding-inline: 8px; } }`,
 ].join("\n")
 
-// --- Single shared worker pool (<= 2 workers, torn down when last diff unmounts) ---
-
 let workerUrl = DIFF_WORKER_URL
 
-/** Overrides the worker URL (used by tests to verify graceful fallback when a worker cannot start). */
 export function setDiffWorkerUrl(url: string) {
   workerUrl = url
 }
@@ -250,7 +214,6 @@ const POOL_OPTIONS: WorkerPoolOptions = {
   workerFactory: () => new Worker(workerUrl, { type: "module" }),
   poolSize: defaultPoolSize(),
   onWorkerError(event) {
-    // Keep console clean and let @pierre/diffs fall back to main-thread shiki-js highlighting.
     if (typeof event?.preventDefault === "function") event.preventDefault()
   },
 }
@@ -272,8 +235,6 @@ function DiffPool({ children }: { children: ReactNode }) {
     </WorkerPoolContextProvider>
   )
 }
-
-// --- Scroll container detection and virtualization ---
 
 function findScrollRoot(el: HTMLElement): HTMLElement | Document {
   let cur: HTMLElement | null = el.parentElement
@@ -321,8 +282,6 @@ function ScrollVirtualizer({
   )
 }
 
-// --- Safe patch parsing and language normalization ---
-
 function safeLang(lang: string | undefined, fileName: string): SupportedLanguages {
   const candidate = lang ?? getFiletypeFromFileName(fileName)
   return isSupportedDiffLang(candidate) ? (candidate as SupportedLanguages) : "text"
@@ -367,14 +326,12 @@ function parseDiffBlock(text: string, lang?: string): ParsedBlock | null {
   if (!trimmed) return null
   const lines = trimmed.split("\n")
 
-  // Bare unified hunk(s) starting with @@ -a,b +c,d @@ without --- / +++ headers.
   if (lines[0]?.startsWith("@@ ")) {
     const withHeader = `--- a/patch\n+++ b/patch\n${trimmed}\n`
     const hunkFiles = parseSafePatch(withHeader, undefined, lang)
     if (hunkFiles) return { files: hunkFiles, syntheticHeader: true, syntheticLines: false }
   }
 
-  // Headerless + / - / space context snippet.
   let hasChange = false
   let oldCount = 0
   let newCount = 0
@@ -445,8 +402,6 @@ function PlainFallback({ text, wrap, className }: { text: string; wrap?: boolean
   )
 }
 
-// --- Public components ---
-
 function estimateMarkedRow(file: FileDiffMetadata, range: SelectedLineRange, style: "unified" | "split"): number | null {
   const target = range.start
   const isDel = range.side === "deletions"
@@ -511,7 +466,6 @@ function DiffFileInner({
   onLineSelEndRef.current = onLineSelectionEnd
   const kbdAnchorRef = useRef<{ line: number; side: "deletions" | "additions" } | null>(null)
 
-  // Keep parsed FileDiffMetadata identity stable so loadDiffFiles hydration persists across re-renders.
   const parsed = useMemo(() => {
     if (providedDiff) {
       const targetLang = safeLang(providedDiff.lang, name ?? providedDiff.name)
@@ -551,7 +505,6 @@ function DiffFileInner({
 
   const selectedLines = useMemo(() => toSelectedLines(markedLine), [markedLine])
 
-  // Keyboard line-number selection (roving tabindex + ArrowUp/Down + Enter/Space + Shift+Arrow range).
   useEffect(() => {
     if (!enableLineSelection || folded || !lineNumbers || !parsed || !wrapRef.current) return
     let disposed = false
@@ -582,7 +535,6 @@ function DiffFileInner({
       for (let i = 0; i < nums.length; i++) {
         const el = nums[i]!
         const want = el === preferred ? 0 : -1
-        // Without the attribute it cannot take the focus at all, although the property says -1 already.
         if (el.getAttribute("tabindex") !== String(want)) el.tabIndex = want
       }
     }

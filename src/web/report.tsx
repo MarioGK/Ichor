@@ -1,4 +1,3 @@
-/** What a quest that only looked found: the short answer first, then the report, and a quest for each thing it suggests. */
 import { memo } from "react"
 import type { Report } from "../types.ts"
 import { Button } from "./game/kit.tsx"
@@ -13,10 +12,8 @@ export const ReportView = memo(function ReportView({ quest, folds, report, canAc
   quest: string
   folds?: ReportFolds
   report: Report
-  /** Only the owner, in a workspace that runs, may make quests of the suggestions. */
   canAct: boolean
   tell: (what: string, text?: string) => boolean
-  /** Where the quest with this number is shown. */
   linkOf?: (n: number) => string | undefined
   cite?: { "data-cite"?: string }
 }) {

@@ -1,7 +1,6 @@
 import { isSeen, observeEta } from "./eta-observation.ts"
 import { resolveQuest } from "./quest-ref.ts"
 
-// Even fully escaped JSON fits. Count actual bytes for requests without a length.
 const limit = 4096
 const empty = (status: number) => new Response(null, { status })
 
@@ -24,7 +23,6 @@ export async function etaSeen(r: Request, source: "page" | "cli" | "api", projec
   } catch { return empty(400) }
   if (!isSeen(body)) return empty(400)
 
-  // apiPost resolves a name to its first match. Require the same unambiguous scope as quest reads.
   const params = new URL(r.url).searchParams
   if (params.has("project")) {
     const q = resolveQuest(body.quest, params)

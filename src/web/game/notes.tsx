@@ -1,7 +1,3 @@
-/**
- * Shared notes list & composer for quest details and History ("Notes without a quest"),
- * plus pure helpers for partitioning stored notes and resolving old Tavern links.
- */
 import { memo, useEffect, useMemo, useRef, useState, type FormEvent } from "react"
 import { sends } from "../device.ts"
 import { levelOf } from "../../level.ts"
@@ -33,15 +29,12 @@ injectStyleOnce("notes", notesCss)
 export { historyNotes, questNotes, resolveNoteRoute, sortNotesNewestFirst }
 export const NOTES_PAGE = 20
 
-/** Plain user-facing wording: the owner renamed the Judge to the Angel. */
 function sayAngel(s: string): string {
   return s
     .replace(/\bTrial by the Judge\b/gi, "With the Angel")
     .replace(/\bthe Judge\b/g, "the Angel")
     .replace(/\bJudge\b/g, "Angel")
 }
-
-// --- Unsent draft persistence per signed-in reader & workspace (survives fold close, navigation, reload) ---
 
 export type NoteDraftOptions = string | KeptTextOptions
 
@@ -63,8 +56,6 @@ export function writeNoteDraft(projectId: string, text: string, opts?: NoteDraft
 export function clearNoteDraft(projectId: string, opts?: NoteDraftOptions): void {
   clearKeptText(noteFieldOf(projectId), noteDraftOpts(projectId, opts))
 }
-
-// --- Shared Notes List ---
 
 export type NotesListProps = {
   entries: readonly Tavern[]
@@ -224,8 +215,6 @@ export const NotesList = memo(function NotesList({
   )
 })
 
-// --- Shared Note Composer (for History "Notes without a quest", hidden when archived) ---
-
 export type NoteComposerProps = {
   projectId: string
   archived?: boolean
@@ -266,7 +255,6 @@ export function NoteComposer(props: NoteComposerProps) {
     pendingRef.current = undefined
   }, [scopeKey])
 
-  // Reset transient send/error state immediately whenever the reader, revocation state, or workspace changes.
   if (prevScope !== scopeKey) {
     setPrevScope(scopeKey)
     if (sending) setSending(false)
@@ -322,7 +310,6 @@ export function NoteComposer(props: NoteComposerProps) {
           }
         } else if (stillCurrent) {
           if (a.offline) {
-            // Keep draft and clientId so retrying after a half-open drop never duplicates or loses text.
             setStatus("Connection lost. Your note is kept — tap Write to retry.")
           } else {
             pendingRef.current = undefined

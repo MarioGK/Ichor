@@ -1,6 +1,3 @@
-/**
- * Stream entry renderer and live Speaking rows for ChatView.
- */
 import { Fragment, memo, type ComponentType, type KeyboardEvent, type RefObject } from "react"
 import type { Media, Message as MessageDoc, Project, Quest, ReplyRef, Routine, Task, Todo, User } from "../../../types.ts"
 import { FreshLine } from "../../fresh.tsx"
@@ -29,7 +26,6 @@ function cachedAgentHref(projectId: string, questId: string) {
   return fn
 }
 
-/** The God's answer while it is written. It looks like the finished message, which takes its place. */
 export const Speaking = memo(function Speaking({
   project,
   users,

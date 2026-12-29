@@ -1,6 +1,3 @@
-/**
- * CSV/TSV delimited table reader and plain text/code/HTML/SVG reader.
- */
 import type { Kind, Readable } from "../kinds.ts"
 import {
   capText,

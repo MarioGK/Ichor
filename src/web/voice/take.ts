@@ -1,11 +1,3 @@
-/**
- * Browser voice recording and transcription engine.
- * Manages one active recording at a time across the page, cuts speech at pauses,
- * sends 16 kHz mono WAV pieces to POST /voice (max 2 in flight, in-order display,
- * one early preview for the first words, retry with backoff), waits out a used-up quota and
- * joins the waiting pieces meanwhile, keeps raw sound in IndexedDB every second,
- * resumes unfinished takes after reload, and cleans up all browser resources on exit.
- */
 import { useEffect, useSyncExternalStore } from "react"
 import { ensureLoaded, undo } from "./take/resume.ts"
 import { drop, markTextHandled, startSession, stop, taken } from "./take/session.ts"
@@ -15,7 +7,6 @@ import type { Target, Voice, VoicePart } from "./take/types.ts"
 export type { Target, Voice, VoicePart }
 export { drop, markTextHandled, stop, taken, undo }
 
-// Request microphone with speech processing enabled (kept solely in this file per voice-message test).
 async function requestMic(): Promise<MediaStream> {
   try {
     return await navigator.mediaDevices.getUserMedia({

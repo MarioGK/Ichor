@@ -1,4 +1,3 @@
-/** Pure per-model task history from stored quests and tasks. Runs in the browser and on the server. */
 import { inferCause } from "./history.ts"
 import { duration, taskHistory } from "./model-attempts.ts"
 import { splitModel } from "./model-words.ts"
@@ -54,7 +53,6 @@ function delivery(q: Quest) {
   return q.events?.findLast(e => e.what === "delivered" && Number.isFinite(e.at))?.at ?? -Infinity
 }
 
-// Leaving the fast lane discards its tasks and starts numbering again.
 export function taskEvents(q: Quest) {
   const events = q.events ?? []
   const reset = events.findLastIndex(e => e.what === "large")
@@ -137,7 +135,6 @@ function everyday(q: Quest, tasks: Task[], histories: Map<number, History>): Eve
   const missing = missingTask || histories.size !== tasks.filter(isWork).length || histories.size - 1 < repairs
     || all.some(h => h.missing || !h.attempts.length)
   const complete = !interrupted && !missing && all.every(h => h.complete)
-  // Missing times must never become zero-length turns in a comparison.
   const firstMs = initial ? duration(initial) : undefined
   const totalMs = missing ? NaN : all.flatMap(h => h.attempts).reduce((sum, a) => sum + (duration(a) ?? NaN), 0)
   return { quest: q.id, model: initial?.model ?? "", firstMs: firstMs ?? NaN, totalMs, complete }
@@ -173,7 +170,6 @@ export function recentModelHistory(quests: readonly Quest[], tasks: readonly Tas
   return report
 }
 
-/** Existing workspace sentences use the originating model's own non-excused minutes. */
 export function modelHistory(
   quests: readonly Quest[],
   tasks: readonly Task[],
@@ -221,7 +217,6 @@ function aboutMinutes(m: number): string {
   return rounded === 1 ? "1 minute" : `${rounded} minutes`
 }
 
-/** Plain summary sentence for a model's workspace history, or undefined with fewer than 10 tasks. */
 export function historyLine(h: ModelStats | undefined): string | undefined {
   if (!h || !h.enough || h.tasks < MIN_TASKS) return undefined
   if (!Number.isFinite(h.medianMinutes)) return `In this workspace ${h.firstTry} of ${h.tasks} tasks passed at the first try.`

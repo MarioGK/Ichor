@@ -1,4 +1,3 @@
-/** Only Ichor's standalone question probe may borrow the workshop's T3 runtime. */
 import { agentRuntime } from "./agent-workshop.ts"
 import { repoOf } from "./github.ts"
 import type { Project } from "./types.ts"
@@ -25,10 +24,6 @@ export function agentProof(p: Project, command?: string) {
 
 export const agentWait = { wait: "The T3 Code runtime is unavailable for the agent proof.", cause: "room" } as const
 
-// Resolve outside both fake homes. The probe forwards only PATH and T3CODE_HOME
-// to its child. Both src/t3.ts and rawShow/removeTempProject reset T3 to 't3'
-// and run bash -lc. Skip host profiles in that private launcher so neither HOME
-// nor PATH can be reset by /etc/profile.
 export const agentSetup = `
 runtime() (
   set -e
@@ -85,8 +80,6 @@ keep=("HOME=$hd" "ICHOR_HOME=$hd/ichor" "TMPDIR=$hd/tmp" "PATH=$hd/bin:$PATH"
       "GIT_CONFIG_NOSYSTEM=1" "GIT_CONFIG_GLOBAL=/dev/null" "T3CODE_HOME=\${paths[0]}" "T3=\${paths[1]}")
 `
 
-// Collect verdicts before either output cap. Keep the order of the repeated
-// Case 2 lines so each provider has to prove delivery itself.
 export const agentFinish = `
 resolve_agent
 if [[ "$resolved" != "\${paths[0]}"$'\\n'"\${paths[1]}" ]]; then echo '@agent-unavailable'; exit 0; fi
@@ -111,8 +104,6 @@ printf '@agent '; base64 < "$hf" | tr -d '\\n'; echo
 const providers = ["antigravity/gemini-helium", "opencode/opencode-go/deepseek-v4.1-flash", "codex/gpt-6.2-sol"]
 type Probe = NonNullable<ReturnType<typeof agentProof>>
 
-/** Every unsuccessful attempt must have a provider error of its own. A retry
- * that reaches an assertion, or another failed check, is still a product failure. */
 export function providerWait(probe: Probe, evidence: string) {
   const blocked = new Map<string, Set<string>>()
   const unavailable = new Set<string>()
@@ -147,7 +138,6 @@ export function agentFailure(probe: Probe, evidence: string, unavailable = new S
     if (/[12]/.test(probe.cases)) expected.push(routed("Case 1"))
     if (probe.cases.includes("2")) expected.push(delivery)
   }
-  // Case 3 prints the observation instead of a PROVEN line.
   if (probe.cases.includes("3") && !unavailable.has("Case 3")) {
     const seen = lines.some(l => l.startsWith("t3.send succeeded!") || /^t3\.send threw an error: .*waiting on 2 questions/.test(l))
     if (!seen) return "Missing Case 3 observation."

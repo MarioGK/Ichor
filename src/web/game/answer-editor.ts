@@ -5,8 +5,6 @@ import { liveSnapshot, onLive, type State } from "../live.ts"
 const inactive = () => false
 const idle = () => () => {}
 
-/** Keep the request the person actually saw. A blur (including the keyboard
- * closing or dictation starting) says nothing about their intent to leave. */
 export function useAnswerEditor<T>(key: string, props: T) {
   const held = useRef<{ key: string; root: HTMLElement; props: T } | undefined>(undefined)
   const owns = () => !!held.current && activeAnswer()?.root === held.current.root
@@ -29,7 +27,6 @@ export function useAnswerEditor<T>(key: string, props: T) {
       if (e.target instanceof Element && !root.contains(e.target) && !sameImpactToggle(e.target) &&
         e.target.closest("button,a,input,textarea,select,summary,[role=tab],[contenteditable=true]")) finish()
     }
-    // Wait for the tap to land before releasing queued layout changes.
     function tab(e: KeyboardEvent) {
       if (e.key !== "Tab") return
       setTimeout(() => {

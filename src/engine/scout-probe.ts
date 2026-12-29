@@ -1,7 +1,5 @@
 import { ORIGIN } from "../park.ts"
 
-// An absent listing alone cannot exclude a launch that was renamed or deleted.
-// Read the original worker's Git and T3 evidence without fetching or refreshing its index.
 export const scoutProbe = `set -eo pipefail
 cd "$HOME/ichor/projects/$ID"
 [ -d .git ]

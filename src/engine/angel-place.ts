@@ -22,7 +22,6 @@ function checkServer(p: Project, s: Server | undefined, model: string, quest?: s
   if (!s.load || (s.load.online && !usable(s.load, Date.now()))) return wait(`${who === "beta" ? "Beta" : who} is being measured.`)
   if (!s.load.online) return wait(`${who === "beta" ? "Beta" : who} does not answer right now.`)
   if (!room(s, quest)) return wait(`${who === "beta" ? "Beta" : who} is full right now.`)
-  // A Seraph makes a review faster. The last place stays for who could not begin at all without it.
   if (spare) {
     const c = crowd(s.id, quest, s.load)
     if (!room(s, undefined, { ...c, agents: c.agents + 1, fresh: c.fresh + 1, memoryPending: c.memoryPending + 1 })) return wait(`${who === "beta" ? "Beta" : who} has only one place left.`)
@@ -39,7 +38,6 @@ function checkServer(p: Project, s: Server | undefined, model: string, quest?: s
   return s
 }
 
-/** Owned workers with room come first so Gods keep beta-gods free; beta-gods stays available as fallback. */
 function readyServers(p: Project, model: string, quest?: string, exclude?: ReadonlySet<string>, spare?: boolean): { ready: Server[]; fallback: Wait } {
   const owned = all("server")
     .filter(s => !s.rented && allowed(p, s) && !exclude?.has(s.id))
@@ -58,7 +56,6 @@ function readyServers(p: Project, model: string, quest?: string, exclude?: Reado
   return { ready, fallback }
 }
 
-/** Angels can review on eligible owned workers or beta-gods (never rented machines). */
 export function reviewServer(p: Project, model: string, quest?: string, exclude?: ReadonlySet<string>): Server | Wait {
   const project = get("project", p.id) ?? p
   if (project.archived) return { wait: "This workspace is archived." }
@@ -88,7 +85,6 @@ export async function angelPlace(p: Project, quest: string | undefined, model: s
         : `I could not confirm provider access on ${who}.`)
       continue
     }
-    // A different review may have taken the remaining capacity during the provider check.
     const current = checkServer(project, get("server", s.id), model, quest, spare)
     if ("wait" in current) { waiting ??= current; continue }
     if (current.ssh !== s.ssh) { waiting ??= wait(`The connection to ${who} changed.`); continue }

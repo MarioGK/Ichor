@@ -1,13 +1,7 @@
-/**
- * Pure logic for "This one first": choosing the single active marked quest across all projects,
- * finding its transitive open dependencies without touching `behind`, ordering the group,
- * and computing minimal document updates. No store, no git.
- */
 import { buildsOnNumbers as parseDependencies } from "./builds-on.ts"
 import { ownWords } from "./cut.ts"
 import type { Quest, QuestState } from "./types.ts"
 
-/** Earlier quest numbers named in a quest's title, goal or added words. */
 export function buildsOnNumbers(q: Pick<Quest, "n" | "title" | "goal" | "words" | "whole">): number[] {
   return parseDependencies({ ...q, words: ownWords(q) })
 }
@@ -25,9 +19,7 @@ export type FirstQuest = {
   goal?: string
   words?: string[]
   whole?: number
-  /** Precomputed buildsOn numbers; when omitted, computed from title/goal/words. */
   buildsOn?: number[]
-  /** True when the quest has begun work (hasBegun or `began !== undefined`). */
   begun?: boolean
   first?: { at: number; with: number[] }
   firstFor?: number
@@ -36,11 +28,8 @@ export type FirstQuest = {
 
 export type FirstGroup<T extends FirstQuest = FirstQuest> = {
   marked?: T
-  /** All open quests in the priority chain (marked quest + transitive open dependencies in the same project). */
   groupIds: Set<string>
-  /** Open dependencies that have not begun yet and moved up with the marked quest. */
   movedUpIds: Set<string>
-  /** Sorted quest numbers of `movedUpIds`. */
   movedUpNums: number[]
 }
 
@@ -57,17 +46,14 @@ export type FirstSync<T extends FirstQuest = FirstQuest> = FirstGroup<T> & {
 
 const isEnded = (state: QuestState) => state === "delivered" || state === "stopped"
 
-/** Whether a quest can receive the `first` action: open and not pushing, going, delivered or stopped. */
 export function canMarkFirst(q: Pick<Quest, "state">): boolean {
   return q.state !== "pushing" && q.state !== "going" && q.state !== "delivered" && q.state !== "stopped"
 }
 
-/** Open dependency rule matching buildOnBlockers and namedBlockers. */
 export function isOpenDep(q: Pick<FirstQuest, "state" | "pushed">): boolean {
   return !isEnded(q.state) && !(q.state === "stuck" && !!q.pushed)
 }
 
-/** Whether a quest has already begun execution (running or past working). */
 export function hasStarted(q: Pick<FirstQuest, "state" | "begun">): boolean {
   if (q.begun) return true
   return q.state === "judging"
@@ -78,13 +64,11 @@ export function hasStarted(q: Pick<FirstQuest, "state" | "begun">): boolean {
     || q.state === "stopped"
 }
 
-/** Whether a quest in the dependency chain counts as "moved up" (has not begun and is waiting in line). */
 function canMoveUp(q: Pick<FirstQuest, "state" | "begun">): boolean {
   if (hasStarted(q)) return false
   return q.state === "posted" || q.state === "planning" || q.state === "working"
 }
 
-/** Picks the single active marked quest across all projects: newest `first.at` wins. */
 export function pickFirst<T extends Pick<FirstQuest, "id" | "n" | "project" | "state" | "first" | "archived">>(
   quests: readonly T[],
   opts?: { archived?: ReadonlySet<string> },
@@ -103,7 +87,6 @@ export function pickFirst<T extends Pick<FirstQuest, "id" | "n" | "project" | "s
   return best
 }
 
-/** Direct open dependencies of `q` within its project from `buildsOn` and `after` (never from `behind`). */
 export function directDeps<T extends FirstQuest>(q: T, openByN: ReadonlyMap<number, T>): T[] {
   if (q.small || q.anyway) return []
   const wordsNums = q.buildsOn !== undefined
@@ -126,10 +109,6 @@ export function directDeps<T extends FirstQuest>(q: T, openByN: ReadonlyMap<numb
   return out.sort((a, b) => a.n - b.n)
 }
 
-/**
- * Resolves the single active marked quest, its transitive open dependency group (guarded against circles),
- * and the subset of dependencies that have not begun and therefore "moved up".
- */
 export function firstGroup<T extends FirstQuest>(
   quests: readonly T[],
   opts?: { archived?: ReadonlySet<string> },
@@ -173,10 +152,6 @@ export function dependencyGroup<T extends FirstQuest>(
   }
 }
 
-/**
- * Orders quests in the priority group so blockers always come before the quests that wait for them,
- * using `cmp` for independent quests and to break circles cleanly.
- */
 export function orderGroup<T extends FirstQuest>(
   members: readonly T[],
   allQuests: readonly T[],
@@ -192,8 +167,6 @@ export function orderGroup<T extends FirstQuest>(
     map.set(o.n, o)
   }
 
-  // Build transitive in-group dependency sets so indirect blockers (through an intermediate quest not in `members`)
-  // still come before their dependents.
   const depsOf = new Map<string, Set<string>>()
   for (const m of members) {
     const openByN = byProjectN.get(m.project) ?? new Map<number, T>()
@@ -243,12 +216,6 @@ const sameNums = (a?: readonly number[], b?: readonly number[]) =>
 const sameFirst = (a: Quest["first"], b: Quest["first"]) =>
   a === b || (!!a && !!b && a.at === b.at && sameNums(a.with, b.with))
 
-/**
- * Computes the exact minimal document updates needed so only one quest across all projects holds `first`,
- * its `first.with` matches unbegun open dependencies, and `firstFor` matches those dependencies.
- * Archived quests are left untouched unless another active mark supersedes them? Wait: only non-archived
- * quests are updated unless they hold a stale mark on an ended quest.
- */
 export function syncFirstPlan<T extends FirstQuest>(
   quests: readonly T[],
   opts?: { archived?: ReadonlySet<string> },
@@ -265,7 +232,6 @@ export function syncFirstPlan<T extends FirstQuest>(
     const nextFirstFor: Quest["firstFor"] = marked && group.movedUpIds.has(q.id)
       ? marked.n
       : undefined
-    // Do not touch archived quests unless they still carry a mark while another quest is active or ended.
     if (isArchived && q.first === undefined && q.firstFor === undefined) continue
     if (!sameFirst(q.first, nextFirst) || q.firstFor !== nextFirstFor) {
       updates.push({ id: q.id, first: nextFirst, firstFor: nextFirstFor })
@@ -279,12 +245,6 @@ export function syncFirstPlan<T extends FirstQuest>(
   }
 }
 
-/**
- * Computes the synchronous updates for `act(q, "first")`:
- * - no-op when disallowed or already the sole active mark with up-to-date `with`/`firstFor`
- * - otherwise sets `first` on `targetId`, removes `first` from every other quest of every project,
- *   and updates `first.with` and `firstFor` in one pass.
- */
 export function markFirstPlan<T extends FirstQuest>(
   targetId: string,
   quests: readonly T[],
@@ -297,7 +257,6 @@ export function markFirstPlan<T extends FirstQuest>(
   }
   const current = pickFirst(quests, opts)
   if (current?.id === target.id) {
-    // Already the active marked quest: only clean up if there happened to be a duplicate mark in the store.
     const extras = quests.some(q => q.id !== target.id && q.first !== undefined)
     if (!extras) return { changed: false, markedId: target.id, updates: [] }
   }

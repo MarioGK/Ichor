@@ -1,4 +1,3 @@
-/** Plain-language Quest summary rendered outside closed folds on active and finished quest pages. */
 import { isRecoveryReviewWait, isTechnicalHold } from "../../../recovery-hold.ts"
 import type { Status } from "../../../status.ts"
 import type { Quest, Task } from "../../../types.ts"
@@ -14,9 +13,7 @@ export type QuestSummaryProps = {
   status?: Status
   guest?: boolean
   connected: boolean
-  /** Text already rendered prominently by the surrounding heading to avoid verbatim repetition. */
   shown?: readonly (string | undefined)[]
-  /** Presentation variant for active HUD vs victory/report surfaces. */
   variant?: "hud" | "victory"
 }
 

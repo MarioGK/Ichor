@@ -1,7 +1,5 @@
 import type { MomentDetail } from "./types.ts"
 
-// The first dynamic import can finish after React has removed the thin bar.
-// Keep the measured height with this event only, never with a reused quest ID.
 const heights = new WeakMap<NonNullable<MomentDetail["impact"]>, number>()
 export function captureChatDeparture(detail: MomentDetail) {
   if (!detail.questId || !detail.impact?.confirmedLive) return

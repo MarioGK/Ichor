@@ -1,10 +1,5 @@
-/**
- * What one really met today on this device: every effect that played, and why one did not.
- * Kept under "effects-met" for one day. Nothing is sent anywhere.
- */
 import type { MomentName, MoveFeel } from "./types.ts"
 
-/** Why a moment was not seen: page in the back, its card not on the page, replaced by a newer one, page changed, or effects off. */
 export type Missed = "hidden" | "away" | "newer" | "left" | "off"
 type Row = { seen: number } & Partial<Record<Missed, number>>
 export type Met = { day: string; moments: Partial<Record<MomentName, Row>>; moves: Partial<Record<MoveFeel, number>> }
@@ -21,7 +16,6 @@ function kept(): Met {
   return empty()
 }
 
-// Only what is new since the last write, so that two open pages do not take each other's numbers away.
 let fresh = empty(), timer: ReturnType<typeof setTimeout> | undefined
 const listeners = new Set<() => void>()
 let shown: Met | undefined
@@ -65,7 +59,6 @@ export function metMove(kind: MoveFeel) {
   changed()
 }
 
-/** Whether this device counts for the first time today, so that it cannot know what was met before. */
 export const firstDay = (() => {
   try {
     const since = localStorage.getItem("effects-met-since") ?? dayOf()

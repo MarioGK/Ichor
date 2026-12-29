@@ -1,8 +1,3 @@
-/**
- * Shared HUD, forged primitives, glance art, and feel integration entry barrel for Ichor.
- * Built strictly on src/web/game/types.ts, src/web/game/sigil/*, src/web/effects/*, and src/web/game/kit/*.
- * Every existing export name and prop is preserved for page builders.
- */
 import {
   useCallback,
   useEffect,
@@ -167,10 +162,6 @@ export {
   useThemeMode,
 }
 
-// ==========================================================================
-// 1. SHARED KIT PART EXPORTS (canonical entry points verified by one-look.ts)
-// ==========================================================================
-
 export function Plate(props: PlateProps) {
   return <PlateView {...props} />
 }
@@ -215,10 +206,6 @@ export function List<T>(props: ListProps<T>) {
   return <ListView {...props} />
 }
 
-// ==========================================================================
-// 2. SIGIL FRAME (preserves internal judge-emblem discriminator alias)
-// ==========================================================================
-
 export type SigilRole = SigilBaseRole | "judge-emblem"
 
 export type SigilFrameProps = Omit<SigilFrameViewProps, "kind"> & {
@@ -228,10 +215,6 @@ export type SigilFrameProps = Omit<SigilFrameViewProps, "kind"> & {
 export function SigilFrame({ kind, ...rest }: SigilFrameProps) {
   return <SigilFrameView {...rest} kind={kind === "judge-emblem" ? "angel" : kind} />
 }
-
-// ==========================================================================
-// 3. BUTTON
-// ==========================================================================
 
 export type ButtonKind = "main" | "quiet" | "danger" | "you"
 
@@ -340,10 +323,6 @@ export function Button({
   return tip ? <Tip text={tip} tone={kind === "you" ? "you" : kind === "danger" ? "bad" : undefined}>{btn}</Tip> : btn
 }
 
-// ==========================================================================
-// 4. TOAST & TOAST STACK
-// ==========================================================================
-
 export function Toast({ item, onDismiss }: { item: ToastItem; onDismiss?: (id: string) => void }) {
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -389,10 +368,6 @@ export function ToastStack({ items, onDismiss }: { items?: readonly ToastItem[];
   )
 }
 
-// ==========================================================================
-// 5. YOU (owner action plate)
-// ==========================================================================
-
 export type YouProps = {
   text?: string
   moves?: readonly Move[]
@@ -403,7 +378,6 @@ export type YouProps = {
   className?: string
 }
 
-/** The gold plate with what the owner has to do and its buttons. Renders nothing when nothing to do. */
 export function You({ text, moves, onMove, title = "Needs you", busyId, disabled, className }: YouProps) {
   if (!text && (!moves || !moves.length)) return null
   return (

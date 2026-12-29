@@ -14,9 +14,6 @@ export function proposalSubject(text: string) {
   return id
 }
 
-// Model output can nominate one scalar for review. Require independent
-// evidence for its subject, direction or literal value. Never forward the
-// model's tool choice, target, or extra arguments to the execution boundary.
 export function proposedReview(text: string, candidate: IchorCall): Extract<IchorCall, { name: "ichor_preview" }> | undefined {
   const id = proposalSubject(text)
   if (!id || (candidate.name !== "ichor_preview" && candidate.name !== "ichor_execute")) return
@@ -31,8 +28,6 @@ export function proposedReview(text: string, candidate: IchorCall): Extract<Icho
   if (!isDeepStrictEqual(candidate, { name: candidate.name, arguments: args })) return
   const words = new Set(text.toLowerCase().split(/\s+/))
   if (id === "setting.god.general.branch") {
-    // Branch names are case-sensitive. A request for a different workspace
-    // cannot be reinterpreted as an edit of the current one.
     const names = text.split(/\s+/).slice(1).filter(w =>
       !/^(?:this|current|project|workspace|branch|the|for|to|as|in|on|default)$/i.test(w))
     if (names.length !== 1 || names[0] !== value ||

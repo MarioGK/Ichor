@@ -1,4 +1,3 @@
-/** Shared plain-status pieces for quest cards, sheets and the quest page: NowNext, EtaLine, StepLine, MainButton. */
 import { memo, useCallback, useId, useMemo } from "react"
 import { eta, steps, type EtaPresentation, type QuestEta, type QuestStep, type Status, type Usual } from "../status.ts"
 import type { EtaRevision } from "../status/eta-revision.ts"
@@ -14,7 +13,6 @@ import nowCss from "./now.css" with { type: "text" }
 
 injectStyleOnce("now", nowCss)
 
-/** What happens now (largest), what comes next, and what the owner has to do. */
 export const NowNext = memo(function NowNext({ status, large }: { status: Status; large?: boolean }) {
   return <div className="nownext" data-needs={status.needs || undefined} data-large={large || undefined} aria-live="polite" aria-atomic="true">
     <p className="nownext-now">{status.now}</p>
@@ -54,7 +52,6 @@ function unitWord(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`
 }
 
-/** Natural singular/plural signed minute difference: positive means later, negative means earlier. */
 export function formatEtaDelta(deltaMin: number): string {
   const abs = Math.abs(Math.round(deltaMin))
   const dir = deltaMin > 0 ? "later" : "earlier"
@@ -66,7 +63,6 @@ export function formatEtaDelta(deltaMin: number): string {
     : `${unitWord(h, "hour", "hours")} ${dir}`
 }
 
-/** Plain-English comparison between previous and current displayed estimate bounds. */
 export function formatEtaRevisionText(revision: EtaRevision): string {
   const label = revision.bound === "upperMin" ? "at most" : "about"
   const prev = `${label} ${fmtEtaMinutes(revision.previousMin)}`
@@ -88,7 +84,6 @@ function hasUsableRevision(revision?: EtaRevision): revision is EtaRevision {
   )
 }
 
-/** Renders the revision comparison beside the main estimate line, without aria-live. */
 export function EtaRevisionLine({ revision }: { revision: EtaRevision }) {
   if (!hasUsableRevision(revision)) return null
   const reason = revision.reason?.trim() || undefined
@@ -105,7 +100,6 @@ export function EtaRevisionLine({ revision }: { revision: EtaRevision }) {
   </p>
 }
 
-/** Presentational ETA block so revision wording and reason suppression can be checked directly. */
 export function EtaLineView({
   eta: est,
   large,
@@ -122,7 +116,6 @@ export function EtaLineView({
   mainRef?: (node: HTMLElement | null) => void | (() => void)
 }) {
   const showRevision = hasUsableRevision(revision)
-  // Replayed event times cannot stand in for an owner’s previous visible estimate.
   const replay = tracking || showRevision ? null : formatEtaRevision(est.revision, est.longer)
   const showLonger = !showRevision && Boolean(est.longer)
   return <div
@@ -182,7 +175,6 @@ function sameEta(a?: QuestEta, b?: QuestEta): boolean {
     && samePresentation(a.shortPresentation, b.shortPresentation)
 }
 
-/** Honest time estimate from status.ts eta(): whole quest first, revision/step below, longer reason with sign + colour. Never aria-live. */
 export const EtaLine = memo(function EtaLine({
   eta: est,
   large,
@@ -290,7 +282,6 @@ function StepLineLive({
   return <StepLineBody q={q} tasks={tasks} usualMap={usualMap} live={live} archived={archived} large={large} now={now} etaNow={etaNow} />
 }
 
-/** Plan, Build, Check, Angel, Live as one ordered list. Guests see the steps without times. */
 export const StepLine = memo(function StepLine({
   q,
   tasks,
@@ -316,7 +307,6 @@ export const StepLine = memo(function StepLine({
   return <StepLineBody q={q} tasks={tasks} usualMap={usualMap} live={live} archived={archived} guest={guest} large={large} now={now ?? q.ended ?? q.at} />
 })
 
-/** The single main action button from say().act, with "Other models" for a model choice. */
 export function MainButton({
   q,
   status,

@@ -21,7 +21,6 @@ if (typeof window !== "undefined") {
   addEventListener("pointercancel", () => { last = undefined }, true)
 }
 
-/** One local answer. Press and send acknowledge input without promising a result. */
 export function answer(kind: MoveFeel, el: Element | null | undefined): boolean {
   const power = motionPower(el)
   if (!el || !power) return false
@@ -31,7 +30,6 @@ export function answer(kind: MoveFeel, el: Element | null | undefined): boolean 
   const frames = kind === "arm"
     ? [{ translate: "0px" }, { translate: -3 * amount + "px" }, { translate: amount + "px" }, { translate: "0px" }]
     : kind === "count" ? [{ scale: 1 }, { scale: 1 + .13 * amount, offset: .35 }, { scale: 1 }]
-    // Keep the whole tap target reachable on every frame, even at the smallest 44px size.
     : [{ opacity: 1 }, { opacity: 1 - .15 * amount, offset: .35 }, { opacity: 1 }]
   trackMotion(el, el.animate(frames, { duration, easing: power < 1 ? "ease-out" : "steps(7, end)" }), duration)
   return true

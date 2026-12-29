@@ -1,7 +1,5 @@
 import type { BeingState, RoleClass } from "./types.ts"
 
-// Garments sit behind the native portrait. The clasp and the turned edge of the
-// collar pass in front of the neck. Each dye has a shadow, fold and lit edge.
 const dyes = [
   ["581217", "b31a1c", "f03228"],
   ["202539", "465373", "899cb9"],
@@ -13,7 +11,6 @@ const dyes = [
   ["242734", "545d74", "b6c2d8"],
 ] as const
 
-// One side of each mantle. Points are on a 128-cell grid and mirrored about x=64.
 const shoulders = [
   ["M1 115L10 94L27 85L45 101L32 113Z", "M2 113L12 95L27 87L16 99Z"],
   ["M6 118L15 98L8 77L31 88L48 107Z", "M10 80L31 90L16 89L18 99Z"],
@@ -23,7 +20,6 @@ const shoulders = [
   ["M4 117L12 94L5 85L27 87L44 107L22 104Z", "M7 86L25 88L32 95L20 91L13 95Z"],
 ] as const
 
-// The badge cut into the clasp still identifies the wearer's class.
 const crest: Record<RoleClass, string> = {
   smith: "M59 113H69V116H65V122H63V116H59Z",
   mason: "M59 113H69V121H66V116H62V121H59Z",
@@ -45,7 +41,6 @@ export function dress(role: RoleClass, seed: number, level: number, state: Being
   const red = state === "resting" ? "723039" : state === "fighting" ? "ff4935" : "c51c21"
   const flare = state === "won" ? "fff8eb" : state === "resting" ? "8792ab" : "ff7960"
 
-  // Glints and shoulder fins mark victory and the upper tiers even at list size.
   let back = ""
   if (state === "fighting") {
     back += path("63151b", "M64 3L87 8L109 25L120 51V75L108 96L64 114L20 96L8 75V51L19 25L41 8Z")

@@ -5,7 +5,6 @@ import type { Kept } from "./kept.ts"
 
 export const HOPS = 3
 
-/** Keep the longest incoming route per God even after its notes leave the chat. */
 export function requesterRoutes(project: string, notes: string[] = [], saved?: Kept["requesterHops"]): Pick<Kept, "requesterHops"> {
   const routes = { ...saved }
   for (const id of notes) {
@@ -24,7 +23,6 @@ export function reportRequesters(q: Quest, event: string, text: string): void {
     const key = event === "delivered"
       ? id === q.by ? `told-${q.id}` : `told-${q.id}-${id}`
       : `told-${q.id}-${event}-${id}`
-    // Unknown and exhausted routes still get a terminal chat line, never a new wish.
     const hops = Math.min(HOPS, (requesterHops?.[id] ?? HOPS) + 1)
     tellChat(key, id, text, { other: q.project, by: q.project, back: true, hops })
   }

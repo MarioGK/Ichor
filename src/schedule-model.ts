@@ -14,7 +14,6 @@ export function supportedRoutineModel(value: unknown): value is string {
     && (!deepSeek(value) || isFlash(value))
 }
 
-/** Editing a time must also work while the saved provider is unavailable. */
 export function scheduleModel(value: unknown, previous?: string): string | undefined {
   if (value === undefined) return previous
   if (value === null) return
@@ -28,8 +27,6 @@ export function scheduleModel(value: unknown, previous?: string): string | undef
 
 const owner = (wait: string): Wait => ({ owner: true, cause: "owner", wait })
 
-/** A schedule is an explicit owner choice, independent of the chat and fallback lists.
- * The caller supplies work-specific eligibility. Recheck the actual server at submission. */
 export function pickScheduleModel(p: Project, tier: "god" | "helper", model: string, eligible: (model: string) => boolean,
   target?: Server): { model: string } | Wait {
   if (p.archived || !supportedRoutineModel(model)) return owner("Check the workspace and the selected routine model.")
@@ -53,7 +50,6 @@ export function pickScheduleModel(p: Project, tier: "god" | "helper", model: str
   return { model }
 }
 
-/** Use the same permissions as a saved routine, independently of ordinary role choices. */
 export function preferredRoutineFlash(p: Project, tier: "god" | "helper", eligible: (model: string) => boolean,
   target?: Server): string | undefined {
   for (const server of target ? [target] : all("server")) {

@@ -1,9 +1,3 @@
-/* ==========================================================================
-   NOTES (shared across Quest Details and History "Notes without a quest")
-   Ground rows + thin hairlines + sculpted Beings, newest first, >=44px targets,
-   16px textarea (prevents iOS Safari zoom), dark-only tokens.
-   ========================================================================== */
-
 .gn-wrap {
   display: grid;
   gap: var(--space-2);
@@ -168,8 +162,6 @@
   min-height: 44px;
 }
 
-/* Composer inside History "Notes without a quest" fold */
-
 .gn-form {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -184,7 +176,7 @@
   min-width: 0;
   min-height: 44px;
   padding: var(--space-2) var(--space-3);
-  font-size: var(--size-4); /* Prevents iOS Safari zoom */
+  font-size: var(--size-4);
   line-height: 1.4;
   border-radius: var(--round);
   border: 1px solid var(--seam-2);
@@ -205,8 +197,6 @@
   color: var(--bad-bright);
   overflow-wrap: anywhere;
 }
-
-/* Fold wrapper used in History for "Notes without a quest" */
 
 .gn-fold {
   border: 1px solid var(--seam-2);

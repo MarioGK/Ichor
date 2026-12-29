@@ -1,6 +1,3 @@
-/**
- * PowerPoint (.pptx) reader preserving slide order and extracting speaker notes.
- */
 import { posix } from "node:path"
 import type { Readable } from "../kinds.ts"
 import { capText, finalize } from "./common.ts"
@@ -140,7 +137,6 @@ export function readPowerPoint(bytes: Uint8Array): Readable {
       const slideData = extractSlideText(slideDoc, false)
       if (slideData.hasPic) hasMedia = true
 
-      // Find notes slide via slide's own .rels
       const slideDir = posix.dirname(slidePath)
       const slideBase = posix.basename(slidePath)
       const slideRelsPath = posix.join(slideDir, "_rels", `${slideBase}.rels`)

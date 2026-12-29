@@ -11,7 +11,6 @@ const watches = privateTable<Entry>("quest_watch")
 const key = (user: string, project: string, quest: string) => JSON.stringify([user, project, quest])
 const settings = (row?: Entry): WatchView => ({ watching: row?.watching ?? false, deadlineAt: row?.deadlineAt ?? null })
 
-// The same workspace boundary as memberDoc("quest"), including for another person's wish.
 function access(user: string, quest: string) {
   const account = get("user", user), q = get("quest", quest)
   if (!account || !q || deletedQuests().has(quest)) return
@@ -25,7 +24,6 @@ function current(row: Entry) {
   return !!scope && scope.q.project === row.project && (row.deadlineAt === null || scope.owner)
 }
 
-// Index saved targets independently of milestone subscriptions, including after restart.
 const deadlines = new Set<string>()
 function indexDeadline(id: string) {
   const q = get("quest", id)
@@ -33,7 +31,6 @@ function indexDeadline(id: string) {
   else deadlines.delete(id)
 }
 
-// Register only after the initial parallel public/private load has completed.
 let listening = false
 export function reconcileWatches(): void {
   watches.delWhere(row => !current(row))

@@ -6,7 +6,6 @@ import type { Project } from "../types.ts"
 import { inspectRepairRecords } from "./failed-repair.ts"
 import type { Kept, KeptTask } from "./kept.ts"
 
-// Stored failure strings are not a general-purpose channel to the quest.
 const evidenceReasons = new Set([
   "The failed repair history or clean checkout could not be verified.",
   "All three reads of the failed repair evidence were interrupted.",
@@ -21,12 +20,10 @@ const evidenceReasons = new Set([
   "Removal of the original sleeping rental is unconfirmed.",
 ])
 
-/** Waits for machine evidence, so it is never the owner's to answer. */
 export const protectedWait = (q: Kept, t: KeptTask, reason: string): Wait => ({
   cause: "git", wait: protectedRepair(reason) ? reason : `Q${q.n} task ${t.n} repair protected. ${reason}`,
 })
 
-/** A stopped recovery: missing evidence stays technical, everything else is for the owner to review. */
 export const reviewWait = (q: Kept, t: KeptTask, reason: string): Wait =>
   isTechnicalHold(reason) ? protectedWait(q, t, reason) : { wait: reason, cause: "owner", owner: true }
 
@@ -47,8 +44,6 @@ export function failedRepairWait(p: Project, q: Kept, t: KeptTask, held?: Wait):
   if (rec && (rec.thread !== r.thread || rec.started !== r.started || rec.server !== r.server || rec.branch !== r.branch))
     return review("A different worker recovery owns this attempt.")
   if (rec?.stop) return review("The previous worker stop was denied or unconfirmed.")
-  // A reserved pickup may be in provider backoff. The provider moves
-  // blocked claims back to checking before revalidating their fingerprint.
   if (rec?.phase === "blocked" && rec.token && f && !e?.reason) {
     if (rec.why.startsWith(REFS_CHANGED)) return review(REFS_CHANGED)
     if ((rec.retryAt ?? 0) > Date.now()) return { wait: REPAIR_READ, cause: "git" }

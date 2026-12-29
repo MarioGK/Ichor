@@ -2,7 +2,6 @@ import type { TimelineItem } from "../../../quest-timeline.ts"
 import type { QuestStep } from "../../../status.ts"
 import { angelWords, humanDuration } from "./helpers.ts"
 
-/** The status model owns the stages. Look-only and small quests have shorter routes. */
 export function QuestJourney({ steps, progress, live }: {
   steps: readonly QuestStep[]
   progress: number
@@ -29,7 +28,6 @@ export function QuestJourney({ steps, progress, live }: {
   )
 }
 
-/** Use event titles only, leaving explanations and server details in full history. */
 export function RecentMilestones({ items, start }: { items: readonly TimelineItem[]; start: number }) {
   if (!items.length) return null
   return (

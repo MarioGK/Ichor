@@ -1,4 +1,3 @@
-/** Pure proof-row text formatting and citation passage matching. Shared by src/web/proof.tsx and the server. */
 import { provenRows, type Row } from "./proven.ts"
 import type { Proof, ProofRun, Quest, Task } from "./types.ts"
 
@@ -341,7 +340,6 @@ function buildRowSegments(
   return { segments, outIds }
 }
 
-/** True when `passage` matches the rendered proof wording or readable output of a single visible quest or task proof row. */
 export async function matchesProof(
   passage: string,
   q: Quest,

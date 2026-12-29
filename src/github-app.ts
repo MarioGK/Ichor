@@ -1,7 +1,3 @@
-/**
- * Making the Ichor app at GitHub with one tap, installing it, what each workspace still needs, and what GitHub tells by
- * itself. Everything here is under /github/. The keys stay in `github.ts`.
- */
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
 import { godsOf } from "./access.ts"
 import { https, origin, session, sha, sorry, token, tooMany, type Me } from "./auth.ts"
@@ -14,18 +10,13 @@ import type { Project } from "./types.ts"
 
 const PAGE = "/#settings/github"
 const HOUR = 3_600_000
-/** GitHub sends its events only over https. The tests have a GitHub of their own. */
 const blocked = https || (origin && process.env.ICHOR_TEST) ? undefined : "GitHub needs an https address of Ichor for this (ICHOR_ORIGIN)."
-/** GitHub sends no event larger than this. */
 const HOOK_MOST = 25 * 1024 * 1024
 
-// Keep the way back from GitHub across a restart.
 const statesTable = privateTable<{ hash: string; until: number }>("github_states")
 
-// --- What the page shows ---
-
 export type Fix = { label: string; url?: string; workspace?: string }
-export type Row = { id: string; name: string; repo?: string; works: boolean; /** What is wrong, in one sentence. */ why?: string }
+export type Row = { id: string; name: string; repo?: string; works: boolean;  why?: string }
 export type Account = { account: string; works: boolean; fix?: Fix; hint?: string; rows: Row[] }
 export type State =
   | { role: "member"; rows: { id: string; name: string; works: boolean }[] }
@@ -35,7 +26,6 @@ type Found = { p: Project; label: string; repo?: string; lack?: Lack; why?: stri
 
 const rowLabel = (p: Project, r: WorkspaceRepo) => isMultiRepo(p) ? `${p.name} · ${r.name}` : p.name
 
-/** Whether the app can really write to each repository of a workspace: it asks for the token that the work needs. */
 async function lookRepo(p: Project, r: WorkspaceRepo): Promise<Found> {
   const label = rowLabel(p, r)
   const repo = nameOf(r.url)
@@ -53,21 +43,18 @@ async function lookProject(p: Project): Promise<Found[]> {
   return Promise.all(projectRepos(p).map(r => lookRepo(p, r)))
 }
 
-/** Numbers of GitHub for accounts and repositories never change, and the install page needs them to choose for the owner. */
 const numbers = new Map<string, number>()
 async function number(path: string) {
   const have = numbers.get(path)
   if (have) return have
   const key = path.startsWith("/repos/") ? secret("GITHUB_TOKEN") : undefined
   let r = await ask(path, { token: key }).catch(() => undefined)
-  // A key that has ended hides even what everybody may see.
   if (key && r?.status !== 200) r = await ask(path).catch(() => undefined)
   if (r?.status !== 200 || !Number.isSafeInteger(r.data?.id)) return
   numbers.set(path, r.data.id)
   return r.data.id as number
 }
 
-/** The page of GitHub that installs the app, with the account and, when they can be known, the repositories chosen already. */
 async function installPage(slug: string, account: string, repos: string[]) {
   const base = `${web()}/apps/${slug}/installations/new`, [target, ...ids] = await Promise.all([number(`/users/${account}`), ...repos.map(r => number(`/repos/${r}`))])
   if (!target) return { url: base, chosen: false }
@@ -128,14 +115,10 @@ async function state(me: Me): Promise<State> {
   if (at.some(f => f.lack === "quiet")) out.quiet = true
   const by = Map.groupBy(at, f => f.repo!.split("/")[0]!.toLowerCase())
   out.accounts = await Promise.all([...by].map(([, f]) => account(app.slug, f[0]!.repo!.split("/")[0]!, f)))
-  // What works needs nobody, so it comes last.
   out.accounts.sort((a, b) => Number(a.works) - Number(b.works) || a.account.localeCompare(b.account))
   return out
 }
 
-// --- Making the app ---
-
-/** Names are taken once for all of GitHub, by apps and by accounts. The owner can write another one there. */
 async function freeName() {
   const names = ["Ichor Gods", "Ichor Quests", "My Ichor Gods"]
   for (const name of names) {
@@ -148,7 +131,6 @@ async function freeName() {
 }
 const manifest = (name: string) => ({
   name, url: origin, description: "Lets Ichor read and write the code of the repositories you choose, and tells it when something new is there.",
-  // GitHub calls an app that can be installed on more than one account public.
   public: true,
   hook_attributes: { url: `${origin}/github/hook`, active: true },
   redirect_url: `${origin}/github/made`,
@@ -161,10 +143,8 @@ const escape = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`
 const back = (status: number, text: string, way: [string, string] = [PAGE, "Back to Ichor"]) => sorry(status, text, [], way)
 const toPage = () => new Response(null, { status: 303, headers: { location: PAGE } })
 
-/** Whether GitHub still knows the app that Ichor has. Undefined when it does not answer. */
 const alive = () => ask("/app", { app: true }).then(r => r.status === 200 ? true : r.status === 401 || r.status === 404 ? false : undefined, () => undefined)
 
-/** GitHub takes the app only as a form that the owner's browser sends. This page sends it by itself. */
 async function start() {
   if (blocked) return back(400, blocked)
   if (known()) {
@@ -181,18 +161,14 @@ async function start() {
   return new Response(body, { headers: {
     "content-type": "text/html; charset=utf-8",
     "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; form-action ${web()}; base-uri 'none'; frame-ancestors 'none'`,
-    // GitHub should see that the form comes from Ichor. The address that it is on says nothing more.
     "referrer-policy": "strict-origin",
   } })
 }
 
-/** The ways back that are being answered right now: a browser may ask twice. */
 const busy = new Set<string>()
 
-/** GitHub sends the owner back here with a code, for which it gives the keys of the new app once. */
 async function made(q: URLSearchParams, self: string) {
   const given = q.get("state") ?? "", code = q.get("code") ?? "", hash = sha(given), now = Date.now()
-  // It belongs to the owner and not to one sign-in: a phone may come back in another window, where one signs in again.
   const wait = statesTable.get(hash)
   if (!wait || wait.until <= now) return known() ? toPage() : back(400, "This way back from GitHub is not valid any more. Begin again in Ichor.")
   if (!/^[\w-]{10,200}$/.test(code)) return back(400, "GitHub did not make the app. Begin again in Ichor.")
@@ -209,18 +185,14 @@ async function made(q: URLSearchParams, self: string) {
     if (r.status !== 201) return back(400, "GitHub does not know this answer any more. Begin again in Ichor.")
     if (!Number.isSafeInteger(x?.id) || typeof x.pem !== "string" || typeof x.slug !== "string" || !/^[\w-]+$/.test(x.slug) || typeof x.webhook_secret !== "string" || x.webhook_secret.length < 8)
       return back(502, "GitHub gave an app without its keys. Delete it at GitHub, and begin again in Ichor.")
-    // The client secret would sign people in. Ichor does not do that, so it is not kept.
     keepApp({ id: x.id, client: typeof x.client_id === "string" ? x.client_id : "", slug: x.slug, name: String(x.name ?? x.slug), owner: String(x.owner?.login ?? ""), made: Date.now(), pem: x.pem, hook: x.webhook_secret })
     console.log("GitHub: the Ichor app is made.")
     return toPage()
   } finally { busy.delete(hash) }
 }
 
-// --- What GitHub tells ---
-
-export type Moved = { project: Project; commit: string; /** The first line of what the newest commit says. */ subject: string; /** Repository id when a multi-repo workspace repository moved. */ repo?: string }
+export type Moved = { project: Project; commit: string;  subject: string;  repo?: string }
 const listeners = new Set<(m: Moved) => void>()
-/** Tells as soon as the main branch of a workspace has moved at GitHub. When nothing is told, looking goes on as before. */
 export function onMoved(f: (m: Moved) => void) { listeners.add(f); return () => { listeners.delete(f) } }
 
 const took = (status = 202) => new Response(null, { status })
@@ -255,8 +227,6 @@ async function hook(r: Request, ip: string) {
   return took()
 }
 
-// --- The door ---
-
 const wrong = (status: number, why: string) => Response.json({ wrong: why }, { status })
 
 export async function route(r: Request, url: URL, what: string, ours: boolean, stopping: boolean, ip: string): Promise<Response> {
@@ -267,13 +237,11 @@ export async function route(r: Request, url: URL, what: string, ours: boolean, s
   if (what === "state" && reads) {
     if (!me) return wrong(401, "Sign in first.")
     if (tooMany(`github ${me.id}`, 60)) return wrong(429, "That was too much at once. Wait a moment.")
-    // "Look again" of the owner asks GitHub anew.
     if (me.owner && url.searchParams.has("fresh") && !tooMany(`github fresh ${me.id}`, 12)) forgetAll()
     return Response.json(await state(me))
   }
   if (tooMany(`github way ${ip}`, 20)) return new Response("Too many tries. Wait a minute.", { status: 429, headers: { "retry-after": "60" } })
   if (what === "installed" && reads) {
-    // Anybody can open this address, so nothing in it is believed. Somebody else than the owner may have installed it for them.
     if (!me?.owner) return back(200, "Thank you. The Ichor app is installed, and its owner sees it.", ["/", "Open Ichor"])
     forgetAll()
     return toPage()

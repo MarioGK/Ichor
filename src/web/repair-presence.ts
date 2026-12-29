@@ -1,7 +1,5 @@
 import { activeAnswer, subscribeAnswer } from "./answer-session.ts"
 
-/** Each authenticated socket owns one subscription. A lost socket's lease
- * expires on the server, so only leaving an editor sends an explicit null. */
 export function watchRepairAnswer(socket: WebSocket) {
   let timer: ReturnType<typeof setInterval> | undefined
   function send() {

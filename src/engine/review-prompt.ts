@@ -1,4 +1,3 @@
-/** The same rules, proof and context for the Angel and for each Seraph. */
 import { ichorReviewProof } from "../ichor-review-proof.ts"
 import { ICHOR_TSC_ID, needsIchorTypecheck } from "../ichor-typecheck.ts"
 import { known, knows } from "../leaders.ts"
@@ -12,7 +11,6 @@ import { branchOf, type Kept, tasksOf } from "./kept.ts"
 import { multiRepoJudgeContext } from "./quest-repos.ts"
 import { car, riding } from "./turn.ts"
 
-/** The exact version that was tested. */
 export function reviewBase(p: Project, q: Kept): string {
   if (needsIchorTypecheck(p)) return q.tested!.commit
   return `origin/${q.tested?.commit !== q.commit && q.tested?.ref ? q.tested.ref : branchOf(q)}`

@@ -1,4 +1,3 @@
-/** Read-only workspace controls. The server supplies scope, never a project ID from a proposal. */
 import { preference } from "../adaptive.ts"
 import { flag, list, match, model, no, tiers } from "../asked.ts"
 import { projectRole } from "../access.ts"
@@ -48,8 +47,6 @@ function quota(c: Context): Observation {
     : { current, at, evidence, freshness: "stale", unknown: "The last reading is at least 30 minutes old." }
 }
 
-/** The turn snapshot omits private instructions, repository addresses and quest overrides.
- * Read only the matching document after checking scope. A draft takes precedence. */
 function boundQuest(c: Context) {
   const q = c.quest
   if (!q) return
@@ -190,7 +187,6 @@ function define(d: Definition) {
   })
 }
 
-/** Compose a validated draft with subsequent changes. Never put the context in a response. */
 export function workspaceOverlay(c: Context, x: Change): Context {
   const apply = overlays.get(x.id) ?? no("No workspace edit.")
   return apply(c, x)
@@ -262,8 +258,6 @@ for (const tier of TIERS) {
   })
 }
 
-/** A preset has no saved name. Its inverse can only describe individual
- * model choices, with the same permissions and validators as the picker. */
 export function presetFields(p: Pick<Project, "models">, value: unknown, catalog: ModelList) {
   if (value && typeof value === "object" && !Array.isArray(value)) {
     const patch = value as Record<string, unknown>
@@ -334,8 +328,6 @@ for (const field of ["name", "url", "branch", "push", "live", "routing", "archiv
     } : {}),
   })
 }
-// The administration journal must be able to replay both sides without
-// dropping a field, exposing credentials, or silently assigning a new ID.
 function checkRepoRows(value: unknown) {
   if (!Array.isArray(value) || looksSecret(JSON.stringify(value))) return no("Check the repository list.")
   for (const row of value) {
@@ -344,7 +336,6 @@ function checkRepoRows(value: unknown) {
       no("Check the repository fields.")
     if (typeof row.url !== "string" || /[?#\\\x00-\x1f\x7f]|:\/\/[^/]*@/.test(row.url) ||
       row.live && /[?#\\]|:\/\/[^/]*@/.test(row.live)) no("Use a public address.")
-    // Apply the live-address host checks to Git's three supported spellings.
     const address = row.url.replace(/^git@([^:/@]+):/, "https://$1/").replace(/^ssh:\/\//, "https://")
     if (!/^https:\/\/[^/]+\/.+/.test(address)) no("Give the address of a Git repository.")
     goodAddress(address)
@@ -376,7 +367,6 @@ define({
       checkRepoRows(rows)
       if (!isDeepStrictEqual(rows, parseExtraRepos(rows, url, p.name))) no("Check the repository list.")
     }
-    // An absent field in a turn means redacted. A cleared draft means [].
     return { ...c, project: { ...next, url: p.url, repos } }
   },
 })

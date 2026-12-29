@@ -1,5 +1,3 @@
-/** Check the actual next turn, before an answer or addition becomes durable.
- * Dispatch still rechecks both sources and delivery settings before sending. */
 import { effectiveHeard } from "./ask-run.ts"
 import { secretQuestion } from "./ask-risk.ts"
 import { unheard } from "./ask.ts"
@@ -39,12 +37,10 @@ export function answerMediaProblem(q: Quest, x: Question, ids: string[]) {
   if (!run || task?.merge || !isFlash(run.model)) return
   const p = get("project", q.project)
   const previous = effectiveHeard(task, run)
-  // A correction after delivery travels alone. An initial answer carries queued instructions too.
   const queued = !x.sent && !x.correction && unheard(q, previous).length ? addedMedia(q, previous) : undefined
   if (p && incompatible(p, run, [...ids, ...(queued ?? [])])) return new PartyInputError()
 }
 
-/** A direct reply can be refused while the sender still has the editable draft. */
 export function guardReply(project: string, reply: string, ids: string[]) {
   const card = get("message", reply)
   if (!card?.question || !card.quest || card.project !== project) return
@@ -59,7 +55,6 @@ export function guardAddition(p: Project, q: Quest, ids: string[], about: string
   if (!active(q)) return
   const tasks = running(q)
   const next = { ...q, ...addMedia(q, ids) }
-  // Paused work does not run onlyTouched until resumed. Every active task retains the addition.
   const reached = q.state === "working" ? touched(tasks, about) : tasks
   for (const t of tasks) {
     const run = t.run!

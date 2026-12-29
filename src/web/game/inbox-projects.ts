@@ -20,7 +20,6 @@ export function inboxProjects(live: Pick<State, "me" | "project" | "quest" | "me
   const eligible = inboxNeeds(live.me, accessible, needs).filter(n => {
     const quest = n.quest ? quests.get(n.quest) : undefined
     const message = n.message ? messages.get(n.message) : undefined
-    // Stale references must not turn a revoked card into an unassigned one.
     if ((n.quest && !quest) || (n.message && !message)) return false
     const id = n.project || quest?.project || message?.project || ""
     if (id && !projects.has(id)) return false

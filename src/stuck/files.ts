@@ -1,6 +1,3 @@
-/**
- * Building and atomically writing diagnostic wake folders on the God's server.
- */
 import { HOUR } from "../clock.ts"
 import { ownWords, wholeWords } from "../cut.ts"
 import { git } from "../git.ts"
@@ -24,8 +21,6 @@ import {
 } from "./shared.ts"
 import { isWakeActive } from "./tick.ts"
 import { waitUpTo } from "../wait-up-to.ts"
-
-// --- Diagnostic files for the God's wake turn ---
 
 async function readSaid(runRef: Run | undefined, label: string): Promise<{ rel: string; content: string } | undefined> {
   if (!runRef) return undefined
@@ -79,7 +74,6 @@ done
     if (!r.ready) {
       raw = `(Could not read git diff: ${r.err || "git server unavailable"})\n`
     } else {
-      // Strip the @ready line printed by GIT preamble.
       raw = r.out.replace(/^@ready\r?\n?/, "")
       if (!raw.trim()) raw = "(empty diff)\n"
     }
@@ -96,7 +90,6 @@ done
   return sliced + note
 }
 
-/** Builds all wake diagnostic files in memory (pure except for optional t3.look and git diff). Everything passes through hide(). */
 export async function buildWakeFiles(
   p: Project,
   q: Quest,
@@ -114,7 +107,6 @@ export async function buildWakeFiles(
     ? (hCase.what === "twice" ? endedRunForCase(q, tasks, hCase) : runForCase(q, hCase))
     : undefined
 
-  // Read agent answers side by side (at most 10s each), life signs for a case, and git diff concurrently.
   const saidJobs: Promise<{ rel: string; content: string } | undefined>[] = []
   const seenThreads = new Set<string>()
   const queueSaid = (runRef: Run | undefined, label: string) => {
@@ -157,7 +149,6 @@ export async function buildWakeFiles(
   ])
   const saidFiles = saidResults.filter((x): x is { rel: string; content: string } => !!x)
 
-  // now.md (for non-stuck cases such as a slow step or agent ended twice)
   let nowMd: string | undefined
   if (hCase) {
     const taskObj = hCase.n !== undefined ? tasks.find(t => t.n === hCase.n) : undefined
@@ -233,7 +224,6 @@ export async function buildWakeFiles(
     }
   }
 
-  // goal.md
   const goalParts: string[] = [
     `# Quest ${q.n}: ${q.title}`,
     "",
@@ -260,7 +250,6 @@ export async function buildWakeFiles(
   }
   const goalMd = hide(goalParts.join("\n") + "\n")
 
-  // findings.md (every finding in full, never cut)
   const leftSet = new Set(q.left?.findings ?? [])
   const findingParts: string[] = [`# Findings for Quest ${q.n}`]
   if (q.findings?.length) {
@@ -285,7 +274,6 @@ export async function buildWakeFiles(
   }
   const findingsMd = hide(findingParts.join("\n") + "\n")
 
-  // tasks.md (every current task + lostTasks in full)
   const formatTask = (t: {
     n: number; title: string; role?: string; brief: string; done_means?: string; files?: string[]
     state?: string; model?: string; branch?: string; tries?: number; reasons: string[]
@@ -360,7 +348,6 @@ export async function buildWakeFiles(
   }
   const tasksMd = hide(taskParts.join("\n") + "\n")
 
-  // events.md
   const eventParts: string[] = [`# Events for Quest ${q.n}`]
   if (q.events?.length) {
     for (const e of q.events) {
@@ -380,7 +367,6 @@ export async function buildWakeFiles(
   }
   const eventsMd = hide(eventParts.join("\n") + "\n")
 
-  // 00-start.md
   const otherFileNames = [
     ...(nowMd ? ["now.md"] : []),
     "goal.md", "findings.md", "tasks.md", "events.md", "diff.patch",
@@ -505,10 +491,6 @@ trap - EXIT
 rm -rf "$d.old$$"
 echo "@dir $d"`
 
-/**
- * Writes the wake diagnostic files atomically with umask 077 into `$HOME/ichor/stuck/<noteId>/` on `s`,
- * deleting folders there older than two days. Never throws so a missing branch, server or thread never stops the wake.
- */
 export async function writeWakeFiles(s: Server | undefined, p: Project, m: Message): Promise<string> {
   const noteId = m.id
   const fallbackDir = `$HOME/ichor/stuck/${noteId}`

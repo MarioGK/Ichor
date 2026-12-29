@@ -43,7 +43,6 @@ export function useChatViewport(
       if (frame === undefined) frame = requestAnimationFrame(layout)
     }
 
-    // Keep writes out of ResizeObserver delivery, including keyboard reflows.
     const observer = new ResizeObserver(schedule)
     observer.observe(boxElement)
     if (inner.current) observer.observe(inner.current)

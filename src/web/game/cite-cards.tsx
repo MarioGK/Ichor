@@ -1,4 +1,3 @@
-/** Cited passages in drafts, outbox entries, sent messages and missing places. */
 import { memo, useCallback, useLayoutEffect, useRef, useState } from "react"
 import { flushSync } from "react-dom"
 import { MAX_CITE_NOTE } from "../../cite.ts"
@@ -11,13 +10,8 @@ import { citePointerKey, useDraftCites, useEditingCiteKey, setEditingCiteKey, up
 import { Button } from "./kit.tsx"
 import { openCite } from "./cite-jump.ts"
 
-// ==========================================================================
-// 7. COMPOSER CHIPS, OUTBOX CITES & SENT MESSAGE CITES
-// ==========================================================================
-
 const GONE_LINE = "This place is gone. This is what was cited."
 
-/** Banner shown at the nearest surviving place (e.g. quest page) when a cited task, finding or passage is gone or has changed. */
 export function CiteGoneBanner({
   cite,
   onClose,
@@ -46,7 +40,6 @@ export function CiteGoneBanner({
   )
 }
 
-/** Chips above the writing box: where, first words, `cut`, inline comment field (16px, <=500 chars), and >=44px cross. */
 export function ComposerCites({
   chat,
   projectId,
@@ -61,7 +54,6 @@ export function ComposerCites({
   const [goneKeys, setGoneKeys] = useState<ReadonlySet<string>>(() => new Set())
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
-  // Auto-size active comment textarea up to 3 lines.
   const activeNote = cites.find(c => c.key === editingKey)?.note ?? ""
   useLayoutEffect(() => {
     const el = inputRef.current
@@ -76,7 +68,6 @@ export function ComposerCites({
     el.focus({ preventScroll: true })
     el.setSelectionRange(el.value.length, el.value.length)
 
-    // The keyboard can shrink the tray below the height of a single chip.
     const reveal = () => {
       if (document.activeElement === el) el.scrollIntoView({ block: "nearest", inline: "nearest" })
     }
@@ -152,7 +143,6 @@ export function ComposerCites({
                 aria-expanded={isEditing}
                 aria-label={c.note ? `Edit comment for ${label || "citation"}` : `Add comment for ${label || "citation"}`}
                 onClick={() => {
-                  // One native activation (never a scroll). Mount and focus before the gesture ends.
                   flushSync(() => setEditingCiteKey(chat, isEditing ? undefined : c.key))
                 }}
               >
@@ -197,7 +187,6 @@ export function ComposerCites({
   )
 }
 
-/** Compact cite lines shown inside a waiting or refused Outbox item. */
 export function OutboxCites({ cites }: { cites: readonly DraftCite[] }) {
   if (!cites.length) return null
   return (
@@ -294,7 +283,6 @@ function SentCiteCard({
   )
 }
 
-/** Cited passages displayed on a sent message above its text and under the reply line. */
 export const MessageCites = memo(function MessageCites({
   cites,
   messages,

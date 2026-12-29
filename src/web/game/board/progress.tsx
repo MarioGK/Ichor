@@ -1,7 +1,3 @@
-/**
- * Workspace progress, level, specialties, release policy, stuck recovery,
- * and live Angel reviews for the Quest Board.
- */
 import type { Leader, Project, Quest, Task } from "../../../types.ts"
 import { proofHref, questHref } from "../../places.ts"
 import { Icon } from "../../ui.tsx"
@@ -35,10 +31,6 @@ export type WorkspaceGrowthInfo = {
   specialties: WorkspaceSpecialty[]
 }
 
-/**
- * Computes workspace progression strictly from delivered and active quests
- * and their Leaders.
- */
 export function workspaceGrowth(
   project: Pick<Project, "id">,
   quests: readonly Quest[],
@@ -269,11 +261,6 @@ export type WorkspaceProgressProps = {
   defaultOpen?: boolean
 }
 
-/**
- * Accessible disclosure panel exposing workspace level, specialties, release policy,
- * stuck delivery-vs-review recovery links, and concurrent Angel reviews.
- * Closed by default so it never persistently obstructs phones.
- */
 export function WorkspaceProgress({
   project,
   quests,

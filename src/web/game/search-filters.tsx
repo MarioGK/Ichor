@@ -1,7 +1,3 @@
-/**
- * Editable quest search filter chips, local date range helpers, and inline filter editor
- * used by the Search command palette (`src/web/game/search.tsx`).
- */
 import { useEffect, useId, useRef, useState, type RefObject } from "react"
 import { readQuestFilters, type QuestFilters } from "../../search-language.ts"
 import { SvgArt } from "./art.tsx"
@@ -21,19 +17,16 @@ export const FILTER_TITLES: Record<QuestFilterKey, string> = {
 
 const pad2 = (n: number) => String(n).padStart(2, "0")
 
-/** Format a timestamp as a local calendar `YYYY-MM-DD` string. */
 export function formatLocalDate(ts: number): string {
   const d = new Date(ts)
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
 }
 
-/** Format a timestamp as a local `YYYY-MM-DD HH:MM` bound. */
 export function formatLocalBound(ts: number): string {
   const d = new Date(ts)
   return `${formatLocalDate(ts)} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`
 }
 
-/** Convert inclusive local `YYYY-MM-DD` start/end dates into `[from, until)` next-midnight bounds. */
 export function localDateInputRange(fromStr: string, toStr: string): { from: number; until: number } | undefined {
   const parseDay = (s: string) => {
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s.trim())
@@ -54,7 +47,6 @@ export function localDateInputRange(fromStr: string, toStr: string): { from: num
   return { from, until }
 }
 
-/** Copy only valid, defined filter keys into a plain object ready for the server `search` order. */
 export function cleanQuestFilters(filters: QuestFilters | undefined): QuestFilters | undefined {
   if (!filters) return undefined
   const next: QuestFilters = {}
@@ -265,7 +257,6 @@ function FilterEditor({
   const [toStr, setToStr] = useState(() => (filters.range ? formatLocalDate(filters.range.until - 1) : ""))
   const [dateError, setDateError] = useState("")
 
-  // Keep draft inputs in sync if the range changes externally (e.g. reopened editor).
   useEffect(() => {
     if (filterKey === "range" && filters.range) {
       setFromStr(formatLocalDate(filters.range.from))
@@ -274,7 +265,6 @@ function FilterEditor({
     }
   }, [filterKey, filters.range?.from, filters.range?.until])
 
-  // Move focus to the first interactive control inside the editor when opened.
   useEffect(() => {
     const first = panelRef.current?.querySelector<HTMLElement>("button, input")
     first?.focus()

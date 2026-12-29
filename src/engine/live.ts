@@ -1,4 +1,3 @@
-/** Step 6: is it live, does the page open, and back when it is broken. */
 import { wakeEngine } from "../hear.ts"
 import { git } from "../git.ts"
 import { currentTarget, releaseVersion, versionKey } from "./release-version.ts"
@@ -20,16 +19,13 @@ import { addRepairTask } from "./orders.ts"
 import { markMainMoved } from "./turn.ts"
 import { deliver } from "./land.ts"
 
-/** Timings for watching a live deployment; replaceable in trials. */
 export const liveTiming = { pollMs: 10_000, waitMs: 30 * 60_000 }
-/** Timings for retrying pre-"Go live" diff reading on Git failures; replaceable in tests. */
 export const noticeTiming = { baseMs: 2_000, maxMs: 60_000, tries: 4 }
 
 export const goingState = new Map<string, { at: number; seen?: string; checked?: number; answered?: boolean }>()
 export const LOOKING = "It is live. Ichor opens the page and looks whether all is well."
 export const hostOf = (url: string) => { try { return new URL(url).host } catch { return url } }
 
-/** All that reached the main branch as this one version and wait until it is live. */
 export const mates = (p: Project, commit?: string) => (all("quest") as Kept[]).filter(q => q.project === p.id && q.state === "going" && !!commit && q.commit === commit).sort((a, b) => a.n - b.n)
 export const liveTries = new Map<string, Promise<void>>()
 const requestedBack = (p: Project, commit: string) => all("quest").find(q =>
@@ -44,7 +40,6 @@ function tracking(p: Project, q: Quest) {
     !now.questions?.some(x => x.state === "open") ? now : undefined
 }
 
-/** It is live: the page is opened once for all that went live with this version, and what is seen decides how it goes on. */
 export function afterLive(p: Project, q: Kept, historical = false, verify = git): Promise<void> {
   const commit = q.commit ?? "", key = versionKey(p, commit)
   let run = liveTries.get(key)
@@ -52,21 +47,16 @@ export function afterLive(p: Project, q: Kept, historical = false, verify = git)
     liveTries.set(key, run = (async () => {
       const group = mates(p, commit).filter(o => tracking(p, o))
       for (const o of group) move(o, { why: LOOKING })
-      // Whatever keeps it from looking is no fault of the quest.
       const r = await liveTry.tryLive(p, p.tried).catch(e => { console.error("The live page could not be tried:", message(e)); return undefined })
       const now = currentTarget(p)
       if (!now?.live || requestedBack(now, commit)) return
       const all_ = group.flatMap(o => tracking(now, o) ?? [])
       const active = all_.length > 0 && !historical && !all_.some(o => o.recoveredRelease === commit)
       if (r?.hard.length) {
-        // A later release may own the current page. Never roll it back or
-        // replace its baseline on behalf of an old timeout.
         if (active && !manualOnly && trying.own(now)) return await giveBack(now, all_, r.hard)
         for (const o of all_) stuck(o, liveTry.askBack(r.hard), "live", { broke: { saw: r.hard, at: Date.now() } })
         return
       }
-      // A later version can confirm an entire timed-out release. Never roll back
-      // historical work or overwrite the current baseline for a late check alone.
       if (r?.tried.checks.some(c => c.what === "page" && c.ok)) {
         for (const late of lateMates(now, commit)) {
           clearQuestHelp(late.id)
@@ -91,7 +81,6 @@ export function afterLive(p: Project, q: Kept, historical = false, verify = git)
   return run
 }
 
-/** Takes what these quests brought back from the main branch with a new commit, and opens them again. */
 export async function giveBack(p: Project, group: Kept[], saw: string[]): Promise<void> {
   const first = group[0]
   if (!first?.commit) return
@@ -111,7 +100,6 @@ export async function giveBack(p: Project, group: Kept[], saw: string[]): Promis
     const clean_: Partial<Kept> = { earlier: rememberRange(now), pushed: undefined, base: undefined, tip: undefined, broke: undefined, backWanted: undefined, tested: undefined, provedCommit: undefined, judge: undefined, short: undefined, moved: undefined, why: undefined, train: undefined }
     const ev: Event = { what: "back", n: now.round, cause: "fault", repairSource: "live", why: saw.join(" ") }
     if ("why" in b) stuck(now, `It broke the live page and is taken back: ${saw.join(" ")} Its work could not be put on its own branch again${b.err ? ` (${b.err.slice(0, 300)})` : ""}.`, "live", clean_, ev)
-    // One of several: which one it was shows when each goes live alone.
     else if (!one) writeQuest(now, { ...clean_, commit: b.head, alone: true, state: get("project", p.id)?.push === "ask" ? "push?" : "pushing" }, ev)
     else { const open = writeQuest(now, { ...clean_, commit: b.head, state: "working", tries: 0 }, ev); addRepairTask(open, [liveTry.mend(saw)], { title: "Repair what broke when it was live", files: b.files }) }
   }
@@ -123,7 +111,6 @@ export async function giveBack(p: Project, group: Kept[], saw: string[]): Promis
   }
 }
 
-/** Once the version that takes something back runs, the page is looked at again, and the God says how it ended. */
 export async function backTick(p: Project) {
   const c = p.backCheck
   if (!c || !p.live) return
@@ -131,7 +118,6 @@ export async function backTick(p: Project) {
     const now = currentTarget(p)
     if (now?.backCheck?.commit !== c.commit) return
     save("project", { ...now, backCheck: undefined })
-    // The owner took it back: the quest says that the live page runs without it.
     if (c.asked && well !== undefined) for (const q of all("quest") as Kept[]) if (q.project === p.id && c.quests.includes(q.n) && q.undo?.back === c.commit) writeQuest(q, { undo: { ...q.undo, seen: true, ...(well === false && { bad: true }) } })
     tellChat(`takeback-${p.id}-${c.commit.slice(0, 12)}`, p.id, c.asked ? liveTry.takenOut(c.quests[0]!, well === undefined ? "unseen" : well ? "well" : "bad") : liveTry.takenBack(quests, c.saw, well))
   }
@@ -142,15 +128,12 @@ export async function backTick(p: Project) {
   await Bun.sleep(liveTiming.pollMs)
 }
 
-/** How the page looks before anything new comes, so that an old fault is not blamed on the next quest. */
 export async function baseline(p: Project) {
   const r = await liveTry.tryLive(p)
   const now = get("project", p.id)
   if (now && !now.tried && liveTry.clear(r.tried, trying.own(now))) save("project", { ...now, tried: { ...r.tried, commit: "" } })
 }
 
-// Share the release check, but keep each quest's page results and timeout.
-// A quest with many pages keeps its existing fan-out and runs on its own.
 async function checkReleasePages(p: Project, group: readonly Kept[], verified: boolean) {
   let start = 0
   while (start < group.length) {
@@ -167,7 +150,6 @@ async function checkReleasePages(p: Project, group: readonly Kept[], verified: b
   }
 }
 
-/** Opens any `page` proofs on the workspace's live host (at most 10s, never stops delivery), then delivers. */
 export async function checkPagesAndDeliver(p: Project, q: Quest, verified = false): Promise<Kept | undefined> {
   const now = tracking(p, q)
   if (!now) return
@@ -197,7 +179,6 @@ export async function checkPagesAndDeliver(p: Project, q: Quest, verified = fals
 
 const retryAt = new Map<string, number>()
 
-/** One read per timed-out release per minute, even after an engine restart. */
 export async function reconcileLive(p: Project, q: Kept, run = git) {
   if (!p.live || p.archived || !q.commit || !timedOut(q)) return
   const key = versionKey(p, q.commit)
@@ -212,8 +193,6 @@ export async function reconcileLive(p: Project, q: Kept, run = git) {
   if (!lateMates(cur, q.commit).length) retryAt.delete(key)
 }
 
-// A shared rollback owns the release until every member has its repair branch.
-// An outstanding poll must not time out or deliver a sibling in the meantime.
 async function rollbackRelease(p: Project, commit: string | undefined, saw: string[]): Promise<void> {
   if (!commit) return
   const key = versionKey(p, commit)
@@ -247,13 +226,11 @@ export async function going(p: Project, q: Kept, run = git) {
   if (checking) return checking
   const prev = goingState.get(q.id)
   const started = Date.now()
-  // Check short deployments sooner. Back off immediately on an unavailable host.
   const interval = prev?.answered && started - pushed < 30_000 ? Math.min(3_000, liveTiming.pollMs) : liveTiming.pollMs
   if (prev && started - prev.at < interval) return
   goingState.set(q.id, { at: started })
 
   const cacheMs = Math.min(60_000, 6 * liveTiming.pollMs)
-  // A poll that crosses the deadline still needs a fresh final check.
   const overTime = started - pushed >= liveTiming.waitMs
   const cached = !overTime && started - (prev?.checked ?? 0) < cacheMs ? prev?.seen : undefined
   const { response: res, included, later, older } = await releaseVersion(proj, commit, run, cached)
@@ -266,15 +243,12 @@ export async function going(p: Project, q: Kept, run = git) {
   if (!curProj.live) return
 
   if (liveTries.has(versionKey(curProj, commit))) return
-  // Ichor itself could not even start with it, twice, so the version before runs on.
   const never = trying.failed(curProj, now.commit ?? commit)
   if (never && (manualOnly || now.recoveredRelease === commit)) return stuck(now, never, "live")
   if (never) return rollbackRelease(curProj, commit, [never])
 
   const observed = { at: Date.now(), seen: older, checked: older && older === cached ? prev?.checked : started, answered: "commit" in res }
   goingState.set(q.id, observed)
-  // An engine tick just before the next probe would add a whole tick of latency.
-  // Wake the normal queue at the deadline, without probing a failed host more often.
   if (observed.answered && observed.at - pushed < 30_000 && liveTiming.pollMs >= 3_000) {
     setTimeout(() => {
       if (goingState.get(q.id) === observed && tracking(proj, q)) wakeEngine()

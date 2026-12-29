@@ -1,4 +1,3 @@
-/** Page-local comparisons. The first-estimate acknowledgement has its own lifetime. */
 import { useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react"
 import { compareEta, etaSnapshot, type EtaRevision, type EtaSnapshot } from "../status/eta-revision.ts"
 import type { QuestEta } from "../status.ts"
@@ -38,7 +37,6 @@ function workspace(s: LiveStore, id: string) {
   return project && !project.archived ? project.id : undefined
 }
 
-// Also expire unmounted quests. The authoritative store can move while an editor freezes the page.
 useLiveStore.subscribe((next, prev) => {
   if (owner(next) !== owner(prev)) displays.clear()
   else if (next.quest !== prev.quest || next.project !== prev.project || next.projectById !== prev.projectById) {
@@ -96,7 +94,6 @@ export function useEtaRevision(est?: QuestEta): {
   }, [id, !!snapshot])
 
   const ref = useMemo(() => {
-    // Legacy numeric estimates can still acknowledge their first text without a clock.
     if (snapshot && (!account || !project)) return () => {}
     let order = 0
     const seen = etaSeenRef(id, "full", text, snapshot && id && account && project ? () => {

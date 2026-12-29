@@ -2,7 +2,6 @@ function foldCompare(text: string): string {
   return text.normalize("NFC").toLowerCase().replace(/\s+/g, " ").trim()
 }
 
-/** A caption can surround the transcript. A fragment inside a longer word doesn't count. */
 export function containsWords(message: string, words: string): boolean {
   const text = foldCompare(message)
   const full = foldCompare(words)

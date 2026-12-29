@@ -1,6 +1,3 @@
-/* File viewer sheet: phone fullscreen, desktop large sheet, text/code, virtualized tables, PDF canvas, zip list.
- * Uses only existing CSS variables from style.css so both dark and light themes work automatically. */
-
 .vf-back {
   position: fixed;
   inset: 0;
@@ -29,8 +26,6 @@
 .vf-sheet:focus {
   outline: none;
 }
-
-/* --- Header --- */
 
 .vf-head {
   flex: none;
@@ -108,8 +103,6 @@
 .vf-close { min-width: var(--tap) }
 .vf-close .icon { fill: currentColor }
 
-/* --- Warnings and notices --- */
-
 .vf-banners {
   flex: none;
   display: grid;
@@ -139,8 +132,6 @@
   border-color: var(--seam-2);
   color: var(--dim);
 }
-
-/* --- Body & sub-bars --- */
 
 .vf-body {
   flex: 1;
@@ -181,8 +172,6 @@
   overscroll-behavior: contain;
   padding: var(--space-3) calc(var(--space-3) + env(safe-area-inset-right)) calc(var(--space-4) + env(safe-area-inset-bottom)) calc(var(--space-3) + env(safe-area-inset-left));
 }
-
-/* --- Text, code, HTML/SVG source, Word & PowerPoint --- */
 
 .vf-code {
   font: var(--size-3)/1.55 var(--mono);
@@ -233,8 +222,6 @@
   border-color: var(--blood);
   color: var(--text);
 }
-
-/* --- Tables (CSV, TSV, Excel) --- */
 
 .vf-tabs { min-width: 0 }
 
@@ -309,8 +296,6 @@
   background: transparent !important;
 }
 
-/* --- PDF --- */
-
 .vf-pdf-zoom {
   display: flex;
   align-items: center;
@@ -364,8 +349,6 @@
   color: var(--dim);
   pointer-events: none;
 }
-
-/* --- Zip archive list --- */
 
 .vf-zip {
   display: grid;
@@ -434,8 +417,6 @@
   font-family: var(--mono);
 }
 
-/* --- States (loading, error, empty, non-previewed) --- */
-
 .vf-state {
   margin: auto;
   max-width: 42ch;
@@ -470,8 +451,6 @@
 @keyframes vf-spin {
   to { rotate: 360deg }
 }
-
-/* --- Phone: full-screen sheet --- */
 
 @media (max-width: 759px) {
   .vf-back {

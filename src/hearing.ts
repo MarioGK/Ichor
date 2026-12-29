@@ -1,11 +1,3 @@
-/**
- * Tracks what is known of each model's native audio hearing, per server:
- * (a) the maker's documented word,
- * (b) T3 Code's cached `supportsAudioInput` flag (read safely from cache JSON),
- * (c) one real probe per model in use through T3 Code's attachment upload + launch flow.
- * Persisted atomically in `${home}/hearing.json` (mode 0600).
- * Never logs spoken words, recordings, or tokens.
- */
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { makerOf, splitModel, type ModelSound } from "./model-list.ts"
 import { LIMIT, limitHit, limitSaid, spent } from "./models.ts"
@@ -20,8 +12,6 @@ const RETRY_WAIT_MS = 30 * 60_000
 const PROBE_TIMEOUT_MS = 90_000
 const PROBE_POLL_MS = 1_500
 const WATCH_LOOP_MS = 5 * 60_000
-
-// --- (a) Maker's documented word (read 2026-12-25) ---
 
 export type MakerHearing = {
   id: string
@@ -96,8 +86,6 @@ export function makerHearing(modelStr: string): { yes: boolean; url: string; dat
   return undefined
 }
 
-// --- Persisted state (${home}/hearing.json, mode 0600) ---
-
 export type RealHearing = "heard" | "not" | "unknown"
 
 export type HearingRecord = {
@@ -108,7 +96,6 @@ export type HearingRecord = {
   ms?: number
   t3Version?: string
   why?: string
-  /** Earliest timestamp for retrying an "unknown" result (at least 30 min after limit or server error). */
   retryAfter?: number
 }
 
@@ -175,7 +162,6 @@ function saveHearing() {
 
 loadHearing()
 
-/** Reloads hearing.json from disk (for tests). */
 export function reloadHearing() {
   data = { v: 1, servers: {} }
   loadHearing()
@@ -185,7 +171,6 @@ function serverEntry(serverId: string): ServerHearing {
   return (data.servers[serverId] ??= { models: {} })
 }
 
-/** Looks up the stored hearing record for a server and model (with or without :level). */
 export function getHearing(serverId: string, modelStr: string): HearingRecord | undefined {
   const key = splitModel(modelStr.trim()).key
   if (!key) return undefined
@@ -195,7 +180,6 @@ export function getHearing(serverId: string, modelStr: string): HearingRecord | 
   return mh ? { maker: mh.yes, real: "unknown" } : undefined
 }
 
-/** Records a hearing result directly (useful for tests and internal updates). */
 export function setHearingRecord(serverId: string, modelStr: string, rec: HearingRecord, t3Version?: string) {
   const key = splitModel(modelStr.trim()).key
   if (!key) return
@@ -209,13 +193,6 @@ export function setHearingRecord(serverId: string, modelStr: string, rec: Hearin
   saveHearing()
 }
 
-// --- (b) Reading T3's cached supportsAudioInput flag per server ---
-
-/**
- * Reads ONLY `serverVersion` (from server-runtime.json / `t3 --version`) and
- * `{ slug, supportsAudioInput }` from `${T3CODE_HOME:-$HOME/.t3}/caches/*.json`.
- * Never reads or prints emails, auth, account IDs, or tokens.
- */
 const CACHE_SCRIPT = `set -u
 base="\${T3CODE_HOME:-$HOME/.t3}"
 ver=$(sed -n 's/.*"serverVersion":"\\([^"]*\\)".*/\\1/p' "$base/userdata/server-runtime.json" 2>/dev/null)
@@ -289,7 +266,6 @@ export function parseServerHearingOutput(out: string): { t3Version?: string; fla
   return { t3Version, flags }
 }
 
-/** Reads T3's cache files on `s` for only `serverVersion`, model `slug` and `supportsAudioInput`. */
 export async function readServerHearing(s: Server): Promise<{ t3Version?: string; flags: Map<string, boolean> }> {
   const r = await t3.cli(s, CACHE_SCRIPT, s.ssh ? {} : { ICHOR_RT: process.execPath }, "", 20_000)
   const parsed = parseServerHearingOutput(r.out)
@@ -310,12 +286,8 @@ export async function readServerHearing(s: Server): Promise<{ t3Version?: string
   return parsed
 }
 
-// --- (c) Real hearing probe with committed WAV ---
-
-/** The unusual sentence spoken in `src/hearing-probe.wav` (never placed in the prompt). */
 const PROBE_TOKENS = ["copper", "pelican", "juggle", "seven", "velvet", "compass"] as const
 
-/** Prompt sent to the model: contains NO words from the sentence, NO file path, forbids tools. */
 export const PROBE_PROMPT = "Listen to the attached audio recording. Do not use any tools, do not read any files, and do not add commentary. Answer with only the exact sentence spoken in the recording."
 
 const PROBE_URL = new URL("./hearing-probe.wav", import.meta.url)
@@ -331,7 +303,6 @@ function normWords(text: string): string {
     .trim()
 }
 
-/** Checks in code whether the model's answer matches the unusual sentence spoken in the probe WAV. */
 export function heardProbe(reply: string): boolean {
   const clean = normWords(reply)
   if (!clean || clean.length > 600) return false
@@ -365,7 +336,6 @@ async function copyProbeWav(s: Server, wavBytes: Uint8Array): Promise<string> {
 
 const UNREACHABLE_RE = /took too long|timed? ?out|ssh:|mux_client|kex_exchange|connection (refused|reset|closed)|broken pipe|econn|not running|could not (reach|resolve)|server .* is gone|did not answer|auth|url|init/i
 
-/** Whether a model/server pair needs a real hearing try now. */
 export function needsTry(serverId: string, modelStr: string, now = Date.now(), force = false): boolean {
   const key = splitModel(modelStr.trim()).key
   if (!key) return false
@@ -381,7 +351,6 @@ export function needsTry(serverId: string, modelStr: string, now = Date.now(), f
   return false
 }
 
-/** Collects every model key currently in use across workspaces, allowed lists, and open quests/tasks. */
 export function modelsInUse(): string[] {
   const keys = new Set<string>()
   const add = (m?: string) => {
@@ -409,7 +378,6 @@ export function modelsInUse(): string[] {
   return [...keys]
 }
 
-// Serialize all probes so at most ONE model is probed at a time across the whole process.
 let probeQueue: Promise<void> = Promise.resolve()
 const pendingProbes = new Set<string>()
 
@@ -420,7 +388,6 @@ export type ProbeOptions = {
   wavBytes?: Uint8Array
 }
 
-/** Runs one real hearing probe for `modelStr` on server `s`, serialized one at a time. */
 export function probeModel(s: Server, modelStr: string, opts: ProbeOptions = {}): Promise<HearingRecord> {
   if (!worker(s)) return Promise.resolve({ real: "unknown" })
   const key = splitModel(modelStr.trim()).key
@@ -557,7 +524,6 @@ export function probeModel(s: Server, modelStr: string, opts: ProbeOptions = {})
   return task
 }
 
-/** Triggers a background probe for `modelStr` on `s` if needed and not already queued. Respects ICHOR_EMPTY. */
 export function scheduleProbe(s: Server | undefined, modelStr: string, opts: { force?: boolean; allowEmpty?: boolean } = {}) {
   if (!s || !worker(s) || !s.on || (s.rented && s.rented.state !== "awake")) return
   if (s.load && !s.load.online) return
@@ -574,7 +540,6 @@ export type ForceHearOptions = {
   serverId?: string
 }
 
-/** Owner order "model.hear": runs a fresh probe on eligible online server(s), serialized one at a time. */
 export async function forceHear(
   modelStr: string,
   canRunFn?: (serverId: string, model: string) => boolean,
@@ -599,7 +564,6 @@ export async function forceHear(
   return true
 }
 
-/** Background loop: probes models in use one at a time on online servers. Skipped when ICHOR_EMPTY is set. */
 export async function watchHearing(canRunFn?: (serverId: string, model: string) => boolean): Promise<never> {
   await Bun.sleep(15_000)
   for (;;) {
@@ -618,8 +582,6 @@ export async function watchHearing(canRunFn?: (serverId: string, model: string) 
   }
 }
 
-/** Builds the `Model.sound` summary for `modelList()` from cached hearing records and maker docs.
- *  Reports `way: "sound"` only when every listed runnable server in `serverIds` has a current `heard` probe. */
 export function soundSummary(modelKey: string, serverIds: readonly string[], now = Date.now()): ModelSound {
   const key = splitModel(modelKey.trim()).key
   const mh = makerHearing(key)

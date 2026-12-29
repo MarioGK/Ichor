@@ -1,11 +1,4 @@
 import { reviewed } from "../../../quest-confirmation.ts"
-/**
- * Living QuestLine (3 tiers):
- *  - Delivered / Stopped: single compact <=56px row with the result
- *  - Running / Waiting: compact row + thin 3px bar + ETA
- *  - Needs you: delegated to QuestGoldCard (GoLiveCard / gold Plate)
- * Live-connected `QuestLine` wrapper uses granular Zustand selectors so unrelated store changes do not re-render rows.
- */
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { provenCount, provenRows } from "../../../proven.ts"
 import { badge, canBeFirst, eta, say, usual, type QuestEta, type Status, type Usual } from "../../../status.ts"
@@ -68,17 +61,13 @@ export type QuestLineProps = {
   focusedMsgId?: string
   revealMsgId?: string
   revealQuest?: boolean
-  /** Optional internal Ichor agent page resolver. */
   agentHref?: (run: Run) => string | undefined
   tell: (what: string, text?: string) => boolean
   onOpen?: (q: Quest) => void
   now?: number
-  /** Where the quest with this number is shown, for the report's suggestions. */
   linkOf?: (n: number) => string | undefined
 }
 
-// Links can receive a click even after selecting words. Cancel only the click
-// belonging to this drag, before both React and the window router see it.
 function selectLinkedTitle(e: React.PointerEvent<HTMLAnchorElement>) {
   if (e.pointerType !== "mouse" || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
   const title = (e.target as Element).closest(".gchat-qtitle-text")
@@ -97,7 +86,6 @@ function selectLinkedTitle(e: React.PointerEvent<HTMLAnchorElement>) {
     const selection = window.getSelection()
     const distance = Math.hypot(up.clientX - e.clientX, up.clientY - e.clientY)
     if (!selection || !link.isConnected || distance < 3) return clear()
-    // Some engines reserve drags inside links even with draggable=false.
     if (selection.isCollapsed && start && title.contains(start.startContainer)) {
       const end = document.caretRangeFromPoint(up.clientX, up.clientY)
       if (end && title.contains(end.startContainer)) {
@@ -165,7 +153,6 @@ export const QuestLineView = memo(function QuestLineView({
   const resultTone: Tone = q.state === "stopped" ? "wait" : result === "Live" ? "done" : "calm"
 
   const modelNames = useLimitNames(q, canAct)
-  // Skip say() completely on collapsed Tier-1 live/stopped rows so 60 live quests cost zero CPU during scroll.
   const status: Status | undefined = useMemo(() => {
     if (isLiveRow && !isUnfolded) return undefined
     return say(q, tasks, {
@@ -195,7 +182,6 @@ export const QuestLineView = memo(function QuestLineView({
     setWriteMode(undefined)
   }
 
-  // Compute questGlance lazily only for running/gold/unfolded quests so 60 live rows cost almost nothing.
   const resolvedGlance = useMemo<QuestGlance | undefined>(() => {
     if (glance) return glance
     if (isLiveRow && !isUnfolded) return undefined
@@ -279,7 +265,6 @@ export const QuestLineView = memo(function QuestLineView({
   const hasFoldContent = !isGoldCard || history.length > 0 || !!q.built || !!q.look ||
     !!q.why?.trim() || !!q.evidence?.length || !!resolvedGlance?.stats.length || agentLinks.length > 0
 
-  // Green is for what Ichor ran itself; the Angel's own words stay plain.
   const counted = owner && isUnfolded || q.state === "push?" ? provenCount(provenRows(q, tasks)) : undefined
   const proven = !!counted && counted.all > 0 && counted.proven === counted.all
 
@@ -321,7 +306,6 @@ export const QuestLineView = memo(function QuestLineView({
     </button>
   ) : null
 
-  // Memoize quest sigil spec so SigilFrame caches its procedural SVG data URL across renders.
   const questSigilProp = useMemo(
     () => ({
       id: q.id,
@@ -334,7 +318,6 @@ export const QuestLineView = memo(function QuestLineView({
     [q.id, q.n, q.title, q.plan?.sigil, q.state, isGoldCard, isLiveRow, isWaitRow, result, resultTone, resolvedGlance?.state, owner],
   )
 
-  // --- TIER 1: DELIVERED / STOPPED QUEST -> One compact row <= 56px ---
   if (isLiveRow) {
     const isStopped = q.state === "stopped"
     const rowContent = (
@@ -401,7 +384,6 @@ export const QuestLineView = memo(function QuestLineView({
     )
   }
 
-  // Running and waiting share a row. Only running work has a progress bar.
   if (!isGoldCard) {
     const etaShort = questEta?.known && questEta.short
       ? questEta.short
@@ -516,7 +498,6 @@ export const QuestLineView = memo(function QuestLineView({
 const EMPTY_QUESTS: Quest[] = []
 const EMPTY_TASKS: Task[] = []
 
-/** Live-connected QuestLine wrapper matching old QuestCard ergonomics, using granular Zustand selectors. */
 export const QuestLine = memo(function QuestLine({
   q,
   hideBuilt,
@@ -556,7 +537,6 @@ export const QuestLine = memo(function QuestLine({
   const tasks = useTasks(q.id)
   const hero = useLeader(q.hero)
   const projectFromStore = useProject(projectProp ? undefined : q.project)
-  // Avoid subscribing every QuestLine in Chat to global quest/task lists when the parent already passed usualMap & titleOf.
   const needQuests = (!usualProp && owner) || !titleProp
   const needTasks = !usualProp && owner
   const allQuests = useLiveStore(s => (needQuests ? s.quest : EMPTY_QUESTS))

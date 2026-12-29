@@ -1,4 +1,3 @@
-/** Owner-initiated inspection of the original disk after a rental image update. */
 import { origin } from "./auth.ts"
 import type { KeptTask } from "./engine/kept.ts"
 import * as relay from "./relay.ts"
@@ -17,7 +16,6 @@ export function parkedWork(s: Server, p: Project) {
         (launch && launch.server !== s.id) || sleepingCopy(p, t)) return false
     const q = get("quest", t.quest)
     if (q?.project !== p.id || q.state !== "working") return false
-    // Older launch records can omit the source. Both original records must identify this disk.
     if (!old.from) return !!launch
     return old.from === s.id && !!(old.verifyTerminal || old.unsentRepair || launch)
   })
@@ -26,8 +24,6 @@ export function parkedWork(s: Server, p: Project) {
 export const recoveryRental = (s: Server) => !s.on && s.rented?.state === "awake" &&
   !!s.rented.drain && (s.rented.recoveryUntil ?? 0) > Date.now()
 
-// Concurrent verified pickups share one park-only pass. Issuing another would revoke the first.
-// Never install credentials on the machine. Normal sleep rotates the pass for its final backup.
 const passes = new Map<string, { until: number; token: string }>()
 export function recoveryPass(s: Server, project: string, issue = true) {
   const r = s.rented, current = get("server", s.id)
@@ -43,7 +39,6 @@ export function recoveryPass(s: Server, project: string, issue = true) {
   return { origin, token }
 }
 
-// Inspect the existing T3 database. Keep a live service, settings and projects untouched.
 export const inspectT3 = `set -e
 export PATH="$HOME/.ichor/bin:$HOME/.npm-global/bin:$PATH"
 up() { [ "$(curl -s -m 2 -o /dev/null -w '%{http_code}' http://127.0.0.1:3773/)" = 200 ]; }

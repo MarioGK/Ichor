@@ -1,4 +1,3 @@
-/** The settings: at the side whose they are and their tabs, beside it one tab. On the phone first the list, then the tab. */
 import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import type { Project } from "../../types.ts"
 import { Button } from "../game/kit.tsx"
@@ -17,7 +16,6 @@ import settingsCss from "./settings.css" with { type: "text" }
 
 injectStyleOnce("settings", settingsCss)
 
-// The list and a tab fit beside each other from here on. The menu of the page takes 250 px of it.
 const wideQuery = typeof matchMedia === "function" ? matchMedia("(min-width: 1000px)") : undefined
 const useWide = () => useSyncExternalStore(f => { wideQuery?.addEventListener("change", f); return () => wideQuery?.removeEventListener("change", f) }, () => !!wideQuery?.matches, () => true)
 const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name)
@@ -39,7 +37,6 @@ function TabLink({ t, w, seen, open }: { t: Tab; w: Whose; seen: Seen; open: boo
   </a></li>
 }
 
-/** One owner of settings with its tabs, or only its name when another one is open. */
 function Group({ w, seen, tab, open, wide }: { w: Whose; seen: Seen; tab?: string; open: boolean; wide: boolean }) {
   const s = { ...seen, ...w }, own = tabs.filter(t => t.place === w.place && seesTab(t, s))
   const primary = own.filter(t => primarySettings[w.place].has(t.id))
@@ -65,7 +62,6 @@ function Group({ w, seen, tab, open, wide }: { w: Whose; seen: Seen; tab?: strin
 }
 
 function Hits({ query, seen, all, here, done }: { query: string; seen: Seen; all: Whose[]; here: Whose; done: () => void }) {
-  // A setting that every God has shows for the open one, else once with all the Gods where it is really visible.
   const projects = here.place === "god"
     ? (here.p ? [here.p] : [])
     : all.flatMap(w => w.place === "god" && w.p ? [w.p] : [])
@@ -83,7 +79,6 @@ function Hits({ query, seen, all, here, done }: { query: string; seen: Seen; all
   })}</ul>
 }
 
-/** Brings the setting of the address into view and marks it for a moment. */
 function useTarget(box: { current: HTMLElement | null }, key: string, target?: string) {
   useEffect(() => {
     if (!target) return
@@ -123,7 +118,6 @@ export function Settings({ place, p, tab, target }: Whose & { tab?: string; targ
   const [query, setQuery] = useState(""), list = useRef<HTMLElement>(null), box = useRef<HTMLDivElement>(null)
   const seen: Seen = { live: live as State, role, p }, here: Whose = { place, p }
   const own = tabs.filter(t => t.place === place && seesTab(t, seen))
-  // A tab that is not there and one that is closed to this person say the same. The owner's "add" opens its sheet from the app.
   const gone = !!tab && !own.some(t => t.id === tab) && !(place === "ichor" && tab === "add" && role === "owner")
   const chosen = own.find(t => t.id === tab) ?? (wide && !gone ? own[0] : undefined)
   const all: Whose[] = [{ place: "ichor" },
@@ -139,7 +133,6 @@ export function Settings({ place, p, tab, target }: Whose & { tab?: string; targ
   const back = !wide && chosen ? addressOf(place, space) : place === "ichor" ? "menu" : `w/${space}`
   const backSays = !wide && chosen ? "Back to settings list" : place === "ichor" ? "Back to the menu" : `Back to ${nameOf(here)}`
   const goBack = () => {
-    // A tap on Safari may leave the field focused. Save its edit before leaving.
     const active = document.activeElement
     if (active instanceof HTMLElement && box.current?.contains(active)) active.blur()
     go(back, true)

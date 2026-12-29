@@ -34,7 +34,6 @@ export function routineRequested(notes: Note[]): boolean {
   })
 }
 
-/** Match the requested action on the named schedule. A stop instruction cannot start work. */
 export function scheduleRequested(notes: Note[], entry: Record<string, unknown>): boolean {
   const target = String(entry.name ?? "").trim().toLowerCase()
   return source(notes).some(text => {

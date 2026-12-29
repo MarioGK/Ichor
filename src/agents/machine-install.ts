@@ -1,4 +1,3 @@
-/** Generates the shell install script served by GET /agent/install. */
 export function installScript(org: string): string {
   if (!/^https?:\/\/[A-Za-z0-9.:\[\]-]+$/.test(org)) throw new Error("Invalid Ichor origin.")
   return `#!/usr/bin/env bash

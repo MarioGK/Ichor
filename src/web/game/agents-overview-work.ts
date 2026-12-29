@@ -1,4 +1,3 @@
-/** Resolve activity only within the authorized workspace. Never join on a displayed quest number. */
 import { levelWords, modelName, splitModel } from "../../model-words.ts"
 import { needsYou } from "../../needs.ts"
 import type { Leader, Project, Quest, Task } from "../../types.ts"
@@ -19,7 +18,6 @@ export function modelLabel(id: string, withLevel = true) {
   return level ? `${name}, ${levelWords(level).toLowerCase()}` : name
 }
 
-/** Include the labels used by narrow status totals and model disclosures in activity search. */
 export function totalLabel(state: OverviewRowView["state"]) {
   return state === "completed" ? "Done" : stateLabel(state)
 }
@@ -64,7 +62,6 @@ export function activityOf(row: OverviewRowView, index: WorkIndex) {
   return { quest, task, leader, title, subtitle, reference, reason, attention }
 }
 
-/** Like status, text narrows Activity alone. A blank query avoids indexing thousands of titles. */
 export function searchActivity(rows: OverviewRowView[], query: string, index: WorkIndex) {
   if (!query.trim()) return rows
   const terms = query.toLowerCase().trim().split(/\s+/)

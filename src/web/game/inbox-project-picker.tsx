@@ -1,4 +1,3 @@
-/** Compact project filter at the top of the owner Inbox. */
 export type InboxProjectPickerProps = {
   options: readonly { id: string; name: string; count: number }[]
   value: string

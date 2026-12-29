@@ -1,6 +1,3 @@
-/**
- * Empty state, Skeleton placeholder, toast state store, and keyboard-navigable List.
- */
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react"
 import { feel } from "../../effects/feel.ts"
 import { reducedMotion } from "../../effects/prefs.ts"

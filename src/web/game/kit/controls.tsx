@@ -1,6 +1,3 @@
-/**
- * Core layout and control primitives: Plate, Tag, FirstMark, Meter, Tabs, and Field.
- */
 import {
   cloneElement,
   isValidElement,
@@ -79,7 +76,6 @@ export function TagView({ tone = "calm", size = "sm", pulse, shape = "dot", tip,
   return tip ? <TipView text={tip} tone={tone}>{el}</TipView> : el
 }
 
-/** Small engraved "First" sign with a single-colour icon for the sole marked quest. */
 export function FirstMark({ className }: { className?: string }) {
   return (
     <span className={`gk-first-mark${className ? ` ${className}` : ""}`} data-first-mark="">

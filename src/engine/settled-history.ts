@@ -1,8 +1,5 @@
 import type { Listed, ThreadShown } from "../t3.ts"
 
-// Quest numbers and even the first branch name can recur after a workspace
-// reset. Exclude only a finished, unclaimed thread from before this wish.
-// Its checkout can already have been removed. Never adopt or touch it.
 export function settledHistory(row: Listed, d: ThreadShown, before: number) {
   const th = d.thread
   const made = Date.parse(row.createdAt ?? ""), ended = Date.parse(row.settledAt ?? "")

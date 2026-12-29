@@ -1,4 +1,3 @@
-/** Read-only Proof view. Task checks and delivery decisions still use provenRows directly. */
 import { provenRows, type Row } from "./proven.ts"
 import type { Proof, Quest } from "./types.ts"
 
@@ -9,7 +8,6 @@ type Asked = NonNullable<Quest["asked"]>[number] & { promises?: Link[] }
 const substantive = (s: string) => /[\p{L}\p{N}\p{So}]/u.test(s) && !/^\s*\d+[.)]\s*$/.test(s)
 const normalized = (s: string) => s.trim().replace(/\s+/g, " ")
 
-// Establish boundaries even if the Angel omitted a clause or linked the entire list.
 function clauses(text: string): Span[] {
   const parts: Span[] = []
   let start = 0
@@ -52,7 +50,6 @@ function pieces(text: string, asked?: Asked): Link[] {
       }
     }
     for (const link of inside) {
-      // Overlap or a link spanning two promises cannot identify this evidence uniquely.
       if (link.start < cursor || link.end > part.end) return [{ ...part, proofs: [] }]
       gap(link.start)
       result.push(link)
@@ -69,7 +66,6 @@ export function wishProofRows(q: Quest): Row[] {
     if (p.id.trim()) current.set(p.id, current.has(p.id) ? undefined : p)
   }
 
-  // Mirror wishesOf without importing server prompts. Only the projected words are available here.
   const goal = q.goal?.trim()
   const skip = Math.max(0, q.part?.words ?? q.whole ?? 0)
   const words = (q.words ?? []).slice(skip).map(w => w.trim()).filter(Boolean)
@@ -92,7 +88,6 @@ export function wishProofRows(q: Quest): Row[] {
       const what = text.slice(start, end).trim()
       const ids = [...new Set(proofs)]
       const linked = ids.flatMap(id => current.get(id) ?? [])
-      // Keep unresolved IDs in the request so a successful subset never passes.
       const [row] = provenRows({ ...q, proofs: linked, asked: [{
         of, what, there: !asked || asked.there === true, saw: "", proofs: ids,
       }] }, [])

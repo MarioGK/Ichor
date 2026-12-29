@@ -6,8 +6,6 @@ export function adminPrompt(notes: readonly Message[], shared: boolean) {
   const m = notes[0]
   if (!m || notes.length !== 1 || m.from !== "you" || m.habit || m.todo || m.wake || m.other || m.questChat || m.about || m.hops || m.back || !adminCandidate(m.text)) return ""
   if (mixedRequest(m.text)) return '\nReturn only {"admin":{"clarify":"Please send the setting change and coding wish separately."}}. Take no actions.\n'
-  // buildTurn is synchronous. Load only after startup because the action
-  // registry itself imports the ordinary God queue.
   const { adminMessage, promptCatalog } = require("./admin-catalog.ts") as typeof import("./admin-catalog.ts")
   if (!adminMessage(m.text)) return ""
   const catalog = shared ? undefined : promptCatalog(m)

@@ -8,7 +8,6 @@ import { fresh, tasksOf, type Kept, type KeptTask } from "./kept.ts"
 import { writeQuest } from "./record.ts"
 import { stuck } from "./say.ts"
 
-/** Preserve the active step and its answer. A normal quest restart closes questions. */
 export function holdVoice(q: Quest, error: Error, heard?: number, task?: string) {
   const now = fresh(q)
   if (!now || now.state !== q.state || !["planning", "working", "judging"].includes(now.state)) return
@@ -23,7 +22,6 @@ export function holdVoice(q: Quest, error: Error, heard?: number, task?: string)
   stuck(now, error.message, "error", { voiceHold: { state: now.state, unknown, check, heard, task, answer } })
 }
 
-/** Called only by an explicit retry. Never infer rejection from an unreachable thread. */
 export async function retryVoice(q: Kept, decision?: QuestDecision, guard?: () => void) {
   const hold = q.voiceHold
   const p = get("project", q.project)
@@ -42,7 +40,6 @@ export async function retryVoice(q: Kept, decision?: QuestDecision, guard?: () =
   if (found) {
     const run = { ...found, ended: undefined, asked: undefined, toolAsking: undefined, ...(hold.heard !== undefined && { heard: hold.heard }) }
     if (hold.check?.title) {
-      // Let the normal start keeper record the branch, task choice and stamps.
       patch.voiceLaunch = { run, task: hold.task }
     } else if (now.leader?.thread === run.thread) patch.leader = { ...now.leader, ...run }
     else if (now.judge?.thread === run.thread) patch.judge = { ...now.judge, ...run }

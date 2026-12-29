@@ -1,10 +1,3 @@
-/**
- * Gives checks and tests private temporary storage that goes away with them. In the shared /tmp they left thousands of folders,
- * and every start of bun reads the folders above its code: with 58,000 entries there that took up to 50 seconds instead of 0.3
- * (gamma, 25 December 2026). Where private mounts are unavailable or skipped (ICHOR_PROOF, containers, macOS, paths under /tmp),
- * this establishes a writable private directory outside shared /tmp instead, keeping HOME intact and cleaning up on exit.
- * Only Bun and Node built-ins.
- */
 import { spawn } from "node:child_process"
 import {
   accessSync,
@@ -28,9 +21,7 @@ const SHARED_ROOTS = new Set(["/", "/tmp", "/var", "/var/tmp", "/dev", "/dev/shm
 const SKIP_STATES = new Set(["0", "skip", "off"])
 
 export type OwnTmpOptions = {
-  /** Override platform for deterministic testing of Linux vs non-Linux paths. */
   platform?: NodeJS.Platform
-  /** Override the mount helper executable (defaults to "unshare"). */
   unshareBin?: string
 }
 
@@ -108,7 +99,6 @@ function wireCleanup(): void {
   process.on("exit", cleanupOwned)
   for (const sig of SIGNALS) {
     process.on(sig, () => {
-      // Defer to process.on("exit") when another handler (such as deploy/side.ts tracker) coordinates shutdown.
       if (process.listenerCount(sig) > 1) return
       cleanupOwned()
       process.exit(signalExitCode(sig))
@@ -208,8 +198,6 @@ function fallbackCandidates(): ParentCandidate[] {
     out.push({ dir, sweepStale: shouldSweep })
   }
 
-  // Prefer a suitable inherited private TMPDIR (e.g. forwarded from ownTmp()/check.ts or per-user OS temp),
-  // otherwise the existing cache location under HOME, then other private locations outside shared /tmp.
   add(isSuitablePrivateTmpDir(process.env.TMPDIR), false)
 
   const home = process.env.HOME
@@ -277,7 +265,6 @@ function establishFallback(): void {
   process.env.ICHOR_OWN_TMP = "fallback"
 }
 
-/** Returns only the selected temporary-directory and mount-state variables for restricted child environments. */
 export function tmpEnv(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
   return {
     ...(env.TMPDIR ? { TMPDIR: env.TMPDIR } : {}),
@@ -285,18 +272,10 @@ export function tmpEnv(env: NodeJS.ProcessEnv = process.env): Record<string, str
   }
 }
 
-/**
- * Creates and returns a unique absolute directory owned by this process with idempotent exit cleanup.
- * Uses the private mounted /tmp when available, otherwise a writable private parent outside shared /tmp.
- */
 export function privateWork(prefix: string): string {
   return makeOwnedWorkDir(prefix, true)
 }
 
-/**
- * Runs this same program again with its own mounted /tmp and exits with its status when mounts are available,
- * or establishes and propagates a private fallback TMPDIR outside shared /tmp without changing HOME.
- */
 export async function ownTmp(opts: OwnTmpOptions = {}): Promise<void> {
   const state = process.env.ICHOR_OWN_TMP
   if (state === "1") {

@@ -24,7 +24,6 @@ function fields(value: object, ...keys: string[]) {
     }), `expected only ${keys.join(", ")}`)
 }
 
-/** Source identity includes the order field, even where its spelling matches a dotted order. */
 export function sourceKey(source: Source): string {
   switch (source.kind) {
     case "setting":
@@ -85,7 +84,6 @@ function validateEntry(entry: Entry) {
     `invalid policy eligibility for ${id}`)
 }
 
-/** Pass an independent inventory to check completeness, including controls outside Settings. */
 export function buildRegistry(entries: readonly Entry[], excluded: readonly Exclusion[] = [], required: readonly Source[] = []): readonly Entry[] {
   const ids = new Set<string>(), classified = new Set<string>()
   function claim(source: Source) {

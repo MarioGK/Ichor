@@ -6,7 +6,6 @@ import { refinement, separateRequest } from "./refinement.ts"
 import { freshAt, guest, MISSES, openNotes, otherGodNote } from "./shared.ts"
 import { validSource } from "./targets.ts"
 
-// A direct addition already names its quest, so a plain imperative suffices.
 export function reviewAddition(text: string, n: number) {
   const request = refinement(text, [n])
   if (request.kind === "target") return request.n === n
@@ -14,8 +13,6 @@ export function reviewAddition(text: string, n: number) {
     && !separateRequest(text)
 }
 
-// A verdict can arrive between Send and the God's decision. Wait only for
-// actionable notes on this quest. The normal routing path still decides them.
 export function pendingRefinement(p: Project, q: Quest) {
   return openNotes(p).some(m => {
     if (m.state === "failed" || (m.missed ?? 0) >= MISSES || m.wake || m.todo || m.habit ||

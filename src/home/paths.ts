@@ -1,6 +1,3 @@
-/**
- * Path checks, SKILL.md parsing/merging, workspace slugs, sanitization, op validation, and text truncation helpers.
- */
 import { looksSecret } from "../secret.ts"
 import { all, get, save as saveDoc } from "../store.ts"
 import type { Project, Quest } from "../types.ts"
@@ -60,7 +57,6 @@ function unquoteYaml(raw: string): string {
   return s
 }
 
-/** Parses and validates a SKILL.md document (YAML front matter with matching name <= 64 and description <= 1,024, then Markdown). */
 export function parseSkill(path: string, text: string): ParsedSkill {
   const m = SKILL_MD_PATH.exec(path)
   if (!m) return { ok: false, error: "Not a SKILL.md path." }
@@ -72,7 +68,6 @@ export function parseSkill(path: string, text: string): ParsedSkill {
   if (endIdx < 0) return { ok: false, error: "SKILL.md front matter is missing its closing ---." }
   const front = rest.slice(0, endIdx).replace(/\n$/, "")
   const afterClose = rest.slice(endIdx).replace(/^---[ \t]*\n?/, "")
-  // Reject a second front matter block at the start of the body (e.g. from a naive merge).
   if (/^\s*---\n(?:[A-Za-z0-9_-]+:\s*.+\n)+---(?:\n|$)/.test(afterClose)) {
     return { ok: false, error: "SKILL.md must have only one YAML front matter block." }
   }
@@ -99,7 +94,6 @@ export function parseSkill(path: string, text: string): ParsedSkill {
       const joined = valRaw.startsWith(">") ? valLines.join(" ").replace(/\s+/g, " ").trim() : valLines.join("\n").trim()
       entries.push({ key, value: joined, raw: blockLines.join("\n") })
     } else if (valRaw === "") {
-      // Nested map or list block (such as metadata:); keep raw indented lines verbatim.
       const blockLines: string[] = [line]
       const valLines: string[] = []
       while (i + 1 < lines.length && (/^[ \t]+/.test(lines[i + 1]!) || lines[i + 1]!.trim() === "")) {
@@ -146,14 +140,11 @@ export function mergeSkillFrontMatter(path: string, ours: ParsedSkill & { ok: tr
     } else if (o) {
       out.push(o.raw)
     } else if (t) {
-      // Keep theirs unless ours explicitly deleted an unchanged base field (never delete description).
       if (key === "description" || !b || t.raw !== b.raw) out.push(t.raw)
     }
   }
   return `---\n${out.join("\n")}\n---\n`
 }
-
-// --- Workspace slug and plan path ---
 
 export function slugify(text: string, max = 48, fallback = "workspace"): string {
   const s = text
@@ -167,7 +158,6 @@ export function slugify(text: string, max = 48, fallback = "workspace"): string 
   return s || fallback
 }
 
-/** Stable folder slug for a workspace, stored once on Project.folder so renaming does not move files. */
 export function workspaceFolder(project: Project): string {
   const cur = get("project", project.id) ?? project
   if (cur.folder && SLUG.test(cur.folder)) return cur.folder
@@ -187,8 +177,6 @@ export function planPath(project: Project, q: Pick<Quest, "n" | "title">): strin
   const name = slugify(q.title, 48, "quest")
   return `plans/${ws}/${q.n}-${name}.md`
 }
-
-// --- Sanitization and validation ---
 
 export function sanitizeWho(who: string): string {
   const s = who.replace(/[\x00-\x1f\x7f<>]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80)
@@ -236,8 +224,6 @@ export function validateOps(ops: ChangeOp[]): string | undefined {
   }
 }
 
-// --- Budget and truncation helpers ---
-
 export function waterFill(lengths: number[], budget: number): number[] {
   const alloc = new Array<number>(lengths.length).fill(0)
   let rem = Math.max(0, budget)
@@ -267,7 +253,6 @@ export function truncateUtf8(text: string, maxBytes: number): string {
   const budget = Math.max(0, maxBytes - Buffer.byteLength(note, "utf8"))
   const buf = Buffer.from(text, "utf8")
   let end = budget
-  // Avoid cutting in the middle of a multi-byte UTF-8 sequence.
   while (end > 0 && (buf[end]! & 0xc0) === 0x80) end--
   return buf.subarray(0, end).toString("utf8").trimEnd() + note
 }

@@ -1,8 +1,3 @@
-/**
- * When one comes back: what happened meanwhile plays in short, each on its own card.
- * A few seconds together, once for each person, ended by any tap, and never in the way of what one reads:
- * a line of light around the card, with nothing over its words. The words themselves are told elsewhere.
- */
 import type { Quest } from "../../types.ts"
 import { onHello } from "../live.ts"
 import { captionNews } from "./caption-queue.ts"
@@ -26,7 +21,6 @@ let looking: ReturnType<typeof setTimeout> | undefined
 let ending: ((e?: Event) => void) | undefined
 const lit = new Set<string>()
 
-// Live moments already have a scene. Only synthesize news missed during a disconnect.
 const claimed = new Set<string>()
 export function claimNews(id: string, delivery: boolean) {
   if (delivery) {
@@ -39,13 +33,11 @@ export function claimNews(id: string, delivery: boolean) {
 }
 const unclaimed = (n: News) => !(n.kind === "live" ? lit : claimed).has(n.quest) && !waiting.some(w => w.quest === n.quest)
 
-/** When Ichor was last in front of this person on this device. */
 const here = () => { try { return Number(localStorage.getItem(KEY)) || undefined } catch { return undefined } }
 const stay = () => { if (!document.hidden) try { localStorage.setItem(KEY, String(Date.now())) } catch {} }
 
 type Light = { el: Element; again: () => Element | null; live: number; you: number; part: number }
 
-/** Where each piece of news is seen right now. */
 function places(list: readonly News[]): { lights: Light[]; found: Set<string> } {
   const lights = new Map<Element, Light>(), found = new Set<string>()
   for (const n of list) {
@@ -72,7 +64,6 @@ function play(lights: Light[], silent: boolean) {
   const follow = () => {
     for (const s of shown) {
       if (!s.light.el.isConnected) s.light.el = s.light.again() ?? s.light.el
-      // Looking for what may cover it costs time, so only when it has moved.
       const r = s.light.el.getBoundingClientRect(), is = `${r.left},${r.top},${r.width},${r.height}`
       if (is === s.was) continue
       s.was = is
@@ -111,7 +102,6 @@ function play(lights: Light[], silent: boolean) {
     for (const e of ["pointerdown", "wheel", "keydown", "hashchange"]) removeEventListener(e, end, true)
     sound?.stop()
     box.remove()
-    // Nobody ended it: one has looked, and may like to hear it next time.
     if (!e && live.length && !document.hidden) offerSound()
   }
   ending = end
@@ -119,7 +109,6 @@ function play(lights: Light[], silent: boolean) {
   over = setTimeout(() => end(), live.length * STEP + LONG * 1.6 + 80)
 }
 
-/** Looks for the places of what is waiting, for a moment, because the page may still be drawing itself. */
 function look(ms = 4000) {
   clearTimeout(looking)
   if (!waiting.length || document.hidden) return
@@ -129,18 +118,15 @@ function look(ms = 4000) {
   const again = () => {
     looking = undefined
     if (document.hidden || !waiting.length) return
-    // Wait quietly while the person is typing or a foreground effect is playing.
     if (typing() || foreground()) {
       if (performance.now() < until) looking = setTimeout(again, 240)
       return
     }
     if (quiet()) { waiting.forEach(captionNews); return }
     const { lights, found } = places(waiting)
-    // Twice the same: the page stands.
     if (lights.length && lights.length === before) {
       waiting.forEach(captionNews)
       for (const n of waiting) if (found.has(n.quest) && n.kind === "live") { lit.add(n.quest); metMoment("delivered", "seen") }
-      // What is not on this page lights up when one comes to a page that shows it. What is no news any more does not.
       const silent = waiting.some(n => found.has(n.quest) && n.kind === "live" && n.silent)
       waiting = waiting.filter(n => n.kind === "live" && !found.has(n.quest))
       play(lights, silent)
@@ -154,17 +140,14 @@ function look(ms = 4000) {
 }
 
 let quests: () => Iterable<Quest> = () => []
-/** Called once by effects.tsx. `all` gives the quests as they are now. */
 export function playWhenBack(all: () => Iterable<Quest>) {
   quests = all
   let first = true
   onHello(h => {
     const last = here(), away = last !== undefined && Date.now() - last > AWAY
-    // After a short break of the connection only what went live is news.
     const list = newsSince(quests(), h.feast, away ? last : undefined).filter(unclaimed)
     if (first || h.reconnect) waiting.push(...list.map(returning))
     first = false
-    // On a slow phone the page takes long to stand.
     if (!document.hidden) { stay(); look(15_000) }
   })
   function back() {
@@ -183,7 +166,6 @@ export function playWhenBack(all: () => Iterable<Quest>) {
     back()
   })
   addEventListener("hashchange", () => { if (waiting.length) look(1500) })
-  // Further down on the page it lights up when one gets there.
   let still: ReturnType<typeof setTimeout> | undefined
   addEventListener("scroll", () => {
     if (!waiting.length) return

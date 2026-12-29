@@ -1,8 +1,3 @@
-/**
- * Reusable private editor for turning proven work into a shared skill draft.
- * Draft creation, editing and saving stay private; only explicit acceptance of
- * the saved, reviewed revision sends { action: "accept", source, revision }.
- */
 import { useCallback, useEffect, useRef, useState } from "react"
 import { change, useConnectionState, useLiveStore, useMe } from "../live.ts"
 import { Button, Field, Glyph, Plate, pushToast, Sheet, Skeleton, Tag } from "./kit.tsx"
@@ -248,7 +243,6 @@ function SkillDraftSheet({
     setConflict(false)
   }, [clearUnsaved])
 
-  // Open on mount and check status on reconnect without resubmitting accept or clobbering edits.
   const openedHelloRef = useRef(-1)
   useEffect(() => {
     if (!connected) {

@@ -9,7 +9,6 @@ import "./brainstorm-open.css"
 
 export const Planner = later(async () => (await import("./brainstorm.tsx")).Brainstorm, "div")
 
-/** The private planner loads only on demand. Regular Send never enters this path. */
 export function PlanOpen({ project, disabled }: { project?: string; disabled?: boolean }) {
   const me = useMe()
   const [reader, setReader] = useState("")

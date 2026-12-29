@@ -1,4 +1,3 @@
-/** Resumable uploads in parts: stored on disk with mode 0600, checked on every step, and kept across restarts. */
 import { createHash, randomBytes } from "node:crypto"
 import { mkdirSync } from "node:fs"
 import { chmod, open, readdir, readFile, rename, rm, stat, truncate, writeFile } from "node:fs/promises"
@@ -17,9 +16,7 @@ export type Uploaded = VoiceMedia & { text?: string }
 export type PartsOptions = {
   stopping?: boolean
   timeout?: (seconds: number) => void
-  /** Override for tests: folder where unfinished parts live (defaults to `${home}/media/up`). */
   dir?: string
-  /** Override for tests: clock in milliseconds (defaults to `Date.now`). */
   now?: () => number
 }
 
@@ -57,7 +54,6 @@ const wrong = (status: number, why: string, extra?: Record<string, unknown>, ret
     { status, headers: retryAfter !== undefined ? { "retry-after": String(retryAfter) } : undefined },
   )
 
-// Per-key serialization so concurrent PUT, POST and DELETE for one upload never race on disk.
 const locks = new Map<string, Promise<void>>()
 const cancelled = new Set<string>()
 const lastSwept = new Map<string, number>()
@@ -115,7 +111,6 @@ async function removeUpload(dir: string, key: string): Promise<void> {
   ])
 }
 
-/** Removes unfinished and finished upload records older than `ttl` (default one day). */
 export async function sweep(dir = DEFAULT_DIR, now = Date.now(), ttl = OPEN_TTL_MS): Promise<number> {
   let names: string[]
   try {
@@ -182,9 +177,7 @@ if (!automationPaused) {
   hourly.unref?.()
 }
 
-/** Checks the same workspace rights as POST /media in src/main.ts. */
 function checkTarget(me: Me, project: string | undefined): Response | undefined {
-  // Private plan attachments have no workspace. Check the owner again on every resume.
   if (project === undefined ? !me.owner : !access.belongs(me, project)) {
     return wrong(403, access.NOT_HERE)
   }
@@ -220,8 +213,6 @@ async function openUsage(dir: string, by: string, now: number): Promise<{ count:
   return { count, bytes }
 }
 
-/** A retry may read an old completion after the workspace changed routes. Keep any
- * existing words on the document for delivery, out of the recording upload response. */
 function replay(file: Uploaded): Uploaded {
   if (!file.type.startsWith("audio/")) return file
   const current: VoiceMedia | undefined = get("media", file.id)
@@ -229,7 +220,6 @@ function replay(file: Uploaded): Uploaded {
   return { ...file, skipVoiceSTT: true, text: undefined, words: undefined, hearing: undefined, hearingParts: undefined }
 }
 
-/** The same id survives a restart between publishing the document and saving the receipt. */
 async function storeFromFile(
   filePath: string,
   meta: Pick<Meta, "name" | "type" | "size" | "by" | "project" | "voiceMode" | "mediaId">,
@@ -300,7 +290,6 @@ async function writeBodyAt(
   return { ok: true, written }
 }
 
-/** Handles /media/up and /media/up/<key> after main.ts has checked origin and session. */
 export async function parts(r: Request, me: Me, opts: PartsOptions = {}): Promise<Response> {
   if (opts.stopping) return wrong(503, "Ichor is restarting.", undefined, 2)
   const dir = opts.dir ?? DEFAULT_DIR
@@ -312,7 +301,6 @@ export async function parts(r: Request, me: Me, opts: PartsOptions = {}): Promis
   const path = url.pathname
   const q = url.searchParams
 
-  // --- /media/up ---
   if (path === "/media/up") {
     if (r.method === "GET") {
       if (tooMany(`media.part ${me.id}`, me.owner ? 1200 : 180)) {
@@ -345,7 +333,6 @@ export async function parts(r: Request, me: Me, opts: PartsOptions = {}): Promis
     const voiceMode = q.get("voice") === "audio" ? "audio" : undefined
     const oneShot = q.get("done") === "1"
 
-    // Small-file single-request path with optional client idempotency token `once`.
     if (oneShot) {
       if (size > PART) return wrong(400, "Send large files in parts.")
       const once = q.get("once") ?? undefined
@@ -403,7 +390,6 @@ export async function parts(r: Request, me: Me, opts: PartsOptions = {}): Promis
       return runOneShot()
     }
 
-    // Begin a resumable upload (serialized per user so concurrent begins cannot bypass open limits).
     if (tooMany(`media ${me.id}`, me.owner ? 120 : 10)) {
       return wrong(429, "That was too much at once. Wait a moment.", undefined, 5)
     }
@@ -437,7 +423,6 @@ export async function parts(r: Request, me: Me, opts: PartsOptions = {}): Promis
     })
   }
 
-  // --- /media/up/<key> ---
   if (!path.startsWith("/media/up/")) return wrong(404, "Nothing here.")
   const key = path.slice("/media/up/".length)
   if (!KEY.test(key)) return wrong(404, "Nothing here.")
@@ -449,7 +434,6 @@ export async function parts(r: Request, me: Me, opts: PartsOptions = {}): Promis
   const lockId = `${dir}\0${key}`
 
   if (r.method === "DELETE") {
-    // Verify ownership before signaling cancel so another user cannot abort someone else's active part.
     const peek = await loadMeta(dir, key)
     if (!peek || peek.by !== me.id) return wrong(404, "Nothing here.")
     cancelled.add(lockId)
@@ -478,7 +462,6 @@ export async function parts(r: Request, me: Me, opts: PartsOptions = {}): Promis
       if (meta.done) {
         return Response.json({ key, at: meta.size, size: meta.size, part: PART, done: true, media: replay(meta.done) })
       }
-      // Reconcile disk file size so a crash never reports bytes that are not safely on disk.
       let diskSize = 0
       try { diskSize = (await stat(partPath(dir, key))).size } catch {}
       if (diskSize < meta.at) {
@@ -508,7 +491,6 @@ export async function parts(r: Request, me: Me, opts: PartsOptions = {}): Promis
         )
       }
 
-      // Ensure part file matches confirmed meta.at before appending.
       const pPath = partPath(dir, key)
       let diskSize = 0
       try { diskSize = (await stat(pPath)).size } catch {
@@ -595,7 +577,6 @@ export async function parts(r: Request, me: Me, opts: PartsOptions = {}): Promis
         await rm(pPath, { force: true }).catch(() => {})
         return Response.json(stored)
       } catch (e) {
-        // Storage or receipt failures leave the full part and its reserved id available for retry.
         return storeErrorResponse(e)
       }
     })

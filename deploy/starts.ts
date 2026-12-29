@@ -1,15 +1,9 @@
-/**
- * The one check before a version goes live: it starts with an empty home, serves its page with every file of it, lets
- * nobody in without a key, and gives the owner a working live connection. A few seconds, no network, no real secret.
- * All other tests run afterwards and hold up nobody.
- */
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { freePort } from "./side.ts"
 
 const need = (ok: unknown, what: string) => { if (!ok) throw new Error(what) }
-// Fresh proof checkouts install dependencies only when a lockfile is present.
 if (process.env.ICHOR_PROOF) {
   need(await Bun.file(join(import.meta.dir, "..", "bun.lock")).exists(), "Fresh Ichor proofs need bun.lock to install React and the other page dependencies.")
 }
@@ -28,7 +22,6 @@ try {
 
   const page = await get("/"), html = await page.text()
   need(page.ok && /<div id="app"/.test(html), "The page is missing.")
-  // Every file of the page, and what these files load in turn.
   const seen = new Set<string>(), queue = [...html.matchAll(/(?:src|href)="(\/[^"]+\.(?:js|css|svg|png|webmanifest))"/g)].map(m => m[1]!)
   need(queue.some(f => f.endsWith(".js")) && queue.some(f => f.endsWith(".css")), "The page has no script or no style.")
   while (queue.length) {

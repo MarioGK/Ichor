@@ -1,4 +1,3 @@
-/** Tasks as a plain-language checklist: shape mark, what it is for, who does it, state, result, in-Ichor agent/changes links, and raw details under Details. */
 import { memo, useEffect, useRef, useState } from "react"
 import { taskSay } from "../status.ts"
 import type { Project, Quest, Role, Run, Task } from "../types.ts"
@@ -44,8 +43,6 @@ function TaskElapsed({ run, now }: { run: Run; now?: number }) {
   return <TaskElapsedLive run={run} />
 }
 
-// --- Lazy, concurrency-bounded per-task change count loader (loads only when a task row enters the viewport) ---
-
 const countCache = new Map<string, TaskChangeCount>()
 const countQueue: (() => void)[] = []
 let countInFlight = 0
@@ -75,7 +72,6 @@ async function fetchTaskCount(questId: string, taskN: number, signal?: AbortSign
   return { files: typeof data.total === "number" ? data.total : 0, added: data.added, removed: data.removed }
 }
 
-/** Distinct forged icon per state (never colour alone). */
 function TaskMark({ state }: { state: TaskVisualState }) {
   const name =
     state === "done" ? "check"
@@ -100,9 +96,7 @@ export type TaskListProps = {
   openDetails?: ReadonlySet<string>
   onToggleDetails?: (taskId: string, open: boolean) => void
   flashedTaskId?: string
-  /** Preloaded change counts keyed by task number (for SSR and tests). */
   taskCounts?: Readonly<Record<number, TaskChangeCount>>
-  /** Custom lazy count loader (called only when a task row enters view). Pass `null` to disable fetching. */
   loadTaskCount?: ((questId: string, taskN: number, signal?: AbortSignal) => Promise<TaskChangeCount | undefined>) | null
 }
 

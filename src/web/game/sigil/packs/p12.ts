@@ -1,7 +1,3 @@
-/**
- * Lazy pack p12 (8 jury-approved beings) — approved from origin/art/leaders-c.
- */
-
 import type { BeingPack } from "../types.ts"
 import trepan from "../portraits/trepan.png" with { type: "dataurl" }
 import fetter from "../portraits/fetter.png" with { type: "dataurl" }

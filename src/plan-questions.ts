@@ -9,7 +9,6 @@ export function planQuestions(reply?: PlanReply): PlanDecision[] {
     ...(suggestion && { suggestion }), ...(tradeoff && { tradeoff }) }]
 }
 
-// Even an empty or malformed field makes a stored review ambiguous.
 export function hasPlanDecisionFields(reply: PlanReply): boolean {
   return ["questions", "question", "choices", "multi", "suggestion", "tradeoff"].some(key => Object.hasOwn(reply, key))
 }

@@ -1,6 +1,3 @@
-/** A check can fail only because the quest began on a broken main that has moved on since. When the same complete compiler errors
- * fail on that old main too, in files that main changed and the quest did not, exactly that main is joined once and every check runs
- * again. A separate conflict probe can only ask for repair. A join is never proof: the joined commit is a new, unproven candidate. */
 import { isDeepStrictEqual } from "node:util"
 import { git } from "../git.ts"
 import { sameGitObjectFormat } from "../git-object-format.ts"
@@ -16,10 +13,8 @@ import { repair } from "./repair.ts"
 import { mainFrom } from "./say.ts"
 import { clashWhy } from "./turn.ts"
 
-/** Tips of one quest that may be handled like this in its whole life. Each tip gets one attempt. */
 export const MAIN_REFRESHES = 2
 
-/** Written before the branch moves. `joined` is the only commit that counts as this join afterwards. Without it main clashed. */
 export type MainRefresh = { commit: string; main: string; joined?: string; at: number; failed: { id: string; now?: string; before?: string }[] }
 
 const CUT = /^\.\.\. \(\d+ characters left out\) \.\.\.$/m
@@ -27,14 +22,11 @@ const ERROR = /\berror [A-Z]+\d+\b/
 const PLACED = /^(?:\d+>)?([^\t]+?)(\(\d+,\d+\)): (error [A-Z]+\d+: .*?)(?: \[[^\]]+\])?$/
 const TOTAL = /^\s*(?:Build failed with )?(\d+) error\(s\)|^\s*Found (\d+) errors?\b/i
 
-/** Every compiler error of a log and the file it names. Undefined unless the log is whole, each error has its place, and the one
- * total that the compiler printed says the same number. */
 export function diagnostics(log: string | undefined): Map<string, string> | undefined {
   if (!log || CUT.test(log)) return
   const lines = log.replace(/\x1b\[[0-9;]*m/g, "").split(/\r?\n/).filter(l => !l.startsWith("$ "))
   const totals = lines.flatMap(l => { const m = TOTAL.exec(l); return m ? [Number(m[1] ?? m[2])] : [] })
   const raw = [...new Set(lines.filter(l => ERROR.test(l)).map(l => l.trim()))]
-  // A shared run repeats its first errors shortened. The whole line stands there too, or the total does not fit.
   const errors = raw.filter(l => !raw.some(o => o !== l && o.includes(l)))
   if (totals.length !== 1 || !errors.length || totals[0] !== errors.length) return
   const found = new Map<string, string>()
@@ -42,13 +34,12 @@ export function diagnostics(log: string | undefined): Map<string, string> | unde
     const m = PLACED.exec(line)
     if (!m) return
     const path = m[1]!.replaceAll("\\", "/"), key = `${path.slice(path.lastIndexOf("/") + 1)}${m[2]}: ${m[3]}`
-    if ((found.get(key) ?? path) !== path) return // Two files of the same name: nobody can say which is which.
+    if ((found.get(key) ?? path) !== path) return
     found.set(key, path)
   }
   return found
 }
 
-// Both scripts run after git() has fetched, under the lock of the repository. The same commits and DATE always make the same join.
 const MAKE = `make() {
   GIT_AUTHOR_DATE="$DATE" GIT_COMMITTER_DATE="$DATE" git commit-tree "$1" -p "$COMMIT" -p "$2" -m "Merge $MAIN into $B"
 }
@@ -61,7 +52,6 @@ const CHECK = `${REFS}no() { echo "@no $1"; exit 0; }
 [ "$main" != "$BEFORE" ] || no same
 [ "$(git merge-base --all "$main" "$COMMIT")" = "$BEFORE" ] || no base
 `
-// Paths of a workshop are absolute. The longest end of one that exists in the commit is the file.
 const PROBE = `${CHECK}${MAKE}at() {
   local f=$2
   while ! git cat-file -e "$1:$f" 2>/dev/null; do
@@ -86,7 +76,6 @@ fi
 [ "$code" = 0 ]
 echo "@join $main $(make "$tree" "$main")"`
 
-// The lease refuses a branch that somebody moved after the fetch. A branch that merely went on is never taken for this join.
 const JOIN = `${REFS}${MAKE}[ "$tip" != "$JOINED" ] || { echo @joined; exit 0; }
 [ "$tip" = "$COMMIT" ] && [ "$main" = "$ONTO" ] || { echo @raced; exit 0; }
 [ "$(make "$(git merge-tree --write-tree "$ONTO" "$COMMIT")" "$ONTO")" = "$JOINED" ] || { echo @raced; exit 0; }
@@ -97,7 +86,6 @@ echo @joined`
 const plain = (p: Project, q: Kept) => !q.wait?.owner && !q.small && !q.reviewOnly && !q.clash && !q.turn && !q.ride && !q.unjoin && !q.resuming && !q.judge &&
   !q.short && !q.passed && !q.landing && !q.voiceHold && !q.voiceLaunch && !isMultiRepoQuest(p, tasksOf(q), q) && !pendingRefinement(p, q)
 
-/** The errors of each failed check, when the old main ended with the very same ones. */
 async function inherited(p: Project, commit: string, proofs: Proof[]) {
   const bad = proofs.filter(pr => pr.state === "bad"), logOf = proofLogs(p.id)
   const before = bad[0]?.before?.commit, pairs = new Set<string>()
@@ -117,7 +105,6 @@ async function inherited(p: Project, commit: string, proofs: Proof[]) {
   return { bad, before: before!, pairs: [...pairs].join("\n") }
 }
 
-/** True when nothing is left to do for this failure: main was joined, or somebody changed the quest meanwhile. False: repair it as always. */
 export async function joinMainAfterInherited(p: Project, q: Kept, proofs: Proof[], current: () => boolean): Promise<boolean> {
   const commit = q.commit, B = branchOf(q)
   if (!commit || !Number.isSafeInteger(q.n) || q.n < 1 || B === p.branch || !plain(p, q)) return false
@@ -144,7 +131,6 @@ export async function joinMainAfterInherited(p: Project, q: Kept, proofs: Proof[
     const main = join?.[1] ?? clash?.[1]
     if (!probe.ready || !probe.ok || !sameGitObjectFormat(commit, main, join?.[2] ?? main)) return false
     mine = { commit, main: main!, ...(join && { joined: join[2]! }), at, failed: same.bad.map(pr => ({ id: pr.id, now: pr.now!.out, before: pr.before?.out })) }
-    // Counted before the branch moves, so that a restart can neither join without end nor mistake another push for this one.
     kept = [...kept, mine]
     const now = writeQuest(fresh(q)!, { proofs, mainRefresh: kept })
     if (clash) {
@@ -154,14 +140,11 @@ export async function joinMainAfterInherited(p: Project, q: Kept, proofs: Proof[
     }
   }
   if (!mine.joined || !sameGitObjectFormat(commit, mine.main, mine.joined)) return false
-  // A restart must be able to identify the exact join even if Git never sends its answer.
   await confirmWrite("quest", q.id)
   if (!open()) return true
   const env = { B, COMMIT: commit, ONTO: mine.main, JOINED: mine.joined, DATE: dateOf(mine.at) }
   let push = await git(p, JOIN, env, false, undefined, open)
-  // The answer to a push can be lost. Asking again finds this join on the branch, or pushes it under the same lease.
   if (open() && (!push.ready || !push.ok)) push = await git(p, JOIN, env, false, undefined, open)
-  // A pause writes nothing. When it goes on, the saved join is looked for before anything else.
   if (!open()) return true
   if (!push.ready || !push.ok || !/^@joined$/m.test(push.out)) return false
   const now = fresh(q)!

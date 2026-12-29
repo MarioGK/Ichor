@@ -1,4 +1,3 @@
-/** Attachment cards for messages and quests. */
 import { useState } from "react"
 import { kindOf, label, type Kind } from "../kinds.ts"
 import type { Media } from "../types.ts"
@@ -29,7 +28,6 @@ function fileExt(name: string): string {
   return base.slice(dot + 1).toLowerCase()
 }
 
-/** True when a media doc claims to be SVG or HTML by kind, MIME type, or name ending. Never drawn inline. */
 export function svgOrHtmlKind(media: Pick<Media, "name" | "type" | "kind">): "svg" | "html" | null {
   if (media.kind === "svg") return "svg"
   if (media.kind === "html") return "html"
@@ -40,7 +38,6 @@ export function svgOrHtmlKind(media: Pick<Media, "name" | "type" | "kind">): "sv
   return null
 }
 
-/** Resolves a media document's Kind, handling legacy records without `kind` and always blocking SVG/HTML drawing. */
 export function resolveKind(media: Pick<Media, "name" | "type" | "kind">): Kind {
   const blocked = svgOrHtmlKind(media)
   if (blocked) return blocked
@@ -79,8 +76,6 @@ export function resolveKind(media: Pick<Media, "name" | "type" | "kind">): Kind 
   return "unknown"
 }
 
-// --- Icons ---
-
 const KIND_ICONS: Record<Kind, IconName> = {
   pdf: "file",
   word: "note",
@@ -109,8 +104,6 @@ function DownloadIcon() {
   return <Icon name="download" size={17} />
 }
 
-// --- Attachment renderer ---
-
 export function FileAttachment({
   id,
   media,
@@ -129,7 +122,6 @@ export function FileAttachment({
   const [broken, setBroken] = useState(false)
   const url = `/media/${encodeURIComponent(id)}`
 
-  // Document not present (yet): show as before and never break.
   if (!media) {
     return (
       <a className="attached" href={url} target="_blank" rel="noreferrer">
@@ -146,8 +138,6 @@ export function FileAttachment({
   const kind = resolveKind(media)
   const mime = (media.type || "").toLowerCase().split(";", 1)[0]!.trim()
 
-  // Inline pictures, sound and video stay as they are, with a quiet >=44px Download that never blocks controls.
-  // SVG and HTML are strictly excluded above regardless of MIME type or file name.
   if (!blocked && kind === "picture" && (SAFE_IMAGE_MIME.test(mime) || (media.kind === "picture" && !mime.includes("svg")))) {
     const canDisplay = !broken && (DISPLAYABLE_IMAGE_MIME.test(mime) || (media.kind === "picture" && mime !== "image/heic" && !/\.heic$/i.test(media.name)))
     if (!canDisplay) {
@@ -219,7 +209,6 @@ export function FileAttachment({
   const hasWarn = isProgram || !!media.macros || !!media.odd
   const kindWord = label(kind, media.name)
 
-  // Pass the viewer the exact metadata; when SVG/HTML was blocked on a picture/media doc, keep its safe kind so viewer never draws it.
   const viewerFile: ViewerFile = {
     id: media.id,
     name: media.name,

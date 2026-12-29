@@ -1,4 +1,3 @@
-/** Orders about the God's own folder. */
 import * as v from "valibot"
 import type { Orders } from "../orders.ts"
 import { defaults } from "../elastic.ts"
@@ -15,7 +14,6 @@ export const SKILL_ANY_NAME = /^[\w.-]{1,80}$/
 export const SKILL_HASH = /^[0-9a-f]{64}$/
 export const SKILL_TEXT_MAX = 200 * 1024
 
-/** Keeps a `skills.text` answer safely under the socket payload limit while preserving `name`, `hash`, and all file names. */
 export function fitSkillText(t: NonNullable<ReturnType<typeof skills.text>>) {
   const fits = (x: typeof t) => Buffer.byteLength(JSON.stringify({ skillText: x, name: x.name }), "utf8") <= SKILL_TEXT_MAX
   if (fits(t)) return t

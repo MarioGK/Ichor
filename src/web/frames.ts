@@ -1,4 +1,3 @@
-/** Shared frame geometry for sigil avatars, used by the page and by the contact sheet script. */
 export type FrameKind = "leader" | "workspace" | "person"
 
 export const frameStyle = {

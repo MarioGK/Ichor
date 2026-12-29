@@ -1,4 +1,3 @@
-/** Local catalogue fixtures. No event dispatch, live destination lookup or delivery receipt. */
 import { boardImpact } from "./impact-board.ts"
 import { chatImpact } from "./impact-chat.ts"
 import { detailImpact } from "./impact-detail.ts"

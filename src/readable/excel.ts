@@ -1,6 +1,3 @@
-/**
- * Excel (.xlsx) reader with safe XML parsing, date formatting, and row/column/byte budgets.
- */
 import type { Readable } from "../kinds.ts"
 import {
   capText,
@@ -39,9 +36,7 @@ const BUILTIN_DATE_IDS = new Set([
 const BUILTIN_TIME_IDS = new Set([18, 19, 20, 21, 45, 46, 47])
 
 function classifyFormatCode(code: string): DateFmtKind {
-  // Use first section before ';'
   const first = code.split(";", 1)[0] ?? ""
-  // Remove quoted literals, escaped chars, spacing (_x), fills (*x)
   let cleaned = first
     .replace(/"[^"]*"/g, "")
     .replace(/\\./g, "")
@@ -145,10 +140,6 @@ function collectSheetText(node: XmlNode): string {
   return out
 }
 
-/**
- * Parses a worksheet with fast-xml-parser (refusing DOCTYPE), never allocates arrays from
- * claimed dimensions or sparse row numbers, and enforces row (2,000) and column (200) limits.
- */
 function parseWorksheet(
   xml: string,
   sharedStrings: string[],
@@ -287,7 +278,6 @@ export function readExcel(bytes: Uint8Array): Readable {
     const relsXml = partText(parts, "xl/_rels/workbook.xml.rels")
     const rels = relsXml ? parseRels(relsXml, "xl/workbook.xml") : new Map<string, { target: string; type: string }>()
 
-    // Shared strings
     const sharedStrings: string[] = []
     const ssXml = partText(parts, "xl/sharedStrings.xml")
     if (ssXml) {
@@ -297,7 +287,6 @@ export function readExcel(bytes: Uint8Array): Readable {
       }
     }
 
-    // Styles & number formats
     const cellStyleFormats: DateFmtKind[] = []
     const stylesXml = partText(parts, "xl/styles.xml")
     if (stylesXml) {

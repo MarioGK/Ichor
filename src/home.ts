@@ -1,8 +1,3 @@
-/**
- * The God's own folder in Git: instructions, quest plans, and skills.
- * Pending saves live in private-store (`home_pending`) until pushed; contents are never stored in store.ts.
- * All Git work runs on an own server via src/git.ts (never in the container, never on rented machines, never force-pushed).
- */
 export { FIRST_INSTRUCTIONS, homeTiming } from "./home/types.ts"
 export type {
   ChangeOp,

@@ -1,4 +1,3 @@
-/** Read a passage selected in a shadow-rooted Changes view. */
 import { formatChangeWhere } from "../../cite.ts"
 import type { DraftCiteChange } from "../outbox.ts"
 import { type CiteSource, citeChatOf, citeAllowedInChat, activeChatScope, type RectBox, type ActiveSelection, toRectBox } from "../cite.tsx"
@@ -91,12 +90,6 @@ export function clearShadowSelections() {
   }
 }
 
-/**
- * Reads a text selection inside a shadow-rooted diff (`[data-cite-diff]`) via
- * `Selection.getComposedRanges({ shadowRoots })` with `shadowRoot.getSelection()` fallback.
- * Single-line selections keep the selected words; multi-line selections return whole patch lines
- * with `+`/`-`/` ` prefixes and without line numbers. In split mode, only the starting side counts.
- */
 export function readShadowDiffSelection(mode: "mouse" | "touch"): ActiveSelection | undefined {
   const hostEls = document.querySelectorAll<HTMLElement>("[data-cite-diff]")
   if (!hostEls.length) return undefined
@@ -123,7 +116,6 @@ export function readShadowDiffSelection(mode: "mouse" | "touch"): ActiveSelectio
     getComposedRanges?: (opts: { shadowRoots: ShadowRoot[] }) => StaticRange[]
   }) | null
 
-  // 1. Standard getComposedRanges({ shadowRoots }) (Chromium & Safari; also supports Safari's rest-arg signature).
   if (sel && typeof sel.getComposedRanges === "function") {
     let ranges: StaticRange[] = []
     try {
@@ -143,7 +135,6 @@ export function readShadowDiffSelection(mode: "mouse" | "touch"): ActiveSelectio
     }
   }
 
-  // 2. Fallback: shadowRoot.getSelection() when getComposedRanges is missing or returned nothing.
   if (!startContainer) {
     for (const h of hosts) {
       const srGetSel = (h.shadowRoot as unknown as { getSelection?: () => Selection | null }).getSelection

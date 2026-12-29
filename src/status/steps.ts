@@ -1,6 +1,3 @@
-/**
- * Quest steps and measured durations, plus usual-time forecast builder.
- */
 import { buildForecast } from "../eta.ts"
 import { past } from "../history.ts"
 import type { Quest, QuestState, Task } from "../types.ts"
@@ -36,7 +33,6 @@ function unionMs(intervals: Interval[]): number {
   return sum
 }
 
-/** Returns sub-intervals of `a` not covered by `b` (both assumed merged and sorted). */
 function subtractIntervals(a: Interval[], b: Interval[]): Interval[] {
   if (!a.length || !b.length) return a
   const out: Interval[] = []
@@ -166,7 +162,6 @@ function liveStepMs(q: Quest, end: number): number | undefined {
   return undefined
 }
 
-/** The 5 steps of a quest (Plan, Build, Check, Judge, Live), with real measured time per step. */
 export function steps(q: Quest, tasks: Task[] = [], now = Date.now()): QuestStep[] {
   const qTasks = tasks.length && tasks.every(t => t.quest === q.id) ? tasks : tasks.filter(t => t.quest === q.id)
   const p = past(q, qTasks, now)
@@ -214,7 +209,6 @@ export function steps(q: Quest, tasks: Task[] = [], now = Date.now()): QuestStep
   })
 }
 
-/** Builds the workspace history forecast used by eta(), from at least 5 delivered quests starting with "posted". */
 export function usual(quests: Quest[], tasks: Task[] = [], project?: string, opts?: { live?: boolean; slots?: number; freeSlots?: number }): Usual {
   const forecast = buildForecast(quests, tasks, project)
   const out: Usual = {}

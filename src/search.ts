@@ -1,4 +1,3 @@
-/** Fast in-memory search over a workspace's messages, quests, tasks, results, tavern, memory and decisions. */
 import type { Me } from "./auth.ts"
 import { overAt } from "./clock.ts"
 import { matchesQuest, readFilters } from "./search-filters.ts"
@@ -18,7 +17,6 @@ export type Hit = {
   project: string
   quest?: string
   n?: number
-  /** Present on a Leader's memory or skill so the page can open that Leader directly. */
   leader?: string
   title: string
   text: string
@@ -33,14 +31,11 @@ const NON_ASCII = /[^\x00-\x7f]/
 const DIACRITICS = /\p{Diacritic}/gu
 const KINDS: readonly HitKind[] = ["quest", "task", "result", "message", "tavern", "memory", "decision"]
 
-/** Case- and accent-folded text for substring matching. */
 export function fold(s: string): string {
   if (!s) return ""
   if (!NON_ASCII.test(s)) return s.toLowerCase()
   return s.normalize("NFD").replace(DIACRITICS, "").toLowerCase()
 }
-
-// --- Per-document normalized text caches (a member's search only ever sees what `member.ts` leaves of a document) ---
 
 const messageCache = new WeakMap<Message, string>()
 const tavernCache = new WeakMap<Tavern, string>()
@@ -127,8 +122,6 @@ const normLeader = (l: Leader) => {
   return c
 }
 
-// --- Matching and snippet extraction ---
-
 type Candidate = {
   kind: HitKind
   decision?: Decision
@@ -169,7 +162,6 @@ function titleRank(title: string, combined: string, terms: readonly string[]): n
   return 1
 }
 
-/** Builds a folded string with exact character index maps back into `clean` (handles NFC and NFD diacritics). */
 function foldWithMap(clean: string) {
   let folded = ""
   const toStart: number[] = []
@@ -212,13 +204,11 @@ function snippet(raw: string, terms: readonly string[]): { text: string; marks: 
       const re = toEnd[idx + term.length - 1]
       if (rs !== undefined && re !== undefined && re > rs) ranges.push([rs, re])
       from = idx + term.length
-      // Cap per-term highlight collection so pathological repeated text stays instant.
       if (ranges.length >= 120) break
     }
   }
   ranges.sort((a, b) => a[0] - b[0] || a[1] - b[1])
 
-  // Choose snippet window around the earliest match (or start of text when matched only in title / by quest number).
   let winStart = 0
   let winEnd = clean.length
   if (clean.length > SNIPPET_LEN) {
@@ -259,8 +249,6 @@ function snippet(raw: string, terms: readonly string[]): { text: string; marks: 
   return { text, marks }
 }
 
-// --- Display helpers ---
-
 function messageTitle(m: Message, meId: string): string {
   if (m.from === "god") return "God"
   if (!m.by || m.by === meId) return "You"
@@ -275,8 +263,6 @@ function tavernTitle(t: Tavern, meId: string, leaderNames?: Map<string, string>)
   return get("leader", t.from)?.name ?? leaderNames?.get(`${t.project}\0${t.from}`) ?? t.from
 }
 
-// --- Public search ---
-
 export function search(me: Me, x: { project?: string; text: string; filters?: unknown }): Hit[] {
   const filters = readFilters(x.filters)
   const query = fold(x.text.trim())
@@ -285,7 +271,6 @@ export function search(me: Me, x: { project?: string; text: string; filters?: un
 
   const exactNumMatch = /^(?:q|#|quest\s+)?(\d+)$/.exec(query)
   const exactQuestNum = exactNumMatch ? Number(exactNumMatch[1]) : undefined
-  // Also allow "q12 login" to target quest 12 combined with other terms.
   const qToken = terms.find(t => /^q\d+$/.test(t))
   const tokenQuestNum = qToken ? Number(qToken.slice(1)) : undefined
   const otherTerms = qToken ? terms.filter(t => t !== qToken) : terms
@@ -295,7 +280,6 @@ export function search(me: Me, x: { project?: string; text: string; filters?: un
   const buckets: Record<HitKind, Candidate[]> = { quest: [], task: [], result: [], message: [], tavern: [], memory: [], decision: [] }
 
   const s = me.owner ? undefined : seen(me)
-  /** All documents of a kind that this one may see, and only as they may see them. */
   const see = <K extends Kind>(kind: K): Docs[K][] => s ? all(kind).flatMap(d => (partOf(s, kind, d) as Docs[K] | undefined) ?? []) : all(kind).filter(d => !hiddenDoc(kind, d))
   if (!s || s.gods.size) {
     const scopeProject = x.project
@@ -309,7 +293,6 @@ export function search(me: Me, x: { project?: string; text: string; filters?: un
       return s ? (partOf(s, "media", d) as Media | undefined) : d
     }
 
-    // 1. Messages (including Media.words attached to each message)
     for (const m of filters ? [] : see("message")) {
       if (m.wake || hiddenDeadlineMessage(me, m.id) || m.todos || (s && (m.todo || m.todoOnly))) continue
       if (scopeProject && m.project !== scopeProject) continue
@@ -349,7 +332,6 @@ export function search(me: Me, x: { project?: string; text: string; filters?: un
       })
     }
 
-    // 2. Quests & quest-level results (built, evidence, judge found)
     const tasks = filters?.screenshots !== undefined ? Map.groupBy(see("task"), t => t.quest) : undefined
     for (const q of see("quest")) {
       if (scopeProject && q.project !== scopeProject) continue
@@ -391,7 +373,6 @@ export function search(me: Me, x: { project?: string; text: string; filters?: un
 
     if (filters) return buckets.quest.sort(cmp).slice(0, LIMIT).map(hit)
 
-    // 3. Tasks & task summary results
     for (const t of see("task")) {
       const q = questInScope.get(t.quest)
       if (!q) continue
@@ -435,7 +416,6 @@ export function search(me: Me, x: { project?: string; text: string; filters?: un
       if (rank) push(buckets.decision, { ...entry, rank })
     })
 
-    // 4. Tavern & Memory
     let leaderNames: Map<string, string> | undefined
     for (const t of see("tavern")) {
       if (scopeProject && t.project !== scopeProject) continue
@@ -504,18 +484,15 @@ export function search(me: Me, x: { project?: string; text: string; filters?: un
     }
   }
 
-  // Sort each non-empty bucket and select up to LIMIT hits with fair kind mixing.
   for (const k of KINDS) buckets[k].sort(cmp)
 
   const chosen: Candidate[] = []
   const pos: Record<HitKind, number> = { quest: 0, task: 0, result: 0, message: 0, tavern: 0, memory: 0, decision: 0 }
 
-  // Exact quest number matches always come first.
   while (pos.quest < buckets.quest.length && buckets.quest[pos.quest]!.rank >= 4 && chosen.length < LIMIT) {
     chosen.push(buckets.quest[pos.quest++]!)
   }
 
-  // Round-robin across non-empty kinds so many messages never push out other kinds.
   while (chosen.length < LIMIT) {
     const active = KINDS.filter(k => pos[k] < buckets[k].length)
     if (!active.length) break
@@ -526,7 +503,6 @@ export function search(me: Me, x: { project?: string; text: string; filters?: un
     }
   }
 
-  // Order the selected hits by rank (quest # first, then title before text) and recency.
   chosen.sort(cmp)
 
   return chosen.map(hit)

@@ -1,4 +1,3 @@
-/** Which earlier faults the next Angel must still answer for. */
 import type { Kept } from "./engine/kept.ts"
 import { sameGitObjectFormat } from "./git-object-format.ts"
 import { isInconclusiveRun, verdict } from "./proof-evidence.ts"
@@ -7,7 +6,6 @@ import type { Finding, Proof } from "./types.ts"
 
 type Evidence = Partial<Pick<Kept, "n" | "commit" | "provedCommit" | "tested" | "proofs" | "repos" | "findings">>
 
-/** A display ID alone can be reassigned when the plan changes. No raw command is copied to a finding. */
 function identity(pr: Proof) {
   const w = pr.what
   if (!pr.id || !w.run?.trim() || w.before || pr.before || w.files?.length || w.page || w.picture ||
@@ -15,7 +13,6 @@ function identity(pr: Proof) {
   return Bun.CryptoHasher.hash("sha256", JSON.stringify([pr.id, pr.n, w.run, w.minutes ?? null]), "hex")
 }
 
-/** Only testFailed may stamp a failed check. A review can quote the very same text. */
 export function recordFailedChecks(findings: Finding[], bad: Proof[], texts: string[], round: number) {
   for (const [i, pr] of bad.entries()) {
     const tag = identity(pr), run = pr.now
@@ -28,7 +25,6 @@ export function recordFailedChecks(findings: Finding[], bad: Proof[], texts: str
   }
 }
 
-/** Command evidence must be for the current branch or the exact tested join containing it. */
 export function verifiedChecks(q: Evidence): Map<string, string> {
   const checks = new Map<string, string>(), { tested, proofs = [] } = q
   if (!q.commit || q.provedCommit !== q.commit || !tested || !q.n || !Array.isArray(tested.with) ||

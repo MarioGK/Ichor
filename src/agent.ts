@@ -1,8 +1,4 @@
 #!/usr/bin/env bun
-/**
- * The Ichor agent: one self-contained program that connects out to Ichor over a WebSocket.
- * Modes: `join` (pair with one-time code), `keep` (small supervisor), `work` (live connection).
- */
 import { createHash, randomUUID } from "node:crypto"
 import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeSync } from "node:fs"
 import { readdir, stat, unlink } from "node:fs/promises"
@@ -138,8 +134,6 @@ function readBad(p = paths()): BadUpdate | undefined {
   return
 }
 
-// --- Mode: join ---
-
 async function runJoin() {
   checkNotRoot()
   const rawOrigin = process.env.ICHOR_ORIGIN ?? ""
@@ -153,7 +147,6 @@ async function runJoin() {
   const verFile = join(p.versions, `${mySha}.ts`)
   if (!existsSync(verFile) || sha256(readFileSync(verFile)) !== mySha) atomicWrite(verFile, myBytes, 0o600)
 
-  // If already joined to this origin with a key that still works, keep it and do not spend a new code.
   if (existsSync(p.config) && existsSync(p.key)) {
     try {
       const cfg = readConfig(p)
@@ -209,12 +202,9 @@ async function runJoin() {
   console.log(`Joined Ichor as ${body.server}.`)
 }
 
-// --- Mode: keep ---
-
 async function runKeep() {
   checkNotRoot()
   const p = ensureDirs()
-  // Validate config early so a non-TLS config fails fast.
   if (existsSync(p.config)) readConfig(p)
   atomicWrite(p.pid, `${process.pid}\n`, 0o600)
 
@@ -277,8 +267,6 @@ async function runKeep() {
 
     let exitedCode: number | undefined, notifyExit: (() => void) | undefined
     const exitP = child.exited.then(c => { exitedCode = c; notifyExit?.(); return c })
-    // Only one welcome check is active. A new race on exitP every 50 ms
-    // retains each completed poll until this long-lived worker finally exits.
     async function waitForExit(ms: number) {
       if (exitedCode === undefined) await new Promise<void>(resolve => {
         const timer = setTimeout(resolve, ms)
@@ -346,9 +334,6 @@ async function runKeep() {
   }
 }
 
-// The installer keeps its original 'keep' process through agent updates. Supervise
-// the downloaded program here so existing rentals get the same protection on upgrade.
-// The name selects the process layout only. Ichor must confirm an awake rental.
 const WATCH_MS = process.env.ICHOR_TEST === "1"
   ? Math.max(2_000, Number(process.env.ICHOR_AGENT_WATCH_MS) || 90_000) : 90_000
 type Pulse = { armed: boolean; holdMs: number }
@@ -374,7 +359,6 @@ async function superviseRental() {
     let restarting = false
     const timer = setInterval(() => {
       const now = performance.now()
-      // Give both processes time to resume after a VM suspension.
       if (now - lastCheck > WATCH_MS / 2) last = now
       lastCheck = now
       if (!stopping) {
@@ -386,7 +370,6 @@ async function superviseRental() {
         console.error("[ichor-agent] Rental agent stopped responding. Restarting the connection process.")
       }
       clearInterval(timer)
-      // Only our direct child. Never signal the shell's process group, T3, or the VM.
       child.kill(stopping ? "SIGTERM" : "SIGKILL")
       if (stopping) setTimeout(() => {
         if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL")
@@ -400,9 +383,6 @@ async function superviseRental() {
   }
 }
 
-// --- Mode: work ---
-
-/** Ends a socket at once: on a silent line close() waits for an answer that never comes. */
 function endNow(socket: WebSocket) {
   try { (socket as unknown as { terminate(): void }).terminate() } catch {}
 }
@@ -423,7 +403,6 @@ function drain(stream: ReadableStream<Uint8Array>) {
     }
   })().catch(() => {})
   return async () => {
-    // The agent ships as one file. Release both pipe timers when a command ends.
     let timer: ReturnType<typeof setTimeout> | undefined
     const limit = new Promise<void>(resolve => { timer = setTimeout(resolve, 2_000) })
     try { await Promise.race([done, limit]) }
@@ -444,7 +423,6 @@ async function runWork(restarts = 0) {
   const nonce = process.env.ICHOR_AGENT_NONCE ?? ""
   delete process.env.ICHOR_AGENT_NONCE
 
-  // Remove stale temp files from any previous crashed worker.
   for (const f of readdirSync(p.tmp)) {
     try { rmSync(join(p.tmp, f), { recursive: true, force: true }) } catch {}
   }
@@ -586,8 +564,6 @@ async function runWork(restarts = 0) {
     }
   }
 
-  // This program ships as a single file. Keep the local endpoint inside the private
-  // temp directory cleared at startup. A lookup never enters the command journal.
   const searches = new Map<string, (data?: unknown) => void>()
   let listening = false, searchable = false
   function offerResearch() {
@@ -616,7 +592,7 @@ async function runWork(restarts = 0) {
       })
       server.unref()
       listening = true
-    } catch { /* An unavailable optional socket must not stop worker dispatch. */ }
+    } catch {  }
   }
 
   function revokeAndExit(): never {
@@ -650,8 +626,6 @@ async function runWork(restarts = 0) {
 
   function startCommand(id: string, ms: number, payload: { script: string; env: Record<string, string>; input: string }) {
     if (knownState(id) !== "unknown") return
-    // The journal fsync and input writes can block local check-ins before
-    // the command exists. Renew the same bounded hold at the actual spawn.
     const commandDeadline = () => performance.now() + ms + 15_000
     pulse(commandDeadline())
     if (!markStarted(id)) {
@@ -676,7 +650,6 @@ async function runWork(restarts = 0) {
     atomicWrite(inputFile, payload.input ?? "", 0o600)
 
     const seconds = Math.max(1, Math.ceil(ms / 1000))
-    // Give the independent command timeout and final output drain priority over a restart.
     const until = commandDeadline()
     pulse(until)
     const proc = Bun.spawn(["timeout", "-k", "5", String(seconds), "bash", "-l", scriptFile], {
@@ -728,8 +701,6 @@ async function runWork(restarts = 0) {
     updating = true
     send({ t: "updating", to: targetSha })
 
-    // A command can have a longer timeout than the normal update grace period.
-    // Give it the same bounded protection as the watchdog and never exit over it.
     let drainUntil = performance.now() + UPDATE_DRAIN_MS
     for (const cmd of running.values()) drainUntil = Math.max(drainUntil, cmd.until)
     while (running.size > 0 && performance.now() < drainUntil && !revoked && !stopping) {
@@ -740,7 +711,6 @@ async function runWork(restarts = 0) {
       await Bun.sleep(50)
     }
     if (revoked || stopping) return
-    // A newer release can be offered on a reconnect during the drain.
     targetSha = offeredVersion
     if (!welcomed || running.size || targetSha === mySha || readBad(p)?.sha === targetSha) {
       updating = false
@@ -828,7 +798,6 @@ async function runWork(restarts = 0) {
       if (validSha(targetSha) && targetSha !== mySha && !updating) {
         const bad = readBad(p)
         if (!bad || bad.sha !== targetSha) void beginUpdate(targetSha).catch(() => {
-          // A dropped response body or failed file write must not leave dispatch closed.
           updating = false
           send({ t: "update.failed", sha: targetSha, why: "Could not finish the agent update." })
         })
@@ -955,7 +924,6 @@ async function runWork(restarts = 0) {
 
     await new Promise<void>(resolve => {
       let done = false
-      // OPEN-only heartbeats cannot time out a stalled HTTP upgrade or missing welcome.
       const timer = setTimeout(() => {
         if (welcomed || !ws) return
         const stale = ws
@@ -1007,7 +975,6 @@ async function runWork(restarts = 0) {
     if (revoked || closeCode === 4003) revokeAndExit()
     if (stopping) break
 
-    // If the upgrade failed before opening, check whether our key was revoked while we were offline.
     if (!opened) {
       try {
         const me = await fetch(`${config.origin}/agent/me`, {

@@ -46,8 +46,6 @@ function retireHelpChat(q: Quest) {
   if (m) save("message", { ...m, asks: false })
 }
 
-// Keep the publication receipt on the same saved request. A restart between the
-// quest and chat writes can complete publication even if policy has changed.
 function publishEscalation(q: Quest): boolean {
   const h = q.help
   const receipt = h?.tried?.at(-1)
@@ -88,8 +86,6 @@ export function escalateStuckRepair(q: Quest, d: RepairDiagnosis): void {
   if (get("quest", q.id) === saved) publishEscalation(saved)
 }
 
-// Only ordinary answers about this step belong in this investigation. They
-// constrain a repair but cannot grant a new permission or replace fresh proof.
 function scopedReplies(q: Quest): string[] {
   const failed = tasksOf(q).filter(t => t.state === "stuck")
   if (failed.length > 1) return []
@@ -111,13 +107,10 @@ export function reviewStuckRepair(q: Quest, question: string): boolean {
     || !h || h.state === "waiting" || !question.trim() || (h.state === "asked" && h.question !== question)
     || h.case || h.pending || q.broke) return false
   if (publishEscalation(q)) return true
-  // A stopped or unverified urgent dependency always needs an owner decision.
   if (/^Quest \d+: (?:urgent quest \d+ was stopped|the urgent quest could not be verified)/.test(question)) return false
   const old = get("message", wakeNoteId(q.id, h.n))
   if ((old && !matchesWake(old, q, h.n)) || h.after !== undefined || h.afterId !== undefined
     || h.forIchor || h.until !== undefined || q.pushed || repairBlocked(q)) return false
-  // The card may hold only the retry line of a longer owner decision.
-  // Validate its chat mirror before retiring the card or starting any work.
   const chat = helpChat(q)
   if (get("message", fixChatId(q.id, h.n)) && (!chat ||
     (chat.text !== question && chat.text !== `Quest ${q.n}: ${question}`))) return false
@@ -133,7 +126,6 @@ export function reviewStuckRepair(q: Quest, question: string): boolean {
     escalateStuckRepair(q, d)
     return get("quest", q.id)?.help?.tried?.at(-1)?.do === "escalate"
   }
-  // The ledger imports earlier attempts by reason key. Investigation does not spend one.
   const key = "investigate:" + new Bun.CryptoHasher("sha256").update(d.key).digest("hex")
   const progress = q.events?.findLast(e => e.what === "passed")?.at ?? 0
   if (h.mustAsk || (old?.missed ?? 0) >= 3 || h.blocked?.n === h.n || question.includes("the God could not look")

@@ -1,7 +1,5 @@
 type Eligibility = { current: () => boolean; cancel: () => void }
 
-/** A long batch on a shared worker must leave turns for unrelated quests
- * waiting only for their independent compiler. Both queues keep FIFO order. */
 export class ProofQueue<T> {
   private readonly ordinary: ((hold?: T) => void)[] = []
   private readonly compilers: { start: (hold?: T) => void; reserve: () => T | undefined; guard?: Eligibility }[] = []
@@ -13,8 +11,6 @@ export class ProofQueue<T> {
     return reserve ? enqueue(this.compilers, { start, reserve, guard }) : enqueue(this.ordinary, start)
   }
 
-  /** A worker can stay full for minutes. Release obsolete checks without
-   * reserving a slot, waiting for the head or changing the next turn. */
   dropStale() {
     for (let i = this.compilers.length - 1; i >= 0; i--) {
       const { guard } = this.compilers[i]!

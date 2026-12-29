@@ -151,7 +151,7 @@ export function saveInboxProject(person: string | undefined, id: string) {
   try {
     if (id) localStorage.setItem("inbox-project:" + person, id)
     else localStorage.removeItem("inbox-project:" + person)
-  } catch { /* Keep the in-memory choice when storage is unavailable. */ }
+  } catch { }
 }
 
 export function reconcileInboxProject(person: string | undefined, preference: string,
@@ -174,7 +174,6 @@ function ScopedInbox(props: Props) {
   const queue = useMemo(() => props.impactQueue ?? inboxProjects(live, pending),
     [props.impactQueue, live.me?.id, live.me?.role, live.project, live.quest, live.message, pending])
   useEffect(() => {
-    // Only a completed hello makes a missing project authoritative, even on loss of the last role.
     const next = reconcileInboxProject(person, preference, queue.projects, live.state === "open")
     if (next !== preference) setPreference(next)
   }, [person, preference, queue.projects, live.state])
@@ -215,15 +214,12 @@ function OwnerInbox(props: Props & {
     return q && !n.question && !n.message && (n.kind === "stuck" || n.kind === "question") && hasHelpAnswer(q) ? q : undefined
   }
   const isQuestion = (n: Need) => n.kind === "question" || !!helpQuest(n)
-  // Defer a new route while typing. Once revealed, a link yields to manual filters.
   const focus = guarded ? link.focus : routeFocus
-  // A second notification tap can target the same URL after a manual filter change.
   const sameLink = link.focus === focus && (guarded || jumpSeq === lastJump.current)
   const reveal = !guarded && !!focus && (!sameLink || !link.handled)
   const selection = selectInbox(queue, sameLink && link.showAll ? "" : preference, filter, isQuestion, focus, reveal,
     isOwner(live.me) ? priorities : undefined)
   const { preferred, project, needs, questions, decisions, visible, target } = selection
-  // Adding or removing the filter bar shifts the editor. Keep it with the held rows, but count live needs.
   const { mixed, selected } = guarded ? last.current : selection
   const arriving = reveal && !!target
   const tabs = [
@@ -243,7 +239,6 @@ function OwnerInbox(props: Props & {
     })
   }, [current, connected, live.wrong])
 
-  // Hold positions, never authority. Only the editor can outlive a remote answer.
   const editing = guarded ? session.root.closest<HTMLElement>(".ib-item")?.dataset.entry : undefined
   function retain(n: Need) {
     if (current.has(identity(n))) return true
@@ -291,13 +286,10 @@ function OwnerInbox(props: Props & {
           ? scopedQuestionDraftKey(draftKey(n), live.me?.id, n.project, n.question ? n.quest : undefined)
           : questionDraftKey(draftKey(n), live.me?.id)
         if (protectedKey && (protectedKey === dk || protectedKey === entry(n))) continue
-        // A missing God question alone cannot confirm this reader’s selection.
         if (n.message && !n.question && (getStoredPicks(dk)[0]?.length || live.message.find(m => m.id === n.message)?.multi)) continue
         clearQuestionDraft(dk)
       }
     }
-    // Another device can answer an unrelated question while the owner is typing.
-    // Advance only when the card they were using has actually left the queue.
     if (!root || !root.getClientRects().length) return
     const removed = active.current && !open.has(active.current) ? before.shown.indexOf(active.current) : -1
     if (!arriving && (removed < 0 || (document.activeElement !== document.body && !root.contains(document.activeElement)))) return
@@ -313,7 +305,6 @@ function OwnerInbox(props: Props & {
     else item?.scrollIntoView({ block: "start" })
   }, [focus, eligible, connected, project, selected, mixed, shownKeys, session, arriving, guarded, jumpSeq])
 
-  // Safari shrinks the visual viewport while the layout viewport can stay tall.
   useEffect(() => {
     const root = page.current
     const viewport = window.visualViewport
@@ -368,8 +359,6 @@ function OwnerInbox(props: Props & {
     const quest = n.quest ? quests.get(n.quest) : undefined
     const project = projects.get(quest?.project ?? n.project ?? "")
     if (!isOwner(live.me) && (!quest || quest.project !== n.project || quest.state !== "push?" || !quest.may?.includes("push"))) return null
-    // HelpAnswer validates against live state. Keep its original generation
-    // mounted so a replacement can disable Send without losing the draft.
     const help = helpQuest(n, source)
     if (help && isOwner(live.me) && quest?.project === help.project) return <Plate as="article" tone="you" cut="md" pad="sm" className="ib-decision ib-help-card">
       <div className="ib-dhead">
@@ -418,7 +407,6 @@ function OwnerInbox(props: Props & {
       (!pending || pending.target.project !== n.project || !!pending.wrong)
   }
 
-  // A single flat sequence keeps the keyed editor mounted across the section boundary.
   const rows = shown.map(n => {
     const content = card(n)
     const currentNeed = content && isQuestion(n) ? current.get(identity(n)) : undefined

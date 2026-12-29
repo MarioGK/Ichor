@@ -1,4 +1,3 @@
-/** The owner's recurring wishes ("habits"): validation, due-time dispatch with idempotent message IDs, and background loop. */
 import { createHash } from "node:crypto"
 import { wish } from "./god.ts"
 import { scheduleModel } from "./schedule-model.ts"
@@ -16,12 +15,10 @@ function no(why: string): never { throw new Error(why) }
 const HM = /^([01]\d|2[0-3]):[0-5]\d$/
 const ID = /^[\w.-]{1,80}$/
 
-/** Deterministic 24-hex message ID from habit + due time, so a due run can never send twice. */
 export function habitMessageId(habitId: string, due: number): string {
   return createHash("sha256").update(`habit:${habitId}:${due}`).digest("hex").slice(0, 24)
 }
 
-/** Zone of the owner's newest habit, else that of Ichor's process. */
 export function defaultZone(ownerId?: string): string {
   const list = ownerId ? all("habit").filter(h => h.by === ownerId) : all("habit")
   const newest = list.sort((a, b) => b.at - a.at)[0]
@@ -67,9 +64,7 @@ export function parseWhen(v: unknown): When {
   return normalizeWhen(when)
 }
 
-/** Creates or updates a habit from a trusted owner order or God action. */
 export function setHabit(x: Record<string, unknown>, ownerId: string, now = Date.now()): Habit {
-  // Once restricted, editing a schedule must never grant it general God commands.
   const guard = x.tidyOnly === true ? { tidyOnly: true as const } : {}
   if (x.id !== undefined) {
     if (typeof x.id !== "string" || !ID.test(x.id)) return no("There is no such routine.")
@@ -100,7 +95,6 @@ export function removeHabit(habitId: string) {
   remove("habit", old.id)
 }
 
-/** Sends every habit that is due at `now`, skipping runs older than 60 minutes or blocked by an open previous run. */
 export function habitsDue(now = Date.now()): Message[] {
   const sent: Message[] = []
   for (const h of all("habit")) {
@@ -116,7 +110,6 @@ export function habitsDue(now = Date.now()): Message[] {
 
     let due = h.next
     let last = h.last
-    // Crash recovery: if Ichor stopped after wish() but before saving this habit, record it without sending again.
     if (get("message", habitMessageId(h.id, due))) {
       last = Math.max(last ?? 0, due)
       const afterSent = nextRun(h.when, h.tz, due)
@@ -127,7 +120,6 @@ export function habitsDue(now = Date.now()): Message[] {
       due = afterSent
     }
 
-    // After a pause: at most one run within 60 minutes; older runs are skipped.
     let latestDue = due
     if (now - due > LATE_MS) {
       const recent = nextRun(h.when, h.tz, now - LATE_MS - 1)
@@ -170,7 +162,6 @@ export function habitsDue(now = Date.now()): Message[] {
   return sent
 }
 
-/** Background loop started alongside the other loops in main.ts. */
 export async function habits(signal?: AbortSignal): Promise<void> {
   while (!signal?.aborted) {
     try { habitsDue() } catch (e) { console.error("Habits:", e) }

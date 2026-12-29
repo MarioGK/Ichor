@@ -24,8 +24,6 @@ type Baseline = { kind: "baseline"; token: string; sample: Sample | null }
 type Result = { kind: "result"; token: string; sample: Sample | null; verdict: GoalView["verdict"] }
 type Row = Attachment | Anchor | Baseline | Result
 
-// Each checkpoint is immutable. A delayed write from another scan cannot replace
-// a later checkpoint, even when two processes overlap during a restart.
 export type GoalStorage = {
   get(key: string): Row | undefined
   entries(): [string, Row][]

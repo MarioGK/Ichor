@@ -74,7 +74,6 @@ export function quietChannel(c: Context, changes: readonly Change[], guard: () =
       requireAdmin(before && quietPair(proposed) && changes.every(x => deviceIntent(c, x)))
       const ack = await exchange({ ...envelope(), kind: "apply", expectedRevision: before, value: proposed })
       requireAdmin(ack.revision !== quietRevision(proposed, JSON.parse(before)[3]))
-      // A separate challenge on the same operation is mandatory even after a valid acknowledgement.
       return this.read(ack.revision)
     },
   }

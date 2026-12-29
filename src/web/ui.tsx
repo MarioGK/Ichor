@@ -1,4 +1,3 @@
-/** Small pieces that many parts of the page share. */
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
 import { badge, needsYou } from "../status.ts"
 import type { Leader, Quest } from "../types.ts"
@@ -22,7 +21,6 @@ export const busy = (q: Quest) => q.state === "planning" || q.state === "working
 export const over = (q: Quest) => q.state === "delivered" || q.state === "stopped"
 export const isShortCheck = (q: Quest) => q.state === "judging" && !!q.short
 
-/** A state has a shape as well as a color. The short badge never repeats say()'s sentence. */
 export function State({ q, guest, large, waiting }: { q: Quest; guest?: boolean; large?: boolean; waiting?: boolean }) {
   const wantsAsk = !guest && !!q.wants && !over(q)
   const behindWait = !guest && isBehind(q)
@@ -36,7 +34,6 @@ export function State({ q, guest, large, waiting }: { q: Quest; guest?: boolean;
 }
 
 export const span = (ms: number) => ms < 60e3 ? `${Math.max(0, Math.round(ms / 1e3))} s` : ms < 3600e3 ? `${Math.round(ms / 60e3)} min` : ms < 86400e3 ? `${(ms / 3600e3).toFixed(1)} h` : `${Math.round(ms / 86400e3)} days`
-// Share the formatter across rows, but pick up locale or time-zone changes after switching apps.
 let timeFormat: Intl.DateTimeFormat | undefined
 if (typeof document !== "undefined") document.addEventListener("visibilitychange", () => { timeFormat = undefined })
 export const clock = (at: number) => {
@@ -53,7 +50,6 @@ export const money = (n?: number) => n === undefined ? "unknown" : `$${n.toFixed
 export const size = (n: number) => n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`
 export const safeLink = (url?: string) => url && /^https?:\/\//i.test(url) ? url : undefined
 
-// One clock for every running time on the page; pauses while hidden so background tabs do zero work.
 let tick = Date.now(), timer: ReturnType<typeof setInterval> | undefined
 const ticking = new Set<() => void>()
 const startNowTimer = () => {
@@ -81,7 +77,6 @@ const pick = (id: string) => sigils[hash(id) % sigils.length]!
 export const workspaceSigil = pick
 export const logoUrl = (projectId: string, logoId: string) => `/logo/${encodeURIComponent(projectId)}/${encodeURIComponent(logoId)}`
 
-/** One framed blood sigil. The frame shape tells the kind of avatar apart at a glance. */
 export function Sigil({ kind, src, size, dashed }: { kind: FrameKind; src: string; size: number; dashed?: boolean }) {
   const f = frames[kind]
   return <svg className="sigil" width={size} height={size} viewBox="0 0 64 64" aria-hidden="true">
@@ -90,7 +85,6 @@ export function Sigil({ kind, src, size, dashed }: { kind: FrameKind; src: strin
   </svg>
 }
 
-/** One picture of a workspace: an <img> in a fixed square with an automatic contrast plate, or its sigil when absent or broken. */
 export function WorkspaceLogo({
   projectId,
   logoId,
@@ -164,15 +158,10 @@ export const Face = ({ leader, size = 36 }: { leader?: Leader; size?: number }) 
     ? <BeingArt being={leader.avatar} wearer={leader.id} level={leader.level} size={size} theme="dark" />
     : <Sigil kind="leader" src={vacant} size={size} dashed />
 
-/** For what cannot be taken back: the first click asks, the second does it. */
 export function Sure({ children, ask, onYes, className }: { children: ReactNode; ask: string; onYes: () => void; className?: string }) {
   return <Button className={className} asksFirst confirmLabel={ask} onClick={onYes}>{children}</Button>
 }
 
-/**
- * A field that saves when somebody leaves it or presses Enter, and takes what others change meanwhile.
- * It says "Saved" only when Ichor gives the new value back. `save` answers null when it takes no empty value.
- */
 export function SavedField({ value, save, lines, ...x }: { value: string; save: (v: string) => unknown; lines?: number; placeholder?: string; "aria-label"?: string; inputMode?: "numeric" | "decimal"; maxLength?: number; list?: string }) {
   const [text, write] = useState(value)
   const [saved, setSaved] = useState(false)
@@ -207,8 +196,6 @@ export function SavedField({ value, save, lines, ...x }: { value: string; save: 
   </span>
 }
 
-// --- Where the page is ---
-
 let route: Route, from = ""
 function read(): Route {
   const at = where()
@@ -218,5 +205,4 @@ function read(): Route {
 export const useRoute = () => useSyncExternalStore(onWhere, read)
 export { go }
 
-/** The address of a quest page. */
 export const questPath = (q: Pick<Quest, "id" | "project">) => `w/${q.project}/quest/${q.id}`

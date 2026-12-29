@@ -1,4 +1,3 @@
-/** Orders of the page: look. */
 import type { Orders } from "../orders.ts"
 import * as access from "../access.ts"
 import { lookKey, NEWS_KEY } from "../reply.ts"

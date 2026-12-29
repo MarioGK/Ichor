@@ -1,8 +1,3 @@
-/**
- * Schedules: one owner-only surface (embedded inline in Settings > Schedules and reachable via #schedules)
- * for Ichor's three built-in schedules (Tighten the memory, Learn, Clear away threads),
- * open care suggestions, own-server quiet thread controls, and all owner routines grouped by workspace.
- */
 import { Button, Tabs, Tag } from "./game/kit.tsx"
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react"
 import { isOwner } from "../rights.ts"
@@ -209,7 +204,6 @@ function Schedules({ project: launch, setting }: { project?: string; setting?: s
     [live.server],
   )
 
-  // Open care suggestion cards stand at the top of the page.
   const openSuggestions = useMemo(
     () => live.message
       .filter(m => m.suggest?.state === "open")
@@ -224,7 +218,6 @@ function Schedules({ project: launch, setting }: { project?: string; setting?: s
 
   const messagesById = useMemo(() => new Map(live.message.map(m => [m.id, m])), [live.message])
 
-  // Group habit messages by workspace and habit, newest first, for recent history and model facts.
   const habitMsgs = useMemo(() => {
     const map = new Map<string, Message[]>()
     for (const m of live.message) {
@@ -238,7 +231,6 @@ function Schedules({ project: launch, setting }: { project?: string; setting?: s
     return map
   }, [live.message])
 
-  // Group owner routines by workspace.
   const habitGroups = useMemo(() => {
     const byProject = new Map<string, Habit[]>()
     for (const h of live.habit) {
@@ -545,7 +537,6 @@ function ScheduleCard({
   const { when, error } = evaluateDraft(draft)
 
   const send = async (action: NonNullable<typeof pending>, fields: object = {}) => {
-    // A second tap can arrive before React renders the disabled controls.
     if (!connected || sending.current) return
     sending.current = true
     setPending(action)
@@ -578,7 +569,6 @@ function ScheduleCard({
     void send("save", { when: normalizeWhen(when), tz: draft.tz.trim(), ...modelPatch })
   }
 
-  // Group folded runs by workspace for memory/learn; flat list for threads.
   const runsByWorkspace = useMemo(() => {
     if (meta.id === "threads") return []
     const map = new Map<string, Routine[]>()
@@ -1024,7 +1014,6 @@ function OwnServerRow({
   const focusedRef = useRef(false)
   const prevStored = useRef(storedDays)
 
-  // Sync from server only when the stored value actually changes and the user is not typing.
   useEffect(() => {
     if (storedDays !== prevStored.current) {
       prevStored.current = storedDays

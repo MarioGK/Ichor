@@ -1,5 +1,3 @@
-/** Read-only proof of an already detached handoff. Never put a historical
- * machine back in the registry. Git and the live writer guards still run. */
 import { isDeepStrictEqual as equal } from "node:util"
 import type { CollectionChangeEvent, DatabaseClient } from "@terrascale/sdk"
 import { list, usage } from "../agent37.ts"
@@ -26,8 +24,6 @@ const retirement = "Verify the original rental's revocation, leaving record and 
 const backup = "Check the saved checkout against the original unsent offer and completed builder."
 const sleep = "Verify uninterrupted sleep and disconnection on the original rental."
 const prior = "Check earlier worker intents for possible submission before starting this repair."
-// The same intent is checked again inside the final Git guard. Even an
-// equivalent replacement must not silently advance its evidence versions.
 const versions = new WeakMap<WorkerStart, string>()
 const wire = (x: unknown) => JSON.parse(JSON.stringify(x))
 const positive = (x: unknown): x is number => typeof x === "number" && Number.isSafeInteger(x) && x > 0
@@ -38,12 +34,9 @@ async function boundary(database: DatabaseClient) {
   return r.data
 }
 
-// Seek by time only to locate a conservative starting cursor. Authenticate
-// the actual transition by document revisions and contiguous sequence below.
 async function start(database: DatabaseClient, end: number, asleep: number, signal: AbortSignal) {
   let low = 0, high = end
   for (let span = 4096; high - low > 1; span *= 2) {
-    // A probe may overshoot finite retention. Bisect only while seeking.
     const cursor = low ? Math.floor((low + high) / 2) : Math.max(1, end - span)
     const sub = database.subscribe({ afterSeq: cursor, signal, reconnect: false, resync: false })
     try {
@@ -130,7 +123,6 @@ export async function verifyRetiredSibling(p: Project, q: Kept, t: KeptTask, int
     requireProof(join && matching().length === 1 && join.via === "rented" && positive(join.id) &&
       positive(join.at) && join.at <= c.made && positive(join.revoked) && join.revoked > c.asleep, retirement)
     const joinId = "agent_joins__k_" + join.id
-    // Accounting is corroboration only. Flushes can follow the sleep marker.
     const usageTable = privateTable<Used>("rent_use")
     const rows = () => usageTable.all().filter(x => x.server === c.server)
     const accounting = rows()
@@ -231,8 +223,6 @@ export async function verifyRetiredSibling(p: Project, q: Kept, t: KeptTask, int
           Number.isSafeInteger(used), prior)
         const cancelled = (x as KeptTask & { siblingCancelled?: string }).siblingCancelled
         if (submit) {
-          // Only the controller's atomic pre-send cancellation may clear a
-          // previous submit. A missing intent or a generic wait proves nothing.
           requireProof(!w && cancelled === submit.token && used === count, prior)
           submit = undefined
         }

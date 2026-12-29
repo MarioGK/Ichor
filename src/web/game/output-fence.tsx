@@ -4,8 +4,6 @@ import { outputFormat } from "../../output-format.ts"
 
 const RichOutput = lazy(() => import("./rich-output.tsx"))
 
-/** Only complete, explicitly labelled top-level fences in a reply can become previews.
- * Leave streamed fragments, literal examples and large files as ordinary source. */
 export function previewFence(block: CodeBlock) {
   if (block.code.length > 64_000 || !block.code.trim()) return
   if (isClosedFence(block.raw)) return outputFormat(block.lang)

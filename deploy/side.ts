@@ -1,18 +1,11 @@
-/** Small shared helpers for side-by-side checks and trials (only Bun and Node built-ins). */
 import { spawn } from "node:child_process"
 import { existsSync, rmSync } from "node:fs"
 import { availableParallelism } from "node:os"
 
-/**
- * Parallel worker limit: at most a quarter of the cores, at most 8, and at least `min`. In Ichor's own workshop nothing else
- * is compiled or tested beside it, so there it takes a third of the cores, at most 14.
- * A rented machine is paid by the minute, and most checks wait for a browser: there it is more than the cores.
- */
 export const limit = (min = 1) => process.env.ICHOR_RENTED ? Math.max(min, Math.ceil(availableParallelism() * 1.5)) : process.env.ICHOR_PROOF
   ? Math.min(14, Math.max(min, Math.floor(availableParallelism() / 3)))
   : Math.min(8, Math.max(min, Math.floor(availableParallelism() / 4)))
 
-/** Runs `fn` over `items` with at most `max` running side by side, keeping input order. */
 export async function pool<T, R>(items: readonly T[], max: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
   const out = new Array<R>(items.length)
   let next = 0
@@ -28,13 +21,11 @@ export async function pool<T, R>(items: readonly T[], max: number, fn: (item: T,
 }
 
 const usedPorts = new Set<number>()
-/** Picks a free local port strictly below Linux's ephemeral range (32768-60999). */
 export function freePort(): number {
   const buf = new Uint32Array(1)
   for (let i = 0; i < 200; i++) {
     crypto.getRandomValues(buf)
     const port = 10_000 + (buf[0]! % 22_000)
-    // Browsers block HTTP on 10080 even when the local bind succeeds.
     if (port === 10_080 || usedPorts.has(port)) continue
     try {
       const s = Bun.serve({ hostname: "127.0.0.1", port, fetch: () => new Response() })
@@ -53,7 +44,6 @@ export type Spawned = {
   kill(sig: NodeJS.Signals): void
 }
 
-/** Spawns a command in its own process group so exit or stop kills every descendant before removing temp folders. */
 export function spawnGroup(
   cmd: string[],
   opts: { cwd?: string; env: Record<string, string>; inherit?: boolean },
@@ -95,7 +85,6 @@ export function spawnGroup(
 }
 
 export type Track = {
-  /** Once interrupted, let shutdown own cleanup and the exit code, even for the last worker. */
   readonly stopping: Promise<never> | undefined
   addChild(c: Spawned): void
   dropChild(c: Spawned): void
@@ -103,7 +92,6 @@ export type Track = {
   cleanDir(d: string): boolean
 }
 
-/** Tracks running children and temp folders so SIGINT/SIGTERM stops all children and removes all folders. */
 export function tracker(): Track {
   const children = new Set<Spawned>()
   const dirs = new Set<string>()
@@ -156,7 +144,6 @@ export type PartResult = {
   ms: number
 }
 
-/** Runs parts side by side, collecting and printing each part's output whole with its time. */
 export async function runParts(parts: readonly RunPart[], max: number, track: Track): Promise<PartResult[]> {
   return pool(parts, max, async (part): Promise<PartResult> => {
     if (track.stopping) return track.stopping
@@ -175,7 +162,6 @@ export async function runParts(parts: readonly RunPart[], max: number, track: Tr
       track.dropChild(child)
       if (tmp) leftBehind = !track.cleanDir(tmp)
     }
-    // These children were stopped together. An independent child exit 143 still fails below.
     if (track.stopping) return track.stopping
     const ms = Date.now() - started
     const ok = code === 0 && !leftBehind

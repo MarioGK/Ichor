@@ -1,8 +1,3 @@
-/**
- * Self-contained agent question component (src/web/game/question.tsx).
- * Built on kit.tsx primitives; knows nothing of where it stands so it renders identically
- * in a God's conversation, a room, a quest card, a quest page, and a future Inbox page.
- */
 import { memo, useEffect, useId, useMemo, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
 import { editableRecommendation, protectedRecommendation, recommendedChoice, RECOMMENDATION_SUFFIX } from "../../question-recommendation.ts"
 import { secretQuestion, SECRET_CHOICES, SECRET_NOTICE } from "../../ask-risk.ts"
@@ -71,7 +66,6 @@ function ChoiceLabel({ choice, recommended }: { choice: string; recommended: boo
   </>
 }
 
-// Drafts and multi-part selections survive re-renders, reconnects, and view switches until answered or closed.
 const draftStore = new Map<string, string>()
 const partDraftStore = new Map<string, Record<number, string>>()
 
@@ -118,7 +112,6 @@ function readStorage(key: string): string | undefined {
   const session = safeSessionStorage()
   if (prefix) {
     const lk = localKeyFor(prefix, id)
-    // Prefer scoped localStorage so drafts survive tab eviction, falling back to sessionStorage.
     if (scopedLocalKey.has(id)) {
       const scoped = readOne(local, lk)
       if (scoped !== undefined) return scoped
@@ -137,7 +130,6 @@ function writeStorage(key: string, val: string | undefined) {
   const session = safeSessionStorage()
   if (prefix) {
     const lk = localKeyFor(prefix, id)
-    // Only write unscoped keys when deleting, or when the caller explicitly owns a scoped key.
     if (scopedLocalKey.has(id) || val === undefined || val === "") {
       writeOne(local, lk, val)
     }
@@ -239,7 +231,6 @@ export function setQuestionPartDrafts(questionId: string, next: Record<number, s
   }
 }
 
-// A disappearing Inbox entry or a second, read-only card is not an acknowledgement.
 const recovering = new Set<string>()
 export function clearQuestionDraft(questionId: string) {
   if (activeAnswer()?.key === questionId || recovering.has(questionId)) return
@@ -285,7 +276,6 @@ export function setStoredPicks(questionId: string, next: Record<number, string[]
   }
 }
 
-// A revision can keep the question id while replacing options or changing a multi-select to one choice.
 function visiblePicks(saved: Record<number, string[]>, parts: readonly QuestionPart[]) {
   const next: Record<number, string[]> = {}
   let changed = false
@@ -304,7 +294,6 @@ function visiblePicks(saved: Record<number, string[]>, parts: readonly QuestionP
   return changed ? next : saved
 }
 
-/** Formats multi-part answers as numbered lines (`1. ...`, newline, `2. ...`) so formatAnswerForAgent pairs each part. */
 export function formatMultiAnswer(
   parts: readonly Question["parts"][number][],
   picks: Readonly<Record<number, readonly string[]>>,
@@ -353,23 +342,14 @@ export type QuestionCardProps = {
   queued?: boolean
   godState?: (live: State) => AnswerState
   quest?: Pick<Quest, "id" | "n" | "title" | "project"> & Partial<Pick<Quest, "state" | "may" | "pushed">>
-  /** Workspace name when shown in a room or inbox. */
   projectName?: string
-  /** Internal Ichor link to the quest page (omitted for guests). */
   questHref?: string
-  /** True for the owner, false for a guest (read-only). */
   owner?: boolean
-  /** True when the live socket is open. Offline drafts remain editable. */
   connected?: boolean
-  /** True when the workspace is archived. */
   archived?: boolean
-  /** Latest error text from the server, used to unlock pending buttons on refusal. */
   error?: string
-  /** Tighter spacing inside a quest card or conversation bubble. */
   compact?: boolean
-  /** Sends an answer for this question. Returns true if sent, false if offline or a reason for refusal. */
   onAnswer: (questionId: string, text: string, source?: { kind: "written" } | { kind: "picks"; draft: string }) => boolean | string
-  /** Optional custom handler for Try again on unread/approval prompts; defaults to onAnswer(id, "Try again"). */
   onTryAgain?: () => boolean
 }
 
@@ -382,7 +362,6 @@ export const QuestionCard = memo(function QuestionCard(props: QuestionCardProps)
   return <AnswerCard key={draftId} {...props} draftId={draftId} person={me?.id} />
 })
 
-// Keep the same editor mounted when the last character of a restored draft is erased.
 const scopedOwnerDrafts = new Set<string>()
 export function questionDraftKey(id: string, person?: string) {
   if (person === "owner") {
@@ -449,7 +428,6 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
   useEffect(() => {
     if (stale) recovering.add(draftId)
     if (status === "sent") {
-      // A multi-select reply and a written alternative are independent drafts.
       if (godState && question.parts[0]?.multi) {
         if (pendingTagRef.current === "__free__" && getQuestionDraft(draftId).trim() === submitted.current) {
           setQuestionDraft(draftId, "")
@@ -476,9 +454,7 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
   const partTextsRef = useRef(partTexts)
   partTextsRef.current = partTexts
 
-  // Unlock buttons whenever the quest changes (state/answer/ended), connection changes, or a server error arrives.
   useEffect(() => {
-    // Sending a retry clears the previous error. That is not a reply to the retry.
     if (submitted.current && (godState || editor.active) && !error && connected) return
     const pendingTag = pendingTagRef.current
     pendingTagRef.current = null
@@ -504,7 +480,6 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
     }
   }, [question.id, question.state, question.answer, question.ended, connected, error, queued])
 
-  // Clear local drafts once the question is no longer open, or sync when switching question id.
   useEffect(() => {
     if (isSecret || question.state !== "open") {
       clearQuestionDraft(draftId)
@@ -645,7 +620,6 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
     pending.field.setSelectionRange(pending.start, pending.text.length)
   }, [draft, partTexts])
 
-  // Classify the held question once, not on every keystroke.
   const suggestions = useMemo(() => {
     if (!canRecommend || !owner || !globalOwner || archived || !isOpen) return []
     return question.parts.map(part => editableRecommendation(part, question))
@@ -707,7 +681,6 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
     && (multiPart || (singlePart.choices.length > 0 && Boolean(singlePart.multi)))
   const actionsMode = useQuestionActionsMode(actionsRef, {
     eligible: hasOrdinaryActions && ready > 0,
-    // The hook watches focused fields. A saved or folded draft isn't typing.
     writing: customOpen,
     cardSelector: ".gask",
     typingSelector: ".gask",
@@ -1055,7 +1028,6 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
           </>
         )}
 
-        {/* Free-text reply for open non-secret, non-unread, non-approval questions (owner only). */}
         {singleOffer?.control}
         {replyForm && (
           grouped ? <details
@@ -1072,14 +1044,12 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
         {owner && !archived && isOpen && !isSecret && !isFallbackKind && quest && globalOwner && canRejectQuest(quest) &&
           <div className="gask-actions"><RejectQuest q={quest} question={question.id} disabled={disabled} /></div>}
 
-        {/* Guest waiting note */}
         {isOpen && !owner && (
           <p className="gask-guest-note" role="status">
             The owner answers this question.
           </p>
         )}
 
-        {/* Live status announcements for owner (offline, archived, sending, or refusal error) */}
         {isOpen && owner && (
           stale ? (
             <div className="gask-status" role="status">
@@ -1107,7 +1077,6 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
           ) : null
         )}
 
-        {/* Answered state: exact answer, verified history or neutral/God label, zero buttons */}
         {isAnswered && (
           <div className="gask-answered" role="status">
             {question.by === "god" ? (
@@ -1149,7 +1118,6 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
           </div>
         )}
 
-        {/* Closed state: one plain line why, zero buttons */}
         {isClosed && (
           <p className="gask-closed" role="status">
             {owner && question.why ? `Closed: ${question.why}` : "This question is closed."}

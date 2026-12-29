@@ -1,4 +1,3 @@
-/** Accept the target CLI's {url, connect} or older {url} response, never a Connect tunnel or upstream. */
 export const mcpEndpointScript = `_ichor_mcp_url() {
   local mcp_out ws field direct pattern endpoint
   mcp_out=$("$T3" mcp url --json </dev/null) || return 1

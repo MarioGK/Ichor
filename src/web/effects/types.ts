@@ -1,5 +1,3 @@
-/** Shared types and metadata for quest effects and sounds. */
-
 export type MomentName =
   | "posted"
   | "taken"
@@ -17,7 +15,6 @@ export type MomentName =
   | "live"
   | "streak"
 
-/** Small tactile answers for UI moves (coalesced per kind). */
 export type MoveFeel =
   | "press"
   | "switch"
@@ -46,25 +43,20 @@ export type Prefs = {
   sound: boolean
   volume: number
   offered: boolean
-  /** "Show effects anyway": effects play in Ichor although the device asks for less motion. */
   anyway: boolean
 }
 
 export type MomentDetail = {
   name: MomentName
   reaction?: "arrival" | "planning" | "assignment" | "status" | "progress" | "review" | "return" | "waiting" | "blocked" | "decision" | "delivery"
-  /** Public destination captured before later updates or replay. */
   stateLabel?: string
   stateExplanation?: string
-  /** Skip the legacy scene and sound, even when a local reaction is available. */
   captionOnly?: boolean
-  /** God chat queued the words before the scene loaded or found its card. */
   captionQueued?: boolean
   questId?: string
   project?: string
   questN?: number
   questTitle?: string
-  /** Immutable event-time facts. Percentages use the same 0–100 scale as the visible meters. */
   impact?: { done?: number; total?: number; fromPct?: number; toPct?: number; confirmedLive?: boolean }
   taskN?: number
   taskTitle?: string
@@ -73,33 +65,22 @@ export type MomentDetail = {
   level?: number
   ended?: number
   count?: number
-  /** One Angel return and its simultaneous findings share a single caption. */
   repairCount?: number
   why?: string
-  /** Set when triggered from the Settings sample plate. */
   sample?: HTMLElement
-  /** This moment has already sounded or missed its chance to play. */
   silent?: boolean
-  /** A foreground arrival buffered behind replay is silent but still deserves its own caption. */
   missed?: boolean
-  /** True when this is a real delivery (eligible for the one-time sound offer and feast update). */
   delivery?: boolean
-  /** Foreground deliveries earn a receipt only once the stage starts. */
   onPresented?: (ids: string[]) => void
-  /** All quest IDs covered by a coalesced delivery batch. */
   questIds?: string[]
-  /** The delivered quest was a report instead of a code delivery. */
   report?: boolean
-  /** The decision an `asks` moment waits for. */
   decision?: "plan" | "release"
 }
 
 export type MomentInfo = {
   name: MomentName
   label: string
-  /** Smaller moments can be replaced by a newer moment for the same quest while queued. */
   small: boolean
-  /** Always announced in role=status (others only when prefers-reduced-motion is active). */
   alwaysStatus: boolean
 }
 

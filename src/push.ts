@@ -1,4 +1,3 @@
-/** Web Push devices, v2 preferences, quiet hours, visibility, need scheduling, settled-elsewhere close and quick answers. Everything stays in private_kv. */
 import { formerly, spoken } from "./address.ts"
 import { https, live, origin, session, sha, tooMany, type Me } from "./auth.ts"
 import { plain } from "./blocks.ts"
@@ -88,7 +87,6 @@ export const REMIND_MIN_MS = 8 * 3_600_000
 export const CLOSE_PER_DAY = 4
 export const CLEANUP_MS = 30 * 86_400_000
 
-/** Two minutes in normal operation; may be shortened only together with ICHOR_EMPTY for live browser trials. */
 export function effectiveWaitMs(): number {
   if (!process.env.ICHOR_EMPTY) return WAIT_MS
   const raw = Number(process.env.ICHOR_PUSH_WAIT_MS)
@@ -103,8 +101,6 @@ const HHMM = /^([01]\d|2[0-3]):([0-5]\d)$/
 const PREF_KEYS = new Set(["needs", "live", "called", "quiet", "from", "to"])
 const SELF_SETTLING = new Set<NeedKind>(["model", "stuck", "owner", "money"])
 
-// --- Tables in private_kv: never in shared documents, the page's documents, /api/state or logs ---
-
 type KeyRow = { public: string; private: string; at: number }
 type DeviceRow = { id: string; user: string; session: string; endpoint: string; p256dh: string; auth: string; tz: string; prefs: string; at: number; v: number }
 type QueueRow = { device: string; tag: string; payload: string; kind: string; due: number; tries: number }
@@ -114,7 +110,6 @@ type CloseRow = { device: string; day: string; n: number }
 
 const pushKeys = privateTable<KeyRow>("push_keys")
 const pushDevices = privateTable<DeviceRow>("push_devices")
-// Bind even identical resubscriptions and change-away-and-back saves to a new observation.
 const subscriptionRevision = (d: DeviceRow) =>
   sha(JSON.stringify([d.id, d.session, privateRevision("push_devices", d.id)]))
 const stillAllowed = (me: Me) => {
@@ -184,9 +179,6 @@ export function loadKeys(): Promise<VapidKeys> {
   })())
 }
 
-// --- Preferences (v: 2), migration, time zones, quiet hours and morning calculation ---
-
-/** A member hears by itself of their own wishes only, so also when one of them is live. */
 export const defaultPrefs = (owner: boolean): PushPrefs => ({
   needs: true,
   live: !owner,
@@ -220,7 +212,6 @@ function parsePrefs(raw: string, owner: boolean): PushPrefs {
     if (typeof x.from === "string" && HHMM.test(x.from)) base.from = x.from
     if (typeof x.to === "string" && HHMM.test(x.to)) base.to = x.to
     if (x.v === 2 || x.v === 3) {
-      // Until v 3 a member could not choose the first two, so what stands there is no choice of theirs.
       for (const k of owner || x.v === 3 ? ["needs", "live", "called", "quiet"] as const : ["called", "quiet"] as const)
         if (typeof x[k] === "boolean") base[k] = x[k]
     } else if (x.quiet === true) {
@@ -286,12 +277,10 @@ function wallToUtc(y: number, m: number, d: number, targetMin: number, zone: str
     guess += targetWall - loc
   }
   if (wallMsOf(localParts(guess, zone)) === targetWall) {
-    // On fall-back (repeated wall time), prefer the earlier occurrence when it is still >= afterMs.
     const earlier = guess - 3_600_000
     if (earlier >= afterMs && wallMsOf(localParts(earlier, zone)) === targetWall) return earlier
     return guess
   }
-  // On spring-forward (skipped wall time), binary search the exact instant local wall time crosses targetWall.
   let lo = guess - 3_600_000, hi = guess + 3_600_000
   while (wallMsOf(localParts(lo, zone)) >= targetWall) lo -= 3_600_000
   while (wallMsOf(localParts(hi, zone)) < targetWall) hi += 3_600_000
@@ -303,7 +292,6 @@ function wallToUtc(y: number, m: number, d: number, targetMin: number, zone: str
   return Math.ceil(hi / 1_000) * 1_000
 }
 
-/** First instant >= `afterMs` at which local wall time in `tz` reaches `hhmm` (handles DST transitions). */
 export function nextMorning(afterMs: number, tz: string, hhmm: string): number {
   const targetMin = minsOf(hhmm) ?? 7 * 60
   const zone = validZone(tz)
@@ -316,7 +304,6 @@ export function nextMorning(afterMs: number, tz: string, hhmm: string): number {
 
 const inQuiet = (cur: number, from: number, to: number) => from < to ? cur >= from && cur < to : cur >= from || cur < to
 
-/** When quiet hours end for this device, or undefined when it is not quiet right now. */
 export function quietUntil(now: number, tz: string, p: Pick<PushPrefs, "quiet" | "from" | "to">): number | undefined {
   if (!p.quiet) return
   const from = minsOf(p.from), to = minsOf(p.to)
@@ -334,8 +321,6 @@ export function quietUntil(now: number, tz: string, p: Pick<PushPrefs, "quiet" |
   }
   return target
 }
-
-// --- Pure helpers & pure decision function ---
 
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim()
 function clipWord(text: string, max: number): string {
@@ -385,15 +370,10 @@ function buttonsFor(need: Need): NeedAnswer[] {
   return need.answers.filter(a => a.do === "say" && a.label === a.text && !/[<>\[\]`*\p{Cf}]|:\/\//u.test(a.label) && labels.includes(a.label)).slice(0, 2)
 }
 
-// A position from an older notification must never select a different reply.
 function actionId({ key, version }: Need, answer: NeedAnswer, index: number): string {
   return answer.do === "say" ? sha(JSON.stringify(version ? [key, answer.text, version] : [key, answer.text])).slice(0, 20) : String(index)
 }
 
-/**
- * Pure decision function for one device at `now`: what to send, what counts as told while looking,
- * and which shown notifications settled elsewhere. No DB, store or clock side effects.
- */
 export function decide(input: {
   now: number
   device: DeviceView
@@ -403,9 +383,7 @@ export function decide(input: {
   lives?: readonly LiveItem[]
   iconOf?: (projectId: string) => string | undefined
   waitMs?: number
-  /** Still open for shared-tag closes, but scheduled individually. */
   separate?: ReadonlySet<string>
-  /** What the number on the icon says, when it is not just these needs. */
   badge?: number
 }): Decision {
   const { now, device, needs, seen, told, lives = [], iconOf, waitMs = WAIT_MS } = input
@@ -414,7 +392,6 @@ export function decide(input: {
   const toldMap = new Map(told.map(r => [r.key, r]))
   const badge = input.badge ?? needs.length
 
-  // 1. Settled elsewhere: shown tags whose needs are ALL settled.
   const byTag = new Map<string, ToldRow[]>()
   for (const r of told) {
     if (!r.tag) continue
@@ -436,12 +413,10 @@ export function decide(input: {
     return { ...extra, clearTags: settledTags }
   }
 
-  // 2. Quiet hours: new alerts wait until morning.
   if (quietUntil(now, device.tz, device.prefs) !== undefined) {
     return finish()
   }
 
-  // 3. Gather due untold needs, due morning reminders, and due live quests.
   const dueUntold: Need[] = []
   const dueReminders: Need[] = []
   const dueLives: LiveItem[] = device.prefs.live
@@ -466,7 +441,6 @@ export function decide(input: {
     if (mature.length > 0 || dueReminders.length > 0 || dueLives.length > 0) {
       const matureSet = new Set(mature.map(n => n.key))
       for (const n of untold) {
-        // model, stuck, owner and money ALWAYS wait their own two minutes.
         if (matureSet.has(n.key) || !SELF_SETTLING.has(n.kind)) dueUntold.push(n)
       }
     }
@@ -477,7 +451,6 @@ export function decide(input: {
     return finish()
   }
 
-  // 4. Owner is looking at Ichor on this device: send nothing, mark as told here.
   if (device.visible) {
     return finish({
       markVisible: {
@@ -492,7 +465,6 @@ export function decide(input: {
   const remindedKeys = dueReminders.map(n => n.key)
   const liveIds = dueLives.map(l => l.id)
 
-  // 5. Build ONE payload.
   if (sendNeeds.length === 1 && dueLives.length === 0) {
     const n = sendNeeds[0]!
     const icon = n.project ? iconOf?.(n.project) : undefined
@@ -588,7 +560,6 @@ export function decide(input: {
     })
   }
 
-  // Combined morning summary: both needs and live quests.
   const liveLine = dueLives.length === 1 ? dueLives[0]!.title : finished
   const title = sendNeeds.length === 1 ? sendNeeds[0]!.title : `${sendNeeds.length} things need you`
   const body = sendNeeds.length === 1
@@ -616,8 +587,6 @@ export function decide(input: {
   })
 }
 
-// --- Store view helpers ---
-
 const RASTER_ICON = new Set(["image/png", "image/jpeg", "image/webp"])
 function projectIcon(p?: Project): string | undefined {
   const show = p?.logo?.show
@@ -640,7 +609,6 @@ export function currentNeeds(): Need[] {
   })
 }
 
-/** What waits for this person, as their own page says it: never more than they may read. */
 export function needsFor(me: Me): Need[] {
   if (me.owner) return currentNeeds()
   const old = unlisten && memberNeeds.get(me.id)
@@ -649,7 +617,6 @@ export function needsFor(me: Me): Need[] {
   memberNeeds.set(me.id, { rev, needs })
   return needs
 }
-/** Nothing can wait anew before something has changed, and this is asked every second. */
 const memberNeeds = new Map<string, { rev: number; needs: Need[] }>()
 let rev = 0
 function readNeeds(me: Me): Need[] {
@@ -666,7 +633,6 @@ function readNeeds(me: Me): Need[] {
     users: theirs("user", all("user")),
   })
 }
-/** Of that, what is worth a notification: for a member only their own wishes and words, not every quest that they could help. */
 export const tellsOf = (me: Me, needs: Need[]) => needs.filter(n => {
   const m = n.message && get("message", n.message)
   if (m && m.notice) return me.owner && m.ownerOnly && m.from === "god" && m.notice.kind === "request" &&
@@ -696,8 +662,6 @@ export function buildLiveItem(raw: Quest, me?: Me): LiveItem | undefined {
   const icon = projectIcon(p)
   return { id: q.id, project: q.project, title, body, url, verified: outcome === "is live", ...(icon && { icon }) }
 }
-
-// --- Visibility: no notification while the page is open and visible on that device ---
 
 const wsSeen = new Map<unknown, Set<string>>()
 const wsSession = new Map<unknown, string>()
@@ -738,8 +702,6 @@ export function unlook(socket: unknown) {
   wsSession.delete(socket)
 }
 
-// --- Devices ---
-
 function deleteDevice(id: string) {
   pushQueue.delWhere(r => r.device === id)
   pushTold.delWhere(r => r.device === id)
@@ -749,7 +711,6 @@ function deleteDevice(id: string) {
   for (const set of wsSeen.values()) set.delete(id)
 }
 
-/** Deletes all push devices, queued notifications, told rows and close counters bound to a session (explicit sign-out). */
 export function forgetSession(sessionId: string) {
   for (const d of pushDevices.all()) if (d.session === sessionId) deleteDevice(d.id)
 }
@@ -795,7 +756,6 @@ export async function subscribe(
   if (x.tz !== undefined) tz = validZone(x.tz)
   const givenV = parseV(x.v)
   if (givenV !== undefined) v = givenV
-  // Keep at most 20 devices for each user; drop the oldest.
   const mine = pushDevices.all().filter(d => d.user === me.id && d.id !== id).sort((a, b) => a.at - b.at)
   while (mine.length >= MAX_DEVICES) deleteDevice(mine.shift()!.id)
   pushDevices.set(id, { id, user: me.id, session: me.session, endpoint: x.endpoint, p256dh: keys.p256dh, auth: keys.auth, tz, prefs: savePrefsJson(prefs), at: now, v })
@@ -824,7 +784,6 @@ export function setPrefs(me: Me, endpoint: string, patch: Record<string, unknown
   return prefs
 }
 
-/** The address of a notification in words, with the names that this person sees. */
 function inWords<T extends object>(me: Me, x: T): T {
   if (!("url" in x) || typeof x.url !== "string") return x
   const url = x.url
@@ -869,8 +828,6 @@ export async function sendTest(me: Me, endpoint: string, sender: typeof send = s
   return { ok: false, status: 502, wrong: status ? `The push service answered ${status}.` : `Ichor couldn’t reach ${host}. ${retry}` }
 }
 
-// --- Quick answer route logic ---
-
 function activeFor(me: Me, project: string) {
   return belongs(me, project) && !get("project", project)?.archived
 }
@@ -904,11 +861,6 @@ const mayDo = (me: Me, q: Quest, what: "model" | "again") => { const seen = view
 
 export type AnswerResult = { ok: true } | { ok: false; url: string }
 
-/**
- * Executes a quick-answer button tap from a notification.
- * Verifies device ownership + that this waits for this person + open need with exact key; reads the answer only from openNeeds().
- * Only "model", "again" and "say" can run here — never go, push or stop.
- */
 export function answer(me: Me, x: { endpoint: string; key: string; action: string }): AnswerResult {
   if (!x.endpoint || x.endpoint.length > 2_000) throw new Error("Notifications are not turned on for this device.")
   const id = sha(x.endpoint), d = pushDevices.get(id)
@@ -948,7 +900,6 @@ export function answer(me: Me, x: { endpoint: string; key: string; action: strin
         !quickAnswers(question.answers, MAX_PUSH_ANSWER_LABEL).includes(chosen.text)) return { ok: false, url: need.url }
     const msgId = sha(`push-answer:${need.key}`).slice(0, 24)
     if (get("message", msgId)) return { ok: false, url: need.url }
-    // The same target, right and settlement as a reply in the chat. Whatever changed since the alert opens the question instead.
     try {
       const { questChat } = question
       checkQuestChat(me, p.id, questChat)
@@ -964,13 +915,10 @@ export function answer(me: Me, x: { endpoint: string; key: string; action: strin
   return { ok: false, url: need.url }
 }
 
-// --- Calls: somebody names a member with @, or answers their message ---
-
 const isOwnerUser = (uid: string) => uid === "owner" || get("user", uid)?.role === "owner"
 const isOwnMessage = (me: Me, m: Message) => m.from === "you" && (m.by === me.id || (me.owner && (!m.by || isOwnerUser(m.by))))
 const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
-/** Members of a God called by @name in `text`. Longest name wins when one name starts another (Ann, Ann Lee). */
 export function calledUsers(project: Pick<Project, "members">, text: string): Set<string> {
   const byName = new Map<string, { name: string; ids: string[] }>()
   for (const uid of project.members ?? []) {
@@ -994,7 +942,6 @@ export function calledUsers(project: Pick<Project, "members">, text: string): Se
 
 const clip = (s: string, max: number) => s.replace(/\s+/g, " ").trim().slice(0, max)
 
-/** Whose message these words of a person answer. */
 function answers(m: Message, me?: Me) {
   if (m.from !== "you" || !m.re?.message || (m.re.project && m.re.project !== m.project)) return
   const target = get("message", m.re.message)
@@ -1035,8 +982,6 @@ export function buildCalledPayload(me: Me, messageId: string): { payload: AlertP
   }
 }
 
-// --- Store listener: only tracks live transitions (for opt-in owner live), calls, and real-time push_seen ---
-
 const questStates = new Map<string, QuestState>()
 const seenMessages = new Set<string>()
 let liveLoop = false
@@ -1053,7 +998,6 @@ function onQuest(q: Quest) {
   const payload = JSON.stringify({ ref: "live", id: q.id, project: q.project })
   for (const d of pushDevices.all()) {
     const me = live(d.session)
-    // The owner hears of every quest, a member of what they wished themselves.
     if (!me || me.id !== d.user || (!me.owner && (q.by !== me.id || !view(me, "quest", q)))) continue
     const prefs = parsePrefs(d.prefs, me.owner)
     if (!prefs.live) continue
@@ -1076,7 +1020,6 @@ function onMessage(m: Message) {
   const data = JSON.stringify({ ref: "called", id: m.id })
   for (const d of pushDevices.all()) {
     const me = live(d.session)
-    // Only members get these. What needs the owner reaches them as an open need.
     if (!me || me.id !== d.user || me.owner || isOwnMessage(me, m)) continue
     if (!called.has(me.id) || !belongs(me, project.id)) continue
     const prefs = parsePrefs(d.prefs, false)
@@ -1095,7 +1038,6 @@ function queueWatch(ref: WatchRef, now: number) {
     if (!me || me.id !== d.user) continue
     const prefs = parsePrefs(d.prefs, me.owner)
     if (!prefs.live) continue
-    // Preserve the ordinary delivery batch, including its retries and recipient checks.
     if (ref.what === "delivered" && (pushQueue.has(queueKey(d.id, "live-" + ref.quest)) ||
         pushTold.has(toldKey(d.id, "live:" + ref.quest)))) continue
     putQueue(d.id, tag, JSON.stringify(ref), "watch", quietUntil(now, d.tz, prefs) ?? now, 0)
@@ -1111,12 +1053,9 @@ function onChange(c: Change) {
   else if (c.kind === "message") onMessage(c.doc)
   if (["quest", "task", "project", "user"].includes(c.kind)) observeWatches(nowFn(), queueWatch, c)
   if (["quest", "task", "message", "settings", "project", "user"].includes(c.kind)) {
-    // Manual flushes supply their own clock. Still observe settlements between them.
     reconcileNeeds(pushDevices.all(), liveLoop ? nowFn() : undefined)
   }
 }
-
-// --- Delivery loop ---
 
 const inFlight = new Set<string>()
 const dropExact = (r: QueueRow) => {
@@ -1134,7 +1073,6 @@ const rescheduleExact = (r: QueueRow, due: number, tries: number) => {
   }
 }
 
-// Older model buttons carry a position. A changed list must not silently select a different model.
 const modelChoices = (n: Need) => n.kind === "model" ? sha(JSON.stringify(n.answers)) : undefined
 
 function recordTold(deviceId: string, now: number, tag: string, toldKeys: readonly string[], remindedKeys: readonly string[], liveIds: readonly string[], waiting: Need[]) {
@@ -1159,7 +1097,6 @@ function dropFailedNeedSend(deviceId: string, now: number, toldKeys: readonly st
   }
 }
 
-/** A skipped delivery (even an expired session) does not settle a member's question. */
 function reconcileNeeds(devices: DeviceRow[], now?: number) {
   const needs = currentNeeds()
   const openSet = new Set(needs.map(n => n.key))
@@ -1189,7 +1126,6 @@ function reconcileNeeds(devices: DeviceRow[], now?: number) {
   return { needs, openSet, seen }
 }
 
-/** Evaluates openNeeds(), reminders, quiet hours, live quests, calls, close pushes and 30-day cleanup once at `now`. */
 export async function flushOnce(now = nowFn(), sender: typeof send = send) {
   const keys = await loadKeys()
   const devices = pushDevices.all()
@@ -1198,7 +1134,6 @@ export async function flushOnce(now = nowFn(), sender: typeof send = send) {
   const revision = rev
   const subject = https ? origin : "mailto:ichor@example.com"
 
-  // 2. Evaluate every device via pure decide().
   for (const device of devices) {
     const d = pushDevices.get(device.id)
     if (!d || d.user !== device.user) continue
@@ -1212,7 +1147,6 @@ export async function flushOnce(now = nowFn(), sender: typeof send = send) {
     inFlight.add(flightKey)
     try {
       const prefs = parsePrefs(d.prefs, me.owner)
-      // An earlier send may have yielded while access or the waiting work changed.
       const retry = pushQueue.get(queueKey(d.id, "needs"))
       const current = me.owner ? (revision === rev ? needs : currentNeeds()) : retry ? readNeeds(me) : needsFor(me)
       const waiting = current.filter(n => {
@@ -1225,7 +1159,6 @@ export async function flushOnce(now = nowFn(), sender: typeof send = send) {
       const day = localDate(now, d.tz)
       const closesToday = pushCloses.get(closeKey(d.id, day))?.n ?? 0
 
-      // Gather queued live items for this device, re-reading fresh quest text from the store.
       const toldKeysSet = new Set(told.map(r => r.key))
       const lives: LiveItem[] = []
       const liveRows = pushQueue.all()
@@ -1247,7 +1180,6 @@ export async function flushOnce(now = nowFn(), sender: typeof send = send) {
         lives.push(item)
       }
 
-      // Only the ordinary batch evaluates closes, against the full set of open keys.
       const eligible = tellsOf(me, waiting)
       const requests = eligible.filter(n => n.message && get("message", n.message)?.notice)
       const separate = new Set(requests.map(n => n.key))
@@ -1271,7 +1203,6 @@ export async function flushOnce(now = nowFn(), sender: typeof send = send) {
         return plannedAt === rev && pushDevices.get(d.id) === d && session?.id === me.id && session.owner === me.owner
       }
       for (const request of [undefined, ...requests]) {
-        // A preceding network call can yield to settlement, sign-out or a settings change.
         if (!stillCurrent()) break
         const tag = request ? needTag(request.key) : "needs"
         const batch = request ? decide({
@@ -1311,7 +1242,6 @@ export async function flushOnce(now = nowFn(), sender: typeof send = send) {
         if (transient && tries < MAX_TRIES) {
           putQueue(d.id, tag, JSON.stringify({ keys: payload.keys ?? [] }), "needs", now + 30_000 * 2 ** tries, tries + 1)
         } else if (request) {
-          // Stop retrying until settlement without inventing a delivery receipt.
           putQueue(d.id, tag, JSON.stringify({ keys: [request.key] }), "needs", Number.MAX_SAFE_INTEGER, tries)
         } else {
           dropFailedNeedSend(d.id, now, toldKeys, remindedKeys, liveIds)
@@ -1345,7 +1275,6 @@ export async function flushOnce(now = nowFn(), sender: typeof send = send) {
     }
   }
 
-  // 3. Rebuild individual notifications from current, authorized documents.
   const individual = pushQueue.all()
     .filter(r => r.kind === "watch" || (r.kind === "called" && r.due <= now))
     .sort((a, b) => a.due - b.due)
@@ -1426,7 +1355,6 @@ export async function flushOnce(now = nowFn(), sender: typeof send = send) {
     }
   }
 
-  // 4. Clear settled rows older than 30 days.
   const cutoff = now - CLEANUP_MS
   for (const row of pushTold.all()) {
     if (Math.max(row.told, row.reminded) <= cutoff && !openSet.has(row.key)) pushTold.del(toldKey(row.device, row.key))
@@ -1439,9 +1367,6 @@ export async function flushOnce(now = nowFn(), sender: typeof send = send) {
   pushCloses.delWhere(r => r.day < oldDay)
 }
 
-// --- Startup & v1 -> v2 migration ---
-
-/** Migrates any saved device row without v:2 to the new defaults while preserving from/to and quiet=true, and marks present needs as told. */
 export function migrateDevices(now = nowFn()) {
   const needs = currentNeeds()
   for (const n of needs) insertSeen(n.key, now)
@@ -1461,7 +1386,6 @@ let timer: ReturnType<typeof setInterval> | undefined
 let unlisten: (() => void) | undefined
 let flushing = false
 
-/** Starts push after openStore: migrates v1 devices, records push_seen, snapshots quests/messages, listens, and runs the 1 s loop. */
 export async function start(loop = true, clock: () => number = Date.now) {
   nowFn = clock
   liveLoop = loop
@@ -1491,8 +1415,6 @@ export function stop() {
   if (timer) { clearInterval(timer); timer = undefined }
   if (unlisten) { unlisten(); unlisten = undefined }
 }
-
-// --- HTTP routes under /push/* ---
 
 const wrong = (status: number, why: string) => Response.json({ wrong: why }, { status })
 const asString = (v: unknown, max: number) => typeof v === "string" && v.length <= max ? v : ""

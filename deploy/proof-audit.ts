@@ -1,14 +1,4 @@
 #!/usr/bin/env bun
-/**
- * Read-only proof diagnostic for an explicitly selected quest and proof ID:
- *   bun deploy/proof-audit.ts <quest> <proofId> [--project <name|id>] [--json]
- *
- * Enumerates every matching active task declaration (including repairs), stored quest/task proof
- * results, retired historical quest/task proofs (labelled separately and kept out of active
- * execution), comparison provenance, cache key matches, effective selection via collectQuestProofs
- * and planProveAll, and separately labelled sanitized old/new logs. Never writes to store or
- * media, never exposes private logs to guests, and never prints raw secrets.
- */
 import { formatAuditReport } from "./proof-audit-format.ts"
 import { loadReadOnlySnapshot, type AuditSnapshot } from "./proof-audit-store.ts"
 import { collectQuestProofs, OLD_MAIN, planProveAll, proveKey } from "../src/proof-comparison.ts"
@@ -220,7 +210,6 @@ async function readAuditedLog(
   return { text: fallback }
 }
 
-/** Finds one quest explicitly by ID or number (requiring `--project` if a quest number matches multiple workspaces). */
 export function selectQuest(
   questRef: string,
   projectRef: string | undefined,
@@ -295,7 +284,6 @@ async function toAuditedStoredProof(
   }
 }
 
-/** Runs the read-only proof audit for an explicitly selected quest and proof ID. */
 export async function auditQuestProof(opts: {
   quest: string
   proofId: string
@@ -319,7 +307,6 @@ export async function auditQuestProof(opts: {
     }
   }
 
-  // Active execution selection strictly ignores retiredProofs.
   const plan = collectQuestProofs(tasks, quest.proofs)
   const batch = planProveAll([{ id: quest.id, tasks, proofs: quest.proofs }], { main: quest.base })
   const planEntry = plan.entries.find(e => e.id === proofId)

@@ -7,7 +7,6 @@ export type Launch = Required<Pick<Routine, "slot" | "manual" | "restartAttempt"
 export const original = (slot: number, manual = false): Launch => ({ slot, manual, restartAttempt: 0 })
 const schedules = { tidy: "memory", improve: "learn", threads: "threads" } as const
 
-// Older runs have no identity. Only claim a timed slot if it was active at launch.
 function identity(r: Routine, id: ScheduleId): Launch {
   const s = get("schedule", id)
   const timed = s?.on && s.slot !== undefined && s.slot <= r.at && (s.next === undefined || r.at < s.next)
@@ -32,7 +31,6 @@ export function interrupt(r: Routine, now: number, pausedForDeploy = false) {
   reportRestart(saved)
 }
 
-/** These runs lost the scheduler callback when the process stopped. */
 export function reportRestart(r: Routine) {
   if (r.kind === "fresh" || r.state === "running") return
   const s = get("schedule", schedules[r.kind])
@@ -47,7 +45,6 @@ export function reportRestart(r: Routine) {
 export function slotStatus(project: string, kind: Routine["kind"], slot: number) {
   const history = all("routine").filter(r => !r.lifecyclePending && r.project === project && r.kind === kind)
   if (history.some(r => r.state === "running")) return "running"
-  // Run now still satisfies a due slot. Recovering an earlier slot never uses the new one's budget.
   const inSlot = history.filter(r => (r.slot ?? r.at) >= slot)
   if (inSlot.some(r => r.state === "done" || r.state === "undone")) return "done"
   const failed = inSlot.filter(r => r.state === "failed")
@@ -58,7 +55,6 @@ export function slotStatus(project: string, kind: Routine["kind"], slot: number)
 
 export type Recovery = { source: Routine; id: ScheduleId; launch: Launch; due: number }
 
-/** Each slot has one owner. A later success in the same workspace also settles older waits. */
 export function* recoveryCandidates(): Generator<Recovery> {
   const latest = new Map<string, Routine>()
   const successes = new Map<string, number>()
@@ -84,7 +80,6 @@ export function* recoveryCandidates(): Generator<Recovery> {
     if ((successes.get(group) ?? -1) > r.at) continue
     const id = schedules[r.kind]
     const launch = identity(r, id)
-    // A later timed pass has already claimed the clock. A failed Run now does not cancel a wait.
     if (id === "threads" && !launch.manual && launch.slot < newestTimed) continue
     const project = id === "threads" ? undefined : get("project", r.project)
     const due = recoveryTime(r, history, get("schedule", id), project, launch)

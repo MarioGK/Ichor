@@ -1,5 +1,4 @@
 import type { PolicyCommand, PolicyReply } from "../policy-protocol.ts"
-/** Private live frames never enter the document cache, order queue or reconnect replay. */
 import type { Change } from "../capabilities/types.ts"
 import type { AdminResult } from "../admin-protocol.ts"
 
@@ -28,7 +27,7 @@ export function watchAdminFrames(listener: (event: AdminEvent) => void) {
 }
 function publish(event: AdminEvent) {
   if (event.kind === "clear") generation++
-  for (const listener of listeners) try { listener(event) } catch { /* never log private data */ }
+  for (const listener of listeners) try { listener(event) } catch {  }
 }
 export function adminConnected(socket: WebSocket) {
   if (current !== socket) {

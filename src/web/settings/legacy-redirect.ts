@@ -1,7 +1,5 @@
-/** Safe redirects from removed Settings pages to their active replacements. */
 import type { Place, Role } from "./tab.ts"
 
-/** Returns an internal hash destination (without `#`) when a Settings tab has been removed. */
 export function redirectLegacySettingsTab(
   place: Place,
   tab: string | undefined,

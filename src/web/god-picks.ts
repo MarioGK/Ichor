@@ -5,8 +5,6 @@ import { PICKS_PREFIX, questionScope, writeSessionDraft } from "./question-draft
 export { PICKS_PREFIX }
 export const picksStore = new Map<string, Record<number, string[]>>()
 
-// The chat row can disappear before its editor sees the authenticated reply.
-// Keep the outbox identity in this tab only, without duplicating answer text.
 const key = "ichor:pending-god-picks"
 type Submission = { person: string; question: string; version: string; reply: string }
 const pending = new Map<string, Submission>()
@@ -59,8 +57,6 @@ export function confirmGodPicks(me: User | undefined, projects: ReadonlyMap<stri
       saved[0].join(", ").trim() !== sent.text || (raw && raw !== JSON.stringify(saved))) continue
     picksStore.delete(draft)
     writeSessionDraft(PICKS_PREFIX, draft)
-    // Another tab may already have changed the durable draft. A receipt only
-    // acknowledges the selection that actually reached this question.
     try {
       const durable = PICKS_PREFIX + scope
       if (localStorage.getItem(durable) === JSON.stringify(saved)) localStorage.removeItem(durable)

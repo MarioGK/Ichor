@@ -1,12 +1,3 @@
-/* ==========================================================================
-   ICHOR AGENT QUESTION CARD (src/web/game/question.css)
-   Dark-only forged plate for open, answered, closed, secret, unread, approval
-   and guest questions across conversations, rooms, quest cards, quest pages
-   and the Inbox.
-   - >= 44px tap targets; wrapping choice labels; >= 16px text fields (no iOS zoom)
-   - Zero horizontal overflow at 360px, 390px and 1440px
-   ========================================================================== */
-
 .gask {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -133,8 +124,6 @@
   white-space: pre-wrap;
 }
 
-/* Keep line breaks inside formatted paragraphs without a trailing blank
-   line between the question and its first choice. */
 .gask-text:has(> :is(p, pre, blockquote, ul, ol)) { white-space: normal; }
 
 .gask-part-num + p {
@@ -194,7 +183,6 @@
   max-width: 100%;
 }
 
-/* Override single-line button clipping from kit.css so long choices wrap cleanly at 360px/390px. */
 .gask-choice.gk-btn {
   height: auto;
   min-height: var(--tap);
@@ -450,7 +438,6 @@
   padding-inline: var(--space-2);
 }
 
-/* Fit the submit action beside the draft only where both stay easy to read. */
 @container question (min-width: 300px) {
   .gask-form { grid-template-columns: minmax(0, 1fr) auto; }
   .gask-form > .gask-field-label { grid-column: 1 / -1; }
@@ -469,7 +456,6 @@
   .gask-form > .gask-actions .gk-btn { width: 100%; }
 }
 
-/* Shared by plans and God questions in Inbox. */
 .ib-context > summary::-webkit-details-marker { display: none; }
 .ib-context > summary {
   display: flex;
@@ -484,7 +470,6 @@
 }
 .ib-context:not([open]) > summary .icon { transform: rotate(-90deg); }
 
-/* Keep the action and the editor within reach even when the suggestion is long. */
 .gask-suggestion {
   display: flex;
   flex-wrap: wrap;
@@ -527,7 +512,6 @@
   overflow-y: auto;
 }
 
-/* Stay above the touch minimum through the composer’s feedback animation. */
 .gask-suggestion .gk-btn { min-height: calc(var(--tap) + var(--space-1)); }
 
 .gask-suggestion .gk-btn:focus-visible {

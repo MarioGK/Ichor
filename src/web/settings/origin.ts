@@ -26,7 +26,6 @@ function current(): Origin | undefined {
   if (origin && origin.account === (live.me?.id ?? null)) return origin
 }
 
-/** Called only for app navigation. Bookmarks start empty and browser Back/Forward restores the entry itself. */
 export function settingsEntry(previous: string, to: string, replace: boolean) {
   const state = replace ? { ...history.state } : {}
   delete state.ichorSettings
@@ -37,7 +36,6 @@ export function settingsEntry(previous: string, to: string, replace: boolean) {
   const from = parseRoute(previous), next = parseRoute(to), prior = current()
   const destination = destinationOf(to)
   const account = live.me?.id ?? null
-  // Keep an unavailable explicit id as a constraint. Never let it become a first-project default.
   const workspace = from.at === "w" ? from.id : prior?.workspace
   if (next.at === "menu" || settings(next)) {
     const id = next.at === "w" ? next.id
@@ -54,7 +52,6 @@ export function settingsEntry(previous: string, to: string, replace: boolean) {
   return state
 }
 
-/** The launching God, independent of later changes to the local file picker. */
 export function settingsWorkspace(): string | undefined {
   const id = current()?.workspace
   return id && accessible(id) ? id : undefined
@@ -67,21 +64,18 @@ function launch(destination: Destination) {
   if (route.matched && settings(route) && (route.at !== "w" || route.id === origin.workspace)) return origin
 }
 
-/** A missing launch stays selected but cannot pass the form's active-project check. */
 export function scheduleWorkspace() {
   const origin = launch("schedules")
   if (!origin) return
   return settingsWorkspace() ?? origin.workspace
 }
 
-/** Internal address for go(), including the original tab, search target and policy query. */
 export function settingsReturn(destination: Destination): string | undefined {
   const origin = launch(destination)
   if (origin?.workspace && !accessible(origin.workspace)) return
   return origin?.back
 }
 
-/** null means the requested God is unavailable. Only undefined permits the bookmark default. */
 export function folderWorkspace(): string | null | undefined {
   const origin = current()
   const id = origin?.local ?? origin?.workspace

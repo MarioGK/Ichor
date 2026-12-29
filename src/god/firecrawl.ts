@@ -1,5 +1,3 @@
-/** Optional local Firecrawl. Only the already screened public keywords cross this
- * boundary. Page reads and citation checks stay in Ichor. */
 import { existsSync } from "node:fs"
 
 function localEndpoint() {

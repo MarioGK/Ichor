@@ -1,6 +1,3 @@
-/**
- * Plain-language retry, stuck, task, and timeline event reasons.
- */
 import { isTechnicalHold, recoveryTaskNumber, technicalHoldLine } from "../recovery-hold.ts"
 import { inferCause, type Cause } from "../history.ts"
 import type { Happened, MergeFrom, Quest, Role, StuckCause, Task, WaitCause } from "../types.ts"
@@ -98,7 +95,6 @@ const againTable: Record<AgainWho, Record<Cause, string>> = {
   },
 }
 
-/** Plain sentence for why an agent or task is trying again. */
 export function again({ who, cause, from }: AgainInput): string {
   if (cause === "merge") return mergeReasons[from ?? "any"]
   return againTable[who][cause]
@@ -192,7 +188,6 @@ function taskWaitsReason(t: Task, q: Quest, tasks: Task[]): string | undefined {
   return "Ready to start when a server is free."
 }
 
-/** Plain-language summary of one task in a quest checklist. */
 export function taskSay(t: Task, q: Quest, tasks: Task[] = []): TaskSay {
   const title = clip(oneLine(t.plain ?? "") || oneLine(t.title), MAX_SENTENCE)
   const who = roleWords[t.role ?? "builder"]
@@ -217,7 +212,6 @@ export function taskSay(t: Task, q: Quest, tasks: Task[] = []): TaskSay {
                   ? "Stuck"
                   : "Waiting"
   const result = oneLine(t.result ?? "") ? clip(t.result!, MAX_SENTENCE) : firstSentence(t.summary, MAX_SENTENCE)
-  // Nothing is being tried again and no server or storage is missing: this very repair is on hold.
   const technical = t.state === "waiting" && q.state === "working" && isTechnicalHold(q.why) && recoveryTaskNumber(q.why) === t.n
   const againText = technical ? undefined : taskAgainReason(t, q)
   const waitsText = technical ? "On hold with its saved work kept." : taskWaitsReason(t, q, tasks)
@@ -240,7 +234,6 @@ const eventWaitReasons: Record<WaitCause, string> = {
   git: "Waiting for the project storage.",
 }
 
-/** Plain-language reason for a timeline event (again, back, lost, stuck, waits). */
 export function eventReason(e: Happened, tasks: Task[] = []): string | undefined {
   if (e.what === "again" || e.what === "lost") {
     const t = e.n !== undefined ? tasks.find(x => x.n === e.n) : undefined

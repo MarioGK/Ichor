@@ -1,6 +1,3 @@
-/**
- * Flat HUD section components: Now, Left, Done, and Stats.
- */
 import { useId, useState } from "react"
 import { feel } from "../../effects/feel.ts"
 import type { Doing, Line, Stat } from "../types.ts"
@@ -11,7 +8,6 @@ import { Glyph, SigilFrameView, type GlyphName } from "./sigil-frame.tsx"
 export type NowProps = {
   items: readonly Doing[]
   label?: string
-  /** Optional total count when `items` is a truncated preview slice. */
   count?: number
   now?: number
   onSelect?: (doing: Doing) => void
@@ -33,7 +29,6 @@ function roleLabel(kind: Doing["kind"]): string {
   }
 }
 
-/** Flat engraved rows on the ground showing who is at work, with live being portraits and elapsed time. */
 export function Now({ items, label = "Now", count, now: overrideNow, onSelect, className }: NowProps) {
   const now = useClock(overrideNow)
   if (!items.length) return null
@@ -102,7 +97,6 @@ export function Now({ items, label = "Now", count, now: overrideNow, onSelect, c
 
 export type LeftProps = {
   items: readonly Line[]
-  /** Kept for caller compatibility; ETA lives once in the head (Hud) so time is not repeated. */
   eta?: EtaWithMid
   why?: string
   max?: number
@@ -111,7 +105,6 @@ export type LeftProps = {
   className?: string
 }
 
-/** Flat engraved checklist on the ground (at most 5 lines), with `why`. */
 export function Left({ items, why, max = 5, label = "Left", onItem, className }: LeftProps) {
   if (!items.length && !why) return null
   const shown = items.slice(0, max)
@@ -177,7 +170,6 @@ export type DoneProps = {
   className?: string
 }
 
-/** Folded single engraved line on the ground with tabular number; green check only on verified proof. */
 export function Done({ items, label = "Done", defaultOpen = false, onItem, className }: DoneProps) {
   const [open, setOpen] = useState(defaultOpen)
   const panelId = useId()
@@ -251,7 +243,6 @@ export type StatsProps = {
   className?: string
 }
 
-/** Flat engraved developer stats ledger on the ground; small green check ONLY on passed proof/checks stats. */
 export function Stats({ items, onSelect, dense, label = "Developer stats", className }: StatsProps) {
   if (!items.length) return null
   return (

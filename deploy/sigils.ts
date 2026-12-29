@@ -1,4 +1,3 @@
-/** Builds a contact sheet of every blood sigil and every frame size, then renders docs/sigils/sheet.png with headless Chromium. */
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join, resolve } from "node:path"

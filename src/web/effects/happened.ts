@@ -1,7 +1,3 @@
-/**
- * Which moments a change starts. One place for all pages, so that a moment plays once,
- * wherever its quest is seen in chat, on the board or on the quest page.
- */
 import { needsYou } from "../../status.ts"
 import type { Finding, Leader, Quest, Task } from "../../types.ts"
 import { confirmedDelivery } from "../game/delivery.ts"
@@ -13,7 +9,6 @@ import type { MomentDetail } from "./types.ts"
 
 const open = (list: Finding[] | undefined) => new Set((list ?? []).filter(f => f.open && f.weight === "must").map(f => f.n))
 
-/** How many quests of one God in a row passed at once, up to this one. */
 export function streakOf(q: Quest, quests: Iterable<Quest>): number {
   const live = [...quests].filter(x => x.project === q.project && x.state === "delivered" && !x.report && x.id !== q.id && (x.ended ?? x.at) <= (q.ended ?? q.at))
     .sort((a, b) => (b.ended ?? b.at) - (a.ended ?? a.at))
@@ -23,7 +18,6 @@ export function streakOf(q: Quest, quests: Iterable<Quest>): number {
   return n
 }
 
-/** Told at 3, and then at every fifth, so that it stays something special. */
 export const tellsStreak = (n: number) => n === 3 || (n > 3 && n % 5 === 0)
 
 function progress(q: Quest, parts: readonly Task[]) {
@@ -63,7 +57,6 @@ export function questMoments(old: Quest | undefined, q: Quest, quests: Iterable<
     list.push({ ...at, name: "asks", decision: q.state === "push?" ? "release" : "plan" })
   }
   if (old.state !== "stuck" && q.state === "stuck") list.push({ ...at, name: "stuck", why: q.why })
-  // What was open and is not any more is healed; what is open now and was not is a new wound.
   const before = open(old.findings), after = open(q.findings)
   const found = [...after].filter(n => !before.has(n)).length, healed = [...before].filter(n => !after.has(n)).length
   if (healed) list.push({ ...at, name: "healed", count: healed })
@@ -78,8 +71,6 @@ export function questMoments(old: Quest | undefined, q: Quest, quests: Iterable<
     if (tellsStreak(n)) list.push({ ...at, name: "streak", count: n })
   }
   const change = questTransition(old, q)
-  // Assign one reaction to the destination. Companion findings, pass and
-  // rewards keep their own legacy names without repeating the reaction.
   const scene = list.find(d => d.name === "asks") ?? list.find(d =>
     d.name === "passed" || transitionLabel(d) !== undefined)
   if (scene) {
@@ -114,7 +105,6 @@ export function taskMoments(old: Task | undefined, t: Task, q: Quest | undefined
     taskN: t.n,
     taskTitle: t.title,
   }
-  // Reconstruct only the changed row of a known set, never an unseen baseline.
   const current = parts.some(p => p.id === t.id) && parts.every(p => p.quest === t.quest)
     ? parts.map(p => p.id === t.id ? t : p) : []
   const impact = {
@@ -148,10 +138,6 @@ export function leaderMoments(old: Leader | undefined, l: Leader): MomentDetail[
 
 export type News = { quest: string; project: string; kind: "live" | "you" | "part"; at: number }
 
-/**
- * What happened while one was away. `feast` is up to where this person has seen quests go live, on any device;
- * `since` is when Ichor was last in front on this one.
- */
 export function newsSince(quests: Iterable<Quest>, feast: number | undefined, since: number | undefined): News[] {
   const list: News[] = []
   for (const q of quests) {

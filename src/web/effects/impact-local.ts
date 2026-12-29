@@ -1,7 +1,3 @@
-/**
- * Local contextual Impact scenes adapting the approved 0–8 pixel vocabulary
- * onto missing event/surface pairings without inventing geometry or facts.
- */
 import { IMPACT_COLORS, box, fx, intersectRects, phase, type ImpactFrame, type ImpactScene, type RectLike } from "./impact.ts"
 import type { Destination } from "./impact-route.ts"
 import { ribbonSpace } from "./impact-space.ts"
@@ -153,10 +149,6 @@ function drawRibbon(
   draw.ribbon(slot.x, slot.y, label, color, p, width * slot.scale)
 }
 
-/**
- * Adapt approved Impact scene indices (0–8) onto any supported destination.
- * Never fabricates departure paths, counts, progress spans, fixes or release buttons.
- */
 export function localImpact(detail: MomentDetail, target: Destination): ImpactScene | null {
   if (!target?.pane || !target.card || !target.endpoint) return null
   const index = localSceneIndex(detail, target.surface)
@@ -201,8 +193,6 @@ export function localImpact(detail: MomentDetail, target: Destination): ImpactSc
 
       const t = frame.t
       const draw = fx(frame)
-      // On a dense board the only free area may be the quest title. Keep the
-      // ribbon outside the card, using the separate caption when it cannot fit.
       const ribbonFrame = target.surface === "board" && frame.masks
         ? { ...frame, masks: () => [...frame.masks!(), toDomRect(cardClip)] }
         : frame
@@ -265,7 +255,6 @@ export function localImpact(detail: MomentDetail, target: Destination): ImpactSc
         return
       }
 
-      // Confirmed landing without departure (2 board, 5 quest, 8 chat).
       const color = IMPACT_COLORS.mint
       draw.edge(toDomRect(cardClip), phase(t, 0, 0.92), color)
       draw.charge(ex, ey, phase(t, 0.06, 0.4), color, min(36, max(18, cardClip.height * 0.35)))

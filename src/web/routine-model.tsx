@@ -1,4 +1,3 @@
-/** Shared responsive routine model control, saved/requested/confirmed model details, and wait/history views. */
 import { useMemo } from "react"
 import { API_FLASH, FLASH_ANGEL, isFlash, makerOf, modelRouteAllowed, OPEN_CODE_FLASH } from "../model-list.ts"
 import { label, splitModel } from "../model-words.ts"
@@ -46,7 +45,6 @@ export type RoutineRequestEvidence = {
   routineLaunch?: { server: string; branch: string; title: string; model: string; submitted?: boolean }
 }
 
-/** Resolves actual request evidence without inferring past Flash use from future settings or confirmation alone. */
 export function resolveRoutineRequestedModel(record: RoutineRequestEvidence): string | undefined {
   return record.routineRequestedModel || record.routineLaunch?.model || record.routineModel || undefined
 }
@@ -69,7 +67,6 @@ export function routineModelDraftValue(draft: RoutineModelDraft, saved?: string)
   return saved ?? ""
 }
 
-/** Exact string on change, null on explicit clear, omitted on unchanged or unrelated saves. */
 export function routineModelPayload(draft: RoutineModelDraft, saved?: string): { model?: string | null } {
   if (draft.kind === "unchanged") return {}
   if (draft.kind === "clear") return saved !== undefined ? { model: null } : {}
@@ -79,7 +76,6 @@ export function routineModelPayload(draft: RoutineModelDraft, saved?: string): {
   return { model: next }
 }
 
-/** Uses the raw model catalog so distinct OpenCode DeepSeek V4.1 Flash account routes are never collapsed. */
 export function useRoutineCatalog(): ModelsHook {
   const base = useModels()
   const settings = useLiveSlice(s => s.settings.find(x => x.id === "main"))
@@ -143,7 +139,6 @@ export function inspectRoutineModel(
   return { name, route: trimmed, ...(limit ? { limit } : {}) }
 }
 
-/** Actionable recovery hint without ever suggesting duplicate submissions on uncertain delivery. */
 export function routineModelErrorHint(why: string, offline?: boolean): string | undefined {
   if (offline || /did not confirm|uncertain|unknown|timed? ?out|check the .* before retrying|check the saved thread/i.test(why)) {
     return "Do not submit twice. Check the list or recent runs first to confirm whether it went through."
@@ -316,7 +311,6 @@ export function RoutineModelField({
   )
 }
 
-/** Displays a saved routine model in metadata lines without conflating it with invocation snapshots. */
 export function RoutineSavedModel({
   model,
   catalog,
@@ -334,7 +328,6 @@ export function RoutineSavedModel({
   )
 }
 
-/** Shows Saved (optional), Requested snapshot, and Confirmed actual model separately. */
 export function RoutineModelDetails({
   saved,
   showSaved = false,
@@ -439,7 +432,6 @@ export function RoutineWaitNotice({
   )
 }
 
-/** Formats care Routine model evidence distinctly from deterministic cleanup runs. */
 export function CareRunModelDetails({
   r,
   catalog,

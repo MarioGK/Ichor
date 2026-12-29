@@ -9,7 +9,6 @@ export function partyOrderApi(r: Request, selected?: Project, patch?: Record<str
   const ref = refs[0]
   if (refs.length !== 1 || !ref?.trim()) return no("Supply one project ID or exact workspace name.")
 
-  // apiRoute takes the first matching name. Recheck uniqueness and identity after reading the body.
   const projects = shownProjects()
   const exact = projects.find(p => p.id === ref)
   const matches = exact ? [exact] : projects.filter(p => p.name === ref)

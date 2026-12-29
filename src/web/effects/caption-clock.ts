@@ -1,4 +1,3 @@
-/** Only mounted, foreground rows spend reading time. Scene scheduling never waits here. */
 export type CaptionClock = {
   now(): number
   after(ms: number, wake: () => void): () => void
@@ -41,8 +40,6 @@ export function captionQueue<T>(
     change?.()
     if (eligible) rows = rows.filter(row => eligible(row.value))
 
-    // Only the single-row chat presenter can keep a finished occurrence.
-    // Once its allowance is spent, a new arrival replaces it immediately.
     const first = rows[0]
     const keep = first && headerFor?.(first.value) && (rows.length === 1 || first.expanded)
     rows = rows.filter(row => row.elapsed < row.duration || (row === first && keep))

@@ -1,6 +1,3 @@
-/**
- * Gate title screen, first start, offline, new version, not found, empty scenes, Notices & Share.
- */
 import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import type { Project } from "../../types.ts"
 import { openAdd } from "../add-state.ts"
@@ -20,7 +17,6 @@ import "./gate.css"
 
 const TITLE_SENTENCE = "Say what you want. Your God gets it built, tested and live."
 
-/** Ichor is always dark. */
 export const useArtTone = (): SigilTone => "dark"
 
 let worldMod: typeof import("./sigil/world.ts") | undefined
@@ -45,8 +41,6 @@ function SceneArt({ kind, tone }: { kind: EmptySceneName; tone: SigilTone }) {
 const pixelSvg = (body: string) =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 36" shape-rendering="crispEdges" aria-hidden="true">${body}</svg>`
 
-// Crisp 32x36 pixel-art opening focal point: stepped forged-silver gateway
-// with recessed chamber, luminous crimson ichor drop, and threshold reflection.
 const OPENING_GATE_SVG = pixelSvg(
   `<path fill="#0c0c0e" d="M13 8h6v1h-6zM12 9h8v1h-8zM11 10h10v1h-10zM10 11h12v16h-12z"/>` +
   `<path fill="#48484f" d="M5 7h22v1h-22zM6 8h6v1h-6zM20 8h6v1h-6zM12 8h1v1h-1zM19 8h1v1h-1zM11 9h1v1h-1zM20 9h1v1h-1zM10 10h1v1h-1zM21 10h1v1h-1zM5 10h1v17h-1zM26 10h1v17h-1zM9 11h1v16h-1zM22 11h1v16h-1zM5 15h4v1h-4zM23 15h4v1h-4zM5 21h4v1h-4zM23 21h4v1h-4zM1 31h30v1h-30zM2 32h28v1h-28zM4 33h24v1h-24z"/>` +
@@ -106,10 +100,6 @@ function OpeningGate() {
   )
 }
 
-// ==========================================================================
-// 1. GATE — Game title screen: one sentence, one button
-// ==========================================================================
-
 export function Gate({
   live,
   onRetry,
@@ -163,10 +153,6 @@ export function Gate({
   )
 }
 
-// ==========================================================================
-// 2. NO GOD — Signed in, but nobody has added this person yet
-// ==========================================================================
-
 export function NoGod({ inline }: { inline?: boolean }) {
   const tone = useArtTone()
   const content = (
@@ -182,10 +168,6 @@ export function NoGod({ inline }: { inline?: boolean }) {
   if (inline) return content
   return <div className="gt-inline-wrap">{content}</div>
 }
-
-// ==========================================================================
-// 3. WELCOME — First start (add first workspace) or all workspaces archived
-// ==========================================================================
 
 export function Welcome({
   archived,
@@ -251,10 +233,6 @@ export function Welcome({
   )
 }
 
-// ==========================================================================
-// 4. NOT FOUND & NEW VERSION
-// ==========================================================================
-
 export function NotFound({
   kind = "page",
   name,
@@ -296,10 +274,6 @@ export function NewVersion({ onReload }: { onReload?: () => void }) {
     </div>
   )
 }
-
-// ==========================================================================
-// 5. NOTICES — Persistent banners (offline, new version, store, errors)
-// ==========================================================================
 
 export function Notices({
   live,
@@ -407,10 +381,6 @@ export function Notices({
     </>
   )
 }
-
-// ==========================================================================
-// 6. SHARE — Phone share-target picker
-// ==========================================================================
 
 type Choice = { id: string; name: string }
 

@@ -1,4 +1,3 @@
-/** One-time correction for the existing Ichor quest. Run with the writer stopped, before the shared checks. */
 import type { Kept, KeptTask } from "../src/quests.ts"
 import type { Proof, Prove } from "../src/types.ts"
 

@@ -54,16 +54,12 @@ const stale = "The reviewed quest changed. Open it again."
 const unavailable = "This step is unavailable at the current stage."
 const protectedStep = "Use the current control in Ichor to review and confirm this step."
 
-// The public projection omits titles, goals and other fields used by questConfirmation.
-// Keep a fingerprint of the viewer's original revision outside the serialized context.
 const revisions = new WeakMap<Context, string>()
 export function captureQuestRevision(c: Context, q: Quest, p: Project) {
   const shown = view(c.me, "quest", q)
   if (shown) revisions.set(c, sha(questConfirmation(shown, p)))
 }
 
-// Evaluate the same documents the order would see, without dispatching an order.
-// The captured view is a concurrency check only. Never return it as evidence.
 function questGate(id: string, q: Kept, p: Project, c: Context, move?: ActionWhat): string | undefined {
   const shown = view(c.me, "quest", q)
   if (!shown || !decisionActor(p.id, c.me.id)) return missing
@@ -216,7 +212,6 @@ function action({ key, title, description, scope, audience, sources = [control(k
   function validate(c: Context, change: Change): Validation {
     const fail = (reason: string): Validation => ({ ok: false, reason })
     const state = inspect(c, change.target)
-    // Explain stale or invalid form data without ever authorizing these protected steps.
     if (change.id === id && state.freshness === "fresh" && (key === "brainstorm.reviewed" || key === "quest.deadline")) {
       const value = change.value
       if (key === "brainstorm.reviewed" && change.target && state.effective === "review in Ichor") {

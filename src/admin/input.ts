@@ -10,8 +10,6 @@ export function validId(id: unknown): id is string {
   return typeof id === "string" && /^[a-zA-Z0-9_-]{1,100}$/.test(id) && !looksSecret(id)
 }
 
-// Copy before the first await. Never invoke an accessor, proxy trap or toJSON.
-// Canonical object keys make retries independent of property insertion order.
 export function copyAdminData(input: unknown, envelope = false): unknown {
   let nodes = 4096, remaining = 65536
   function copy(value: unknown, depth: number): unknown {
@@ -34,7 +32,6 @@ export function copyAdminData(input: unknown, envelope = false): unknown {
       if (array) requireAdmin(/^(0|[1-9]\d*)$/.test(key) && Number(key) < value.length)
       const field = Object.getOwnPropertyDescriptor(value, key)
       requireAdmin(field?.enumerable && "value" in field)
-      // SDK listTools() sends an explicit undefined params property.
       if (envelope && !depth && key === "params" && field.value === undefined) continue
       out[key] = copy(field.value, depth + 1)
     }

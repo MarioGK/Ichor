@@ -1,8 +1,6 @@
 import { get } from "./store.ts"
 import type { Change, Message } from "./types.ts"
 
-// The question can change or disappear without a write to the reply. Remember
-// references only, never a projection or a reader's authorization.
 const targets = new Map<string, string>()
 const replies = new Map<string, Set<string>>()
 const revisions = new Map<string, number>()
@@ -40,7 +38,6 @@ export function affectedAnswers(c: Change): Message[] {
     const m = get("message", key)
     if (!m || m.wake || !targets.has(key)) continue
     rows.push(m)
-    // Reconnect from a full snapshot if an unchanged row may now be hidden.
     revisions.set(m.project, ++revision)
   }
   return rows

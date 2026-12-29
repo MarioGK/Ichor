@@ -1,4 +1,3 @@
-/** One God model in an isolated planning session. No regular chat, notes, pickup or action interpreter. */
 import { belongs, myGod, NOT_HERE } from "../access.ts"
 import { sha, type Me } from "../auth.ts"
 import { canRun } from "../catalog.ts"
@@ -17,7 +16,6 @@ import type { Project, Server } from "../types.ts"
 import { planningPrompt, readPlanReply } from "./brainstorm-turn.ts"
 import { protectedTerms, readSearch, searchPublic, type Reading } from "./plan-search.ts"
 
-/** Only messages written here may cross the private planning API on a failed turn. */
 export class PlanningIssue extends Error {}
 
 function scope(d: PlanDraft, me: Me) {
@@ -29,8 +27,6 @@ function scope(d: PlanDraft, me: Me) {
   })
 }
 
-// Work from the snapshot already fetched by the Gods' home. No checkout, index update or
-// command derived from user input. Never forward repository excerpts to a member's model.
 const snapshot = `set -e
 cd "$HOME/ichor/projects/$ID"
 commit=$(git rev-parse --verify "refs/remotes/origin/$BRANCH^{commit}")
@@ -60,7 +56,6 @@ async function evidence(s: Server, p: Project, words: string, owner: boolean, li
   }))
   const text = clean([quests, ...snaps.map(x => x.text)].join("\n")).slice(0, limit)
   const ok = snaps.some(x => x.ok)
-  // Unrelated commits need not invalidate a review. Compare the actual excerpts used.
   return { text, digest: ok ? sha(snaps.map(x => x.digest ?? "").join("\n---\n")) : undefined }
 }
 
@@ -100,7 +95,6 @@ export async function brainstorm(d: PlanDraft, me: Me): Promise<PlanningReply> {
     }) : undefined
     const readings = await readEvidence(d, projects, server, me.owner)
     const deadline = Date.now() + 240_000
-    // Both passes use the same model, scope, evidence snapshot, reservation and time limit.
     const ask = async (web?: Reading[]) => {
       let session: Awaited<ReturnType<typeof t3.startPlanning>> | undefined
       let ended = false
@@ -160,12 +154,10 @@ export async function brainstorm(d: PlanDraft, me: Me): Promise<PlanningReply> {
     scope(d, me)
     if (!me.owner) {
       const safe = onlyOf(primary, reply)
-      // A workspace name such as "Ideas" can match a phase or part of a public URL.
       safe.phase = reply.phase
       safe.sources?.forEach((s, i) => { if (s.url !== reply.sources?.[i]?.url) delete s.url })
       return safe
     }
-    // Local briefs are visible to the destination's members. Never copy the whole conversation.
     if (reply.briefs) reply.briefs = reply.briefs.map(b => onlyOf(myGod(me, b.project), b))
     if (reply.phase === "review" && readings.some(r => r.digest)) {
       return { ...reply, evidenceKeys: readings.map(r => r.digest ?? null) }

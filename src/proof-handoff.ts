@@ -1,6 +1,3 @@
-/** The controller can restart while the worker is still compiling.
- * A short grace period protects placement only. Proof is always read
- * and verified again by the normal runner. */
 import { busyProof, plannedBuild } from "./proof-build.ts"
 import type { Quest, Server } from "./types.ts"
 
@@ -24,6 +21,5 @@ export function proofHandoff(q: Saved, s: Server | undefined, now: number, began
       })) return
   if (waiting) return last.at >= start.at && last.at <= now && now - last.at < began.ms ? "locked" : undefined
   if (busy) return "active"
-  // The maximum check takes 30 minutes plus the worker's transport allowance.
   if (start.at <= began.from && now - began.from < began.ms && now - start.at < 35 * 60_000) return "restart"
 }

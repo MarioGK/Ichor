@@ -1,10 +1,8 @@
 import { clearPosition } from "./stage-space.ts"
 import type { RectLike } from "./impact.ts"
 
-/** Keep the entire painted footprint near its anchor, including wing tips and recoil. */
 export function ribbonSpace(clip: RectLike, masks: DOMRect[] | undefined, x: number, y: number,
   width: number, height: number, reach: number, scales = [1, .9, .8]) {
-  // Direct painter previews have no neighbouring cards.
   if (!masks) return { x, y, scale: 1 }
   const top = Math.max(clip.top, y - reach - height / 2)
   const bottom = Math.min(clip.bottom, y + reach + height / 2)

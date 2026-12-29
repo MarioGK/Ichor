@@ -1,4 +1,3 @@
-/** The page "Teach": one card for each model, with what it is for and examples, in the owner's words. The first that fits wins. */
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
 import { label, splitModel } from "../../model-words.ts"
 import { rulesFor, stateOf } from "../../teach.ts"
@@ -36,10 +35,8 @@ function Cards({ p }: { p?: Project }) {
   const theirs = rulesFor(p, settings)
   const own = !p || !!p.teach
   const project = p ? { project: p.id } : {}
-  // A God goes from its own rules to those of all by one tap: that is no news from somebody else.
   const k = useKeeper<TeachRule[]>(`teach/${p?.id ?? "all"}`, theirs, rules => change("teach", { ...project, rules: trimmed(rules) }), !!p)
 
-  // What is written and not yet left. It stands above what comes back from Ichor, so that no letter is taken away.
   const latest = useRef<TeachRule[] | undefined>(undefined)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const current = () => latest.current ?? k.now.shown
@@ -55,7 +52,6 @@ function Cards({ p }: { p?: Project }) {
   const box = useRef<HTMLDivElement>(null)
   const seen = useRef(new Set<string>())
 
-  // A card without a purpose opens by itself, once.
   useEffect(() => {
     if (!own) return
     const fresh = rules.filter(r => !r.for.trim() && !seen.current.has(r.id)).map(r => r.id)
@@ -64,7 +60,6 @@ function Cards({ p }: { p?: Project }) {
     setOpen(o => phone ? o.length ? o : [fresh[0]!] : [...new Set([...o, ...fresh])])
   }, [rules, own, phone])
 
-  // Where the cursor or the focus goes after a card or a row was added or moved.
   useEffect(() => {
     if (!next.current) return
     const e = box.current?.querySelector<HTMLElement>(next.current)
@@ -73,7 +68,6 @@ function Cards({ p }: { p?: Project }) {
 
   const save = () => {
     const e = document.activeElement
-    // An example that was just emptied goes away when one leaves it, not while one is in it.
     if (!latest.current || (e instanceof HTMLTextAreaElement && e.dataset.field === "example" && !e.value.trim())) return
     void k.keep(latest.current)
   }
@@ -97,7 +91,6 @@ function Cards({ p }: { p?: Project }) {
     setBlank(undefined)
     void k.keep(v)
   }
-  // Also when the tab is closed or hidden, or one goes to another tab.
   const last = useRef(leave); last.current = leave
   useEffect(() => {
     const go = () => { if (latest.current) void k.keep(latest.current) }
@@ -143,7 +136,6 @@ function Cards({ p }: { p?: Project }) {
     const rule = current().find(r => r.id === id)
     if (!rule || rule.examples.length >= MAX_EXAMPLES) return
     const row = `[data-rule="${id}"] textarea[data-row="${i}"]`
-    // The empty row is there already: only the cursor goes back into it.
     if (blank?.rule === id) {
       box.current?.querySelector<HTMLElement>(`[data-rule="${id}"] textarea[data-row="${blank.at}"]`)?.focus()
       return
@@ -151,7 +143,6 @@ function Cards({ p }: { p?: Project }) {
     setBlank({ rule: id, at: i })
     next.current = row
   }
-  // Waits a moment, so that a button below does not move away under the finger that leaves the field.
   const dropEmpty = (field: HTMLTextAreaElement) => setTimeout(() => {
     const e = document.activeElement
     if (e instanceof HTMLTextAreaElement && e.dataset.field === "example" && !e.value.trim()) return
@@ -160,7 +151,6 @@ function Cards({ p }: { p?: Project }) {
     if (current().some(r => r.examples.some(x => !x.trim()))) act(trimmed)
   }, 200)
 
-  // Turning a God to its own rules, or back.
   const turn = async (to: TeachRule[] | null) => {
     k.drop()
     latest.current = undefined
@@ -178,7 +168,6 @@ function Cards({ p }: { p?: Project }) {
 
   return <div className="tc" ref={box}>
     <div className="tc-status" data-active={active || undefined} data-state={now?.state}>
-      {/* Its place is always kept, so that nothing moves away under the finger when it is saved. */}
       {own && <div className="tc-said">
         {!active && <span>{rules.length} {rules.length === 1 ? "rule" : "rules"} · {examplesSay(rules.reduce((n, r) => n + r.examples.length, 0))}</span>}
         <span role="status">{saying}</span>
@@ -283,13 +272,11 @@ function serverReason(servers: Parameters<typeof unavailableWhy>[0]) {
   return sentence(reasons[0] ?? unavailableWhy(servers))
 }
 
-/** What stands in the way of a rule, under its name. Nothing when nothing does. */
 function State({ r, p, gods, cat, pick }: { r: TeachRule; p?: Project; gods: Project[]; cat: ModelsHook; pick?: (m: string) => void }) {
   const [why, setWhy] = useState("")
   const each = (p ? [p] : gods).map(g => {
     const allowed = allowedIn(g), s = stateOf(r, cat.models, allowed)
     const key = splitModel(s.model ?? r.model ?? "").key
-    // A model that no server can run may also not be allowed yet.
     const no = s.state === "allow" || (s.state === "server" && !!key && !allowed.some(a => splitModel(a).key === key))
     return { ...s, no }
   })
@@ -320,7 +307,6 @@ type FieldProps = {
   field: string; at: boolean; target?: string
   onFocus: () => void; onChange: (v: string) => void; onBlur: (el: HTMLTextAreaElement) => void; onEnter?: () => void
 }
-/** A text field that grows with its words and takes dictation. */
 function ExampleEditor({ kind, row, label, placeholder, max, value, field, at, target, onFocus, onChange, onBlur, onEnter }: FieldProps) {
   const ref = useRef<HTMLTextAreaElement>(null)
   const [used, setUsed] = useState(false)
@@ -330,7 +316,6 @@ function ExampleEditor({ kind, row, label, placeholder, max, value, field, at, t
     setExcess(text.length > max)
     if (text.length <= max) onChange(text)
   }
-  // Native maxLength can swallow the whole edit without an input event.
   useLayoutEffect(() => {
     const el = ref.current!
     const guard = (event: Event, text: string) => {
@@ -364,15 +349,12 @@ function ExampleEditor({ kind, row, label, placeholder, max, value, field, at, t
       onFocus={e => {
         setUsed(true); onFocus()
         const el = e.currentTarget
-        // After the keyboard of the phone is up.
         setTimeout(() => { if (document.activeElement === el) el.scrollIntoView({ block: "nearest" }) }, 300)
       }}
       onChange={e => accept(e.target.value)}
-      // To its own microphone is not leaving: an empty row would go away with it.
       onBlur={e => { if (!e.currentTarget.parentElement?.contains(e.relatedTarget as Node | null)) onBlur(e.currentTarget) }}
       onKeyDown={e => { if (onEnter && e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); onEnter() } }} />
     {excess && <p id={hint} className="st-note" data-bad="" role="alert">{kind === "for" ? "Purpose" : "Example"} can have at most {max} characters.</p>}
-    {/* A tap on the microphone leaves the cursor in the field, also in Safari, where a button takes no focus. */}
     {used && target && <div onPointerDown={e => e.preventDefault()} onMouseDown={e => e.preventDefault()}>
       <Dictation field={field} target={{ project: target }} value={value} onChange={accept} textarea={ref} />
     </div>}

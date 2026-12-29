@@ -1,7 +1,3 @@
-/**
- * Upload queue, early preview, speaking-order reconciliation, retry backoff,
- * and quota coalescing (joinWaiting) for POST /voice.
- */
 import { fetchTimeoutMs, isConstrainedNetwork } from "../../rtt.ts"
 import { readPcm } from "../keep.ts"
 import { encodeWav, SAMPLE_RATE } from "../wav.ts"
@@ -23,11 +19,6 @@ import {
   WHY_OFFLINE,
 } from "./types.ts"
 
-/**
- * While the service is used up, neighbouring pieces that still wait become one of at most 20 s, so
- * that fewer requests are needed later. The new piece is the unbroken stretch of the kept sound
- * from the start of the first to the end of the last: every sample once, silence between included.
- */
 function joinWaiting(rec: TakeRecord) {
   if (rec.whole || rec.state === "failed") return
   const waits = (p: PieceRecord) => !p.done && !p.inFlight
@@ -47,7 +38,6 @@ function joinWaiting(rec: TakeRecord) {
   rec.pieces.forEach((p, n) => { p.n = n })
   rec.early = undefined
   touch(rec)
-  // One record, one write: a reload finds either the old cut or the new one.
   void persistTakeMeta(rec)
 }
 
@@ -146,7 +136,6 @@ export function reconcileState(rec: TakeRecord) {
       rec.state = "failed"
       rec.why = failures[0]!.failed
     } else if (failures.length > 0) {
-      // Partial permanent failure: keep delivered words and surface the error.
       rec.state = "failed"
       rec.why = failures[0]!.failed
     } else {
@@ -199,7 +188,6 @@ export function pump() {
     else clearRetryTimerIfIdle()
     return
   }
-  // After a 429, probe with 1 in-flight piece until a 200 succeeds so we don't re-trigger rate limits.
   const limit = state.recovering429 || state.usedUntil ? 1 : MAX_IN_FLIGHT
 
   while (state.inFlightCount < limit) {
@@ -215,7 +203,6 @@ export function pump() {
           break
         }
         if (readyAt < earliestWait) earliestWait = readyAt
-        // After a used-up quota the oldest piece tries first, and no other overtakes it.
         if (state.usedUntil) break search
       }
       if (picked) break
@@ -245,7 +232,6 @@ async function sendPiece(rec: TakeRecord, piece: PieceRecord) {
   try {
     let samples = piece.samples
     if (!samples) {
-      // The sound of a joined piece is read from what is kept, which must hold all that was heard.
       if (state.active?.rec === rec) void flushSessionPcm(state.active)
       const full = await readPcm(rec.id)
       const start = Math.max(0, Math.min(piece.startSample, full.length))
@@ -280,7 +266,6 @@ async function sendPiece(rec: TakeRecord, piece: PieceRecord) {
       piece.done = true
       piece.samples = undefined
       if (rec.early && rec.early.n === piece.n) rec.early = undefined
-      // Clear transient retry notice once pieces succeed again.
       if (rec.why === WHY_OFFLINE || rec.why === WHY_BUSY || rec.why === WHY_AWAY || rec.why === WHY_NETWORK) {
         rec.why = undefined
       }
@@ -292,7 +277,6 @@ async function sendPiece(rec: TakeRecord, piece: PieceRecord) {
 
     const wrong = typeof body?.wrong === "string" && body.wrong.trim() ? body.wrong.trim() : ""
 
-    // Permanent client / auth / size refusals: do not retry this way.
     if (res.status === 400 || res.status === 401 || res.status === 403 || res.status === 413) {
       const msg = wrong || (
         res.status === 401 ? "Sign in again to turn speech into text." :
@@ -320,7 +304,6 @@ async function sendPiece(rec: TakeRecord, piece: PieceRecord) {
       return
     }
 
-    // Retryable status (429, 503, 500, 502, 504, etc.)
     piece.tries++
     const retrySec = parseRetrySeconds(res, body)
     if (res.status === 429 && body?.used === true) {
@@ -353,7 +336,6 @@ async function sendPiece(rec: TakeRecord, piece: PieceRecord) {
     piece.abort = undefined
     piece.inFlight = false
     state.inFlightCount = Math.max(0, state.inFlightCount - 1)
-    // A retry only counts as waiting once its request is no longer in flight.
     if (!piece.done) reconcileState(rec)
     pump()
   }
@@ -393,7 +375,6 @@ export async function sendEarlyPreview(sess: ActiveSession) {
     let body: Record<string, unknown> | undefined
     try { body = await res.json() as Record<string, unknown> } catch {}
 
-    // A used-up quota counts even when the recording has already stopped.
     if (res.status === 429 && body?.used === true) {
       quotaUsed(parseRetrySeconds(res, body))
       pump()
@@ -409,7 +390,6 @@ export async function sendEarlyPreview(sess: ActiveSession) {
     }
     if (!res.ok) return
 
-    // Only apply if the real piece at `pieceIndex` has not already finished.
     const existing = sess.rec.pieces[pieceIndex]
     if (existing?.done) return
 
@@ -420,7 +400,6 @@ export async function sendEarlyPreview(sess: ActiveSession) {
     sess.rec.early = { n: pieceIndex, text, lang: outLang, overlapped: prev.overlapped }
     touch(sess.rec)
   } catch {
-    // Early previews are best-effort; never fail or retry a take on early preview error.
   } finally {
     clearTimeout(timer)
     if (sess.earlyAbort === controller) sess.earlyAbort = undefined

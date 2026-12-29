@@ -1,4 +1,3 @@
-/** Old bare proof checkouts lacked origin/main. Recheck only that failure on its original, single-quest join. */
 import type { Kept, KeptTask } from "../engine/kept.ts"
 import { sameGitObjectFormat } from "../git-object-format.ts"
 import { collectQuestProofs } from "../proof-comparison.ts"

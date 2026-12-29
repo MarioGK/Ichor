@@ -1,8 +1,4 @@
-/** Shared public and internal types plus limits for reading quest changes from Git and worktrees. */
-
 import type { Quest, Task } from "../types.ts"
-
-// --- Exported answer types (imported by the page as types only) ---
 
 export type ChangeViewOption = {
   id: string
@@ -64,28 +60,23 @@ export type ChangeFileText = {
   new: string | null
 }
 
-
-// --- Local extensions for Task 1 fields (`Quest.base` and `Task.base`) ---
-
 export type QuestDoc = Quest & { base?: string }
 export type TaskDoc = Task & { base?: string }
-
-// --- Constants & limits ---
 
 export const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 export const MAX_FILES = 1_000
 export const MAX_COMMITS = 200
 export const MAX_PART_LINES = 20_000
-export const MAX_PART_BYTES = 1_024 * 1_024 // 1 MB per patch part
+export const MAX_PART_BYTES = 1_024 * 1_024
 export const SERVER_PATCH_LINES = 20_050
-export const SERVER_PATCH_BYTES = 2 * 1_024 * 1_024 // 2 MB raw cap on server before scrubbing
+export const SERVER_PATCH_BYTES = 2 * 1_024 * 1_024
 export const MAX_LINE_CHARS = 2_000
 export const CUT_MARK = " … (cut)"
-export const MAX_WHOLE_BYTES = 1_024 * 1_024 // 1 MB per side
-export const MAX_IMAGE_BYTES = 5 * 1_024 * 1_024 // 5 MB
+export const MAX_WHOLE_BYTES = 1_024 * 1_024
+export const MAX_IMAGE_BYTES = 5 * 1_024 * 1_024
 export const LARGE_LINES = 400
-export const CACHE_MAX_BYTES = 8 * 1_024 * 1_024 // 8 MB total
-export const CACHE_TTL_MS = 60_000 // 1 minute
+export const CACHE_MAX_BYTES = 8 * 1_024 * 1_024
+export const CACHE_TTL_MS = 60_000
 export const OPEN_TIMEOUT_MS = 20_000
 export const MAX_OPEN_READS = 3
 export const RATE_LIMIT = 300
@@ -108,8 +99,6 @@ export type GitMark = { k: "g"; b: string; m?: string; h: string; r?: string }
 export type OpenMark = { k: "o"; s: string; br: string; h: string; st: string; r?: string }
 export type EmptyMark = { k: "e" }
 export type MarkData = GitMark | OpenMark | EmptyMark
-
-// --- Internal summary entry (holds raw paths & sizes for validation and subsequent /file, /text, /image calls) ---
 
 export type FileEntry = {
   file: ChangeFile

@@ -7,7 +7,6 @@ function running(id: string) {
   return r
 }
 
-// Only the selected predecessor can contribute work. Settlement and restoration stay on its record.
 export function progressFor(id: string, source?: Routine) {
   const progress = source?.threadProgress
   return {
@@ -26,7 +25,6 @@ export async function checkpoint(id: string, key: string): Promise<void> {
   if (!progress.completed.includes(key)) {
     save("routine", { ...r, threadProgress: { ...progress, completed: [...progress.completed, key] } })
   }
-  // A duplicate caller must also wait for the first writer, including any coalesced settlement.
   await confirmWrite("routine", id)
   const current = running(id).threadProgress
   if (current?.root !== progress.root || !current.completed.includes(key)) {

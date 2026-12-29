@@ -1,17 +1,13 @@
-/** Shared constants, types, and small pure helpers for the quest time estimator. */
 import type { Cause } from "../history.ts"
 import type { Quest, QuestState, Task, WaitCause } from "../types.ts"
 
 export const MIN_FORECAST_QUESTS = 5
 export const MIN_GLANCE_ETA_QUESTS = 4
 export const MAX_HISTORY_QUESTS = 60
-/** One clock step for every place that shows an estimate, so they all say the same. */
 export const ETA_STEP_MS = 30_000
 
 export const MINUTE = 60_000
-/** The share of past go-lives that the upper end of going live covers. */
 export const LIVE_HI_P = 0.95
-/** How far into the future a time stamp may be and still count as happened (server clocks differ a little). */
 export const CLOCK_SLACK_MS = 30_000
 export const RANK_DECAY = 0.90
 export const LEGACY_WEIGHT = 0.35
@@ -85,38 +81,24 @@ export type EtaModel = {
 }
 
 export type EtaModelOpts = {
-  /** Reference timestamp for age weighting (defaults to latest delivered quest end). */
   now?: number
-  /** Per-quest rank decay (default 0.90). */
   rankDecay?: number
-  /** Exponential half-life in hours for quest age weighting (overrides rankDecay when set). */
   ageHalfLifeHours?: number
-  /** If set, use only quests delivered within this many hours of `now`. */
   maxAgeHours?: number
-  /** If true, use only quests delivered on the same UTC calendar day as `now`. */
   todayOnly?: boolean
-  /** Disable recency weighting (equal weight for all full-event quests). */
   equalWeights?: boolean
-  /** Enable per-role, model, brief-size, file-count, and difficulty adjustments (default true). */
   useTaskFeatures?: boolean
-  /** Enable conditional survival for elapsed time in running steps (default true). */
   useElapsed?: boolean
-  /** Enable extra-round hazard from round number, size, and open findings (default true). */
   useRoundHazard?: boolean
 }
 
 export type EstimateEtaOpts = {
   estimationVersion?: Forecast["estimationVersion"]
-  /** Minutes already charged outside this quest for concurrent blockers. */
   admission?: import("./schedule.ts").Admission
   retryUntil?: number
-  /** Allow pre-plan states (posted, planning) and missing task docs (used by status.ts eta()). */
   allowPrePlan?: boolean
-  /** Allow waiting/owner-first states (asking, push?, wants, behind, open waits; used by status.ts eta()). */
   allowWaiting?: boolean
-  /** Minimum full-event delivered quests required (default 4 for glance, 5 for status.ts). */
   minQuests?: number
-  /** Optional last `back` cause when already known from asOf(). */
   lastBackCause?: Cause
 }
 
@@ -148,7 +130,6 @@ export type AsOfResult = {
 
 export type Forecast = {
   estimationVersion?: "baseline" | "corrected"
-  /** Total concurrent turns, or current additional worker capacity from dispatch. */
   slots?: number
   freeSlots?: number
   project?: string

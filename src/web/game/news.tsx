@@ -1,9 +1,3 @@
-/**
- * "Since you left" card on All Gods (below Needs you, or first when nothing waits).
- * Lists quests that went live since the user's last "Got it" mark:
- * quest sigil, one plain sentence of what is new, God name + #number,
- * and a "Try it" link when q.look is non-empty and a safe URL exists.
- */
 import { useEffect, useMemo, useState } from "react"
 import { NEWS_KEY } from "../../reply.ts"
 import type { Project, Quest, Task } from "../../types.ts"
@@ -17,7 +11,6 @@ import "./news.css"
 
 const MAX_COLLAPSED = 5
 
-/** Replaces user-facing "Judge"/"Judging" copy with "Angel" / "With the Angel" (code & data keys stay). */
 export function angelWords(text: string): string {
   if (!/judg/i.test(text)) return text
   return text
@@ -31,11 +24,6 @@ export function angelWords(text: string): string {
     .replace(/\b[Jj]udge\b/g, "Angel")
 }
 
-/**
- * Pure selector for quests shown in "Since you left":
- * delivered, no report (answers do not go live), workspace exists & is not archived,
- * (ended ?? at) > mark, sorted newest first. Without a mark returns empty.
- */
 export function pickNewsQuests(
   quests: readonly Quest[],
   projects: readonly Project[],
@@ -59,7 +47,6 @@ export function pickNewsQuests(
   return picked
 }
 
-/** Highest end timestamp among the quests shown in the card (used for "Got it"). */
 export function newestNewsAt(quests: readonly Quest[]): number {
   let newest = 0
   for (const q of quests) {
@@ -69,7 +56,6 @@ export function newestNewsAt(quests: readonly Quest[]): number {
   return newest
 }
 
-/** Safe external URL for "Try it": shown only when q.look is non-empty and yields a safe link. */
 export function newsTryUrl(q: Quest, project?: Project): string | undefined {
   if (!q.look?.trim()) return undefined
   return liveTryTarget(q, project).url
@@ -79,7 +65,6 @@ export type SinceYouLeftProps = {
   live: State
   tasks: readonly Task[]
   now: number
-  /** When true (e.g. SSR or fixture harness), read mark from `live.me` / `live.user` instead of live store. */
   fromPropLive?: boolean
   onOpenQuest: (quest: QuestGlance, projectId: string) => void
   onGotIt?: (at: number) => boolean

@@ -1,4 +1,3 @@
-/** Retry in place, keeping the original author, workspace and completed work. */
 import * as v from "valibot"
 import * as ask from "../asked.ts"
 import { confirmOutcome } from "../god/confirm-outcome.ts"

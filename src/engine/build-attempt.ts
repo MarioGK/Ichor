@@ -1,5 +1,3 @@
-/** A failed build belongs to the interrupted submission, never to another review
- * of the same tree. A pause, new join or repair ends that submission. */
 import { readJoin, type Joined } from "../together.ts"
 import type { Server } from "../types.ts"
 import type { Kept } from "./kept.ts"
@@ -16,8 +14,6 @@ export function interruptedStarts(q: Kept, j: Joined, which: "first" | "latest" 
     const event = q.events![i]!
     if (event.what === "on" || (event.what === "waits" && event.cause === "room")) continue
     if (event.what !== "step" || event.step !== "test") break
-    // A prior failure must be newer than the first dispatch. A corrected
-    // comparison can start much later on that worker and own a different lock.
     if (event.server && (which === "first" || !starts.has(event.server))) starts.set(event.server, event.at)
   }
   return starts
@@ -35,9 +31,6 @@ export function interruptedBuild(q: Kept, j: Joined, on?: Server) {
   if (on && q.trying?.server === on.id) return attempt(on, interruptedStarts(q, j)?.get(on.id), q.project)
 }
 
-/** A detached check can still own a lock after the scheduler changes workers.
- * Check recent workers from this uninterrupted submission. Owned workers
- * can report active locks without displacing the four rental probes. */
 export function earlierBuilds(q: Kept, j: Joined, lookup: (id: string) => Server | undefined) {
   const earlier: { on: Server; started: number }[] = []
   let owned = 0, rentals = 0

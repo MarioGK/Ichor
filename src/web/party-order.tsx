@@ -1,4 +1,3 @@
-/** Persistent Party assignment order control inside ModelSettings. */
 import { useEffect, useId, useRef, useState } from "react"
 import { label, levelWords, splitModel } from "../model-words.ts"
 import { Button } from "./game/kit.tsx"

@@ -1,4 +1,3 @@
-/** Renders rich chat forms inside a message bubble: live quest cards, quest pictures, workspace logo, tables and charts. */
 import { Fragment } from "react"
 import type { BracketBlock } from "../blocks.ts"
 import { badge } from "../status.ts"
@@ -13,7 +12,6 @@ import { StateIcon, Tile } from "./ui.tsx"
 export type MessageBlocksProps = {
   text: string
   names?: string[]
-  /** True for God messages; false for people so bracket forms stay plain text. */
   allowBrackets?: boolean
   output?: boolean
   canMark?: boolean
@@ -21,7 +19,6 @@ export type MessageBlocksProps = {
   projects?: Project[]
   quests?: Quest[]
   guest?: boolean
-  /** Quest IDs that already have a full QuestCard elsewhere in the stream. */
   compactQuests?: readonly string[]
 }
 

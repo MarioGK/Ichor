@@ -4,9 +4,6 @@ import type { Kept, KeptTask } from "./kept.ts"
 
 type Receipt = NonNullable<KeptTask["handoffs"]>[number]
 
-/** Only for the competing-claims projection. A timeout rewrites the end time
- * on the retry, but the replan archive and completed agent keep the original.
- * The recorded writer still needs live inventory, terminal and Git checks. */
 export function competingLostTasks(q: Kept, t: KeptTask, receipt?: Receipt) {
   const lost = q.lostTasks, r = t.run, park = t.parked, claim = t.providerRecovery
   if (!lost?.length || !q.replanned || q.state !== "working" || q.resuming || q.behind?.length ||
@@ -29,8 +26,6 @@ export function competingLostTasks(q: Kept, t: KeptTask, receipt?: Receipt) {
       old.started !== source.started || old.turn || old.toolAsking || old.asked?.state === "sending") return lost
 
   if (receipt) {
-    // A later retry already picked this attempt up. Only its unique receipt
-    // and the same live, clean, remotely saved commit can stand for that copy.
     if ((t.state !== "running" && t.state !== "waiting") || receipt.thread === r.thread || receipt.branch === r.branch ||
         r.started < old.ended || !old.model || old.repo !== r.repo ||
         !sameGitObjectFormat(receipt.commit) || /^0+$/.test(receipt.commit) ||

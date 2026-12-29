@@ -1,10 +1,3 @@
-/**
- * Server-issued authenticated owner action receipts stored in server-only private-store tables
- * (`owner_receipts`, `owner_source_bindings` inside `private_kv`, never in `store.ts` docs).
- * Authority is established only at authenticated owner socket dispatch and bearer API
- * boundaries in src/main.ts (verified against auth.ts live sessions or bearer key).
- * Never trusts caller-supplied "owner" strings, Me-like objects, message.from, or copied IDs.
- */
 import { AsyncLocalStorage } from "node:async_hooks"
 import { createHash } from "node:crypto"
 import { decisionTarget } from "./decision-target.ts"
@@ -44,7 +37,6 @@ type ActiveOwnerAction = {
   memoryId?: string
   paths?: string[]
   version?: string
-  /** Never persisted. Recheck the socket actor at receipt issuance. */
   session?: string
   scoped?: boolean
   consumed: boolean
@@ -121,7 +113,6 @@ function latestReceipt(pred: (r: ReceiptRow) => boolean): ReceiptRow | undefined
 const noteReceipt = (noteId: string, projectId: string) =>
   latestReceipt(r => r.action === "say" && r.target_id === noteId && r.project === projectId)
 
-// Revocation invalidates the answer without making its source note reusable.
 const answerByNote = (noteId: string) =>
   receipts.all().find(r => r.action === "answer" && r.target_id === noteId)
 
@@ -189,7 +180,6 @@ function normalizeActionText(action: OwnerActionKind, text: string): string {
   return text
 }
 
-/** Runs `fn` outside any active owner action receipt context. */
 export function withoutOwnerAction<T>(fn: () => T): T {
   return als.exit(fn)
 }
@@ -215,10 +205,6 @@ function makeAction(via: "socket" | "api", actor: string, action: OwnerActionKin
   }
 }
 
-/**
- * Establishes owner authority for an authenticated WebSocket order after re-checking `auth.live(me.session)`.
- * A project Owner may only answer an open question in its stored project.
- */
 export function runWithOwnerSocket<T>(
   me: Me | undefined,
   action: OwnerActionKind,
@@ -253,9 +239,6 @@ function currentAnswerActor(ctx: ActiveOwnerAction): boolean {
     && q.questions?.find(item => item.id === ctx.question)?.state === "open"
 }
 
-/**
- * Establishes owner authority for an authenticated bearer API request after verifying `auth.bearer(req)`.
- */
 export function runWithOwnerApi<T>(
   req: Request,
   action: OwnerActionKind,
@@ -268,7 +251,6 @@ export function runWithOwnerApi<T>(
   return als.run(makeAction("api", "owner", action, target), fn)
 }
 
-/** True only when the message record itself belongs to an owner and carries no non-owner/system flags. */
 function isRawOwnerNoteRecord(m: Message): boolean {
   if (m.from !== "you") return false
   if (m.wake || m.todo || m.habit || m.back) return false
@@ -280,7 +262,6 @@ function isRawOwnerNoteRecord(m: Message): boolean {
   return m.by === "owner"
 }
 
-/** A member's own say order can attest text, never authorize an owner action. */
 export function withMemberNote<T>(me: Me, project: string, text: string, replyTo: string | undefined, send: () => T): T {
   const actor = live(me.session)
   if (!actor || actor.trying || actor.owner || actor.id !== me.id || !projectRole(actor, project)) return withoutOwnerAction(send)
@@ -288,10 +269,6 @@ export function withMemberNote<T>(me: Me, project: string, text: string, replyTo
   return als.run({ ...ctx, scoped: true, session: me.session }, send)
 }
 
-/**
- * Records a receipt for an owner chat note ONLY when executing inside an authenticated `say` action
- * whose workspace, submitted text hash, and reply target match.
- */
 export function bindOwnerNote(noteId: string, projectId: string, text: string, replyTo?: string, replyQuest?: string, about?: string, chat?: string): string | undefined {
   const ctx = als.getStore()
   if (!ctx || ctx.action !== "say" || ctx.consumed) return undefined
@@ -315,10 +292,6 @@ export function bindOwnerNote(noteId: string, projectId: string, text: string, r
   return ctx.id
 }
 
-/**
- * True only when `noteId` exists in store, belongs to `projectId`, passes owner-note shape checks,
- * and has an unrevoked authenticated `say` receipt matching its exact current text.
- */
 export function verifiedOwnerNote(noteId: string, projectId: string): boolean {
   if (!noteId || !projectId) return false
   const m = get("message", noteId)
@@ -331,7 +304,6 @@ export function verifiedOwnerNote(noteId: string, projectId: string): boolean {
   return true
 }
 
-/** A historical global answer needs the authenticated author and original reply target. */
 export function conversationOwner(m: Message): boolean {
   const r = m.ownerAction && receiptById(m.ownerAction)
   if (!r || r.action !== "say" || r.actor !== m.by || r.target_id !== m.id ||
@@ -339,7 +311,6 @@ export function conversationOwner(m: Message): boolean {
   try { return originalTarget(r, m) } catch { return false }
 }
 
-/** A destructive reply must still point to the original server-resolved target. */
 export function deletionAuthor(m: Message): string | undefined {
   if (!verifiedOwnerNote(m.id, m.project) || answerByNote(m.id) || m.other) return
   const r = noteReceipt(m.id, m.project)
@@ -348,7 +319,6 @@ export function deletionAuthor(m: Message): string | undefined {
   return r.actor
 }
 
-/** The original author, text, resolved reply and pending quest must all still agree. */
 export function decisionAuthor(m: Message) {
   const r = m.ownerAction && receiptById(m.ownerAction)
   if (!r || r.actor !== m.by || r.project !== m.project || r.target_id !== m.id || r.at > m.at
@@ -360,7 +330,6 @@ export function decisionAuthor(m: Message) {
   if (stage && JSON.parse(r.meta).stage === contentHash(stage)) return r.actor
 }
 
-/** Only global direct answers may also issue a quest deletion command. */
 export function directAnswerActor(actionId: string, q: Quest, x: Question, text: string) {
   const r = receiptById(actionId)
   const ctx = als.getStore()
@@ -369,7 +338,6 @@ export function directAnswerActor(actionId: string, q: Quest, x: Question, text:
     && r.revision === answerKey(q, x) && r.value_hash === contentHash(text) ? r.actor : undefined
 }
 
-/** Checks whether the note's exact stored text matches `answerText` (or retry-only canonical choice on unread/approval questions). */
 function noteMatchesAnswer(m: Message, answerText: string, question?: Question): boolean {
   const trimmed = m.text.trim()
   if (!trimmed) return false
@@ -385,10 +353,6 @@ function noteMatchesAnswer(m: Message, answerText: string, question?: Question):
   return false
 }
 
-/**
- * Returns the authenticated owner action receipt ID authorizing `(questId, questionId, text, noteId?)`,
- * or undefined when unauthorized, mismatched, revoked, or replayed for another target.
- */
 export function ownerActionFor(
   questId: string,
   questionId: string,
@@ -408,7 +372,6 @@ function answerKey(q: Quest, x: Question, revision = (x.answerRevision ?? 0) + 1
   return contentHash(JSON.stringify([requestKey(q, x), revision]))
 }
 
-/** Commit the canonical value once, for exactly the request seen at authentication. */
 export function commitCanonicalOwnerAnswer(
   questId: string,
   questionId: string,
@@ -420,8 +383,6 @@ export function commitCanonicalOwnerAnswer(
   const question = q && uniqueQuestion(q, questionId)
   if (!q || !question || !effectiveText || q.state === "stopped"
     || q.state === "delivered" || get("project", q.project)?.archived) return
-  // A pending system repair hides the card before dispatch. An authenticated
-  // owner may still finish answering that exact request until the worker moves on.
   if (question.state === "closed" && (!unsentRepair(question) || question.ended !== undefined ||
       question.kind !== "asked" || question.about !== "other" || question.secret ||
       question.ownerAction || question.answer !== undefined || question.by || question.repeat || question.correction)) return
@@ -454,10 +415,6 @@ export function commitCanonicalOwnerAnswer(
   return ctx.id
 }
 
-/**
- * Re-reads quest, question, receipt, and (when note-backed) source note to confirm
- * that the stored owner answer is genuinely authenticated, unrevoked, and untampered.
- */
 export function validOwnerAnswer(questId: string, questionId: string): boolean {
   const q = get("quest", questId)
   if (!q) return false
@@ -473,7 +430,6 @@ export function validOwnerAnswer(questId: string, questionId: string): boolean {
   const effective = question.correction ? question.correction.text : question.answer
   if (effective !== question.answer) return false
   if (r.value_hash !== contentHash(effective)) return false
-  // Existing receipts used the value hash as revision. Keep those saved answers readable.
   if (r.revision !== r.value_hash && r.revision !== answerKey(q, question, question.answerRevision ?? 0)) return false
   if (r.target_id) {
     const m = get("message", r.target_id)
@@ -496,16 +452,12 @@ function answerMetadata(row: ReceiptRow) {
   }
 }
 
-/** Called only after the deletion path has declined the command, just before saving the question. */
 export function acceptedAnswerActions(q: Quest, x: Question, id: string): string[] {
   const previous = Array.isArray(x.answerActions) ? [...x.answerActions] : []
   if (!previous.length && x.ownerAction) {
-    // A pre-history receipt may verify the answer without proving a display name.
-    // Keep its link, but never manufacture the missing snapshot.
     try {
       if (verifiedAnswerAttribution(q, x).length || validOwnerAnswer(q.id, x.id)) previous.push(x.ownerAction)
     } catch {
-      // A malformed predecessor must not block a new correction.
     }
   }
   const r = receiptById(id)
@@ -536,8 +488,6 @@ export function acceptedAnswerActions(q: Quest, x: Question, id: string): string
   return links
 }
 
-// Historical notes must still match their original authenticated source and target.
-// Membership, profile names and session expiry today say nothing about that submission.
 function historicalNote(r: ReceiptRow, sourceId: string, q: Quest, x: Question, revision: number) {
   const m = get("message", r.target_id)
   const source = receiptById(sourceId)
@@ -551,7 +501,6 @@ function historicalNote(r: ReceiptRow, sourceId: string, q: Quest, x: Question, 
     && (revision !== x.answerRevision || noteMatchesAnswer(m, x.answer!, x))
 }
 
-/** Read only accepted links. A receipt issued for a failed command is never a history entry. */
 export function verifiedAnswerAttribution(q: Quest, x: Question, acceptedIndices?: number[]): AnswerAttribution[] {
   if (x.state !== "answered" || x.by !== "owner" || !x.ownerAction || !isStr(x.answer) || !x.answer
     || !Number.isSafeInteger(x.answerRevision) || !uniqueQuestion(q, x.id) || !currentQuestion(q, x)) return []
@@ -589,13 +538,11 @@ export function verifiedAnswerAttribution(q: Quest, x: Question, acceptedIndices
       acceptedIndices?.push(index)
       result.push({ name, role, action, at: r.at })
     } catch {
-      // A damaged private row cannot identify a person.
     }
   }
   return result
 }
 
-/** Binds a newly added owner memory entry to its authenticated `memory.add` action receipt. */
 export function bindOwnerMemory(projectId: string, memoryId: string, text: string): string | undefined {
   const ctx = als.getStore()
   if (!ctx || ctx.action !== "memory.add" || ctx.consumed) return undefined
@@ -612,7 +559,6 @@ export function bindOwnerMemory(projectId: string, memoryId: string, text: strin
   return ctx.id
 }
 
-/** Revokes any owner receipt bindings when an owner removes a memory entry via `memory.forget`. */
 export function revokeOwnerMemory(projectId: string, memoryId: string): boolean {
   const ctx = als.getStore()
   if (!ctx || ctx.action !== "memory.forget") return false
@@ -623,10 +569,6 @@ export function revokeOwnerMemory(projectId: string, memoryId: string): boolean 
   return true
 }
 
-/**
- * Binds an authenticated owner `home.save` push to the confirmed file path, commit SHA, and resulting content hash.
- * When `removed` is true, revokes prior bindings for that path.
- */
 export function bindOwnerFolderWrite(
   path: string,
   projectId: string,
@@ -652,7 +594,6 @@ export function bindOwnerFolderWrite(
   return id
 }
 
-/** Revokes bindings tied to a commit or file removed/reverted by `home.takeBack`. */
 export function revokeOwnerFolderTakeBack(version: string, affectedPaths: readonly string[]): boolean {
   const ctx = als.getStore()
   if (!ctx || ctx.action !== "home.takeBack") return false
@@ -662,7 +603,6 @@ export function revokeOwnerFolderTakeBack(version: string, affectedPaths: readon
   return true
 }
 
-/** Verified quest answer lookup for src/answer-evidence.ts using the same receipt store. */
 export function verifiedQuestAnswer(
   questId: string,
   questionId: string,
@@ -672,7 +612,6 @@ export function verifiedQuestAnswer(
   const question = q?.questions?.find(x => x.id === questionId)
   if (!q || !question || !question.ownerAction || typeof question.answer !== "string") return undefined
   const r = receiptById(question.ownerAction)
-  // A scoped answer is deliverable once, never evidence for a future automatic answer.
   if (!r || r.revoked !== 0 || r.action !== "answer") return undefined
   return {
     actionId: r.id,
@@ -682,7 +621,6 @@ export function verifiedQuestAnswer(
   }
 }
 
-/** Verified memory entry lookup for src/answer-evidence.ts using the same receipt store. */
 export function verifiedMemoryEntry(
   projectId: string,
   memoryId: string,
@@ -701,7 +639,6 @@ export function verifiedMemoryEntry(
   return { actionId: r.id, revision: b.revision, at: r.at }
 }
 
-/** Verified folder instruction lookup for src/answer-evidence.ts using the same receipt store. */
 export function verifiedFolderFile(
   path: string,
   projectId: string,
@@ -719,7 +656,6 @@ export function verifiedFolderFile(
   return { actionId: r.id, revision: b.revision, at: r.at }
 }
 
-/** True if any binding (active or inactive) was ever recorded for this folder path. */
 export function hasAnyFolderBinding(path: string): boolean {
   for (const b of sourceBindings.all()) {
     if (b.source === "folder" && b.source_id === path) return true
@@ -727,15 +663,10 @@ export function hasAnyFolderBinding(path: string): boolean {
   return false
 }
 
-/** Revokes a receipt by ID (used when an owner action is explicitly withdrawn). */
 export function revokeReceipt(id: string): void {
   markReceiptRevoked(id)
 }
 
-/**
- * Returns the verified receipt source ID (`target_id`: `m.id` for chat notes, `""` for direct
- * socket/API answers) when `(questId, questionId)` holds a valid authenticated owner answer.
- */
 export function ownerAnswerSourceId(questId: string, questionId: string): string | undefined {
   if (!validOwnerAnswer(questId, questionId)) return undefined
   const q = get("quest", questId)

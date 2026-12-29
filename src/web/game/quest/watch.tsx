@@ -1,4 +1,3 @@
-/** Quest Watch toggle, and late dependency warning (deferred with the quest page). */
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { Quest } from "../../../types.ts"
 import {
@@ -57,10 +56,6 @@ const emptyData = (scopeKey: string): WatchData => ({
   savingWatch: false,
 })
 
-/**
- * Manages quest.watch read, watch saves, reconnect refreshes,
- * stale-reply protection on quest/account switches.
- */
 export function useQuestWatch({
   questId,
   meId,
@@ -76,7 +71,6 @@ export function useQuestWatch({
   const watchGenRef = useRef(0)
 
   const [state, setState] = useState<WatchData>(() => emptyData(scopeKey))
-  // Reset cleanly on quest/account switch.
   const current = state.scopeKey === scopeKey ? state : emptyData(scopeKey)
 
   useEffect(() => {

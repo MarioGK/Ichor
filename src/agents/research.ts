@@ -1,5 +1,3 @@
-/** The authenticated machine socket carries public keywords and bounded readings only.
- * No file access, user-supplied URL, command dispatch or rental wake. */
 import { tooMany } from "../auth.ts"
 import { firecrawlEnabled } from "../god/firecrawl.ts"
 import { readSearch, searchPublic } from "../god/plan-search.ts"

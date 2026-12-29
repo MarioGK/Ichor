@@ -1,7 +1,3 @@
-/**
- * Section components for the Quest Board: Needs, Suggestions, Running, Waiting,
- * Live today, and folded Older done.
- */
 import type { ReactNode } from "react"
 import type { Need } from "../../../needs.ts"
 import type { Status } from "../../../status.ts"

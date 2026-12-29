@@ -1,5 +1,3 @@
-// Look upwards from the visible bottom edge for a gap between controls.
-// On a crowded page, keep the answer controls clear before the quest links.
 export function inboxNoticeTop(box: DOMRect, top: number, fallback: number) {
   const controls = Array.from(document.querySelectorAll(".ib-page :is(button, input, textarea, select, summary, a, :focus), .mn-phonebar, .tabbar, .toast"),
     el => ({ link: el.matches("a:not(:focus)"), r: el.getBoundingClientRect() }))

@@ -40,9 +40,7 @@ async function readBatch(project: Project, repo: string | undefined, batch: Requ
   }
 }
 
-/** One fresh fetch for builders finishing together. Each task still checks its state before saving and merging. */
 export function partRefs(project: Project, quest: string, task: string, repo?: string): Promise<Refs> {
-  // Do not let a malformed ref introduce a row or column into the shell input.
   if ([quest, task].some(ref => /[\x00-\x20\x7f]/.test(ref))) return Promise.reject(new Error("Invalid builder or quest branch name."))
   const target = repoTarget(project, repo)
   const key = `${target.id}::${target.url}`

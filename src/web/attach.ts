@@ -1,8 +1,3 @@
-/**
- * One attachment pipeline for every file entering a composer:
- * look (4 KB magic bytes + kind + size) -> prepare photo -> resumable upload -> video stills & words.
- * Files run one after the other per chat, cancel cleanly at every step, and hold reloads while active.
- */
 import { kindOf, type Kind } from "../kinds.ts"
 import { ATTACHMENT_MAX_BYTES, MOST } from "../limits.ts"
 import type { Film } from "../types.ts"
@@ -28,16 +23,11 @@ export type AttachFile = {
   kind?: Kind
   odd?: string
   macros?: boolean
-  /** True only once prepare, upload, and (for videos) stills/words are finished. */
   ready: boolean
   part: number
-  /** True while a dropped or picked folder is still being zipped in the browser. */
   packing?: boolean
-  /** Plain human status while in progress. */
   label?: string
-  /** Quiet note on a ready video when stills or words are missing. */
   quiet?: string
-  /** Object URL for a prepared displayable picture, sound or video. Never HEIC before conversion, never SVG/HTML. */
   preview?: string
   previewKind?: "picture" | "video" | "sound"
   seconds?: number
@@ -46,28 +36,18 @@ export type AttachFile = {
   voicePending?: boolean
   wordsStatus?: string
   wordsFailed?: string
-  /** Plain error sentence when a step failed. */
   error?: string
-  /** Whether a "Try again" button can help. */
   retry?: boolean
-  /** Prepared displayable image File (for Mark without re-fetching). */
   blob?: File
-  /** Original File before preparation (for Try again). */
   source?: File
-  /** Destination workspace (for Try again). */
   target?: Target
-  /** Marked copies are already rendered upright at full quality and skip photo preparation. */
   skipPrepare?: boolean
-  /** Raw filename and fallback stem for nameless pasted/shared files. */
   rawName?: string
   stem?: string
-  /** Callback for audio recordings to deliver transcribed text. */
   heard?: (text?: string) => void
-  /** Cancels any active or queued step for this file. */
   stop?: () => void
 }
 
-/** Raster formats that browsers display safely inside <img> and that Picture/Mark accept. */
 export const isDisplayableImage = (type: string) => /^image\/(png|jpeg|gif|webp|avif)$/.test(type)
 
 const HEIF_OR_AVIF_OR_M4A = new Set(["avif", "avis", "heic", "heix", "heim", "heis", "hevc", "hevx", "mif1", "msf1", "M4A "])
@@ -77,7 +57,6 @@ const FALLBACK_STILLS_TIMEOUT_MS = 10_000
 let runningCount = 0
 export const attachActive = () => runningCount > 0 || (getLoadedUpload()?.active() ?? false)
 
-// Remembers already-stored videos across a "Try again" if the lazy video chunk failed or timed out after upload.
 const uploadedVideos = new WeakMap<File, { targetKey: string; media: Uploaded }>()
 
 function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -116,7 +95,6 @@ function mimeForNameless(initial: { kind: Kind; type: string }, said: string): s
   return initial.kind !== "unknown" ? initial.type : cleanSaid
 }
 
-/** Matches video containers by magic bytes (with audio/ excluded so voice recordings stay audio). */
 function isVideoFile(head: Uint8Array, file: File): boolean {
   const mime = (file.type || "").split(";")[0]!.trim().toLowerCase()
   if (mime.startsWith("audio/")) return false
@@ -133,7 +111,6 @@ function isVideoFile(head: Uint8Array, file: File): boolean {
   return mime.startsWith("video/")
 }
 
-/** Plain byte progress text, e.g. "12 of 48 MB" or "420 of 850 KB". */
 export function progressText(sent: number, total: number): string {
   const clamped = Math.max(0, Math.min(sent, total))
   if (total >= 1024 * 1024) {
@@ -150,7 +127,6 @@ export function progressText(sent: number, total: number): string {
   return `${clamped} of ${total} B`
 }
 
-/** Quiet summary shown on a ready video in the tray when stills or spoken words are missing. */
 export function filmQuietNote(film?: Film): string | undefined {
   if (!film?.missing?.length) return undefined
   const noStills = film.stills.length === 0
@@ -161,7 +137,6 @@ export function filmQuietNote(film?: Film): string | undefined {
   return film.missing[0]
 }
 
-// Per-chat FIFO queue so files added together run one after the other.
 const queues = new Map<string, Promise<void>>()
 
 function enqueueWork(chat: string, fn: () => Promise<void>) {
@@ -187,7 +162,6 @@ export type RunAttachArgs = {
   heard?: (text?: string) => void
 }
 
-/** Starts one file through the serialized pipeline and returns a `stop()` function that cancels any step. */
 export function startAttach(args: RunAttachArgs): () => void {
   const { chat, target, name, rawName, stem, skipPrepare, speechEnabled, patch, onError, heard } = args
   const source = args.file instanceof File
@@ -217,7 +191,6 @@ export function startAttach(args: RunAttachArgs): () => void {
     }
 
     try {
-      // 1. Look: check size before reading, sniffing, converting or uploading any file (including photos and videos).
       if (source.size === 0) {
         onError("That file is empty.", false)
         return
@@ -268,7 +241,6 @@ export function startAttach(args: RunAttachArgs): () => void {
         patch({ preview: setPreview(workFile), previewKind: "sound" })
       }
 
-      // 2. Prepare photo: resize upright, strip location, convert HEIC on demand (only up to MOST to avoid decoding huge files into RAM).
       if (photoMime && !skipPrepare && !skipPhotoDecode) {
         patch({ label: "Making the photo smaller", part: 0.08 })
         let photoMod
@@ -321,7 +293,6 @@ export function startAttach(args: RunAttachArgs): () => void {
 
       if (cancelled) return
 
-      // 3. Upload via resumable /media/up.
       const uploadTarget: UploadTarget = { project: target.project, name: uploadName }
       const targetKey = `p:${target.project ?? ""}`
       const priorVideo = video ? uploadedVideos.get(source) : undefined
@@ -375,7 +346,6 @@ export function startAttach(args: RunAttachArgs): () => void {
         if (cancelled) return
       }
 
-      // Let server-detected kind, odd, and macros win; never keep a preview for SVG, HTML, or non-media files.
       const finalKind = parseKind(media.kind) ?? detected.kind
       const finalOdd = typeof media.odd === "string" && media.odd.trim() ? media.odd : undefined
       const finalMacros = media.macros === true ? true : undefined
@@ -386,8 +356,6 @@ export function startAttach(args: RunAttachArgs): () => void {
         previewUrl = undefined
       }
 
-      // Publishing ready synchronously releases a queued send. Wait for the final
-      // piece to be stored first, including the time the browser takes to decode.
       const largeAudioSkipped = Boolean(speechEnabled() && finalKind === "sound" && workFile.size > MOST)
       if (speechEnabled() && needsBrowserWords(media) && workFile.size <= MOST) {
         const result = await transcribeLargeAudio(media.id, source, {
@@ -406,7 +374,6 @@ export function startAttach(args: RunAttachArgs): () => void {
         }
       }
 
-      // A voice recording through /media/up still delivers its transcribed text.
       if (!media.skipVoiceSTT && media.type.startsWith("audio/") && heard) {
         heard(media.text)
       }
@@ -441,7 +408,6 @@ export function startAttach(args: RunAttachArgs): () => void {
         return
       }
 
-      // Videos above MOST skip browser decoding and full-file audio extraction to protect memory.
       if (workFile.size > MOST) {
         patch({
           id: media.id,
@@ -465,7 +431,6 @@ export function startAttach(args: RunAttachArgs): () => void {
         return
       }
 
-      // 4. Video: extract stills in the browser and transcribe words (bounded so a hanging speech service never stalls forever).
       uploadedVideos.set(source, { targetKey, media })
       patch({
         id: media.id,
@@ -540,7 +505,6 @@ export function startAttach(args: RunAttachArgs): () => void {
       } catch {
         if (cancelled || ac.signal.aborted) return
         if (timedOut) {
-          // Speech hung past the client limit: send stills right away without speech and tell the God what is missing.
           const fallback: PreparedFilm = {
             stills: preparedFilm.stills,
             length: preparedFilm.length,
@@ -557,7 +521,6 @@ export function startAttach(args: RunAttachArgs): () => void {
           } catch {
             if (cancelled) return
             if (fbAc.signal.aborted) {
-              // The upload is safe. Only report missing parts confirmed by the live document.
               quiet = filmQuietNote(await savedFilm(media.id, ac.signal))
             }
           } finally {

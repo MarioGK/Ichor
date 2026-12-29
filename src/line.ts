@@ -1,6 +1,3 @@
-/**
- * Pure decisions about the line of quests: who waits for whom, how many may run, and in which order. No store, no git.
- */
 import { projectOrder } from "./project-first.ts"
 import { firstGroup, orderGroup } from "./first.ts"
 import { WAIT_PLACE } from "./status.ts"
@@ -21,39 +18,25 @@ export type LineQuest = {
   ready?: number
   pushed?: number
   files?: string[]
-  /** Number of tasks in this quest's plan. */
   tasks: number
-  /** How many of its tasks are not done yet. */
   open?: number
   hard?: number
-  /** True when the quest has begun work (hasBegun or the `began` mark). */
   begun: boolean
-  /** True when the quest currently has at least one live agent (leader, judge, task run or check). */
   liveAgent?: boolean
   waitingOnOwner?: boolean
-  /** An earlier builder launch still needs confirmation on its original worker. */
   pendingBuilder?: boolean
-  /** Already started, but must reclaim its files after Pause. */
   resuming?: boolean
   replanned?: boolean
   anyway?: boolean
   behind?: number[]
-  /** Quest numbers named in this quest's wish (buildsOnNumbers). */
   buildsOn?: number[]
-  /** Quest numbers that must land on main before this quest (quest.after). */
   after?: number[]
   projectFirst?: boolean
-  /** Marked "This one first" across workspaces. */
   first?: { at: number; with: number[] }
-  /** Moved up for this marked quest number. */
   firstFor?: number
-  /** True when the quest's workspace is archived. */
   archived?: boolean
-  /** True when the quest only waits on open agent questions (holds back no overlapping quests). */
   onlyQuestions?: boolean
-  /** True when the quest is in the fast lane (never waits behind others and never holds others). */
   small?: boolean
-  /** Made by Ichor out of leftovers. Every wish of a person goes first. */
   low?: boolean
 }
 
@@ -72,7 +55,6 @@ export function isHeld(q: Pick<LineQuest, "anyway" | "behind">): boolean {
   return !q.anyway && !!(q.behind?.length)
 }
 
-/** Paused, stopped and stuck quests work as long as an agent of theirs still does. */
 export function reallyWorking(
   q: Pick<LineQuest, "state" | "replanned" | "begun" | "onlyQuestions" | "liveAgent" | "resuming" | "anyway" | "behind" | "archived" | "small">,
 ): boolean {
@@ -81,7 +63,6 @@ export function reallyWorking(
   return !q.onlyQuestions && q.begun && isActiveState(q) && (!!q.liveAgent || (!q.resuming && !isHeld(q)))
 }
 
-/** Whether another quest may begin. Only memory counts: `agentsFit` more agents fit, and quests that have just begun take one each. */
 export function hasPlace(agentsFit: number, starting: number): boolean {
   return agentsFit - starting > 0
 }
@@ -90,17 +71,14 @@ const rank: Record<QuestPriority, number> = { critical: 0, high: 1, normal: 2, l
 type Request = Pick<LineQuest, "n" | "at" | "ready" | "priority" | "low"> & Partial<Pick<LineQuest, "state" | "tasks">>
 
 export function startRank(q: Request, now: number) {
-  // Before a plan exists there is no ready timestamp. Editing priority changes neither clock.
   const since = q.state === "posted" ? q.at : q.ready ?? (q.state === "planning" ? q.at : undefined)
   return since !== undefined && now - since > HOUR_MS ? -1 : rank[q.priority ?? "normal"]
 }
 
-/** Generated leftovers stay behind every personal request, including protected and Low requests. */
 export function compareLine(a: Request, b: Request, now: number): number {
   return Number(!!a.low) - Number(!!b.low) || startRank(a, now) - startRank(b, now) || a.at - b.at || a.n - b.n
 }
 
-/** Quests named in a quest's wish or `after` that are still open (not delivered, stopped, small, or stuck after pushing). */
 export function namedBlockers<T extends Pick<LineQuest, "id" | "n" | "project" | "state" | "buildsOn" | "after" | "pushed" | "small">>(
   q: T,
   allQuests: readonly T[],
@@ -123,11 +101,6 @@ export function namedBlockers<T extends Pick<LineQuest, "id" | "n" | "project" |
     .sort((a, b) => a.n - b.n)
 }
 
-/**
- * Who may begin now: a quest that builds on another waits for it, and all others only for memory. The same files are no reason to wait: that
- * held 17 quests, and the oldest wish of the owner, behind quests that were minutes old (26 December 2026). Git joins most of it, and what
- * clashes is solved once, at the end.
- */
 export function decideLine(
   allQuests: readonly LineQuest[],
   opts: { now: number; agentsFit: (project: string) => number | { slots: number; workers: ReadonlySet<string> } },
@@ -149,8 +122,6 @@ export function decideLine(
   const reserve = (project: string) => starting.set(project, (starting.get(project) ?? 0) + 1)
   for (const o of allQuests) {
     if (!reallyWorking(o) || o.liveAgent) continue
-    // Neither an owner decision nor checking an earlier launch needs a new
-    // builder slot. Ready siblings still compete in the normal builder round.
     if (o.state === "working" && (o.waitingOnOwner || o.pendingBuilder)) continue
     if (o.state === "working" || o.state === "judging") reserve(o.project)
   }
@@ -161,9 +132,6 @@ export function decideLine(
     if (f === undefined) { f = opts.agentsFit(project); fitCache.set(project, f) }
     return f
   }
-  // Until dispatch chooses a worker, count each start against every pool it
-  // could use. A numeric capacity (as in a replay) means one shared pool.
-  // Capacity is fixed for this pass and reservations only grow.
   const full = new Set<string>()
   const roomFor = (project: string) => {
     if (full.has(project)) return false

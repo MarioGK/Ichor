@@ -1,4 +1,3 @@
-/** A system repair is a continuation of the asking thread, never an answer to a tool. */
 import { canResumeReview } from "../angel-review.ts"
 import type { AskEngineDeps, AskEngineQuest, AskEngineTask, AttendTarget, RunStamp } from "../ask-run.ts"
 import { ensureQuestionMessage, type KeptQuestion } from "../ask.ts"
@@ -26,7 +25,6 @@ function update(q: Quest, x: KeptQuestion, next: KeptQuestion) {
   return save("quest", { ...q, questions: q.questions?.map(item => item.id === x.id ? next : item) })
 }
 
-/** Never replace a concurrent answer, including a new revision of the same question. */
 function current(id: string, x: KeptQuestion) {
   const q = get("quest", id)
   const item = q?.questions?.find(i => i.id === x.id)
@@ -38,7 +36,6 @@ function current(id: string, x: KeptQuestion) {
 }
 
 export function cancelRepair(q: Quest, x: KeptQuestion, orphan = false, diagnosis = diagnoseRepair(q, x), crossed = false) {
-  // finishRepair identifies the original intent even if an owner replaced the quest.
   if (diagnosis) finishRepair(q, diagnosis, tokenFor(x), crossed ? "uncertain" : "cancelled")
   const after = current(q.id, x)
   if (!after) return
@@ -115,8 +112,6 @@ export async function deliverRepair<Q extends AskEngineQuest, T extends AskEngin
   }
   sending.add(token)
   try {
-    // A restart can turn a reservation into an uncertain attempt. Observe the
-    // actual thread even then, but never authorize a send from that observation.
     if (!eligible(false)) return
     const probe = await t3.look(run, true)
     if (!eligible(false)) return
@@ -142,7 +137,6 @@ export async function deliverRepair<Q extends AskEngineQuest, T extends AskEngin
       ].filter(Boolean).join("\n\n")
     }, next => complete({ started: next.started, ended: undefined, seen: next.seen, seenCount: next.seenCount, repairTurns: next.repairTurns }), {
       source: target.who === "task" ? { ...target, kind: "system", question: x.id } : undefined,
-      // Leave answers off. T3 refuses any tool request that appears after the probe.
       guard: async actual => {
         if (crossed || actual !== count || !eligible()) return false
         if (!matches(await t3.look(run, true)) || !eligible()) return false
@@ -151,7 +145,6 @@ export async function deliverRepair<Q extends AskEngineQuest, T extends AskEngin
       },
     })
   } catch {
-    // A transport failure after the guard may mean the message arrived.
   } finally {
     sending.delete(token)
     if (!completed) cancel()

@@ -7,7 +7,6 @@ export function uniqueQuestion(q: Quest, id: string) {
   return matches?.length === 1 ? matches[0] : undefined
 }
 
-// Immutable request fields only. Delivery bookkeeping and corrections change independently.
 export function requestKey(q: Quest, x: Question) {
   const { atRunCount, atTextHash } = x as Question & { atRunCount?: number; atTextHash?: string }
   return JSON.stringify([q.project, q.id, q.at, x.id, x.n, x.at, x.server, x.thread, x.who, x.task,
@@ -29,7 +28,6 @@ export function questionCard(m: Message, q: Quest, x: Question, settled = false)
     && (settled ? !!x.repeat && !m.asks : !!m.asks)
 }
 
-// Capture the resolved target at submission, before a God turn can be retried or delayed.
 export function noteTarget(project: string, text: string, replyTo?: string, replyQuest?: string, about?: string, previousRevision?: number) {
   const ref = replyTo ? get("message", replyTo) : undefined
   const n = Number(command.exec(instruction(text))?.[1]) || (ref?.asks && confirmedNumber(ref.text))

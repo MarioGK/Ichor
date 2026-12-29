@@ -1,7 +1,3 @@
-/**
- * Compact status lines, message outcome signs, saved-file lines, to-do lines,
- * and live Working indicator for the God chat.
- */
 import { memo, useState, type ReactNode } from "react"
 import { awaitingLink } from "../../../pending-link.ts"
 import { badge, line, say } from "../../../status.ts"
@@ -26,7 +22,6 @@ import {
   type StateLineKind,
 } from "./helpers.ts"
 
-/** Isolated 1s live elapsed span so parent rows never re-render every second. */
 function LiveElapsed({ since, now: overrideNow }: { since: number; now?: number }) {
   const now = useClock(overrideNow)
   return <>{formatSince(since, now)}</>
@@ -212,7 +207,6 @@ export function SavedLine({ saved }: { saved?: readonly SavedFile[] }) {
   )
 }
 
-/** What agents say is for the owner alone, so a member gets no link to it. Without anybody it is a page that is shown for a check. */
 export const useInside = () => { const role = useRole(); return !role || role === "owner" }
 
 export type StateLineProps = {
@@ -291,7 +285,6 @@ export const StateLine = memo(function StateLine({
   )
 })
 
-/** Compact collapsible line in chat for to-do list changes (not a bubble, never shown to guests or in rooms). */
 export const TodoChangeLine = memo(function TodoChangeLine({
   m,
   projectId,
@@ -336,7 +329,6 @@ export const TodoChangeLine = memo(function TodoChangeLine({
   )
 })
 
-/** Compact line in chat for a to-do wake note from Ichor (not an owner bubble, keeps its note state). */
 export const TodoWakeLine = memo(function TodoWakeLine({
   m,
   todos,
@@ -371,7 +363,6 @@ export type WorkingProps = {
   thinking: { project: Project; run: Run }[]
   typing?: string[]
   guest?: boolean
-  /** Optional internal Ichor agent page resolver. */
   agentHref?: (run: Run) => string | undefined
   now?: number
 }

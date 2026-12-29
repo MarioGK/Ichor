@@ -1,4 +1,3 @@
-/** "Use as template" action for delivered Victory quests. Loads Brainstorm only on demand. */
 import { useEffect, useRef, useState } from "react"
 import type { Project, Quest, User } from "../../types.ts"
 import { peekPlanInput } from "../composer.tsx"
@@ -60,7 +59,6 @@ export function QuestTemplateOpen({
     }
   }, [])
 
-  // Invalidate in-flight responses and close open sheet when the source quest or signed-in account changes.
   useEffect(() => {
     seqRef.current++
     lockRef.current = false
@@ -69,7 +67,6 @@ export function QuestTemplateOpen({
     setOpen(undefined)
   }, [scopeKey])
 
-  // Close immediately if access, archive state, or undo status changes while the template draft is open.
   useEffect(() => {
     if (!allowed) {
       seqRef.current++

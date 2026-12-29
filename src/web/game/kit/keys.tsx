@@ -1,6 +1,3 @@
-/**
- * Keyboard shortcut registry and `?` help sheet.
- */
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { SheetView } from "./overlay.tsx"
 
@@ -52,7 +49,6 @@ function attachGlobalKeys() {
   })
 }
 
-/** Register keyboard shortcuts for the current page/component; automatically shown when pressing `?`. */
 export function useKeys(bindings: readonly KeyBinding[], active = true) {
   const scopeId = useId()
   const ref = useRef(bindings)
@@ -75,7 +71,6 @@ export function useKeys(bindings: readonly KeyBinding[], active = true) {
   }, [active, scopeId, bindings.map(b => `${b.key}:${b.label}`).join("|")])
 }
 
-/** Press `?` anywhere to open a forged sheet listing every active shortcut. */
 export function KeysHelp({ extra }: { extra?: readonly { key: string; label: string; group?: string }[] }) {
   const [open, setOpen] = useState(false)
   const registered = useSyncExternalStore(subscribeKeys, () => cachedBindings, () => cachedBindings)

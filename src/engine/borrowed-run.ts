@@ -1,5 +1,3 @@
-/** addRepairTask borrows a completed thread to offer its author a follow-up.
- * When sendBack never sent that offer the old run is not a repair attempt. */
 import { createHash } from "node:crypto"
 import { openQuestionForThread, unsentAnswerForThread } from "../ask.ts"
 import { unsentCorrectionForThread } from "../answer-delivery.ts"
@@ -46,13 +44,10 @@ function borrowedFrom(q: Kept, t: KeptTask, dispatch = false, retired = false, o
   if (owners.length !== 1 || !owner?.commit || !owner.run?.ended || owner.n >= t.n || owner.run.ended > r.ended ||
       owner.run.model !== r.model || owner.run.seenCount !== r.seenCount || owner.run.seen !== r.seen ||
       !sameGitObjectFormat(owner.commit, q.commit)) return
-  // The task that first created the thread may itself have handed it down.
   const agent = q.agents?.find(a => a.thread === r.thread)
   if (!agent?.n || agent.state !== "done" || agent.server !== r.server ||
       agent.branch !== r.branch || !peers.some(x => x.n === agent.n) ||
       !new RegExp(`^ichor/q${q.n}-${agent.n}-[a-z0-9]+$`).test(r.branch)) return
-  // Agent history has one entry per thread. A second task can reuse the
-  // original builder for proof only, leaving that first end time unchanged.
   if (retired && (peers.length !== (agent.ended === owner.run.ended ? 1 : 2) ||
       peers.some(x => !x.run!.started || x.run!.started < t.sleepCopy!.made || x.run!.started > x.run!.ended! ||
         x.run!.asked || x.run!.toolAsking || x.run!.toolAsked?.length || x.run!.turn || x.providerRecovery ||
@@ -68,16 +63,12 @@ function borrowedFrom(q: Kept, t: KeptTask, dispatch = false, retired = false, o
         (!owned && first.commit !== owner.commit) || first.proved !== first.commit || owner.proved !== owner.commit ||
         owner.role !== "repair" || (owned ? !Number.isSafeInteger(r.seenCount) || r.seenCount! < 1 : r.seenCount !== 1) || !r.seen || (!retired && !get("server", r.server))) return
   }
-  // Only these paths in sendBack precede tellRun. An exception during a
-  // submission can also leave tries at zero, so absence of a receipt is insufficient.
   const said = parked.said && answer<{ done?: boolean; result?: string }>(parked.said)
   if (!parked.unsentRepair && parked.why !== `${r.server} did not answer.` &&
       !(said && said.done === true && owner.result && said.result === owner.result)) return
   return { owner, history }
 }
 
-// mergeAndFinish can fast-forward the quest branch while a sibling waits.
-// q.commit remains the revision that failed the shared check.
 function completedSiblings(q: Kept, t: KeptTask) {
   return (tasksOf(q) as KeptTask[]).filter(other =>
     other.id !== t.id && other.role === "repair" && other.state === "done" && other.base === q.commit &&
@@ -85,8 +76,6 @@ function completedSiblings(q: Kept, t: KeptTask) {
     other.commit !== q.commit && other.proved === other.commit && sameGitObjectFormat(other.commit, q.commit))
 }
 
-// Bind the small restart receipt to the actual turns, checkout and failed
-// comparison. Rebuild it from current records on both sides of the Git read.
 function mergeStamp(p: Project, q: Kept, t: KeptTask, owner: KeptTask, siblings: KeptTask[], tip: string, retiredOrigin?: string) {
   const r = t.run!, s = get("server", r.server), copy = t.sleepCopy
   const agents = q.agents?.filter(a => a.thread === r.thread), agent = agents?.[0]
@@ -128,8 +117,6 @@ function mergeStamp(p: Project, q: Kept, t: KeptTask, owner: KeptTask, siblings:
     t.id, t.n, r.ended, copy.asleep, agent.n, agent.started, agent.ended, agent.model, turns])).digest("hex")
 }
 
-// Reconstruct only from the queued snapshot. The persisted task owns the
-// launch intent and must never be passed off as an unsent offer.
 function siblingOffer(p: Project, q: Kept, t: KeptTask, retiredOrigin?: string) {
   const saved = t.parked?.siblingMerge
   if (!saved?.stamp || !saved.copy || t.workerStart || t.run || t.providerRecovery || t.sleepCopy || t.together) return
@@ -218,9 +205,6 @@ export async function validateSiblingStart(p: Project, q: Kept, t: KeptTask, int
 export async function detachBorrowedRun(p: Project, q: Kept, t: KeptTask) {
   if (t.parked?.siblingMerge || t.parked?.ownedMerge) return false
   const receipt = borrowedFrom(q, t)
-  // The first builder and a later repair can have different proved commits
-  // on the same thread. Only a fresh owned checkout can prove that advance.
-  // The same proof covers several joined siblings when the commits are equal.
   const joined = !!receipt && !get("server", t.run!.server)?.rented && completedSiblings(q, t).length > 1
   if ((!receipt || joined) && t.parked?.unsentRepair && !t.sleepCopy && borrowedFrom(q, t, false, false, true)) {
     const checked = await proveOwnedMerge(p, q, t).catch(() => undefined)
@@ -248,13 +232,8 @@ export async function detachBorrowedRun(p: Project, q: Kept, t: KeptTask) {
       project.url === p.url && project.branch === p.branch && taskForQuest(q.id, t.id) === t
   }
   if (!current()) return true
-  // The former task retains its own receipt. If its checkout still exists,
-  // verify that it is terminal and fully pushed before relinquishing it.
   const asleep = sleepingCopy(p, t)
   const backup = t.sleepCopy
-  // over(run) stamped the time of the offer on a copy of the finished run.
-  // A check returned after the rental went to sleep cannot have a repair
-  // checkout from that sleep. Never apply this to a submitted or earlier offer.
   const returned = q.events?.findLast(e => e.what === "back")?.at
   const idle = s?.rented?.idle_since
   const offeredDuringSleep = () => {
@@ -359,8 +338,6 @@ done <<< "$refs"`,
       (advanced && (!receipts || receipts.length !== siblings.length || receipts.some((x, i) => x !== siblings[i]))) ||
       (merged && mergeStamp(p, now, t, owner, siblings, merged.tip) !== merged.stamp) ||
       (latest && originOf(latest, p)) !== (s && originOf(s, p))) return true
-  // Preserve the parked reference for ordinary pickup if the remote advances.
-  // Next tick recomputes the attempt key and starts on the repair's own branch.
   save("task", { ...t, parked, run: undefined, together: undefined, providerRecovery: undefined, sleepCopy: undefined } as KeptTask)
   await confirmWrite("task", t.id)
   taskWaits.delete(t.id)

@@ -1,4 +1,3 @@
-/** WebSocket handlers (onOpen, onMessage, onClose) for connected machine agents. */
 import type { ServerWebSocket } from "bun"
 import { downloadRetry, refreshIdleRental } from "./machine-refresh.ts"
 import { machineMetrics } from "./machine-metrics.ts"
@@ -87,8 +86,6 @@ export function onMessage(ws: ServerWebSocket<AgentSocketData>, data: string | B
     conn.version = version
     conn.welcomed = true
     setupAttempts.del(server)
-    // The old agent may already be draining and will not announce its update
-    // a second time. Close dispatch before waking any command waiters.
     const target = program().sha
     const quarantined = msg.bad && typeof msg.bad === "object" && (msg.bad as { sha?: unknown }).sha === target
     conn.updating = msg.updating === true || (/^[a-f0-9]{64}$/.test(version) && version !== target && !quarantined)
@@ -118,14 +115,11 @@ export function onMessage(ws: ServerWebSocket<AgentSocketData>, data: string | B
       if (p.install !== install) {
         resolvePending(id, { ok: false, out: "", err: "Connection closed: the agent restarted with a new install.", lost: true })
       } else if (runSet.has(id) || doneSet.has(id)) {
-        // Still running or result about to stream via `want`.
       } else if (lostSet.has(id)) {
         resolvePending(id, { ok: false, out: "", err: "Connection closed while command was running.", lost: true })
       } else if (p.sentAll) {
-        // A missing journal entry cannot rule out execution after a complete send.
         resolvePending(id, { ok: false, out: "", err: "Connection closed without a command record.", lost: true })
       } else {
-        // Only an incomplete request proves that this command could not start.
         resolvePending(id, "never-started")
       }
     }
@@ -226,7 +220,6 @@ export function onClose(ws: ServerWebSocket<AgentSocketData>) {
   if (!conn || conn.ws !== ws) return
   conns.delete(server)
   showAgent(server, { connected: false })
-  // Any outbound command whose final piece was never even sent could not have started on the agent.
   for (const o of conn.outbound.values()) {
     if (!o.sentAll) resolvePending(o.id, "never-started")
   }

@@ -18,8 +18,6 @@ export type Context = { title: string; actions: Action[] }
 
 const enc = encodeURIComponent
 
-/** Build from the same visible documents and routes as the page. No orders,
- * confirmation bypasses, or optimistic updates live in the context menu. */
 export function actionsFor(target: Element, project?: string): Context | undefined {
   const live = liveSnapshot()
   const guest = live.me?.role === "guest", member = live.me?.role === "member"

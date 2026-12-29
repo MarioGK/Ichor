@@ -6,7 +6,6 @@ import { recoverRelease } from "./release-inclusion.ts"
 
 const sha = (s?: string): s is string => !!s && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(s)
 
-// A repair can have a fresh head even though the original builders are already on main.
 const INCLUDED = `
 # A saved builder range can span several fast-forwarded commits.
 while read -r b c; do
@@ -35,8 +34,6 @@ if [ "$missing" = yes ]; then
   git rev-list --count "$OLD" >/dev/null
 fi`
 
-// Find the first commit along main containing ANY original part. The first parent
-// of a grouped merge is the old main, even when the quest entered via a side parent.
 const BEFORE = `
 git merge-base --is-ancestor "$OLD" "$HEAD_SHA"
 for c in $WORK; do git merge-base --is-ancestor "$c" "$OLD"; done
@@ -69,7 +66,6 @@ for c in $WORK; do
 done
 echo "@base $parent"`
 
-/** Undefined keeps the ordinary main. Empty explicitly blocks fallback to a contaminated main. */
 export async function comparisonMain(p: Project, q: Kept, tasks: Task[], j: Joined): Promise<string | undefined> {
   const original = tasks.filter(t => t.state === "done" && t.role !== "repair" && t.role !== "scout")
   const required = [q.commit, ...original.map(t => t.commit)].filter(sha)

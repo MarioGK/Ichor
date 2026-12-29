@@ -1,11 +1,4 @@
 import { reviewed } from "../../quest-confirmation.ts"
-/**
- * World: the directory of all Gods.
- * Lists each God with its workspace identity, priority order, needs/running counts,
- * search and keyboard switching.
- * Waiting decisions ("Needs you") sit on top when anything waits for you; "Since you left" stands next (first when nothing waits), then the Gods directory;
- * active agents form a quiet strip of beings.
- */
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import type { Need } from "../../needs.ts"
 import type { PlanSummary } from "../../plan-draft.ts"
@@ -44,10 +37,6 @@ import { type SigilTone } from "./sigil/icons.ts"
 import "./world.css"
 
 export { angelWords }
-
-// ==========================================================================
-// 1. SHARED ART & GLANCE HELPERS (used by world, menu, servers, search)
-// ==========================================================================
 
 export function isSameDay(at: number, now: number): boolean {
   const a = new Date(at)
@@ -112,11 +101,6 @@ export function projectGodGlance(p: Project, live: State, tasks: readonly Task[]
   }
 }
 
-/**
- * Resolves the primary gold action for a waiting quest.
- * Critique #6: when a quest waits for a model choice and every allowed model is limited,
- * the primary button is the choice itself ("Choose model" -> opens quest), never "Pause".
- */
 export function primaryNeedMove(quest: QuestGlance, raw?: Quest): Move {
   if (raw?.wants) {
     const modelMove = quest.you?.moves.find(m => m.id.startsWith("model:"))
@@ -162,10 +146,6 @@ export function executeQuestMove(move: Move, quest: QuestGlance, live: State, on
   }
 }
 
-// ==========================================================================
-// 2. GODS DIRECTORY PAGE — Accessible list of all Gods
-// ==========================================================================
-
 export type WorldProps = {
   live?: State
   tasks?: Task[]
@@ -194,7 +174,6 @@ type WorldNeedRow =
 function cleanNeedTitle(need: Need, godName: string): string {
   const prefix = `${godName}: `
   if (godName && need.title.startsWith(prefix)) return need.title.slice(prefix.length)
-  // A very long workspace name can take up the entire shortened question title.
   return need.body && need.title.endsWith("…") && prefix.startsWith(need.title.slice(0, -1)) ? need.body : need.title
 }
 
@@ -298,7 +277,6 @@ export function World({
     [activeProjects, live, tasks, now],
   )
 
-  // Single God: lead straight there without an extra tap.
   useEffect(() => {
     if (!autoRedirectSingle || guest) return
     if (gods.length === 1) {
@@ -415,7 +393,6 @@ export function World({
 
   return (
     <div className="wd-page" data-world="true">
-      {/* Short calm head (<= 64px on desktop) */}
       <header className="wd-head">
         <div className="wd-head-left">
           <h1 className="wd-head-title">All Gods</h1>
@@ -446,7 +423,6 @@ export function World({
       </header>
 
       <div className="wd-body">
-        {/* 1. NEEDS YOU — Compact rows on dark ground; gold ONLY on count & action button */}
         {allYou.length > 0 && (
           <section className="wd-sec" aria-label="Needs you across all Gods">
             <div className="wd-sec-head">
@@ -498,7 +474,6 @@ export function World({
           </section>
         )}
 
-        {/* 2. SINCE YOU LEFT — Below Needs you (or first when nothing waits) until explicit "Got it" */}
         <SinceYouLeft
           live={live}
           tasks={tasks}
@@ -507,7 +482,6 @@ export function World({
           onOpenQuest={openQuest}
         />
 
-        {/* 3. GODS DIRECTORY — Accessible list of Gods */}
         <section className="wd-sec" aria-label="Gods directory" ref={directory}>
           <div className="wd-sec-head">
             <span className="wd-sec-label">
@@ -651,7 +625,6 @@ export function World({
           )}
         </section>
 
-        {/* 4. QUIET STRIP OF BEINGS */}
         <div className="wd-lower">
           <section className="wd-sec" aria-label="Agents at work">
             <div className="wd-sec-head">

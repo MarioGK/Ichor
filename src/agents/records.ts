@@ -1,4 +1,3 @@
-/** Engine end hints, owner-say tracking, public projections, legacy synthesis, and store snapshot/save helpers. */
 import { reviewOf, seraphRuns } from "../seraphim.ts"
 import { all, get, saveQuiet } from "../store.ts"
 import type { AgentRole, AgentRun, AgentState, GodTurn, Project, Quest, Run, Task } from "../types.ts"
@@ -15,19 +14,15 @@ import {
   type KeptTurn,
 } from "./types.ts"
 
-// --- Engine hints & owner-say tracking ---
-
 export type EndHint = { state: AgentState; why?: string; at: number }
 export const agentHints = new Map<string, EndHint>()
 export const godHints = new Map<string, EndHint>()
 
-/** Called by quests.ts right before ending/replacing a run when it knows the exact end state and plain reason. */
 export function noteAgentEnd(questId: string, thread: string | undefined, state: AgentState, why?: string) {
   if (!thread) return
   agentHints.set(`${questId}\0${thread}`, { state, why: plainWhy(why), at: Date.now() })
 }
 
-/** Called by god.ts right before ending/clearing a God turn when it knows the exact end state and plain reason. */
 export function noteGodEnd(projectId: string, started: number | undefined, state: AgentState, why?: string) {
   if (!started) return
   godHints.set(`${projectId}\0${started}`, { state, why: plainWhy(why), at: Date.now() })
@@ -42,7 +37,6 @@ export function consumeHint(map: Map<string, EndHint>, key: string): EndHint | u
 
 const inFlightSayIds = new Set<string>()
 
-/** Checks whether an agent.say id has already been accepted (in flight or persisted). */
 export function hasOwnerSayId(questId: string, thread: string, id: string): boolean {
   if (inFlightSayIds.has(`${questId}\0${thread}\0${id}`)) return true
   const q = get("quest", questId)
@@ -61,7 +55,6 @@ export function cancelOwnerSayId(questId: string, thread: string, id: string) {
   inFlightSayIds.delete(`${questId}\0${thread}\0${id}`)
 }
 
-/** Persists the owner-written text hash (for `who: "owner"`) and optional idempotency id on the agent record. */
 export function recordOwnerSay(questId: string, thread: string, cleanText: string, id?: string) {
   if (id) inFlightSayIds.delete(`${questId}\0${thread}\0${id}`)
   const q = get("quest", questId)
@@ -77,8 +70,6 @@ export function recordOwnerSay(questId: string, thread: string, cleanText: strin
   agents[idx] = { ...cur, said, ...(saidIds && { saidIds }) }
   saveQuestAgents(q, agents)
 }
-
-// --- Synthesizing legacy records and cleaning public output ---
 
 export function publicAgent(a: KeptAgent): AgentRun {
   return {
@@ -122,7 +113,6 @@ function inferStateFromRun(r: Run, q: Quest, p?: Project): AgentState {
   return "done"
 }
 
-/** All known agents of a quest in order of start, synthesizing records for legacy quests from before this change. */
 export function agentsOfQuest(q: Quest, tasks = all("task").filter(t => t.quest === q.id)): KeptAgent[] {
   const p = get("project", q.project)
   const byThread = new Map<string, KeptAgent>()
@@ -156,17 +146,13 @@ export function agentsOfQuest(q: Quest, tasks = all("task").filter(t => t.quest 
   return [...byThread.values()].sort((a, b) => a.started - b.started || a.thread.localeCompare(b.thread))
 }
 
-/** Use recorded completions on read only. Transcript capture and owner
- * messages must never write a projected end back to the stored record. */
 export function questActivity(q: Quest) {
   const tasks = all("task").filter(t => t.quest === q.id)
   return agentsOfQuest(q, tasks.map(t => activityTask(q, t)))
 }
 
-/** The God's second thread, for turns with a member's words. */
 export const second = (p: Project): Record<string, Run> => p.memberGod ? { members: p.memberGod } : {}
 
-/** All known God turns of a workspace in order of start, synthesizing from the live runs when there are none. */
 export function turnsOfProject(p: Project): KeptTurn[] {
   const byStarted = new Map<number, KeptTurn>()
   for (const t of (p.godTurns ?? []) as KeptTurn[]) byStarted.set(t.started, t)
@@ -188,8 +174,6 @@ export function turnsOfProject(p: Project): KeptTurn[] {
 
   return [...byStarted.values()].sort((a, b) => a.started - b.started)
 }
-
-// --- Store snapshots and quiet writes ---
 
 export type QuestSnap = {
   state: Quest["state"]
@@ -230,7 +214,6 @@ export function snapProject(p: Project): ProjectSnap {
 
 function trimAgents(agents: KeptAgent[]): KeptAgent[] {
   if (agents.length <= MAX_AGENTS) return agents
-  // Keep running agents and newest ended agents up to MAX_AGENTS.
   const sorted = [...agents].sort((a, b) => a.started - b.started || a.thread.localeCompare(b.thread))
   const out = [...sorted]
   while (out.length > MAX_AGENTS) {
@@ -282,7 +265,6 @@ export function inferEndedState(q: Quest, role: AgentRole, n?: number, since = 0
   const p = get("project", q.project)
   if (p?.archived) return { state: "stopped", why: "The workspace was archived." }
   if (q.state === "stopped") return { state: "stopped", why: "Stopped by the owner." }
-  // Inspect recent events (newest first, within last 10s) for lost/failed cause.
   const now = Date.now()
   for (let i = (q.events?.length ?? 0) - 1; i >= 0; i--) {
     const ev = q.events![i]!

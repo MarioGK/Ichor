@@ -3,7 +3,6 @@ import { createStore, useStore, type StoreApi } from "zustand"
 import { activeAnswer, endAnswer, subscribeAnswer } from "./answer-session.ts"
 import type { LiveStore } from "./live.ts"
 
-/** Background hosts (notifications, uploads, etc.) always read the incoming documents. */
 export const BackgroundLive = createContext(false)
 
 export function answerView(source: StoreApi<LiveStore>) {
@@ -12,12 +11,9 @@ export function answerView(source: StoreApi<LiveStore>) {
     return source.getState()
   })
 
-  // Keep the actual objects and ordering the editor opened on, even across a full hello.
-  // Start has no visible effect. Ending publishes the latest snapshot in one operation.
   subscribeAnswer(() => {
     if (!activeAnswer()) page.setState(source.getState(), true)
     else if (page.getState().snap === source.getState().snap) {
-      // The live store updates snap.task in place for task-only frames.
       page.setState({ snap: { ...page.getState().snap } })
     }
   })
@@ -40,8 +36,6 @@ export function answerView(source: StoreApi<LiveStore>) {
       })
       projectById = new Map(project.map(p => [p.id, p]))
     }
-    // Each hello reconstructs me. Keep the page and chat stream subscribed to the
-    // same person while read positions and delivery watermarks advance in the background.
     const me = next.me?.name === shown.me?.name && next.me?.email === shown.me?.email &&
       next.me?.at === shown.me?.at ? shown.me : next.me
     const { state, outage, wrong, note, store, update } = next
@@ -57,6 +51,5 @@ export function answerView(source: StoreApi<LiveStore>) {
   function useView<T>(selector?: (s: LiveStore) => T) {
     return useStore<StoreApi<LiveStore>, T | LiveStore>(useContext(BackgroundLive) ? source : page, selector ?? ((s: LiveStore) => s))
   }
-  // Imperative reads, writes and subscriptions always target the authoritative store.
   return Object.assign(useView, source)
 }

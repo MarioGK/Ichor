@@ -1,9 +1,7 @@
-/** Shared between the controller and the independent archive verifier. No store or credentials here. */
 import { createHash } from "node:crypto"
 import * as v from "valibot"
 
 export const sha256 = (bytes: string | Uint8Array) => createHash("sha256").update(bytes).digest("hex")
-// Storage may reorder fields. Include array order and distinguish absence from a value.
 export const stamp = (value: unknown) => sha256(JSON.stringify(value, (_, item) =>
   item && typeof item === "object" && !Array.isArray(item)
     ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item))
@@ -20,7 +18,6 @@ const branch = matches(/^ichor\/q[1-9]\d{0,8}-[1-9]\d{0,8}-[a-z0-9]{1,40}$/)
 const name = matches(/^[A-Za-z0-9][A-Za-z0-9._\/-]{0,160}$/)
 const many = <T extends v.GenericSchema>(item: T) => v.pipe(v.array(item), v.minLength(1), v.maxLength(2048))
 export const disk = {
-  // The owner decision covers only this creation and the post-export sleep.
   id: v.literal("a37-f57684"), instance: matches(/^[\w-][\w.:-]{0,199}$/),
   made: v.literal(1798283584884), asleep: v.literal(1798528731368),
 }
@@ -48,8 +45,6 @@ export const review = v.strictObject({
 const approval = v.strictObject({
   format: v.literal(1), target: snapshot,
   history: exportReceipt, encrypted: hash, bundle: v.nullable(hash),
-  // The independent review includes the original sleep, unchanged inventory,
-  // no outstanding writers, other projects and the explicit owner decision.
   review, inventory: hash, source: hash, checkouts: many(v.strictObject({
     ...checkout.entries, saved: v.picklist(["bundle", "origin"]),
   })),
@@ -60,7 +55,6 @@ export function inventoryDigest(input: Omit<Approval, "format" | "target" | "rev
   const { history, encrypted, bundle, checkouts, queue, originTargets, source } = input
   return stamp([history, encrypted, bundle, checkouts, queue, originTargets, source])
 }
-// Parse into schema order before checking the exact bytes even after a store round trip.
 export const approvalDigest = (proof: Approval) => sha256(JSON.stringify(validateApproval(proof)) + "\n")
 export const order = v.variant("action", [
   v.strictObject({ ...disk, action: v.literal("inspect") }),

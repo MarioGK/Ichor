@@ -1,4 +1,3 @@
-/** Add a workspace sheet (shared game kit Sheet, Tip, Button) and first-wish buttons for a new God's hello. */
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import type { Look, NewReply, Repo, ReposReply } from "../add.ts"
 import { workerName, workerRole } from "../server-role.ts"
@@ -18,8 +17,6 @@ import addCss from "./add.css" with { type: "text" }
 
 const MAX_REPO_ROWS = 50
 const DEBOUNCE_MS = 600
-
-// --- Logo preview with contrast plate and zero layout shift ---
 
 function LookLogo({ look, seeLogo, fallbackSeed }: { look?: Look; seeLogo?: string; fallbackSeed: string }) {
   const theme = useTheme()
@@ -71,8 +68,6 @@ function formatSizeKb(kb?: number): string | undefined {
   return kb < 1024 ? `${Math.round(kb)} KB` : `${(kb / 1024).toFixed(1)} MB`
 }
 
-// --- The dialog ---
-
 type LookState =
   | { kind: "idle" }
   | { kind: "looking"; query: string }
@@ -111,12 +106,10 @@ export function AddWorkspace() {
     closeAdd({ restoreFocus: true })
   }, [])
 
-  // Close immediately if a guest somehow reached open state.
   useEffect(() => {
     if (!owner && open) closeAdd({ restoreFocus: false })
   }, [owner, open])
 
-  // Focus the repository field when the shared Sheet opens.
   useEffect(() => {
     if (!open || !owner) return
     inputRef.current?.focus({ preventScroll: true })
@@ -126,7 +119,6 @@ export function AddWorkspace() {
     return () => cancelAnimationFrame(raf)
   }, [open, owner])
 
-  // Fetch /add/repos when opened.
   const loadRepos = useCallback(async () => {
     reposAbortRef.current?.abort()
     const ac = new AbortController()
@@ -147,7 +139,6 @@ export function AddWorkspace() {
     }
   }, [])
 
-  // Look at a repository via POST /add/look.
   const runLook = useCallback(async (raw: string, fresh = false) => {
     const query = raw.trim()
     if (!isOpen || query !== draft.text.trim()) return
@@ -196,7 +187,6 @@ export function AddWorkspace() {
     }
   }, [])
 
-  // On open: load repos, and auto-look if opened with text or a complete draft address.
   useEffect(() => {
     if (!open || !owner) {
       clearTimeout(debounceRef.current)
@@ -219,14 +209,12 @@ export function AddWorkspace() {
     }
   }, [open, owner, lookNowSeq, loadRepos, runLook])
 
-  // Cleanup timers/requests on unmount.
   useEffect(() => () => {
     clearTimeout(debounceRef.current)
     lookAbortRef.current?.abort()
     reposAbortRef.current?.abort()
   }, [])
 
-  // Map existing workspaces by normalized URL for live "Already here" labels.
   const projectByRepoKey = useMemo(() => {
     const m = new Map<string, Project>()
     for (const p of projects) {
@@ -237,7 +225,6 @@ export function AddWorkspace() {
     return m
   }, [projects])
 
-  // Filtered repository list (latest first, capped at MAX_REPO_ROWS).
   const { visibleRepos, extraCount } = useMemo(() => {
     const allRepos = reposState.data?.key ? reposState.data.repos : []
     if (!allRepos.length) return { visibleRepos: [] as Repo[], extraCount: 0 }
@@ -333,7 +320,6 @@ export function AddWorkspace() {
     }
   }
 
-  // Resolve current existing workspace if `look.there` or live documents say it is already here.
   const foundLook = lookState.kind === "found" ? lookState.look : undefined
   const existingHit = useMemo(() => {
     const id = foundLook?.there?.id
@@ -744,8 +730,6 @@ export function AddWorkspace() {
     </p>
   </Sheet>
 }
-
-// --- First wishes under a new workspace's hello message ---
 
 const WISH_COOLDOWN_MS = 1000
 

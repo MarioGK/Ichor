@@ -1,4 +1,3 @@
-/** Files people send: kept at TerraScale Files, or in a folder without it. */
 import { mkdirSync } from "node:fs"
 import { copyFile, link, open, rename, rm, stat } from "node:fs/promises"
 import { kindOfFile } from "./file-kind.ts"
@@ -13,11 +12,8 @@ import { decodeWav } from "./wav.ts"
 export { MOST }
 const dir = `${home}/media`
 mkdirSync(dir, { recursive: true, mode: 0o700 })
-// TerraScale takes no "-" in the name of a bucket.
 const BUCKET = "ichor_media"
 
-/** What a file is, by its first bytes. What a sender calls it only says whether a container holds sound or pictures.
- *  Nothing comes back for what Ichor does not take, such as HTML and SVG. */
 export function sniff(b: Uint8Array, said = ""): string | undefined {
   const has = (at: number, text: string) => Buffer.from(b.subarray(at, at + text.length)).toString("latin1") === text
   const sound = (kind: string) => `${said.startsWith("audio/") ? "audio" : "video"}/${kind}`
@@ -40,7 +36,6 @@ export function sniff(b: Uint8Array, said = ""): string | undefined {
   if (has(0, "%PDF-")) return "application/pdf"
   if (b.some(c => c < 32 && c !== 9 && c !== 10 && c !== 12 && c !== 13 && c !== 27)) return
   let text: string
-  // `stream` forgives a letter that the end of the part cuts in two.
   try { text = new TextDecoder("utf-8", { fatal: true }).decode(b, { stream: true }) } catch { return }
   return /^\s*(<!--[\s\S]*?-->\s*)*<(!doctype|html|head|body|script|svg|\?xml)/i.test(text) ? undefined : "text/plain"
 }
@@ -59,7 +54,6 @@ function bucket() {
 const MAX_PEAKS = 64
 const MAX_SECONDS = 86_400
 
-/** Computes duration in seconds and up to 64 integer waveform peaks (0..100) from WAV bytes. */
 export function wavMetrics(bytes: Uint8Array): { seconds: number; peaks: number[] } | undefined {
   try {
     const { samples, sampleRate } = decodeWav(bytes)
@@ -84,7 +78,6 @@ export function wavMetrics(bytes: Uint8Array): { seconds: number; peaks: number[
   }
 }
 
-/** Parses optional checked `seconds` and comma-separated `peaks` (at most 64 integers 0..100) query values. */
 export function parseAudioQuery(q: URLSearchParams): { seconds?: number; peaks?: number[] } {
   const out: { seconds?: number; peaks?: number[] } = {}
   const rawSec = q.get("seconds")
@@ -144,7 +137,6 @@ async function store(id: string, part: string, size: number, said: string, x: Me
     const put = await (await bucket()).put(id, file, { contentType: type })
     if (!put.ok) { console.error("TerraScale Files took no file:", put.error.code); throw new Error("The file could not be stored. Try again.") }
   } else await rename(part, `${dir}/${id}`)
-  // Decide after the transfer, before consulting a take cache or publishing the document.
   const audio = type.startsWith("audio/")
   const skipVoiceSTT = audio && (x.voiceMode === "audio" ||
     (x.voiceMode !== "later" && deferVoiceSTT(x.project ? get("project", x.project) : undefined)))
@@ -163,7 +155,6 @@ async function store(id: string, part: string, size: number, said: string, x: Me
   }) as Media
 }
 
-/** Only for a closed, locked upload. Keep the resumable path until its receipt is saved. */
 export async function finishAttachment(id: string, path: string, expected: number, said: string, x: Meta): Promise<VoiceMedia> {
   const { size } = await stat(path)
   if (size > ATTACHMENT_MAX_BYTES) throw new TooBig(ATTACHMENT_MAX_BYTES)
@@ -174,7 +165,6 @@ export async function finishAttachment(id: string, path: string, expected: numbe
     return existing
   }
   if (terrascale) return store(id, path, size, said, x)
-  // Stage a second name on the same filesystem for store's atomic rename.
   const stage = `${dir}/${newId()}.part`
   try {
     try {
@@ -187,7 +177,6 @@ export async function finishAttachment(id: string, path: string, expected: numbe
   } finally { await rm(stage, { force: true }) }
 }
 
-/** Takes the body of a request. It goes to a file first, so the size holds and the type is known before anything keeps it. */
 export async function upload(r: Request, x: Meta): Promise<VoiceMedia> {
   if (Number(r.headers.get("content-length") ?? 0) > MOST) throw new TooBig()
   const id = newId(), part = `${dir}/${id}.part`
@@ -204,7 +193,6 @@ export async function upload(r: Request, x: Meta): Promise<VoiceMedia> {
   } finally { await rm(part, { force: true }) }
 }
 
-/** Keeps bytes that Ichor already has, with the same checks and storage as an upload. */
 export async function keep(data: Uint8Array, x: Meta & { type?: string }): Promise<Media> {
   if (data.byteLength > MOST) throw new TooBig()
   const id = newId(), part = `${dir}/${id}.part`
@@ -219,22 +207,18 @@ export async function keep(data: Uint8Array, x: Meta & { type?: string }): Promi
 
 const unavailable = (e: unknown): never => { throw e instanceof MediaUnavailable ? e : new MediaUnavailable() }
 
-/** The bytes from `start` to `end`, both included. */
 async function bytes(m: Media, range?: { start: number; end: number }): Promise<BodyInit | undefined> {
-  // The id may come from the shared documents: it must never lead out of the folder.
   if (!/^\w+$/.test(m.id)) return
   if (terrascale) {
     const b = await bucket().catch(unavailable)
     const r = await b.get(m.id, { ...mediaFilesRead, ...(range && { range }) }).catch(unavailable)
     if (r.ok) return r.data.body ?? undefined
     if (r.error.status !== 404) throw new MediaUnavailable()
-    // What was stored before there was TerraScale is still in the folder.
   }
   const file = Bun.file(`${dir}/${m.id}`)
   if (await file.exists()) return range ? file.slice(range.start, range.end + 1) : file
 }
 
-/** Answers a download. It is sent so that a browser never runs anything in it. */
 export async function serve(m: Media, asked: string | null, download = false): Promise<Response> {
   const part = asked?.match(/^bytes=(\d*)-(\d*)$/)
   let range: { start: number; end: number } | undefined
@@ -253,7 +237,6 @@ export async function serve(m: Media, asked: string | null, download = false): P
     status: range ? 206 : 200,
     headers: {
       "content-type": safeType ? (m.type === "text/plain" ? "text/plain; charset=utf-8" : m.type) : m.type === "application/pdf" ? m.type : "application/octet-stream",
-      // A sandboxed PDF does not open in a browser, so it is saved instead.
       "content-disposition": `${inline ? "inline" : "attachment"}; filename*=UTF-8''${name}`,
       "content-security-policy": "default-src 'none'; img-src 'self'; media-src 'self'; sandbox",
       "x-content-type-options": "nosniff", "accept-ranges": "bytes", "cache-control": "private, max-age=31536000, immutable",
@@ -262,7 +245,6 @@ export async function serve(m: Media, asked: string | null, download = false): P
   })
 }
 
-/** A stored file with its bytes, for what Ichor passes on to agents. */
 export async function read(id: string): Promise<{ doc: Media; bytes: Uint8Array } | undefined> {
   const found = await lookupMedia(id)
   if (found.status === "unavailable") throw new MediaUnavailable()
@@ -277,7 +259,6 @@ export async function read(id: string): Promise<{ doc: Media; bytes: Uint8Array 
     throw new MediaUnavailable()
   }
 }
-/** Removes a stored media document and its bytes. */
 export async function drop(id: string): Promise<void> {
   if (!/^\w+$/.test(id)) return
   remove("media", id)

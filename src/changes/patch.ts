@@ -1,9 +1,5 @@
-/** Unified patch header construction, scrubbing, and byte/line-bounded part pagination. */
-
 import { hasPrivateKey, maybeYield, scrubLine } from "./scrub.ts"
 import { MAX_PART_BYTES, MAX_PART_LINES, type FileEntry } from "./types.ts"
-
-// --- Unified patch building, scrubbing & part pagination ---
 
 const HUNK_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$/
 
@@ -59,11 +55,9 @@ function scrubHeaderLines(lines: string[], entry: FileEntry): string[] {
   return out
 }
 
-/** Filters a multi-file diff (possible when a rename shares a path with a newly created file) to the exact entry. */
 function selectFileDiffLines(rawDiff: string, entry: FileEntry): { lines: string[]; offset: number } {
   const allLines = rawDiff.endsWith("\n") ? rawDiff.slice(0, -1).split("\n") : (rawDiff ? rawDiff.split("\n") : [])
   if (!entry.rawOld) return { lines: allLines, offset: 0 }
-  // Split on `diff --git ` sections and pick the one matching rawOld -> rawPath.
   const starts: number[] = []
   for (let i = 0; i < allLines.length; i++) if (allLines[i]!.startsWith("diff --git ")) starts.push(i)
   if (starts.length <= 1) return { lines: allLines, offset: 0 }
@@ -90,10 +84,6 @@ type HunkBuf = {
   lines: string[]
 }
 
-/**
- * Scrubs raw unified diff output from `git diff` into a standalone valid patch within MAX_PART_LINES and MAX_PART_BYTES.
- * `skip` is the 0-based raw line index where `raw` begins. `startOld`/`startNew` are the line numbers when resuming mid-hunk.
- */
 export async function formatGitPatchPart(
   raw: string,
   entry: FileEntry,
@@ -104,7 +94,6 @@ export async function formatGitPatchPart(
 ): Promise<ParsedPart> {
   if (hasPrivateKey(raw)) return { patch: "", privateKeyFound: true }
 
-  // If server cut by bytes mid-line, drop the partial trailing line (unless there is only 1 giant line).
   let text = raw
   let droppedPartial = false
   if (serverTruncated) {
@@ -113,7 +102,6 @@ export async function formatGitPatchPart(
       text = text.slice(0, lastNl + 1)
       droppedPartial = true
     } else {
-      // Single giant line exceeding SERVER_PATCH_BYTES: keep truncated prefix as 1 line, next advances past it.
       droppedPartial = true
     }
   }
@@ -124,7 +112,6 @@ export async function formatGitPatchPart(
   const lines = selected.lines
   const baseOffset = skip + selected.offset
 
-  // Extract or reconstruct file header.
   let headerLines: string[]
   let idx = 0
   if (skip === 0) {
@@ -134,7 +121,6 @@ export async function formatGitPatchPart(
       idx++
     }
     headerLines = rawHeader.length ? scrubHeaderLines(rawHeader, entry) : buildGitFileHeader(entry)
-    // Pure mode change / empty file / 100% rename / binary diff with no hunks
     if (idx >= lines.length) {
       const patch = headerLines.join("\n") + (headerLines.length ? "\n" : "")
       return { patch, privateKeyFound: false }
@@ -155,14 +141,12 @@ export async function formatGitPatchPart(
   let bodyEmitted = 0
   let stoppedEarly = false
 
-  // Reserve a small cushion so a trailing "\ No newline at end of file" fits with its owning line.
   const NO_NL_RESERVE = 32
 
   for (; idx < lines.length; idx++) {
     if ((idx & 255) === 0) await maybeYield()
     const line = lines[idx]!
 
-    // Stop if another file's diff starts (only possible in unusual edge cases on skip > 0).
     if (line.startsWith("diff --git ")) break
 
     const hm = HUNK_RE.exec(line)
@@ -184,12 +168,10 @@ export async function formatGitPatchPart(
     const scrubbed = sign === "\\" ? line : sign + scrubLine(line.slice(1))
     const lineBytes = Buffer.byteLength(scrubbed) + 1
 
-    // Estimate bytes/lines if we need to open a hunk header now.
     let extraLines = 1
     let extraBytes = lineBytes
     if (!cur) {
       const heading = pendingHunk?.heading ?? ""
-      // Worst-case header width: @@ -9999999,9999999 +9999999,9999999 @@<heading>\n
       extraLines += 1
       extraBytes += 44 + Buffer.byteLength(heading)
     }
@@ -248,7 +230,6 @@ export async function formatGitPatchPart(
   return { patch, next, privateKeyFound: false }
 }
 
-/** Formats an untracked regular text file chunk into a standalone valid unified patch within limits. */
 export async function formatUntrackedPatchPart(
   raw: string,
   entry: FileEntry,
@@ -273,11 +254,10 @@ export async function formatUntrackedPatchPart(
   const lines = text.endsWith("\n") ? text.slice(0, -1).split("\n") : (text ? text.split("\n") : [])
   const headerLines = buildGitFileHeader(entry)
   if (!lines.length && skip === 0) {
-    // Empty newly added file: header only, no hunk.
     return { patch: `${headerLines.join("\n")}\n`, privateKeyFound: false }
   }
 
-  let partLines = headerLines.length + 1 // +1 for @@ header
+  let partLines = headerLines.length + 1
   let partBytes = headerLines.reduce((acc, l) => acc + Buffer.byteLength(l) + 1, 0) + 44
   const startNew = skip + 1
   const outBody: string[] = []

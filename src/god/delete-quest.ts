@@ -15,14 +15,12 @@ function matchesQuestion(q: Quest, ask: Question) {
     && confirmedNumber(ask.parts[0]!.text) === q.n
 }
 
-/** Only a direct, authenticated question submission has a target independent of a chat reply. */
 export function deleteFromAnswer(q: Quest, ask: Question, text: string, actionId: string) {
   if (ask.state !== "open" || ask.kind !== "asked") return
   const words = instruction(text)
   if (!contextual.test(words) && Number(command.exec(words)?.[1]) !== q.n
     && !(confirmation.test(text) && matchesQuestion(q, ask))) return
   const actor = directAnswerActor(actionId, q, ask, text)
-  // A workspace Owner can answer the agent but cannot issue a deletion command.
   if (!actor) return
   if (!currentQuestion(q, ask)) return { ok: false, why: "This confirmation is no longer current." }
   const result = deleteQuest(q.project, q.id, actor)
@@ -61,7 +59,6 @@ function replyTarget(p: Project, m: Message, confirm: boolean) {
   if (q && q.at <= ask.at && (!ask.quest || ask.quest === q.id)) return q
 }
 
-/** A model may classify the request, but cannot supply its target or grant permission. */
 export function consumeDeletion(p: Project, note: Message, proposed: unknown[] = []): boolean {
   p = get("project", p.id) ?? p
   const m = get("message", note.id)
@@ -73,7 +70,6 @@ export function consumeDeletion(p: Project, note: Message, proposed: unknown[] =
   const context = contextual.test(text)
   const target = n ? numbered(p, n) :
     confirm || context ? replyTarget(p, m, confirm) : undefined
-  // A reply to an unrelated question may be a perfectly ordinary answer about a file.
   if (!target && confirm && m.re?.message) {
     const ask = get("message", m.re.message)
     if (!proposed.length && ask?.asks && !confirmedNumber(ask.text) && !ask.question) return false

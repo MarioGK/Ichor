@@ -5,8 +5,6 @@ type Check = () => Promise<boolean>
 export type Verify = (collection: string, id: string, current: () => boolean,
   take: (data: Record<string, unknown>) => void, forget: () => void) => void
 
-/** Events without a revision need a fresh read. Keep the stream moving, bound
- * concurrent reads and remember at most one follow-up per in-flight key. */
 function verification(db: DatabaseClient, refresh: () => void, removed: (key: string) => void): Verify {
   const waiting = new Map<string, Check>()
   const running = new Set<string>()
@@ -47,14 +45,11 @@ function verification(db: DatabaseClient, refresh: () => void, removed: (key: st
   }
 }
 
-/** Start listening during setup. Only a snapshot begun after the connection
- * opens covers its gap. A late open or reconnect always requests another pass. */
 export async function startSync(db: DatabaseClient, setup: () => Promise<void>, load: (removed: ReadonlySet<string>) => Promise<void>,
   receive: (event: CollectionChangeEvent<Record<string, unknown>>, verify: Verify) => void) {
   const controller = new AbortController()
   const ready = Promise.withResolvers<void>()
   let snapshotStarted = false, requested = false, refreshing = false
-  // An old snapshot page must never restore a deletion confirmed mid-scan.
   let removed: Set<string> | undefined
   function refresh() {
     requested = true

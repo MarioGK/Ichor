@@ -12,7 +12,6 @@ import type { Message, Quest, User } from "./types.ts"
 
 type Target = Omit<InboxSnooze, "trigger">
 
-// Resolve against current documents, including replies outside the page's chat window.
 function answerable(me: Me, { project, key, at }: Target, chats: Map<string, Need[]>) {
   const p = get("project", project)
   if (!p || p.archived || projectRole(me, project) !== "owner") return false
@@ -40,7 +39,6 @@ function answerable(me: Me, { project, key, at }: Target, chats: Map<string, Nee
   if (!item || item.at !== at || item.state !== "open" || item.repeat) return false
   const card = get("message", "ask-" + item.id)
   if (card && !questionCard(card, q, item)) return false
-  // Project Owners see the same open prompts after the current grant check above.
   return openNeeds({ projects: [p], users: [], quests: [q], messages: [] })
     .find(n => n.question === item.id && n.key === key && n.at === at)
 }
@@ -49,7 +47,6 @@ function linked(me: Me, need: Need, questId: string) {
   const target = get("quest", questId)
   if (!target || target.project !== need.project) return false
   const quests = all("quest").filter(q => q.project === need.project)
-  // Limit expensive member projections to the request, originating notes and direct references.
   const card = need.message ?? "ask-" + need.question
   const notes = new Set(need.quest ? get("quest", need.quest)?.notes : [])
   const messages = new Set<Message>()
@@ -92,8 +89,6 @@ export function personalSnoozes(me: Me, user: User, now = Date.now()): Pick<User
   return { inboxSnoozes: records.filter(r => active(actor, r, now, chats)) }
 }
 
-// A stopped quest can be retried and access can return while every device is offline.
-// Retire the stored link on the first invalidation, leaving time reminders untouched.
 export function reconcileQuestSnoozes() {
   for (const user of all("user")) {
     const records = user.inboxSnoozes

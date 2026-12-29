@@ -6,7 +6,6 @@ export const PROMISE_SHAPE = '"promises":[{"quote":"","proof":[]}]'
 
 type Range = NonNullable<NonNullable<Quest["asked"]>[number]["promises"]>[number]
 
-/** indexOf and slice both count UTF-16 code units in the trimmed numbered wish. */
 export function promiseRanges(text: string, raw: unknown, known: Set<string>): Range[] {
   const unproven = [{ start: 0, end: text.length, proofs: [] }]
   if (!Array.isArray(raw) || !raw.length || raw.length > text.length) return unproven
@@ -22,7 +21,6 @@ export function promiseRanges(text: string, raw: unknown, known: Set<string>): R
     const quote = item?.quote
     if (typeof quote !== "string" || !quote.trim()) continue
     const start = text.indexOf(quote)
-    // Even a second occurrence before the cursor makes the attribution ambiguous.
     if (start < 0 || text.indexOf(quote, start + 1) !== -1) continue
     if (start < cursor) return unproven
     gap(start)

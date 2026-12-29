@@ -1,4 +1,3 @@
-/** Add-workspace draft and history state shared before the sheet is loaded. */
 import { hide } from "../secret.ts"
 import type { Project } from "../types.ts"
 import { holds } from "./live.ts"
@@ -66,16 +65,12 @@ function saveDraftStorage(d: AddDraft) {
   } catch {}
 }
 
-// --- Client-side address helpers (shared with search.tsx) ---
-
 const OWNER_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/
 const REPO_RE = /^[A-Za-z0-9._-]{1,100}$/
 
-/** Recognizes a complete repository address or owner/name and returns a short display label. */
 export function parseRepoInput(raw: string): { text: string; label: string } | undefined {
   const s = raw.trim()
   if (!s || s.length > 500 || /[\x00-\x1f\x7f\s'"]/.test(s) || s.startsWith("-")) return
-  // Short form: owner/name
   if (!s.includes("://") && !s.includes("@") && !s.includes(":")) {
     const clean = s.replace(/\/+$/, "")
     const parts = clean.split("/")
@@ -91,7 +86,6 @@ export function parseRepoInput(raw: string): { text: string; label: string } | u
     }
     return
   }
-  // SCP-style SSH: git@host:path
   if (!s.includes("://") && s.includes("@")) {
     const m = /^[^/@:\s]+@([A-Za-z0-9.-]+):([^\s'"]+)$/.exec(s)
     if (!m) return
@@ -106,7 +100,6 @@ export function parseRepoInput(raw: string): { text: string; label: string } | u
     }
     return { text: s, label: path.replace(/\.git$/i, "") }
   }
-  // URL form: https://... or ssh://...
   let u: URL
   try { u = new URL(s) } catch { return }
   const proto = u.protocol.toLowerCase()
@@ -125,7 +118,6 @@ export function parseRepoInput(raw: string): { text: string; label: string } | u
   return { text: s, label: cleanPath || host }
 }
 
-/** Normalizes a repo URL to match existing workspaces client-side. */
 export function normRepoKey(raw?: string): string {
   if (!raw) return ""
   const s = raw.trim().replace(/\/+$/, "").replace(/\.git$/i, "")
@@ -133,8 +125,6 @@ export function normRepoKey(raw?: string): string {
   if (parsed && parsed.label.includes("/") && /github\.com/i.test(raw)) return `github.com/${parsed.label.toLowerCase()}`
   return s.replace(/^(?:https?:\/\/|ssh:\/\/)/i, "").replace(/^[^@]+@/, "").replace(":", "/").toLowerCase()
 }
-
-// --- Shared open/close & draft state outside React (as in search.tsx) ---
 
 export let isOpen = false
 export let draft: AddDraft = loadDraft()
@@ -219,8 +209,6 @@ export function closeAdd(opts: { fromPopstate?: boolean; keepHistory?: boolean; 
   const ownEntry = pushedHistory && !opts.fromPopstate
   const shouldBack = ownEntry && !opts.keepHistory
   if (ownEntry && opts.keepHistory) {
-    // A replacement navigation preserves unrelated history state. Retire
-    // only this sheet's marker, including when opening the current workspace.
     try {
       if (history.state?.ichorAdd) {
         const state = { ...history.state }
@@ -239,5 +227,4 @@ export function closeAdd(opts: { fromPopstate?: boolean; keepHistory?: boolean; 
   }
 }
 
-// Browser Back closes the sheet even if its module is still loading.
 const onAddBack = () => closeAdd({ fromPopstate: true })

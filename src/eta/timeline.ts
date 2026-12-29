@@ -1,4 +1,3 @@
-/** Working-time timeline and cached single-pass fact extraction for delivered quests. */
 import { inferCause } from "../history.ts"
 import type { Happened, Quest, Run, Task, WaitCause } from "../types.ts"
 import {
@@ -9,8 +8,6 @@ import {
   type QuestFacts,
   type TimelineSeg,
 } from "./types.ts"
-
-// --- Working-time timeline (excludes owner, model limit, and quest waits; includes server waits and getting ready) ---
 
 function isSortedEvents(ev: readonly Happened[]): boolean {
   for (let i = 1; i < ev.length; i++) if (ev[i]!.at < ev[i - 1]!.at) return false
@@ -253,7 +250,6 @@ function nonWorkMsInRange(segs: readonly TimelineSeg[], from: number, to: number
   return sum
 }
 
-/** Working time (ms) of a quest between `from` and `to`, excluding owner, limit, and quest waits. */
 export function workingMs(
   q: Pick<Quest, "at" | "ended" | "state" | "before" | "pushed" | "events">,
   tasks: readonly Task[],
@@ -264,7 +260,6 @@ export function workingMs(
   return workMsInRange(segs, from, to)
 }
 
-/** Non-working wait time (ms) of a quest between `from` and `to` (owner, model limit, quest waits). */
 export function nonWorkingMs(
   q: Pick<Quest, "at" | "ended" | "state" | "before" | "pushed" | "events">,
   tasks: readonly Task[],
@@ -274,8 +269,6 @@ export function nonWorkingMs(
   const segs = buildWorkTimeline(q, tasks, Math.max(q.at, to))
   return nonWorkMsInRange(segs, from, to)
 }
-
-// --- Cached single-pass extraction of delivered quest facts ---
 
 const factsCache = new WeakMap<Quest, { tasksLen: number; evLen: number; facts: QuestFacts }>()
 
@@ -414,7 +407,6 @@ export function extractFacts(q: Quest, qt: readonly Task[]): QuestFacts {
   }
   closeAll(end)
 
-  // Supplement runs from stored doc runs when events were absent or partial.
   const addDocRun = (who: FastRun["who"], r: Run | undefined, n?: number) => {
     if (!r) return
     const matched = runs.some(x =>

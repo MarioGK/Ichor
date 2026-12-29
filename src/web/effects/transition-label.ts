@@ -8,7 +8,6 @@ const fallback: Partial<Record<MomentName, string>> = {
   stuck: "Stuck", delivered: "Delivered", live: "Delivered", task: "Done", vein: "Done",
 }
 
-/** Old snapshots and catalogue samples have no quest to consult at playback. */
 export function transitionLabel(d: MomentDetail): string | undefined {
   if (d.stateLabel) return d.stateLabel
   if (d.name === "asks") {
@@ -43,7 +42,6 @@ const question = destination("asks", "Question requested", "An answer is needed 
 const failedCheck = destination("stuck", "Broken", "A check failed.")
 const waiting = destination("stuck", "Waiting", "Work can continue when the wait ends.")
 
-// A failed check can remain attached to a later retry. Announce the new result once.
 function newFailure(old: Quest | Task, now: Quest | Task) {
   return now.proofs?.some(p => p.state === "bad" && !old.proofs?.some(x => x.id === p.id && x.state === "bad"))
 }
@@ -81,17 +79,14 @@ function promptState(kind: string | undefined) {
 }
 
 export function currentDestination(q: Quest, captured?: string) {
-  // A question that was already open does not replace a later state change.
   const prompt = showsPrompts(q) && shownQuestions(q).find(x => promptState(x.kind).stateLabel === captured)
   if (prompt) return promptState(prompt.kind)
   const state = questState(q)
-  // Retain a newly failed check, without reviving old failures on a retry.
   if (captured === failedCheck.stateLabel && (state === stages.working || state === stages.judging)
     && q.proofs?.some(p => p.state === "bad")) return failedCheck
   return state
 }
 
-/** Compare visible requests by identity, so editing or closing one never reopens another. */
 export function questTransition(old: Quest, q: Quest) {
   const before = shownQuestions(old), after = showsPrompts(q) ? shownQuestions(q) : []
   const added = after.find(x => !before.some(y => y.id === x.id))

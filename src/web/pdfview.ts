@@ -1,10 +1,3 @@
-/**
- * Lazy pdf.js loader and canvas renderer for the browser viewer.
- *
- * The import URL is built at runtime from `PDF_PATH` so `Bun.build` never bundles pdf.js.
- * Runs strictly under Ichor's CSP: `useWasm: false`, `isEvalSupported: false`, `enableXfa: false`,
- * and `AnnotationMode.DISABLE` (no links, forms, or PDF scripts).
- */
 import { PDF_PATH } from "../kinds.ts"
 
 export type PdfErrorKind = "password" | "damaged" | "not_found" | "rate_limit" | "server" | "offline" | "other"
@@ -55,7 +48,6 @@ function pdfBaseUrl(): string {
   return new URL(p, location.href).href
 }
 
-/** Dynamically imports pdf.js at runtime from `PDF_PATH` without letting a bundler pull it in. */
 async function loadPdfJs(): Promise<PdfJsModule> {
   if (!pdfjsPromise) {
     const base = pdfBaseUrl()
@@ -63,8 +55,7 @@ async function loadPdfJs(): Promise<PdfJsModule> {
     const workerFile = ["pdf", "worker", "min", "mjs"].join(".")
     const entryUrl = `${base}${entryFile}`
     const workerUrl = `${base}${workerFile}`
-    // Indirection prevents static bundler analysis from resolving pdfjs-dist into the main bundle.
-    const runtimeImport = (url: string) => import(/* @vite-ignore */ url) as Promise<PdfJsModule>
+    const runtimeImport = (url: string) => import( url) as Promise<PdfJsModule>
     pdfjsPromise = runtimeImport(entryUrl).then(mod => {
       mod.GlobalWorkerOptions.workerSrc = workerUrl
       return mod
@@ -117,10 +108,6 @@ export type PdfSession = {
   destroy(): void
 }
 
-/**
- * Opens a PDF at `url` using pdf.js loaded lazily from `PDF_PATH`.
- * Aborting `signal` immediately destroys the loading task and any opened document.
- */
 export async function openPdfDocument(url: string, signal: AbortSignal): Promise<PdfSession> {
   let pdfjs: PdfJsModule
   try {
@@ -196,18 +183,15 @@ export async function openPdfDocument(url: string, signal: AbortSignal): Promise
   }
 }
 
-// Keep individual canvases within safe iOS Safari memory bounds while staying crisp on Retina screens.
-const MAX_CANVAS_PIXELS = 4_194_304 // 4 MP (~16 MB RGBA)
+const MAX_CANVAS_PIXELS = 4_194_304
 const MAX_CANVAS_DIM = 4096
 
-/** Frees GPU/backing memory of a PDF canvas (explicitly needed on iOS Safari). */
 export function freeCanvas(canvas: HTMLCanvasElement | null | undefined): void {
   if (!canvas) return
   if (canvas.width !== 0) canvas.width = 0
   if (canvas.height !== 0) canvas.height = 0
 }
 
-/** Renders one PDF page sharply onto `canvas` at `cssWidth` pixels wide. */
 export async function renderPdfPage(
   session: PdfSession,
   pageNumber: number,
@@ -239,7 +223,6 @@ export async function renderPdfPage(
   const ctx = canvas.getContext("2d", { alpha: false })
   if (!ctx) return undefined
 
-  // Paint white paper ground before pdf.js draws content.
   ctx.fillStyle = "#ffffff"
   ctx.fillRect(0, 0, pixelW, pixelH)
 
@@ -274,7 +257,6 @@ export async function renderPdfPage(
   }
 }
 
-/** Computes which PDF pages should stay rendered around the visible viewport. */
 export function activePdfPages(
   tops: readonly number[],
   heights: readonly number[],
@@ -298,7 +280,6 @@ export function activePdfPages(
     }
   }
   if (first === -1) {
-    // Fallback to nearest page to scrollTop.
     let closest = 0
     let bestDist = Infinity
     for (let i = 0; i < n; i++) {
@@ -309,7 +290,6 @@ export function activePdfPages(
     last = closest
   }
 
-  // Always include visible pages first, then expand by 1 page above and below up to maxActive.
   for (let i = first; i <= last && out.size < maxActive; i++) out.add(i + 1)
   if (last + 1 < n && out.size < maxActive) out.add(last + 2)
   if (first - 1 >= 0 && out.size < maxActive) out.add(first)

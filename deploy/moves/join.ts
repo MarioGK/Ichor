@@ -1,9 +1,3 @@
-/**
- * `git merge`, also when one side was split into smaller files and the other one not yet: bun join.ts COMMIT [-m "message"]
- * The side without the split, and what both sides came from, are brought into the new shape first. Then Git joins line by line as always.
- * It ends like `git merge`: 0 joined and committed, 1 clashes stand in the files (git merge --abort takes it back), 2 nothing was done.
- * With --look A B it changes nothing and says what would clash.
- */
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -18,7 +12,6 @@ export const git = (args: string[], x: { input?: string; env?: Record<string, st
   return said
 }
 const line = (args: string[], x?: Parameters<typeof git>[1]) => git(args, x).out.trim()
-/** Many files at once: "commit:path" → text, and nothing for those that are not there. */
 function texts(names: string[]): Map<string, string> {
   const r = Bun.spawnSync(["git", "cat-file", "--batch"], { stdin: Buffer.from(names.map(n => `${n}\n`).join("")), stdout: "pipe", stderr: "ignore" }).stdout, got = new Map<string, string>()
   let at = 0
@@ -29,7 +22,6 @@ function texts(names: string[]): Map<string, string> {
   }
   return got
 }
-/** Puts new texts into a tree. */
 function withFiles(tree: string, files: Map<string, string>, mode: (path: string) => string = () => "100644"): string {
   if (!files.size) return tree
   const dir = mkdtempSync(join(tmpdir(), "ichor-shape-")), env = { GIT_INDEX_FILE: join(dir, "index") }, list = [...files]
@@ -41,7 +33,6 @@ function withFiles(tree: string, files: Map<string, string>, mode: (path: string
     return line(["write-tree"], { env })
   } finally { rmSync(dir, { recursive: true, force: true }) }
 }
-/** Nobody sees these commits, and the same input must give the same one. */
 const WHO = { GIT_AUTHOR_NAME: "Ichor", GIT_AUTHOR_EMAIL: "ichor@localhost", GIT_AUTHOR_DATE: "1700000000 +0000", GIT_COMMITTER_NAME: "Ichor", GIT_COMMITTER_EMAIL: "ichor@localhost", GIT_COMMITTER_DATE: "1700000000 +0000" }
 const treeOf = (ref: string) => line(["rev-parse", `${ref}^{tree}`])
 function commitOf(tree: string, message: string, parents: string[] = [], at?: number): string {
@@ -55,7 +46,6 @@ function commitOf(tree: string, message: string, parents: string[] = [], at?: nu
 }
 const emptyCommit = () => commitOf(line(["mktree"], { input: "" }), "Empty", [], 1700000000)
 
-/** Three-way merge without `--merge-base`: deterministic unreferenced commits share the chosen base as parent. */
 function merge3(base: string, ours: string, theirs: string): Said {
   const from = commitOf(treeOf(base), "Merge base", [], 1700000000)
   const left = commitOf(treeOf(ours), "Ours", [from], 1700000001)
@@ -75,9 +65,7 @@ function keepAt(): string | undefined {
   return keep
 }
 
-/** The same version in the new shape, as a commit that only this join sees. */
 export async function reshape(commit: string, moves: { name: string; move: Move }[]): Promise<string> {
-  // What it gave before is kept for all who join on this server: the same version is asked for again and again. Other scripts, another folder.
   const kept = keepAt(), at = kept && join(kept, `${commit}-${moves.map(m => m.name).join("+")}`)
   if (at && existsSync(at)) { const was = readFileSync(at, "utf8").trim(); if (was && !git(["cat-file", "-e", was], { ok: [0, 1, 128] }).code) return was }
   const ts = await typescript(), now = new Map<string, string>()
@@ -90,7 +78,6 @@ export async function reshape(commit: string, moves: { name: string; move: Move 
   return made
 }
 
-/** What both came from. Two that joined each other more than once have several; Git makes one of them, and so do we, in the new shape already. */
 async function origin(a: string, b: string, shaped: (commit: string) => Promise<string>, memo = new Map<string, string | undefined>()): Promise<string | undefined> {
   const key = `${a} ${b}`
   if (memo.has(key)) return memo.get(key)
@@ -108,7 +95,7 @@ async function origin(a: string, b: string, shaped: (commit: string) => Promise<
   return one
 }
 
-export type Result = { clean: boolean; tree: string; /** "mode object stage\tpath" of what clashes. */ stages: string[]; files: string[] }
+export type Result = { clean: boolean; tree: string;  stages: string[]; files: string[] }
 export async function look(ours: string, theirs: string, load: (name: string) => Promise<Move>): Promise<Result> {
   const mine = doneIn(ours), its = doneIn(theirs), names = [...new Set([...mine, ...its])].sort()
   let sides = [ours, theirs], from: string | undefined, split: string[] = []
@@ -122,7 +109,6 @@ export async function look(ours: string, theirs: string, load: (name: string) =>
     from = await origin(ours, theirs, shaped)
     if (!from) throw new Error("These two have nothing in common.")
     sides = [await shaped(ours), await shaped(theirs)]
-    // Where main puts things now, and where the old side's things went.
     for (const [c, now] of known) if (c !== now) split.push(...git(["diff", "--name-only", c, now]).out.split("\n").filter(Boolean))
   }
   const r = from
@@ -134,7 +120,6 @@ export async function look(ours: string, theirs: string, load: (name: string) =>
 }
 const pathOf = (stage: string) => stage.slice(stage.indexOf("\t") + 1)
 
-/** Puts the import lines right in what was split and where they clash, and leaves every real clash for the one who joins. */
 function settle(tree: string, stages: string[], versions: [string, string, string], split: string[]): Result {
   const paths = [...new Set([...split, ...stages.map(pathOf)])].filter(p => /\.tsx?$/.test(p)), at = [tree, ...versions]
   const all = texts(paths.flatMap(p => at.map(v => `${v}:${p}`))), changed = new Map<string, string>(), right = new Set<string>()
@@ -154,7 +139,6 @@ function settle(tree: string, stages: string[], versions: [string, string, strin
   return { clean: !left.length, tree, stages: left, files: [...new Set(left.map(pathOf))] }
 }
 
-/** The moves lie beside this file: the caller takes the whole folder from main. */
 export const beside = async (name: string): Promise<Move> => (await import(join(import.meta.dir, `${name}.ts`))).move
 
 if (import.meta.main) {
@@ -162,7 +146,6 @@ if (import.meta.main) {
   try {
     if (args[0] === "--undo-range") {
       const [main, from, tip] = args.slice(1).map(ref => line(["rev-parse", `${ref}^{commit}`])) as [string, string, string]
-      // Only carry a change across later splits. Never erase a split made by the quest itself.
       const had = doneIn(from), after = doneIn(tip)
       if (had.join() !== after.join()) throw new Error("The quest itself changed the file layout.")
       const moves = await Promise.all(doneIn(main).filter(name => !had.includes(name)).map(async name => ({ name, move: await beside(name) })))
@@ -177,7 +160,6 @@ if (import.meta.main) {
     const m = args.indexOf("-m"), what = args.find((a, i) => !a.startsWith("-") && i !== m + 1 || i === 0)!
     const theirs = line(["rev-parse", `${what}^{commit}`]), ours = line(["rev-parse", "HEAD"]), message = m >= 0 ? args[m + 1]! : `Merge ${what}`
     if (git(["merge-base", "--is-ancestor", theirs, ours], { ok: [0, 1] }).code === 0) { console.log("Already up to date."); process.exit(0) }
-    // Nothing of its own: it only moves forward, as with git merge.
     if (git(["merge-base", "--is-ancestor", ours, theirs], { ok: [0, 1] }).code === 0) { git(["merge", "-q", "--ff-only", theirs]); console.log(`Forward to ${what}.`); process.exit(0) }
     if (git(["status", "--porcelain", "--untracked-files=no"]).out.trim()) throw new Error("Commit your own changes first.")
     const r = await look(ours, theirs, beside)
@@ -188,7 +170,6 @@ if (import.meta.main) {
       console.log(`Joined ${what}.`)
       process.exit(0)
     }
-    // Leave it as `git merge` would: both sides in the files, the clash in the index, and the next commit is the join.
     git(["update-index", "--index-info"], { input: r.files.map(f => `0 ${"0".repeat(ours.length)}\t${f}\n`).join("") + r.stages.map(s => `${s}\n`).join("") })
     writeFileSync(line(["rev-parse", "--git-path", "MERGE_HEAD"]), `${theirs}\n`)
     writeFileSync(line(["rev-parse", "--git-path", "MERGE_MSG"]), `${message}\n`)

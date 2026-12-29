@@ -1,4 +1,3 @@
-/** Live 2.5s coalesced transcript cache and HTTP route GET /agents/quest/<id>[/<thread>] and /agents/god/<id>[/<started>]. */
 import type { Me } from "../auth.ts"
 import { compressResponse } from "../http-compress.ts"
 import { automationPaused, get, newId } from "../store.ts"
@@ -30,8 +29,6 @@ import {
   type StoredTranscript,
 } from "./types.ts"
 
-// --- Live 2.5s rate-limited fetch cache (bounded LRU so nothing big stays in memory) ---
-
 type LiveResult = {
   transcript?: StoredTranscript
   gone?: string
@@ -61,7 +58,6 @@ function evictLiveCache(now = Date.now()) {
   }
 }
 
-/** Drops cached live fetch for a thread (called after `agent.say`). */
 export function invalidateLive(server: string, thread: string) {
   for (const key of [...liveCache.keys()]) {
     if (key.startsWith(`${server}\0${thread}\0`)) liveCache.delete(key)
@@ -97,15 +93,12 @@ async function fetchLiveCoalesced(
   return p
 }
 
-// --- HTTP route helpers ---
-
 const NO_STORE = { "cache-control": "no-store" }
 const IMMUTABLE_PRIVATE = { "cache-control": "private, max-age=31536000, immutable" }
 const jsonRes = (data: unknown, status = 200, headers: Record<string, string> = NO_STORE) =>
   Response.json(data, { status, headers })
 const missingRes = () => jsonRes({ wrong: "Nothing here." }, 404)
 
-/** Only resolve a worker from an authorized record. Never wake a rental for a read. */
 async function fullPage(project: string, record: AgentRun | GodTurn, sp: URLSearchParams, before?: number) {
   const tree = sp.has("tree")
   const allowed = tree ? ["tree", "activity", "have"] : ["full", "tools", "before", "child", "have"]
@@ -149,7 +142,6 @@ function buildPage(
   const question = transcript?.question
   const headers = opts.immutable ? IMMUTABLE_PRIVATE : NO_STORE
 
-  // Part fetch for a single long message: ?message=<i>&part=<n>
   if (opts.message !== undefined) {
     if (!Number.isInteger(opts.message) || opts.message < 0 || opts.message >= total) return missingRes()
     const partIdx = opts.part ?? 0
@@ -168,10 +160,8 @@ function buildPage(
     }, 200, headers)
   }
 
-  // Paginated message window: at most 60 messages and 300 KB.
   const endIdx = opts.before !== undefined ? Math.max(0, Math.min(opts.before, total)) : total
   const reversed: PageMessage[] = []
-  // Reserve headroom for JSON wrapper + agent metadata.
   let bytes = utf8Len(JSON.stringify(agent)) + 512
   for (let i = endIdx - 1; i >= 0 && reversed.length < PAGE_MESSAGES; i--) {
     const m = list[i]!
@@ -189,7 +179,6 @@ function buildPage(
     }
     let itemBytes = utf8Len(JSON.stringify(item)) + 2
     if (reversed.length > 0 && bytes + itemBytes > PAGE_BYTES) break
-    // If even a single message exceeds PAGE_BYTES, shrink its inline text to fit.
     if (reversed.length === 0 && bytes + itemBytes > PAGE_BYTES && text.length > 1_000) {
       const budget = Math.max(1_000, PAGE_BYTES - bytes - (m.result ? utf8Len(JSON.stringify(m.result)) : 0) - 512)
       text = trimMessageText(text, budget).text
@@ -273,7 +262,6 @@ async function loadQuestTranscript(q: Quest, agent: KeptAgent): Promise<LiveResu
     })
   }
 
-  // Ended agent: read from kept copy first.
   const kept = await readTranscriptFile(agent.transcript)
   if (kept) {
     if (!s) return { transcript: kept, live: false, gone: "The agent's server is gone; showing what Ichor saved." }
@@ -281,7 +269,6 @@ async function loadQuestTranscript(q: Quest, agent: KeptAgent): Promise<LiveResu
     return { transcript: kept, live: false }
   }
 
-  // No kept copy yet (e.g., quest from before this change, or capture still pending): try fetching if server exists.
   if (!s) return { live: false, gone: "The agent's server is gone." }
   return fetchLiveCoalesced(`${agent.server}\0${agent.thread}\0q`, async () => {
     const res = await t3.fetchMessages(s, agent.thread)
@@ -292,7 +279,6 @@ async function loadQuestTranscript(q: Quest, agent: KeptAgent): Promise<LiveResu
       }
     }
     const { transcript } = await buildTranscript(res.data, { isGod: false, ownerHashes, reduced: res.reduced })
-    // Cache the fetched transcript for future opens.
     const id = agent.transcript ?? newId()
     await writeTranscriptFile(id, transcript).catch(() => {})
     const curQ = get("quest", q.id)
@@ -384,13 +370,12 @@ function decodeSegment(raw: string): string | undefined {
   } catch { return undefined }
 }
 
-/** HTTP handler for `/agents/*`. GET only, session required (checked in main.ts), owner only (404 for guests/missing). */
 export async function agentsRoute(r: Request, url: URL, me: Me): Promise<Response> {
   if (r.method !== "GET") return missingRes()
   if (!me.owner) return missingRes()
   if (url.pathname === "/agents/overview/current") return jsonRes(agentOverview(me))
 
-  const parts = url.pathname.split("/").slice(1) // ["agents", kind, id, sub?]
+  const parts = url.pathname.split("/").slice(1)
   if (parts[0] !== "agents" || parts.length < 3 || parts.length > 4) return missingRes()
   const kind = parts[1]
   const id = decodeSegment(parts[2]!)
@@ -413,7 +398,6 @@ export async function agentsRoute(r: Request, url: URL, me: Me): Promise<Respons
     if (sub === undefined) {
       return compressResponse(r, jsonRes({ agents: list.map(publicAgent) }))
     }
-    // The thread must be in the records of exactly this quest.
     const found = list.find(a => a.thread === sub)
     if (!found) return missingRes()
     if (sp.has("full") || sp.has("tree") || sp.has("child")) return compressResponse(r, await fullPage(q.project, found, sp, before))

@@ -10,8 +10,6 @@ import { requireAdmin } from "./input.ts"
 import { originalAdminText } from "./intake.ts"
 import type { IchorCall, IchorReply } from "./mcp-contract.ts"
 
-// Even a permissive SDK host cannot reinterpret a policy request as a
-// one-off setting change or Undo.
 export function policySubmission(binding: AdminBinding) {
   return adminSubmission(binding)?.ids.some(id => {
     const note = get("message", id)
@@ -27,8 +25,6 @@ export async function callPolicy(binding: AdminBinding, call: IchorCall): Promis
     originalAdminText(note) === note.text &&
     isDeepStrictEqual(call, policyCall(note.text)))
   const project = c.project.id
-  // The accepted submission survives a transport retry. Neither a tool-call
-  // id nor a freshly allocated connection can create a second draft.
   const requestId = sha(JSON.stringify(["god-policy", c.me.id, project, note.id]))
   const draft = call.name === "ichor_execute" && call.arguments.policyDraft
   const info = explain(c, "control.policy.inspect")

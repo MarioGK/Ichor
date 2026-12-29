@@ -1,7 +1,3 @@
-/**
- * Artist A pack: 36 hand-forged Quest Subjects (loaded lazily by `ensureSubjects()` so the first page stays light).
- * Follows docs/sigils/grammar.md strictly: 64x64 grid, 12..52 mass, <= 6 paths, <= 0.6 KB, hard upper-left light.
- */
 import type { SubjectPiece } from "./subjects.ts"
 
 export type SubjectAId =
@@ -17,7 +13,6 @@ export type SubjectAId =
   | "compass" | "road" | "port"
 
 export const SUBJECTS_A: Record<SubjectAId, SubjectPiece<SubjectAId>> = {
-  // ── Pages & Layout (4) ─────────────────────────────────────────────────────
   panel: {
     id: "panel",
     form: "flat",
@@ -66,7 +61,6 @@ export const SUBJECTS_A: Record<SubjectAId, SubjectPiece<SubjectAId>> = {
     },
   },
 
-  // ── Words & Knowledge (1) ──────────────────────────────────────────────────
   sign: {
     id: "sign",
     form: "standing",
@@ -80,7 +74,6 @@ export const SUBJECTS_A: Record<SubjectAId, SubjectPiece<SubjectAId>> = {
     sockets: { heart: [32, 29], crown: [32, 11], flankL: [14, 36], flankR: [50, 22], base: [32, 52], span: [20, 20.5], cutAngle: -28 },
   },
 
-  // ── Sound & Voice (5) ──────────────────────────────────────────────────────
   ear: {
     id: "ear",
     form: "round",
@@ -92,7 +85,6 @@ export const SUBJECTS_A: Record<SubjectAId, SubjectPiece<SubjectAId>> = {
     sockets: { heart: [32, 31], crown: [33, 11], flankL: [16, 28], flankR: [48, 30], base: [29, 52], span: [16, 20.5], cutAngle: -35 },
   },
   horn: {
-    // Coiled gothic bugle / war-trumpet: left mouthpiece, straight conical tube, dramatic flared right bell, lower forged coil loop
     id: "horn",
     form: "open",
     facets: [
@@ -114,7 +106,6 @@ export const SUBJECTS_A: Record<SubjectAId, SubjectPiece<SubjectAId>> = {
     sockets: { heart: [32, 34], crown: [32, 14], flankL: [13, 33], flankR: [51, 33], base: [32, 50], span: [20, 18], cutAngle: -28 },
   },
   mute: {
-    // Forged speaker-horn + bold crisp X beside its mouth (never a slash over the cone, so distinct from `sever`)
     id: "mute",
     form: "open",
     facets: [
@@ -125,7 +116,6 @@ export const SUBJECTS_A: Record<SubjectAId, SubjectPiece<SubjectAId>> = {
     sockets: { heart: [26, 32], crown: [30, 15], flankL: [12, 32], flankR: [52, 32], base: [30, 49], span: [20.5, 17], cutAngle: -30 },
   },
   wave: {
-    // Five sharp diamond-tipped vertical audio waveform bars
     id: "wave",
     form: "open",
     facets: [
@@ -138,7 +128,6 @@ export const SUBJECTS_A: Record<SubjectAId, SubjectPiece<SubjectAId>> = {
     sockets: { heart: [32, 32], crown: [32, 11], flankL: [11, 32], flankR: [53, 32], base: [32, 53], span: [21, 21], cutAngle: -32 },
   },
 
-  // ── Pictures & Visual Craft (1) ────────────────────────────────────────────
   frame: {
     id: "frame",
     form: "flat",
@@ -152,9 +141,7 @@ export const SUBJECTS_A: Record<SubjectAId, SubjectPiece<SubjectAId>> = {
     sockets: { heart: [32, 32], crown: [32, 14], flankL: [12, 32], flankR: [52, 32], base: [32, 50], span: [20, 18], cutAngle: -32 },
   },
 
-  // ── Safety & Access (2) ────────────────────────────────────────────────────
   helm: {
-    // Gothic knight great-helm with pointed ridge, visor brow-slit, and vertical breathing cross
     id: "helm",
     form: "standing",
     facets: [
@@ -169,7 +156,6 @@ export const SUBJECTS_A: Record<SubjectAId, SubjectPiece<SubjectAId>> = {
     },
   },
   cloak: {
-    // Pointed gothic hooded mantle with shadowed face-void & split draped cape hem (100% distinct from `bell`)
     id: "cloak",
     form: "standing",
     facets: [
@@ -181,7 +167,6 @@ export const SUBJECTS_A: Record<SubjectAId, SubjectPiece<SubjectAId>> = {
     sockets: { heart: [32, 33], crown: [32, 11], flankL: [13, 44], flankR: [51, 44], base: [32, 52], span: [21, 20.5], cutAngle: -32 },
   },
 
-  // ── Time & Flow (3 shipped; `sundial` omitted — read as sailboat at 20 px) ─
   pendulum: {
     id: "pendulum",
     form: "long",
@@ -210,7 +195,6 @@ export const SUBJECTS_A: Record<SubjectAId, SubjectPiece<SubjectAId>> = {
     sockets: { heart: [32, 36], crown: [32, 13], flankL: [13, 35], flankR: [51, 35], base: [32, 51], span: [19, 20], cutAngle: -32 },
   },
   relay: {
-    // Angled forged handoff baton with opposing twin chevron arrows (will be strictly juried at 20 px!)
     id: "relay",
     form: "open",
     facets: [
@@ -221,7 +205,6 @@ export const SUBJECTS_A: Record<SubjectAId, SubjectPiece<SubjectAId>> = {
     sockets: { heart: [32, 32], crown: [38, 17], flankL: [14, 32], flankR: [50, 32], base: [26, 47], span: [18, 15], cutAngle: -30 },
   },
 
-  // ── Speed & Power (4 shipped; `spur` and `bellows` omitted — failed 20 px stranger test) ─
   arrow: {
     id: "arrow",
     form: "long",
@@ -236,7 +219,6 @@ export const SUBJECTS_A: Record<SubjectAId, SubjectPiece<SubjectAId>> = {
     },
   },
   turbine: {
-    // Four swept rotor blades spinning around a pierced hub
     id: "turbine",
     form: "round",
     facets: [
@@ -249,7 +231,6 @@ export const SUBJECTS_A: Record<SubjectAId, SubjectPiece<SubjectAId>> = {
     sockets: { heart: [32, 32], crown: [32, 11], flankL: [11, 32], flankR: [53, 32], base: [32, 53], span: [21, 21], cutAngle: -36 },
   },
   comet: {
-    // Blazing diamond head lower-left + 3 swept velocity tail-streaks shooting upper-right
     id: "comet",
     form: "open",
     facets: [
@@ -265,7 +246,6 @@ export const SUBJECTS_A: Record<SubjectAId, SubjectPiece<SubjectAId>> = {
     },
   },
   spark: {
-    // Forged multi-point ember burst: bold tall 4-point star + 2 crisp satellite diamonds
     id: "spark",
     form: "standing",
     facets: [
@@ -277,7 +257,6 @@ export const SUBJECTS_A: Record<SubjectAId, SubjectPiece<SubjectAId>> = {
     sockets: { heart: [29, 33], crown: [29, 11], flankL: [11, 33], flankR: [51, 22], base: [29, 53], span: [21, 21], cutAngle: -32 },
   },
 
-  // ── Data & Storage (7) ─────────────────────────────────────────────────────
   jar: {
     id: "jar",
     form: "standing",
@@ -313,7 +292,6 @@ export const SUBJECTS_A: Record<SubjectAId, SubjectPiece<SubjectAId>> = {
     sockets: { heart: [32, 32], crown: [32, 13], flankL: [13, 32], flankR: [51, 32], base: [32, 51], span: [19, 19], cutAngle: 45 },
   },
   crystal: {
-    // Cluster of 3 sharp hexagonal quartz spires
     id: "crystal",
     form: "standing",
     facets: [
@@ -328,7 +306,6 @@ export const SUBJECTS_A: Record<SubjectAId, SubjectPiece<SubjectAId>> = {
     },
   },
   ledger: {
-    // Wide open two-page folio book with central spine and ruled column cuts
     id: "ledger",
     form: "flat",
     facets: [
@@ -351,7 +328,6 @@ export const SUBJECTS_A: Record<SubjectAId, SubjectPiece<SubjectAId>> = {
     sockets: { heart: [32, 38], crown: [32, 11], flankL: [15, 34], flankR: [49, 34], base: [32, 51], span: [19, 20], cutAngle: -30 },
   },
   flask: {
-    // Iconic Erlenmeyer / alembic alchemy flask with crisp liquid level void
     id: "flask",
     form: "standing",
     facets: [
@@ -366,7 +342,6 @@ export const SUBJECTS_A: Record<SubjectAId, SubjectPiece<SubjectAId>> = {
     },
   },
 
-  // ── Servers & Infrastructure (3) ───────────────────────────────────────────
   tower: {
     id: "tower",
     form: "standing",
@@ -379,7 +354,6 @@ export const SUBJECTS_A: Record<SubjectAId, SubjectPiece<SubjectAId>> = {
     sockets: { heart: [32, 33], crown: [32, 11], flankL: [20, 34], flankR: [44, 34], base: [32, 51], span: [15, 20], cutAngle: -30 },
   },
   pipe: {
-    // Flanged 90-deg industrial elbow conduit
     id: "pipe",
     form: "open",
     facets: [
@@ -407,7 +381,6 @@ export const SUBJECTS_A: Record<SubjectAId, SubjectPiece<SubjectAId>> = {
     },
   },
 
-  // ── Routing & Boundaries (3) ───────────────────────────────────────────────
   compass: {
     id: "compass",
     form: "round",
@@ -433,7 +406,6 @@ export const SUBJECTS_A: Record<SubjectAId, SubjectPiece<SubjectAId>> = {
     sockets: { heart: [32, 34], crown: [32, 13], flankL: [14, 40], flankR: [50, 40], base: [32, 51], span: [21, 19], cutAngle: -32 },
   },
   port: {
-    // Forged two-prong plugin connector — instantly recognized as plugin / port / connector at 20 px
     id: "port",
     form: "long",
     facets: [

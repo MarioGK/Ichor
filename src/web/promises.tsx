@@ -1,4 +1,3 @@
-/** Engine promises on the page: short model names, overlap waits, proof pictures and cleanup left-overs. */
 import { Button } from "./game/kit.tsx"
 import { Fragment, useState } from "react"
 import { canBeFirst } from "../status.ts"
@@ -8,7 +7,6 @@ import { openPicture } from "./picture-open.ts"
 import { agentHref, type PlaceScope } from "./places.ts"
 import { Icon } from "./ui.tsx"
 
-/** Short readable form of provider/model:effort, e.g. "claude-opus-5-6, high". */
 export function shortModel(raw?: string): string {
   const s = (raw ?? "").trim()
   if (!s) return ""
@@ -19,7 +17,6 @@ export function shortModel(raw?: string): string {
 
 export const isBehind = (q: Quest) => (q.state === "planning" || q.state === "working") && !q.anyway && !!q.behind?.length
 
-/** Whether the small card in chat needs the Orders row (MainButton handles model choices). */
 export const canOrderSmall = (q: Quest, tasks?: readonly Task[]) =>
   q.state === "asking" || q.state === "push?" || q.state === "stuck" || canBeFirst(q, tasks)
 
@@ -49,7 +46,6 @@ export const taskModel = (t: Task) => t.run?.model || t.model
 const shotBy = (s: Shot) => s.by === "judge" ? "Angel" : s.n !== undefined ? `Task ${s.n}` : "Builder"
 const shotUrl = (id: string) => `/media/${encodeURIComponent(id)}`
 
-/** Pictures taken as proof by the Judge or builders, opened in Ichor's picture viewer with Mark. */
 export function Shots({ shots, heading = true, onMark }: { shots?: Shot[]; heading?: boolean; onMark?: (file: File) => true | string | Promise<true | string> }) {
   const [gone, setGone] = useState<Record<string, true>>({})
 
@@ -147,7 +143,6 @@ export function hasLeftOver(q: Quest): boolean {
   return (q.state === "delivered" || q.state === "stopped") && !!q.cleaned && !q.cleanup?.next && !!q.cleanup?.left?.length
 }
 
-/** One line for agents or work folders left behind after cleanup finishes. Shown only to the owner. */
 export function LeftOver({
   q,
   scope,

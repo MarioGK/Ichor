@@ -1,4 +1,3 @@
-/** Only this tool needs the browser declarations. Never serialize Views or run now(). */
 import { readFileSync, writeFileSync } from "node:fs"
 import { conditions, type SettingMetadata } from "../src/setting-metadata.ts"
 import type { Tab } from "../src/web/settings/tab.ts"

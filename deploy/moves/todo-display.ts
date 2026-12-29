@@ -1,4 +1,3 @@
-/** Share schedule labels and limits without importing the whole to-do page on the map. */
 import type { Move } from "./move.ts"
 
 export const move: Move = {
@@ -13,6 +12,5 @@ export const move: Move = {
         "formatTodoWhenUi", "formatTodoDueWhyUi", "toDateTimeLocalValue", "parseDateTimeLocalValue"],
     },
   },
-  // The import writer drops Bun's text-loader attribute.
   finish: (_, code) => code.replace('from "./todo.css"', 'from "./todo.css" with { type: "text" }'),
 }

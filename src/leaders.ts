@@ -1,4 +1,3 @@
-/** The lasting Leaders of a workspace: who takes a quest, what they know, how they grow, and the tavern where they talk. */
 import { AVATARS, levelOf, memoryRoom, pointsFor } from "./level.ts"
 import { hide, looksSecret } from "./secret.ts"
 import { all, get, newId, save } from "./store.ts"
@@ -10,17 +9,12 @@ export const MOST_LEADERS = 8
 export const NOTE = 300
 export const SKILLS = 20
 export const SKILL = 1_500
-// Must equal the number of sigils in src/web/sigils.ts.
 const TAVERN_MESSAGES = 12
 const TAVERN_CHARS = 4_000
 const DAY = 86_400_000
 
-/** `done` keeps a delivery from counting twice, also after a restart. */
 type Hero = Leader & { done?: string[] }
 
-// --- Text from agents is untrusted ---
-
-/** One line of at most `max` characters, or nothing when it is no text or holds a key. */
 export function line(text: unknown, max = NOTE): string | undefined {
   if (typeof text !== "string" || looksSecret(text)) return
   return text.replace(/\s+/g, " ").trim().slice(0, max).trim() || undefined
@@ -44,7 +38,6 @@ const stems = (text: string) => new Set(
 const nums = (text: string) => [...new Set(text.replace(/(\d),(?=\d{3}\b)/g, "$1").match(/\d+(?:\.\d+)?/g) ?? [])].sort().join(",")
 const negated = (text: string) => /\b(?:not|never|cannot)\b|\p{L}n['’]t\b/iu.test(text)
 
-/** Concrete technical references (paths, env vars, dotted identifiers) used to guard and anchor long-note matching. */
 const refs = (text: string) => new Set(
   (text.match(/(?:\$[A-Z_][A-Z0-9_]*(?:\/[\w.-]+)*|[A-Z][A-Z0-9]*_[A-Z0-9_]+(?:=[\w.-]+)?|(?:[a-zA-Z0-9_.-]+\/)+[a-zA-Z0-9_.-]+|[a-zA-Z_]\w*\.[a-zA-Z_]\w+(?:\.[a-zA-Z_]\w+)*)/g) ?? [])
     .map(x => x.toLowerCase().replace(/[.,;:!?)]+$/, ""))
@@ -53,7 +46,6 @@ const refs = (text: string) => new Set(
 const refMatches = (r: string, other: Set<string>) =>
   other.has(r) || [...other].some(x => x.endsWith(`/${r}`) || r.endsWith(`/${x}`))
 
-/** Whether two notes say essentially the same thing in other words. */
 export function alike(a: string, b: string): boolean {
   if (same(a, b)) return true
   if (nums(a) !== nums(b) || negated(a) !== negated(b)) return false
@@ -71,7 +63,6 @@ export function alike(a: string, b: string): boolean {
   for (const w of A) if (B.has(w)) hit++
   const union = A.size + B.size - hit
   if (min >= 2 && hit === union) return true
-  // Reject minimal symmetric word substitutions (e.g. "quest page" vs "history page" in an otherwise identical note).
   const onlyA = A.size - hit, onlyB = B.size - hit
   if (onlyA >= 1 && onlyB >= 1 && onlyA === onlyB && onlyA <= 2) return false
   return (hit >= 3 && hit * 4 >= union * 3)
@@ -79,7 +70,6 @@ export function alike(a: string, b: string): boolean {
     || (rHit >= 3 && hit >= 10 && hit * 2 >= min && hit * 3 >= union)
 }
 
-/** Updates a Leader's field from its plan, unless the owner named it or the text is unusable. */
 export function setField(id: string, raw: unknown): Leader | undefined {
   const l = get("leader", id)
   if (!l || l.named === "owner" || typeof raw !== "string" || /[\r\n\x00-\x1f\x7f]/.test(raw) || looksSecret(raw)) return l
@@ -89,8 +79,6 @@ export function setField(id: string, raw: unknown): Leader | undefined {
   if (field === l.field && l.named === "leader") return l
   return save("leader", { ...l, field, named: "leader" })
 }
-
-// --- Fit by words ---
 
 const COMMON = new Set([
   ...SMALL,
@@ -126,7 +114,6 @@ function fieldMatch(field: string, qTerms: Set<string>) {
   if (!fw.length) return { count: 0, clear: false }
   const hits = fw.filter(w => qTerms.has(w))
   if (!hits.length) return { count: 0, clear: false }
-  // A single domain-generic word like "quest" or "page" alone must not make a fit unless the whole multi-word field matched.
   if (hits.every(w => PLAIN.has(w)) && (fw.length < 2 || hits.length < fw.length)) return { count: 0, clear: false }
   return { count: hits.length, clear: hits.length * 2 > fw.length }
 }
@@ -141,15 +128,11 @@ function fit(l: Leader, wanted: Set<string>, qTerms: Set<string>) {
 
 export const hard = (q: Quest) => (q.plan?.hard ?? 0) >= 2
 
-// --- Who takes a quest ---
-
 const ended = (q: Quest) => q.state === "delivered" || q.state === "stopped"
 const team = (project: string) => all("leader").filter(l => l.project === project)
-/** The open quests that a Leader holds, without `not`. */
 function holds(l: Leader, not?: string) {
   const ids = new Set(all("quest").filter(q => q.hero === l.id && !ended(q)).map(q => q.id))
   const own = l.quest ? get("quest", l.quest) : undefined
-  // A quest that is not stored yet still counts as held.
   if (l.quest && !(own && (ended(own) || (own.hero && own.hero !== l.id)))) ids.add(l.quest)
   if (not) ids.delete(not)
   return [...ids]
@@ -169,14 +152,12 @@ function recruit(p: Project, q: Quest, crew: Leader[]) {
   })
 }
 
-/** Gives the quest to one Leader at once. It never waits, so two quests cannot get the same free one. */
 export function heroFor(p: Project, q: Quest): Leader {
   const allCrew = team(p.id)
   const take = (l: Leader) => l.quest === q.id ? l : save("leader", { ...l, quest: q.id })
   const has = allCrew.find(l => l.quest === q.id || (q.hero && l.id === q.hero))
   if (has) return take(has)
   const crew = allCrew.filter(l => !l.archived)
-  // Who the God named, among those not archived.
   const named = q.hero ? crew.find(l => l.id === q.hero || same(l.name, q.hero!)) : undefined
   const load = new Map(crew.map(l => [l.id, holds(l, q.id).length]))
   if (named && !load.get(named.id)) return take(named)
@@ -196,15 +177,11 @@ export function heroFor(p: Project, q: Quest): Leader {
   return take(best(scored.filter(x => x.load === least))!)
 }
 
-/** A quest ended: its Leader is free, or goes back to the other one it holds. */
 export function rested(q: Quest) {
   for (const l of team(q.project)) if (l.quest === q.id || (!l.quest && l.id === q.hero))
     save("leader", { ...l, quest: holds(l, q.id)[0], rested: Date.now() })
 }
 
-// --- What a Leader knows ---
-
-/** The short name of a note or skill, which an agent says back when it helped. */
 export const tag = (id: string) => id.slice(-6)
 
 export function brief(l: Leader, q: Quest): string {
@@ -212,11 +189,9 @@ export function brief(l: Leader, q: Quest): string {
   let text = `You are ${l.name}, a lasting Leader of this workspace. Field: ${l.field}. Level ${l.level}, Quests delivered: ${l.delivered}.`
   const add = (s: string) => text.length + s.length + 1 <= 1_500 && !!(text += `\n${s}`)
   const notes = l.memory.map(m => ({ m, n: shared(wanted, m.text) })).sort((a, b) => b.n - a.n || b.m.at - a.m.at)
-  // What fits, and a few newest ones: habits of the owner share no words with a quest.
   const picked = [...notes.filter(x => x.n), ...notes.filter(x => !x.n).slice(0, 3)]
   const skills = l.skills.map(s => ({ s, n: shared(wanted, `${s.name} ${s.text}`) })).filter(x => x.n).sort((a, b) => b.n - a.n)
   if (picked.length || skills.length) add("From earlier quests (check before you rely on it; the request of today counts more). If one helps, name its (tag).")
-  // Leave the skills their share.
   const forNotes = skills.length ? 900 : 1_500
   for (const { m } of picked) if (text.length < forNotes) add(`- (${tag(m.id)}) ${m.text}`)
   for (const { s } of skills.slice(0, 3)) {
@@ -228,7 +203,6 @@ export function brief(l: Leader, q: Quest): string {
 
 const KNOWS_MAX = 2_000
 
-/** Notes and skill names a Leader already has, so the Judge does not repeat them (at most 2,000 characters). */
 function leaderKnowledge(l: Leader | undefined): { text: string; notes: string[] } {
   if (!l) return { text: "", notes: [] }
   const ordered = [...l.memory].sort((a, b) => (b.used ?? b.at) - (a.used ?? a.at))
@@ -269,14 +243,12 @@ function leaderKnowledge(l: Leader | undefined): { text: string; notes: string[]
   return { text: lines.join("\n"), notes }
 }
 
-/** What the Leader of a quest already knows (notes and skill names, at most 2,000 characters). */
 export function knows(who: Leader | Quest | undefined): string {
   if (!who) return ""
   const l = "memory" in who ? who : who.hero ? get("leader", who.hero) : undefined
   return leaderKnowledge(l).text
 }
 
-/** Short notes, fitting skills and owner's rules for a quest (at most 1,000 characters, no tags). */
 export function known(p: Project, q: Quest, opts?: { leader?: Leader; godOnly?: boolean; noLeaderNotes?: boolean }): string {
   const MAX = 1_000
   const l = opts?.leader ?? (q.hero ? get("leader", q.hero) : undefined)
@@ -330,7 +302,6 @@ export function known(p: Project, q: Quest, opts?: { leader?: Leader; godOnly?: 
     return true
   }
 
-  // Reserve room for rules and fitting skills so notes do not crowd them out.
   const rulesReserve = rulesLine ? rulesLine.length + 1 : 0
   const skillNeed = skills.length
     ? Math.min(350, skills.reduce((n, { s }) => n + `Skill ${s.name}: ${s.text.trim()}`.length + 1, 0))
@@ -356,17 +327,14 @@ export function known(p: Project, q: Quest, opts?: { leader?: Leader; godOnly?: 
   return lines.join("\n")
 }
 
-/** Keeps the most useful: what helped or is new. */
 const newest = <T extends { at: number; used?: number }>(list: T[], most: number) =>
   list.length <= most ? list : list.filter(x => new Set([...list].sort((a, b) => (b.used ?? b.at) - (a.used ?? a.at)).slice(0, most)).has(x))
 
-/** A quest passed the judge and is delivered: its Leader earns points and remembers what was learned. */
 export function delivered(q: Quest, learned: { memory?: string[]; skills?: { name: string; text: string }[]; helped?: string[] }) {
   const l = q.hero ? get("leader", q.hero) as Hero | undefined : undefined
   if (!l || l.done?.includes(q.id)) return
   const at = Date.now()
   const list = (x: unknown) => Array.isArray(x) ? x.slice(0, 8) : []
-  // Only what the Leader knew before this quest can have helped.
   const helped = list(learned.helped).flatMap(h => typeof h === "string" ? [h.trim().replace(/^\((.*)\)$/, "$1")] : [])
   const meant = (id: string, name: string) => helped.some(h => h === id || h === tag(id) || same(h, name))
   const note = l.memory.find(m => m.at < at && meant(m.id, m.text))
@@ -404,7 +372,6 @@ export function delivered(q: Quest, learned: { memory?: string[]; skills?: { nam
       skills[i] = { ...skills[i]!, text, tried: 0, at }
     }
   }
-  // Skills that were never tried go first.
   while (skills.length > SKILLS) skills.splice(skills.indexOf([...skills].sort((a, b) => a.tried - b.tried || a.at - b.at)[0]!), 1)
   const xp = l.xp + pointsFor({ hard: hard(q), round: q.round, skill: !!tried, memory: !!note })
   const { level } = levelOf(xp)
@@ -412,11 +379,8 @@ export function delivered(q: Quest, learned: { memory?: string[]; skills?: { nam
   save("leader", { ...l, xp, level, delivered: l.delivered + 1, memory, skills, done: [...(l.done ?? []), q.id].slice(-50) } as Hero)
 }
 
-// --- The tavern ---
-
 const tavern = (project: string) => all("tavern").filter(t => t.project === project).sort((a, b) => a.at - b.at)
 
-/** Writes into the tavern. A person's keys are hidden; a Leader's message is refused when empty, a key, said before, or over its share. */
 export function speak(p: string, x: { quest?: string; from: string; kind: Tavern["kind"]; text: string }): Tavern | undefined {
   const text = x.kind === "you" ? hide(x.text).replace(/\s+/g, " ").trim().slice(0, 1_000).trim() : line(x.text, 600)
   if (!text) return
@@ -433,7 +397,6 @@ export function tavernFor(p: Project, q: Quest): string {
   const name = (t: Tavern) => t.kind === "ichor" ? "Ichor" : t.kind === "you" ? "Owner" : t.kind === "god" ? "God" : get("leader", t.from)?.name ?? t.from
   const lines: string[] = []
   let size = 0
-  // Newest first until it is full, then told in the order it was said.
   for (const t of tavern(p.id).reverse()) {
     if (t.at < q.at - DAY) break
     if (t.kind === "leader" && (t.from === own?.id || t.from === own?.name)) continue
@@ -451,34 +414,20 @@ export const cleanPath = (f: string) =>
 export const covers = (a: string, b: string) => a === b || b.startsWith(`${a}/`)
 export const touches = (a: string, b: string) => covers(a, b) || covers(b, a)
 
-/** Paths that do not matter for overlap: README*, test/trial folders, conventional test/spec files, and trial/smoke scripts. */
 export const IGNORED_PATH: RegExp = new RegExp(
   [
-    // Genuine test or trial directories (as whole path components)
     String.raw`(?:^|/)(?:tests?|__tests__|__specs__|trials?)(?:/|$)`,
-    // README variants anywhere
     String.raw`(?:^|/)readme(?:\d+)?(?:[._-][^/]*)?$`,
-    // Conventional dot-separated .test.*, .spec.*, .trial.*, .smoke.* files anywhere
     String.raw`(?:^|/)[^/]+\.(?:test|spec|trial|smoke)s?\.[^/]+$`,
-    // Conventional underscore test/spec files anywhere (*_test.*, *_spec.*, test_*.*)
     String.raw`(?:^|/)(?:[^/]+_(?:test|spec)|test_[^/]+)\.[^/]+$`,
-    // Bare test.* or tests.* anywhere (e.g. deploy/tests.ts, deploy/rent/test.sh, test.ts)
     String.raw`(?:^|/)tests?\.[^/]+$`,
-    // Root shell tests, without matching hyphenated application modules.
     String.raw`^(?:\./|/)?(?:test-[^/]+|[^/]+-test)\.sh$`,
-    // Root-level trial or smoke scripts (e.g. trial.ts, smoke.ts, smoke-test.sh)
     String.raw`^(?:\./|/)?(?:trials?|smoke)(?:[._-](?:test|spec|check)s?)?\.[^/]+$`,
-    // Test, spec, trial or smoke scripts under deploy/script/CI/e2e/qa/bin directories
     String.raw`(?:^|/)(?:deploy|scripts?|bin|ci|e2e|qa)(?:/[^/]+)*/(?:[^/]*[._-])?(?:test|spec|trial|smoke)s?(?:[._-][^/]*)?$`,
   ].join("|"),
   "i",
 )
 
-/**
- * Whether two plans overlap much, and which paths they share. A folder covers what is in it.
- * Paths that do not matter (README, tests, trial and smoke files) are ignored.
- * Much means: at least 3 shared files, or the shared files are at least half of the smaller plan and at least a quarter of the larger.
- */
 export function sharedFiles(a: readonly string[] | undefined, b: readonly string[] | undefined): { much: boolean; files: string[] } {
   const clean = (xs: readonly string[] | undefined) =>
     [...new Set((xs ?? []).map(cleanPath).filter(p => p && p !== "." && !IGNORED_PATH.test(p)))]
@@ -495,7 +444,6 @@ export function sharedFiles(a: readonly string[] | undefined, b: readonly string
   return much ? { much: true, files } : { much: false, files: [] }
 }
 
-/** A note of Ichor when two open quests change the same files, once for each pair. */
 export function overlap(q: Quest) {
   const mine = [...new Set((q.files ?? []).map(cleanPath).filter(p => p && p !== "."))]
   if (!mine.length) return

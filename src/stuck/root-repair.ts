@@ -1,5 +1,3 @@
-/** A repair is ordinary planned work. Post and persist its cause in the same
- * synchronous write. A restart before linking the source reuses that record. */
 import { type Kept, type KeptTask, tasksOf } from "../engine/kept.ts"
 import { post, reopenQuest } from "../quests.ts"
 import { finishRepair, repairExhausted, repairHistory, reserveRepair } from "../repair-ledger.ts"
@@ -73,8 +71,6 @@ function follow(p: Project, q: Kept, h: QuestHelp, d: Defect) {
       "This system repair grants no owner approval. Ask before spending, deleting data, changing access, using credentials or expanding scope.",
     ].join("\n"),
   })
-  // Posting and saving notify listeners synchronously. Reload before appending
-  // so an interleaved second report or owner action always wins.
   const r = get("quest", repair.id)
   if (!r?.repairFor || r.repairFor.key !== d.key || r.project !== d.target.id || !eligible(p, q, h)) return
   if (!checkWaitChain(q, r, storeWaitLookup).ok || r.after?.includes(q.n) || r.behind?.includes(q.n))
@@ -105,8 +101,6 @@ function resume(p: Project, q: Kept, h: QuestHelp, d: Defect, repair: Kept) {
   }
 }
 
-/** A saved repair wait always belongs to this resolver, including after
- * restarts or when its target disappears. Never fall through to a blind retry. */
 export function rootRepairTick(p: Project, q: Kept): boolean {
   const h = q.help
   if (!h || (h.state === "waiting" && !h.repairKey)) return false

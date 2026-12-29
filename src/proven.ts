@@ -1,4 +1,3 @@
-/** Pure proof summaries and rows for the page, chat and God. No Bun, node or store imports. */
 import { verdict } from "./proof-evidence.ts"
 import { proveKey } from "./proof-scope.ts"
 import { hide } from "./secret.ts"
@@ -32,14 +31,12 @@ export function failedProof(p: Proof) {
   ))
 }
 
-/** True when Ichor itself verified this proof via a command run or an opened page. */
 export function isVerified(p: Proof): boolean {
   return p.state === "ok" && !failedProof(p) && (
     (!!p.what.run && !!p.now) || (!!p.what.page && typeof p.status === "number")
   )
 }
 
-/** A saved picture satisfies its own request, but cannot replace a command or page check. */
 export function hasEvidence(p: Proof): boolean {
   return isVerified(p) || (!!p.what.picture && !!p.shot && !p.now && p.status === undefined &&
     (p.state === "ok" || p.state === "none"))
@@ -83,7 +80,6 @@ function taskRow(t: Task, small: boolean): Row {
   }
 
   if (prove.length) {
-    // A run on the candidate alone has the same command key as a comparison.
     if (prove.some(w => !proofs.some(p => proveKey(p.what) === proveKey(w) && (!w.before || p.what.before)))) {
       return { key, what, state: "not", proofs, why: "A planned check has no result." }
     }
@@ -98,7 +94,6 @@ function taskRow(t: Task, small: boolean): Row {
   return { key, what, state: "not", proofs, why }
 }
 
-/** Builds proof rows from `q.asked` when present, otherwise from every non-scout task. */
 export function provenRows(q: Quest, tasks: Task[]): Row[] {
   if (q.asked && q.asked.length > 0) {
     const byId = new Map((q.proofs ?? []).map(p => [p.id, p]))
@@ -109,7 +104,6 @@ export function provenRows(q: Quest, tasks: Task[]): Row[] {
       const ids = a.proofs ?? []
       const matched = ids.map(id => byId.get(id)).filter((p): p is Proof => !!p)
 
-      // Only current links count. One passing check cannot stand in for the rest.
       const state = a.there && matched.length === ids.length && completeState(matched)
       if (state) return { key, what, state, proofs: matched, said }
 
@@ -138,7 +132,6 @@ export function provenRows(q: Quest, tasks: Task[]): Row[] {
     .map(t => taskRow(t, !!q.small))
 }
 
-/** The Proof tab and the Cathedral count wishes, including those with multiple checks. */
 export function proofProgress(rows: readonly Row[]) {
   const counts = { proven: 0, failed: 0, pending: 0, unproven: 0, pictures: 0 }
   let failedCheck: string | undefined
@@ -156,7 +149,6 @@ export function proofProgress(rows: readonly Row[]) {
   return { ...counts, failedCheck }
 }
 
-/** Counts rows proven by Ichor out of all rows. */
 export function provenCount(rows: readonly Row[]): { proven: number; all: number } {
   let proven = 0
   for (const r of rows) if (r.state === "proven") proven++
@@ -175,7 +167,6 @@ function formatDuration(ms: number): string {
   return `${(Math.max(0, ms) / 1000).toFixed(1)} s`
 }
 
-/** One-line proof summary (at most 200 characters) for chat and the God. Guests see only counts. */
 export function proofLine(q: Quest, tasks: Task[], guest = false): string {
   const rows = provenRows(q, tasks)
   const { proven, all } = provenCount(rows)

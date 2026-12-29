@@ -10,8 +10,6 @@ import { hide, looksSecret } from "./secret.ts"
 import { all, get, save } from "./store.ts"
 import type { Message, ReplyRef } from "./types.ts"
 
-/** Call after resolving citations, synchronously with saving the reply. The saved message
- * is the settlement record. A later role change must never reopen the question. */
 export function acceptProjectReply(me: Me, project: string, message: string, text: string, replyId: string): string | undefined {
   const ask = get("message", message)
   if (!ask || ask.project !== project) throw new Error("What you replied to is not here.")
@@ -35,7 +33,6 @@ export function acceptProjectReply(me: Me, project: string, message: string, tex
   const byId = new Map(messages.map(m => [m.id, m]))
   if (!replyId || get("message", replyId)) throw new Error("This reply was already sent.")
   for (const m of messages) {
-    // Include pre-existing global replies using the same settlement rule as Inbox.
     if (m.projectAnswerTo === message || (isOwnerNote(m) && byId.get("status-" + m.id)?.from !== "god" && settlesAsk(m, ask, byId))) {
       throw new Error("This question was already answered.")
     }
@@ -43,8 +40,6 @@ export function acceptProjectReply(me: Me, project: string, message: string, tex
   return message
 }
 
-/** A project Owner's direct reply to an agent's question is the answer itself, exactly as on its card: the same right, checks and
- *  receipt, and no God that could refuse or reword it. The saved reply makes a second send of it harmless. False when it is no such reply. */
 export function answerAgentQuestion(me: Me, ask: Message, reply: { id: string; text: string; re: ReplyRef; extras: boolean }): boolean {
   if (me.owner || !ask.question || !ask.quest || ask.from !== "god" || !ask.asks) return false
   if (reply.extras) throw new Error("Answer this question with text only. Send files and quotes in a message of their own.")

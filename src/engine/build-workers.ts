@@ -7,7 +7,6 @@ import type { Project, Quest, Server } from "../types.ts"
 
 const ready = (s: Server, build?: boolean) => !s.rented && !hot(s) && (s.load?.freeGb ?? 0) >= 4 && (!build || buildSlots(s) > 0)
 
-/** Inspection never books or preempts the alternate worker. */
 export function spareCompiler(p: Project) {
   const project = get("project", p.id)
   return !!project && !project.archived && freeForTest(project, s => ready(s, true))
@@ -18,8 +17,6 @@ export function spareWorkshop(p: Project, s: Server, label: string, build?: bool
   return takeOwnShop(p, label, undefined, s.id)
 }
 
-/** A pressure refusal ends this attempt. Prefer a free owned compiler if
- * there is one. A lost reply or a controller restart can leave a live job. */
 export function retryBuild(p: Project, q: Quest, previous: string, label: string) {
   if (q.wait?.key !== "workshop:pressure" || q.wait.owner || !get("server", previous)?.rented) return
   const wait = q.events?.at(-1), start = q.events?.at(-2)

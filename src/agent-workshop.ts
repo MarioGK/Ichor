@@ -1,4 +1,3 @@
-/** Finds and reserves an eligible own workshop whose T3 Code runtime and matching CLI executable are reachable. */
 import { hide } from "./secret.ts"
 import { run, shopFits, takes, type Ran } from "./servers.ts"
 import { ownShopCandidate, releaseWait, shopOpen, takeOwnShop, type Shop } from "./shop.ts"
@@ -6,9 +5,7 @@ import { WAIT_SHOP } from "./status.ts"
 import { all, get } from "./store.ts"
 import type { Project, Server } from "./types.ts"
 
-/** Distinct exit code (EX_UNAVAILABLE) returned by `agentRuntime` on infrastructure failure. */
 export const AGENT_RUNTIME_EXIT = 69
-/** Distinct stderr prefix emitted by `agentRuntime` on infrastructure failure. */
 export const AGENT_RUNTIME_PREFIX = "ICHOR_AGENT_RUNTIME_UNAVAILABLE:"
 
 const PROBE_TIMEOUT_MS = 20_000
@@ -116,13 +113,6 @@ const JS_HEAD = `fetch(process.env.ICHOR_RT_URL, { method: "HEAD", signal: Abort
   .then(r => process.stdout.write(String(r.status)))
   .catch(() => process.stdout.write("000"));`
 
-/**
- * Reusable Bash fragment that resolves explicit `T3CODE_HOME` or the host's original `$HOME/.t3` before isolation,
- * validates `userdata/server-runtime.json`, prefers the running version's `t3` binary (accepting a `PATH` fallback
- * only when verified compatible), establishes runtime reachability via a bounded read-only request without starting
- * agents or printing credentials, and exports `T3CODE_HOME` and `T3` as absolute paths.
- * On infrastructure failure it prints `ICHOR_AGENT_RUNTIME_UNAVAILABLE: ...` to stderr and returns/exits with code 69.
- */
 export const agentRuntime: string = `_ichor_rt_fail() {
   printf '%s %s\\n' '${AGENT_RUNTIME_PREFIX}' "$1" >&2
   return ${AGENT_RUNTIME_EXIT}
@@ -468,11 +458,6 @@ function noWorkshopWait(
   return { wait: "The own servers are short of memory or disk. It is tested as soon as some is free.", cause: "room" }
 }
 
-/**
- * Finds and reserves an eligible own workshop with a reachable T3 Code runtime and matching CLI executable.
- * Reuses a suitable held workshop. Otherwise probe before reserving, then recheck availability
- * in case another job took the server while the probe was running.
- */
 export async function agentWorkshop(
   p: Project,
   what: string,

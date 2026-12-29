@@ -1,16 +1,5 @@
-/**
- * Joins that understand code. Git compares lines, so two sides that change neighbouring lines clash, and an agent spent 2 to 17 minutes on
- * each. Mergiraf (free, https://mergiraf.org) compares the structure of the code and runs on the server itself. Replayed with 34 real joins
- * of 25 December 2026: 12 needed no agent any more, and 9 more had one file left.
- * It is set up only in Ichor's own copies of a repository. Where it cannot be had, Git does what it did before.
- */
 const KINDS = "ts tsx mts cts js jsx mjs cjs json html xml yml yaml toml cs java kt go rs py php rb dart scala c h cc cpp hpp lua ex exs sol nix properties css".split(" ")
 
-/**
- * What is left when both sides only added something at the same place, such as two new trials at the end of one list: both stay, first this side,
- * then the other. Only when that is true for every open place of the file, when the brackets of each side close again, and when neither side added the same thing.
- * On 25 December quest 42 was passed and had to be joined by an agent five times for such a place.
- */
 export const BOTH = String.raw`
 function even(t,   i, c, n, k) { n = split(t, k, ""); for (i = 1; i <= n; i++) { c = k[i]
   if (c == "(") r++; else if (c == ")") r--; else if (c == "{") u++; else if (c == "}") u--; else if (c == "[") q++; else if (c == "]") q--
@@ -48,11 +37,9 @@ const JOIN = `at="$HOME/ichor/bin/mergiraf/bin/mergiraf"
 if awk -f "$(dirname "$0")/ichor-both.awk" "$2" > "$2.both" 2>/dev/null; then cat "$2.both" > "$2"; code=0; fi
 rm -f "$2.both"; exit "$code"
 `
-/** Copies that were set up by an older version are set up again. */
 const VERSION = Bun.hash(BOTH + JOIN).toString(36)
 const packed = (text: string) => Buffer.from(text).toString("base64")
 
-/** Bash, run in a copy whose folder is in $d. Never fails and never waits: the tool is fetched beside the work, once. */
 export const STRUCTURE = `structure() {
   local at="$HOME/ichor/bin/mergiraf" c
   c=$(git -C "$d" rev-parse --absolute-git-dir 2>/dev/null) || return 0

@@ -1,6 +1,3 @@
-/**
- * Read, list, history, snapshot, God read, and library inspection functions for the God's folder.
- */
 import type { TakenBackCut } from "../cut.ts"
 import { homeGit } from "../git.ts"
 import { hide, looksSecret } from "../secret.ts"
@@ -28,7 +25,6 @@ import {
   type SkillSummary,
 } from "./types.ts"
 
-/** Lists all readable files in the folder (including extra files under skills/<name>/), with pending saves overlaid. */
 export async function list(): Promise<HomeFile[]> {
   const url = resetIfUrlChanged()
   if (!url) return []
@@ -53,7 +49,6 @@ export async function list(): Promise<HomeFile[]> {
     .slice(0, MAX_LIST_FILES)
 }
 
-/** Synchronous read of one file from the cache with pending saves overlaid (undefined when off or not loaded). */
 export function readCached(path: string): string | undefined {
   const url = resetIfUrlChanged()
   if (!url || !validReadPath(path)) return undefined
@@ -61,14 +56,12 @@ export function readCached(path: string): string | undefined {
   return overlaidFiles(url).get(path)?.text
 }
 
-/** Synchronous list of taken-back commits on skills/cut-a-wish/SKILL.md from the loaded cache. */
 export function takenBackCut(): TakenBackCut[] {
   const url = resetIfUrlChanged()
   if (!url || !state.cache || state.cache.url !== url) return []
   return state.cache.takenBackCut
 }
 
-/** Reads a file from the folder. Without `version`, returns the cached state with pending saves overlaid (works offline). */
 export async function read(path: string, version?: string, opts?: { withPrev?: boolean }): Promise<ReadResult | undefined> {
   const url = resetIfUrlChanged()
   if (!url || !validReadPath(path)) return undefined
@@ -99,7 +92,6 @@ export async function read(path: string, version?: string, opts?: { withPrev?: b
   return { path, text: f.text, version: f.pending ? "pending" : f.version, ...(off && { offline: off }) }
 }
 
-/** Returns recent commit history for one path or for the whole folder (works offline from the last fetched state). */
 export async function history(path?: string): Promise<CommitEntry[]> {
   const url = resetIfUrlChanged()
   if (!url) return []
@@ -117,7 +109,6 @@ export async function history(path?: string): Promise<CommitEntry[]> {
   return out
 }
 
-/** Returns the general and workspace-specific instruction texts (from cache + pending overlay). */
 export async function instructionsFor(project: Project): Promise<{ general?: string; workspace?: string; offline?: string }> {
   const url = resetIfUrlChanged()
   if (!url) return {}
@@ -130,7 +121,6 @@ export async function instructionsFor(project: Project): Promise<{ general?: str
   return { ...(general !== undefined && { general }), ...(workspace !== undefined && { workspace }), ...(off && { offline: off }) }
 }
 
-/** Synchronous peek at cached instruction files for care/tighten without starting network Git work. */
 export function peekInstructions(project: Project): PeekInstructions {
   const url = resetIfUrlChanged()
   if (!url) return { state: "off" }
@@ -150,10 +140,6 @@ export function peekInstructions(project: Project): PeekInstructions {
   }
 }
 
-/**
- * Non-blocking snapshot of the folder for a God turn: uses cached + pending files immediately,
- * and waits at most `waitMs` right after a start so an offline/slow folder never holds up a turn.
- */
 export async function snapshotFor(project: Project, waitMs = homeTiming.turnWaitMs): Promise<FolderSnapshot> {
   const url = resetIfUrlChanged()
   if (!url) return { on: false, skills: [] }
@@ -180,11 +166,6 @@ export async function snapshotFor(project: Project, waitMs = homeTiming.turnWait
   }
 }
 
-/**
- * Reads one or more paths or folders (such as plans/<workspace>) for a God read follow-up turn,
- * strictly capped at `maxChars` (default 20,000) and never holding up a turn if the folder is away.
- */
-/** Reads files for the God. With `only`, the folder of one workspace, nothing of another one is there: no file, no name in a list. */
 export async function readForGod(targets: string[], maxChars = 20_000, waitMs = homeTiming.turnWaitMs, only?: string): Promise<string> {
   const url = resetIfUrlChanged()
   if (!url) return "The God's folder is turned off."
@@ -234,7 +215,6 @@ export async function readForGod(targets: string[], maxChars = 20_000, waitMs = 
   const fullJoined = rawRendered.join("\n\n")
   if (fullJoined.length <= maxChars) return fullJoined
 
-  // Water-fill budget across requested targets so one huge file or folder never starves another target.
   const entryBudget = maxChars - 2 * (entries.length - 1)
   const entryAlloc = waterFill(rawRendered.map(s => s.length), entryBudget)
   const rendered = entries.map((e, i) => {
@@ -243,7 +223,6 @@ export async function readForGod(targets: string[], maxChars = 20_000, waitMs = 
     const head = `${e.header}\n`
     const bodyLimit = Math.max(0, limit - head.length)
     if (e.parts.length === 1) return head + cutText(e.parts[0]!, bodyLimit)
-    // Folder entry: keep listing first, then water-fill remaining space across the files in the folder.
     const listing = cutText(e.parts[0]!, bodyLimit)
     const rest = e.parts.slice(1)
     const restBudget = bodyLimit - listing.length - 2 * rest.length
@@ -256,7 +235,6 @@ export async function readForGod(targets: string[], maxChars = 20_000, waitMs = 
   return out.length <= maxChars ? out : cutText(out, maxChars, "\n…(truncated at 20,000 characters)")
 }
 
-/** Lists all valid skills in the folder with their name, path, and description. */
 export async function skills(): Promise<SkillSummary[]> {
   const url = resetIfUrlChanged()
   if (!url) return []
@@ -270,14 +248,12 @@ export async function skills(): Promise<SkillSummary[]> {
   return out.sort((a, b) => a.name.localeCompare(b.name))
 }
 
-/** Synchronous peek at cached "Take back" commits in the God's folder without starting Git I/O. */
 export function peekTakeBacks(): CommitEntry[] {
   const url = resetIfUrlChanged()
   if (!url || !state.cache || state.cache.url !== url) return []
   return state.cache.takeBacks.slice()
 }
 
-/** Synchronous peek at cached + pending skills in the God's folder without starting Git I/O. */
 export function peekSkills(): SkillSummary[] {
   const url = resetIfUrlChanged()
   if (!url) return []
@@ -290,10 +266,6 @@ export function peekSkills(): SkillSummary[] {
   return out.sort((a, b) => a.name.localeCompare(b.name))
 }
 
-/**
- * Snapshot of all skills pushed to the remote repository at one commit, without pending saves.
- * Any skill with a skipped, linked, invalid, or unreadable file is marked `bad` with a plain reason and has no files.
- */
 export function library(): LibrarySnapshot {
   const url = resetIfUrlChanged()
   if (!url) return { commit: "", skills: new Map() }

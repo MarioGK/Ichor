@@ -1,4 +1,3 @@
-/** Ambient Window type for src/web/effects.tsx, kept in its own .d.ts so edits to effects.tsx do not mark affectsGlobalScope across the program. */
 import type { feelStats } from "./effects/feel.ts"
 import type { met } from "./effects/met.ts"
 import type { renderOfflineMoveSound, renderOfflineSound } from "./effects/sound-lazy.ts"

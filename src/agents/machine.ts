@@ -1,4 +1,3 @@
-/** Public API, command execution, heartbeat loop, and HTTP/WS routes under /agent/* for machine agents. */
 import { https, sha, token, tooMany } from "../auth.ts"
 import { byAgent, type Ran } from "../servers.ts"
 import { all, get, save, show } from "../store.ts"
@@ -36,9 +35,6 @@ import {
   type Outcome,
 } from "./machine-state.ts"
 
-// --- Public API (for orders, elastic.ts, servers.ts, main.ts) ---
-
-/** Creates a one-time join code (valid 10 minutes, bound to one server name). */
 export function code(server: string, via: AgentVia = "owner", ttlMs = CODE_TTL_MS): { server: string; code: string; line: string; until: number } {
   if (!SERVER_NAME.test(server)) throw new Error("A server needs a short name: small letters, digits and -.")
   const org = currentOrigin()
@@ -53,7 +49,6 @@ export function code(server: string, via: AgentVia = "owner", ttlMs = CODE_TTL_M
   return { server, code: raw, line, until }
 }
 
-/** Takes a server's agent key back and closes its socket at once with code 4003. */
 export function revoke(server: string): void {
   const now = Date.now()
   keysTable.del(server)
@@ -76,7 +71,6 @@ export function revoke(server: string): void {
   }
 }
 
-/** Closes the agent socket without taking the key back (for sleeping rented machines). */
 export function drop(server: string): void {
   const conn = conns.get(server)
   if (!conn) return
@@ -85,12 +79,10 @@ export function drop(server: string): void {
   showAgent(server, { connected: false })
 }
 
-/** Whether an authenticated agent is currently connected and welcomed for this server. */
 export function connected(server: string): boolean {
   return !!conns.get(server)?.welcomed
 }
 
-/** Lasting log of every agent join. */
 export function list(): AgentJoinEntry[] {
   return joinsTable.all()
     .sort((a, b) => b.at - a.at || b.id - a.id)
@@ -104,9 +96,7 @@ export function list(): AgentJoinEntry[] {
     }))
 }
 
-/** Clears stale in-memory connected flags after an Ichor restart. */
 export function onStart() {
-  // Older versions removed the whole agent field on revocation. Respect those decisions too.
   const revoked = new Set(joinsTable.all().filter(j => j.revoked != null).map(j => j.server))
   for (const s of all("server")) {
     if (!s.agent && !s.rented && revoked.has(s.id) && !keysTable.has(s.id)) {
@@ -120,7 +110,6 @@ const pingInterval = setInterval(() => {
   const now = Date.now()
   for (const conn of [...conns.values()]) {
     if (now - conn.lastRecv > DEAD_MS) {
-      // Not close(): on a silent line it waits for an answer that never comes. onClose runs at once.
       try { conn.ws.terminate() } catch {}
       continue
     }
@@ -140,8 +129,6 @@ export function stop() {
   conns.clear()
 }
 
-// --- Command execution over the agent ---
-
 function sendOnce(conn: Conn, script: string, env: Record<string, string>, input: string, ms: number): Promise<Outcome> {
   const id = crypto.randomUUID()
   const payload = Buffer.from(JSON.stringify({ script, env, input }), "utf8").toString("base64")
@@ -151,7 +138,6 @@ function sendOnce(conn: Conn, script: string, env: Record<string, string>, input
   return new Promise<Outcome>(resolve => {
     const timer = setTimeout(() => {
       conn.outbound.delete(id)
-      // Removing the transfer above makes a late ACK unable to send its final frame.
       resolvePending(id, { ok: false, out: "", err: "The agent timed out before answering.",
         ...(out.sentAll ? { lost: true } : { notStarted: true as const }) })
     }, ms + 30_000)
@@ -163,10 +149,6 @@ function sendOnce(conn: Conn, script: string, env: Record<string, string>, input
   })
 }
 
-/**
- * Runs a command on the server's connected agent. Returns `undefined` when no agent should handle it
- * (so `servers.ts` falls back to today's way, or returns the agent-only error).
- */
 export async function runOnAgent(server: Server, script: string, env: Record<string, string>, input: string, ms: number, recheck?: () => void): Promise<Ran | undefined> {
   let conn = conns.get(server.id)
   if (conn?.welcomed && conn.updating) {
@@ -180,7 +162,6 @@ export async function runOnAgent(server: Server, script: string, env: Record<str
   const first = await sendOnce(conn, script, env, input, ms)
   if (first !== "never-started") return first
 
-  // Guaranteed never started on the agent: non-agent-only falls back to today's way; agent-only retries once if connected.
   if (!server.agent?.only) return undefined
   const retryConn = conns.get(server.id)
   if (!retryConn?.welcomed || retryConn.updating) {
@@ -194,8 +175,6 @@ export async function runOnAgent(server: Server, script: string, env: Record<str
   return second
 }
 byAgent.run = runOnAgent
-
-// --- HTTP & WebSocket routes under /agent/* ---
 
 const slow = () => Response.json({ wrong: "Too many tries. Wait a minute." }, { status: 429, headers: { "retry-after": "60" } })
 
@@ -250,7 +229,6 @@ export async function route(
     const joined = recordJoin(sha(givenCode), now, ip, host)
     if (!joined) return Response.json({ wrong: "This join code is not valid or has expired." }, { status: 401 })
 
-    // A new join ends any old connection for the same server.
     const oldConn = conns.get(joined.server)
     if (oldConn) {
       conns.delete(joined.server)

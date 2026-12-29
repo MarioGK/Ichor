@@ -1,4 +1,3 @@
-/** Proof of work UI: rows from provenRows(), lazy real output from /media/ID, task proof line, card count line, and plan proofs. */
 import { Button } from "./game/kit.tsx"
 import { memo, useCallback, useEffect, useState } from "react"
 import {
@@ -26,14 +25,12 @@ injectStyleOnce("proof", proofCss)
 const MAX_INITIAL_ROWS = 6
 const mediaUrl = (id: string) => `/media/${encodeURIComponent(id)}`
 
-/** Original-wish promise rows when wish text is available or explicitly cut. */
 export function wishPromiseRows(q: Quest): Row[] | undefined {
   const rows = wishProofRows(q)
   if (rows.length === 1 && rows[0]!.key === "wish-unavailable" && !q.wordsCut) return undefined
   return rows.length ? rows : undefined
 }
 
-/** Collects picture media IDs already shown inside ProofList or ProofOverview rows so they are not duplicated elsewhere. */
 export function proofShotIds(q: Quest, tasks: Task[]): Set<string> {
   const ids = new Set<string>()
   for (const row of provenRows(q, tasks)) {
@@ -49,7 +46,6 @@ export function proofShotIds(q: Quest, tasks: Task[]): Set<string> {
   return ids
 }
 
-/** Distinct forged icon per proof state (never colour alone); green only for `proven`. */
 export function ProofMark({ state, size = 18 }: { state: Row["state"]; size?: number }) {
   const name =
     state === "proven" ? "check"
@@ -78,7 +74,6 @@ type FetchState =
   | { kind: "offline" }
   | { kind: "error" }
 
-/** Fetches real command output from /media/ID only when opened, showing plain text only (never HTML or Markdown). */
 export function ProofOutput({
   run,
   open,
@@ -318,11 +313,9 @@ export type ProofListProps = {
   initialOpenKeys?: ReadonlySet<string>
   outputs?: Readonly<Record<string, string>>
   onMark?: (file: File) => true | string | Promise<true | string>
-  /** Omit original-wish promise rows when ProofOverview already displays them above. */
   tasksOnly?: boolean
 }
 
-/** Quest-page proof section: heading with count, wish promise rows when present, and rows from provenRows() (non-proven first when > 6). */
 export const ProofList = memo(function ProofList({
   q,
   tasks,
@@ -436,7 +429,6 @@ export const ProofList = memo(function ProofList({
   </section>
 })
 
-/** One-line proof status shown under each non-scout task on the quest page. Uses provenRows() directly. */
 export const TaskProofLine = memo(function TaskProofLine({
   q,
   task,
@@ -460,7 +452,6 @@ export const TaskProofLine = memo(function TaskProofLine({
   </p>
 })
 
-/** One-line proof count link on quest cards for push?, going and delivered. Uses provenRows() directly. */
 export const CardProofLine = memo(function CardProofLine({ q, tasks, href }: { q: Quest; tasks: Task[]; href: string }) {
   const rows = provenRows(q, tasks)
   const { proven, all } = provenCount(rows)
@@ -486,7 +477,6 @@ export const CardProofLine = memo(function CardProofLine({ q, tasks, href }: { q
   </a>
 })
 
-/** Shown inside the Plan while asking so the owner sees how each task will be proven before pressing Go. */
 export const PlanProofs = memo(function PlanProofs({
   q,
   tasks,

@@ -17,7 +17,6 @@ export type WaitWalkResult =
   | { ok: true; visited: string[] }
   | { ok: false; cycle?: WaitCycle; why: string }
 
-/** An explicit identity is authoritative. Cross-workspace repairs must identify the source. */
 export function resolveWaitDependency<Q extends WaitQuest>(
   q: Pick<Quest, "id" | "project" | "help">,
   lookup: WaitLookup<Q>,
@@ -39,11 +38,6 @@ export function resolveWaitDependency<Q extends WaitQuest>(
   return matches.length === 1 ? matches[0] : undefined
 }
 
-/**
- * Resolves the next active stuck waiting dependency from `q`, or `undefined` when `q` is not
- * an active stuck wait with a quest dependency (stopping at inactive, completed, stopped,
- * missing, or timed-only links).
- */
 export function resolveActiveWaitTarget<Q extends WaitQuest>(
   q: WaitQuest,
   lookup: WaitLookup<Q>,
@@ -52,10 +46,6 @@ export function resolveActiveWaitTarget<Q extends WaitQuest>(
   return resolveWaitDependency(q, lookup)
 }
 
-/**
- * Checks whether making `requester` wait on `target` would create or enter a circular wait.
- * Iterative visited-ID walk seeded with `requester.id`.
- */
 export function checkWaitChain<Q extends WaitQuest>(
   requester: Q,
   target: Q,
@@ -85,8 +75,6 @@ export function checkWaitChain<Q extends WaitQuest>(
     chain.push(cur.n)
 
     const next: Q | undefined = resolveActiveWaitTarget(cur, lookup)
-    // A deleted endpoint ends the walk. Refuse to extend a conflicting chain
-    // until its own tick recovers it, without following either conflicting record.
     const { help, project } = cur
     if (!next && cur.state === "stuck" && help?.state === "waiting" && help.afterId !== undefined
       && (lookup.byId(help.afterId) || lookup.all().some(o => o.project === project && o.n === help.after))) {

@@ -16,8 +16,6 @@ const topic = /\b(?:fallback|switch(?:ing)? models?|model switching|inbox priori
 const follow = /^(?:why did it switch|what would happen if i changed it|undo that)[?.!]?$/i
 const clean = (s: string) => s.trim().replace(/^please\s+/i, "").replace(/[.!]$/, "").trim()
 
-/** Also guard against an answer which omitted admin entirely. Keep coding,
- * scheduled work and reminders on their existing paths. */
 export function adminRequest(text: string, c?: Context) {
   const s = clean(text)
   if (!adminCandidate(text)) return false
@@ -52,8 +50,6 @@ const compareFallback: IchorCall = { name: "ichor_preview", arguments: {
 export type Topic = { id: string; turn?: string }
 export type Plan = { calls: IchorCall[]; id?: string; diagnosis?: boolean; review?: boolean }
 
-/** Compute the full allow-list before opening a transport. It contains either
- * one exact effect, or reads only. Model text never supplies authority. */
 export function adminPlan(text: string, decision: unknown, previous?: Topic, undo?: string, c?: Context): Plan | undefined {
   const s = clean(text)
   const calls = (Array.isArray(decision) ? decision : [decision]) as IchorCall[]

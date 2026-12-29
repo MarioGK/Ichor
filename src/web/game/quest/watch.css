@@ -1,5 +1,3 @@
-/* Deferred styles for Quest Watch toggle, and late dependency warning. */
-
 .gq-watch-btn {
   min-height: var(--tap);
   flex: none;

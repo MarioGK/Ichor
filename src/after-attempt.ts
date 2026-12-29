@@ -18,8 +18,6 @@ export function afterKey(server: Server, p: Project, commit: string, what: Prove
     what.run, what.exit ?? 0, a.started, a.limitSec, a.retry]))
 }
 
-// Take the lock before detaching. The child inherits it even if the transport disappears.
-// A command that started but left no result must never be replayed under the same identity.
 export function afterWorker(script: string) {
   return `set -e
 umask 077

@@ -1,4 +1,3 @@
-/** Pure local-time conversion, ETA revision formatting, deadline warning, and quest.watch reply parsing. */
 import type { QuestEta } from "../status.ts"
 import type { Answer } from "./live.ts"
 
@@ -21,14 +20,12 @@ export type WatchState = {
 const pad2 = (n: number) => String(n).padStart(2, "0")
 const normText = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
 
-/** Epoch milliseconds to local "YYYY-MM-DDTHH:mm" for datetime-local without UTC date shifts. */
 export function epochToLocalInput(ms: number): string {
   const d = new Date(ms)
   if (!Number.isFinite(d.getTime())) return ""
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`
 }
 
-/** Local "YYYY-MM-DDTHH:mm" (optionally with :ss) to epoch ms, rejecting invalid calendar dates and DST gaps. */
 export function localInputToEpoch(raw: string): number | null {
   const s = raw.trim()
   const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(s)
@@ -53,7 +50,6 @@ export function localInputToEpoch(raw: string): number | null {
   return Number.isFinite(ms) ? ms : null
 }
 
-/** Human-readable date and time in the viewer's local timezone. */
 export function formatLocalTime(ms: number): string {
   const d = new Date(ms)
   if (!Number.isFinite(d.getTime())) return ""
@@ -66,7 +62,6 @@ export function formatLocalTime(ms: number): string {
   }).format(d)
 }
 
-/** Human-readable clock time in the viewer's local timezone. */
 export function formatLocalClock(ms: number): string {
   const d = new Date(ms)
   if (!Number.isFinite(d.getTime())) return ""
@@ -84,7 +79,6 @@ function sameLocalDay(a: number, b: number): boolean {
     && da.getDate() === db.getDate()
 }
 
-/** Format QuestEta.revision as previous/revised local times plus signed minute change, with reason only when supplied and not duplicated by longer text. */
 export function formatEtaRevision(
   rev: EtaRevision | undefined,
   longer?: string,
@@ -120,7 +114,6 @@ export type DeadlineWarning = {
   tail: string
 }
 
-/** Compare a local deadline timestamp against the current forecast, naming blockerN when present. */
 export function deadlineWarning(
   deadlineAt: number | null,
   est: QuestEtaWithWatch | undefined,
@@ -171,7 +164,6 @@ export function deadlineWarning(
   return null
 }
 
-/** Validate the {watching, deadlineAt} JSON payload returned by change('quest.watch', ...). */
 export function parseWatchReply(a: Answer): { ok: true; state: WatchState } | { ok: false; why: string } {
   if (!a.ok) return { ok: false, why: a.why || "Could not update watch status." }
   try {

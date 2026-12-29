@@ -1,4 +1,3 @@
-/** The God's own to-do list page (owner only, never shown in rooms or to guests). */
 import { useMemo } from "react"
 import { isOwner } from "../rights.ts"
 import { doneTodos, dueCount, isDue, openTodos, sayTodoClosed } from "../todowords.ts"
@@ -23,12 +22,10 @@ const LINE_LABEL: Record<TodoLine["what"], string> = {
   due: "Due",
 }
 
-/** Short label for one item inside an expanded to-do chat line. */
 export function todoLineLabel(what: TodoLine["what"]): string {
   return LINE_LABEL[what]
 }
 
-/** Compact chat line summary, e.g. "To-do: added 2, done 1". */
 export function summarizeTodoLines(items: readonly TodoLine[]): string {
   if (!items.length) return ""
   const counts = new Map<TodoLine["what"], number>()
@@ -41,7 +38,6 @@ export function summarizeTodoLines(items: readonly TodoLine[]): string {
   return parts.length ? `To-do: ${parts.join(", ")}` : ""
 }
 
-/** Extracts the short to-do sentence for a wake message (field `todo`). */
 export function wakeTodoTitle(
   m: Pick<Message, "project" | "text" | "todo">,
   todos?: readonly Todo[],
@@ -217,7 +213,6 @@ export function TodoListView({
   )
 }
 
-/** Live To-do tab inside a workspace's board. */
 export function TodoTab({ project }: { project: Project }) {
   const { owner, todo, quest, connected } = useLiveSlice(s => ({ owner: isOwner(s.me), todo: s.todo, quest: s.quest, connected: s.state === "open" }))
   if (!owner) return null

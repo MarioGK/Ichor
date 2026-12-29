@@ -1,4 +1,3 @@
-/** What the pages of the owner get of a document: no link of an agent's thread, no list of agents, and no name of the program that runs them. */
 import { activityTask } from "./agents/delivered-activity.ts"
 import { ownerDecisionView } from "./quest-decision-view.ts"
 import { conversationAnswerOf } from "./conversation-answer.ts"
@@ -20,7 +19,6 @@ export { scrubEngineText } from "./engine-text.ts"
 
 const INTERNAL_PROVENANCE_KEYS = ["posting", "inferredSender", "conversationAnswer", "ownerAction", "answerActions", "answerAttribution", "repeat", "answerRevision", "correction", "repeatEligible", "repeatDispatchRevision", "routineLaunch", "review", "reviewed", "lanes", "lanesOff", "sharedProgress", "releaseBuilds", "mainRefresh"] as const
 
-/** Strips internal owner-action and repeat metadata from a question or message. */
 export function stripInternalProvenance<T extends object>(item: T): T {
   const rec = item as Record<string, unknown>
   let has = false
@@ -46,17 +44,14 @@ export function hasPersonalFields(user: Docs["user"]) {
   return user.inboxSnoozes !== undefined || user.inboxPriority !== undefined || user.godCaptionStyle !== undefined
 }
 
-/** Only the signed-in account gets its own preferences. Shared feeds have no viewer. */
 function personalView(user: Docs["user"], viewer?: string): Docs["user"] {
   if (!hasPersonalFields(user)) return user
-  // Even the account itself must go through the live eligibility check in shared.ts.
   const { inboxSnoozes, ...preferences } = user
   if (user.id === viewer) return preferences
   const { inboxPriority, godCaptionStyle, ...rest } = preferences
   return rest
 }
 
-/** Strips internal owner-action and repeat metadata for bearer API responses without stripping Run.link or agents. */
 export function forOwnerApi<K extends Kind>(kind: K, doc: Docs[K]): Docs[K] {
   if (kind === "user") return personalView(doc as Docs["user"]) as Docs[K]
   if (kind === "message") return ownerMessage(doc as Docs["message"]) as Docs[K]
@@ -126,10 +121,8 @@ function hasBlockingWork(q: Kept, t: KeptTask): boolean {
   return false
 }
 
-/** Leaf projection matching taskRecoveryHold() without pulling engine cycles into owner-view.ts. */
 function projectTaskRecoveryHold(q: Kept, t: KeptTask): TaskRecoveryHold | undefined {
   const hold = storedRecoveryHold(q, t)
-  // The quest names one protected repair. Its reason belongs in that task's details.
   const reason = isTechnicalHold(q.why) && recoveryTaskNumber(q.why) === t.n ? q.why : undefined
   if (hold) return markTechnical(hold, q.why, t.n)
   if (!reason || t.state !== "waiting" || !t.parked || t.workerStart || t.role !== "repair") return undefined
@@ -210,11 +203,6 @@ function storedRecoveryHold(q: Kept, t: KeptTask): TaskRecoveryHold | undefined 
   return undefined
 }
 
-/**
- * Browser border for the owner: strips Run.link (including Project.leaving), cleanup.left[].link, Quest.agents,
- * Project.turns and Project.godTurns, and scrubs legacy engine-written mentions of T3 Code without mutating stored
- * documents or a person's words. Server documents stay untouched so server settings keep their T3 Code diagnostics.
- */
 export function forOwner<K extends Kind>(kind: K, doc: Docs[K], viewer?: string): Docs[K] {
   if (kind === "user") return personalView(doc as Docs["user"], viewer) as Docs[K]
   switch (kind) {

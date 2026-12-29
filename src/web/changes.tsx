@@ -1,6 +1,3 @@
-/**
- * Public entry point and barrel re-exporting all ChangesView exports from ./changes/.
- */
 export { ChangeCount } from "./diff-lazy.tsx"
 
 export type {

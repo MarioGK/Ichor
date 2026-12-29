@@ -1,7 +1,3 @@
-/**
- * Collapsible detail drawer rendered inside QuestLineView (proof list, stats,
- * update history, and internal agent links).
- */
 import type { Task, Message as MessageDoc, Quest } from "../../../types.ts"
 import { badge, type Status } from "../../../status.ts"
 import { citeAttr } from "../../cite.tsx"
@@ -10,7 +6,6 @@ import { clock, over, span } from "../../ui.tsx"
 import { Glyph, Stats, useClock, type QuestGlance } from "../kit.tsx"
 import { asAngel, firstSentenceOf, firstStoredLine, stateLineKind } from "./helpers.ts"
 
-/** Isolated age span: static for finished quests (zero clock subscription), live 1s tick only for active quests. */
 function ActiveQuestAge({ at }: { at: number }) {
   const now = useClock()
   return <span className="gchat-qrow-age">{span(Math.max(0, now - at))}</span>

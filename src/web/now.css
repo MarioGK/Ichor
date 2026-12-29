@@ -1,7 +1,3 @@
-/* Shared plain-status components: NowNext, StepLine, MainButton, quieter card, and folded Done group. */
-
-/* --- NowNext --- */
-
 .nownext {
   display: grid;
   gap: var(--space-1);
@@ -38,8 +34,6 @@
 .nownext[data-large] .nownext-you {
   font-size: var(--size-3);
 }
-
-/* --- StepLine: Plan, Build, Check, Judge, Live --- */
 
 .stepline-wrap {
   display: grid;
@@ -87,7 +81,6 @@
   height: 20px;
 }
 
-/* Connecting track lines between step markers */
 .step:not(:first-child) .step-head::before,
 .step:not(:last-child) .step-head::after {
   content: "";
@@ -289,8 +282,6 @@
   color: var(--ask);
 }
 
-/* --- MainButton and Other models --- */
-
 .main-act {
   display: grid;
   gap: var(--space-2);
@@ -369,8 +360,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* --- Quieter card structure & footer --- */
-
 .quest-card-top {
   display: flex;
   gap: var(--space-3);
@@ -419,8 +408,6 @@
 .quest-card-foot .open {
   margin: 0 0 -2px -9px;
 }
-
-/* --- Closed Details disclosure on card --- */
 
 .quest-details {
   width: 100%;
@@ -486,8 +473,6 @@
   color: var(--text);
 }
 
-/* --- Quiet secondary actions row --- */
-
 .quest .orders {
   gap: var(--space-1);
 }
@@ -510,8 +495,6 @@
   border-color: var(--blood);
   color: var(--text);
 }
-
-/* --- Folded Done group button on the board --- */
 
 .done-toggle {
   justify-content: flex-start;
@@ -545,10 +528,6 @@
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
-
-/* --- Narrow screens (360px+) and touch targets (44px) --- */
-
-/* --- Quest page tasks checklist & folds --- */
 
 .qp-hero-inner .orders {
   gap: var(--space-1);
@@ -590,7 +569,6 @@
   min-width: 0;
 }
 
-/* Tasks checklist */
 .task-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -852,7 +830,6 @@
   min-width: 0;
 }
 
-/* Quest page folds (Plan & Quest Details) */
 .qp-fold {
   gap: 0;
 }
@@ -949,8 +926,6 @@
   gap: var(--space-1) var(--space-2);
 }
 
-/* --- Quest page 4-tab bar (Quest, Agents, Changes, Proof) --- */
-
 .qp-tabs-bar {
   flex: none;
   border-bottom: 1px solid var(--seam);
@@ -998,8 +973,6 @@
   outline-offset: -3px;
 }
 
-/* --- Quick line on Quest leading to Changes & Proof --- */
-
 .qp-quick {
   display: flex;
   flex-wrap: wrap;
@@ -1032,8 +1005,6 @@
   background: var(--raise);
   color: var(--text);
 }
-
-/* --- Per-task in-Ichor links (Open, Open the check, Changes, Not saved yet) --- */
 
 .task-links {
   display: flex;
@@ -1069,8 +1040,6 @@
 .task-link-open:hover {
   border-color: var(--ask);
 }
-
-/* --- Proof & Changes tabs --- */
 
 .qp-proof-tab {
   display: grid;

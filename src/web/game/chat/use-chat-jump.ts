@@ -1,7 +1,3 @@
-/**
- * Jump, cite-highlight, `older` history loading, and flash logic for Chat.
- * Uses React 19 `useTransition` for non-urgent quest reveals when older history arrives.
- */
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition, type RefObject } from "react"
 import type { Message as MessageDoc, Quest, ReplyRef } from "../../../types.ts"
 import { highlightPassageInElement, passageStillInText, readCiteSource, registerCiteHandler } from "../../cite.tsx"
@@ -112,10 +108,8 @@ export function useChatJump(opts: {
     cancelInFlight()
   }, [clearJumpTimers, cancelInFlight])
 
-  // Register local `openCite` handler so tapping a cite chip jumps locally (preserving Back history).
   useEffect(() => registerCiteHandler(req => {
     const c = req.cite
-    // Quest-page-only places (tasks, findings, changes, agent work) belong to QuestPage, a turn of the God to its own page, not Chat.
     if (c.turn !== undefined || c.task || c.agent || c.change || (c.part && c.part !== "plan" && c.part !== "built")) return false
     if (c.project && c.project !== projectId) return false
     clearHold()
@@ -138,7 +132,6 @@ export function useChatJump(opts: {
         : c.part === "built" ? q.built
         : [q.title, q.plan?.summary, q.built].filter(Boolean).join("\n")
       if (q && !passageStillInText(c.text, targetText)) {
-        // Plan lists (assumed/risks/tests) and `look` live on the quest page, not the chat card.
         const questPageText = c.part === "plan"
           ? [...(q.plan?.assumed ?? []), ...(q.plan?.risks ?? []), ...(q.plan?.tests ?? [])].join("\n")
           : c.part === "built"
@@ -222,15 +215,12 @@ export function useChatJump(opts: {
     jumpTo(item.targetId, item.targetType)
   }, [jumpTo])
 
-  // A visit can ask for the same timestamp as a quest jump.
   useEffect(() => onOlder(reply => {
     if (reply.token) return
     const req = inFlight.current
     if (!req || reply.key !== req.scopeKey) return
     if (req.to !== undefined && reply.to !== req.to) return
     if (req.since !== undefined && reply.since !== req.since) return
-    // Keep the original timeout while offline. A quick reconnect can supply
-    // the quote in its snapshot or retry the interrupted request once.
     if (reply.lost && activeJumpRef.current?.source === "reply" && retryReply.current !== req.seq) {
       retryReply.current = req.seq
       fetchedSeq.current = 0
@@ -263,7 +253,6 @@ export function useChatJump(opts: {
     offFlush.current = off
   }), [cancelInFlight, showJumpNotice, activeJumpRef, setActiveJump, setRevealedQuests, setAnsweredSeq])
 
-  // If the active jump target is not loaded yet, ask the server with `older` (or report gone/offline).
   useEffect(() => {
     if (!activeJump) { cancelInFlight(); return }
     if (reachedReply.current === activeJump.seq) return
@@ -435,8 +424,6 @@ export function useChatJump(opts: {
       requestAnimationFrame(() => tryHighlight(0))
       return
     }
-    // The middle of a tall answer card can start halfway through the choices.
-    // Keep the question in view when Answer jumps there above the keyboard.
     if (jump?.source === "gold" && jump.messageId === itemKey) {
       const row = itemRefs.current.get(itemKey)
       const heading = row?.querySelector<HTMLElement>('.gask[data-state="open"] .gask-text')

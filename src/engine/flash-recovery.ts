@@ -4,7 +4,6 @@ import { stuck } from "./say.ts"
 import { maybeOpenTwiceCase } from "../stuck.ts"
 import type { Run } from "../types.ts"
 
-/** One attempt is one independent review thread, including its single correction. */
 export function flashStop(q: Kept) {
   const saved = q.flashFailures
   return saved && saved.commit === q.commit ? saved.stop : undefined

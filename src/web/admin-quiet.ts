@@ -3,7 +3,6 @@ import { isOwner } from "../rights.ts"
 import { liveSnapshot } from "./live.ts"
 import { observePush, updatePrefs } from "./notify.tsx"
 
-// Keep the original socket generation check, even if apply uses a new operation.
 const observations = new Map<string, { active: () => boolean; endpoint: string; seq: number }>()
 
 export async function handleQuiet(input: QuietRequest, connected: () => boolean, actorId?: string): Promise<QuietReply> {

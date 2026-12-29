@@ -1,5 +1,3 @@
-/** A provider overload is short lived and must never become a saved quota limit.
- * All thinking levels use the same route. Normal priority returns after the cooldown. */
 import { splitModel } from "./model-words.ts"
 
 const unavailable = new Map<string, number>()

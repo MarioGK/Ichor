@@ -108,7 +108,6 @@ export function inboxSnoozeSave(
       if (!answer.ok) return finish(request, refusal(answer))
       request.acked = true
       if (matches(records, request)) return finish(request)
-      // The acknowledgement and live user document can arrive in either order.
       armWait(request, NOT_CONFIRMED)
     } catch {
       if (disposed || active !== request || person !== request.person) return
@@ -157,7 +156,6 @@ export function inboxSnoozeSave(
   }
 
   function sync(nextPerson: string | undefined, nextRecords: readonly InboxSnooze[] | undefined, online: boolean) {
-    // Strict-mode effects can clean up and mount again with the same controller.
     disposed = false
     const previous = records
     const changedPerson = nextPerson !== person
@@ -208,7 +206,6 @@ export function inboxSnoozeSave(
   }
 }
 
-// Mount one instance per question control, outside the list renderer.
 export function useInboxSnoozeSave(
   person: string | undefined, records: readonly InboxSnooze[] | undefined, connected: boolean,
 ): Snapshot & { save: (need: Need, value: SnoozeValue) => void } {

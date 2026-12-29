@@ -1,8 +1,3 @@
-/**
- * Suggestions from nightly care: proposed model changes, server rules, and wishes for Ichor itself.
- * No new collection: each suggestion is a God message in the workspace's chat, for the owner only, with `asks: false`.
- * Suggestions never apply by themselves, are checked again when approved, and refused ones never come back.
- */
 import { ichorRepo, repoKey } from "./ichor-repo.ts"
 export { ichorRepo, repoKey }
 import { checkAngelModels } from "./angel-model.ts"
@@ -27,14 +22,12 @@ export const tierName = (t: Tier): string =>
 
 export const isArchived = (p?: Project): boolean => Boolean((p as (Project & { archived?: unknown }) | undefined)?.archived)
 
-/** Finds Ichor's own active workspace by matching ICHOR_REPO. */
 export function ichorWorkspace(): Project | undefined {
   const want = repoKey(ichorRepo())
   if (!want) return undefined
   return all("project").find(p => !isArchived(p) && repoKey(p.url) === want)
 }
 
-/** All models currently used or allowed by any workspace of this Ichor. */
 export function knownModels(): string[] {
   const set = new Set<string>()
   for (const p of all("project")) {
@@ -47,7 +40,6 @@ export function knownModels(): string[] {
   return [...set].filter(modelRouteAllowed).sort()
 }
 
-/** Own (non-rented) servers in sorted order, without the server reserved for Gods and Angels. */
 export const ownServers = () => all("server").filter(s => !s.rented && worker(s)).sort((a, b) => a.id.localeCompare(b.id))
 
 export function describeServers(rule: Project["rule"], servers: readonly string[]): string {
@@ -56,8 +48,6 @@ export function describeServers(rule: Project["rule"], servers: readonly string[
   if (rule === "only") return sorted.length ? `only ${sorted.join(", ")}` : "no server"
   return sorted.length ? `any server except ${sorted.join(", ")}` : "any server"
 }
-
-// --- Meaningful words and fuzzy wish matching ---
 
 const STOP = new Set((
   "the and for with that this from when where which while what whose whom into onto over under about after before " +
@@ -90,7 +80,6 @@ function stem(w: string): string {
   return w
 }
 
-/** Extracts sorted, deduplicated meaningful stems from plain text. */
 export function meaningfulWords(text: string): string[] {
   const folded = text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase()
   const raw = folded.match(/[\p{L}\p{N}]{3,}/gu) ?? []
@@ -122,7 +111,6 @@ export function keyOf(s: Pick<Suggest, "kind"> & Record<string, unknown>): strin
   return `wish:${String(s.text ?? "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "").slice(0, 80)}`
 }
 
-/** True when two wishes ask for the same thing, even phrased in other words. */
 export function sameWish(aText: string, bText: string): boolean {
   const wa = meaningfulWords(aText), wb = meaningfulWords(bText)
   if (!wa.length || !wb.length) return aText.trim().toLowerCase() === bText.trim().toLowerCase()
@@ -134,7 +122,6 @@ export function sameWish(aText: string, bText: string): boolean {
   return (shared >= 3 && shared / smaller >= 0.5) || (shared >= 2 && shared / smaller >= 0.6)
 }
 
-/** True when two skill proposals cover the same working method, even under another name. */
 export function sameSkill(
   a: Pick<Extract<Suggest, { kind: "skill" }>, "name" | "description" | "text">,
   b: Pick<Extract<Suggest, { kind: "skill" }>, "name" | "description" | "text">,
@@ -164,7 +151,6 @@ function stripFrontMatter(text: string): string {
   return rest.slice(end).replace(/^---[ \t]*\n?/, "").trim()
 }
 
-/** Formats a skill suggestion into a valid SKILL.md document with front matter and source at the end. */
 export function formatSkillMd(
   s: Pick<Extract<Suggest, { kind: "skill" }>, "name" | "description" | "text" | "from">,
 ): string {
@@ -174,7 +160,6 @@ export function formatSkillMd(
   return `---\nname: ${s.name}\ndescription: ${yamlScalar(s.description)}\n---\n\n${body}${footer}`
 }
 
-/** Existing suggestion messages relevant to a workspace (its own suggestions, Ichor-wide wishes, folder skills, and shared-instructions rules). */
 export function existingSuggestions(projectId: string): Message[] {
   return all("message")
     .filter(m =>
@@ -187,7 +172,6 @@ export function existingSuggestions(projectId: string): Message[] {
     .sort((a, b) => b.at - a.at || b.id.localeCompare(a.id))
 }
 
-/** True when a candidate suggestion duplicates any open, done or refused suggestion. */
 export function alreadySeen(candidate: Suggest, prior: readonly Suggest[]): boolean {
   for (const old of prior) {
     if (old.key === candidate.key) return true
@@ -201,7 +185,6 @@ export function alreadySeen(candidate: Suggest, prior: readonly Suggest[]): bool
 const sentence = (s: string) => /[.!?]$/.test(s) ? s : `${s}.`
 const short = (s: string, max = 90) => s.length > max ? `${s.slice(0, max - 1)}…` : s
 
-/** Plain-language chat text for a suggestion, readable even without the card. */
 export function plainText(s: Suggest): string {
   const why = sentence(s.why)
   if (s.kind === "model") {
@@ -220,7 +203,6 @@ export function plainText(s: Suggest): string {
   return `Suggestion: send a wish to ${s.target || "Ichor"}: "${s.text}". ${why}`
 }
 
-/** Summary line for the routine's `changes` list under Care in workspace settings. */
 export function careLine(s: Suggest): string {
   if (s.kind === "model") return `Suggested: ${tierName(s.tier)} model ${s.was || "none"} → ${s.model} (${s.why})`
   if (s.kind === "servers") return `Suggested: servers ${describeServers(s.wasRule ?? "any", s.wasServers ?? [])} → ${describeServers(s.rule, s.servers)} (${s.why})`
@@ -229,17 +211,12 @@ export function careLine(s: Suggest): string {
   return `Suggested: wish for ${s.target || "Ichor"} — "${short(s.text)}" (${s.why})`
 }
 
-/**
- * Validates one untrusted agent suggestion against workspace state and prior/batch suggestions.
- * Returns a clean `Suggest` (with `state: "open"`) or `undefined` if invalid, unsafe, redundant or duplicate.
- */
 export function prepare(p: Project, raw: any, batch: readonly Suggest[] = [], routineId?: string): Suggest | undefined {
   if (!raw || typeof raw !== "object") return undefined
   if (typeof raw.why === "string" && looksSecret(raw.why)) return undefined
   const why = line(raw.why, 240)
   if (!why) return undefined
 
-  // Ignore messages created by this same routine on replay after a crash so idempotent replay still works.
   const prefix = routineId ? `suggest-${routineId}-` : undefined
   const prior = [
     ...existingSuggestions(p.id).filter(m => !prefix || !m.id.startsWith(prefix)).map(m => m.suggest!),
@@ -273,7 +250,6 @@ export function prepare(p: Project, raw: any, batch: readonly Suggest[] = [], ro
     }
     const servers = rule === "any" ? [] : [...new Set(checked)].sort()
     if (rule !== "any" && !servers.length) return undefined
-    // Never allow a rule that leaves no enabled own server.
     const left = own.filter(s => s.on && allowed({ ...p, rule, servers }, s))
     if (!left.length) return undefined
     const curServers = p.rule === "any" ? [] : [...new Set(p.servers)].sort()
@@ -343,7 +319,6 @@ export function prepare(p: Project, raw: any, batch: readonly Suggest[] = [], ro
   return undefined
 }
 
-/** Saves a validated suggestion as a God message in the workspace's own chat with fixed id and `asks: false`. */
 export function postSuggestion(p: Project, routineId: string, index: number, suggest: Suggest): Message {
   const id = `suggest-${routineId}-${index}`
   const old = get("message", id)
@@ -359,7 +334,6 @@ export function postSuggestion(p: Project, routineId: string, index: number, sug
   })
 }
 
-/** Describes one suggestion in a compact line for the nightly improve prompt. */
 export function promptLine(s: Suggest): string {
   const status = s.state === "no" ? "refused" : s.state
   if (s.kind === "model") return `- [${status}] model ${s.tier} -> ${s.model} (${s.why})`
@@ -525,12 +499,6 @@ function findRuleMemoryTarget(p: Project, s: Suggest & { kind: "rule" }):
   return undefined
 }
 
-/**
- * Answers an open suggestion with "do" or "no".
- * Idempotent: if already answered (double click, two pages open), returns the message unchanged without repeating the action.
- * If "do" is no longer possible (archived workspace, missing server, changed rule, etc.), throws a plain Error and leaves it open.
- * Synchronous for all non-folder suggestions; returns a Promise<Message> when applying a "rule" card in the God's folder.
- */
 export function answer(id: string, what: "do" | "no"): Message {
   if (what !== "do" && what !== "no") throw new Error("Choose Do it or No.")
   const m = get("message", id)
@@ -637,7 +605,6 @@ export function answer(id: string, what: "do" | "no"): Message {
     result = `Sent wish to ${target.name} (was not sent before).`
   }
 
-  // Re-read message right before saving to preserve any concurrent fields.
   const cur = get("message", m.id) ?? m
   return save("message", {
     ...cur,

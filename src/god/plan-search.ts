@@ -1,5 +1,3 @@
-/** Read-only search for planners and connected agents. No browser session,
- * credentials, arbitrary methods or callbacks. Only excerpts reach the answering turn. */
 import * as v from "valibot"
 import { guardedGet } from "../going.ts"
 import { findAll, findFirst, parseXml, textContent } from "../readable/xml.ts"
@@ -23,8 +21,6 @@ export function readSearch(raw: string) {
   return parsed.success ? parsed.output : undefined
 }
 
-// A model may know a more precise reference than the index. Only try such hints on
-// established documentation hosts or a host independently returned by the index.
 const docs = new Set([
   "developer.mozilla.org", "www.rfc-editor.org", "datatracker.ietf.org", "www.w3.org", "html.spec.whatwg.org",
   "kubernetes.io", "docs.docker.com", "docs.github.com", "docs.aws.amazon.com", "cloud.google.com",
@@ -45,7 +41,6 @@ function pageURL(raw: string) {
 function links(body: string, terms: string[]) {
   const results = new Set<string>()
   for (const item of findAll(parseXml(body), "item").slice(0, 10)) {
-    // The feed sometimes returns unrelated trending pages. Skip those before fetching.
     const summary = textContent(item).toLowerCase()
     if (!terms.some(term => summary.includes(term))) continue
     const link = findFirst(item, "link")
@@ -55,8 +50,6 @@ function links(body: string, terms: string[]) {
   return results
 }
 
-// Search the actual body, including the end of long reference manuals. Rank short
-// overlapping windows by distinct terms so repeated navigation labels cannot win.
 function passages(body: string, html: boolean, terms: string[]) {
   if (html) {
     const stripped = new HTMLRewriter()
@@ -79,8 +72,6 @@ function passages(body: string, html: boolean, terms: string[]) {
   return [best, second].flatMap(h => h ? [hide(clean.slice(h.start, h.start + 1000))] : []).join("\n…\n")
 }
 
-// Keep identifying details from supplied material out of both the query and URL hints.
-// The browser never controls the HTTP request or supplies additional headers.
 export function protectedTerms(d: PlanDraft, context: string) {
   const terms = new Set<string>()
   const words = (s: string) => s.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []
@@ -105,7 +96,6 @@ export async function searchPublic({ search, pages }: Search, projects: Pick<Pro
     return looksSecret(s) || names.some(name => name.length < 5 ? words.has(name) : key.includes(name))
       || [...words].some(word => blocked.has(word))
   }
-  // Check the original before splitting method names like wait_for into public keywords.
   if (sensitive(search) || /\S{35}/.test(search)) return []
   const query = search.replace(/(?<=[a-z])_(?=[a-z])/g, " ")
   if (!/^[\p{L}\p{N} .+-]+$/u.test(query) || /\d{7}|\b(?:password|secret|credential|bearer|token|private|hidden|api key|access key)\b/i.test(query)
@@ -124,14 +114,13 @@ export async function searchPublic({ search, pages }: Search, projects: Pick<Pro
     const results = await Promise.allSettled([...urls].slice(0, 4).map(read))
     return results.flatMap(r => r.status === "fulfilled" && r.value ? [r.value] : [])
   }
-  // Workers call Firecrawl explicitly after trying their own search tools.
   if (!firecrawlOnly) {
     let found = new Set<string>()
     try {
       const index = await get("https://www.bing.com/search?format=rss&q=" + encodeURIComponent(query),
         { accept: "application/rss+xml", maxBytes: 128_000, timeoutMs: 4500 })
       if (!("why" in index) && index.status === 200) found = links(index.body, terms)
-    } catch { /* Verified documentation can still be read during an index outage. */ }
+    } catch { }
     const hosts = new Set([...found].map(url => new URL(url).hostname))
     const targets = new Set<string>()
     for (const hint of pages) {
@@ -145,8 +134,6 @@ export async function searchPublic({ search, pages }: Search, projects: Pick<Pro
     if (primary.length) return primary
   }
 
-  // An empty feed, unreadable results and irrelevant pages all need a different index.
-  // Ignore search snippets and apply the same restrictions to every new candidate.
   const alternatives = new Set<string>()
   for (const candidate of await firecrawlSearch(query)) {
     const url = pageURL(candidate)

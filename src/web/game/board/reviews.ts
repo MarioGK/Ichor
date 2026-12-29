@@ -1,6 +1,3 @@
-/**
- * Pure live Angel review selection and stuck recovery classification for the workspace board.
- */
 import { failedProof, proofProgress, provenRows } from "../../../proven.ts"
 import { inferStuckCause } from "../../../status.ts"
 import type { Quest, Task } from "../../../types.ts"
@@ -28,10 +25,6 @@ const REVIEW_PRIORITY: Record<WorkspaceReviewState, number> = {
   waiting: 2,
 }
 
-/**
- * Distinguishes release/delivery recovery troubles from Angel review failures
- * and other stuck causes so the UI can route the owner to the right destination.
- */
 export function classifyStuckRecovery(quest: Quest): StuckRecoveryKind {
   if (quest.state !== "stuck") return "other"
   const cause = inferStuckCause(quest)
@@ -46,10 +39,6 @@ export function classifyStuckRecovery(quest: Quest): StuckRecoveryKind {
   return "other"
 }
 
-/**
- * Selects all concurrent Angel reviews visible in the caller's records for `projectId`.
- * Excludes short helper runs, already-passed rounds, and delivery-only stuck quests.
- */
 export function workspaceReviews(
   projectId: string,
   quests: readonly Quest[],
@@ -75,10 +64,8 @@ export function workspaceReviews(
 
   for (const quest of candidates) {
     if (seen.has(quest.id)) continue
-    // Release trouble can outlast the pass event in the retained history.
     if (quest.state === "stuck" && classifyStuckRecovery(quest) === "delivery") continue
 
-    // An early pass can remain in judging while a merge waits its turn.
     const last = quest.events?.findLast(e =>
       e.what === "passed"
       || e.what === "back"
@@ -96,8 +83,6 @@ export function workspaceReviews(
     const rows = provenRows(quest, byQuest.get(quest.id) ?? [])
     const { proven, pending, failed: failures } = proofProgress(rows)
 
-    // Repairs advance the round immediately. An old finding remains open until
-    // the next verdict, but is not itself a failure of the new review.
     const must = quest.findings?.some(f =>
       f.open
       && f.weight === "must"
@@ -135,7 +120,6 @@ export function workspaceReviews(
   return reviews.sort((a, b) => REVIEW_PRIORITY[a.state] - REVIEW_PRIORITY[b.state])
 }
 
-/** Counts reviewing, waiting, failed, and total failed checks across a review list. */
 export function summarizeReviews(reviews: readonly WorkspaceReview[]) {
   let reviewing = 0
   let waiting = 0

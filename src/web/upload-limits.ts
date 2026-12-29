@@ -1,4 +1,3 @@
-/** Tiny pre-upload size refusal helper kept out of upload.ts so >500 MB checks make zero requests. */
 import { ATTACHMENT_MAX_BYTES } from "../limits.ts"
 
 const VIDEO_EXT = /\.(mp4|m4v|mov|webm|mkv|avi|3gp)$/i
@@ -12,7 +11,6 @@ function formatMb(bytes: number): string {
   return mb >= 10 || Math.abs(mb - Math.round(mb)) < 0.05 ? `${Math.round(mb)} MB` : `${mb.toFixed(1)} MB`
 }
 
-/** Plain pre-upload refusal for files larger than ATTACHMENT_MAX_BYTES. */
 export function tooLargeMessage(bytes: number, type = "", name = ""): string {
   const limit = formatMb(ATTACHMENT_MAX_BYTES)
   const actual = formatMb(bytes)

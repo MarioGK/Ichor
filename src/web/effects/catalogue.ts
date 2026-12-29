@@ -1,12 +1,6 @@
-/**
- * Everything in Ichor that moves or sounds, in words: what it tells and where it is met.
- * The page "Effects" shows this list. `where` is empty when no page plays it: deploy/tests/effects-page.ts
- * looks into the code whether that is true, so that nothing is said to play that does not, and nothing is forgotten.
- */
 import type { Happened } from "../../types.ts"
 import { MOMENTS, type MomentName, type MoveFeel } from "./types.ts"
 
-/** One of the nine approved contextual Impact scenes in production index order (0–8). */
 export type ImpactFact = {
   index: number
   surface: "board" | "quest" | "chat"
@@ -31,7 +25,6 @@ export type PlayAllStep =
   | { kind: "impact"; index: number; label: string }
   | { kind: "moment"; name: MomentName; label: string }
 
-/** Deterministic Play all sequence: every contextual Impact scene (0–8) and every legacy moment exactly once. */
 export function buildPlayAllSequence(): readonly PlayAllStep[] {
   return [
     ...IMPACT_FACTS.map(f => ({ kind: "impact" as const, index: f.index, label: f.label })),
@@ -39,7 +32,6 @@ export function buildPlayAllSequence(): readonly PlayAllStep[] {
   ]
 }
 
-/** `event`: what a quest writes down when this happens, so that one can count how often it really did. */
 export type MomentFact = { tells: string; where: string; event?: Happened["what"] }
 
 const CARD = "In chat, on the board and on its quest page"
@@ -72,7 +64,6 @@ export const MOVE_FACTS: Record<MoveFeel, { label: string; tells: string }> = {
   arm: { label: "Sure?", tells: "A button shakes and asks for a second tap" },
 }
 
-/** `look`: which piece of the real page is shown (see effects-page.tsx). `once`: it moves one time, else as long as something goes on. */
 export type MotionFact = { look: string; label: string; tells: string; where: string; once?: boolean }
 export const MOTION_FACTS: readonly MotionFact[] = [
   { look: "pulse", label: "At work", tells: "Someone is working on this quest right now", where: "Board and quests" },

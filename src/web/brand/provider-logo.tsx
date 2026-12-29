@@ -1,4 +1,3 @@
-/** Brand marks stay local. Isolating each SVG as an image also scopes its gradient IDs. */
 import { makerOf } from "../../model-list.ts"
 import { splitModel } from "../../model-words.ts"
 import antigravity from "./providers/antigravity.svg" with { type: "text" }

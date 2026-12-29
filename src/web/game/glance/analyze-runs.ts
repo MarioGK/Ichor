@@ -1,4 +1,3 @@
-// --- Interval math & run reconciliation for single-pass quest analysis ---
 import type { Happened, Quest, Run, WaitCause } from "../../../types.ts"
 
 export type Interval = [number, number]

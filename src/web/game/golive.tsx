@@ -1,10 +1,3 @@
-/**
- * Forged pre-"Go live" gold card shared by the quest page, God's conversation,
- * quest board, and the upcoming inbox (Quest 17).
- *
- * Built strictly from parts of src/web/game/kit.tsx with zero global state:
- * every input and callback arrives through props.
- */
 import {
   memo,
   useCallback,
@@ -47,42 +40,22 @@ export type GoLiveCardQuest = Pick<
 >
 
 export type GoLiveCardProps = {
-  /** Quest waiting for owner Go live approval. */
   quest: GoLiveCardQuest
-  /** Target branch for projects that deliver on push without live verification. */
   pushTarget?: string
-  /** Owner actions in display order (main Go live button, Change something, Stop with asksFirst, etc.). */
   moves: readonly Move[]
-  /** Called when the owner activates any move button. */
   onMove: (move: Move) => void
-  /** Optional header rendered at the top of the gold plate (used by conversation and inbox). */
   header?: ReactNode
-  /** Optional inline panel directly under the action buttons (e.g. Change something form). */
   composer?: ReactNode
-  /** Optional extra drawer rendered at the bottom of the gold plate. */
   footer?: ReactNode
-  /** Move id whose disclosure/composer is currently open (sets aria-expanded on that button). */
   expandedMoveId?: string
-  /** Move id currently submitting (shows spinner and disables sibling moves). */
   busyId?: string
-  /** Disables all move buttons. */
   disabled?: boolean
-  /** Media URL builder for before/after pictures (defaults to `/media/:id`). */
   mediaUrl?: (id: string) => string
-  /** Accessible label & kicker when `header` is omitted. */
   title?: string
-  /** Outer HTML tag for the forged gold Plate. */
   as?: "section" | "article" | "div"
   className?: string
 } & Omit<ComponentPropsWithoutRef<"div">, "children" | "title">
 
-/**
- * Pure gold pre-"Go live" card showing:
- * (a) the three plain answers from src/notice.ts,
- * (b) the main button and secondary moves (Stop asks first, Change something stays reachable),
- * (c) a single tappable Before/After picture when a pair exists (never an empty frame),
- * and folded Details with changed files and reasons below.
- */
 export const GoLiveCard = memo(function GoLiveCard({
   quest,
   moves,
@@ -154,7 +127,6 @@ export const GoLiveCard = memo(function GoLiveCard({
         </div>
       )}
 
-      {/* (a) Three plain-English answers from src/notice.ts */}
       <dl className="gl-rows">
         <div className="gl-row" data-row="customers">
           <dt className="gl-q">What customers will notice</dt>
@@ -177,7 +149,6 @@ export const GoLiveCard = memo(function GoLiveCard({
         </div>
       </dl>
 
-      {/* (b) Main Go live button and other moves as today */}
       {pushTarget && <p className="gl-push-note">{PUSH_NOTE}</p>}
       {moves.length > 0 && (
         <div className="gl-moves" role="group" aria-label={pushTarget ? "Repository actions" : "Go live actions"}>
@@ -204,7 +175,6 @@ export const GoLiveCard = memo(function GoLiveCard({
 
       {composer}
 
-      {/* (c) Single tappable Before/After picture (only when both exist; never an empty frame) */}
       {pair && activeShot && (
         <div className="gl-pair" data-side={side}>
           <div className="gl-pair-bar">
@@ -258,7 +228,6 @@ export const GoLiveCard = memo(function GoLiveCard({
         </div>
       )}
 
-      {/* Folded Details: changed files and reasons live strictly below */}
       {(hasDetails || pushTarget) && (
         <details className="gl-details">
           <summary className="gl-details-head">

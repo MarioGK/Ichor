@@ -1,4 +1,3 @@
-/** Shared to-do limits and local schedule labels for Priorities and To-do. */
 import { sayTodoDue } from "../todowords.ts"
 import type { Quest, TodoDue, TodoWhen } from "../types.ts"
 
@@ -11,7 +10,6 @@ export function sameLocalDay(a: Date, b: Date): boolean {
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
 }
 
-/** Formats a future or recent timestamp plainly in local time (e.g. "Today 14:30", "Tomorrow 09:00"). */
 export function formatTodoTimeUi(ms: number, now: number): string {
   const d = new Date(ms)
   const base = new Date(now)
@@ -29,7 +27,6 @@ export function formatTodoTimeUi(ms: number, now: number): string {
   return `${datePart} ${hhmm}`
 }
 
-/** Plain label and optional linked quest for a to-do's `when`. */
 export function formatTodoWhenUi(
   when: TodoWhen | undefined,
   quests: readonly Quest[],
@@ -46,7 +43,6 @@ export function formatTodoWhenUi(
   return { label: q ? `Closes with quest ${q.n}` : "Closes with quest", quest: q }
 }
 
-/** Plain sentence explaining why a due to-do woke up (e.g. "Quest 11 is live"). */
 export function formatTodoDueWhyUi(due: TodoDue | undefined, quests: readonly Quest[], live?: string): string {
   if (!due) return ""
   const quest = due.quest ? quests.find(q => q.id === due.quest) : undefined
@@ -55,14 +51,12 @@ export function formatTodoDueWhyUi(due: TodoDue | undefined, quests: readonly Qu
   return raw ? raw[0]!.toUpperCase() + raw.slice(1) : ""
 }
 
-/** Converts UTC milliseconds to a local `YYYY-MM-DDTHH:MM` string for `<input type="datetime-local">`. */
 export function toDateTimeLocalValue(ms: number): string {
   const d = new Date(ms)
   if (!Number.isFinite(d.getTime())) return ""
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`
 }
 
-/** Parses a local `YYYY-MM-DDTHH:MM` string from `<input type="datetime-local">` into UTC milliseconds. */
 export function parseDateTimeLocalValue(value: string): number | undefined {
   const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(value.trim())
   if (!m) return undefined

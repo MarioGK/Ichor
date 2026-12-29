@@ -19,7 +19,6 @@ export type MissionSnapshot = {
 export type MissionNode = MissionRoot & { depth: number; parent?: string }
 export type MissionEvent = { node: MissionNode; entry: FullThreadEntry }
 
-/** Keep observed changes while the panel is open. Streaming edits replace their own row. */
 export function snapshot(previous: MissionSnapshot | undefined, tree: FullThreadTree): MissionSnapshot {
   const events = new Map<string, MissionSnapshot["recent"][number]>()
   for (const item of [...(previous?.recent ?? []), ...(tree.activity ?? [])]) {
@@ -29,7 +28,6 @@ export function snapshot(previous: MissionSnapshot | undefined, tree: FullThread
   return { tree, recent }
 }
 
-/** Only follow parent edges reachable from this specific recorded run. */
 export function missionRows(roots: MissionRoot[], snapshots: Map<string, MissionSnapshot>) {
   const nodes: MissionNode[] = []
   const events: MissionEvent[] = []

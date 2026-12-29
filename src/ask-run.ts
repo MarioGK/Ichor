@@ -1,8 +1,3 @@
-/**
- * Single-writer engine runtime for agent questions and unheard quest words.
- * Only the step that reads an agent writes to it; keepers always re-read the stored run
- * and update only stamp/heard/tool fields, never overwriting with a stale Run copy.
- */
 import {
   computeRepeatEligible,
   finishOrQueueCorrectionAfterSend,
@@ -46,7 +41,6 @@ export type KeptRun = import("./engine/kept.ts").KeptRun
 
 export type EngineQuestion = KeptQuestion & {
   sentHeard?: number
-  /** Revision handed to the transport, which can differ from a later owner override. */
   repeatDispatchRevision?: number
 }
 
@@ -75,7 +69,6 @@ export type AskEngineTask = Task & {
 
 export type TellOpts = t3.SendOpts & {
   source?: import("./engine/repair-turns.ts").TurnSource
-  /** When set, abort sending if the fresh pre-send look is asks/unknown/failed or holds an unread JSON ask for this role. */
   guardAsk?: QuestionWho
 }
 
@@ -87,7 +80,6 @@ export type AttendTarget =
   | { who: "task"; questId: string; taskId: string }
   | { who: "check"; questId: string; taskId: string }
 
-// Merge tasks use the Leader route, including on a later reply.
 const voiceRoute = (target: AttendTarget, task?: AskEngineTask) => ({ party: target.who === "task" && !task?.merge })
 
 export type AttendResult<Q extends AskEngineQuest, T extends AskEngineTask> =
@@ -128,7 +120,6 @@ export type AskEngineDeps<Q extends AskEngineQuest, T extends AskEngineTask> = {
   quietMs: number
 }
 
-/** Reads legacy task word counter once for tasks stored before Run.heard existed. */
 export function effectiveHeard(t: AskEngineTask | undefined, run: Run): Run {
   if (run.heard !== undefined) return run
   const legacy = (t as Record<string, unknown> | undefined)?.["wordsHad"]
@@ -136,8 +127,6 @@ export function effectiveHeard(t: AskEngineTask | undefined, run: Run): Run {
   return run
 }
 
-/** These words are still in the durable quest and will be included in a
- * verified replacement's prompt. Never acknowledge them on a failed turn. */
 export function canCarryWords(q: Quest, t: AskEngineTask, r: Run) {
   const server = get("server", r.server)
   const heard = effectiveHeard(t, r).heard
@@ -154,7 +143,6 @@ export function canCarryWords(q: Quest, t: AskEngineTask, r: Run) {
 function applyStamp(stored: KeptRun, patch: RunStamp): KeptRun {
   let next: KeptRun = {
     ...stored,
-    // A message was sent: the next end without an answer may be asked about again.
     ...(patch.started !== undefined && { started: patch.started, asked: undefined }),
     ...(patch.started !== undefined && stored.repairTurns && { repairTurns: patch.repairTurns }),
     ...("ended" in patch && { ended: patch.ended }),
@@ -188,7 +176,6 @@ function setQuestionSentHeard(questId: string, questionId: string, heard: number
   if (changed) save("quest", { ...cur, questions: next })
 }
 
-/** Reopens an unsent answered question that is invalid or lacks verified owner authority, without sending or restarting. */
 function reopenInvalidAnswer(questId: string, questionId: string) {
   const cur = get("quest", questId)
   if (!cur?.questions?.length) return
@@ -249,7 +236,6 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     return { q, task: t, run: t.check }
   }
 
-  /** Re-reads the stored run and applies only the explicitly named fields, never storing a run copy it was given. */
   function stampSlot(
     target: AttendTarget,
     thread: string,
@@ -308,7 +294,6 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     return true
   }
 
-  /** Keeper callback for quest.ts tellRun calls (shorter, absentPrompt) — updates only stamp fields on the fresh stored run. */
   const keepSlot = (target: AttendTarget, thread: string, extraPatch?: Partial<RunStamp>) => (stamp: KeptRun) => {
     stampSlot(target, thread, {
       started: stamp.started,
@@ -320,7 +305,6 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     })
   }
 
-  /** Save the retry selection with its new turn, preserving all other changes since dispatch. */
   const keepSendBack = (questId: string, taskId: string, thread: string, getHeard: () => number, onSaved?: (run: KeptRun) => void, selection?: Selection) => (stamp: KeptRun) => {
     const saved = stampSlot(
       { who: "task", questId, taskId },
@@ -343,7 +327,6 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     else if (task?.run) onSaved?.(task.run)
   }
 
-  /** Restarts only the single agent that asked `question`, without counting a try. */
   function restartAgentForQuestion(q: Q, question: Pick<EngineQuestion, "who" | "task" | "thread">) {
     const cur = d.fresh(q)
     if (!cur || cur.project !== q.project || get("project", cur.project)?.archived) return
@@ -417,14 +400,6 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     if (rec.question.state === "open") watchedQuestions.set(rec.question.id, Date.now())
   }
 
-  /**
-   * Handles `l.state === "asks"`:
-   * - confirmed permission approval -> kind "approval" without calling t3 thread send;
-   * - complete structured `pendingRequests` exposed by the provider -> record kind "asked" with all parts & choices;
-   * - first opaque tool question (including providers that omit question IDs, or same ids after restart) -> redirect once with ASK_TOOL;
-   * - permission refusal from CLI -> kind "approval";
-   * - other ids, incomplete/unreadable requests, or other CLI refusal -> explicitly surface kind "unread".
-   */
   async function handleToolAsk(
     p: Project,
     q: Q,
@@ -468,7 +443,6 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       watchedQuestions.set(rec.question.id, Date.now())
       return
     }
-    // Codex can omit every ID. The CLI accepts a redirect for a question and refuses permissions.
     const reqKeys = qIds.length ? qIds : [`opaque:${l.runCount ?? 0}:${pending}`]
     const multiCount = pendingCount > 1 ? pendingCount : undefined
     const procKey = JSON.stringify([p.id, q.id, r.server, r.thread, reqKeys])
@@ -491,7 +465,6 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       watchedQuestions.set(rec.question.id, Date.now())
       return
     }
-    // Store request ids (or opaque turn key when IDs are omitted) BEFORE sending ASK_TOOL so a crash knows which request was redirected.
     stampSlot(target, r.thread, { toolAsked: reqKeys, toolAsking: true })
     toolAskedInProcess.add(procKey)
     try {
@@ -531,7 +504,6 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     }
   }
 
-  /** Handles `t3.Asking` during sendBack: restores the builder run without losing its question or redo findings, and handles the pending question. */
   async function handleSendBackAsking(p: Project, q: Q, t: T, r: KeptRun, e: t3.Asking) {
     d.clearLook(r.thread)
     const cur = taskForQuest(q.id, t.id) as T | undefined
@@ -548,7 +520,6 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     )
   }
 
-  /** Handles `t3.Asking` during Leader shorter(): keeps both the shorter findings and the question without counting a try. */
   async function handleShorterAsking(p: Project, q: Q, r: KeptRun, shorter: ShorterPending, e: t3.Asking) {
     d.clearLook(r.thread)
     const nq = d.fresh(q)
@@ -563,7 +534,6 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     )
   }
 
-  /** Rarely checks an open question when its server is awake: closes if it went on, restarts without counting a try if gone. */
   async function watchOpenQuestion(p: Project, q: Q, question: EngineQuestion, r: KeptRun) {
     ensureQuestionMessage(q, question)
     if (q.state === "paused") return
@@ -627,7 +597,6 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       && item.task === slot.task?.n && requestKey(slot.q, item) === requestKey(q, question)
   }
 
-  /** A repair and an owner answer both carry the step's outstanding instructions. */
   function workContext(target: AttendTarget, slot: { q: Q; task?: T; run: Run }) {
     const { q, task, run } = slot
     const wantsWords = target.who === "leader" || target.who === "task" || (target.who === "judge" && canResumeReview(run))
@@ -657,7 +626,6 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     return { extra, added, previous, clearRetry, clearShorter, heard }
   }
 
-  /** Sends a stored answer (plus all unheard words for Leader/builder) from inside the agent's own step. */
   async function deliverAnswer(questId: string, questionId: string, target: AttendTarget) {
     const slot = readSlot(target)
     if (!slot || slot.q.state === "paused" || slot.q.state === "delivered" || slot.q.state === "stopped") return
@@ -746,7 +714,6 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       return deferOrRestart(`The server ${s.id} did not answer for three minutes.`)
     }
 
-    // After a restart, check whether the answer already arrived before the crash so it is never sent twice.
     if (question.atRunCount !== undefined) {
       const probe = await t3.look(run).catch(() => undefined)
       if (!ready()) return
@@ -779,8 +746,6 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
             },
           )
         }
-        // The thread moved, but it may have received the automatic answer while
-        // the owner replaced it. Recover the same follow-up as a live receipt.
         if (question.repeat && question.by === "owner" && question.repeatDispatchRevision === sentRevision - 1) {
           const outcome = finishOrQueueCorrectionAfterSend(q.id, question.id, question.repeatDispatchRevision, true)
           if (outcome === "queued-correction") wakeForQuestion(q.id, question.id)
@@ -887,7 +852,6 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     } finally { release() }
   }
 
-  /** Delivers a verified owner correction follow-up to the agent writer without answering an unrelated pending tool request. */
   async function deliverCorrection(questId: string, questionId: string, target: AttendTarget) {
     const slot = readSlot(target)
     if (!slot || slot.q.state === "paused" || slot.q.state === "delivered" || slot.q.state === "stopped") return
@@ -912,7 +876,6 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     }
     if (!s.on || (s.load && !s.load.online) || (s.rented && s.rented.state !== "awake")) return
 
-    // Crash recovery: if a correction was dispatched before a crash, never double-send.
     if (question.correction.atRunCount !== undefined) {
       const probe = await t3.look(run).catch(() => undefined)
       if (!ready() || !probe || probe.state === "unknown") return
@@ -987,7 +950,6 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     } finally { release() }
   }
 
-  /** Sends unheard quest words to Leader or builder from inside its step, checking the fresh pre-send look first. */
   async function sendUnheard(q: Q, target: AttendTarget, r: KeptRun) {
     const s = d.serverOf(r)
     if (!s || !s.on || !s.load?.online || (s.rented && s.rented.state !== "awake")) return
@@ -1033,21 +995,11 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     }
   }
 
-  /**
-   * Single entry point called first by planning, taskStep (builder and helper), shortCheck and judging:
-   * 1. Open question of this agent -> watch it, stop.
-   * 2. Unsent answer -> deliver it with all unheard words behind it, stop.
-   * 3. Agent waits on its tool -> handleToolAsk, stop.
-   * 4. Finished turn holding a JSON ask and no finished answer -> record question, stop.
-   * 5. Unheard words (Leader, builder and Angel) -> send them (checking fresh look before send), stop.
-   * 6. Otherwise give the look back to the step.
-   */
   async function attend(p: Project, target: AttendTarget): Promise<AttendResult<Q, T>> {
     const slot = readSlot(target)
     if (!slot || slot.q.project !== p.id) return { handled: true }
     const r = slot.run
 
-    // 1. Open question of this agent.
     const openQ = openQuestionForThread(slot.q, r.thread) as EngineQuestion | undefined
     if (openQ) {
       if (slot.q.state !== "paused" && !sameSlot(target, slot.q, openQ, r)) return { handled: true }
@@ -1055,14 +1007,12 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       return { handled: true }
     }
 
-    // 2. Answer not yet sent.
     const unsentQ = unsentAnswerForThread(slot.q, r.thread) as EngineQuestion | undefined
     if (unsentQ) {
       if (slot.q.state !== "paused") await deliverAnswer(slot.q.id, unsentQ.id, target)
       return { handled: true }
     }
 
-    // 2b. Owner correction follow-up after a repeat was already sent.
     const unsentCorr = unsentCorrectionForThread(slot.q, r.thread)
     if (unsentCorr) {
       if (slot.q.state !== "paused") await deliverCorrection(slot.q.id, unsentCorr.id, target)
@@ -1074,8 +1024,6 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       await deliverRepair(d, target, slot, repair, () => readSlot(target),
         async cur => {
           const work = workContext(target, cur)
-          // The repair policy requires all words to be heard. Check legacy task
-          // stamps too, so an automated instruction never consumes owner media.
           if (work.added) throw new t3.SendCancelled()
           return { extra: work.extra(""), heard: work.heard, clearRetry: work.clearRetry, clearShorter: work.clearShorter }
         },
@@ -1091,13 +1039,11 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       stampSlot(target, r.thread, { link: l.link })
     }
 
-    // 3. Agent waits on its tool.
     if (l.state === "asks") {
       await handleToolAsk(p, after.q, target, after.run, l)
       return { handled: true }
     }
 
-    // 4. Finished turn holding a JSON ask and no finished answer.
     if (l.state === "done" && !limitHit(l)) {
       const parsed = t3.answer<Record<string, unknown>>(l.text)
       if (hasUnreadAsk(target.who, parsed)) {
@@ -1120,7 +1066,6 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       }
     }
 
-    // 5. Unheard words (including additions behind a pending question). Never take a finished answer while words are unheard.
     if ((target.who === "leader" || target.who === "task" || (target.who === "judge" && canResumeReview(r))) && !limitHit(l) && l.state !== "failed" && !l.lost) {
       const curSlot = readSlot(target)
       if (!curSlot || curSlot.run.thread !== r.thread || curSlot.run.started !== r.started) return { handled: true }
@@ -1128,8 +1073,6 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       if (pendingWords.length > 0) {
         const heldForOwner = curSlot.q.help?.pending?.do === "owner" && curSlot.q.help.case?.thread === r.thread
         if (curSlot.q.state === "paused" || curSlot.run.toolAsking || heldForOwner) return { handled: true }
-        // A queued T3 turn can be stranded behind a provider failure. Let
-        // the task process quota and progress evidence while the words wait.
         if (target.who === "task" && l.state === "busy" && t3.rentalTask(r))
           return { handled: false, q: curSlot.q, task: curSlot.task, run: curSlot.run, look: l }
         await sendUnheard(curSlot.q, target, curSlot.run)
@@ -1137,13 +1080,11 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       }
     }
 
-    // 6. Otherwise give the look back to the step (including busy so HOUR checks can run).
     const finalSlot = readSlot(target)
     if (!finalSlot || finalSlot.run.thread !== r.thread || finalSlot.run.started !== r.started) return { handled: true }
     return { handled: false, q: finalSlot.q, task: finalSlot.task, run: finalSlot.run, look: l }
   }
 
-  /** Wakes the owning step immediately when an answer is stored so it is delivered by the single writer. */
   function wakeForQuestion(questId: string, questionId: string) {
     const q = get("quest", questId) as Q | undefined
     if (!q || q.state === "paused" || q.state === "delivered" || q.state === "stopped") return
@@ -1173,7 +1114,6 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     return !!t.check && !t.check.ended && t.check.thread === question.thread
   }
 
-  /** Called on each engine tick for an active quest: ensures chat messages exist and clears orphaned unsent answers. */
   function tickQuest(q: Q) {
     const live = d.fresh(q)
     if (!live || live.project !== q.project) return

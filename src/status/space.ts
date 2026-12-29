@@ -1,6 +1,3 @@
-/**
- * Workspace menu status line (spaceLine), automatic state-line detection, and short state badges.
- */
 import { needsYou } from "../needs.ts"
 import type { Happened, Message, Quest, QuestState, Task } from "../types.ts"
 import { say } from "./say.ts"
@@ -19,7 +16,6 @@ const STATE_LINE_ID = /^(stuck|wait|asking|push|done)-/
 const MAX_SPACE_LINE = 96
 const DAY_MS = 86_400_000
 
-/** True when a chat message is an automatic quest state line rather than somebody writing. */
 export function isStateLine(m: Pick<Message, "id" | "from" | "quest">): boolean {
   return m.from === "god" && !!m.quest && STATE_LINE_ID.test(m.id)
 }
@@ -66,7 +62,6 @@ function deliveredAgo(ended: number, now: number): string {
   return `${Math.floor(age / 3_600_000)} h ago`
 }
 
-/** One plain line for the row of a God in the menu: urgent first, then running work, then waiting, then recent delivery. */
 export function spaceLine(input: SpaceLineInput): SpaceLine | undefined {
   if (input.archived) return undefined
   const active = input.quests.filter(q =>
@@ -92,7 +87,6 @@ export function spaceLine(input: SpaceLineInput): SpaceLine | undefined {
       now: input.now,
     }).group
 
-  // 1. Needs the owner (never shown to guests).
   if (!input.guest) {
     const asks = active.filter(q => needsYou(q))
     const totalNeeds = Math.max(asks.length, input.counts?.needsYou ?? 0)
@@ -124,7 +118,6 @@ export function spaceLine(input: SpaceLineInput): SpaceLine | undefined {
     }
   }
 
-  // 2. Running quests, God reading, or waiting quests.
   let runningCount = input.counts?.running
   let waitingCount = input.counts?.waiting
   let singleRunning: Quest | undefined
@@ -161,7 +154,6 @@ export function spaceLine(input: SpaceLineInput): SpaceLine | undefined {
     return { text: `${waitingCount} waiting`, ask: false }
   }
 
-  // 3. Delivered within the last 24 hours, when nobody wrote since (state lines do not count as writing).
   const now = input.now ?? Date.now()
   let latestDone: Quest | undefined
   for (const q of active) {
@@ -198,7 +190,6 @@ const stateBadges: Record<QuestState, string> = {
   paused: "Paused",
 }
 
-/** Short 1-2 word state sign paired with shape and colour; never repeats say() sentences. */
 export function badge(
   q: Pick<Quest, "state" | "wants" | "short" | "behind" | "anyway" | "questions" | "help" | "may" | "undo" | "small">,
   opts?: { guest?: boolean; now?: number },

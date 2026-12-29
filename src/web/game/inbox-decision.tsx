@@ -1,4 +1,3 @@
-/** Inline decision cards rendered in the owner's Inbox using GoLiveCard and kit.tsx. */
 import { useEffect, useRef, useState, type FormEvent } from "react"
 import type { Need } from "../../needs.ts"
 import { isRecoveryReviewWait, recoveryTaskNumber, type TaskRecoveryHoldKind } from "../../recovery-hold.ts"
@@ -168,7 +167,6 @@ export function InboxDecision({ need, draftKey, quest, project, tasks, since, co
   const href = questHrefOf(need, quest)
   const title = quest ? `#${quest.n} · ${quest.title}` : need.title
 
-  // Always release busyId on disconnect, server error, or quest state change so buttons never freeze.
   useEffect(() => {
     setBusyId(undefined)
   }, [connected, error, quest?.state, quest?.id])
@@ -186,7 +184,6 @@ export function InboxDecision({ need, draftKey, quest, project, tasks, since, co
     if (!act(quest.id, what, text)) setBusyId(undefined)
   }
 
-  // Q73: Reuse GoLiveCard unchanged for quests waiting for "Go live".
   if (quest && quest.state === "push?" && !quest.wants && !project?.archived) {
     const moves: Move[] = [
       releaseMove(!!project?.live),

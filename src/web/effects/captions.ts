@@ -1,8 +1,3 @@
-/**
- * Plain-language captions for every quest moment, and how long each stays readable.
- * The caption names what happened, who was involved and the quest, part, counts,
- * decision or safe failure reason when known. It never reads raw diagnostics.
- */
 import { eventReason } from "../../status.ts"
 import { transitionLabel } from "./transition-label.ts"
 import type { MomentDetail } from "./types.ts"
@@ -163,7 +158,6 @@ function stripDuplicateHeading(heading: string | undefined, body: string): strin
   return body
 }
 
-/** Heading, body and combined reading text for a caption row. */
 export function captionParts(d: MomentDetail): CaptionParts {
   const heading = oneLine(transitionLabel(d)) || undefined
   const explanation = oneLine(d.stateExplanation)
@@ -176,7 +170,6 @@ export function captionParts(d: MomentDetail): CaptionParts {
   return { ...(heading ? { heading } : {}), body, text }
 }
 
-/** At least 4 seconds, or 1 second plus 3 words per second for longer text. */
 export function captionMs(text: string): number {
   const words = oneLine(text).split(" ").filter(Boolean).length
   return Math.max(4000, 1000 + Math.ceil(words * 1000 / 3))
