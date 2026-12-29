@@ -601,13 +601,21 @@ mark="$KEY-\${wt##*/wt-}"
 shop="$root/shop"; mkdir -p "$shop" "$root/done"
 find "$root/done" -maxdepth 1 -type f -mmin +1440 -delete 2>/dev/null || true
 find "$shop" -maxdepth 1 -name 'preempt-*' -mmin +120 -delete 2>/dev/null || true
+# A worker can outlive its controller. The queue has a short handoff
+# window. Only the command that actually starts owns its execution timeout.
+defer_job() {
+  rm -f -- "$out" "$rcf" "$hf" "$tf" "$tf2"; rmdir "$wt"
+  echo "@busy-reason $1" >&2; echo @busy; exit 0
+}
+handoff=5
+[ "$LIMIT" -ge "$handoff" ] || handoff="$LIMIT"
 if [ -z "\${AFTER_CHECK:-}" ]; then
 exec 8>"$root/done/$KEY.lock"
-# Another controller may have submitted the same build between lookup and
-# admission. Do not queue more copies behind a worker that is already running.
-if [ -n "\${RESUMED_BUILD:-}" ] && ! flock -n 8; then
-  rm -f -- "$out" "$rcf" "$hf" "$tf" "$tf2"; rmdir "$wt"
-  echo "@busy-reason candidate" >&2; echo @busy; exit 0
+# A fresh request bypasses the cache but still needs exclusive ownership.
+if [ -n "\${RESUMED_BUILD:-}" ]; then
+  flock -n 8 || defer_job candidate
+else
+  flock -w "$handoff" 8 || defer_job job
 fi
 if [ -z "\${AGAIN:-}" ]; then
   # What was cut off counts again only for one that would give it the same time.
@@ -624,26 +632,12 @@ if [ -z "\${AGAIN:-}" ]; then
     if [ -n "\${BOUNDED:-}" ] && [ -s "$root/done/$KEY.$LIMIT" ]; then printf %s "$root/done/$KEY.$LIMIT"; return 0; fi
     return 1
   }
-  if ! flock -w "$LIMIT" 8 && ! known >/dev/null; then
-    # The same command began before Ichor was started again and has not ended in all this time either.
-    ksafe=\${KEY//[^A-Za-z0-9._:-]/_}
-    : > "$shop/preempt-key-$ksafe"
-    for i in 1 2 3; do
-      for o in $(grep -z -l -F -x -- "KEY=$KEY" /proc/[0-9]*/environ 2>/dev/null | sed 's|/proc/||;s|/environ||'); do [ "$o" = "$$" ] || kill -KILL "$o" 2>/dev/null || true; done
-      sleep 0.1
-    done
-    rm -f -- "$out" "$rcf" "$hf" "$tf" "$tf2"; rmdir "$wt"
-    printf '@code \\n@late 1\\n@ms %s\\n@size 0\\n@all \\n@proof-done\\n' "$((LIMIT * 1000))"; exit 0
-  fi
   if had=$(known); then printf '@cached 1\\n'; cat "$had"; rm -f -- "$out" "$rcf" "$hf" "$tf" "$tf2"; rmdir "$wt"; exit 0; fi
-else
-  # Who asks for the same after a restart waits for this second try, and does not begin it again.
-  flock -n 8 || true
 fi
 fi
 waited=0
 while [ "$JOB" != light ]; do
-  exec 7>"$shop/lock"; flock 7
+  exec 7>"$shop/lock"; flock -w "$handoff" 7 || defer_job job
   other=0
   for f in "$shop"/run-*; do
     [ -e "$f" ] || continue
@@ -653,20 +647,8 @@ while [ "$JOB" != light ]; do
   if [ "$other" -eq 0 ]; then printf '%s' "$JOB" > "$shop/run-$$"; exec 7>&-; break; fi
   exec 7>&-
   waited=$((waited + 1))
-  # Ichor gives each server one job at a time. So another one is left over from before Ichor was started again, and nobody waits for it.
-  if [ "$waited" -eq 10 ] && [ -z "\${AFTER_CHECK:-}" ]; then
-    for f in "$shop"/run-*; do
-      [ -e "$f" ] || continue
-      j=$(cat "$f" 2>/dev/null) || continue
-      [ -n "$j" ] && [ "$j" != "$JOB" ] && [ "$j" != light ] || continue
-      pids=$(grep -z -l -F -x -- "JOB=$j" /proc/[0-9]*/environ 2>/dev/null | sed 's|/proc/||;s|/environ||') || true
-      if [ -n "$pids" ]; then
-        : > "$shop/preempt-\${f##*-}"
-        for o in $pids; do kill -KILL "$o" 2>/dev/null || true; done
-      fi
-    done
-  fi
-  if [ "$waited" -gt 120 ]; then rm -f -- "$out" "$rcf" "$hf" "$tf" "$tf2"; rmdir "$wt"; echo "@busy-reason job" >&2; echo "@busy"; exit 0; fi
+  # Another live job owns this workshop. Its own deadline will end it.
+  [ "$waited" -le "$handoff" ] || defer_job job
   sleep 1
 done
 
@@ -697,7 +679,7 @@ kill_proof_procs() {
   fi
   # A test starts programs without the mark, such as an Ichor of its own, and leaves them behind when it is cut off. They still stand in the
   # folder of this run, or in one that is gone already. On 25 December 26 of them held 6 of the 8 GB of a rented machine.
-  for p in $(find /proc -mindepth 2 -maxdepth 2 -name cwd \\( -lname "$wt" -o -lname "$wt/*" -o -lname "$wt (deleted)" -o -lname "$root/wt-* (deleted)" \\) -printf '%h\\n' 2>/dev/null | sed 's|/proc/||'); do
+  for p in $(find /proc -mindepth 2 -maxdepth 2 -name cwd \\( -lname "$wt" -o -lname "$wt/*" -o -lname "$wt (deleted)" \\) -printf '%h\\n' 2>/dev/null | sed 's|/proc/||'); do
     [ "$p" = "$$" ] || kill -KILL "$p" 2>/dev/null || true
   done
 }

@@ -868,7 +868,7 @@ console.log("final tail marker");
   need("proofs" in cut && cut.proofs[0]!.state === "none" && "proofs" in longer && longer.proofs[0]!.state === "ok", `${JSON.stringify([cut, longer]).slice(0, 400)} ${Date.now() - t}`)
 }
 
-// --- 16c. A long check is ended when its place is needed, and one left over from before a restart makes room ---
+// --- 16c. Explicit cancellation stops a long check. Another job waits for its own turn. ---
 {
   const server = all("server").find(s => s.on)!
   const long = prove(project, { commit: c1, on: server, stay: true, wants: [{ run: "sleep 61" }] }), t = Date.now()
@@ -877,11 +877,18 @@ console.log("final tail marker");
   while (!ended && Date.now() - t < 20_000) { await Bun.sleep(500); await endProof(server, project, c1) }
   const res = await long
   need("wait" in res && Date.now() - t < 30_000, `ended at once: ${JSON.stringify(res).slice(0, 900)} after ${Date.now() - t} ms`)
-  const left = prove(project, { commit: c1, on: server, stay: true, wants: [{ run: "sleep 62" }] }), from = Date.now()
-  await Bun.sleep(1_500)
-  const next = await prove(project, { commit: c2, on: server, wants: [{ run: "echo next" }] })
-  need("proofs" in next && next.proofs[0]!.state === "ok" && Date.now() - from < 40_000, `the next job has the place: ${JSON.stringify(next).slice(0, 200)}`)
-  await left
+  const ready = join(root, "proof-ready"), finish = join(root, "proof-finish")
+  const cmd = `touch "${ready}"; for i in {1..300}; do [ ! -f "${finish}" ] || { echo original; exit 0; }; sleep 0.1; done; exit 9`
+  const left = prove(project, { commit: c1, on: server, stay: true, wants: [{ run: cmd }] })
+  const another = () => prove(project, { commit: c2, on: server, wants: [{ run: "echo next" }] })
+  try {
+    for (const until = Date.now() + 10_000; !existsSync(ready); await Bun.sleep(20)) need(Date.now() < until, "the first job started")
+    const from = Date.now(), held = await another()
+    need("wait" in held && held.cause === "room" && Date.now() - from < 15_000, "a live workshop returns a bounded wait")
+  } finally { writeFileSync(finish, "finish") }
+  const previous = await left, next = await another()
+  need("proofs" in previous && previous.proofs[0]!.now!.last === "original", "the active job finished once")
+  need("proofs" in next && next.proofs[0]!.now!.last === "next", "the next job took the released workshop")
 }
 
 // --- 16e. The start test before going live waits for no place, however many tests run there ---
