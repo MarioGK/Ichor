@@ -428,6 +428,13 @@ try {
   assert.equal(waitCounterZero.getAttribute("data-reaction-counter-lit"), null, "counter highlight removed")
   assert.equal(rafQueue.size, 0, "no lingering RAF")
 
+  // A throttled animation clock must not leave the first replay frame blank.
+  const stopReturn = startQuestReaction({ name: "back", questId: "q42" }, rowInWait as unknown as HTMLElement, false)
+  assert.ok(docRoot.children[0]?.ops.some(op => op.alpha > 0 && op.w > 0 && op.h > 0),
+    "the Angel return has no pixels before the first animation callback")
+  stopReturn()
+  assert.equal(rafQueue.size, 0)
+
   // Recycled anchor cancels automatically on next frame.
   const cancelRecycled = startQuestReaction({ name: "task", questId: "q42" }, rowInWait as unknown as HTMLElement, false)
   assert.equal(docRoot.children.length, 1)

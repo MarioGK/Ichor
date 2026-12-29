@@ -989,7 +989,9 @@ export function startQuestReaction(
     return dispose
   }
 
-  let progress = 0
+  // Paint the first 60 Hz sample on mount. At t=0 the return slash is
+  // transparent, and a tab coming to the foreground may defer its first RAF.
+  let progress = (1000 / 60) / mode.durationMs
   let last = 0
   const loop = (now: number) => {
     if (disposed) return
@@ -1007,6 +1009,6 @@ export function startQuestReaction(
     raf = requestAnimationFrame(loop)
   }
 
-  raf = requestAnimationFrame(loop)
+  loop(performance.now())
   return dispose
 }

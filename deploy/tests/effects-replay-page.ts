@@ -75,20 +75,19 @@ const instrument = (firstRow: string) => `
     }
   }
   const drawn = new WeakSet()
-  const clear = CanvasRenderingContext2D.prototype.clearRect
-  CanvasRenderingContext2D.prototype.clearRect = function(...args) {
-    const reaction = this.canvas.matches(".quest-reaction-overlay")
-    const box = reaction ? this.canvas : this.canvas.parentElement
-    if (box?.matches(".effect-scene, #effect, .quest-reaction-overlay") && box.isConnected && !drawn.has(this.canvas)) {
-      drawn.add(this.canvas)
+  function firstDraw(canvas, reaction) {
+    const box = reaction ? canvas : canvas.parentElement
+    if (box?.matches(".effect-scene, #effect, .quest-reaction-overlay") && box.isConnected) {
+      const at = performance.now()
+      drawn.add(canvas)
       const notice = !!box.dataset.reactionNotice
       const caption = notice && document.querySelector('[data-effect-caption][data-reaction][data-quest="' + box.dataset.questId + '"][data-moment="' + box.dataset.name + '"]')
-      const frame = box.getBoundingClientRect(), bounds = caption && caption.getBoundingClientRect()
+      const frame = notice && box.getBoundingClientRect(), bounds = caption && caption.getBoundingClientRect()
       const insideNotice = !!bounds && frame.width > 0 && frame.height > 0 &&
         frame.left >= bounds.left - 1 && frame.top >= bounds.top - 1 &&
         frame.right <= bounds.right + 1 && frame.bottom <= bounds.bottom + 1
       starts.push({ id: box.dataset.name + "/" + box.dataset.questId, name: box.dataset.name || "",
-        questId: box.dataset.questId || "", at: performance.now(), mountedAt: mountedAt.get(box),
+        questId: box.dataset.questId || "", at, mountedAt: mountedAt.get(box),
         eligible: eligible(), still: !!box.dataset.still, notice, insideNotice,
         words: reaction ? document.querySelector('[data-reaction-still][data-quest="' + box.dataset.questId + '"]')?.innerText
           : box.querySelector('[role=status]')?.textContent })
@@ -99,7 +98,19 @@ const instrument = (firstRow: string) => `
       }
       dispatchEvent(new Event("replay-draw"))
     }
+  }
+  const clear = CanvasRenderingContext2D.prototype.clearRect
+  CanvasRenderingContext2D.prototype.clearRect = function(...args) {
+    if (!drawn.has(this.canvas) && !this.canvas.matches(".quest-reaction-overlay")) firstDraw(this.canvas, false)
     return clear.apply(this, args)
+  }
+  // A reaction can clear its canvas without drawing a single visible pixel.
+  const fill = CanvasRenderingContext2D.prototype.fillRect
+  CanvasRenderingContext2D.prototype.fillRect = function(...args) {
+    const result = fill.apply(this, args)
+    if (!drawn.has(this.canvas) && this.globalAlpha > 0 && args[2] && args[3] &&
+        this.canvas.matches(".quest-reaction-overlay")) firstDraw(this.canvas, true)
+    return result
   }
   function recordCard(node) {
     const label = node.querySelector("strong[data-effect-state]")?.textContent?.trim() || ""
