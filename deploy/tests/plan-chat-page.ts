@@ -2,6 +2,7 @@
 import assert from "node:assert/strict"
 import { mkdirSync } from "node:fs"
 import type { PlanDraft, PlanReply } from "../../src/plan-draft.ts"
+import { waitUntil } from "../browser-harness.ts"
 import { project } from "../made-up.ts"
 import { findChromium, startBrowser, startIchor, type BrowserPage } from "../page.ts"
 
@@ -323,6 +324,21 @@ try {
       assert.equal(await (await fetch(url, { headers: { cookie: "ichor=owner" } })).text(), "Three covers")
       assert.equal(app.ts.docs("quest").length + app.ts.docs("message").length, 0)
       await shot("retry")
+      await close()
+      await tap(page, "[data-plan-shortcuts=chat] [data-plan-continue]", "Retry needed")
+      await wait(page, `location.search === "?plan=${received.id}" && ${body}?.includes("Try again")`)
+      await tap(page, ".brainstorm textarea")
+      await page.type("Keep this private correction")
+      await tap(page, ".brainstorm [role=alert] button", "Try again")
+      const retried = await waitUntil(async () => {
+        const row = app.ts.privateRows<PlanDraft & Record<string, unknown>>("planning").find(p => p.id === received.id)
+        return row && row.version > received.version && row.error ? row : undefined
+      }, { label: "retry completed without a provider" })
+      await wait(page, `${body}?.includes("Try again") && ${field}?.value === "Keep this private correction"`)
+      assert.deepEqual(retried.turns, received.turns)
+      assert.equal(app.ts.docs("quest").length + app.ts.docs("message").length, 0)
+      await close()
+      console.log(`${width}px · Retry reopened the exact draft, reused its turn and file, and kept the correction unsent.`)
       await page.setCookie({ name: "ichor", value: member.id, url: app.url })
       await page.reload()
       await open()

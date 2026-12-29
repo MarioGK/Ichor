@@ -200,6 +200,13 @@ const probeScript = `(() => {
           let parsed = null
           try { parsed = JSON.parse(msg.brainstorm.output) } catch {}
           state.responses.push({ ticket: msg.brainstorm.ticket, output: parsed })
+          if (state.thinking) {
+            const row = parsed.find(d => d.id === state.thinking)
+            state.thinking = null
+            row.status = "busy"
+            msg.brainstorm.output = JSON.stringify(parsed)
+            event = new MessageEvent("message", { data: JSON.stringify(msg) })
+          }
           if (state.failNext) {
             state.failNext = false
             msg.brainstorm.output = "Internal provider error"
@@ -417,6 +424,16 @@ try {
         await tap(page, ".wd-sec-head button", "Retry")
         await wait(page, '!!document.querySelector("[data-plan-index]")')
         assert.equal(await count(), before + 2)
+        // Simulate closing while the turn is running. The next real read sees the interruption.
+        await page.eval(`window.__resumeProbe.thinking = "${ownerRetry.id}"; document.dispatchEvent(new Event("visibilitychange"))`)
+        await wait(page, '!!document.querySelector("[data-plan-index]")')
+        await tap(page, "[data-plan-index]")
+        const status = `document.querySelector('[data-plan-entry="${ownerRetry.id}"] .wd-plan-detail')?.textContent`
+        await wait(page, `${status}?.includes("Thinking")`)
+        await wait(page, `${status}?.includes("Retry")`)
+        assert.equal(await count(), before + 4)
+        await tap(page, "[data-plan-index]")
+        console.log("Thinking → Retry without navigation or resubmission")
       }
       console.log(`${width}px · one private query, four ordered plans, review/retry/older draft reopened, one refresh and focus restored per close.`)
 

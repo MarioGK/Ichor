@@ -6,7 +6,7 @@ import { useLiveStore, type State } from "./live.ts"
 import { planRequest } from "./planning.ts"
 
 export const planStatus: Record<PlanSummary["status"], string> = {
-  question: "Waiting for you", busy: "Thinking", retry: "Retry", review: "Ready to review", draft: "Draft", starting: "Starting",
+  question: "Waiting for you", busy: "Thinking", retry: "Retry needed", review: "Ready to review", draft: "Draft", starting: "Starting",
 }
 
 type View = {
@@ -70,20 +70,31 @@ function publish(next: View) {
   for (const notify of listeners) notify()
 }
 
-function load(force = false) {
+let followUp: ReturnType<typeof setTimeout> | undefined
+
+function load(force = false, background = false) {
   const scope = !hidden && listeners.size ? planScope(useLiveStore.getState()) : undefined
   if (!force && view.contextKey === (scope?.key ?? "")) return
+  clearTimeout(followUp)
   const request = ++generation
   if (!scope) return publish(empty)
   const clean = { ...empty, contextKey: scope.key }
-  publish({ ...clean, loading: true })
+  if (!background || view.contextKey !== scope.key) publish({ ...clean, loading: true })
   // Coalesce same-turn mounts and invalidations, including React's development remount.
   queueMicrotask(async () => {
     if (request !== generation) return
     try {
       const rows = await planRequest({ action: "resume", include: "unfinished" })
       if (request === generation && planScope(useLiveStore.getState())?.key === scope.key) {
-        publish({ ...clean, plans: visible(rows, scope) })
+        const plans = visible(rows, scope)
+        // A turn can finish after the editor closes. Share one read across all shortcuts,
+        // keeping the open list and focus in place while the same account waits.
+        if (!document.hidden && plans.some(p => p.status === "busy" || p.status === "starting")) {
+          followUp = setTimeout(() => {
+            if (!document.hidden) load(true, true)
+          }, 5000)
+        }
+        publish({ ...clean, plans })
       }
     } catch {
       if (request === generation && planScope(useLiveStore.getState())?.key === scope.key) {
