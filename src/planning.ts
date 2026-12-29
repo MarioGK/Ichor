@@ -4,6 +4,7 @@ import { sha, tooMany, type Me } from "./auth.ts"
 import { launchPlan, planLaunched, planReleased, reviewed } from "./engine/plan-launch.ts"
 import { brainstorm, checkEvidence, PlanningIssue, type PlanningReply } from "./god/brainstorm.ts"
 import type { PlanDraft, PlanRequest, PlanResult, PlanResume, PlanSummary, PlanTurn } from "./plan-draft.ts"
+import { planQuestions } from "./plan-questions.ts"
 import { confirmPrivate, privateTable } from "./private-store.ts"
 import { hide } from "./secret.ts"
 import { get } from "./store.ts"
@@ -22,13 +23,20 @@ function allowed(d: Stored, me: Me) {
     && d.projects.every(id => belongs(me, id))
 }
 
+// A malformed saved review must still open so the author can request a correction.
+function canReview(d: Stored) {
+  try { reviewed(d); return true } catch { return false }
+}
+
 function current(d: Stored, reader?: Me): PlanDraft {
   const { ownerContext, evidenceKeys, ...view } = d
+  delete view.scopeKey
   if (d.starting) {
     const quests = planReleased(d.id)
     if (quests) return { ...view, starting: false, quests, error: undefined }
   }
-  if (reader && !d.quests && d.turns.at(-1)?.reply?.phase === "review" && d.projects.every(id => !get("project", id)?.archived)) {
+  if (reader && !d.quests && d.turns.at(-1)?.reply?.phase === "review" && canReview(d)
+      && d.projects.every(id => !get("project", id)?.archived)) {
     view.scopeKey = approvalKey(d, reader)
   }
   if (view.busy && !active.has(d.id)) return { ...view, busy: false, error: interrupted }
@@ -131,6 +139,14 @@ function titleOf(turn: PlanTurn): string {
   return chars.length > 96 ? chars.slice(0, 95).join("") + "…" : line
 }
 
+function pendingQuestions(reply: PlanTurn["reply"]) {
+  const decisions = planQuestions(reply)
+  for (const decision of decisions) {
+    const question = typeof decision?.question === "string" ? decision.question.trim() : ""
+    if (question) return { question, ...(decisions.length > 1 && { questionCount: decisions.length }) }
+  }
+}
+
 /** A reservation alone is recoverable. Only the release receipt or a saved completion ends a plan. */
 function unfinished(me: Me): PlanSummary[] {
   const results: PlanSummary[] = []
@@ -140,10 +156,10 @@ function unfinished(me: Me): PlanSummary[] {
       d.projects.some(id => get("project", id)?.archived) || planReleased(d.id)) continue
     const { id, projects, updated, turns, busy, starting, error } = current(d)
     const reply = turns.at(-1)?.reply
-    const question = reply?.question?.trim()
+    const pending = pendingQuestions(reply)
     const status = error ? "retry" : busy ? "busy" : starting ? "starting" : planLaunched(id) ? "retry"
-      : question ? "question" : reply?.phase === "review" ? "review" : "draft"
-    results.push({ id, projects, updated, title: titleOf(turns[0]!), status, ...(status === "question" && { question }) })
+      : pending ? "question" : reply?.phase === "review" ? "review" : "draft"
+    results.push({ id, projects, updated, title: titleOf(turns[0]!), status, ...(status === "question" && pending) })
   }
   return results.sort((a, b) => b.updated - a.updated || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
 }
@@ -158,9 +174,9 @@ export async function planning(req: PlanRequest, me: Me, interview: Interview = 
     for (const d of drafts.all()) {
       if (!allowed(d, me) || !d.projects.length || d.projects.some(id => get("project", id)?.archived)) continue
       const { id, projects, updated, turns, starting, quests } = current(d)
-      const question = turns.at(-1)?.reply?.question?.trim()
-      if (!question || d.busy || starting || quests || planLaunched(id)) continue
-      results.push({ id, projects, question, updated })
+      const pending = pendingQuestions(turns.at(-1)?.reply)
+      if (!pending || d.busy || starting || quests || planLaunched(id)) continue
+      results.push({ id, projects, ...pending, updated })
     }
     return results.sort((a, b) => b.updated - a.updated || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
   }
