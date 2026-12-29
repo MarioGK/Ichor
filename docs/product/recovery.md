@@ -306,6 +306,8 @@ Saved work stays protected while an attempt is pending. Scheduled [thread cleanu
 
 ### Recovery turns and saved work
 
+The [quest clock](../../src/engine/hour.ts) excludes owner waits and [confirmed prerequisite waits](../../src/engine/waiting-clock.ts) that prevent all work. Overlapping holds count once. A restart or a change in the blocking quests preserves the budget. Independent work and waits for workers or model capacity still count. The [regression checks](../../deploy/tests/waiting-clock.ts) cover partial progress, returning to the queue and the active-time limit.
+
 A [recovery turn](../../src/god/prompt.ts) points to the stalled quest’s diagnostic files. The next conversation still gets all pending updates. See the [recovery prompt check](../../deploy/tests/recovery-prompt.ts). Owner waits are reported immediately. Ordinary uninterrupted waits generally reach chat after ten minutes and related waits can be grouped. A dropped connection gets one automatic retry after 15 seconds. The [quest clock](../../src/engine/hour.ts) targets an hour excluding owner waits. Once a builder finishes, the clock lets Ichor [join the commit or collect evidence](../../src/engine/part-join.ts) before deciding whether to replan, [even after a restart](../../deploy/tests/no-auto-rest.ts). A replacement can continue from the first agent’s work. Preserve the saved branch and evidence before restarting. Optional Angel findings remain available through **Make a quest of it**.
 
 #### Saved-work pickup checklist

@@ -10,7 +10,7 @@ import { olderScope, scopeChange } from "../proof-scope.ts"
 import { all, remove, save } from "../store.ts"
 import type { Project, Quest } from "../types.ts"
 import { reviewDecision } from "../review-only.ts"
-import { type Kept, type KeptTask, clean, tasksOf, fresh, hasBegun } from "./kept.ts"
+import { type Kept, type KeptTask, clean, tasksOf, fresh } from "./kept.ts"
 import { writeQuest, move, closeWait } from "./record.ts"
 import { about, stuck } from "./say.ts"
 import { halt, over } from "./threads.ts"
@@ -19,6 +19,8 @@ import { post } from "./orders.ts"
 import { lastTryBranch, leaveLane } from "./lane.ts"
 import { testing } from "./together.ts"
 import { applyCut, isRestChild } from "./cut.ts"
+import { planBlockers } from "./planning.ts"
+import { idleForPrerequisite, prerequisiteTime, queuedForPrerequisite } from "./waiting-clock.ts"
 
 // --- The hour ---
 
@@ -50,37 +52,38 @@ export function nextQuest(p: Project, q: Kept, left: string[], done: string[]): 
 
 /** Keeps the hour: replaces nothing, but decides in time what goes live and what comes next. True when it changed the quest. */
 export function keepHour(p: Project, q: Kept): boolean {
+  const tasks = tasksOf(q) as KeptTask[]
+  if (!q.clock) { move(q, { clock: { from: Date.now() } }); return true }
+  const owner = asksOwner(q)
+  const c = ownerTime(q.clock, owner)
+  if (c) { move(q, { clock: c }); return true }
+  // A failed part can send a partially completed quest back to a Leader
+  // who cannot plan until a prerequisite lands. Check the same gate as
+  // planning, even between saving the dependency and recording its wait.
+  const blocked = !!(q.after?.length || q.behind?.length) && idleForPrerequisite(q, tasks) &&
+    (q.state === "planning" && !q.resuming ? !q.leader && planBlockers(q).length > 0 : queuedForPrerequisite(q, tasks))
+  const clock = prerequisiteTime(q, blocked)
+  if (clock) { move(q, { clock }); return true }
+  if (owner || blocked) return false
   // Replanning would discard the only identity capable of adopting a late launch.
   if ((q.state === "planning" && q.workerStart) || (q.state === "working" &&
-      (tasksOf(q) as KeptTask[]).some(t => (t.state === "waiting" && t.workerStart) || awaitingScout(q, t)))) return false
+      tasks.some(t => (t.state === "waiting" && t.workerStart) || awaitingScout(q, t)))) return false
   if (q.state === "planning" && !q.advice?.startsWith(prompts.SMALLER) && q.clock?.again && !q.clock.last && q.replanned?.startsWith("Not done in time")) {
-    const all_ = tasksOf(q) as KeptTask[], parts = all_.filter(x => x.role !== "repair")
+    const parts = tasks.filter(x => x.role !== "repair")
     // It was sent back although every part was written. It goes on where it was.
     if (parts.length && parts.every(x => x.state === "done") && parts.some(x => x.role !== "scout")) {
       if (q.leader && !q.leader.ended) void halt(q.leader)
-      for (const x of all_) if (x.state !== "done") {
+      for (const x of tasks) if (x.state !== "done") {
         if (x.run && !x.run.ended) void halt(x.run)
         // The join is made anew with what main is now. A repair begins again with what it had.
         if (x.merge) remove("task", x.id)
         else save("task", { ...x, state: "waiting", tries: 0, tried: undefined, why: x.brief, run: x.run && over(x.run), parked: x.run ? { thread: x.run.thread, branch: x.run.branch } : undefined, retryRun: undefined, commit: undefined, proved: undefined } as KeptTask)
       }
-      move(q, { state: "working", leader: undefined, replanned: undefined, why: undefined, clock: { from: q.clock.from, again: 1, ...(q.clock.owner && { owner: q.clock.owner }) } }, ...closeWait(q), { what: "resumed" })
+      move(q, { state: "working", leader: undefined, replanned: undefined, why: undefined, clock: { ...q.clock, again: 1 } }, ...closeWait(q), { what: "resumed" })
       return true
     }
   }
-  if (!q.clock) { move(q, { clock: { from: Date.now() } }); return true }
-  const c = ownerTime(q.clock, asksOwner(q))
-  if (c) { move(q, { clock: c }); return true }
-  if (asksOwner(q)) return false
-  const tasks = tasksOf(q) as KeptTask[]
   if (!["planning", "working", "judging"].includes(q.state) || reviewDecision(q, tasks)) return false
-  // It has not begun because it waits for the quest that it builds on. There is nothing to cut yet.
-  if (q.behind?.length && !hasBegun(q, tasks)) {
-    if (!q.clock.held) move(q, { clock: { ...q.clock, held: true } })
-    return !q.clock.held
-  }
-  // Now it can begin, and what Ichor decides by the hour counts from here.
-  if (q.clock.held) { move(q, { clock: { from: Date.now(), ...(q.clock.again && { again: q.clock.again }), ...(q.clock.last && { last: true }) } }); return true }
   const t = minutesOf(q)
   if (t < HOUR.cut) return false
   const done = tasks.filter(x => x.state === "done" && x.role !== "scout"), open = tasks.filter(x => x.state !== "done" && x.role !== "repair")

@@ -285,7 +285,7 @@ export function buildDevChips(
   }
 
   // Its hour
-  chips.push({ key: "clock", label: clockSay(q), tip: "From the wish to live, at most 60 minutes. Time that waits for you does not count." })
+  chips.push({ key: "clock", label: clockSay(q), tip: "The 60-minute budget pauses while waiting for you or when a prerequisite blocks all work." })
 
   // Model ("spark, medium")
   const activeModel =
