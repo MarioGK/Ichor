@@ -543,7 +543,7 @@ export function SkillsContent(props: SkillsContentProps) {
 type SkillsPageProps = { live?: State; onBack?: () => void; setting?: string }
 
 export function SkillsPage(props: SkillsPageProps) {
-  return <Unfinished><Skills {...props} /></Unfinished>
+  return <Unfinished scope={props.setting ? "skills" : undefined}><Skills {...props} /></Unfinished>
 }
 
 function Skills({ live: propLive, onBack, setting }: SkillsPageProps) {

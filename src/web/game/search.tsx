@@ -7,6 +7,7 @@ import { overAt } from "../../clock.ts"
 import { can, isOwner } from "../../rights.ts"
 import type { ActionWhat } from "../../status.ts"
 import { addIsOpen, openAdd, parseRepoInput } from "../add-state.ts"
+import { hasInbox } from "../decisions.ts"
 import { feel } from "../effects/feel.ts"
 import { onFound, order, useLiveSlice, type State } from "../live.ts"
 import { resolveNoteRoute } from "../routes.ts"
@@ -161,7 +162,7 @@ function plainState(q: Quest, live?: string): string {
   }
 }
 
-type SearchLiveState = Pick<State, "state" | "me" | "project" | "quest" | "task" | "leader" | "server" | "message" | "user" | "tavern" | "hellos" | "first">
+type SearchLiveState = Pick<State, "state" | "me" | "project" | "quest" | "task" | "leader" | "server" | "message" | "user" | "tavern" | "hellos" | "first"> & { speech?: boolean }
 
 function canAccessProject(projectId: string | undefined, state: SearchLiveState, scopedId: string | undefined): boolean {
   if (!state.me) return false
@@ -296,6 +297,12 @@ export function buildLocalEntries(opts: {
       { id: "move:nav:add-ws", title: "Add a workspace", snippet: "Connect a repository and start its God.", keywords: "add workspace new god repo repository clone", run: () => runAdd() },
     ]
     if (!owner) navMoves.pop()
+    if (hasInbox(live.me, live.project)) {
+      navMoves.push({ id: "move:nav:inbox", title: "Open Inbox", snippet: "Questions and decisions waiting for your answer.", keywords: "open inbox decisions questions needs you", run: () => onNavigate("inbox") })
+    }
+    if (owner) {
+      navMoves.push({ id: "move:nav:agents", title: "Open Agents", snippet: "Live agent runs, models, servers and recent activity across workspaces.", keywords: "open agents overview dashboard activity runs", run: () => onNavigate("menu/agents") })
+    }
     if (!raw) {
       if (owner) out.push({
         id: "move:nav:add-ws",
@@ -400,27 +407,37 @@ export function buildLocalEntries(opts: {
     }
   }
 
-  const settingsItems: { id: string; title: string; snippet: string; keywords: string; ownerOnly?: boolean; dest: string }[] = [
+  const settingsItems: { id: string; title: string; snippet: string; keywords: string; who?: "member" | "owner"; dest: string }[] = [
     { id: "set:effects", title: "Look and sound", snippet: "How much moves, and what you hear.", keywords: "settings device effects sound audio mute volume strength calm strong wild", dest: "settings/look" },
     { id: "set:notify", title: "Notifications", snippet: "What reaches you when Ichor is closed.", keywords: "settings notifications push alerts bell quiet hours", dest: "settings/notifications" },
     { id: "set:you", title: "Your account", snippet: "Who you are here, and signing out.", keywords: "settings account sign out logout user", dest: "settings/you" },
-    { id: "set:add", title: "Add a workspace", snippet: "Connect a Git repository to create a new God.", keywords: "add workspace repository git new god", ownerOnly: true, dest: "" },
-    { id: "set:archived", title: "Archive", snippet: "Bring Gods back.", keywords: "archived restore bring back hidden workspaces", ownerOnly: true, dest: "settings/archive" },
-    ...(owner ? [{ id: "set:rent", title: "Automatic rentals", snippet: "Check Agent 37 usage, connections and spending.", keywords: "settings servers machines rented agent37 budget limits money cpu memory disk", ownerOnly: true, dest: "servers" }] : []),
-    { id: "set:servers", title: "Servers", snippet: owner ? "Switch a machine off, or add one." : "How full they are, and what works there.", keywords: "settings servers machines ssh pause add", ownerOnly: true, dest: owner ? "settings/servers" : "servers" },
-    ...(owner ? [{ id: "set:skills", title: "Skills", snippet: "Review skill proposals and check worker copies.", keywords: "settings skills proposals workers library mcp", ownerOnly: true, dest: "settings/skills" }] : []),
-    ...(owner ? [{ id: "set:schedules", title: "Schedules", snippet: "Tighten memory, learn, clear away threads, and your own recurring routines.", keywords: "schedules routines care tidy improve memory learn threads habits", ownerOnly: true, dest: "settings/schedules" }] : []),
+    { id: "set:add", title: "Add a workspace", snippet: "Connect a Git repository to create a new God.", keywords: "add workspace repository git new god", who: "owner", dest: "" },
+    { id: "set:teach", title: "Teach models", snippet: "Which model does which work, with your own examples.", keywords: "settings teach models rules routing neon astra opus sonnet deepseek examples", who: "owner", dest: "settings/teach" },
+    { id: "set:folder", title: "God’s folder", snippet: "Browse, edit and review each God’s files and shared library.", keywords: "settings folder files instructions skills plans git local shared library", who: "owner", dest: "settings/folder" },
+    { id: "set:archived", title: "Archive", snippet: "Gods that rest, and deleted projects.", keywords: "archived restore bring back hidden workspaces deleted projects trash bin recover", who: "owner", dest: "settings/archive" },
+    { id: "set:rent", title: "Automatic rentals", snippet: "Check Agent 37 usage, connections and spending.", keywords: "settings servers machines rented agent37 budget limits money cpu memory disk", who: "owner", dest: "servers" },
+    { id: "set:servers", title: "Servers", snippet: owner ? "Switch a machine off, or add one." : "How full they are, and what works there.", keywords: "settings servers machines ssh pause add", who: "member", dest: owner ? "settings/servers" : "servers" },
+    { id: "set:skills", title: "Skills", snippet: "Review skill proposals and check worker copies.", keywords: "settings skills proposals workers library mcp", who: "owner", dest: "settings/skills" },
+    { id: "set:schedules", title: "Schedules", snippet: "Tighten memory, learn, clear away threads, and your own recurring routines.", keywords: "schedules routines care tidy improve memory learn threads habits", who: "owner", dest: "settings/schedules" },
+    ...(live.speech ? [{ id: "set:voice", title: "Voice", snippet: "Spellings and alternatives for dictation across all your Gods.", keywords: "settings voice dictation dictionary vocabulary spelling microphone speech", who: "owner" as const, dest: "settings/voice" }] : []),
+    { id: "set:github", title: "GitHub", snippet: "The Ichor app at GitHub and repository access.", keywords: "settings github app repository access token install", who: "member", dest: "settings/github" },
   ]
   if (!guest && project) {
-    const of = (tab: string, title: string, snippet: string, keywords: string) => settingsItems.push({ id: `set:ws:${project.id}:${tab}`, title: `${project.name}: ${title}`, snippet, keywords: `${project.name} settings ${keywords}`, ownerOnly: true, dest: `w/${project.id}/setup/${tab}` })
-    of("models", "Models", "Which model does which work.", "models routing fallback tier god leader angel judge")
-    of("general", "Name and picture", "What this God is called, and how it looks.", "logo icon picture avatar rename repository branch")
+    const of = (tab: string, title: string, snippet: string, keywords: string, who: "member" | "owner" = "member") =>
+      settingsItems.push({ id: `set:ws:${project.id}:${tab}`, title: `${project.name}: ${title}`, snippet, keywords: `${project.name} settings ${keywords}`, who, dest: `w/${project.id}/setup/${tab}` })
+    of("models", "Models", "Which model does which work.", "models routing fallback tier god leader angel judge voice delivery")
+    of("general", "Name and repository", "What this God is called, how it looks, and where its work goes.", "logo icon picture avatar rename repository branch repos")
+    of("people", "People", "Who shares this God and their workspace role.", "people members users team share invite role owner")
+    of("servers", "Servers", "Which servers this God may work on.", "servers machines placement only not any")
     of("memory", "Memory", "What this God knows about you and the project.", "memory notes remember forget fresh")
-    if (owner) of("routines", "Routines and care", "Open Schedules or view quest history.", "habits schedule care tidy improve nightly")
-    if (owner) of("live", "Going live", "What happens when a quest is finished.", "deploy push approve release")
+    of("teach", "Teach models", "Model rules and examples for this God.", "teach models rules routing examples", "owner")
+    of("routines", "Routines and care", "Care at night, standing policies and schedules.", "habits schedule care tidy improve nightly policies", "owner")
+    of("live", "Going live", "What happens when a quest is finished.", "deploy push approve release", "owner")
+    of("archive", "Archive this God", "Put this God to rest or bring it back.", "archive remove rest hide stop", "owner")
   }
   for (const s of settingsItems) {
-    if (s.ownerOnly && (guest || (!owner && (s.id === "set:add" || s.id === "set:archived")))) continue
+    if (s.who === "owner" && !owner) continue
+    if (s.who === "member" && guest) continue
     const hay = fold(`${s.title} ${s.snippet} ${s.keywords}`)
     if (!tokens.every(t => hay.includes(t))) continue
     out.push({
@@ -537,6 +554,7 @@ function SearchPanelLive({
     tavern: s.tavern,
     hellos: s.hellos,
     first: s.first,
+    speech: s.speech,
   }))
   return <SearchPanelBody project={project} live={live} inputRef={inputRef} escHandlerRef={escHandlerRef} />
 }
