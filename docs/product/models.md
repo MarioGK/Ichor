@@ -25,7 +25,7 @@ The owner can use **Teach models** globally or per workspace to express which wo
 With **Go on with another** and at least one allowed alternative for the role, Ichor chooses the God’s model for each new turn, the Leader’s model for each start and the Party’s model for each task. It only uses models you allowed for that role that can run and are below their limit. A Party in **Configured order** turns this off for the God and Leader too.
 
 - **God, Leader and demanding tasks:** Astra, Opus, Neon and Fable come first. A smaller saved model gives way to an allowed one of these. Among them your saved choice stays until evidence favors another.
-- **Small independent tasks:** Flash through CLI Proxy and Helium come first, in any workspace that allows them. Ichor spreads the tasks in proportion to the room on your own workers. If neither is available, the saved Party model does the work. A missing small model alone never moves a small task to a large one.
+- **Small independent tasks:** Flash through CLI Proxy and Helium come first, in any workspace that allows them. Ichor spreads the tasks in proportion to the room on your own workers. If neither is available, the saved Party model does the work. A missing small model alone never moves a small task to a large one. If the saved Party model itself reaches a limit or is overloaded, a small task goes to a free allowed small model first, then on in your saved order without the accounts that a fresh reading shows as empty. A saved Flash account is never swapped for another Flash route.
 
 Three things can move a choice:
 
@@ -37,7 +37,7 @@ The task, the quest’s Leader event or a line in God chat names the model and t
 
 To keep one model, choose it for the quest, allow no alternative, or select **Ask me** or **Only with a rule**. Teach cards, saved Flash accounts, saved routine models, a route set to **Audio without transcription** and the Angel are never changed by these numbers. Only room on your own workers attracts extra small tasks. Rentals keep their budget and permission rules.
 
-See [scoring](../../src/adaptive-route.ts), [what counts as a success](../../src/adaptive-outcomes.ts), [evidence and quota](../../src/adaptive.ts), [Party choices](../../src/party-schedule.ts) and the [selection](../../deploy/tests/adaptive-route.ts), [evidence and quota](../../deploy/tests/adaptive-evidence.ts) and [eight-builder](../../deploy/tests/parallel-party.ts) checks.
+See [scoring](../../src/adaptive-route.ts), [what counts as a success](../../src/adaptive-outcomes.ts), [evidence and quota](../../src/adaptive.ts), [Party choices](../../src/party-schedule.ts) and the [selection](../../deploy/tests/adaptive-route.ts), [evidence and quota](../../deploy/tests/adaptive-evidence.ts), [limit fallback](../../deploy/tests/adaptive-limits.ts) and [eight-builder](../../deploy/tests/parallel-party.ts) checks.
 
 ## Choose the Party order
 
@@ -51,6 +51,8 @@ A [receipt printing command](../../deploy/tests/party-order-csharp.ts) in a comp
 ### Check a selection or recover a wait
 
 Read the task’s [dispatch explanation](../../src/engine/part.ts) alongside the recorded model. Check the quest choice first, then the project mode and account. A stand-in’s reason identifies the limit or overload behind the switch. The saved primary stays in place.
+
+Party order decides how Ichor assigns work. **Go on with another** decides what happens when a model hits a limit. A task marked “from Configured order” keeps that record when you switch to **Auto**. Ichor uses the new order on the next assignment.
 
 In **Configured order**, only a real usage limit or provider overload can trigger fallback. **Go on with another** tries eligible [Party alternatives](capabilities.md#order.project.allowed.party) in saved order, including Flash even after a non-DeepSeek primary. **Ask me** waits for your choice or recovery. **Only with a rule** requires a matching authorization to switch automatically. A Teach card cannot grant an exception. Ichor never borrows another role’s model or adds an unlisted alternative. If none can run, wait for capacity or authorize a suitable choice.
 

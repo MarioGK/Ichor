@@ -245,9 +245,10 @@ try {
     if (event === "quota") spent(cheap, "429")
     else overloaded(cheap)
     const switched = routed(saved, edit)
-    assert.equal(switched.model, astra)
+    assert.equal(switched.model, m.helium, "small work goes to the other small model before a large one")
+    assert.equal(routed({ ...saved, allowed: { party: [astra, strong] } }, edit).model, astra)
     assert.equal(switched.stands?.why, "limit")
-    assert.equal(switched.modelWhy, saved.models.party + (event === "quota" ? " reached its limit." : " is at capacity.") + " Using " + astra + ".")
+    assert.equal(switched.modelWhy, saved.models.party + (event === "quota" ? " reached its limit." : " is at capacity.") + " Using " + m.helium + ".")
     assert.equal(routed(bryta(API_FLASH), edit).model, API_FLASH)
     const ask = { ...saved, fallback: "ask" as const }
     assert("wait" in dispatchTask(ask, edit, q))
