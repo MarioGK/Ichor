@@ -48,8 +48,9 @@ try {
     rule: "any", servers: [], push: "ask", fallback: "auto", teach: workerRules,
     allowed: { party: [m.flash, m.helium] },
     models: { god: m.opus, party: m.astra, leader: m.opus, helper: m.helium, judge: m.flash } })
-  const q = save("quest", { id: "review", n: 1, project: p.id, by: "owner", title: "Discovery",
-    goal: "Trace and compare callers", at: now, began: now, state: "working", round: 1, reviewOnly: true } satisfies Kept)
+  const working: Kept = { id: "review", n: 1, project: p.id, by: "owner", title: "Discovery",
+    goal: "Trace and compare callers", at: now, began: now, state: "working", round: 1, reviewOnly: true }
+  const q = save("quest", working)
 
   const t3 = await import("../../src/t3.ts")
   const started: { title: string; model: string; server: string }[] = []
@@ -165,7 +166,7 @@ try {
   // Deduplicated final report output via reportOf()
   const doneScouts: Task[] = [
     ...waveTasks.map((t, i) => ({ ...t, state: "done" as const, summary: `Finding ${i + 1}`, run: { server: "flash-host", model: launchedModels[i]!, thread: `t-${i}`, link: "", started: now } })),
-    { ...joinScout, id: "scout-5", quest: q.id, n: 5, after: [1, 2, 3, 4], state: "done" as const, summary: "Combined answer.", result: "Combined.", run: { server: "flash-host", model: m.flash, thread: "t-5", link: "", started: now } },
+    { ...joinScout, id: "scout-5", tries: 1, quest: q.id, n: 5, after: [1, 2, 3, 4], state: "done" as const, summary: "Combined answer.", result: "Combined.", run: { server: "flash-host", model: m.flash, thread: "t-5", link: "", started: now } },
   ]
   const report = reportOf(doneScouts)
   assert.equal(report?.text, "Combined answer.")

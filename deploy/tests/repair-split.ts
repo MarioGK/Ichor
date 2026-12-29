@@ -38,7 +38,7 @@ try {
     id: "multi",
     name: "Multi",
     repos: [
-      { id: "web", name: "Web", url: "https://example.invalid/web", branch: "main", primary: true },
+      { id: "web", name: "Web", url: "https://example.invalid/web", branch: "main" },
       { id: "api", name: "Api", url: "https://example.invalid/api", branch: "main" },
     ],
   })
