@@ -23,7 +23,7 @@ import {
 } from "./agents-overview-model.ts"
 import { Activity } from "./agents-overview-activity.tsx"
 import { Analytics } from "./agents-overview-analytics.tsx"
-import { modelLabel, searchActivity } from "./agents-overview-work.ts"
+import { modelLabel, searchActivity, totalLabel } from "./agents-overview-work.ts"
 import { Button, Empty, Field, Skeleton, Tabs, useSlowClock } from "./kit.tsx"
 import agentsCss from "./agents-overview.css" with { type: "text" }
 
@@ -432,6 +432,7 @@ export function AgentsOverview({
     if (!wide) setShowStats(false)
   }
   const projectName = (id: string) => live.projects.get(id)?.name ?? id
+  const matches = `${rows.length} ${rows.length === 1 ? "match" : "matches"}`
   const applied = [
     filters.project && projectName(filters.project), filters.model && modelLabel(filters.model),
     filters.server && (filters.server === UNKNOWN_KEY ? "Unknown server" : filters.server),
@@ -453,7 +454,7 @@ export function AgentsOverview({
             aria-label={backLabel} onClick={handleBack}>Back</Button>
           <div className="ao-head-text">
             <h1>Agents</h1>
-            <span className="ao-head-sub">{headSub}</span>
+            <span className="ao-head-sub">{summary && showFilters && query.trim() ? matches : headSub}</span>
           </div>
           {summary && (
             <Button size="sm" className="ao-filter-toggle" icon={<Icon name="search" size={16} />}
@@ -539,7 +540,7 @@ export function AgentsOverview({
                     </section>
                     {applied.length > 0 && (
                       <div className="ao-applied">
-                        <span role="status">{rows.length} {rows.length === 1 ? "match" : "matches"} · {applied.join(" · ")}</span>
+                        <span role="status">{matches} · {applied.join(" · ")}</span>
                         <Button kind="quiet" size="sm" onClick={resetFilters}>Reset filters</Button>
                       </div>
                     )}
@@ -548,7 +549,7 @@ export function AgentsOverview({
                         <section className="ao-status-grid" aria-label="Status totals">
                           {(["", ...states] as const).map(s => {
                             const pressed = filters.status === s
-                            const name = s === "completed" ? "Done" : s ? stateLabel(s) : "All"
+                            const name = s ? totalLabel(s) : "All"
                             const count = s ? summary.counts[s] : summary.totalRows
                             return (
                               <button key={s || "all"} type="button" className="ao-status-card" data-state={s || "all"}

@@ -19,6 +19,15 @@ export function modelLabel(id: string, withLevel = true) {
   return level ? `${name}, ${levelWords(level).toLowerCase()}` : name
 }
 
+/** Include the labels used by narrow status totals and model disclosures in activity search. */
+export function totalLabel(state: OverviewRowView["state"]) {
+  return state === "completed" ? "Done" : stateLabel(state)
+}
+
+export function activityModel(row: OverviewRowView) {
+  return row.model ? modelLabel(row.model, false) : row.state === "waiting" ? "Not assigned" : "Model unavailable"
+}
+
 function waitReason(quest: Quest, task: Task | undefined, index: WorkIndex) {
   if (quest.state === "delivered" || quest.state === "stopped") return
   if (quest.state === "paused") return "Quest paused"
@@ -66,6 +75,7 @@ export function searchActivity(rows: OverviewRowView[], query: string, index: Wo
     const text = [
       work.title, work.subtitle, work.leader?.name, work.reason, work.attention && "Needs you",
       row.task !== null ? `Task ${row.task}` : "", row.roleLabel, stateLabel(row.state), row.project,
+      row.state === "completed" && totalLabel(row.state), !row.model && activityModel(row),
       row.model, names.get(row.modelKey), row.provider, row.server,
     ].filter(Boolean).join(" ").toLowerCase()
     return terms.every(term => text.includes(term))

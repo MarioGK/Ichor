@@ -56,6 +56,14 @@
 .ao-notice { color: var(--bad-bright) }
 .ao-notice button,
 .ao-applied button { flex: none }
+/* Preserve the complete query in Filters. The summary must leave room for the results. */
+.ao-applied [role="status"] {
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
 .ao-filters:not([hidden]) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

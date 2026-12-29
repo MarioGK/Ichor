@@ -2,7 +2,7 @@ import { memo, useId, useRef, useState } from "react"
 import { Icon } from "../icons.tsx"
 import { agentsHref, proofHref, questHref } from "../places.ts"
 import { isActiveState, stateLabel, type OverviewRowView, type OverviewState } from "./agents-overview-model.ts"
-import { activityOf, modelLabel, type WorkIndex } from "./agents-overview-work.ts"
+import { activityModel, activityOf, type WorkIndex } from "./agents-overview-work.ts"
 import { Button, Empty, formatMs, SigilFrame, Tag, useElapsedClock, type Tone } from "./kit.tsx"
 
 const PAGE_SIZE = 24
@@ -44,7 +44,7 @@ const ActivityRow = memo(function ActivityRow({ row, index }: { row: OverviewRow
       {attention && <span className="ao-needs"><Icon name="you" size={14} />Needs you</span>}
     </>
   )
-  const model = row.model ? modelLabel(row.model, false) : row.state === "waiting" ? "Not assigned" : "Model unavailable"
+  const model = activityModel(row)
   const elapsed = row.elapsedMs === null ? <span aria-label="Elapsed unavailable">—</span>
     : row.started !== null && isActiveState(row.state) && row.ended === null
       ? <Elapsed started={row.started} minimum={row.elapsedMs} />

@@ -40,6 +40,13 @@ assert.deepEqual(matches("opencode/cliproxy Angel"), ["a"])
 assert.deepEqual(matches("lantern Sable DELTA"), ["c"])
 assert.deepEqual(matches("task 2 narrow"), ["b"])
 assert.deepEqual(matches("checker limit"), ["d"])
+assert.deepEqual(matches("Not assigned"), ["b"])
+const finished = [{ ...byId("d"), state: "completed" as const, model: null }]
+for (const name of ["Done", "Completed", "Model unavailable"]) {
+  assert.deepEqual(searchActivity(finished, name, index), finished, "Find the visible label " + name)
+}
+assert.deepEqual(searchActivity(finished, "Not assigned", index), [])
+console.log("PASS Done, Completed and model availability labels")
 for (const [role, id] of [["angel", "a"], ["judge", "a"], ["checker", "d"], ["check", "d"]] as const) {
   const s = summarizeOverview(snapshot, { ...DEFAULT_FILTERS, role }, at)
   assert.deepEqual(s.rows.map(r => r.id), [id])
