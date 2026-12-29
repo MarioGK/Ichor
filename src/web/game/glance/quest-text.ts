@@ -381,6 +381,9 @@ export function buildStateLabel(
     case "judging":
       if (!opts.guest && an.openWait.open) return { state: "Waiting", tone: "wait" }
       if (!opts.guest && q.short) return { state: "Quick check", tone: "run" }
+      if (!opts.guest && !(q.judge && q.judge.ended === undefined) && an.lastEvent?.what === "step" && an.lastEvent.step === "test") {
+        return { state: q.round > 1 ? `Checking, round ${q.round}` : "Checking", tone: "run" }
+      }
       return { state: q.round > 1 ? `Angel, round ${q.round}` : "Angel", tone: "run" }
     case "push?":
       return { state: "Ready for live", tone: needsYou(q) ? "you" : "wait" }

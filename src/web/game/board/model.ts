@@ -405,6 +405,8 @@ function validBoardForecast(q: Quest, est: QuestEta | undefined): BoardForecast 
 export type BoardTelemetry = {
   items: TelemetryItem[]
   activeAgents: number
+  activeChecks: number
+  activeHostSteps: number
   todayLiveCount: number
   firstTryPct?: number
   medianMs?: number
@@ -416,6 +418,17 @@ export type BoardTelemetry = {
     total: number
     summary: string
   }
+}
+
+/** True when a running quest is actively compiling/testing in Ichor without an active Angel thread. */
+function isActiveHostCheck(q: Quest, qTasks: readonly Task[]): boolean {
+  const judgeActive = !!(q.judge && q.judge.ended === undefined)
+  const last = q.events?.at(-1)
+  if (!judgeActive && (q.state === "judging" || q.state === "pushing") && last?.what === "step" && last.step === "test") {
+    return true
+  }
+  if (q.proofs?.some(p => p.state === "runs")) return true
+  return qTasks.some(t => t.proofs?.some(p => p.state === "runs"))
 }
 
 /** Computes plain-word developer telemetry ("5 agents active", "usually 35 min"), conditional capacity delay warning, and calibrated next-live ETA. */
@@ -463,14 +476,49 @@ export function computeBoardTelemetry({
     byModel.set(m, (byModel.get(m) ?? 0) + 1)
   }
   const activeAgents = activeAgentList.length
+  const activeAgentQuestIds = new Set<string>()
+  for (const a of activeAgentList) {
+    if (a.questId) activeAgentQuestIds.add(a.questId)
+  }
+  let activeChecks = 0
+  let activeHostSteps = 0
+  for (const q of runningList) {
+    const qTasks = tasksByQuest.get(q.id) ?? []
+    if (isActiveHostCheck(q, qTasks)) activeChecks++
+    else if (!activeAgentQuestIds.has(q.id)) activeHostSteps++
+  }
 
   const modelPairs = [...byModel.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-  const agentsText = activeAgents === 0
-    ? "0 agents"
-    : `${activeAgents} ${activeAgents === 1 ? "agent" : "agents"} active`
-  const agentsTip = activeAgents === 0
-    ? "No agents working on this board right now."
-    : modelPairs.map(([m, c]) => `${m} ×${c}`).join(" · ")
+  const agentWord = `${activeAgents} ${activeAgents === 1 ? "agent" : "agents"}`
+  const checkWord = `${activeChecks} ${activeChecks === 1 ? "check" : "checks"}`
+  const hostWord = `${activeHostSteps} in Ichor`
+  const agentsText = activeAgents > 0
+    ? (activeChecks > 0 ? `${agentWord} · ${checkWord}` : `${agentWord} active`)
+    : activeChecks > 0
+      ? `${checkWord} · 0 agents`
+      : activeHostSteps > 0
+        ? `${hostWord} · 0 agents`
+        : "0 agents"
+  const agentsTitle = activeAgents > 0 && activeChecks > 0
+    ? "Agents and checks"
+    : activeAgents === 0 && activeChecks > 0
+      ? "Active checks"
+      : activeAgents === 0 && activeHostSteps > 0
+        ? "Active Ichor steps"
+        : "Agents at work"
+  const tipParts: string[] = []
+  if (activeAgents > 0) tipParts.push(modelPairs.map(([m, c]) => `${m} ×${c}`).join(" · "))
+  else if (activeChecks > 0 || activeHostSteps > 0) tipParts.push("No agents running right now.")
+  if (activeChecks > 0) {
+    tipParts.push(`${activeChecks} ${activeChecks === 1 ? "quest" : "quests"} compiling and testing in Ichor.`)
+  }
+  if (activeHostSteps > 0) {
+    tipParts.push(`${activeHostSteps} ${activeHostSteps === 1 ? "quest" : "quests"} in an Ichor join or release step.`)
+  }
+  const agentsTip = tipParts.length
+    ? tipParts.join(" ")
+    : "No agents working on this board right now."
+  const agentsTone: Tone = activeAgents > 0 || activeChecks > 0 || activeHostSteps > 0 ? "run" : "calm"
 
   const capacityWaiting = scopedQuests.some(capacityDelayed)
 
@@ -524,7 +572,7 @@ export function computeBoardTelemetry({
   if (failedNotes > 0) issueParts.push(`${failedNotes} ${failedNotes === 1 ? "note" : "notes"} unanswered`)
 
   const items: TelemetryItem[] = [
-    { key: "agents", text: agentsText, title: "Agents at work", tip: agentsTip, tone: activeAgents > 0 ? "run" : "calm" },
+    { key: "agents", text: agentsText, title: agentsTitle, tip: agentsTip, tone: agentsTone },
     ...(project && isMultiRepo(project) ? [{
       key: "repos",
       text: multiRepoCountLabel(project),
@@ -547,6 +595,8 @@ export function computeBoardTelemetry({
   return {
     items,
     activeAgents,
+    activeChecks,
+    activeHostSteps,
     todayLiveCount: todayDelivered.length,
     firstTryPct,
     medianMs,
