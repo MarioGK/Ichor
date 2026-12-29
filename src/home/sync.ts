@@ -5,6 +5,7 @@ import type { TakenBackCut } from "../cut.ts"
 import { homeGit } from "../git.ts"
 import { looksSecret } from "../secret.ts"
 import { all, save as saveDoc } from "../store.ts"
+import { waitUpTo } from "../wait-up-to.ts"
 import { hasSecretInSave, mergeSkillFrontMatter, parseSkill, sanitizeWho, sanitizeWhy, validReadPath, validateOps } from "./paths.ts"
 import { COMMIT_PUSH_SCRIPT, INSPECT_SCRIPT, MERGE_SCRIPT, skillBadReason, SYNC_SCRIPT } from "./scripts.ts"
 import {
@@ -205,7 +206,7 @@ export async function ensureLoaded(url: string) {
 export async function waitInitialLoad(url: string, waitMs: number) {
   if (state.cache && state.cache.url === url) return
   const loading = ensureLoaded(url).catch(() => {})
-  if (waitMs > 0) await Promise.race([loading, Bun.sleep(waitMs)])
+  if (waitMs > 0) await waitUpTo(loading, waitMs)
 }
 
 /** Runs `git merge-file -p --union` on the own server so concurrent edits keep both texts. */

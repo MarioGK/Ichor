@@ -13,6 +13,7 @@ import { progressFor } from "./thread-progress.ts"
 import * as threads from "./threads.ts"
 import type { Message, Project, Routine, Schedule, ScheduleId, SchedulePlace, When } from "./types.ts"
 import { ALL_DAYS, checkWhen, nextRun, validZone } from "./when.ts"
+import { waitUpTo } from "./wait-up-to.ts"
 
 export const SCHEDULE_IDS: readonly ScheduleId[] = ["memory", "learn", "threads"]
 export const RETRY_MS = 5 * 60_000
@@ -388,7 +389,7 @@ export async function drainSchedules(ms = 5_000) {
   schedulesStopping = true
   const active = threadRun
   if (!active) return
-  await Promise.race([active.done.catch(() => {}), Bun.sleep(ms)])
+  await waitUpTo(active.done.catch(() => {}), ms)
   const r = get("routine", active.id)
   if (r?.state === "running") interrupt(r, Date.now(), true)
 }

@@ -8,6 +8,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { dirname, join as path } from "node:path"
 import * as a37 from "./agent37.ts"
 import { get, save, secret } from "./store.ts"
+import { waitUpTo } from "./wait-up-to.ts"
 
 const API = process.env.TAILSCALE_URL ?? "https://api.tailscale.com/api/v2", TAG = "tag:agent37", VERSION = "1.106.6"
 /** So long a key may wait until it is used. */
@@ -93,5 +94,5 @@ export function look(now: number, awake: { id: string; rented: { net?: { ip?: st
 }
 /** Before it sleeps or is deleted. A machine that does not answer is taken out by Tailscale itself, because it is ephemeral. */
 export async function leave(instance: string, ip: string | undefined) {
-  if (ip) await Promise.race([a37.exec(instance, LEAVE, {}, "", 10_000), Bun.sleep(10_000)]).catch(() => {})
+  if (ip) await waitUpTo(a37.exec(instance, LEAVE, {}, "", 10_000), 10_000).catch(() => {})
 }

@@ -8,6 +8,7 @@
  * only ever touched with the key it was made with.
  */
 import { readFileSync } from "node:fs"
+import { waitUpTo } from "./wait-up-to.ts"
 import { refreshRental } from "./catalog.ts"
 import { consoleBusy } from "./rent-console.ts"
 import { upcoming, releaseCandidate } from "./rent-demand.ts"
@@ -844,7 +845,8 @@ async function rest(id: string, how: "idle" | "force", patience = 120_000) {
     const quiet = () => sameRental(s) && !inUse(id)
     const backup = backupBeforeSleep(s, () => park(s, pass), () =>
       how === "idle" && !halted && Date.now() < deadline && quiet())
-    const r = await Promise.race([backup.catch(e => ({ ok: false, why: why(e) })), Bun.sleep(patience).then(() => ({ ok: false, why: "Saving the work took too long." }))])
+    const r = await waitUpTo(backup.catch(e => ({ ok: false, why: why(e) })), patience) ??
+      { ok: false, why: "Saving the work took too long." }
     if (!sameRental(s)) return
     relay.revoke(s.rented.instance, "park")
     if (r.ok && "copies" in r && r.copies) copies = r.copies
@@ -854,8 +856,7 @@ async function rest(id: string, how: "idle" | "force", patience = 120_000) {
       // after the server leaves awake or a new cycle starts.
       const evidence = r.ok ? beforeRepairSleep(s, deadline, quiet, candidates, original.rented.sleepCycle)
         : blockRepairBackup(candidates).then(() => [])
-      const checked = await Promise.race([evidence, Bun.sleep(Math.max(0, deadline - Date.now())).then(() => [])])
-        .catch(() => [])
+      const checked = await waitUpTo(evidence, Math.max(0, deadline - Date.now())).catch(() => []) ?? []
       if (checked.length && Date.now() < deadline) sleepProof = checked
       else if (sameRental(s)) void blockRepairBackup(candidates, "The final checkout evidence was unavailable before sleep.")
       if (!sameRental(s)) return
@@ -1409,12 +1410,15 @@ export async function stopAll() {
   relay.revokeAll()
   // A step that runs sees the switch and ends early. Then this is the step, so that the loop does not put a
   // machine to sleep while its turns are still being stopped.
-  await Promise.race([Promise.all([...lanes.values()].map(l => l.busy)), Bun.sleep(30_000)])
+  await waitUpTo(Promise.all([...lanes.values()].map(l => l.busy)), 30_000)
   await Promise.all(laneIds().map(async id => {
     const l = lane(id)
     const sleeping: Promise<void> = Promise.all(inLane(id).filter(s => s.rented.state !== "leaving" && s.rented.instance).map(async s => {
       try {
-        if (s.rented.state === "awake") await Promise.race([Promise.all(running(s.id).map(r => stop(r).catch(e => console.error("A run could not be stopped:", why(e))))), Bun.sleep(20_000)])
+        if (s.rented.state === "awake") {
+          const turns = running(s.id).map(r => stop(r).catch(e => console.error("A run could not be stopped:", why(e))))
+          await waitUpTo(Promise.all(turns), 20_000)
+        }
         if (s.rented.state !== "asleep") await rest(s.id, "force", 30_000)
         else agents.drop(s.id)
       } catch (e) { fail(l, e) }

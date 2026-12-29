@@ -1,5 +1,6 @@
 import { policyContext } from "../capabilities/access.ts"
 import { automationPaused, manualOnly, state } from "../store.ts"
+import { waitUpTo } from "../wait-up-to.ts"
 import { observeEpisode, policyRecoveryMs } from "./episodes.ts"
 import { executePolicy, observePolicy } from "./execute.ts"
 import { partyQuota } from "./quota.ts"
@@ -51,7 +52,7 @@ export async function policyLoop(): Promise<void> {
   while (enabled()) {
     try { await policyTick() }
     catch { console.warn("Standing policies could not be read.") }
-    if (enabled()) await Promise.race([Bun.sleep(15_000), new Promise<void>(resolve => { wake = resolve })])
+    if (enabled()) await waitUpTo(new Promise<void>(resolve => { wake = resolve }), 15_000)
   }
 }
 
