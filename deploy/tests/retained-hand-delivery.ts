@@ -37,6 +37,7 @@ try {
     push: "ask", models: { god: model, party: model, leader: model, judge: model, helper: model } })
   const owned = save("server", { id: "owned", ssh: "owned.invalid", on: true,
     load: { at: Date.now(), online: true, cores: 4, freeGb: 4, totalGb: 8, load1: 1 } })
+  const schedule = save("schedule", { id: "threads", on: false, tz: "UTC", when: { days: [1], every: 30 }, from: 1 })
   for (const [n, author, repair] of [[103, 4, 11], [156, 5, 12]] as const) {
     if (Bun.argv[2] && Number(Bun.argv[2]) !== n) continue
     const base = "ichor/q" + n, branch = base + "-" + author + "-prior", other = base + "-2-clean"
@@ -80,6 +81,12 @@ try {
     assert.ok(!current.retainedRental && !current.sleepCopy && !current.proved)
     const delivered = save("quest", { ...JSON.parse(JSON.stringify(get("quest", q.id))), state: "delivered", ended: 5, closed: true })
     await finish(delivered)
+    if (n === 103 || Bun.argv[2]) {
+      assert.deepEqual(settled, [])
+      assert.ok(retainedWork(get("quest", q.id)!).threads.has(unseen), "paused settlement lost the parked alias")
+      assert.ok(existsSync(trees + p.id + n + "-other"))
+      save("schedule", { ...schedule, on: true })
+    }
     if (!get("quest", q.id)?.cleaned) {
       const waits = cleanupTiming.waits
       cleanupTiming.waits = []

@@ -326,11 +326,22 @@ export function protectedGodIds(p: Project, list: readonly t3.Listed[]): Set<str
 
 export type QuietCheckInput = {
   threadId?: string
+  activeRunId?: unknown
+  movedTo?: unknown
+  readOnly?: unknown
   status?: unknown
   settled?: unknown
   waitingForInput?: unknown
   blockedOnThreadWait?: unknown
   pendingRequestCount?: unknown
+  pendingApprovalCount?: unknown
+  pendingMessageCount?: unknown
+  queuedMessageCount?: unknown
+  pendingRequests?: unknown
+  pendingApprovalRequestIds?: unknown
+  pendingQuestionRequestIds?: unknown
+  pendingMessages?: unknown
+  queuedMessages?: unknown
   pendingBackgroundTasks?: unknown
   pinned?: unknown
   snoozed?: unknown
@@ -353,6 +364,8 @@ export function checkQuiet(
   },
 ): QuietCheckResult {
   if (t.settled) return { ok: false, why: "already settled" }
+  if (t.movedTo != null || t.readOnly) return { ok: false, why: "thread moved or is read-only" }
+  if (t.activeRunId != null) return { ok: false, why: "run is still active in T3" }
   if (t.threadId && opts.keepIds?.has(t.threadId)) return { ok: false, why: "kept after take back" }
   if (t.threadId && opts.activeRunIds?.has(t.threadId)) return { ok: false, why: "run is still active in Ichor" }
 
@@ -362,11 +375,17 @@ export function checkQuiet(
   if (t.waitingForInput) return { ok: false, why: "waiting for input" }
   if (t.blockedOnThreadWait) return { ok: false, why: "waiting on another thread" }
 
-  if (t.pendingRequestCount !== undefined && t.pendingRequestCount !== null) {
-    if (typeof t.pendingRequestCount !== "number" || !Number.isFinite(t.pendingRequestCount)) {
+  for (const count of [t.pendingRequestCount, t.pendingApprovalCount, t.pendingMessageCount, t.queuedMessageCount]) {
+    if (count == null) continue
+    if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) {
       return { ok: false, unknown: true, why: "pending request count is unknown" }
     }
-    if (t.pendingRequestCount > 0) return { ok: false, why: "waiting for an answer" }
+    if (count > 0) return { ok: false, why: "a request or message is pending" }
+  }
+  for (const items of [t.pendingRequests, t.pendingApprovalRequestIds, t.pendingQuestionRequestIds, t.pendingMessages, t.queuedMessages]) {
+    if (items == null) continue
+    if (!Array.isArray(items)) return { ok: false, unknown: true, why: "pending requests are unknown" }
+    if (items.length) return { ok: false, why: "a request or message is pending" }
   }
 
   if (t.pendingBackgroundTasks !== undefined && t.pendingBackgroundTasks !== null) {
@@ -669,19 +688,20 @@ function needBranchForClassification(list: readonly t3.Listed[], knownIds: Reado
 }
 
 export function mergeListAndShow(listed: t3.Listed, shown: Extract<t3.ThreadInfo, { ok: true }>["thread"]): QuietCheckInput {
+  // A detail response cannot cancel activity reported by the inventory.
   return {
+    ...shown,
     threadId: listed.threadId,
-    status: shown.status,
-    settled: shown.settled ?? listed.settled,
-    waitingForInput: shown.waitingForInput ?? listed.waitingForInput,
-    blockedOnThreadWait: shown.blockedOnThreadWait ?? listed.blockedOnThreadWait,
-    pendingRequestCount: shown.pendingRequestCount || shown.pendingApprovalCount || shown.pendingRequests?.length ||
-      shown.pendingQuestionRequestIds?.length || shown.pendingApprovalRequestIds?.length,
-    pendingBackgroundTasks: shown.pendingBackgroundTasks !== undefined ? shown.pendingBackgroundTasks : listed.pendingBackgroundTasks,
-    pinned: shown.pinned ?? listed.pinned,
-    snoozed: shown.snoozed ?? listed.snoozed,
+    settled: shown.settled || listed.settled,
+    activeRunId: shown.activeRunId ?? ("activeRunId" in listed ? listed.activeRunId : undefined),
+    movedTo: shown.movedTo ?? listed.movedTo,
+    readOnly: shown.readOnly || listed.readOnly,
+    waitingForInput: shown.waitingForInput || listed.waitingForInput,
+    blockedOnThreadWait: shown.blockedOnThreadWait || listed.blockedOnThreadWait,
+    pendingRequestCount: !t3.endedWorker(listed) || t3.pendingTurn(listed) ? 1 : shown.pendingRequestCount,
+    pinned: shown.pinned || listed.pinned,
+    snoozed: shown.snoozed || listed.snoozed,
     createdAt: shown.createdAt ?? listed.createdAt,
-    updatedAt: shown.updatedAt,
   }
 }
 
@@ -690,8 +710,7 @@ export function hasLiveDescendant(id: string, list: readonly t3.Listed[], snap: 
   const parents = new Map(list.map(t => [t.threadId, t.parentThreadId]))
   for (const t of list) {
     if (!t.parentThreadId) continue
-    const pending = lifecycle && (("activeRunId" in t && t.activeRunId != null) || t3.pendingTurn(t))
-    if (t.settled && !pending && !snap.blocked.has(t.threadId) && checkQuiet({ ...t, settled: false }, {
+    if (t.settled && !snap.blocked.has(t.threadId) && checkQuiet({ ...t, settled: false }, {
       now, minAgeMs: 0, minUpdatedMs: 0, checkSnoozed: true, activeRunIds: snap.activeRunIds,
     }).ok) continue
     const seen = new Set<string>()
@@ -821,7 +840,8 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
 
     const available = () => {
       const current = get("server", s.id)
-      return current?.on && !current.rented && (current.ssh ?? "@local") === hostKey
+      return current?.on && !current.rented && !current.agent?.revoked && current.agent?.joined === s.agent?.joined &&
+        (current.ssh ?? "@local") === hostKey
     }
     if (!available()) continue
     let serverAnswered = false

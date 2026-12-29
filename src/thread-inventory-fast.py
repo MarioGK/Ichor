@@ -15,6 +15,7 @@ P = "orchestration_v2_projection_"
 IDENTIFIER = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
 ISO_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:[0-9]{2})")
 ENDED = {"completed", "failed", "cancelled", "interrupted", "rolled_back"}
+SUBAGENT_ENDED = {"completed", "idle", "failed", "cancelled", "interrupted", "stopped"}
 REQUIRED_TABLES = (
     "projection_projects",
     f"{P}threads",
@@ -90,7 +91,7 @@ def inventory():
 
     base = Path.home() / "ichor" / "projects"
     checkout = base / project
-    if not checkout.is_dir() or checkout.resolve() != checkout or not (checkout / ".git").exists():
+    if checkout.is_symlink() or not checkout.is_dir() or checkout.resolve() != (base.resolve() / project) or not (checkout / ".git").exists():
         raise Fallback("missing_project")
 
     try:
@@ -196,6 +197,30 @@ def inventory():
                     GROUP BY rr.thread_id""",
                 (owner,),
             ).fetchall()
+
+            subagent_rows = []
+            if f"{P}subagents" in tables:
+                subagent_cols = {
+                    row[1]
+                    for row in db.execute(f"PRAGMA table_info({P}subagents)").fetchall()
+                }
+                if not {"thread_id", "status", "completed_at"}.issubset(subagent_cols):
+                    raise Fallback("schema_version")
+                subagent_rows = db.execute(
+                    f"""SELECT s.thread_id, COUNT(*)
+                        FROM {P}subagents s
+                        WHERE (s.completed_at IS NULL OR s.completed_at = ''
+                               OR s.status IS NULL
+                               OR s.status NOT IN ('completed', 'idle', 'failed', 'cancelled', 'interrupted', 'stopped'))
+                          AND s.thread_id IN (
+                            SELECT thread_id FROM {P}threads
+                            WHERE project_id=?
+                              AND (deleted_at IS NULL OR deleted_at='')
+                              AND (archived_at IS NULL OR archived_at='')
+                          )
+                        GROUP BY s.thread_id""",
+                    (owner,),
+                ).fetchall()
         finally:
             try:
                 db.execute("ROLLBACK")
@@ -246,9 +271,17 @@ def inventory():
             raise Fallback("malformed_request")
         pending_by_thread[thread_id] = count
 
+    subagent_by_thread = {}
+    for thread_id, count in subagent_rows:
+        if not isinstance(thread_id, str) or type(count) is not int or count < 0:
+            raise Fallback("malformed_subagent")
+        subagent_by_thread[thread_id] = count
+
     now = datetime.now(timezone.utc)
     seen_threads = set()
-    threads = []
+    parent_of = {}
+    live_subagent_ids = []
+    parsed_rows = []
     for thread_id, project_id, title, created_at, updated_at, payload_json in thread_rows:
         if not isinstance(thread_id, str) or not thread_id or thread_id in seen_threads:
             raise Fallback("malformed_thread")
@@ -271,25 +304,14 @@ def inventory():
         if lineage is not None and not isinstance(lineage, dict):
             raise Fallback("malformed_lineage")
         relationship = lineage.get("relationshipToParent") if lineage else None
-        if relationship == "subagent":
-            continue
         parent_thread_id = optional_str(lineage.get("parentThreadId") if lineage else None, "malformed_parent")
-
-        raw_title = payload.get("title")
-        final_title = raw_title if isinstance(raw_title, str) else title
-        if not isinstance(final_title, str):
-            raise Fallback("malformed_title")
-
-        final_created = created_at if isinstance(created_at, str) and created_at else payload.get("createdAt")
-        final_updated = updated_at if isinstance(updated_at, str) and updated_at else payload.get("updatedAt")
-        if not isinstance(final_created, str) or not final_created or not isinstance(final_updated, str) or not final_updated:
-            raise Fallback("malformed_timestamp")
+        parent_of[thread_id] = parent_thread_id
 
         settled_at = optional_str(payload.get("settledAt"), "malformed_settled")
         settled_override = payload.get("settledOverride")
         if settled_override == "settled":
             settled = True
-        elif settled_override == "unsettled":
+        elif settled_override in ("unsettled", "active"):
             settled = False
         elif settled_override is None:
             settled = bool(settled_at)
@@ -306,9 +328,6 @@ def inventory():
 
         pinned_at = optional_str(payload.get("pinnedAt"), "malformed_pinned")
         pinned = bool(pinned_at)
-
-        branch = optional_str(payload.get("branch"), "malformed_branch")
-        worktree_path = optional_str(payload.get("worktreePath"), "malformed_worktree")
 
         info = run_state.get(thread_id)
         if info is None:
@@ -327,8 +346,39 @@ def inventory():
             run_count = info["count"]
 
         pending_count = pending_by_thread.get(thread_id, 0)
+        read_only = payload.get("readOnly", False)
+        if not isinstance(read_only, bool):
+            raise Fallback("malformed_read_only")
+        moved = payload.get("movedTo") is not None
 
-        threads.append({
+        if relationship == "subagent":
+            if (
+                not settled
+                or active_run_id is not None
+                or pending_count > 0
+                or pinned
+                or snoozed
+                or read_only
+                or moved
+                or status not in SUBAGENT_ENDED
+            ):
+                live_subagent_ids.append(thread_id)
+            continue
+
+        raw_title = payload.get("title")
+        final_title = raw_title if isinstance(raw_title, str) else title
+        if not isinstance(final_title, str):
+            raise Fallback("malformed_title")
+
+        final_created = created_at if isinstance(created_at, str) and created_at else payload.get("createdAt")
+        final_updated = updated_at if isinstance(updated_at, str) and updated_at else payload.get("updatedAt")
+        if not isinstance(final_created, str) or not final_created or not isinstance(final_updated, str) or not final_updated:
+            raise Fallback("malformed_timestamp")
+
+        branch = optional_str(payload.get("branch"), "malformed_branch")
+        worktree_path = optional_str(payload.get("worktreePath"), "malformed_worktree")
+
+        parsed_rows.append({
             "threadId": thread_id,
             "projectId": project_id,
             "title": final_title,
@@ -341,6 +391,9 @@ def inventory():
             "snoozed": snoozed,
             "snoozedUntil": snoozed_until,
             "pinned": pinned,
+            "readOnly": read_only,
+            # Only the presence of the handoff matters for cleanup.
+            "movedTo": True if moved else None,
             "parentThreadId": parent_thread_id,
             "activeRunId": active_run_id,
             "latestRunId": latest_run_id,
@@ -350,6 +403,33 @@ def inventory():
             "branch": branch,
             "worktreePath": worktree_path,
         })
+
+    # Keep active/unsettled subagents visible to parent protection checks even though
+    # subagent rows stay excluded from top-level thread lists (matching `t3 thread list`).
+    active_bg = {}
+
+    def add_bg(target_id, amount):
+        seen = set()
+        cur = target_id
+        while cur and cur not in seen:
+            seen.add(cur)
+            active_bg[cur] = active_bg.get(cur, 0) + amount
+            cur = parent_of.get(cur)
+
+    for thread_id, count in subagent_by_thread.items():
+        if count > 0:
+            add_bg(thread_id, count)
+    for sub_id in live_subagent_ids:
+        parent = parent_of.get(sub_id)
+        if parent:
+            add_bg(parent, 1)
+
+    threads = []
+    for item in parsed_rows:
+        bg_count = active_bg.get(item["threadId"], 0)
+        if bg_count > 0:
+            item["pendingBackgroundTasks"] = bg_count
+        threads.append(item)
 
     threads.sort(key=lambda item: item["updatedAt"], reverse=True)
     return threads

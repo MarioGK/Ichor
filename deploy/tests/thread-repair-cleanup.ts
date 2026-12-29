@@ -351,3 +351,109 @@ console.log("Lost and wrong-path replies charged, restart cleared the folder aft
   assert.deepEqual(unexpected, [])
   console.log("Cleaned terminal quest non-repair leftover thread settled without touching folder", record(148))
 }
+
+// Phase 3: recoverTerminalThreads strict inventory, identity matching, and renewed final guard after intent persistence.
+{
+  const { recoverTerminalThreads } = await import("../../src/cleanup.ts")
+  const seedNonRepair = (n: number) => {
+    const row = member(n, 1)
+    row.runCount = 1
+    rows.set(row.threadId, row)
+    git("-C", repo, "worktree", "add", "-q", "-b", row.branch, row.worktreePath, "origin/main")
+    const tRun = { server: husk.id, thread: row.threadId, link: "", model: "test", branch: row.branch, started: at, ended: at + 50 }
+    save("task", {
+      id: `q${n}-1`, n: 1, quest: `q${n}`, title: "Work", brief: "Work", after: [], role: "builder",
+      state: "done", tries: 1, run: tRun, commit: commits[0], proved: commits[0],
+    } as KeptTask)
+    const q = save("quest", {
+      id: `q${n}`, n, project: project.id, title: "Work", goal: "Work", state: "delivered", closed: true,
+      cleaned: true, at, ended: at + 500, round: 1,
+      agents: [{ ...tRun, n: 1, role: "builder", state: "done" }],
+      threads: [row.threadId], commit: commits[0],
+      cleanup: {
+        tries: 7, at,
+        left: [
+          unrelated,
+          { kind: "thread", server: husk.id, thread: row.threadId, title: row.title, why: "thread is active or protected" },
+        ],
+      },
+    } as Kept)
+    return { q, row }
+  }
+
+  // 3a. Missing checkout / missing inventory row must defer (not clear cleanup.left or settle)
+  {
+    const { q, row } = seedNonRepair(149)
+    const beforeSettles = settlements.length
+    const beforeFolders = folders.length
+    const origRun = byAgent.run!
+    byAgent.run = async (s, script, env, stdin, ms, recheck) => {
+      if (script.includes("thread list")) {
+        // Strict CLI exits non-zero when checkout is missing; loose CLI returns [].
+        if (script.includes("exit 1")) return { ok: false, out: "", err: "missing checkout" }
+        return ok("[]")
+      }
+      return origRun(s, script, env, stdin, ms, recheck)
+    }
+    const res = await recoverTerminalThreads(get("quest", q.id)!, new Set([row.threadId]))
+    byAgent.run = origRun
+    assert.equal(res, "deferred", `missing checkout must defer, got ${String(res)}`)
+    assert.equal(settlements.length, beforeSettles, "missing checkout must send zero settle commands")
+    assert.equal(record(149).left.length, 2, "missing checkout must retain leftover evidence")
+    assert.equal(folders.length, beforeFolders)
+    assert(existsSync(row.worktreePath), "folder must remain untouched")
+  }
+
+  // 3b. Conflicting projectId, title, or branch in thread show must hold with zero settle commands
+  for (const [n, patch] of [
+    [150, { projectId: "other-workspace" }],
+    [151, { title: "[Q999][T1][BUILDER] Different" }],
+    [152, { branch: "ichor/q999-1-other" }],
+  ] as const) {
+    const { q, row } = seedNonRepair(n)
+    const beforeSettles: number = settlements.length
+    const beforeFolders: number = folders.length
+    const origRun: NonNullable<typeof byAgent.run> = byAgent.run!
+    byAgent.run = async (s, script, env, stdin, ms, recheck) => {
+      if (script.includes("thread show") && env.ID === row.threadId) {
+        return ok(JSON.stringify({ thread: { ...row, ...patch }, messages: [] }))
+      }
+      return origRun(s, script, env, stdin, ms, recheck)
+    }
+    await recoverTerminalThreads(get("quest", q.id)!, new Set([row.threadId]))
+    byAgent.run = origRun
+    assert.equal(settlements.length, beforeSettles, `conflict ${JSON.stringify(patch)} must send zero settle commands`)
+    assert(!row.settled, `conflict ${JSON.stringify(patch)} must keep thread unsettled`)
+    assert.equal(record(n).left.length, 2, `conflict ${JSON.stringify(patch)} must retain leftover evidence`)
+    assert.equal(folders.length, beforeFolders)
+    assert(existsSync(row.worktreePath))
+  }
+
+  // 3c. New active claim / block arriving during intent persistence must abort settleQuestThread before submission
+  {
+    const { q, row } = seedNonRepair(153)
+    const beforeSettles = settlements.length
+    const beforeFolders = folders.length
+    let injected = false
+    const { listen } = await import("../../src/store.ts")
+    const off = listen(c => {
+      if (injected || c.kind !== "routine" || !("doc" in c)) return
+      if (!c.doc.lifecyclePending?.some(x => x.thread === row.threadId)) return
+      injected = true
+      save("quest", { id: "q-active-153", n: 953, project: project.id, title: "Active", goal: "G", state: "working", at, round: 1 } as Kept)
+      save("task", {
+        id: "q-active-153-1", n: 1, quest: "q-active-153", title: "Active", brief: "Active", state: "running", tries: 1, after: [],
+        run: { server: husk.id, thread: row.threadId, branch: row.branch, link: "", model: "test", started: at },
+      } as KeptTask)
+    })
+    await recoverTerminalThreads(get("quest", q.id)!, new Set([row.threadId]))
+    off()
+    assert(injected, "test must inject active claim during intent persistence")
+    assert.equal(settlements.length, beforeSettles, "new active claim during intent persistence must send zero settle commands")
+    assert(!row.settled, "thread must stay unsettled when active claim arrives during intent persistence")
+    assert.equal(record(153).left.length, 2, "leftover evidence must be retained")
+    assert.equal(folders.length, beforeFolders)
+    assert(existsSync(row.worktreePath), "folder must remain untouched")
+  }
+  console.log("Targeted terminal recovery strict inventory, conflict checks, and post-intent guard passed")
+}

@@ -22,6 +22,20 @@ import { reviewOf, seraphRuns } from "../seraphim.ts"
 import { clearLiveCache } from "./route.ts"
 import { agentsTiming, type KeptAgent, type KeptTurn } from "./types.ts"
 
+// Agent history is deliberately absent from the socket. Let cleanup re-read it
+// after all listeners have processed the task or quest that caused the change.
+const historyListeners = new Set<(quest: string) => void>()
+export function onAgentHistory(listener: (quest: string) => void) {
+  historyListeners.add(listener)
+  return () => { historyListeners.delete(listener) }
+}
+function saveHistory(q: Quest, agents: KeptAgent[]) {
+  saveQuestAgents(q, agents)
+  if (historyListeners.size) queueMicrotask(() => {
+    for (const listener of historyListeners) listener(q.id)
+  })
+}
+
 /** Upserts a run into `agents` (one thread = one agent) and returns whether capture should be scheduled. */
 function applyRun(
   q: Quest,
@@ -163,7 +177,7 @@ function onQuestChange(q: Quest) {
     }
   }
 
-  if (changed) saveQuestAgents(q, agents)
+  if (changed) saveHistory(q, agents)
   for (const a of toCapture) enqueueQuestCapture(q.id, a.thread)
 }
 
@@ -198,7 +212,7 @@ function onTaskChange(t: Task) {
     note(applyRun(q, agents, t.check, "check", { n: t.n }))
   }
 
-  if (changed) saveQuestAgents(q, agents)
+  if (changed) saveHistory(q, agents)
   for (const a of toCapture) enqueueQuestCapture(q.id, a.thread)
 }
 
@@ -286,7 +300,7 @@ function onProjectChange(p: Project) {
         qChanged = true
         ended.push(agents[i]!.thread)
       }
-      if (qChanged) saveQuestAgents(q, agents)
+      if (qChanged) saveHistory(q, agents)
       for (const th of ended) enqueueQuestCapture(q.id, th)
     }
   }
@@ -360,7 +374,7 @@ function reconcileOnStart() {
       }
     }
 
-    if (changed) saveQuestAgents(q, agents)
+    if (changed) saveHistory(q, agents)
   }
 
   // Reconcile projects with `turns` or active God runs.

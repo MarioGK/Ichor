@@ -42,10 +42,13 @@ function confirm(id: string, item: Item) {
 /** Asks the server of a thread. A thread that is gone cannot be brought back, so it counts as not cleared. */
 async function ask(item: Item, strict = false): Promise<"settled" | "open" | "unknown"> {
   const s = get("server", item.server)
-  if (!s) return "unknown"
+  if (!s?.on || s.rented || s.agent?.revoked || (strict && s.load?.online === false)) return "unknown"
   try {
     const info = await t3.threadInfo(s, item.thread)
+    const now = get("server", item.server)
+    if (!now?.on || now.rented || now.agent?.revoked || now.agent?.joined !== s.agent?.joined || now.ssh !== s.ssh) return "unknown"
     if (info.ok) {
+      if (info.thread.readOnly || info.thread.movedTo != null) return "unknown"
       if (strict && (info.thread.threadId !== item.thread || typeof info.thread.settled !== "boolean")) return "unknown"
       if (info.thread.threadId && info.thread.threadId !== item.thread) return "unknown"
       return info.thread.settled ? "settled" : "open"
@@ -110,6 +113,7 @@ async function resolveIntent(id: string, item: Item) {
   else if (state === "settled") confirm(id, item)
   else forget(id, item)
   await confirmWrite("routine", id)
+  return state
 }
 
 export async function reconcile(id: string): Promise<void> {
@@ -118,12 +122,14 @@ export async function reconcile(id: string): Promise<void> {
   for (const item of intents(r)) await withQuestThread(item.server, item.thread, () => resolveIntent(id, item))
 }
 
-export async function recoverQuestThreads() {
+export async function recoverQuestThreads(reopened?: (thread: string) => void, enabled: () => boolean = () => true) {
   const jobs = all("routine").flatMap(r => (r.lifecyclePending ?? []).map(item => ({ id: r.id, item })))
   await Promise.all(Array.from({ length: Math.min(4, jobs.length) }, async () => {
     for (let job; (job = jobs.pop());) {
       const { id, item } = job
-      await withQuestThread(item.server, item.thread, () => resolveIntent(id, item))
+      if (!enabled()) return
+      const state = await withQuestThread(item.server, item.thread, async () => enabled() ? resolveIntent(id, item) : undefined)
+      if (state === "open") reopened?.(item.thread)
     }
   }))
 }
@@ -136,17 +142,24 @@ export async function reconcileAll(): Promise<void> {
 /** Caller holds the physical thread guard through inspection and submission. */
 export async function settleQuestThread(item: Item, valid: () => boolean): Promise<{ ok: boolean; why?: string; unsure?: boolean }> {
   const machine = host(item.server)
+  const joined = get("server", item.server)?.agent?.joined
   const allowed = () => {
     const s = get("schedule", "threads")
+    const worker = get("server", item.server)
     return !automationPaused && !manualOnly && s?.on && !s.keep?.includes(item.thread) && !item.own
-      && get("server", item.server)?.on && host(item.server) === machine
+      && worker?.on && !worker.rented && !worker.agent?.revoked && worker.agent?.joined === joined
+      && worker.load?.online !== false && host(item.server) === machine
   }
   if (!allowed()) return { ok: false, why: "Thread cleanup is paused or protected." }
   const pending = pendingFor(item)
   if (pending) {
     const prior = intents(pending).find(x => same(x, item))!
-    await resolveIntent(pending.id, prior)
+    const state = await resolveIntent(pending.id, prior)
     if (pendingFor(item)) return { ok: false, unsure: true }
+    if (state === "settled") return { ok: true }
+    // Do not act on a view captured before the outcome of an older write
+    // was known. The next normal pass must recheck activity and ownership.
+    return { ok: false, why: "Thread needs a fresh inspection." }
   }
   const history = () => all("routine").filter(r => r.kind === "threads" && r.state !== "undone")
   const receipt = history().find(r => r.threads?.some(x => same(x, item)))

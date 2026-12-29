@@ -2054,6 +2054,8 @@ async function runChild(scenario: ScenarioId, rep: number): Promise<void> {
         [GOD_SERVER]: { online: true, listMs: 8, showMs: 4, checkSavedMs: 4, settleMs: 12, worktreeMs: 15, gitMs: 12 },
       }
       setupServers(configs, now)
+      ensureDefaults(now)
+      setSchedule({ id: "threads", on: true }, now)
       const project = makeProject(projectId, `Terminal Groups ${rep}`)
       const harness = createFixtureHarness(runTag, projectId, configs)
 
@@ -2192,6 +2194,8 @@ async function runChild(scenario: ScenarioId, rep: number): Promise<void> {
         w3: { online: false, listMs: 6, showMs: 3, checkSavedMs: 3, settleMs: 8, worktreeMs: 12, gitMs: 12 },
       }
       setupServers(configs, now)
+      ensureDefaults(now)
+      setSchedule({ id: "threads", on: true }, now)
       const project = makeProject(projectId, `Returning Worker ${rep}`)
       const harness = createFixtureHarness(runTag, projectId, configs)
 
@@ -2312,6 +2316,8 @@ async function runChild(scenario: ScenarioId, rep: number): Promise<void> {
       const now = Date.now()
       const configs = fastWorkerConfigs()
       setupServers(configs, now)
+      ensureDefaults(now)
+      setSchedule({ id: "threads", on: true }, now)
       const project = makeProject(projectId, `Q109 Retry ${rep}`)
       const harness = createFixtureHarness(runTag, projectId, configs)
 
