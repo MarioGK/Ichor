@@ -1,4 +1,5 @@
 /** Step 5: onto main, and told to the chat. */
+import { isDeepStrictEqual } from "node:util"
 import type { QuestDecision } from "../quest-decision.ts"
 import { collectingRelease, releaseAttempts, releaseGroup } from "./release-order.ts"
 import { failBackoffMs } from "../waits.ts"
@@ -393,10 +394,16 @@ export async function testLanding(p: Project, group: Kept[], j: Joined, same: (q
         for (const q of group) if (same(q)) save("quest", { ...fresh(q)!, proofs: q.proofs, ...(likely.includes(q) && { alone: true }) } as Kept)
         return false
       }
-      for (const q of group) if (same(q)) save("quest", { ...fresh(q)!, proofs: proofs.get(q.id) } as Kept)
+      for (const q of group) if (same(q)) {
+        const current = fresh(q)!, completed = proofs.get(q.id)!
+        if (!isDeepStrictEqual(current.proofs, completed)) save("quest", { ...current, proofs: completed } as Kept)
+      }
     } finally { shop.leave() }
   }
-  for (const q of group) if (same(q)) save("quest", { ...fresh(q)!, tested: { commit: j.head, base: j.main, tree: j.tree, ...(j.ref && { ref: j.ref }), with: nums } } as Kept)
+  for (const q of group) if (same(q)) {
+    const current = fresh(q)!, tested = { commit: j.head, base: j.main, tree: j.tree, ...(j.ref && { ref: j.ref }), with: nums }
+    if (!isDeepStrictEqual(current.tested, tested)) save("quest", { ...current, tested } as Kept)
+  }
   return true
 }
 

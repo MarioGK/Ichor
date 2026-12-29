@@ -1,4 +1,5 @@
 /** Step 3: finished quests are joined, compiled and tested once, and each fault goes to whom it belongs. */
+import { isDeepStrictEqual } from "node:util"
 import { available, checkpoints, currentGroup, discoverGroup, prepareEvidence, replaceCompiler, requirements, stillWaiting, type Prepared, type Refresh } from "./review-checkpoint.ts"
 import { releaseDate } from "./release-order.ts"
 import { keepProgress, keepReleaseProgress, releaseEvidence } from "./proof-progress.ts"
@@ -242,7 +243,9 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
         if (native?.timed(pr.what)) return freshChecks.has(index) ? pr : keepReleaseProgress(pr, current.proofs, j, bases[index], native)
         return keepProgress(pr, current.proofs?.find(old => old.id === pr.id), j, bases[index])
       })
-      save("quest", { ...current, proofs: progress } as Kept)
+      // Other checks in a merged release publish progress independently.
+      // Persist each changed member immediately, without saving its unchanged peers.
+      if (!isDeepStrictEqual(current.proofs, progress)) save("quest", { ...current, proofs: progress } as Kept)
     }
   }
   const fullMinutes = angelProofMinutes(group, landing)
