@@ -4,6 +4,7 @@ import { available, checkpoints, currentGroup, discoverGroup, prepareEvidence, r
 import { soloConflict } from "./solo-conflict.ts"
 import { joinMainAfterInherited } from "./inherited-failure.ts"
 import { releaseDate } from "./release-order.ts"
+import { candidateCooling } from "./candidate-backoff.ts"
 import { releaseHandoff } from "./release-handoff.ts"
 import { keepProgress, keepReleaseProgress, releaseEvidence } from "./proof-progress.ts"
 import { proofBatches } from "./proof-batches.ts"
@@ -229,7 +230,7 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
   const batch = planProveAll(quests, {
     forks: j.forks, included: j.included, main: j.main, starts: j.starts, older: j.older, landing,
     mandatory: native ?? checks.mandatory,
-    merged: native && combined ? { ...combined, plan: plan => native.plan(combined.plan(plan)) } : combined,
+    merged: native && combined ? { ...combined, plan: (plan, prior) => native.plan(combined.plan(plan), prior) } : combined,
   })
   const { plans, wants, bases, first, news } = batch
   const byId = new Map(group.map(q => [q.id, q]))
@@ -713,6 +714,7 @@ function schedule(p: Project, prepared?: Prepared) {
     // Keep waiting for that result without blocking independent quests.
     const locked = previous && !preferOwned && !batch && !lead.turn?.with?.length &&
       proofHandoff(lead, get("server", previous), now, began) === "locked"
+    if (!locked && group.length === 1 && candidateCooling(lead, now)) { holding.add(lead.id); continue }
     const shop = locked ? resumeShop(p, label, previous) : retry ?? takeShop(p, label, preferOwned ? "own" : undefined, preferOwned ? undefined : previous)
     if (shop) {
       for (const q of group) started.add(q.id)

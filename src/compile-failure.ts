@@ -43,9 +43,11 @@ export function sourceErrors(text: string) {
 // log too. Its short retained excerpt may omit an infrastructure failure.
 export const cleanBuild = `clean_checkout() {
   local changed
+  local -a scope=(--)
+  [ "\${warm_slot:-0}" = "1" ] && scope=(-- . ':(exclude)artifacts')
   [ "$(git -C "$wt" rev-parse HEAD)" = "$CHECKOUT" ] &&
     [ "$(git -C "$wt" rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE" ] &&
-    changed=$(git -C "$wt" status --porcelain --untracked-files=normal "$@") && [ -z "$changed" ]
+    changed=$(git -C "$wt" status --porcelain --untracked-files=normal "$@" "\${scope[@]}") && [ -z "$changed" ]
 }
 source_diagnostics() {
   local file="$hd/build.log" errors line src path count=0 total

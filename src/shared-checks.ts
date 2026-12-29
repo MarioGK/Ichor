@@ -2,6 +2,7 @@
  * Decides and reads only. `engine/shared-checks.ts` runs it. */
 import { createHash } from "node:crypto"
 import { baselinePairs, baselineShell, type BaselinePair, type BaselineStep } from "./bryta-baseline-checks.ts"
+import { scopedBuildCommand, scopedBuildShell, selectSharedSolution } from "./bryta-solutions.ts"
 import { onlyShared, posCoverage, posPairs, startupCommand, zeroWarnings } from "./bryta-pos-checks.ts"
 import { brytaSteps, buildCommand, checkMinutes, compiles, environment, FULL_LOJA, journeyBuild, needsNativeRelease, reviewCommand, stepCommand, VOUCHER_GUARD, VOUCHER_STEP, type Step } from "./release-checks.ts"
 import { faultOf, readSections, sectionShell, unclear } from "./shared-check-log.ts"
@@ -17,7 +18,9 @@ const order = (s: Step) => s.build ? 1 : s.clean ? 1.5 : s.baseline ? s.baseline
 
 function sharedRun(role: SharedRun["role"], wants: { at: number; what: Prove; steps: Step[] }[], pairs: ReturnType<typeof posPairs>, baselines: BaselinePair[] = [], files?: string[], base?: string): SharedRun {
   const locked = wants.some(w => w.steps.some(s => s.locked))
-  const runOf = (s: Step) => s.build ? buildCommand + (locked ? " -p:RestoreLockedMode=true" : "") : compiles(s) ? stepCommand(s) : reviewCommand
+  const solution = role === "now" ? selectSharedSolution(wants.flatMap(w => w.steps)) : "full"
+  const limited = ".agents/skills/bryta-build/scripts/limited.sh"
+  const runOf = (s: Step) => s.build ? scopedBuildCommand(limited, solution, locked) : compiles(s) ? stepCommand(s) : reviewCommand
   const steps = new Map<string, Step>()
   // Each of them needs the build, also one that would have built by itself.
   for (const s of [{ build: true } as Step, ...wants.flatMap(w => w.steps)]) steps.set(runOf(s), s)
@@ -135,7 +138,7 @@ alone() {
   printf 'The full Loja chapter ran this scenario.\\n' >"$HOME/$1.log"
   show "$1"
 }
-${baselines.length ? baselineShell + "\n" : ""}${pairs.length ? posCoverage + "\n" : ""}${parts.some(p => p.name === "warnings") ? zeroWarnings + "\n" : ""}printf '%s\\n' 'Bryta start ${digest}'
+${solution !== "full" ? scopedBuildShell + "\n" : ""}${baselines.length ? baselineShell + "\n" : ""}${pairs.length ? posCoverage + "\n" : ""}${parts.some(p => p.name === "warnings") ? zeroWarnings + "\n" : ""}printf '%s\\n' 'Bryta start ${digest}'
 ${lines.join("\n")}
 ${baselines.length ? "baseline_cleanup || exit 3\n" : ""}end=0
 ${role === "now" ? `git diff --quiet HEAD -- && test "$(git rev-parse HEAD)" = "$CHECKOUT" || exit 3

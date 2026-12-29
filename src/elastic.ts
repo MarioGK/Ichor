@@ -1244,7 +1244,7 @@ function laneTick(l: Lane, { p, upcomingWork, request }: Shortage, now: number, 
     // proof to finish before automatic consolidation or image rotation.
     if (!spent && !halted && proving.has(s.id)) continue
     // One that always has work never sleeps, and so would never be replaced. One after the other finishes what it has, and the next work gets a new one.
-    if (oldImage(s) && s.on && !fitting.has(s.id) && !inLane(l.id).some(o => o.rented.drain && o.rented.state === "awake")) change(s.id, { on: false }, { drain: true })
+    if (otherSize(s) && s.on && !fitting.has(s.id) && !inLane(l.id).some(o => o.rented.drain && o.rented.state === "awake")) change(s.id, { on: false }, { drain: true })
     if (!s.rented.drain && s.on && !p && !upcomingWork && part !== undefined && ((part < LITTLE && !tested && !r.adaptive) || s.id === spare) && !fitting.has(s.id) && !hasReservation(s.id)) change(s.id, { on: false }, { drain: true })
     const idle = !inUse(s.id)
     if (idle && s.rented.idle_since === undefined) change(s.id, {}, { idle_since: now })

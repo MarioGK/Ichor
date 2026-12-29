@@ -92,11 +92,12 @@ try {
   await openStore()
   const rent = (options: Partial<Settings["rent"]> = {}) => save("settings", {
     ...get("settings", "main"), id: "main", rent_images: { shared: { tried: now } },
-    rent: { ...defaults, on: true, day_usd: 90, month_usd: 900, ...options },
+    rent: { ...defaults, ...large, on: true, day_usd: 90, month_usd: 900, ...options },
   })
   let p!: Project
+  const large = { type: "performance" as const, cpu: 8, memory_gb: 32, disk_gb: 40 }
   const machine = (id: string, small = false, awake = false, extra: Partial<NonNullable<Server["rented"]>> = {}) => {
-    const size = small ? MORE : { type: defaults.type, cpu: defaults.cpu, disk_gb: defaults.disk_gb, memory_gb: defaults.memory_gb }
+    const size = small ? MORE : large
     instances.set(id, { id, status: awake ? "running" : "sleeping", metadata: { ichor: "fixture", server: id, project: p.id } })
     return save("server", { id, on: awake, ssh: null, rented: { instance: id, state: awake ? "awake" : "asleep", project: p.id,
       size, more: small, made: now - 100_000, idle_since: now, shop: awake, ...extra } })
@@ -159,16 +160,16 @@ try {
   rent({ wait_s: 0 })
   machine("large")
   machine("small", true)
-  billing.memory_limit_gb = 8
+  billing.memory_limit_gb = 16
   await awaitDispatch(miss, 6)
-  check(paid.join() === "wake small", "an unaffordable sleeper blocked the 8 GB disk")
-  console.log("8 GB account, 32 GB disk listed first, orders", JSON.stringify(paid))
+  check(paid.join() === "wake small", "an unaffordable sleeper blocked the 16 GB disk")
+  console.log("16 GB account, 32 GB disk listed first, orders", JSON.stringify(paid))
 
   await scenario("small-first")
-  billing.memory_limit_gb = 8
+  billing.memory_limit_gb = 16
   await awaitDispatch(miss, 8)
-  check(ready()?.rented?.size?.memory_gb === 8 && paid.join() === "create", "the first cold order did not fit an 8 GB account")
-  console.log("8 GB account, no disk, first machine memory", ready()?.rented?.size?.memory_gb)
+  check(ready()?.rented?.size?.memory_gb === 16 && paid.join() === "create", "the first cold order did not fit a 16 GB account")
+  console.log("16 GB account, no disk, first machine memory", ready()?.rented?.size?.memory_gb)
 
   await scenario("lost-order")
   rent({ wait_s: 0 })

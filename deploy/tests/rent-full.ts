@@ -21,7 +21,7 @@ const away = Bun.serve({
       const b = await r.json() as { command: string }
       return Response.json({ exit_code: 0, stdout: setupReply(b.command) ?? "@done\n", stderr: "" })
     }
-    if (u.pathname === "/v1/billing") return Response.json({ balance_usd: 25, past_due: false, memory_limit_gb: 40 })
+    if (u.pathname === "/v1/billing") return Response.json({ balance_usd: 25, past_due: false, memory_limit_gb: 48 })
     if (u.pathname === "/v1/usage") return Response.json({ instances: [] })
     if (u.pathname.startsWith("/v1/template-builds")) return Response.json({ error: "not_found" }, { status: 404 })
     if (r.method === "GET") return Response.json({ data: instances })
@@ -90,7 +90,7 @@ try {
   // --- When it is full a small one comes beside it, which is more work for the money ---
   wants.push("six")
   await until("No second machine comes although the first is full.", () => got.has("six"))
-  need(did.filter(d => d.startsWith("create")).join(",") === "create performance 8/32,create vm 4/8" && store.get("server", where("six")!)!.rented!.more, `The second is not a small one: ${did}`)
+  need(did.filter(d => d.startsWith("create")).join(",") === "create performance 8/32,create vm 4/16" && store.get("server", where("six")!)!.rented!.more, `The second is not a small one: ${did}`)
 
   // --- Too early in the day the second one waits, and it is said why ---
   got.get("six")!.leave(); got.delete("six")

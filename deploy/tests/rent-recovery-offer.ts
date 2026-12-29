@@ -81,7 +81,7 @@ try {
   assert.equal(offer()?.mode, "backup", "an unsaved disk on the current image needs its owner too")
   disk({ from: "tools@2", why: undefined })
   assert.equal(offer(), undefined, "a saved disk on the current image wakes by itself")
-  disk({ from: "tools@2", size: { ...size, cpu: 4, memory_gb: 16 } })
+  disk({ from: "tools@2", size: { ...size, cpu: 8, memory_gb: 32 } })
   assert.equal(offer()?.mode, "backup")
   disk()
   save("settings", { ...settings, rent_state: { ...settings.rent_state!, halted: true } })

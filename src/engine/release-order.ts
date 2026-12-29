@@ -1,6 +1,7 @@
 /** Persist the turn independently of the proof timeline. A Git failure
  * before the workshop opens must let the next eligible batch proceed. */
 import type { Kept } from "./kept.ts"
+import { candidateCooling, pressureCooling } from "./candidate-backoff.ts"
 
 const FAST_LANE_MS = 5 * 60_000
 
@@ -54,7 +55,7 @@ export function releaseGroup(ready: readonly Kept[], multi: (q: Kept) => boolean
   const saved = new Map<string, Kept[]>(), held = new Set<Kept>()
   for (const q of ordered) {
     const turn = lastAttempt(q)
-    if (turn?.until && turn.until > now) { held.add(q); continue }
+    if ((turn?.until && turn.until > now) || candidateCooling(q, now) || pressureCooling(q, now)) { held.add(q); continue }
     if (q.alone || multi(q)) { batches.push([q]); held.add(q); continue }
     if (!turn) continue
     const parts = saved.get(turn.batch) ?? []

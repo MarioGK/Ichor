@@ -1,6 +1,7 @@
 /** Runs task and quest proofs on an own server in a fresh checkout, hides secrets, and keeps the real output. */
 import { createHash } from "node:crypto"
 import { cleanBuild } from "./compile-failure.ts"
+import { usesWarmDotnet, warmDotnetAcquire, warmDotnetCheckout } from "./bryta-build-cache.ts"
 import { workerMilliseconds } from "./worker-clock.ts"
 import type { NativeDispatch } from "./build-receipt.ts"
 import { buildReceiptMatches, followBuildReceipt, readBuildReceipt, sameWorker, type BuildAttempt } from "./build-receipt.ts"
@@ -724,7 +725,9 @@ cleaned_procs=0
 cleanup() {
   [ "\${cleaned_procs:-0}" -eq 1 ] || kill_proof_procs
   rm -f -- "$shop/run-$$" "$shop/preempt-$$" 2>/dev/null || true
-  if [ -n "\${wt:-}" ]; then
+  if [ "\${warm_slot:-0}" -eq 1 ]; then
+    rm -rf -- "$wt/artifacts/host-startup" "$wt/artifacts/proof" 2>/dev/null || true
+  elif [ -n "\${wt:-}" ]; then
     [ -n "$COMPARISON_MAIN" ] || git -C "$d" worktree remove --force "$wt" 2>/dev/null || true
     rm -rf -- "$wt" 2>/dev/null || true
   fi
@@ -740,8 +743,13 @@ if [ -n "$handoff_at" ] && [ $((${workerMilliseconds} - handoff_at)) -gt $((hand
   cleaned_procs=1
   defer_job job
 fi
-
+${warmDotnetAcquire}
+${warmDotnetCheckout}
 checkout() {
+  if [ "\${warm_slot:-0}" -eq 1 ]; then
+    warm_checkout
+    return
+  fi
   if [ -z "$COMPARISON_MAIN" ]; then
     git -C "$d" worktree add -q --detach "$wt" "$CHECKOUT"
     return
@@ -1348,6 +1356,7 @@ async function executeRun(
       COMPARISON_MAIN: spec.comparisonMain ?? "",
       MAIN_BRANCH: target.branch,
       ...(hold?.candidate && { ICHOR_BUILD_CPUS: String(hold.cpus), ICHOR_DOTNET_CANDIDATE: hold.candidate }),
+      ...(candidate && spec.role === "now" && !spec.files.length && !spec.coverage && !spec.afterAttempt && usesWarmDotnet(spec.cmd) && { ICHOR_WARM_DOTNET: "1" }),
       ...(build === "bryta-startup" && { ICHOR_BRYTA_STARTUP: stagedStartup ? "step" : "1" }),
       ...(spec.coverage && { COVERAGE: spec.coverage, EXPECTED_TREE: spec.tree, FILES: "", NODE_OPTIONS: "--max-old-space-size=4096" }),
       CHECKOUT: spec.checkout,

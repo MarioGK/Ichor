@@ -1,5 +1,7 @@
 /** Repository-specific release requirements. The engine plans them, a workshop runs them at the joined commit. */
 import { baselineCommand, baselinePairs, baselineReleaseChecks, type BaselineStep } from "./bryta-baseline-checks.ts"
+import { hasVerifiedBefore } from "./bryta-before-reuse.ts"
+import { parseBrytaBuild, releaseSolutionShell, type BrytaSolution } from "./bryta-solutions.ts"
 import { posCommand, posCoverage, posPairs, posSteps, startupCommand, zeroWarnings, type PosProfile } from "./bryta-pos-checks.ts"
 import { sameGitObjectFormat } from "./git-object-format.ts"
 import { repoKey } from "./ichor-repo.ts"
@@ -29,7 +31,7 @@ const cleanup = "trap '.agents/skills/bryta-efficient-dev/scripts/mine.sh --stop
  * A POS profile starts its own host too. `wait` is what a startup of 300 seconds may take longer. */
 const MINUTES = { base: 15, chapter: 10, scenario: 5, pos: 5, suite: 2, wait: 2, most: 30 }
 
-export type Step = { build?: true; locked?: boolean; startup?: true; seconds?: 300; clean?: true; pos?: PosProfile; journey?: string; scenario?: string; baseline?: BaselineStep }
+export type Step = { build?: true; solution?: BrytaSolution; locked?: boolean; startup?: true; seconds?: 300; clean?: true; pos?: PosProfile; journey?: string; scenario?: string; baseline?: BaselineStep }
 
 /** The statements of a known wrapper. Only forms where every failed part fails the whole command are read. */
 function statements(run: string): string[] | undefined {
@@ -80,8 +82,8 @@ export function brytaSteps(what: Prove): Step[] | undefined {
     }
     if (scenario) return
     if (part === review) { steps.push({}); continue }
-    if (part === build) { steps.push({ build: true }); continue }
-    if (part === build + " -p:RestoreLockedMode=true") { steps.push({ build: true, locked: true }); continue }
+    const built = parseBrytaBuild(part, limited)
+    if (built) { steps.push({ build: true, solution: built.solution, ...(built.locked && { locked: true }) }); continue }
     const cmd = part.startsWith(limited + " ") ? part.slice(limited.length + 1) : part
     if (cmd !== startup + " --release" && cmd !== startup + " --release --no-build" && part !== start) return
     steps.push({ startup: true })
@@ -179,6 +181,10 @@ export function nativeRelease(repo: Target, requested: readonly Prove[]) {
   const scenarios = unique(steps.flatMap(s => s.scenario ?? []))
   const locked = steps.some(step => step.locked), clean = steps.some(s => s.clean)
   const compile = steps.some(compiles)
+  const needsBackend = steps.some(s => s.startup || s.journey || s.baseline || s.pos || s.solution === "backend")
+  const needsPos = steps.some(s => s.pos || s.solution === "pos")
+  const needsMobile = steps.some(s => s.solution === "mobile")
+  const needsFull = clean || steps.some(s => s.solution === "full") || (needsPos && needsBackend)
   // The release always starts the host within 180 seconds. That also answers a check that would wait for 300.
   const full = FULL_LOJA, covered = scenarios.length > 0 && chapters.includes(full)
   const single = scenarios.map(scenario => command({ journey: full, scenario }))
@@ -223,13 +229,16 @@ ${environment.replace(/^/gm, "  ")}
   if ${locked ? "true" : "changed '*.csproj' '*.props' '*.targets' '*packages.lock.json' ':(icase)*nuget.config' 'global.json'"}; then
     flags+=(-p:RestoreLockedMode=true)
   fi
-  ${clean ? `${zeroWarnings}\n  ` : ""}${build} -warnaserror "\${flags[@]}"${clean ? ' 2>&1 | tee "$HOME/build.log"\n  zero_warnings' : ""}
-  ${baselines.length ? baselineReleaseChecks(baselines, start) : `if changed ':(icase)**/Migrations/**' ':(icase)**/Schema/**'; then
-    run_startup ${start} --seed-baseline "$HOME/upgrade-baseline"
-    run_startup ${start} --upgrade-from "$HOME/upgrade-baseline"
-  else
-    run_startup ${start}
-  fi`}
+${releaseSolutionShell({ needsFull, needsBackend, needsPos, needsMobile })}
+  ${clean ? `${zeroWarnings}\n  ` : ""}${limited} dotnet build "$release_slnx" -c Release -warnaserror "\${flags[@]}"${clean ? ' 2>&1 | tee "$HOME/build.log"\n  zero_warnings' : ""}
+  if [ "$run_host_startup" = 1 ]; then
+    ${baselines.length ? baselineReleaseChecks(baselines, start) : `if changed ':(icase)**/Migrations/**' ':(icase)**/Schema/**'; then
+      run_startup ${start} --seed-baseline "$HOME/upgrade-baseline"
+      run_startup ${start} --upgrade-from "$HOME/upgrade-baseline"
+    else
+      run_startup ${start}
+    fi`}
+  fi
 ${runs.map(line => `  ${line}\n`).join("")}fi
 verify_checkout
 printf 'Verified Bryta %s on %s\\n' "$CHECKOUT" "$COMPARISON_MAIN"`
@@ -241,7 +250,7 @@ printf 'Verified Bryta %s on %s\\n' "$CHECKOUT" "$COMPARISON_MAIN"`
     what, key, comparisons,
     /** It builds, so it needs its own time and not the short one of an ordinary check. */
     timed: (w: Prove) => !!key(w) || (!!w.run && comparisons.has(w.run)),
-    plan(plan: QuestProofPlan): QuestProofPlan {
+    plan(plan: QuestProofPlan, priorProofs?: readonly Proof[]): QuestProofPlan {
       const entries: QuestProofPlan["entries"] = []
       // One old side for the checks of one part that copy the same files onto the same old code.
       const groups = new Map<string, { entry: QuestProofPlan["entries"][number]; wants: Step[][] }>()
@@ -251,6 +260,7 @@ printf 'Verified Bryta %s on %s\\n' "$CHECKOUT" "$COMPARISON_MAIN"`
         const known = brytaSteps(e.what)
         const folded = !e.what.before && !e.what.exit && !e.what.files?.length && !!e.what.run && foldedBaselines.has(e.what.run)
         if (known && e.what.before && plan.runIds.includes(e.id)) {
+          if (hasVerifiedBefore(priorProofs, e.what, e.base, e.n)) continue
           const id = JSON.stringify([e.n, e.base, [...e.what.files ?? []].sort()])
           const group = groups.get(id)
           if (group) group.wants.push(known)

@@ -35,9 +35,24 @@ const NEW_MS = 45_000, NEW_CORES = 2
 /** An own server does one job at a time. A rented one is paid by the hour, so it takes jobs until its cores are busy. */
 /** How many commands wait for a place on each server. `proving.ts` counts them. */
 export const queued = new Map<string, number>()
+/** High-core owned workers (32+ cores, 24+ GB) can run up to three workshops concurrently when cores and memory are free. */
+const ownSlots = (s: Server) => {
+  const cores = s.load?.cores ?? 0, totalGb = s.load?.totalGb ?? 0
+  if (cores < 32 || totalGb < 24) return 1
+  return Math.min(3, Math.floor(cores / 16))
+}
 const open = (s: Server) => {
   const here = at(s.id)
-  if (!s.rented) return !here.length
+  if (!s.rented) {
+    const cap = ownSlots(s)
+    if (cap <= 1) return !here.length
+    const active = here.length - (away.get(s.id) ?? 0)
+    if (active <= 0) return true
+    if (active >= cap || (queued.get(s.id) ?? 0) > 0) return false
+    const cores = s.load?.cores ?? 1, load1 = s.load?.load1 ?? 0, freeGb = s.load?.freeGb ?? 0
+    const young = here.filter(j => Date.now() - j.since < NEW_MS).length
+    return freeGb >= 12 && load1 + young * NEW_CORES < cores * BUSY
+  }
   // Commands stand in line there already. Another server, or a new machine, begins at once.
   if (s.rented.drain || (queued.get(s.id) ?? 0) > 0) return false
   const active = here.length - (away.get(s.id) ?? 0)

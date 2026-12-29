@@ -496,9 +496,9 @@ export type ProveAllOpts<T extends Proof = never> = {
   /** Task commits already reachable from the main used for this join. */
   included?: ReadonlySet<string>
   /** Mandatory checks also block when the same failure occurs on main. */
-  mandatory?: { plan: (started: QuestProofPlan) => QuestProofPlan; key: (what: Prove) => string | undefined; timed?: (what: Prove) => boolean }
+  mandatory?: { plan: (started: QuestProofPlan, priorProofs?: readonly Proof[]) => QuestProofPlan; key: (what: Prove) => string | undefined; timed?: (what: Prove) => boolean }
   merged?: {
-    plan: (collected: QuestProofPlan) => QuestProofPlan
+    plan: (collected: QuestProofPlan, priorProofs?: readonly Proof[]) => QuestProofPlan
     key: (what: Prove) => string
     covered: ReadonlyMap<string, T>
   }
@@ -539,8 +539,8 @@ export function planProveAll<T extends Proof = never>(quests: readonly ProveAllQ
 
   const plans = quests.map(q => {
     const collected = collectQuestProofs(q.tasks, q.proofs, q.scope)
-    const started = opts.merged?.plan(collected) ?? startFirst(collected, opts.starts, !!opts.landing, !!opts.older)
-    const plan = opts.merged ? started : opts.mandatory?.plan(started) ?? started
+    const started = opts.merged?.plan(collected, q.proofs) ?? startFirst(collected, opts.starts, !!opts.landing, !!opts.older)
+    const plan = opts.merged ? started : opts.mandatory?.plan(started, q.proofs) ?? started
     // Folded originals disappear from the progress list. On a resumed
     // release their regenerated IDs must not renumber unchanged checks.
     if (opts.landing && opts.mandatory?.timed && q.proofs) {

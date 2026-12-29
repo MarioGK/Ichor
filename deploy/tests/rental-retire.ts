@@ -49,7 +49,7 @@ try {
   const owner = { id: "operator", owner: true, session: "s" }, now = Date.now(), made = now - 90_000_000
   const project = save("project", { id: "p", name: "P", url: "https://github.com/o/p", branch: "main", rule: "any", servers: [], push: "ask",
     models: { god: "", leader: "", party: "", judge: "", helper: "" } })
-  const size = { type: "performance" as const, cpu: 8, memory_gb: 32, disk_gb: 40 }
+  const size = { type: defaults.type, cpu: defaults.cpu, memory_gb: defaults.memory_gb, disk_gb: defaults.disk_gb }
   const names = { old: "a37-000old", kept: "a37-00kept", busy: "a37-00busy" }
   const rental = (id: string, instance: string, state: "awake" | "asleep", extra: object = {}) => save("server", { id, ssh: null, on: state === "awake",
     rented: { instance, state, made, idle_since: state === "asleep" ? now - 1000 : undefined, project: "p", size, from: "agent37-base", ...extra } } as Server)

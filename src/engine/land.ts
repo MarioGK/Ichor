@@ -244,7 +244,8 @@ export async function land(p: Project, scheduled = false) {
   const ready = (all("quest") as Kept[]).filter(q => q.project === p.id && q.state === "pushing" && !q.reviewOnly && !!q.commit)
   if (!ready.length) return void landWaits.delete(p.id)
   const multi = (q: Kept) => isMultiRepoQuest(p, tasksOf(q), q)
-  const group = releaseGroup(ready, multi, TOGETHER_MOST)
+  const limit = needsNativeRelease(p) ? Math.min(TOGETHER_MOST, 3) : TOGETHER_MOST
+  const group = releaseGroup(ready, multi, limit)
   if (!group.length) return void landWaits.delete(p.id)
   const turns = releaseAttempts(ready, group)
   for (const [i, q] of group.entries()) move(q, { releaseTurn: turns[i] })
@@ -540,7 +541,10 @@ export function landTick(p: Project) {
   const ahead = p.live ? (all("quest") as Kept[]).find(q => q.project === p.id && q.state === "going" && Date.now() - (q.pushed ?? 0) < liveTry.tryTiming.checkMs) : undefined
   if (ahead) { landWaits.delete(p.id); for (const q of some) wait(q, { wait: `Quest ${ahead.n} goes live first. Then it is this one's turn.`, cause: "quest" }); return }
   for (const q of some) if (!q.commit) move(q, { state: "judging", judge: undefined })
-  if (!some.some(q => q.commit && !q.reviewOnly)) return void landWaits.delete(p.id)
+  const ready = some.filter(q => q.commit && !q.reviewOnly)
+  if (!ready.length) return void landWaits.delete(p.id)
+  const limit = needsNativeRelease(p) ? Math.min(TOGETHER_MOST, 3) : TOGETHER_MOST
+  if (!releaseGroup(ready, q => isMultiRepoQuest(p, tasksOf(q), q), limit).length) return void landWaits.delete(p.id)
   const key = `land ${p.id}`
   if (busy.has(key) || (landWaits.has(p.id) && !shopFree(p))) return
   const finish = expectRelease(p.id)
