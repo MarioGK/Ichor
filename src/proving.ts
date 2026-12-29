@@ -26,6 +26,7 @@ import { hide } from "./secret.ts"
 import { pressured, PRESSURE_WAIT } from "./proof-pressure.ts"
 import { COMPILER_GB, compilerFits } from "./compiler-capacity.ts"
 import { buildBudget, buildScope, busyProof, plannedBuild, startupLock, type Build, type ComparisonBuild } from "./proof-build.ts"
+import { rentOf } from "./rent-money.ts"
 import { measured } from "./startup-memory.ts"
 import { compilerHeadroom, run, takes } from "./servers.ts"
 import { ProofQueue } from "./proof-queue.ts"
@@ -1174,6 +1175,19 @@ export function completeTypecheck(
   return match[1] !== "0" || match[4] === "" ? "ok" : "nonempty-zero"
 }
 
+/** A native build can wait for memory while the workshop is retired,
+ * reassigned or removed from the workspace. A new reading under the same
+ * server ID must never authorize the old submission. */
+function assignedBuild(p: Project, on: Server) {
+  const project = get("project", p.id), s = get("server", on.id)
+  if (!project || project.archived || !s || !sameWorker(on, s) || !takes(project, s)) return false
+  const r = s.rented
+  if (!r) return true
+  const policy = get("settings", "main"), rent = rentOf(project.id)
+  return !!r.shop && !r.drain && r.recoveryUntil === undefined && r.made === on.rented?.made &&
+    r.key === on.rented?.key && rent.use !== "write" && (!policy || (rent.on && !policy.rent_state?.halted))
+}
+
 async function executeRun(
   server: Server,
   p: Project,
@@ -1197,18 +1211,22 @@ async function executeRun(
     ? sha256(JSON.stringify([target.id, spec.checkout])) : undefined
   // A controller restart can lose the answer while the worker completes
   // and caches the run. Reading it needs no compiler, even under pressure.
-  const guard = spec.guard
+  const request = spec.guard
+  const guard = candidate && (request || server.rented || get("project", p.id)) ? { ...request,
+    current: () => (!request || request.current()) && assignedBuild(p, server),
+  } : request
+  const recheck = guard && candidate ? () => { if (!guard.current()) throw new Error(WAIT_SHOP) } : undefined
   const prior = guard?.attempt
   const same = prior?.server === server.id && prior.instance === server.rented?.instance ? prior : undefined
   let ignoreCache = false
   if (candidate && !anew && guard?.resume && (same || !buildSlots(get("server", server.id) ?? server))) {
-    const current = () => guard.current() && sameWorker(server, get("server", server.id))
+    const current = guard.current
     const held = busyProof(server.id, "@busy-reason candidate")
-    if (!current()) return held
+    if (!current()) return { wait: WAIT_SHOP, cause: "room" }
     const cached = await run(server, readBuildReceipt, {
       READ_PROOF: spec.key, ROLE: spec.role, SAME_ATTEMPT: same ? "1" : "0",
-    }, "", 25_000).catch(() => undefined)
-    if (!current()) return held
+    }, "", 25_000, recheck).catch(() => undefined)
+    if (!current()) return { wait: WAIT_SHOP, cause: "room" }
     if (cached?.ok && !cached.lost) {
       if (cached.out.trim() === `@running ${spec.key}`) return held
       ignoreCache = !!cached.out
@@ -1217,7 +1235,7 @@ async function executeRun(
         if ("run" in result && !result.failure && result.run.out && canReuseCachedRun(result.run,
             { role: spec.role, tree: spec.tree, files: spec.fileManifest, expectedExit: spec.expectedExit }) &&
             (spec.role === "before" || result.run.code === 0 || await guard.failed?.(result.run))) {
-          if (!current()) return held
+          if (!current()) return { wait: WAIT_SHOP, cause: "room" }
           console.info("Recovered worker build", server.id, spec.checkout.slice(0, 10), spec.role, "exit", result.run.code, "ms", result.run.ms)
           return result
         }
@@ -1254,11 +1272,11 @@ async function executeRun(
     }
     const outerMs = spec.limitSec * 1000 + 300_000
     const script = RUN_SCRIPT(!!agentProof(p, spec.cmd), !!spec.coverage, checkHead)
-    const r = await run(server, spec.afterAttempt ? afterWorker(script) : script, env, "", outerMs).catch(e => ({ ok: false, out: "", err: String(e) }))
+    const r = await run(server, spec.afterAttempt ? afterWorker(script) : script, env, "", outerMs, recheck).catch(e => ({ ok: false, out: "", err: String(e) }))
     if (spec.afterAttempt && (!r.ok || ("lost" in r && r.lost) || afterTree(r.out, spec.key, spec.checkout) !== spec.tree))
       return { wait: "Waiting for the worker's post-release result.", cause: "room" }
     return parseAnswer(server, p, spec, r)
-  }, job === "light", build, candidate, spec.guard)
+  }, job === "light", build, candidate, guard)
 }
 
 async function parseAnswer(server: Server, p: Project, spec: RunSpec, r: Awaited<ReturnType<typeof run>>): Promise<RunResult> {

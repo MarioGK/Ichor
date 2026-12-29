@@ -30,7 +30,9 @@ try {
     for (let i = 0; i < 500 && !ready(); i++) await Bun.sleep(4)
     assert(ready(), "worker did not reach the expected state")
   }
-  for (const [i, mode] of ["persistent", "transient", "stale", "reserved", "teardown", "resume", "already-running", "restricted", "paused", "changed"].entries()) {
+  const stale: string[] = []
+  const transfers = ["replaced", "draining", "blocked", "moved", "disabled", "removed", "reconnect", "settings-off", "retired", "recreated"]
+  for (const [i, mode] of ["persistent", "transient", "stale", "reserved", "teardown", "resume", "already-running", "restricted", "paused", "changed", ...transfers].entries()) {
     const n = 111 + i, id = "q" + n
     const commit = n.toString(16).padStart(40, "0"), tree = (n + 20).toString(16).padStart(40, "0")
     const prior = "a".repeat(40)
@@ -50,12 +52,16 @@ try {
     const starts: string[] = []
     let teardown = false
     const gate = Promise.withResolvers<void>()
-    byAgent.run = async (server, _script, vars) => {
+    byAgent.run = async (server, _script, vars, _input, _ms, recheck) => {
       if (vars.N) return { ok: true, out: "@ready\n" + join + "\n", err: "" }
       if (vars.COMMIT) return { ok: true, out: `@commit-sha ${vars.COMMIT}\n@commit-tree ${tree}\n@base-sha ${base} ${base}\n@base-tree ${base} ${base}\n@prep-ok\n`, err: "" }
       const digest = /Bryta start ([a-f0-9]+)/.exec(vars.CMD ?? "")?.[1]
       if (vars.CMD === "dotnet build Closing") { teardown = true; await gate.promise }
       if (digest) {
+        if (mode === "reconnect") {
+          save("server", { ...runOn, on: false })
+          recheck?.()
+        }
         starts.push(server.id)
         if (mode === "already-running") await gate.promise
       }
@@ -75,6 +81,31 @@ try {
     testTick(p)
     await until(() => mode === "already-running" ? !!starts.length : parked())
     held.leave()
+    if (transfers.includes(mode)) {
+      const settings = get("settings", "main")
+      if (mode === "settings-off") {
+        const { defaults } = await import("../../src/rent-money.ts")
+        save("settings", { ...settings, id: "main", rent: { ...defaults, on: false } })
+      } else if (mode === "removed") remove("server", runOn.id)
+      else if (mode === "blocked") save("project", { ...p, rule: "only", servers: [own.id] })
+      else save("server", { ...runOn, on: mode !== "disabled", rented: { ...runOn.rented!,
+        ...(mode === "retired" && { shop: false }), ...(mode === "recreated" && { made: now + 1 }),
+        ...(mode === "replaced" && { instance: "new-disk" }), ...(mode === "draining" && { drain: true }),
+        ...(mode === "moved" && { project: "other-workspace" }) } })
+      await signal(3_000, 6)
+      const delayed = parked()
+      await until(() => !testing.size)
+      console.log(mode, { delayed, starts, proved: !!read().provedCommit, jobs: shopJobs().length })
+      if (mode === "settings-off") {
+        if (settings) save("settings", settings)
+        else remove("settings", "main")
+      }
+      if (delayed || starts.length || read().provedCommit || queued.size + shopJobs().length) stale.push(mode)
+      if (mode === "blocked") save("project", p)
+      remove("task", "t" + n)
+      remove("quest", id)
+      continue
+    }
     if (mode === "paused" || mode === "changed") {
       save("quest", { ...read(), ...(mode === "paused" ? { state: "paused" } : { commit: prior }) } as Kept)
       await signal(3_000, 6)
@@ -132,4 +163,22 @@ try {
     remove("task", "t" + n)
     remove("quest", id)
   }
+  // A release check uses a native compiler queue without a shared review guard.
+  const rental = save("server", { id: "rental", ssh: null, on: true,
+    load: { at: now, online: true, load1: 1, totalGb: 7.75, freeGb: 2.27, cores: 4, diskGb: 16 },
+    rented: { state: "awake", project: p.id, shop: true, made: now, instance: "release" } })
+  const launches: string[] = []
+  byAgent.run = async (_server, _script, vars) => {
+    if (vars.COMMIT) return { ok: true, out: `@commit-sha ${base}\n@commit-tree ${base}\n@prep-ok\n`, err: "" }
+    if (vars.ICHOR_BUILD_CPUS) launches.push("release")
+    return { ok: true, err: "", out: "@busy\n" }
+  }
+  const attempt = prove(p, { commit: base, on: rental, noRetry: true, wants: [what] })
+  await until(() => queued.has(rental.id))
+  save("server", { ...rental, load: { ...rental.load!, freeGb: 6 }, rented: { ...rental.rented!, instance: "replacement" } })
+  await prove(p, { commit: base, on: rental, noRetry: true, wants: [{ run: "echo pulse" }] })
+  await attempt
+  console.log("Standalone native check after replacement", launches)
+  if (launches.length || queued.has(rental.id)) stale.push("standalone")
+  assert.deepEqual(stale, [], "a queued build used a stale workshop or held it until timeout")
 } finally { Date.now = clock; rmSync(home, { recursive: true, force: true }) }
