@@ -71,8 +71,15 @@ try {
 
   let permissions: Record<string, Record<string, "enabled" | "disabled">> = {}
   const starts: { server: string; model: string; branch: string; message: string }[] = []
-  byAgent.run = async (s, script, env) => {
+  const { groupOf } = await import("../../src/groups.ts")
+  const grouped = new Map<string, unknown>()
+  byAgent.run = async (s, script, env, input) => {
     assert.notEqual(s.id, baseRented.id, "Rented machines must never host Seraphim.")
+    if (script.includes("t3_thread_group")) {
+      const req = JSON.parse(input)
+      grouped.set(s.id + "/" + req.threadId, req.group)
+      return { ok: true, out: '@ichor-mcp-ok {"ok":true}', err: "" }
+    }
     if (env.INSTANCE) return { ok: true, out: permissions[s.id]?.[env.INSTANCE] ?? "enabled", err: "" }
     if (script.includes("thread list")) return { ok: true, out: "[]", err: "" }
     if (script.includes("thread show")) return { ok: true, out: JSON.stringify({ thread: { link: "fake-link" } }), err: "" }
@@ -135,6 +142,7 @@ try {
       key, commit, round: 1, mine: [1], first: 100, started: now, files: 1, lines: 20,
       checks: [checkItem()],
     }
+    grouped.clear()
     const q = save("quest", { ...qBase, review } as Kept) as Kept
     await stepReview(q.id)
     // `dispatch` fires `begin()` without awaiting inside `stepReview`; wait briefly for the async start to settle.
@@ -146,6 +154,8 @@ try {
     await Bun.sleep(30)
     const after = get("quest", q.id) as Kept
     const launched = [...starts]
+    for (const [i, start] of launched.entries())
+      assert.deepEqual(grouped.get(start.server + "/seraph-" + (i + 1)), groupOf(q), "Seraph shares its quest group")
     const leadChoice = routeAngel(p, after, builtWith(after.id))
     stopReview(after)
     if (after.judge && !after.judge.ended) save("quest", { ...get("quest", q.id)!, judge: { ...after.judge, ended: Date.now() } } as Kept)

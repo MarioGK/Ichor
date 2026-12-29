@@ -878,7 +878,7 @@ if (cmd === "final_req") {
   if (req.audioRequired && (!prepared.length || prepared.length !== req.attachments.length ||
       new Set(prepared.map(a => a.id)).size !== prepared.length)) { console.log("prepare"); process.exit(1); }
   let tool, args;
-  if (mode === "status") {
+  if (mode === "status" || mode === "group") {
     tool = "t3_thread_read";
     args = { threadId: req.threadId, runLimit: 1, limit: 1, maxCharsPerItem: 1 };
   } else if (mode === "interrupt") {
@@ -900,11 +900,24 @@ if (cmd === "final_req") {
   writeJson("body.json", { jsonrpc: "2.0", id: 500, method: "tools/call", params: { name: tool, arguments: args } });
   process.exit(0);
 }
+if (cmd === "group_req") {
+  const req = readJson("req.json"), th = toolResult().thread;
+  if (th?.threadId !== req.threadId || th.projectId !== a3 || !th.title?.startsWith(req.prefix) ||
+      (req.branch && th.branch !== req.branch)) process.exit(1);
+  if (th.group != null) { console.log("keep"); process.exit(0); }
+  writeJson("body.json", { jsonrpc: "2.0", id: 501, method: "tools/call", params: {
+    name: "t3_thread_group", arguments: { threadId: req.threadId, action: "group", group: req.group }
+  } });
+  process.exit(0);
+}
 if (cmd === "final_err") refusal(fs.readFileSync(path.join(tmp, "res.out"), "utf8"));
 if (cmd === "final_parse") {
   const req = readJson("req.json");
   const data = toolResult();
-  if (req.mode === "status") {
+  if (req.mode === "group") {
+    if (!Number.isSafeInteger(data.sequence)) process.exit(1);
+    console.log(JSON.stringify({ ok: true }));
+  } else if (req.mode === "status") {
     const th = data.thread, runs = data.recentRuns;
     if (th?.threadId !== req.threadId || th.activeRunId !== null || th.pendingRequestCount !== 0 ||
         !Array.isArray(runs) || runs.length !== 1 || !id(runs[0]?.runId) || !runs[0].completedAt ||
@@ -1111,7 +1124,7 @@ if cmd == "final_req":
     if req.get("audioRequired") and (not prepared or len(prepared) != len(req["attachments"]) or len(set(a["id"] for a in prepared)) != len(prepared)):
         print("prepare")
         sys.exit(1)
-    if mode == "status":
+    if mode in ("status", "group"):
         tool = "t3_thread_read"
         args = {"threadId": req["threadId"], "runLimit": 1, "limit": 1, "maxCharsPerItem": 1}
     elif mode == "interrupt":
@@ -1135,12 +1148,29 @@ if cmd == "final_req":
     json.dump(body, open(os.path.join(tmp, "body.json"), "w"))
     sys.exit(0)
 
+if cmd == "group_req":
+    req = json.load(open(os.path.join(tmp, "req.json")))
+    th = tool_result()["thread"]
+    if (th["threadId"] != req["threadId"] or th["projectId"] != sys.argv[3] or not th["title"].startswith(req["prefix"]) or
+        (req.get("branch") and th.get("branch") != req["branch"])):
+        sys.exit(1)
+    if th.get("group") is not None:
+        print("keep")
+        sys.exit(0)
+    args = {"threadId": req["threadId"], "action": "group", "group": req["group"]}
+    json.dump({"jsonrpc": "2.0", "id": 501, "method": "tools/call", "params": {"name": "t3_thread_group", "arguments": args}}, open(os.path.join(tmp, "body.json"), "w"))
+    sys.exit(0)
+
 if cmd == "final_err":
     refusal(open(os.path.join(tmp, "res.out")).read())
 if cmd == "final_parse":
     req = json.load(open(os.path.join(tmp, "req.json")))
     data = tool_result()
-    if req["mode"] == "status":
+    if req["mode"] == "group":
+        if type(data.get("sequence")) is not int:
+            sys.exit(1)
+        print(json.dumps({"ok": True}))
+    elif req["mode"] == "status":
         th, runs = data["thread"], data["recentRuns"]
         if (th["threadId"] != req["threadId"] or th["activeRunId"] is not None or th["pendingRequestCount"] != 0 or
             len(runs) != 1 or not valid_id(runs[0]["runId"]) or not runs[0]["completedAt"] or
@@ -1205,7 +1235,7 @@ scratch="\${scratch:-0}"
 att_count="\${att_count:-0}"
 
 project_id=""
-if [ "$mode" = "launch" ] && [ "$scratch" != "1" ]; then
+if { [ "$mode" = "launch" ] || [ "$mode" = "group" ]; } && [ "$scratch" != "1" ]; then
   d="$HOME/ichor/projects/$ID"
   cursor=0
   page=0
@@ -1249,6 +1279,11 @@ if ! mcp_post "$tmp/body.json"; then
   if [ "$(cat "$tmp/res.code" 2>/dev/null)" = 429 ]; then reason=$(helper final_err "$tmp" || true); fi
   echo "@err \${reason:-$mode}"
   exit 1
+fi
+if [ "$mode" = "group" ]; then
+  decision=$(helper group_req "$tmp" "$project_id") || exit 1
+  if [ "$decision" = keep ]; then echo '@ichor-mcp-ok {"ok":true}'; exit 0; fi
+  mcp_post "$tmp/body.json" || exit 1
 fi
 final_out=$(helper final_parse "$tmp") || { echo "@err \${final_out:-$mode}"; exit 1; }
 printf '@ichor-mcp-ok %s\\n' "$final_out"
@@ -1301,7 +1336,7 @@ export async function runMcpSound(s: Server, env: Record<string, string>, payloa
   if (okLine && (!payload.runId || (r.ok && !r.lost))) {
     try {
       const parsed = JSON.parse(okLine.slice("@ichor-mcp-ok ".length)) as { ok?: boolean; threadId?: string; link?: string }
-      if (parsed?.ok === true && (payload.mode === "send" || payload.mode === "interrupt" || (typeof parsed.threadId === "string" && parsed.threadId.trim())))
+      if (parsed?.ok === true && (payload.mode === "group" || payload.mode === "send" || payload.mode === "interrupt" || (typeof parsed.threadId === "string" && parsed.threadId.trim())))
         return { ok: true, threadId: parsed.threadId, link: parsed.link }
     } catch {}
   }

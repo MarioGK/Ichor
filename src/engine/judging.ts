@@ -26,7 +26,7 @@ import { extractBlock, forbiddenSmall, normalizePath, parseNameStatusZ } from ".
 import { FINDING_MAX, FINDINGS_MAX, type Kept, message, clean, list, texts, tasksOf, branchOf, fresh, parseFiles, unchanged } from "./kept.ts"
 import { builtFrom, LINE_MAX, oneLine, short, fitSentences, about, stuck, mainFrom, numbers } from "./say.ts"
 import { type Event, move, record, stepEvent, closeWait, judgeOpen, times, withThread } from "./record.ts"
-import { sending, runSince, tellRun, settle, halt, over, limitReason, agent, keepJudge, unusable } from "./threads.ts"
+import { sending, runSince, tellRun, settle, halt, over, limitReason, agent, groupReview, keepJudge, unusable } from "./threads.ts"
 import { wait, gitWait } from "./waits.ts"
 import { lastTryBranch, leaveLane } from "./lane.ts"
 import { attend, askTurn, riding, leaveTrain } from "./turn.ts"
@@ -391,6 +391,7 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     }, ...closeWait(now ?? beforeJudge), ...ev)) return halt(r)
     return
   }
+  groupReview(q, q.judge)
   // It is done with its part. The verdict waits for the evidence of every check.
   const turn = leadStep(p, q)
   if (turn === "wait") return

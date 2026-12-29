@@ -42,7 +42,13 @@ try {
   const disabled = new Set<string>()
   let missing = "", late = "", unresolved = "", recovered = false
   const ok = (out = "") => ({ ok: true, out, err: "" })
-  byAgent.run = async (s, script, env) => {
+  const grouped: string[] = []
+  byAgent.run = async (s, script, env, input) => {
+    if (script.includes("t3_thread_group")) {
+      const req = JSON.parse(String(input))
+      grouped.push([s.id, env.ID, req.threadId, req.group.name].join("/"))
+      return ok('@ichor-mcp-ok {"ok":true}')
+    }
     if (env.INSTANCE) {
       calls.push(`check ${s.id} ${env.ID} ${env.INSTANCE}`)
       if (s.id === missing || s.id === unresolved) return ok("unknown")
@@ -120,6 +126,9 @@ try {
   const existing = await run()
   assert.ok("thread" in existing && existing.thread === "existing")
   assert.deepEqual(starts, [])
+  assert.deepEqual(grouped.slice(0, 1), ["beta-gods/isolated/eligible-beta-gods/#14 Questions"])
+  assert.equal(grouped.at(-1), "beta-gods/isolated/existing/#14 Questions")
+  console.log("New and recovered reviews", grouped)
   recovered = false
 
   save("quest", { id: quest, n: 14, project: p.id, title: "Questions", goal: "Review", state: "judging",

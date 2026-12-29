@@ -1,6 +1,7 @@
 /** Agents of a quest: start one, look at it, write to it, stop it. */
 import { launchedBuilder, pendingTurnEvidence, type TurnSource } from "./repair-turns.ts"
 import { voiceDeliveryFor } from "../voice-delivery.ts"
+import { ensureReviewGroup } from "../groups.ts"
 import { firstMessage } from "../agent-search.ts"
 import { tellShape } from "../shapes.ts"
 import { receipt, uncertainTurns } from "../voice-receipt.ts"
@@ -444,7 +445,19 @@ type Start = { reviewGuard?: () => boolean; /** Takes only a place that leaves o
 /** Starts an agent of a tier where there is room, or says why it waits. */
 export function agent(p: Project, tier: Tier, quest: string | undefined, x: Start): Promise<Run | Wait> {
   if (x.task) return queueBuilder(x.task, commit => placeAgent(get("project", p.id) ?? p, tier, quest, x, commit), x.model)
-  return placeAgent(p, tier, quest, x)
+  const placed = placeAgent(p, tier, quest, x)
+  if (tier !== "judge" || !quest) return placed
+  return placed.then(run => {
+    const q = get("quest", quest)
+    if (q && q.project === p.id && "thread" in run) groupReview(q, run)
+    return run
+  })
+}
+
+export function groupReview(q: Quest, run: Run) {
+  const p = get("project", q.project), s = get("server", run.server)
+  if (!p || p.archived || !s?.on || !angelHost(p, s) || run.ended) return
+  ensureReviewGroup(q, run, request => t3.runMcpSound(s, { ID: p.id }, request, 20_000))
 }
 
 async function placeAgent(p: Project, tier: Tier, quest: string | undefined, x: Start, commit?: () => void): Promise<Run | Wait> {

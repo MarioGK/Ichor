@@ -24,7 +24,7 @@ import { addLate, sendBack } from "./review-back.ts"
 import { reviewBase, reviewPrompt, reviewProofs } from "./review-prompt.ts"
 import { reviewed, reviewScope, verifiedObservations, type Reviewed } from "./review-scope.ts"
 import { answersCheck, CHECKS_MOST, leadText, nextText, plan, readCheck, seraphText, verdictText } from "./seraph-plan.ts"
-import { agent, halt, over, patientAnswer, runSince, tellRun } from "./threads.ts"
+import { agent, groupReview, halt, over, patientAnswer, runSince, tellRun } from "./threads.ts"
 
 /** So often a start with an unknown end is looked for again. */
 const LAUNCHES = 3
@@ -256,6 +256,7 @@ export async function stepReview(id: string) {
 
 async function look(p: Project, q: Kept, r: Review, c: Check) {
   const run = c.run!, flash = isFlash(run.model)
+  groupReview(q, run)
   const current = () => {
     const now = fresh(q), live = now && reviewOf(now), x = live?.checks.find(y => y.id === c.id)
     return !!now && !!live && live.key === r.key && reviewCounts(get("project", p.id) ?? p, now, live) && x?.state === "busy" && x.run?.thread === run.thread && x.run.started === run.started

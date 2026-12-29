@@ -1,11 +1,10 @@
 /**
  * Each quest has its own group of threads in T3 Code, over all servers: Leader, builders, checks and the Angel.
- * T3 Code's command line has no groups and Ichor takes no key for it, but every agent has T3 Code's own tool for its
- * own thread. So the first line of its message asks for that. A thread in another group is left there by T3 Code itself.
+ * Agents get a self-grouping prompt. Reviews also use the worker MCP connection independently of the model.
  */
 import { createHash } from "node:crypto"
 import { all } from "./store.ts"
-import type { Project, Quest } from "./types.ts"
+import type { Project, Quest, Run } from "./types.ts"
 import { chooseFor } from "./web/game/sigil/catalogue.ts"
 import type { SubjectId } from "./web/game/sigil/quest.ts"
 
@@ -56,4 +55,16 @@ export function groupLine(p: Pick<Project, "id">, title: string): string {
   const q = n ? all("quest").find(q => q.n === n && q.project === p.id) : undefined
   if (!q) return ""
   return `First of all, once: call T3 Code's tool t3_thread_group with ${JSON.stringify({ action: "group", group: groupOf(q) })} (search for the tool when it is not loaded). When there is no such tool or it refuses, go on without it. Say nothing about this.\n\n`
+}
+
+// One outstanding check per review thread. A failed worker call can retry on a later review poll.
+const checks = new Map<string, number>()
+export function ensureReviewGroup(q: Quest, r: Run, submit: (request: Record<string, unknown>) => Promise<{ ok: boolean }>) {
+  const key = JSON.stringify([q.project, q.id, r.server, r.thread])
+  if ((checks.get(key) ?? 0) > Date.now()) return
+  if (checks.size >= 4096) checks.delete(checks.keys().next().value!)
+  checks.set(key, Infinity)
+  void submit({ mode: "group", threadId: r.thread, branch: r.branch, prefix: `[Q${q.n}][ANGEL R${q.round}]`, group: groupOf(q) })
+    .catch(() => ({ ok: false }))
+    .then(result => checks.set(key, result.ok ? Infinity : Date.now() + 30_000))
 }
