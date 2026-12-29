@@ -125,7 +125,11 @@ export async function interactions(opts: Options, route: string, audit: Audit) {
     let emulated = visualOnly
     try {
       if (visualOnly) await page.setFakeVisualViewport!(reduced)
-      else await page.setViewport(width, reduced, theme, false)
+      else {
+        // A preceding field audit can leave a simulated height over WPE's native viewport.
+        if (page.engine === "webkit") await page.setFakeVisualViewport?.(null)
+        await page.setViewport(width, reduced, theme, false)
+      }
       await page.waitFor(visualOnly ? `visualViewport.height <= ${reduced + 1}` : `innerHeight <= ${reduced}`, "keyboard open", 4000)
       if (!visualOnly && page.engine === "webkit" && page.setFakeVisualViewport &&
           await page.eval(`Math.round(visualViewport.height) === ${height}`)) {
@@ -209,8 +213,6 @@ export async function interactions(opts: Options, route: string, audit: Audit) {
       await inspect(name)
       await retained(page, edit, draft)
     }
-    // A preceding field audit can leave a simulated height over WPE's native viewport.
-    if (page.engine === "webkit") await page.setFakeVisualViewport?.(null)
     await keyboard(() => check("folder-keyboard"))
     if (page.setFakeVisualViewport) await keyboard(() => check("folder-visualViewport"), true)
     await retained(page, edit, draft)
