@@ -143,6 +143,8 @@ See [answer verification](../../src/conversation-answer.ts), the [chat label](..
 
 ## Reading a conversation
 
+Hover over a message or quest, or focus it with the keyboard, to see **Reply** and **Copy**. In a [narrow window](../../src/web/reply.css), the buttons use icons so you can still read the quest number and status. On a phone, press and hold the message or quest. See the [mouse, keyboard and touch checks](../../deploy/tests/reply-page.ts).
+
 Ask the God or a quest to show a Markdown document or static HTML preview. For example, ask for a comparison table in a fenced HTML block. Use **Expand** for more space, or **Source** to read and copy the original. Select **Preview** to return. A [complete block](../../src/web/game/output-fence.tsx) labelled `html`, `markdown` or `md` can open in place up to 64,000 characters. Incomplete or oversized blocks stay as source. [Static HTML](../../src/web/game/rich-document.ts) cannot run JavaScript, submit forms or load remote resources. If there is nothing safe to show, the source remains available. See [phone, desktop and isolation checks](../../deploy/tests/rich-output.ts).
 
 When you open chat or return to it, you normally see the latest message. On phones, [recent rows appear first](../../src/web/game/chat/use-opening-rows.ts) in long chats. Earlier rows fill in automatically, and a link to an older message opens its target directly. While you’re at the bottom, chat follows the latest reply as it streams, content expands or the keyboard changes the space available.

@@ -1170,6 +1170,7 @@ a.gchat-sline-text {
 /* --- Tier 1 & Tier 2: Lean living rows (ZERO clip-path, ZERO box-shadow) --- */
 
 .gchat-qrow {
+  container: quest-row / inline-size;
   width: min(100%, 720px);
   max-width: 100%;
   align-self: flex-start;
@@ -1286,6 +1287,8 @@ a .gchat-qtitle-text {
 }
 
 .gchat-qrow-num {
+  display: inline-block;
+  white-space: nowrap;
   font-family: var(--mono);
   font-size: var(--size-1);
   font-weight: 700;
@@ -1307,6 +1310,30 @@ a .gchat-qtitle-text {
   align-items: center;
   gap: var(--space-2);
   padding-right: 2px;
+}
+
+/* When the title and status compete for a short line, keep the number and
+   name together and move the status below them, inside the same link. */
+@container quest-row (max-width: 300px) {
+  .gchat-qrow-bar { gap: 0 }
+  .gchat-qrow-hit {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0 var(--space-1);
+    padding: var(--space-half) 0 var(--space-half) var(--space-1);
+  }
+  .gchat-qrow-hit > .gk-sigil { grid-row: 1 / 3 }
+  .gchat-qrow-title { font-size: var(--size-2) }
+  .gchat-qrow[data-expanded="false"] .gchat-qrow-main:has(.gchat-qrow-eta) .gchat-qrow-title {
+    -webkit-line-clamp: 1;
+  }
+  .gchat-qrow-end {
+    grid-column: 2;
+    max-width: 100%;
+    padding-right: 0;
+    gap: var(--space-1);
+    line-height: 1.25;
+  }
 }
 
 .gchat-live-mark, .gchat-done-mark {

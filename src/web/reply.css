@@ -153,6 +153,20 @@
   }
 }
 
+/* A narrow window can still have a mouse. Keep the actions beside the text
+   without reserving room for both labels when the toolbar is hidden. */
+@media (hover: hover) and (pointer: fine) {
+  .gchat-stream { container: chat-stream / inline-size }
+  @container chat-stream (max-width: 510px) {
+    .gchat-item[data-item] {
+      --actions-width: calc(2 * var(--tap) + var(--space-1));
+      min-height: calc(var(--tap) + var(--space-hair));
+    }
+    .msg-actions .msg-act { width: var(--tap); height: var(--tap); padding: 0 }
+    .msg-actions .msg-act span { display: none }
+  }
+}
+
 /* --- Phone long-press action bar (lies over the stream, above writing box / archived bar) --- */
 
 .hold-bar {

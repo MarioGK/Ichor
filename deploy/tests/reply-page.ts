@@ -377,6 +377,8 @@ const docs: SeedDoc[] = [
   },
   { kind: "message", doc: { id: "m-owner-md", project: "lantern", from: "you", by: "owner", text: RAW_MD, at: ago(25) } },
   { kind: "message", doc: { id: "m-god-1", project: "lantern", from: "god", text: "Ready to adjust the mobile spacing whenever you say go.", at: ago(24) } },
+  { kind: "quest", doc: { ...byKey.delivered!, id: "q-short", n: 165, project: "lantern", title: "Remember where I stopped reading", at: ago(23), ended: ago(22), liveProof: undefined } },
+  { kind: "message", doc: { id: "done-q-short-1", project: "lantern", from: "god", quest: "q-short", text: "Quest 165 is ready.", at: ago(22) } },
   { kind: "message", doc: { id: "m-pic", project: "lantern", from: "you", by: "owner", text: "", media: ["medbanner"], at: ago(20) } },
   { kind: "message", doc: { id: "asking-q-ask-0-0-aaa", project: "lantern", from: "god", quest: "q-ask", text: "Plan for quest 4 is ready.", at: ago(18) } },
   { kind: "message", doc: { id: "done-q-orphan-0-0-aaa", project: "lantern", from: "god", quest: "q-orphan-gone", text: "Earlier quest update kept on the timeline.", at: ago(17) } },
@@ -639,6 +641,42 @@ try {
     await Bun.sleep(60)
     eq(await ownerPage.eval<number>(`window.__copied.length`), countBefore, "c inside quest link must not copy message")
     eq(await ownerPage.eval<boolean>(`Boolean(document.querySelector(".composer-reply"))`), false, "r inside quest link must not start reply")
+
+    // A mouse or keyboard on a narrow screen still needs both actions beside the quest.
+    const selector = '.gchat-item[data-item="quest-q-short"]'
+    for (const width of [360, 390, 320]) {
+      await ownerPage.mouseMove(10, 10)
+      await ownerPage.setViewport({ width, height: 800, mobile: false, theme: "dark" })
+      await ownerPage.eval(chatLayout)
+      await ownerPage.eval(`document.querySelector(${JSON.stringify(selector)}).focus({ preventScroll: true })`)
+      await ownerPage.waitFor(`document.querySelector(${JSON.stringify(selector + " .msg-actions")})`, `${width}px quest actions`)
+      const layout = await ownerPage.eval<{ number: string; lines: number; title: number; ageFits: boolean; actionsFit: boolean }>(`(() => {
+        const item = document.querySelector(${JSON.stringify(selector)});
+        const number = item.querySelector(".gchat-qrow-num");
+        const range = document.createRange();
+        range.selectNodeContents(number);
+        const age = item.querySelector(".gchat-qrow-age");
+        return {
+          number: number.textContent,
+          lines: new Set([...range.getClientRects()].map(r => Math.round(r.top))).size,
+          title: item.querySelector(".gchat-qrow-title").clientWidth,
+          ageFits: age.clientWidth + 1 >= age.scrollWidth,
+          actionsFit: item.querySelectorAll(".msg-actions button").length === 2 &&
+            [...item.querySelectorAll(".msg-actions button")].every(button => {
+              const r = button.getBoundingClientRect();
+              return button.getAttribute("aria-label") && r.width >= 44 && r.height >= 44 &&
+                r.left >= item.querySelector(".gchat-qrow").getBoundingClientRect().right &&
+                r.right <= item.getBoundingClientRect().right + 0.5;
+            }),
+        };
+      })()`)
+      eq(layout.number, "#165", `${width}px quest number`)
+      need(layout.lines === 1 && layout.title >= 80 && layout.ageFits && layout.actionsFit,
+        `${width}px quest number, title, age and actions must fit: ${JSON.stringify(layout)}`)
+      await ownerPage.eval(`document.querySelector(${JSON.stringify(selector)}).blur()`)
+    }
+    await ownerPage.setViewport({ width: 1440, height: 900, mobile: false, theme: "dark" })
+    await ownerPage.eval(chatLayout)
 
     // End -> last item, then R starts reply and focuses composer synchronously
     await ownerPage.eval(`document.querySelector('.gchat-stream .gchat-item[tabindex="0"]').focus()`)
