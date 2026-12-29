@@ -106,7 +106,6 @@ export async function interactions(opts: Options, route: string, audit: Audit) {
   const { page, width, height, theme, safeArea, capturePanels } = opts
   const faults: PhoneFault[] = []
   let state = route, checked = 0
-  let keyboardHeight: number | undefined
   const context = () => `much owner ${width}x${height} ${theme} ${state}`
   const inspect = async (name: string, keyboard = false) => {
     state = name
@@ -116,7 +115,7 @@ export async function interactions(opts: Options, route: string, audit: Audit) {
       capturePanels.push({ label, png: await page.screenshot() })
     }
     faults.push(...await audit(page, {
-      pageName: route, context: context(), width, height, theme, safeArea, checkKeyboard: keyboard, keyboardHeight,
+      pageName: route, context: context(), width, height, theme, safeArea, checkKeyboard: keyboard,
     }))
     checked++
   }
@@ -125,11 +124,7 @@ export async function interactions(opts: Options, route: string, audit: Audit) {
     let emulated = visualOnly
     try {
       if (visualOnly) await page.setFakeVisualViewport!(reduced)
-      else {
-        // A preceding field audit can leave a simulated height over WPE's native viewport.
-        if (page.engine === "webkit") await page.setFakeVisualViewport?.(null)
-        await page.setViewport(width, reduced, theme, false)
-      }
+      else await page.setViewport(width, reduced, theme, false)
       await page.waitFor(visualOnly ? `visualViewport.height <= ${reduced + 1}` : `innerHeight <= ${reduced}`, "keyboard open", 4000)
       if (!visualOnly && page.engine === "webkit" && page.setFakeVisualViewport &&
           await page.eval(`Math.round(visualViewport.height) === ${height}`)) {
@@ -137,10 +132,8 @@ export async function interactions(opts: Options, route: string, audit: Audit) {
         await page.setFakeVisualViewport(reduced)
       }
       await settle(page)
-      keyboardHeight = reduced
       await run()
     } finally {
-      keyboardHeight = undefined
       if (!visualOnly) await page.setViewport(width, height, theme, safeArea)
       if (emulated) await page.setFakeVisualViewport!(null)
       await page.waitFor(`innerHeight === ${height}`, "keyboard closed", 4000)
@@ -160,11 +153,18 @@ export async function interactions(opts: Options, route: string, audit: Audit) {
           ["write-return", "Back"],
         ] as const) {
           state = name
-          // The preceding audit scrolls every control into view. Start the resize
-          // in follow mode through the same hit-tested button a reader uses.
+          // Exercise both states. WebKit keeps the jump controls on screen,
+          // Chromium returns to the end through the hit-tested button.
           const checkFollow = name === "write-multiline" && page.engine === "chromium"
+          if (name === "write-multiline") {
+            await page.eval(`(() => {
+              const chat = document.querySelector(".gchat .chat")
+              chat.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -200 }))
+              chat.scrollTop = 0
+            })()`)
+            await page.waitFor('document.querySelector(".gchat button.fresh")', "reading earlier messages")
+          }
           if (checkFollow) {
-            await page.eval(`document.querySelector(".gchat .chat").scrollTop = 0`)
             await click(page, ".gchat button.fresh", "To the end")
             await page.waitFor(`(() => {
               const chat = document.querySelector(".gchat .chat")
@@ -181,13 +181,23 @@ export async function interactions(opts: Options, route: string, audit: Audit) {
               const field = document.querySelector(".write textarea").getBoundingClientRect()
               const previous = window.__phoneLayout
               window.__phoneLayout = JSON.stringify([chat.scrollTop, chat.scrollHeight, chat.clientHeight, field])
-              return previous === window.__phoneLayout && Math.abs(field.height - ${expected}) <= 1 &&
+              return previous === window.__phoneLayout &&
                 chat.scrollHeight - chat.clientHeight - chat.scrollTop <= 2 && !document.querySelector(".gchat button.fresh")
             })()`, "stable multiline composer following chat end", 4000)
             await retained(page, write, text)
           }
-          const size = await page.eval<number>("document.activeElement.getBoundingClientRect().height")
-          if (Math.abs(size - expected) > 1) throw Error(`${name} height ${size}px, expected ${expected}px`)
+          // The composer requests its usual height. On a short screen it can
+          // scroll internally to leave a full tap target in the conversation.
+          const { size, requested, chat } = await page.eval(`(() => {
+            const field = document.activeElement
+            return { size: field.getBoundingClientRect().height, requested: parseFloat(field.style.height),
+              chat: document.querySelector(".gchat .chat").getBoundingClientRect().height }
+          })()`)
+          const constrained = size < expected && chat <= 45
+          if (chat < 43.5 || size < 43.5 || !(Math.abs(requested - expected) <= 1) ||
+              (!constrained && Math.abs(size - expected) > 1)) {
+            throw Error(`${name} height ${size}px, requested ${requested}px, expected ${expected}px, chat ${chat}px`)
+          }
           await inspect(name)
         }
       })
@@ -210,6 +220,8 @@ export async function interactions(opts: Options, route: string, audit: Audit) {
       await inspect(name)
       await retained(page, edit, draft)
     }
+    // A preceding field audit can leave a simulated height over WPE's native viewport.
+    if (page.engine === "webkit") await page.setFakeVisualViewport?.(null)
     await keyboard(() => check("folder-keyboard"))
     if (page.setFakeVisualViewport) await keyboard(() => check("folder-visualViewport"), true)
     await retained(page, edit, draft)
@@ -278,15 +290,8 @@ export async function interactions(opts: Options, route: string, audit: Audit) {
 
   try {
     if (route === "workspace-chat") {
-      // WPE can retain a zero 100dvh after removing the simulated keyboard.
-      // Exercise the menu at native size before typing. The route matrix
-      // opens a fresh document after the keyboard checks on WebKit.
-      if (page.engine === "webkit") {
-        await page.syncLayoutViewport?.()
-        await fresh()
-      }
       await writing()
-      if (page.engine !== "webkit") await fresh()
+      await fresh()
     }
     if (route === "folder-file") await folder()
     if (route === "quota") await quota()

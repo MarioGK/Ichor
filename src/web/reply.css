@@ -693,8 +693,37 @@
     padding-block: clamp(0px, var(--gchat-viewport-height) - 400px, var(--space-2));
   }
 
+  /* Reserve a tappable row for messages even when the progress list,
+     jump controls and a long draft share the keyboard's remaining space. */
+  .gchat[data-chat-viewport] > .scroller {
+    min-height: var(--tap);
+  }
+
+  .gchat[data-chat-viewport] > .scroller:has(> .fresh-controls):not(:has(> .hold-bar)) {
+    min-height: min-content;
+  }
+
+  .gchat[data-chat-viewport] > .scroller:has(> .fresh-controls):not(:has(> .hold-bar)) > .chat {
+    contain: size;
+    min-height: var(--tap);
+  }
+
+  .gchat[data-chat-viewport] > .say {
+    flex-shrink: 1;
+    min-height: 0;
+  }
+
+  .gchat[data-chat-viewport] .say > .gchat-mp {
+    min-height: var(--tap);
+  }
+
+  .gchat[data-chat-viewport] .say > .dictation,
+  .gchat[data-chat-viewport] .say .write {
+    min-height: calc(var(--tap) + 2 * var(--space-half) + 2px);
+  }
+
   .gchat[data-chat-viewport] .say .write textarea {
-    max-height: calc(var(--gchat-viewport-height) * 0.47);
+    max-height: min(100%, var(--gchat-viewport-height) * 0.47);
   }
 }
 

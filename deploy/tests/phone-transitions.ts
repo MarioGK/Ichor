@@ -93,6 +93,8 @@ async function navigation() {
   let cookies = 0, navigations = 0, probes = 0, gateReads = 0, metrics = 0
   let width = 390, height = 664, fixed = true
   const visual = { width, height }
+  const screens: number[][] = []
+  let collapsed = false
   let missing = false, committed = false, evaluationError = false
   const old = { __phoneURL: url, __phoneBootstrapped: true }
   const current = { __phoneURL: url, __phoneBootstrapped: true, __setFakeVV() {}, __phoneErrors: [] as string[] }
@@ -126,7 +128,9 @@ async function navigation() {
     }
     if (method === "Emulation.setDeviceMetricsOverride" && committed) {
       metrics++
-      // A height-only resize changes layout but leaves WPE's visual rect stale.
+      // WPE can report correct JS dimensions but collapse 100dvh after
+      // switching a live mobile document out of fixed layout and back.
+      if (!params.fixedLayout) collapsed = true
       if (width !== params.width) Object.assign(visual, { width: params.width, height: params.height })
       width = params.width
       height = params.height
@@ -155,6 +159,10 @@ async function navigation() {
         reply({})
       })
       return
+    }
+    if (call.method === "Page.setScreenSizeOverride" && target === "new") {
+      screens.push([call.params.width, call.params.height])
+      Object.assign(visual, call.params)
     }
     if (call.method === "Page.setBootstrapScript") bootstrapped.add(target)
     if (call.method !== "Runtime.evaluate") return reply({})
@@ -193,8 +201,11 @@ async function navigation() {
     for (const target of [364, 664]) {
       await page.setViewport(390, target, "dark")
       assert.deepEqual([width, height, visual.width, visual.height, fixed], [390, target, 390, target, true])
+      assert.equal(collapsed, false, "switching layout modes can leave the app at 0px")
+      assert.deepEqual(screens.at(-1), [390, target])
       console.log("WebKit native resize", width, height, visual)
     }
+    assert.deepEqual(screens, [[390, 664], [390, 364], [390, 664]])
     missing = true
     current.__phoneErrors.push("pageerror: startup failed")
     await assert.rejects(page.waitFor(gate, "missing locked gate", 80), /missing locked gate.*connecting.*startup failed.*gate evaluation failed/)
