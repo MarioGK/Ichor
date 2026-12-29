@@ -172,7 +172,7 @@ export function localImpact(detail: MomentDetail, target: Destination): ImpactSc
   }
 
   const kickSafe = (draw: ReturnType<typeof fx>, el: HTMLElement, p: number, px: number, axis: "x" | "y" = "y") => {
-    if (!el.isConnected) return
+    if (!el.isConnected || (target.surface === "board" && el === target.card)) return
     rememberTranslate(el)
     draw.kick(el, p, px, axis)
   }
@@ -201,6 +201,11 @@ export function localImpact(detail: MomentDetail, target: Destination): ImpactSc
 
       const t = frame.t
       const draw = fx(frame)
+      // On a dense board the only free area may be the quest title. Keep the
+      // ribbon outside the card, using the separate caption when it cannot fit.
+      const ribbonFrame = target.surface === "board" && frame.masks
+        ? { ...frame, masks: () => [...frame.masks!(), toDomRect(cardClip)] }
+        : frame
       const [ex, ey] = rectCenter(endClip)
       const [cx, cy] = rectCenter(cardClip)
       const wingsWidth = min(max(36, cardClip.width * 0.24), frame.big ? 86 : 64)
@@ -219,7 +224,7 @@ export function localImpact(detail: MomentDetail, target: Destination): ImpactSc
           draw.hit(ex, ey, phase(t, 0.34, 0.86), color, frame.big ? 38 : 28)
         }
         kickSafe(draw, target.card, phase(t, 0.42, 0.72), 2, "y")
-        drawRibbon(draw, frame, paneClip, cardClip, cx, cy, label, color, phase(t, 0.2, 0.95))
+        drawRibbon(draw, ribbonFrame, paneClip, cardClip, cx, cy, label, color, phase(t, 0.2, 0.95))
         return
       }
 
@@ -231,7 +236,7 @@ export function localImpact(detail: MomentDetail, target: Destination): ImpactSc
         draw.hit(ex, ey, phase(t, 0.32, 0.78), color, frame.big ? 44 : 32)
         draw.feathers(ex, ey, phase(t, 0.46, 0.96), color, wingsWidth)
         kickSafe(draw, target.card, phase(t, 0.32, 0.64), 2, "y")
-        drawRibbon(draw, frame, paneClip, cardClip, ex, ey, label, color, phase(t, 0.22, 0.96))
+        drawRibbon(draw, ribbonFrame, paneClip, cardClip, ex, ey, label, color, phase(t, 0.22, 0.96))
         return
       }
 
@@ -242,7 +247,7 @@ export function localImpact(detail: MomentDetail, target: Destination): ImpactSc
         draw.charge(ex, ey, phase(t, 0.06, 0.36), color, 24)
         draw.hit(ex, ey, phase(t, 0.14, 0.72), color, frame.big ? 46 : 34)
         kickSafe(draw, target.card, phase(t, 0.12, 0.48), 3, "x")
-        drawRibbon(draw, frame, paneClip, cardClip, cx, cy, label, color, phase(t, 0.2, 0.96))
+        drawRibbon(draw, ribbonFrame, paneClip, cardClip, cx, cy, label, color, phase(t, 0.2, 0.96))
         return
       }
 
@@ -256,7 +261,7 @@ export function localImpact(detail: MomentDetail, target: Destination): ImpactSc
         if (endpointEl.style && endpointEl.isConnected) {
           kickSafe(draw, target.endpoint as HTMLElement, phase(t, 0.38, 0.7), 2, "y")
         }
-        drawRibbon(draw, frame, paneClip, cardClip, ex, ey, label, color, phase(t, 0.22, 0.95))
+        drawRibbon(draw, ribbonFrame, paneClip, cardClip, ex, ey, label, color, phase(t, 0.22, 0.95))
         return
       }
 
@@ -267,7 +272,7 @@ export function localImpact(detail: MomentDetail, target: Destination): ImpactSc
       draw.hit(ex, ey, phase(t, 0.3, 0.82), color, frame.big ? 48 : 34)
       draw.feathers(ex, ey, phase(t, 0.34, 0.96), color, wingsWidth)
       kickSafe(draw, target.card, phase(t, 0.34, 0.68), 2, "y")
-      drawRibbon(draw, frame, paneClip, cardClip, ex, ey, label, color, phase(t, 0.26, 0.96))
+      drawRibbon(draw, ribbonFrame, paneClip, cardClip, ex, ey, label, color, phase(t, 0.26, 0.96))
     },
     cleanup() {
       cleaned = true

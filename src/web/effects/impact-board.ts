@@ -2,7 +2,7 @@
  * Quests board impact scenes (indices 0–2) ported from the approved Ichor-Impact reference.
  * - Scene 0 (1750ms): Task finished on a Running row (badge charge, completed segment sweep, red sparks, count-up, tally ribbon).
  * - Scene 1 (2050ms): Angel approved release decision (gold hit on Needs you count, clear-gutter trace, bracket & ping on real release control).
- * - Scene 2 (2400ms): Confirmed delivery (mint charge on departed Running row, curved real sigil flight with fading echoes, measured sibling gap close, mint burst & winged LIVE).
+ * - Scene 2 (2400ms): Confirmed delivery (mint charge on departed Running row, curved real sigil flight with fading echoes, mint burst & winged LIVE).
  *
  * Uses viewport CSS coordinates measured live from real DOM elements. Heavy canvas
  * painter helpers and sigil images are created lazily on first draw().
@@ -875,7 +875,7 @@ function buildScene1(detail: DetailWithImpact, root: HTMLElement): ImpactScene |
 function previewDeparture(root: HTMLElement, questId: string) {
   const source = root.querySelector<HTMLElement>("[data-preview-source]")
   const departure = source && measureDeparture(source)
-  return departure && { ...departure, questId, siblings: [] }
+  return departure && { ...departure, questId }
 }
 
 function buildScene2(detail: DetailWithImpact, root: HTMLElement): ImpactScene | null {
@@ -1028,27 +1028,6 @@ function buildScene2(detail: DetailWithImpact, root: HTMLElement): ImpactScene |
     return sigilImg
   }
 
-  // Measure actual sibling shifts lazily when drawing closes the gap.
-  const siblingDeltas = new Map<string, { el: HTMLElement; dx: number; dy: number }>()
-  let deltasMeasured = false
-  let siblingsMoving = false
-
-  const measureSiblingDeltas = () => {
-    if (deltasMeasured) return
-    deltasMeasured = true
-    for (const s of snap.siblings) {
-      if (s.questId === questId) continue
-      const el = root.querySelector<HTMLElement>(`[data-quest="${escapeAttr(s.questId)}"]:not([data-motion-caption])`)
-      if (!el || el.dataset.quest !== s.questId) continue
-      const nowBox = boxOf(el)
-      if (!nowBox) continue
-      const dx = s.from.x - nowBox.x
-      const dy = s.from.y - nowBox.y
-      if (abs(dx) + abs(dy) < 2) continue
-      siblingDeltas.set(s.questId, { el, dx, dy })
-    }
-  }
-
   const faceEl = tile.querySelector<HTMLElement>(".face, .gb-art-svg")
   const winBodyEl = tile.querySelector<HTMLElement>(".gb-win-body")
   const doneBadgeEl = root.querySelector<HTMLElement>('.gb-ftab[data-group="done"] .gb-ftab-n')
@@ -1110,26 +1089,6 @@ function buildScene2(detail: DetailWithImpact, root: HTMLElement): ImpactScene |
           p.edge(ctx, srcRow, at(0.01, 0.34), COLORS.mint, wild)
           p.streak(ctx, srcRow.x + 12, srcRow.b - 8, 1 - at(0, 0.32), COLORS.mint, max(0, srcRow.w - 24))
           return
-        }
-
-        // Close the measured gap on siblings during .34–.65.
-        const closeP = at(0.34, 0.65)
-        if (closeP < 1) {
-          measureSiblingDeltas()
-          const left = 1 - ease(closeP)
-          for (const { el, dx, dy } of siblingDeltas.values()) {
-            tracker.put(el, "translate", `${dx * left}px ${dy * left}px`)
-          }
-          if (siblingDeltas.size > 0) {
-            siblingsMoving = true
-            cache?.invalidate()
-          }
-        } else if (siblingsMoving) {
-          siblingsMoving = false
-          for (const { el } of siblingDeltas.values()) {
-            tracker.restoreProp(el, "translate")
-          }
-          cache?.invalidate()
         }
 
         // Curved flight of the real captured sigil with up to 5 fading echoes.
@@ -1199,7 +1158,6 @@ function buildScene2(detail: DetailWithImpact, root: HTMLElement): ImpactScene |
       disposed = true
       sigilImg = null
       restoreRowReserve()
-      siblingDeltas.clear()
       tracker.restoreAll()
     },
   }

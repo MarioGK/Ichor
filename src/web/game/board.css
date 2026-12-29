@@ -608,6 +608,12 @@
   contain-intrinsic-size: auto 76px;
 }
 
+/* A row coming from below the fold must accept a tap on its first frame.
+   Keep the leading cards ready, while long lists can still defer distant rows. */
+.gb-row:is(:nth-child(-n+8), [data-changed], [data-selected], [data-expanded]) {
+  content-visibility: visible;
+}
+
 .gb-row[data-row="you"] {
   border-left-color: var(--gold);
 }

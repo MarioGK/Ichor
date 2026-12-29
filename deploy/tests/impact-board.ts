@@ -5,7 +5,7 @@
  * - Scene 0: real completed segment identity, real counts, count-up & cleanup
  * - Scene 1: strict release gating, real release control targeting, non-mutating
  * - Scene 2: confirmed-live vs report gating, pane/quest-scoped capture, bounded expiry,
- *   same-quest destination check, measured sibling gap close & cleanup
+ *   same-quest destination check, stationary adjacent cards & cleanup
  */
 import assert from "node:assert/strict"
 import { liveProof } from "../../src/live-proof.ts"
@@ -367,7 +367,7 @@ assert.equal(isBoxVisible({ x: 500, y: 10, w: 50, h: 20, r: 550, b: 30, cx: 525,
   assert.equal(boardImpact(releaseAsk, asEl(root)), null, "offscreen release control must fall back to null")
 }
 
-// 5. Scene 2: confirmed live gating, pane/quest scoping, expiry, and measured sibling gap close.
+// 5. Scene 2: confirmed live gating, pane/quest scoping, expiry, and stationary adjacent cards.
 {
   const reportDetail = { name: "delivered", questId: "q42", report: true, impact: { confirmedLive: true } } as MomentDetail
   const unconfirmed = { name: "live", questId: "q42", impact: { confirmedLive: false } } as MomentDetail
@@ -397,8 +397,7 @@ assert.equal(isBoxVisible({ x: 500, y: 10, w: 50, h: 20, r: 550, b: 30, cx: 525,
   assert.equal(snap.questId, "q42")
   assert.equal(snap.paneKey, "pane-a")
   assert.ok(snap.sigilSrc?.startsWith("data:image/svg+xml"), "captures real SVG sigil markup")
-  assert.equal(snap.siblings.length, 1)
-  assert.equal(snap.siblings[0]!.questId, "q41")
+  assert.ok(!("siblings" in snap), "delivery captures only the departing row, with no stale sibling positions")
 
   // Cross-pane and cross-quest reads return null
   assert.equal(readGlide(asEl(paneB), "q42", t0 + 100), null, "pane B must not see pane A capture")
@@ -429,11 +428,11 @@ assert.equal(isBoxVisible({ x: 500, y: 10, w: 50, h: 20, r: 550, b: 30, cx: 525,
 
   const { ctx, texts } = makeMockCtx()
   scene2.draw({ ctx, t: 0.45, big: true, wild: true, clip })
-  assert.ok(sibAfter.style.translate?.includes("px"), "sibling translates to close measured 80px gap")
+  assert.equal(sibAfter.style.translate ?? "", "", "delivery animation keeps adjacent hit targets in their current slots")
   scene2.draw({ ctx, t: 0.78, big: true, wild: true, clip })
   assert.ok(texts.includes("LIVE"), "big Scene 2 draws winged LIVE ribbon")
   scene2.cleanup()
-  assert.equal(sibAfter.style.translate ?? "", "", "cleanup restores sibling translate")
+  assert.equal(sibAfter.style.translate ?? "", "", "cleanup leaves adjacent cards in place")
 
   // Consume removes entry cleanly
   assert.ok(consumeGlide(asEl(afterPane), "q42"))

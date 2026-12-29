@@ -312,6 +312,18 @@ function makeCtx() {
   }
 }
 
+// A review, return or progress effect cannot nudge another quest across a tap.
+for (const name of ["judge", "back", "taken"] as const) {
+  const { target, card } = makeTarget("board", { cardTranslate: "4px 0" })
+  const scene = localImpact({ name, questId: "q1" }, target)!
+  const rec = makeCtx()
+  for (const t of [.2, .35, .47, .56, .67]) {
+    scene.draw({ ctx: rec.ctx, t, big: true, wild: false, clip: makeRect(0, 0, 390, 800) })
+    assert.equal(card.style.translate, "4px 0", `${name} must leave the board card in place`)
+  }
+  scene.cleanup()
+}
+
 // 7. Cleanup restores original inline translate styles and is idempotent.
 {
   const { target, card } = makeTarget("chat", { cardTranslate: "4px 0" })

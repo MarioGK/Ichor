@@ -1010,18 +1010,48 @@ async function runBrowser(chromeBin: string) {
 
   const showFixture = async (mode: typeof modes[number], w: number, h: number, mobile: boolean) => {
     await setViewport(w, h, mobile, "dark")
-    await evalPage(`window.__boardTest.setMode(${JSON.stringify(mode)}, false)`)
+    if (mode === "cleared") {
+      // Sample the actual move from Waiting into Running, before a screenshot
+      // or a pause can hide a card crossing its neighbours and their tap targets.
+      const movement = await evalPage<{ frames: number; crosses: number; shifts: number; blocked: number }>(`new Promise(resolve => {
+        const result = { frames: 0, crosses: 0, shifts: 0, blocked: 0 }
+        let attempts = 0
+        function observe() {
+          const pane = document.querySelector('[data-fixture="cleared"] .gb-panel')
+          const row = pane?.querySelector('.gb-row[data-quest="${byKey.planning!.id}"][data-group="run"]')
+          if (row) {
+            result.frames++
+            const rect = row.getBoundingClientRect()
+            if (row.getAnimations().some(a => a.effect?.getKeyframes().some(f => f.translate))) result.shifts++
+            for (const other of pane.querySelectorAll(".gb-row")) {
+              if (other === row) continue
+              const box = other.getBoundingClientRect()
+              if (Math.min(rect.right, box.right) - Math.max(rect.left, box.left) > 1 &&
+                  Math.min(rect.bottom, box.bottom) - Math.max(rect.top, box.top) > 1) result.crosses++
+            }
+            const button = row.querySelector(".gb-row-main")
+            const box = button.getBoundingClientRect()
+            const edge = pane.getBoundingClientRect()
+            if (box.top >= edge.top && box.bottom <= edge.bottom &&
+              !button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2))) result.blocked++
+          }
+          if (++attempts >= 60 || result.frames >= 20) resolve(result)
+          else requestAnimationFrame(observe)
+        }
+        window.__boardTest.setMode("cleared", false)
+        requestAnimationFrame(observe)
+      })`)
+      console.log(`${w}px resumed quest`, movement)
+      need(movement.frames === 20 && !movement.crosses && !movement.shifts && !movement.blocked,
+        `${w}px resumed quest changed tap targets: ${JSON.stringify(movement)}`)
+    } else await evalPage(`window.__boardTest.setMode(${JSON.stringify(mode)}, false)`)
     await waitFor(`document.querySelector('[data-fixture="${mode}"]')`, mode + " board")
     await evalPage(`(() => {
       const panel = document.querySelector(".gb-panel");
       if (panel) panel.scrollTop = 0;
       document.querySelector('[data-group="all"]')?.click();
     })()`)
-    // useGlide translates the resumed quest between columns, temporarily extending scrollWidth.
-    await waitFor(`document.querySelector('[data-group="all"][aria-pressed="true"]') &&
-      [...document.querySelectorAll(".gb-deck [data-quest]")].every(row =>
-        !row.getAnimations().some(a => a.effect?.getKeyframes().some(frame => frame.translate)))`,
-      mode + " board rows settled")
+    await waitFor(`document.querySelector('[data-group="all"][aria-pressed="true"]')`, mode + " all quests")
     await maybeShot(`board-${mode}-${w}.png`)
   }
   if (captureOnly) {

@@ -1,9 +1,4 @@
-/**
- * Quest board glide & departure capture.
- * Preserves smooth row transitions for unrelated moves, and captures previous
- * visible Running row, real sigil, and sibling geometry keyed by pane and quest
- * (with bounded expiry) so Scene 2 can fly the real sigil without competing transforms.
- */
+/** Capture the departing Running sigil for a confirmed delivery. */
 import { useLayoutEffect, useRef, type RefObject } from "react"
 import { POWER, prefs, reducedMotion } from "../effects/prefs.ts"
 
@@ -18,11 +13,6 @@ export type RectBox = {
   cy: number
 }
 
-export type GlideSibling = {
-  questId: string
-  from: RectBox
-}
-
 export type GlideSnapshot = {
   questId: string
   paneKey: string
@@ -32,7 +22,6 @@ export type GlideSnapshot = {
   sigil: RectBox | null
   /** Real image/SVG data URL captured from the departing Running row, or null. */
   sigilSrc: string | null
-  siblings: GlideSibling[]
   capturedAt: number
   expiresAt: number
 }
@@ -127,15 +116,7 @@ export function measureDeparture(rowEl: HTMLElement) {
   return { row: rowBox, sigil: sigilBox, sigilSrc }
 }
 
-function queryQuestRows(root: HTMLElement): HTMLElement[] {
-  const nodes = root.querySelectorAll<HTMLElement>("[data-quest]:not([data-motion-caption])")
-  return Array.from(nodes)
-}
-
-/**
- * Synchronously captures a departing Running row, its real sigil, and visible
- * sibling positions inside `root` before React commits the move.
- */
+/** Record just this sigil before React commits the move into Done. */
 export function captureGlide(
   root: HTMLElement | null,
   questId: string,
@@ -153,21 +134,12 @@ export function captureGlide(
   const source = measureDeparture(rowEl)
   if (!source) return null
 
-  const siblings: GlideSibling[] = []
-  for (const el of queryQuestRows(root)) {
-    const id = el.dataset.quest
-    if (!id || id === questId) continue
-    const b = toBox(el.getBoundingClientRect())
-    if (b) siblings.push({ questId: id, from: b })
-  }
-
   const snap: GlideSnapshot = {
     questId,
     paneKey,
     fromGroup,
     toGroup,
     ...source,
-    siblings,
     capturedAt: now,
     expiresAt: now + GLIDE_EXPIRY_MS,
   }
@@ -209,82 +181,29 @@ export function clearGlide(root: HTMLElement | null, questId?: string): void {
   }
 }
 
-type Spot = { x: number; y: number }
-const spots = (root: HTMLElement | null) => {
-  const all = new Map<string, Spot>()
-  for (const e of root?.querySelectorAll<HTMLElement>("[data-quest]:not([data-motion-caption])") ?? []) {
-    const r = e.getBoundingClientRect()
-    if (r.height) all.set(e.dataset.quest!, { x: r.left, y: r.top })
-  }
-  return all
-}
-
-/** `groups`: which quest stands in which group now. */
+/**
+ * The board already marks state changes in place. Translating interactive
+ * cards from their old slots would cover the rows now occupying that space.
+ * Only the detached delivery sigil needs its previous coordinates.
+ */
 export function useGlide(root: RefObject<HTMLElement | null>, groups: ReadonlyMap<string, string>) {
   const kept = useRef(groups)
-  const from = useRef<Map<string, Spot> | undefined>(undefined)
-  const deliveries = useRef<Set<string>>(new Set())
-
-  const movedEntries: { id: string; fromGroup: string; toGroup: string }[] = []
-  if (kept.current !== groups) {
-    for (const [id, toGroup] of groups) {
-      const fromGroup = kept.current.get(id)
-      if (fromGroup !== undefined && fromGroup !== toGroup) {
-        movedEntries.push({ id, fromGroup, toGroup })
-      }
+  const captured = useRef<ReadonlyMap<string, string> | undefined>(undefined)
+  if (kept.current !== groups && captured.current !== groups &&
+    typeof document !== "undefined" && !document.hidden && !reducedMotion() && POWER[prefs().strength] > 0) {
+    const deliveries = []
+    for (const [id, group] of groups) {
+      if (group === "done" && kept.current.get(id) === "run") deliveries.push(id)
+      if (deliveries.length > 4) break
     }
-  }
-  const moved = movedEntries.map(x => x.id)
-
-  const canAnimate =
-    movedEntries.length > 0 &&
-    movedEntries.length <= 4 &&
-    !from.current &&
-    typeof document !== "undefined" &&
-    !document.hidden &&
-    !reducedMotion() &&
-    POWER[prefs().strength] > 0
-
-  // While it draws, the page still shows the old places.
-  if (canAnimate) {
-    const el = root.current
-    from.current = spots(el)
-    const nextDeliveries = new Set<string>()
-    for (const entry of movedEntries) {
-      if (entry.fromGroup === "run" && entry.toGroup === "done") {
-        nextDeliveries.add(entry.id)
-        captureGlide(el, entry.id, entry.fromGroup, entry.toGroup)
-      }
+    if (deliveries.length <= 4) {
+      for (const id of deliveries) captureGlide(root.current, id, "run", "done")
     }
-    deliveries.current = nextDeliveries
+    captured.current = groups
   }
 
   useLayoutEffect(() => {
-    const old = from.current
-    const delivered = deliveries.current
-    from.current = undefined
-    deliveries.current = new Set()
     kept.current = groups
-    if (!old) return
-    const now = spots(root.current)
-    for (const id of moved) {
-      // Avoid competing transforms on Running -> Live today deliveries owned by Scene 2.
-      if (delivered.has(id)) continue
-      const a = old.get(id)
-      const b = now.get(id)
-      const el = root.current?.querySelector<HTMLElement>(`[data-quest="${escapeAttr(id)}"]`)
-      if (!a || !b || !el) continue
-      const most = innerHeight * 0.7
-      const y = Math.max(-most, Math.min(most, a.y - b.y))
-      const x = Math.max(-300, Math.min(300, a.x - b.x))
-      if (Math.abs(x) + Math.abs(y) < 4) continue
-      el.animate(
-        [
-          { translate: `${x}px ${y}px`, zIndex: 3, opacity: 0.75 },
-          { translate: "0 0", zIndex: 3, opacity: 1 },
-        ],
-        { duration: 320, easing: "cubic-bezier(.2, .8, .2, 1)" },
-      )
-    }
-  })
+    captured.current = undefined
+  }, [groups])
 }
