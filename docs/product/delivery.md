@@ -10,6 +10,8 @@ A [standing policy](automation.md#standing-policies) cannot approve delivery, ch
 
 ## Build and prove
 
+After delivery, the [Proof tab](../../src/web/game/quest/proof-overview.tsx) labels outstanding checks **unrun**. Recorded results stay visible, and the [summary](../../deploy/tests/delivered-proof-status.ts) only confirms full coverage when every required check has evidence.
+
 For [Q137](https://ichor.mariogk.com/ichor/137), collect the following evidence on the joined revision before release.
 
 1. Regenerate the [handbook](README.md) and require a clean diff. Record commands, exit codes and redacted output for the isolated before-and-after checks, full TypeScript, startup, repository checks and phone audit.

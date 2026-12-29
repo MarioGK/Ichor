@@ -168,10 +168,10 @@ export const RunningPartySummary = memo(function RunningPartySummary({
               ref={etaQuest ? etaRef : undefined}
               className="gb-row-eta"
               data-bound={etaAtMost ? "upper" : undefined}
-              title={etaAtMost ? "Rough upper estimate from past quests, not a promise." : undefined}
+              title={etaAtMost ? "Estimated from past quests. Extra reviews can take longer." : undefined}
             >· {etaShort}</span>
             {etaAtMost && (
-              <span className="gb-row-eta-est" title="Rough upper estimate from past quests, not a promise.">(est.)</span>
+              <span className="gb-row-eta-est" title="Estimated from past quests. Extra reviews can take longer.">(est.)</span>
             )}
           </>
         )}
@@ -224,7 +224,7 @@ export function CardStepLine({
       </ol>
       {!guest && questEta && <EtaLine eta={questEta} />}
       {!guest && questEta?.known && questEta.atMostOnly && (
-        <p className="gb-eta-caveat">Rough upper estimate from past quests, not a promise.</p>
+        <p className="gb-eta-caveat">Estimated from past quests. Extra reviews can take longer.</p>
       )}
     </div>
   )

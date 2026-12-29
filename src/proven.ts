@@ -33,7 +33,7 @@ export function failedProof(p: Proof) {
 }
 
 /** True when Ichor itself verified this proof via a command run or an opened page. */
-function isVerified(p: Proof): boolean {
+export function isVerified(p: Proof): boolean {
   return p.state === "ok" && !failedProof(p) && (
     (!!p.what.run && !!p.now) || (!!p.what.page && typeof p.status === "number")
   )

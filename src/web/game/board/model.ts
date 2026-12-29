@@ -634,7 +634,8 @@ export function buildSummarySentence({
   if (short !== nextLive.short || !SHORT_ETA_RE.test(short)) return ""
   const goal = nextLive.target === "done" ? "done" : "live"
   if (short.startsWith("at most ")) {
-    return `Next ${goal}: est. up to ${short.slice("at most ".length)}.`
+    const event = goal === "live" ? "release" : "completion"
+    return `Next ${event} estimated within ${short.slice("at most ".length)}.`
   }
   return `Next ${goal} in ${short}.`
 }

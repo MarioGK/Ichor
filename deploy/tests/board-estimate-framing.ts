@@ -132,13 +132,13 @@ assert.ok(est?.known && est.atMostOnly && est.short?.startsWith("at most "), `ex
   const amount = est.short!.slice("at most ".length)
   assert.equal(
     buildSummarySentence({ nextLive: telem.nextLive, guest: false }),
-    `Next live: est. up to ${amount}.`,
+    `Next release estimated within ${amount}.`,
     "upper-bound board summary must be framed as an estimate",
   )
   assert.equal((telem.nextLive as { atMostOnly?: boolean }).atMostOnly, true, "nextLive should preserve atMostOnly flag")
   assert.equal(
     buildSummarySentence({ nextLive: { short: "at most 2 h", middle: 120 * M, target: "done", quest: judgingQ }, guest: false }),
-    "Next done: est. up to 2 h.",
+    "Next completion estimated within 2 h.",
     "done upper-bound board summary must also be framed as an estimate",
   )
   assert.equal(
@@ -169,7 +169,7 @@ assert.ok(est?.known && est.atMostOnly && est.short?.startsWith("at most "), `ex
   assert.equal(etaMatch[1]?.trim(), `· ${est.short}`, ".gb-row-eta text must stay exact for /eta/seen observation")
   assert.ok(collapsedHtml.includes('data-bound="upper"'), "upper-only row estimate must mark data-bound=upper")
   assert.ok(collapsedHtml.includes('class="gb-row-eta-est"'), "upper-only row estimate must show compact (est.) qualifier")
-  assert.match(collapsedHtml, /not a promise/i, "upper-only row must explain it is not a promise")
+  assert.match(collapsedHtml, /Extra reviews can take longer/i, "upper-only row must explain it is not a promise")
 
   // Midpoint estimate must NOT add (est.) or data-bound="upper".
   const goingQ: Quest = { ...judgingQ, id: "q-go-115", n: 115, state: "going", pushed: NOW - M }
@@ -207,7 +207,7 @@ assert.ok(est?.known && est.atMostOnly && est.short?.startsWith("at most "), `ex
     now: NOW,
   }))
   assert.ok(openHtml.includes('class="gb-eta-caveat"'), "expanded card must show upper-estimate caveat")
-  assert.match(openHtml, /Rough upper estimate from past quests, not a promise\./, "caveat must be plain and concise")
+  assert.match(openHtml, /Estimated from past quests\. Extra reviews can take longer\./, "caveat must be plain and concise")
 
   const guestHtml = renderToStaticMarkup(createElement(QuestCardView, {
     q: judgingQ,

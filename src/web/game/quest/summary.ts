@@ -1,8 +1,8 @@
-import { clip, failedProof, hasEvidence, provenCount, provenRows } from "../../../proven.ts"
+import { clip, failedProof, hasEvidence, isVerified, provenCount, provenRows } from "../../../proven.ts"
 import { isRecoveryReviewWait, isTechnicalHold, recoveryTaskNumber } from "../../../recovery-hold.ts"
 import { hide } from "../../../secret.ts"
 import { inferStuckCause, lookOnly, say, shownQuestions, type Status } from "../../../status.ts"
-import type { Proof, Quest, Task } from "../../../types.ts"
+import type { Quest, Task } from "../../../types.ts"
 import { cleanGoalText, cleanPlain, hasCodeWords } from "../glance/text.ts"
 import type { QuestGlance } from "../types.ts"
 
@@ -26,12 +26,6 @@ const stages: Partial<Record<Quest["state"], string>> = {
 
 const join = (...parts: string[]) => clip(parts.filter(Boolean).join(" · "), 148)
 
-function isVerifiedCheck(p: Proof): boolean {
-  return p.state === "ok" && !failedProof(p) && (
-    (!!p.what.run && !!p.now) || (!!p.what.page && typeof p.status === "number")
-  )
-}
-
 function evidence(q: Quest, tasks: Task[], retry: boolean, incomplete: boolean) {
   const rows = provenRows(q, tasks)
   // Include independent checks alongside the evidence linked by the Angel.
@@ -43,7 +37,7 @@ function evidence(q: Quest, tasks: Task[], retry: boolean, incomplete: boolean) 
   const pictures = !!q.shots?.length || checks.some(p => p.shot)
   const missing = checks.some(p => !hasEvidence(p))
   const { proven: count } = provenCount(rows)
-  const verifiedChecks = checks.filter(isVerifiedCheck).length
+  const verifiedChecks = checks.filter(isVerified).length
   const pictureOnlyRows = rows.length > 0 && rows.every(r => r.state === "picture")
   const complete = count > 0 && count === rows.length && !bad && !rawPending && !missing && !incomplete && !retry
 

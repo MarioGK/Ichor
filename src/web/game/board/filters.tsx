@@ -146,9 +146,9 @@ export function BoardCommandHead({
           {hasSummary && (telemetry?.nextLive?.atMostOnly ? (
             <Tip
               title="Rough upper estimate"
-              text="Upper bound from past quests (review or repair rounds vary too much for one midpoint). Not a hard deadline or promise."
+              text="Based on past quests. Extra reviews or repairs can extend this estimate."
             >
-              <p className="gb-summary-line">{summaryLine}</p>
+              <span className="gb-summary-line">{summaryLine}</span>
             </Tip>
           ) : (
             <p className="gb-summary-line">{summaryLine}</p>
