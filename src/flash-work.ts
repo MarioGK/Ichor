@@ -1,3 +1,4 @@
+import { isFlash } from "./model-list.ts"
 import { forbiddenPathReason } from "./small.ts"
 import type { Quest, Task } from "./types.ts"
 
@@ -36,15 +37,30 @@ export function textWork(t: Partial<Task>, q: Partial<Quest>): boolean {
   return flashMediaCompatible(t, q)
 }
 
-export function flashWork(t: Partial<Task>, q: Partial<Quest>): boolean {
-  const files = t.files ?? []
+type RoutineTask = Partial<Task> & { retryRun?: boolean; together?: boolean; merge?: unknown; retryMerge?: unknown }
+
+function warmFlashRepair(t: RoutineTask): boolean {
+  return t.role === "repair" && !!t.run && t.retryRun === true && t.together === true
+    && isFlash(t.run.model) && t.tries === 0 && !t.tried?.length
+}
+
+export function plannedRoutineShape(t: RoutineTask, q: Partial<Quest>): boolean {
   if (t.role === "repair") {
-    if (t.tries !== 0 || t.run || t.tried?.length || t.why || (q.round ?? 1) > 2 ||
+    return flashWork({ ...t, tries: 0, run: undefined, tried: undefined, why: undefined, retryRun: undefined, together: undefined }, q)
+  }
+  return flashWork({ ...t, why: undefined }, q)
+}
+
+export function flashWork(t: RoutineTask, q: Partial<Quest>): boolean {
+  const files = t.files ?? []
+  const warmFlash = warmFlashRepair(t)
+  if (t.role === "repair") {
+    if (t.tries !== 0 || t.tried?.length || (!warmFlash && (t.run || t.why)) || (q.round ?? 1) > 2 ||
         !files.length || files.length > 2 || files.some(f => !t.brief?.includes(f)) ||
         !textWork({ ...t, role: "builder" }, q)) return false
   } else if (!textWork(t, q)) return false
   if (files.length > 4 || !files.every(safeFlashPath)) return false
-  const work = fold([t.title, t.brief, t.done_means].join("\n"))
+  const work = fold([t.title, t.brief, t.done_means, ...(warmFlash ? [t.why] : [])].join("\n"))
   const checked = t.role === "scout" && !files.length ? work.replace(/\bmerge suggestions that are the same\b/gi, "") : work
   if (broad.test(checked) || broadPt.test(checked) || difficult.test(checked) || difficultPt.test(checked)) return false
   const scope = fold([t.title, t.brief].join(" ")).trim()

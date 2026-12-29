@@ -17,7 +17,7 @@ import type { Project, Quest, Task } from "./types.ts"
 
 type TaskRoute = Pick<Task, "rule" | "stands" | "modelSource" | "modelWhy"> & { model: string; exactParty?: true }
 
-export function routeTask(p: Project, t: Partial<Task> & Preference, q: Partial<Quest> = {}, pool?: PartyPool): TaskRoute | Wait {
+export function routeTask(p: Project, t: Partial<Task> & Preference, q: Partial<Quest> = {}, pool?: PartyPool, skip?: ReadonlySet<string>): TaskRoute | Wait {
   if (p.partyOrder === "configured") return configuredPartyRoute(p, t, q)
   const own = q.own?.party
   const paths = [...new Set([...(q.files ?? []), ...(t.files ?? [])])]
@@ -43,8 +43,8 @@ export function routeTask(p: Project, t: Partial<Task> & Preference, q: Partial<
   const savedFlash = isFlash(p.models.party)
   const instead = q.instead?.party ?? t.limitAlternative
   const adaptive = !q.small && !own && !id && !instead && p.fallback === "auto"
-  const choice = adaptive ? automaticParty(p, task, routine, pool) : undefined
-  const proxy = !adaptive && !own && !id && !savedFlash && routine(FLASH_ANGEL) ? allow(p, "party", FLASH_ANGEL) : undefined
+  const choice = adaptive ? automaticParty(p, task, q, routine, pool, skip) : undefined
+  const proxy = !adaptive && p.fallback === "auto" && !own && !id && !savedFlash && routine(FLASH_ANGEL) ? allow(p, "party", FLASH_ANGEL) : undefined
   const selected = own || everyday || planned || choice?.model || (proxy && eligible(proxy) ? proxy : undefined)
   let wanted = selected || p.models.party
   const routineFlash = isFlash(wanted) && routine(wanted)

@@ -1,6 +1,6 @@
 import { FILES_MOST, PARTS_MOST } from "../campaign.ts"
 import { cleanPath, touches } from "../leaders.ts"
-import { partyPool } from "../party-schedule.ts"
+import { isLightModel, partyPool } from "../party-schedule.ts"
 import { agentsFitOn } from "../servers.ts"
 import { get } from "../store.ts"
 import { supportsTask } from "../task-dispatch.ts"
@@ -13,9 +13,14 @@ type Part = Pick<Task, "n" | "role" | "files" | "after">
 
 export function fitsParallelPlan(parts: readonly Part[], slots: number): boolean {
   if (parts.length <= PARTS_MOST || parts.length > FILES_MOST || slots < 1) return false
+  if (!parts.some(part => part.role === "builder")) return false
   const owned: string[] = []
   for (const part of parts) {
-    if (part.role !== "builder" || !part.files?.length) return false
+    if (part.role === "scout") {
+      if (part.files?.length) return false
+      continue
+    }
+    if ((part.role !== "builder" && part.role !== "tester") || !part.files?.length) return false
     if (part.files.some(raw => /[\*?\[\]\x00-\x1f]/.test(raw))) return false
     const paths = new Set(part.files.map(cleanPath))
     if ([...paths].some(path => !path || path.split("/").some(piece => piece === "." || piece === "..")
@@ -38,7 +43,7 @@ export function ownerPlanFitsWorkers(p: Project, q: Quest, parts: readonly (Part
   if (!fitsParallelPlan(parts, parts.length)) return false
 
   const parents = new Set(parts.flatMap(part => part.after))
-  const pool = partyPool(p)
+  const pool = partyPool(p, parts)
   const { workers } = pool
   const slots = new Map<string, number>()
   for (const worker of workers) {
@@ -48,16 +53,27 @@ export function ownerPlanFitsWorkers(p: Project, q: Quest, parts: readonly (Part
   }
   const options: string[][] = []
   const compatible = new Map<string, string[]>()
-  for (const part of parts) {
-    const route = routeTask(p, part, q, pool)
-    if ("wait" in route) return false
-    const exact = p.partyOrder === "configured" || route.exactParty
-    const key = exact ? "exact:" + route.model : route.model
+  const autoLight = !q.small && !q.own?.party && !q.instead?.party && p.fallback === "auto" && p.partyOrder !== "configured"
+  const workerIdsFor = (model: string, exact: boolean) => {
+    const key = exact ? "exact:" + model : model
     let ids = compatible.get(key)
     if (!ids) {
       const supports = exact ? pool.exact : supportsTask
-      ids = workers.filter(s => supports(s, route.model)).map(s => s.id)
+      ids = workers.filter(s => supports(s, model)).map(s => s.id)
       compatible.set(key, ids)
+    }
+    return ids
+  }
+  for (const part of parts) {
+    const route = routeTask(p, part, q, pool)
+    if ("wait" in route) return false
+    const exact = p.partyOrder === "configured" || !!route.exactParty
+    let ids = workerIdsFor(route.model, exact)
+    if (autoLight && !part.rule && route.modelSource === "automatic" && isLightModel(route.model)) {
+      const alt = routeTask(p, part, q, pool, new Set([route.model]))
+      if (!("wait" in alt) && alt.model !== route.model && isLightModel(alt.model)) {
+        ids = [...new Set([...ids, ...workerIdsFor(alt.model, !!alt.exactParty)])]
+      }
     }
     const waves = part.after.length ? ["2:"] : parents.has(part.n) ? ["1:"] : ["1:", "2:"]
     options.push(waves.flatMap(wave => ids.map(id => wave + id)))

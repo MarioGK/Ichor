@@ -28,7 +28,7 @@ import * as prompts from "../prompts.ts"
 import { leftBehind } from "../behind.ts"
 import { whyHere } from "../spread.ts"
 import { angelHost } from "../server-role.ts"
-import { claimWorker, run, takes, type Ran } from "../servers.ts"
+import { claimWorker, PRIORITY_WAIT, run, takes, type Ran } from "../servers.ts"
 import { refuseProvider } from "../project-providers.ts"
 import { eligibleBuilder, queueBuilder } from "./builder-dispatch.ts"
 import { angelPlace, reviewServer } from "./angel-place.ts"
@@ -39,7 +39,8 @@ import type { Project, Quest, Run, Server, Task, Tier, Went } from "../types.ts"
 import { limitModelOf, withEffort } from "../small.ts"
 import { splitModel } from "../model-list.ts"
 import { exactPartyServer } from "../party-order-route.ts"
-import { supportsTask } from "../task-dispatch.ts"
+import { isLightModel } from "../party-schedule.ts"
+import { chosenFields, supportsTask } from "../task-dispatch.ts"
 import { readyVoiceNotes } from "../task-routing-media.ts"
 import { routeSeraph } from "../seraph-routing.ts"
 import { routeAngel, routeTask } from "../task-routing.ts"
@@ -379,8 +380,8 @@ export const pickFor = (p: Project, tier: Tier, q?: Quest, wanted?: string, inst
 
 export const builtWith = (quest: string) => [...new Set(all("task").filter(t => t.quest === quest && t.role !== "scout" && t.run?.model).map(t => splitModel(t.run!.model).key))]
 
-export const dispatchTask = (p: Project, t: Partial<KeptTask> & Pick<Task, "title" | "brief">, q: Quest) =>
-  routeTask(p, t, q)
+export const dispatchTask = (p: Project, t: Partial<KeptTask> & Pick<Task, "title" | "brief">, q: Quest, skip?: ReadonlySet<string>) =>
+  routeTask(p, t, q, undefined, skip)
 
 export function limitReason(p: Project, q: Quest, tier: "leader" | "judge", model: string) {
   const selected = q.own?.[tier] || p.models[tier]
@@ -390,8 +391,8 @@ export function limitReason(p: Project, q: Quest, tier: "leader" | "judge", mode
     ? adaptiveReason(p, tier, selected, model) : undefined
 }
 
-export const decisionFor = (p: Project, q: Quest, t: KeptTask) =>
-  t.merge ? pickFor(p, "leader", q) : dispatchTask(p, t, q)
+export const decisionFor = (p: Project, q: Quest, t: KeptTask, skip?: ReadonlySet<string>) =>
+  t.merge ? pickFor(p, "leader", q) : dispatchTask(p, t, q, skip)
 
 export async function bringHistory(s: Server, q: Quest): Promise<string> {
   const quests = all("quest").filter(o => o.project === q.project)
@@ -443,16 +444,17 @@ async function placeAgent(p: Project, tier: Tier, quest: string | undefined, x: 
     stuck(q, scoutsOnly, "plans")
     return { wait: scoutsOnly }
   }
-  const decide = (skip?: ReadonlySet<string>, reload = false, held = false): { model: string; exactParty?: true } | Wait => {
+  let activeFields = x.fields
+  const decide = (skip?: ReadonlySet<string>, reload = false, held = false): ({ model: string; exactParty?: true; modelSource?: Task["modelSource"]; modelWhy?: string; rule?: Task["rule"]; stands?: Task["stands"] }) | Wait => {
     const project = reload ? (get("project", p.id) ?? p) : p
     const now = q && fresh(q)
     if (x.task) {
       const task = get("task", x.task.id) as KeptTask | undefined
       if (now?.project !== p.id || !task || !eligibleBuilder(now, task)) return { wait: "The task changed." }
-      const choice = decisionFor(project, now, task)
-      if (!task.merge && !("wait" in choice) && x.fields &&
+      const choice = decisionFor(project, now, task, skip)
+      if (!task.merge && !("wait" in choice) && activeFields &&
           (project.partyOrder === "configured" || p.partyOrder === "configured" || "exactParty" in choice) &&
-          ("modelWhy" in choice ? choice.modelWhy : undefined) !== x.fields.modelWhy)
+          ("modelWhy" in choice ? choice.modelWhy : undefined) !== activeFields.modelWhy)
         return { wait: "The Party selection changed. Choosing again." }
       return choice
     }
@@ -482,24 +484,47 @@ async function placeAgent(p: Project, tier: Tier, quest: string | undefined, x: 
       let prepared: Promise<string | Wait> | undefined
       if (prepare) x = { ...x, prepare: () => prepared ??= prepare() }
       const exclude = new Set<string>()
+      const skipModels = new Set<string>()
+      let firstRoomWait: Wait | undefined
       let selected = x.task ? x.model : undefined
       for (;;) {
         const project = get("project", p.id)
         if (!project || !slot.unchanged() || slot.pending()) return { wait: "The assignment changed." }
-        const m = decide(undefined, true)
-        if ("wait" in m) return m
+        const activeSkip = skipModels.size ? skipModels : undefined
+        const m = decide(activeSkip, true)
+        if ("wait" in m) return firstRoomWait ?? m
         selected ??= m.model
         if (m.model !== selected) return { wait: "The model changed. Choosing again." }
         const runModel = x.effort ? withEffort(m.model, x.effort) : m.model
         const accepts = m.exactParty ? exactPartyServer : supports
         const seat = claimWorker(project, quest, runModel, sv => accepts(sv, runModel), x.title, exclude)
         if ("full" in seat) {
-          return { wait: seat.none ? noServer(m.model) : seat.full, ...(seat.cause && { cause: seat.cause }), ...(seat.cause === "owner" && { owner: true }) }
+          const waitRes: Wait = { wait: seat.none ? noServer(m.model) : seat.full, ...(seat.cause && { cause: seat.cause }), ...(seat.cause === "owner" && { owner: true }) }
+          const canLightOverflow = !exclude.size && !!x.task && !x.task.merge && !q.small && !q.own?.party && !q.instead?.party
+            && !x.task.rule && project.fallback === "auto" && project.partyOrder !== "configured"
+            && seat.cause === "room" && !seat.none && seat.full !== PRIORITY_WAIT
+            && isLightModel(m.model) && !skipModels.has(m.model)
+          if (canLightOverflow) {
+            firstRoomWait ??= waitRes
+            skipModels.add(m.model)
+            const prevFields = activeFields
+            activeFields = undefined
+            const alt = decide(skipModels, true)
+            if (!("wait" in alt) && alt.model !== m.model && isLightModel(alt.model) && !skipModels.has(alt.model)) {
+              selected = alt.model
+              activeFields = chosenFields(alt)
+              continue
+            }
+            activeFields = prevFields
+            return firstRoomWait
+          }
+          return firstRoomWait ?? waitRes
         }
         if (!exclude.size) commit?.()
         exclude.add(seat.server.id)
         try {
-          return await launch(project, tier, quest, x, m.model, runModel, seat.server, seat.release, () => decide(undefined, true), accepts, slot)
+          const launchOpts = activeFields !== x.fields ? { ...x, fields: activeFields } : x
+          return await launch(project, tier, quest, launchOpts, m.model, runModel, seat.server, seat.release, () => decide(skipModels.size ? skipModels : undefined, true), accepts, slot)
         } catch (e) {
           if (!(e instanceof t3.WorkerStartRefused)) throw e
           x.onIntent?.()
