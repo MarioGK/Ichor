@@ -39,6 +39,7 @@ import { limitModelOf, withEffort } from "../small.ts"
 import { splitModel } from "../model-list.ts"
 import { exactPartyServer } from "../party-order-route.ts"
 import { supportsTask } from "../task-dispatch.ts"
+import { readyVoiceNotes } from "../task-routing-media.ts"
 import { routeAngel, routeTask } from "../task-routing.ts"
 import { scoutsOnly } from "../review-only.ts"
 import { TRIES, type Kept, type KeptTask, type KeptRun, message, hash, clean, fresh } from "./kept.ts"
@@ -334,12 +335,21 @@ export async function bring(s: Server | undefined, ids: string[] | undefined, pr
 }
 
 /** Puts files on a server and routes audio files as sound or words for the target model. */
-export async function bringWithSound(s: Server | undefined, ids: string[] | undefined, opts: BringSoundOptions) {
+export async function bringWithSound(s: Server | undefined, ids: string[] | undefined, opts: BringSoundOptions & { party?: boolean }) {
   // Use only a current probe for this exact destination. Only the owner's hearing order may run a probe.
   const model = receivingModel(s, opts.model)
   const project = opts.project && get("project", opts.project)
   const audio = !!project && voiceDeliveryFor(project, model) === "audio"
-  const route = { ...opts, model, forceWords: audio ? false : opts.forceWords }
+  const textOnly = opts.party && isFlash(model) && !!ids?.length
+  const route = { ...opts, model, forceWords: audio ? false : opts.forceWords, completeSources: textOnly || opts.completeSources }
+  // These tasks were admitted on the strength of transcripts alone. Never let
+  // a probe switch them to audio or a late edit send stale or missing words.
+  const notes = textOnly && ids?.map(id => get("media", id))
+  if (notes) {
+    if (!project || !readyVoiceNotes(project, ids, model))
+      throw new TranscriptUnavailable("Flash needs complete voice transcripts. Check the attachments or choose another Party model.")
+    return prepare(undefined)
+  }
   const heard = s && model && getHearing(s.id, model)
   if (!s || !model || !heard || heard.real !== "heard" || !heard.at || !Number.isFinite(heard.at) || heard.at > Date.now() || needsTry(s.id, model)) {
     return prepare(undefined)
@@ -356,6 +366,8 @@ export async function bringWithSound(s: Server | undefined, ids: string[] | unde
         || voiceDeliveryFor(latest, model) !== voiceDeliveryFor(project, model)) {
         throw new AudioUnavailable("The voice delivery settings changed while the files were being prepared.")
       }
+      if (notes && ids?.some((id, i) => get("media", id) !== notes[i]))
+        throw new TranscriptUnavailable("The voice notes changed while their transcripts were being prepared. Try again.")
       if (result.audioRequired && s) {
         const record = getHearing(s.id, model)
         if (record?.real !== "heard" || !record.at || !Number.isFinite(record.at) || record.at > Date.now() || needsTry(s.id, model))
@@ -367,9 +379,10 @@ export async function bringWithSound(s: Server | undefined, ids: string[] | unde
 }
 
 /** Build both transport forms from the same guarded answer or steering message. */
-export async function voiceTurn(r: Run, project: string, ids: string[] | undefined, format: (files: string) => string, forceWords?: boolean): Promise<TellPayload> {
+export async function voiceTurn(r: Run, project: string, ids: string[] | undefined, format: (files: string) => string,
+  options: { forceWords?: boolean; party?: boolean } = {}): Promise<TellPayload> {
   if (!ids?.length) return format("")
-  const brought = await bringWithSound(serverOf(r), ids, { project, model: r.model, noteText: format(""), forceWords })
+  const brought = await bringWithSound(serverOf(r), ids, { project, model: r.model, noteText: format(""), ...options })
   brought.validate()
   return {
     text: format(brought.text),
@@ -561,7 +574,7 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
     // Quest history can be shortened or omitted in an agent prompt. Only suppress
     // a transcript if the actual prompt already carries the complete words.
     const brought = x.media?.length
-      ? await bringWithSound(s, x.media, { project: p.id, model: runModel, noteText: x.noteText && prompt("").includes(x.noteText) ? x.noteText : undefined, forceWords: x.forceWords })
+      ? await bringWithSound(s, x.media, { project: p.id, model: runModel, party: tier === "party", noteText: x.noteText && prompt("").includes(x.noteText) ? x.noteText : undefined, forceWords: x.forceWords })
       : undefined
     const files = brought ? brought.text : ""
     const extra = await x.extra?.(s)

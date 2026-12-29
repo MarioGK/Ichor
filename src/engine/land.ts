@@ -1,5 +1,7 @@
 /** Step 5: onto main, and told to the chat. */
 import type { QuestDecision } from "../quest-decision.ts"
+import { releaseAttempts, releaseGroup } from "./release-order.ts"
+import { failBackoffMs } from "../waits.ts"
 import { recordEtaReceipt } from "../eta-release.ts"
 import { bodyRef } from "../report-preview.ts"
 import type { After } from "../after.ts"
@@ -83,7 +85,7 @@ export function landed(p: Project, group: Kept[], commit?: string, base?: string
     const now = fresh(q)
     if (!now || now.state === "delivered" || now.state === "going") continue
     goingState.delete(now.id)
-    on.push(writeQuest(now, { state: "going", landing: undefined, commit: commit ?? now.commit, ...(base && { base, tip: q.tip ?? now.tip ?? now.commit }), ...(now.small && base && { onto: base }), before: undefined, behind: undefined, behindStuck: undefined, behindOwner: undefined, behindStopped: undefined, short: undefined, moved: undefined, alone: undefined, clash: undefined, turn: undefined, ride: undefined, noRide: undefined, pushed: Date.now(), why: undefined, train: trains.get(now.n) ?? now.train }, ...closeWait(now)))
+    on.push(writeQuest(now, { state: "going", releaseTurn: undefined, landing: undefined, commit: commit ?? now.commit, ...(base && { base, tip: q.tip ?? now.tip ?? now.commit }), ...(now.small && base && { onto: base }), before: undefined, behind: undefined, behindStuck: undefined, behindOwner: undefined, behindStopped: undefined, short: undefined, moved: undefined, alone: undefined, clash: undefined, turn: undefined, ride: undefined, noRide: undefined, pushed: Date.now(), why: undefined, train: trains.get(now.n) ?? now.train }, ...closeWait(now)))
   }
   for (const q of on) markMainMoved(proj, q)
   const last = commit ?? on.at(-1)?.commit
@@ -152,6 +154,7 @@ async function landMultiRepoQuest(p: Project, q: Kept) {
         if (!shop) { landWaits.set(p.id, Date.now()); wait(fresh(q), shopWait(p)); return }
         landWaits.delete(p.id)
         try {
+          move(cur, { why: undefined }, ...closeWait(cur), { what: "step", step: "test", server: shop.server.id })
           const proofs = await proveAll(p, shop.server, [cur], item.joined, same, true, item.repo)
           if (!same(q)) return
           if ("wait" in proofs) { wait(fresh(q), proofs); return }
@@ -217,14 +220,42 @@ echo @refused; exit 9`, { COMMIT: item.joined.head, BASE: item.joined.main }, fa
   landed(p, [done], pst.commit ?? done.commit, pst.base)
 }
 
-export async function land(p: Project) {
-  const ready = (all("quest") as Kept[]).filter(q => q.project === p.id && q.state === "pushing" && !q.reviewOnly && !!q.commit).sort((a, b) => a.n - b.n)
+export async function land(p: Project, scheduled = false) {
+  const ready = (all("quest") as Kept[]).filter(q => q.project === p.id && q.state === "pushing" && !q.reviewOnly && !!q.commit)
   if (!ready.length) return void landWaits.delete(p.id)
-  const multi = ready.find(q => isMultiRepoQuest(p, tasksOf(q), q))
-  if (multi) return landMultiRepoQuest(p, multi)
-  const easy = ready.filter(q => !q.alone)
-  const smallReady = easy.filter(q => q.small)
-  const group = (smallReady.length ? smallReady : easy.length ? easy : ready.slice(0, 1)).slice(0, TOGETHER_MOST)
+  const multi = (q: Kept) => isMultiRepoQuest(p, tasksOf(q), q)
+  const group = releaseGroup(ready, multi, TOGETHER_MOST)
+  if (!group.length) return void landWaits.delete(p.id)
+  const turns = releaseAttempts(ready, group)
+  for (const [i, q] of group.entries()) move(q, { releaseTurn: turns[i] })
+  const current = (q: Kept, i: number) => {
+    const cur = fresh(q)
+    return cur && cur.state === "pushing" && cur.commit === q.commit && cur.releaseTurn?.at === turns[i]!.at ? cur : undefined
+  }
+  try {
+    if (multi(group[0]!)) await landMultiRepoQuest(p, group[0]!)
+    else await landGroup(p, group)
+    for (const [i, q] of group.entries()) {
+      const cur = current(q, i)
+      if (cur?.releaseTurn?.errors) move(cur, { releaseTurn: { ...cur.releaseTurn, errors: undefined } })
+    }
+  } catch (e) {
+    if (!scheduled) throw e
+    landWaits.delete(p.id)
+    // A broken secondary repository cannot consume another batch's retries.
+    const why = message(e)
+    for (const [i, q] of group.entries()) {
+      const cur = current(q, i)
+      if (!cur) continue
+      const turn = turns[i]!, errors = (turn.errors ?? 0) + 1
+      console.error("release.failed", { project: p.id, n: q.n, errors, stage: "join-or-check" })
+      if (errors >= 6) stuck(cur, why, "error")
+      else wait(move(cur, { releaseTurn: { ...turn, errors, until: Date.now() + failBackoffMs(errors) } }), why)
+    }
+  }
+}
+
+async function landGroup(p: Project, group: Kept[]) {
   const ichor = needsIchorTypecheck(p)
   // A different passenger or a replacement tip invalidates the candidate, even when the count is unchanged.
   const train = (q: Kept) => JSON.stringify(riding(q).map(o => [o.id, o.commit, o.passed, o.tip]))
@@ -266,6 +297,9 @@ export async function land(p: Project) {
   const there = group.filter(q => j.there.includes(q.n))
   if (there.length) await reconcile(there, undefined, j.released)
   for (const q of group) if (j.clash.has(q.n) && same(q)) clashed(p, q, j)
+  // A clean tip can conflict only with another member of this batch. Give
+  // it its own turn even if the competing release is interrupted again.
+  for (const q of group) if (j.later.includes(q.n) && same(q)) move(q, { alone: true })
   const inside = group.filter(q => j.in.includes(q.n))
   if (!inside.length || !inside.every(same)) return
   const checked = (q: Kept) => q.tested?.tree === j.tree && q.tested.commit === j.head && q.tested.base === j.main &&
@@ -477,10 +511,7 @@ export function landTick(p: Project) {
   if (ahead) { for (const q of some) wait(q, { wait: `Quest ${ahead.n} goes live first. Then it is this one's turn.`, cause: "quest" }); return }
   for (const q of some) if (!q.commit) move(q, { state: "judging", judge: undefined })
   if (landWaits.has(p.id) && !shopFree(p)) return
-  once(`land ${p.id}`, () => land(p), (why, n) => {
-    landWaits.delete(p.id)
-    for (const q of some) if (fresh(q)?.state === "pushing") { if (n < 6) wait(fresh(q), why); else stuck(fresh(q)!, why, "error") }
-  })
+  once(`land ${p.id}`, () => land(p, true), () => { landWaits.delete(p.id) })
 }
 
 /**

@@ -21,6 +21,7 @@ import { orderProofs } from "./proof-order.ts"
 import { worker } from "./server-role.ts"
 import { hide } from "./secret.ts"
 import { compilerFits } from "./compiler-capacity.ts"
+import { buildBudget, buildScope, plannedBuild, startupLock, type Build } from "./proof-build.ts"
 import { measured } from "./startup-memory.ts"
 import { compilerHeadroom, run, takes } from "./servers.ts"
 import { ProofQueue } from "./proof-queue.ts"
@@ -100,7 +101,7 @@ function repoId(projectId: string): string {
 const GIT_AUTH = /permission denied|authentication failed|could not read username|repository not found/i
 
 // The commands running side by side on a server, bounded by perServer(id).
-type CompilerHold = { started: number; freeGb: number; totalGb: number }
+type CompilerHold = { started: number; freeGb: number; totalGb: number; build: Build; cpus: number }
 type ServerSlot = { active: number; compiling: Set<CompilerHold>; queue: ProofQueue<CompilerHold> }
 const serverSlots = new Map<string, ServerSlot>()
 
@@ -129,15 +130,20 @@ function lookForRoom() {
 }
 
 /** No await between reading the worker, charging it and waking the caller. */
-function reserveCompiler(id: string, slot: ServerSlot): CompilerHold | undefined {
+function reserveCompiler(id: string, slot: ServerSlot, build: Build): CompilerHold | undefined {
   const server = get("server", id)
   if (!server?.load || (slot.compiling.size > 0 && isSmallRented(server))) return
   const headroom = compilerHeadroom(server)
   if (headroom === undefined) return
   const started = Date.now(), { load } = server
-  const settled = Array.from(slot.compiling).filter(h => h.totalGb === load.totalGb && measured(id, load, h.started, started))
+  const budget = buildBudget(load, !!server.rented)
+  const active = Array.from(slot.compiling)
+  if (build === "bryta-startup" && active.some(h => h.build === build)) return
+  if (slot.compiling.size >= budget.concurrent &&
+      (build !== "independent" || active.some(h => h.build !== "independent"))) return
+  const settled = active.filter(h => h.totalGb === load.totalGb && measured(id, load, h.started, started))
   if (!compilerFits(headroom, load.freeGb, slot.compiling.size, settled.map(h => h.freeGb))) return
-  const hold = { started, freeGb: load.freeGb, totalGb: load.totalGb }
+  const hold = { started, freeGb: load.freeGb, totalGb: load.totalGb, build, cpus: budget.cpus }
   slot.compiling.add(hold)
   return hold
 }
@@ -152,7 +158,7 @@ function syncQueue(id: string, slot: ServerSlot) {
 }
 
 function startQueued(id: string, slot: ServerSlot) {
-  const next = slot.queue.shift(slot.compiling.size > 0, () => reserveCompiler(id, slot))
+  const next = slot.queue.shift(slot.compiling.size > 0)
   if (!next) return false
   slot.active++
   syncQueue(id, slot)
@@ -167,12 +173,13 @@ function drainServerSlot(id: string, slot: ServerSlot) {
   syncQueue(id, slot)
 }
 
-async function withServerSlot(id: string, fn: () => Promise<RunResult>, free: boolean, compiler: boolean): Promise<RunResult> {
-  if (free && !compiler) return await fn()
+async function withServerSlot(id: string, fn: (hold?: CompilerHold) => Promise<RunResult>, free: boolean, build?: Build): Promise<RunResult> {
+  if (free && !build) return await fn()
   const slot: ServerSlot = serverSlots.get(id) ?? { active: 0, compiling: new Set(), queue: new ProofQueue<CompilerHold>() }
   serverSlots.set(id, slot)
   let hold: CompilerHold | undefined
-  if (!slot.queue.length && slot.active < perServer(id) && (!compiler || (hold = reserveCompiler(id, slot)))) {
+  const reserve = build && (() => reserveCompiler(id, slot, build))
+  if (!slot.queue.length && slot.active < perServer(id) && (!reserve || (hold = reserve()))) {
     slot.active++
   } else {
     const admitted = await new Promise<boolean>(resolve => {
@@ -181,8 +188,8 @@ async function withServerSlot(id: string, fn: () => Promise<RunResult>, free: bo
         if (timeout) clearTimeout(timeout)
         hold = reservation
         resolve(true)
-      }, compiler)
-      if (compiler) timeout = setTimeout(() => {
+      }, reserve)
+      if (reserve) timeout = setTimeout(() => {
         if (!cancel()) return
         drainServerSlot(id, slot)
         resolve(false)
@@ -193,7 +200,7 @@ async function withServerSlot(id: string, fn: () => Promise<RunResult>, free: bo
     if (!admitted) return { wait: WAIT_SHOP, cause: "room" }
   }
   try {
-    return await fn()
+    return await fn(hold)
   } finally {
     slot.active--
     if (hold) slot.compiling.delete(hold)
@@ -656,6 +663,7 @@ cleanup() {
   rm -f -- "\${out:-}" "\${rcf:-}" "\${hf:-}" "\${tf:-}" "\${tf2:-}" 2>/dev/null || true
 }
 trap cleanup EXIT
+${startupLock}
 
 checkout() {
   if [ -z "$COMPARISON_MAIN" ]; then
@@ -701,14 +709,12 @@ if command -v mise >/dev/null 2>&1; then
 fi
 # A /tmp of its own: every start of bun or node reads the folders above it, and a /tmp with 58,000 left-overs made that take up to 50 seconds
 # instead of 0.3 (gamma, 25 December 2026). It also goes away with the job.
-# Somebody waits for this, so it goes before what else runs on the server.
 # Bash alone expands the command and its pipeline status trap. Older systemd
 # versions without literal arguments fall back to normal scheduling.
-fast=(systemd-run --user --scope -q --expand-environment=no -p CPUWeight=5000)
-if ! "\${fast[@]}" true >/dev/null 2>&1; then fast=(); fi
-own() { "\${fast[@]}" "$@"; }
+${buildScope}
+own() { "\${scope[@]}" "$@"; }
 if [[ "$root" != /tmp/* ]] && td=$(mktemp -d "$root/tmp-$$-XXXXXX") && unshare --user --map-current-user --keep-caps --mount bash -c 'mount --bind "$0" /tmp' "$td" 2>/dev/null; then
-  own() { "\${fast[@]}" unshare --user --map-current-user --keep-caps --mount bash -c 'mount --bind "$0" /tmp && exec "$@"' "$td" "$@"; }
+  own() { "\${scope[@]}" unshare --user --map-current-user --keep-caps --mount bash -c 'mount --bind "$0" /tmp && exec "$@"' "$td" "$@"; }
 fi
 packages() {
   [ -f package.json ] && [ ! -e node_modules ] || return 0
@@ -1144,13 +1150,18 @@ async function executeRun(
   beside = false,
   repo?: string | WorkspaceRepo,
 ): Promise<RunResult> {
-  return withServerSlot(server.id, async () => {
+  // Explicit standalone runners have no fleet telemetry. Every held workshop
+  // and every independent compiler shares the registered worker's budget.
+  const build = spec.coverage ? "independent" : server.load || get("server", server.id) ? plannedBuild(spec.cmd) : undefined
+  return withServerSlot(server.id, async hold => {
     const target = repoTarget(p, repo)
     const env: Record<string, string> = {
       ID: repoId(target.id),
       ROLE: spec.role,
       COMPARISON_MAIN: spec.comparisonMain ?? "",
       MAIN_BRANCH: target.branch,
+      ...((hold?.build === "dotnet" || hold?.build === "bryta-startup") && { ICHOR_BUILD_CPUS: String(hold.cpus) }),
+      ...(hold?.build === "bryta-startup" && { ICHOR_BRYTA_STARTUP: "1" }),
       ...(spec.coverage && { COVERAGE: spec.coverage, EXPECTED_TREE: spec.tree, FILES: "", NODE_OPTIONS: "--max-old-space-size=4096" }),
       CHECKOUT: spec.checkout,
       NEW_COMMIT: spec.newCommit,
@@ -1175,7 +1186,7 @@ async function executeRun(
     if (spec.afterAttempt && (!r.ok || ("lost" in r && r.lost) || afterTree(r.out, spec.key, spec.checkout) !== spec.tree))
       return { wait: "Waiting for the worker's post-release result.", cause: "room" }
     return parseAnswer(server, p, spec, r)
-  }, job === "light" && !spec.coverage, !!spec.coverage)
+  }, job === "light", build)
 }
 
 async function parseAnswer(server: Server, p: Project, spec: RunSpec, r: Awaited<ReturnType<typeof run>>): Promise<RunResult> {

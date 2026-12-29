@@ -1,0 +1,43 @@
+import type { Load } from "./types.ts"
+
+export type Build = "independent" | "typescript" | "dotnet" | "bryta-startup" | "phone"
+
+/** Scheduling hints only. Keep the original program, result and proof key intact. */
+export function plannedBuild(command: string): Build | undefined {
+  // This script compiles the host and opens 127.0.0.1:5188 in each checkout.
+  if (/\bbryta-debugging\/scripts\/host-startup\.sh\b/.test(command)) return "bryta-startup"
+  if (/(?:^|[\s/;&|("'=])dotnet\s+(?:build|run|test|publish|msbuild|pack|watch)\b/i.test(command)) return "dotnet"
+  if (/(?:^|[\s/;&|("'=])(?:tsc|tsgo)(?:\.js)?(?:\s|$|[;&|)"'])/.test(command)) return "typescript"
+  if (/(?:^|[\s/;&|("'])bun\s+(?:(?:run\s+)?phone|(?:\.\/)?deploy\/phone\.ts)(?:\s|$|[;&|)"'])/.test(command)) return "phone"
+}
+
+/** Base parallelism on three quarters of the idle cores on a shared worker.
+ * A single .NET build still gets up to a tenth of the host when busy. A
+ * single-core quota can exceed the entire proof timeout on large projects. */
+export function buildBudget(load: Load, rented: boolean) {
+  const spare = Math.max(1, Math.floor((load.cores - load.load1) * (rented ? 1 : 0.75)))
+  // Bryta's build wrapper normally sees up to eight CPUs per checkout.
+  const minimum = Math.floor(load.cores / 10)
+  return { concurrent: Math.max(1, Math.floor(spare / 8)), cpus: Math.min(8, Math.max(minimum, spare)) }
+}
+
+/** A proof process can survive an Ichor restart and still own the fixed port.
+ * Let its checkout finish. A busy port is no evidence of a failed check. */
+export const startupLock = `if [ "\${ICHOR_BRYTA_STARTUP:-}" = 1 ]; then
+  exec 6>"$shop/bryta-startup.lock"
+  flock -n 6 || { echo @busy; exit 0; }
+fi`
+
+/** A separate process group can include the compiler, MSBuild and its
+ * children. Constrain the group as well as the runtime's own parallelism.
+ * An operator's lower limit survives, including on workers without systemd. */
+export const buildScope = `scope=(systemd-run --user --scope -q --expand-environment=no)
+if [[ "\${ICHOR_BUILD_CPUS:-}" =~ ^[1-8]$ ]]; then
+  count="$ICHOR_BUILD_CPUS"
+  for cap in "\${DOTNET_PROCESSOR_COUNT:-}" "\${BRYTA_CPUS:-}"; do
+    if [[ "$cap" =~ ^[1-8]$ && "$cap" -lt "$count" ]]; then count="$cap"; fi
+  done
+  export DOTNET_PROCESSOR_COUNT="$count" BRYTA_CPUS="$count" MSBUILDDISABLENODEREUSE=1
+  scope+=(-p "CPUQuota=\${count}00%")
+fi
+if ! "\${scope[@]}" true >/dev/null 2>&1; then scope=(); fi`

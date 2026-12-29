@@ -2,28 +2,31 @@
  * waiting only for their independent compiler. Both queues keep FIFO order. */
 export class ProofQueue<T> {
   private readonly ordinary: ((hold?: T) => void)[] = []
-  private readonly compilers: ((hold?: T) => void)[] = []
+  private readonly compilers: { start: (hold?: T) => void; reserve: () => T | undefined }[] = []
   private compilerNext = true
 
   get length() { return this.ordinary.length + this.compilers.length }
 
-  push(start: (hold?: T) => void, compiler: boolean) {
-    const queue = compiler ? this.compilers : this.ordinary
-    queue.push(start)
-    return () => {
-      const index = queue.indexOf(start)
-      if (index < 0) return false
-      queue.splice(index, 1)
-      return true
-    }
+  push(start: (hold?: T) => void, reserve?: () => T | undefined) {
+    return reserve ? enqueue(this.compilers, { start, reserve }) : enqueue(this.ordinary, start)
   }
 
-  shift(compiling: boolean, reserve: () => T | undefined) {
+  shift(compiling: boolean) {
     const turn = this.compilers.length && (!this.ordinary.length || (this.compilerNext && !compiling))
-    const hold = turn ? reserve() : undefined
+    const hold = turn ? this.compilers[0]!.reserve() : undefined
     const compiler = hold !== undefined
     if (!compiler && !this.ordinary.length) return
     this.compilerNext = !compiler
-    return { hold, start: (compiler ? this.compilers : this.ordinary).shift()! }
+    return { hold, start: compiler ? this.compilers.shift()!.start : this.ordinary.shift()! }
+  }
+}
+
+function enqueue<T>(queue: T[], entry: T) {
+  queue.push(entry)
+  return () => {
+    const index = queue.indexOf(entry)
+    if (index < 0) return false
+    queue.splice(index, 1)
+    return true
   }
 }

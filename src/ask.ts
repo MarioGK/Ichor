@@ -3,7 +3,7 @@
  * crash-safe chat messages, storing answers, and closing questions.
  */
 import { appendQuestionEvent as appendEvent, buildAnsweredUpdate, classifyRepeatOwnerReply, commitSettledRepeat, ensureRepeatMessages, evaluateDraftRepeat, matchesLiveSlot, reconcileRepeatWith } from "./answer-repeat.ts"
-import { acceptedAnswerActions, commitCanonicalOwnerAnswer, ownerActionFor, validOwnerAnswer } from "./owner-action.ts"
+import { acceptedAnswerActions, commitCanonicalOwnerAnswer, ownerActionFor, validOwnerAnswer, verifiedOwnerNote } from "./owner-action.ts"
 import { asksForSecret, secretQuestion, settingsParts, SECRET_CHOICES, SECRET_NOTICE } from "./ask-risk.ts"
 import { currentQuestion, questionCard, uniqueQuestion } from "./question-target.ts"
 import { normalizeOptions } from "./question-options.ts"
@@ -564,6 +564,13 @@ export function answerQuestion(
     return { ok: false, why: mode === "duplicate" ? "This correction was already recorded." : "This question was already answered." }
   }
 
+  const source = noteId ? get("message", noteId) : undefined
+  if (source?.media?.length && verifiedOwnerNote(source.id, q.project)) {
+    // Avoid loading the worker transport when parsing a question or accepting plain text.
+    const { answerMediaProblem }: typeof import("./party-input.ts") = require("./party-input.ts")
+    const problem = answerMediaProblem(q, question, source.media)
+    if (problem) return { ok: false, why: problem.message }
+  }
   const actionId = allowed.text !== text
     ? commitCanonicalOwnerAnswer(questId, questionId, text, allowed.text, noteId)
     : ownerActionFor(questId, questionId, allowed.text, noteId)

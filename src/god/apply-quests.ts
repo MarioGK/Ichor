@@ -12,7 +12,7 @@ import { alike } from "../leaders.ts"
 import { canCopyQuest, ownerOnlyMessage, publicQuest } from "../member.ts"
 import { act, buildsOnNumbers, clean, list, post, tellChat } from "../quests.ts"
 import { moves } from "../rights.ts"
-import { alsoFor, improve, joinCampaign, naming, pendingHeld, postNear, refinementStage, twin, underReview } from "../same.ts"
+import { alsoFor, joinCampaign, naming, pendingHeld, postNear, refinementStage, tryImprove, twin, underReview } from "../same.ts"
 import { openWait, say } from "../status.ts"
 import { all, get, newId } from "../store.ts"
 import { handOffQuestWishes, stageQuestWish } from "../todos.ts"
@@ -304,6 +304,12 @@ export function applyQuestsAndSteers(x: {
     }
     if (result.kind === "ask") {
       clarify.push(m)
+      continue
+    }
+    if (result.kind === "refused") {
+      decideRefused = true
+      addDecideNotice(result.why)
+      doneNote(m, "answer", undefined, result.why, result.q.id)
       continue
     }
     const { q, kind } = result
@@ -890,7 +896,14 @@ export function applyQuestsAndSteers(x: {
         // The person's exact words travel with the quest, and the God's only when there are none.
         const privateSource = (from.length ? from : notePool).some(m => !m.wake && ownerOnlyMessage(m))
         const verified = steerText === from[0]?.text ? chatDecision(now, "add", from, turn.done, turn.notes) : undefined
-        now = improve(now, { text: steerText, change: verified ? undefined : s.text, decision: verified?.decision, media: noteMedia(p, from), by: from.find(m => m.by)?.by, note: from.length > 0 && from.every(m => m.about === q.id && !guest(m)), ...(from.length && { notes: from.map(m => m.id) }), ...(privateSource && { privateSource: true }) })
+        const target = tryImprove(now, { text: steerText, change: verified ? undefined : s.text, decision: verified?.decision, media: noteMedia(p, from), by: from.find(m => m.by)?.by, note: from.length > 0 && from.every(m => m.about === q.id && !guest(m)), ...(from.length && { notes: from.map(m => m.id) }), ...(privateSource && { privateSource: true }) })
+        if (typeof target === "string") {
+          decideRefused = true
+          addDecideNotice(target)
+          for (const m of from) doneNote(m, "answer", undefined, target, q.id)
+          continue
+        }
+        now = target
         turn.done.steers = [...(turn.done.steers ?? []), { quest: n, questId: q.id, resultId: now.id, do: "add", text: steerText, notes: from.map(m => m.id) }]
         ranBasicSteer = true
         otherAccepted = true

@@ -88,6 +88,8 @@ export type Kept = Quest & {
   scope?: ProofScope
   /** Joined commit that already passed the fast-lane forbidden-place check. */
   smallChecked?: string
+  /** Last batch selected, even when Git failed before a workshop opened. */
+  releaseTurn?: { key: string; batch: string; at: number; errors?: number; until?: number }
   /** Exact release attempted for this tip, in case the push succeeds before its reply is recorded. */
   landing?: { tip: string; head: string; base: string }
   /** The exact version that was compiled and tested, and the quests that were in it. */

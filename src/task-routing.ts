@@ -10,6 +10,7 @@ import { takes } from "./servers.ts"
 import { SMALL_MAX_FILES } from "./small.ts"
 import { all } from "./store.ts"
 import { supportsTask, type Preference } from "./task-dispatch.ts"
+import { flashMediaWait, flashScope } from "./task-routing-media.ts"
 import { rulesOf } from "./taught.ts"
 import type { Project, Quest, Task } from "./types.ts"
 
@@ -21,10 +22,12 @@ export function routeTask(p: Project, t: Partial<Task> & Preference, q: Partial<
   const own = q.own?.party
   // Known paths can rule out the fast lane before launch. The full diff is checked again before review.
   const paths = [...new Set([...(q.files ?? []), ...(t.files ?? [])])]
-  const small = q.small === true && paths.length <= SMALL_MAX_FILES && paths.every(safeFlashPath) && textWork(t, q)
-  const rules = !own && (small || t.rule) ? rulesOf(p) : []
-  const card = small ? rules.find(r => r.id === "everyday") : undefined
-  const everyday = card?.model && deepSeek(card.model) ? card.model : undefined
+  const narrow = q.small === true && paths.length <= SMALL_MAX_FILES && paths.every(safeFlashPath)
+  const rules = !own && (narrow || t.rule) ? rulesOf(p) : []
+  const card = narrow ? rules.find(r => r.id === "everyday") : undefined
+  const everydayModel = card?.model && deepSeek(card.model) ? card.model : undefined
+  const small = narrow && textWork(t, flashScope(p, q, own || everydayModel || p.models.party))
+  const everyday = small ? everydayModel : undefined
   if (everyday && !allow(p, "party", everyday))
     return { wait: "Allow the selected everyday model in this workspace before using it.", owner: true, cause: "owner" }
 
@@ -35,24 +38,27 @@ export function routeTask(p: Project, t: Partial<Task> & Preference, q: Partial<
   const named = !q.small && t.role !== "repair" && id && id !== "everyday" ? rules.find(r => r.id === id) : undefined
   const allowed = allow(p, "party", named?.model)
   // A stale mark cannot supply the scope that a current, authorized card can.
-  const routine = !q.small && (prefer || !!allowed) && flashWork(t.rule && !allowed ? { ...t, rule: undefined } : t, q)
-  const planned = allowed && (!deepSeek(allowed) || (isFlash(allowed) && routine)) ? allowed : undefined
+  const task = t.rule && !allowed ? { ...t, rule: undefined } : t
+  const routine = (model: string) => !q.small && (prefer || !!allowed) && flashWork(task, flashScope(p, q, model))
+  const planned = allowed && (!deepSeek(allowed) || (isFlash(allowed) && routine(allowed))) ? allowed : undefined
   // Keep the saved account (including effort) as pick's primary even during a limit.
   const savedFlash = isFlash(p.models.party)
-  const proxy = prefer && routine && !own && !id && !savedFlash ? allow(p, "party", FLASH_ANGEL) : undefined
+  const proxy = prefer && !own && !id && !savedFlash && routine(FLASH_ANGEL) ? allow(p, "party", FLASH_ANGEL) : undefined
   const automatic = proxy && eligible(proxy) ? proxy : undefined
   const selected = own || everyday || planned || automatic
   let wanted = selected || p.models.party
-  if (prefer && !selected && savedFlash && !small && !routine) {
+  const routineFlash = isFlash(wanted) && routine(wanted)
+  if (prefer && !selected && savedFlash && !small && !routineFlash) {
     const suitable = allowedFor(p, "party").find(m => !deepSeek(m) && eligible(m))
     if (!suitable) return { wait: "Choose an available Party model that supports this task.", owner: true, cause: "owner" }
     wanted = suitable
   }
-  const routineFlash = routine && isFlash(wanted)
   const instead = q.instead?.party ?? t.limitAlternative
   const result = pick(p, "party", { own: { party: wanted }, instead: { party: instead }, small, routineFlash, eligible })
   if ("wait" in result) return result
   const { model } = result
+  const unsupported = flashMediaWait(p, t, q, model)
+  if (unsupported) return unsupported
   const rule = everyday && card ? markOf(card) : planned && named ? markOf(named) : undefined
   const stands = model !== wanted ? { for: label(wanted, modelList().models), why: "limit" as const } : undefined
   const modelWhy = stands ? `${wanted} ${atCapacity(wanted) ? "is at capacity" : "reached its limit"}. Using ${model}.`

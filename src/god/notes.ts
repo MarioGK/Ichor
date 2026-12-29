@@ -12,9 +12,10 @@ import { stageQuestWish } from "../todos.ts"
 import { wakeEngine } from "../hear.ts"
 import { ownerOnlyMessage } from "../member.ts"
 import { bindOwnerNote } from "../owner-action.ts"
+import { guardReply } from "../party-input.ts"
 import { scrubEngineText } from "../owner-view.ts"
 import { post, tellChat } from "../quests.ts"
-import { improve, joinCampaign, underReview } from "../same.ts"
+import { joinCampaign, tryImprove, underReview } from "../same.ts"
 import { hide } from "../secret.ts"
 import { all, get, newId, save } from "../store.ts"
 import { dropQuestCase, fallbackAsk, isWakeActive, matchesWake } from "../stuck.ts"
@@ -188,6 +189,9 @@ export function wish(p: Project, m: { id?: string; inferredSender?: boolean; pro
     ? "(hidden)"
     : hide(m.text).trim()
   if (text.length > 20_000) throw new Error("A wish can contain up to 20,000 characters. Send the full request as a file or split it into messages.")
+  if (!hidden && !m.questChat && m.re?.message && m.media?.length && isOwnerNote({ ...m, from: "you" })) {
+    guardReply(p.id, m.re.message, m.media)
+  }
   const id = m.id ?? newId()
   const ownerAction = hidden ? undefined : bindOwnerNote(id, p.id, text, m.re?.message, m.re?.quest, m.about, m.questChat)
   const routine = m.habit && get("habit", m.habit)
@@ -265,7 +269,12 @@ export function fallbackAbout(p: Project, m: Note): boolean {
   }
   // Written when nothing was asked, so it is never the answer to a question that the God has asked the owner since.
   const privateSource = !cur.wake && ownerOnlyMessage(cur)
-  const target = improve(q, { text: cur.text, media: cur.media, by: cur.by, note: !guest(cur), notes: [cur.id], ...(privateSource && { privateSource: true }) })
+  const target = tryImprove(q, { text: cur.text, media: cur.media, by: cur.by, note: !guest(cur), notes: [cur.id], ...(privateSource && { privateSource: true }) })
+  if (typeof target === "string") {
+    tellChat(`reply-${cur.id}-${cur.at}`, p.id, target, { quest: q.id, ownerOnly: privateSource })
+    close(cur, "answer", undefined, target, q.id)
+    return true
+  }
   close(cur, "steer", target)
   return true
 }

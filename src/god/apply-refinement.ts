@@ -3,7 +3,7 @@ import { isOwnerNote } from "../decide.ts"
 import { buildsOnNumbers } from "../first.ts"
 import { kindOf } from "../kinds.ts"
 import { ownerOnlyMessage } from "../member.ts"
-import { improve, refinementStage } from "../same.ts"
+import { refinementStage, tryImprove } from "../same.ts"
 import { all, get } from "../store.ts"
 import type { Project, Quest, RunTurn } from "../types.ts"
 import { explicitRefs, refinement } from "./refinement.ts"
@@ -24,7 +24,7 @@ function covered(q: Quest, requirement: string) {
   })
 }
 
-type Resolution = { kind: "skip" } | { kind: "ask" } | { kind: "same" | "steer" | "quest"; q: Quest }
+type Resolution = { kind: "skip" } | { kind: "ask" } | { kind: "refused"; q: Quest; why: string } | { kind: "same" | "steer" | "quest"; q: Quest }
 
 // “This one” can name the owner's attached picture. Never infer a quest
 // target from a model's title or from a stale attachment count.
@@ -95,11 +95,12 @@ export function applyRefinement(p: Project, note: Note, turn: RunTurn, words: (m
   // Private changes must use the exact source, never a derived public instruction.
   const privateSource = ownerOnlyMessage(m)
   const text = words(m)
-  const result = improve(q, {
+  const result = tryImprove(q, {
     decision: chatDecision(q, "add", [m], turn.done, turn.notes)?.decision,
     text, change: privateSource ? undefined : request.requirement, privateSource,
     media: noteMedia(project, [m]), by: m.by, note: true, notes: [m.id],
   })
+  if (typeof result === "string") return { kind: "refused", q, why: result }
   if (result.id !== q.id) return { kind: "quest", q: result }
   turn.done.steers = [...(turn.done.steers ?? []), { quest: q.n, questId: q.id, resultId: result.id, do: "add", text, notes: [m.id] }]
   return { kind: "steer", q: result }

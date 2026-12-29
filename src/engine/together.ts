@@ -1,5 +1,7 @@
 /** Step 3: finished quests are joined, compiled and tested once, and each fault goes to whom it belongs. */
 import { available, checkpoints, currentGroup, discoverGroup, prepareEvidence, replaceCompiler, requirements, stillWaiting, type Prepared, type Refresh } from "./review-checkpoint.ts"
+import { releaseDate } from "./release-order.ts"
+import { keepProgress } from "./proof-progress.ts"
 import { proofBatches } from "./proof-batches.ts"
 import { proveAcross } from "./proof-workers.ts"
 import { usable } from "../startup-memory.ts"
@@ -144,7 +146,11 @@ export async function joinAll(p: Project, group: Kept[], repo?: WorkspaceRepo): 
     const pending = q.state === "pushing" && land && land.tip === commit ? land : undefined
     return `${q.n} ${commit}` + (pending ? ` ${pending.head} ${pending.base}` : "")
   })
-  const g = await git(p, JOIN_ALL, { PROOF_PARTS: proofParts(p, group, repo), LIST: list.join("\n"), LEAD: String(group[0]!.n) }, false, repo)
+  const date = releaseDate(group)
+  const g = await git(p, JOIN_ALL, {
+    PROOF_PARTS: proofParts(p, group, repo), LIST: list.join("\n"), LEAD: String(group[0]!.n),
+    ...(date && { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date }),
+  }, false, repo)
   if (!g.ready) return gitWait(g.err)
   const j = g.ok ? readJoin(g.out) : undefined
   // Kept with the quest while the test runs, so without the long lists of files.
@@ -205,15 +211,22 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
   const show = (proofs?: Proof[]) => {
     if (repo) return
     const all_ = share(proofs)
-    for (const { id } of plans) {
+    for (const { id, plan, where } of plans) {
       const q = byId.get(id)!
-      if (live(q)) save("quest", { ...fresh(q)!, proofs: all_.get(id) } as Kept)
+      if (!live(q)) continue
+      const current = fresh(q)!
+      const progress = all_.get(id)!.map(pr => {
+        const index = where[plan.runIds.indexOf(pr.id)]
+        if (typeof index !== "number" || revised.has(id) || pr.what.run === freshRun) return pr
+        return keepProgress(pr, current.proofs?.find(old => old.id === pr.id), j, bases[index])
+      })
+      save("quest", { ...current, proofs: progress } as Kept)
     }
   }
   const fullMinutes = angelProofMinutes(group, landing)
-  show()
   const retry = !landing && group.length === 1 ? group[0]?.mainProofRetry : undefined
   const freshRun = retry?.commit === j.head ? retry.run : undefined
+  show()
   const freshChecks = new Set(plans.flatMap(({ id, where }) => revised.has(id) ? where.filter((i): i is number => typeof i === "number") : []))
   const planned = () => proveAcross(p, { resumed: quests, freshChecks, freshRun, quest: group[0]!.id, ...(repo && { repo }), commit: j.head, wants, bases, first, previous: quests.flatMap(q => q.proofs ?? []), ...(on && { on }), ...((!on || (!merged && group.every(q => q.small))) && { light: true }), most: TEST_MOST.seconds, fullMinutes, ...(j.main && { main: j.main, news }), onUpdate: show }, landWaits.size > 0)
   // Both paths use isolated checkouts of this exact commit and the same

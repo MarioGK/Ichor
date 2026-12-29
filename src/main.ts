@@ -55,6 +55,7 @@ import { resolveQuest } from "./quest-ref.ts"
 import { act, byHand, drainEngine, engine, haltEngine } from "./quests.ts"
 import { drainRelay, MOST as RELAY_MOST, relay } from "./relay.ts"
 import { partyOrderApi } from "./party-order-api.ts"
+import { PartyInputError } from "./party-input.ts"
 import { etaSeen } from "./eta-seen.ts"
 import { readReport } from "./report-read.ts"
 import { inside, isMember, roleOf, seen } from "./member.ts"
@@ -635,7 +636,7 @@ const server = Bun.serve<Socket>({
         if (ack) ws.send(JSON.stringify({ ack }))
       } catch (e) {
         const retry = e instanceof Retry
-        const plain = retry || (e instanceof Error && e.constructor === Error)
+        const plain = retry || (e instanceof Error && (e.constructor === Error || e.constructor === PartyInputError))
         if (!plain && !(e instanceof SyntaxError)) console.error(e)
         ws.send(JSON.stringify({ ...(ack && { ack, again: retry }), wrong: plain ? e.message : "That did not work.", ...(sayId && { id: sayId, ...(retry && { again: true }) }), ...(olderAsk && { ask: olderAsk }) }))
       }
