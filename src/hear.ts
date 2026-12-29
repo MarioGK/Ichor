@@ -215,8 +215,13 @@ let wake = () => {}
 /** Resolve the current wait only. A burst of completions shares the same next tick. */
 export const wakeEngine = () => wake()
 onEnd(wakeEngine)
-/** Waits, but no longer than until a thread ends or a saved step unblocks work. */
-export const ended = (ms: number) => Promise.race([Bun.sleep(ms), new Promise<void>(done => { wake = done })]).then(() => Bun.sleep(20))
+/** Register before admission and synchronous recovery. A quest resumed in
+ * this tick needs another admission pass. Start the idle timer after the work. */
+export function ended(ms: number, runTick?: () => void) {
+  const changed = new Promise<void>(done => { wake = done })
+  runTick?.()
+  return Promise.race([Bun.sleep(ms), changed]).then(() => Bun.sleep(20))
+}
 
 onLoad(heardLoad)
 setHears(hears)

@@ -342,8 +342,5 @@ export function tick() {
 }
 
 export async function engine(): Promise<never> {
-  for (;;) {
-    if (!engineHalted) tick()
-    await ended(TICK_MS)
-  }
+  for (;;) await ended(TICK_MS, engineHalted ? undefined : tick)
 }
