@@ -30,6 +30,7 @@ import { stuck, numbers } from "./say.ts"
 import { wait, gitWait } from "./waits.ts"
 import { clashed, riding, leaveTrain } from "./turn.ts"
 import { combineRepoProofs, repoStateOf, withRepoState } from "./quest-repos.ts"
+import { recordFailedChecks } from "../angel-blockers.ts"
 import { proofWas, applyFindings } from "./findings.ts"
 import { busy, fails, once } from "../quests.ts"
 
@@ -340,6 +341,7 @@ export async function testFailed(p: Project, q: Kept, proofs: Proof[], landing: 
   tellParts(now, proofs)
   const kept = save("quest", { ...now, proofs, ...(newer && { joinedMain: true }) } as Kept) as Kept
   const applied = applyFindings(kept.findings, texts_.map(text => ({ text, weight: "must" as const, was: proofWas(text, kept.findings) })), kept.round, new Set(), !landing)
+  if (!repo) recordFailedChecks(applied.findings, bad, texts_, kept.round)
   repair(kept, texts_, undefined, false, {
     files,
     ...(repo && !repo.primary && { repo: repo.id }),

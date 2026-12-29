@@ -507,6 +507,8 @@ export type QuestState = "posted" | "planning" | "asking" | "working" | "judging
 export type Finding = {
   /** Lasting number within the quest. */
   n: number
+  /** Fingerprint of an engine-observed command failure. Never accepted from an agent. */
+  failedCheck?: string
   /** Full text of the finding. */
   text: string
   /** What is wrong for the owner, in one plain sentence. */

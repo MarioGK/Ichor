@@ -294,6 +294,7 @@ export function applyFindings(
     if (m.prev && !claimedEarlier.has(m.prev.n) && !(m.weight === "later" && m.prev.weight === "must" && mustClaims.has(m.prev.n))) {
       entry = m.prev
       const sameText = normFinding(entry.text) === normFinding(m.text)
+      delete entry.failedCheck
       entry.text = m.text
       if (m.plain) entry.plain = m.plain
       else if (!sameText) delete entry.plain

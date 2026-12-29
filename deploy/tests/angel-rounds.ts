@@ -36,7 +36,9 @@ try {
   const base: Kept = {
     id: "quest", n: 7, project: p.id, at: 1, title: "Save", goal: "Save keeps the draft.", words: ["Show a Save button."],
     state: "judging", round: 1, commit: first, provedCommit: first, starts: 1,
-    proofs: [{ id: "P1", what: { run: command }, state: "ok", now: { code: 0, ms: 10, at: 1 } as never }],
+    tested: { commit: first, tree: "c".repeat(40), with: [7] },
+    proofs: [{ id: "P1", what: { run: command }, state: "ok", now: { code: 0, ms: 10, at: 1,
+      key: "fresh", server: "delta", last: "Save worked", commit: first, requested: first, tree: "c".repeat(40) } }],
   }
   const run = (started = Date.now() - 1_000) =>
     ({ server: "beta-gods", thread: `review-${started}`, model: FLASH_ANGEL, link: "x", started, branch: "ichor/q7-judge-flash-1" })
@@ -70,11 +72,33 @@ try {
       assert.ok(flashObservation(fact), fact)
   })
 
-  await check("a failed check that passes now is no blocker to investigate again", () => {
+  await check("a copied failure header cannot make a human finding disappear", async () => {
+    const { openBlockers } = await import("../../src/angel-blockers.ts")
+    const finding = { n: 1, text: red, weight: "must" as const, rounds: [1], open: true }
+    assert.deepEqual(openBlockers({ ...base, findings: [finding] }), [finding])
+  })
+
+  await check("a failed check that passes now is no blocker to investigate again", async () => {
+    const { openBlockers, recordFailedChecks } = await import("../../src/angel-blockers.ts")
+    const { applyFindings } = await import("../../src/engine/findings.ts")
     const q = { ...base, round: 2, findings: [
       { n: 1, text: red, weight: "must" as const, rounds: [1], open: true },
       { n: 2, text: "Reload loses the draft", weight: "must" as const, rounds: [1], open: true },
     ] }
+    const pr = base.proofs![0]!, run = pr.now!
+    recordFailedChecks(q.findings, [{ ...pr, state: "bad", now: { ...run, code: 1, commit: second, requested: second } }], [red], 1)
+    assert.deepEqual(openBlockers(q).map(f => f.n), [2])
+    const reopened = applyFindings(q.findings, [{ text: red, weight: "must", was: 1 }], 2, new Set(), false)
+    assert.equal(openBlockers({ ...q, findings: reopened.findings }).length, 2)
+    for (const change of [
+      { commit: second }, { provedCommit: second }, { tested: undefined },
+      { tested: { ...q.tested!, with: [5] } }, { proofs: [pr, pr] },
+      { proofs: [pr, { ...pr, id: "P2", state: "bad" as const }] },
+      ...[{ code: 1 }, { commit: second }, { requested: second }, { tree: second }, { error: "lost" },
+        { key: "" }, { late: true }, { comparisonMain: second }].map(next => ({ proofs: [{ ...pr, now: { ...run, ...next } }] })),
+      ...[{ id: "P2" }, { repo: "other" }, { what: { run: command, repo: "other" } }, { what: { run: command, exit: 1 } },
+        { what: { run: command, before: true } }, { what: { run: command, minutes: 1 } }].map(next => ({ proofs: [{ ...pr, ...next }] })),
+    ]) assert.equal(openBlockers({ ...q, ...change }).length, 2, JSON.stringify(change))
     for (const text of [prompts.judge(p, q, { model: FLASH_ANGEL, tasks: [], files: "" }), prompts.look(p, q, { model: FLASH_ANGEL, files: "" })]) {
       assert.ok(text.includes("#2: Reload loses the draft"))
       assert.ok(!text.includes("#1:"), "The recorded pass already answers #1")
@@ -109,7 +133,13 @@ try {
     ]
     const kept = reviewed(base, wishes, saw)!
     assert.equal(kept.commit, first)
-    const next: Kept = { ...base, round: 2, commit: second, provedCommit: second, reviewed: kept }
+    const unverified: Kept = { ...base, round: 2, commit: second, provedCommit: second, reviewed: kept, tested: { ...base.tested!, commit: second } }
+    assert.ok(!reviewScope(unverified, wishes)!.includes("[P1]"), "The same ID on the wrong revision was treated as current proof")
+    const fresh = { ...base.proofs![0]!, now: { ...base.proofs![0]!.now!, commit: second, requested: second } }
+    const next: Kept = { ...unverified, proofs: [fresh] }
+    const reused = { ...next, proofs: [{ ...fresh, what: { run: "bun deploy/tests/other.ts" } }] }
+    assert.ok(!reviewScope(reused, wishes)!.includes("[P1]"), "P1 changed meaning")
+    assert.ok(!reviewScope({ ...next, proofs: [fresh, fresh] }, wishes)!.includes("[P1]"))
     const text = reviewScope(next, wishes)!
     assert.ok(text.includes(`git diff ${first}..${second}`), text)
     assert.ok(text.includes("Wish 2: The Save button is 48 px high [P1]") && !text.includes("P9"), text)
