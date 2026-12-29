@@ -166,6 +166,22 @@ const held = async () => {
   assert.ok(!taskWaits.get(base.id)?.owner, "no owner decision")
 }
 
+const disconnected = { ...source, agent: { joined: 1, only: true, connected: false } }
+await scene("broken agent-only connection with a stale online reading", saved(), [disconnected, target], () => moved())
+await scene("an SSH fallback still needs direct verification", saved(), [{ ...disconnected, agent: { ...disconnected.agent, only: false } }, target], held)
+await scene("broken connection without a checkpoint", base, [disconnected, target], held)
+await scene("reconnected before pickup completes", saved(), [disconnected, target], async () => {
+  during = () => save("server", { ...disconnected, agent: { ...disconnected.agent, connected: true } })
+  await tick()
+  assert.equal(get("server", source.id)?.agent?.connected, true)
+  assert.equal(starts.length, 0)
+  assert.equal(read().run?.thread, "previous")
+})
+await scene("stopped rental carries pending instructions", saved({ run: { ...run, heard: 0 } }), [rental, target], async () => {
+  await moved()
+  assert.match(starts[0]!.message, /Keep the original layout/)
+  assert.equal(read().run?.heard, 1)
+}, { ...q, words: ["Keep the original layout"] })
 await scene("owned server offline", saved(), [offline, target], () => moved())
 await scene("owned server switched off", saved(), [{ ...source, on: false }, target], () => moved())
 await scene("server record removed", saved(), [target], () => moved())
@@ -181,17 +197,21 @@ await scene("no server free, then one returns", saved(), [offline], async () => 
   save("task", { ...read(), providerRecovery: { ...rec, retryAt: undefined } } as KeptTask)
   await moved()
 })
-await scene("a second loss after the first handoff", saved(), [target], async () => {
+for (const loss of ["removed", "disconnected"]) await scene("a second loss after the first handoff: " + loss, saved(), [target], async () => {
   await moved()
   const r = { ...read().run!, ended: Date.now(), thread: "replacement" }, east = { ...target, id: "east", ssh: "east.invalid", load: load() }
-  remove("server", target.id); save("server", east)
+  if (loss === "removed") remove("server", target.id)
+  else save("server", { ...target, agent: disconnected.agent })
+  save("server", east)
   save("task", { ...read(), state: "waiting", run: r, parked: { thread: r.thread, branch: r.branch, from: r.server, snapshot, verifyTerminal: true },
     providerRecovery: { ...claim, attempts: 2, thread: r.thread, server: r.server, branch: r.branch, started: r.started, runId: "replacement:ordinal:1" } } as KeptTask)
   const now = get("quest", q.id) as Kept
-  save("quest", { ...now, agents: now.agents?.map(a => ({ ...a, state: "lost", ended: a.ended ?? r.ended })) } as Kept)
+  save("quest", { ...now, words: ["Save the new layout"], agents: now.agents?.map(a => ({ ...a, state: "lost", ended: a.ended ?? r.ended })) } as Kept)
   await tick(); await tick()
   assert.equal(starts.length, 2, "the first lost server must not block the second handoff")
   assert.equal(starts[1]!.server, "east")
+  assert.match(starts[1]!.message, /Save the new layout/)
+  assert.equal(read().run?.heard, 1)
   assert.equal(read().run?.thread, "second")
   assert.deepEqual(read().handoffs?.map(x => x.server), [source.id, target.id])
 })

@@ -1,7 +1,7 @@
 /** A deadline ends Ichor's wait. The remote worker may still own its checkout. */
 import { QUEUED_TURN, UNVERIFIED_SLEEP } from "../status/shared.ts"
 import type { Wait } from "../models.ts"
-import { worker } from "../server-role.ts"
+import { disconnectedOnlyAgent, worker } from "../server-role.ts"
 import { run } from "../servers.ts"
 import { get } from "../store.ts"
 import type { Project, Run, Server } from "../types.ts"
@@ -16,7 +16,7 @@ export const previousWorkerWait: Wait = {
 }
 
 /** Draining stops new assignments. An existing connection can still report and preserve work. */
-export const readableWorker = (s: Server, p: Project) => worker(s) && s.load?.online !== false &&
+export const readableWorker = (s: Server, p: Project) => worker(s) && !disconnectedOnlyAgent(s) && s.load?.online !== false &&
   (!s.rented || (s.rented.project === p.id && s.rented.state === "awake")) &&
   (s.rented?.drain ? !!s.load?.online && !!s.agent?.connected && !s.agent.revoked : s.on)
 

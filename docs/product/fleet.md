@@ -51,6 +51,8 @@ Send only generic public keywords. External search engines receive them. Leave o
 
 ## New work and returning workers
 
+When a machine requires its agent and that connection closes, [placement](../../src/servers.ts) and [Git operations](../../src/git.ts) skip the machine even if its last reading was online. Existing work follows the [verified handoff rules](recovery.md#server-is-gone). See the [disconnect and reconnect checks](../../deploy/tests/owned-handoff.ts).
+
 [Agent placement](../../src/spread.ts) spreads new quest threads across eligible owned workers before using awake Agent 37 capacity. A connected worker can still be unavailable for this workspace or model. Check the server role, project restrictions, provider, fresh load readings, disk, CPU pressure, memory and reserved starts. When a worker becomes eligible again, it can take the next assignment. Running turns stay where they started. For overflow, adaptive placement prefers the rental with more agents among those whose projected CPU and memory use stay at or below 80%.
 
 [Ordinary workshops](../../src/shop.ts) take one job per owned worker across all workspaces, or up to three on high-core owned workers (32+ cores and 24+ GB RAM) when at least 12 GB remain free and no commands are queued, starting with the most idle cores. At a one-minute load of 85% of core count or higher, an owned worker comes after open rentals but remains a fallback. Overflow fills the busiest eligible awake rental with room first; new default and overflow [rentals](../../src/rent-sizes.ts) use 4-core, 16 GB, 40 GB VMs. Draining rentals and those with queued commands take no new workshop job. See [Bryta speed checks](../../deploy/tests/bryta-speed.ts).

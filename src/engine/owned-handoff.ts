@@ -4,6 +4,7 @@
  * it still answered: the exact turn had ended and its files were already on the remote. */
 import { git } from "../git.ts"
 import { sameGitObjectFormat } from "../git-object-format.ts"
+import { disconnectedOnlyAgent } from "../server-role.ts"
 import { parkedRef } from "../park.ts"
 import { confirmWrite, get, save, taskForQuest } from "../store.ts"
 import type { Project, Run } from "../types.ts"
@@ -15,7 +16,7 @@ const commit = (id?: string): id is string => !!id && sameGitObjectFormat(id) &&
 /** Unmeasured servers are not gone: right after a restart nothing has reported yet. */
 export function sourceGone(r: Pick<Run, "server" | "started">) {
   const s = get("server", r.server)
-  if (!s) return true
+  if (!s || disconnectedOnlyAgent(s)) return true
   if (s.rented) return s.rented.made > r.started || s.rented.state === "asleep" || s.rented.state === "leaving" || s.load?.online === false
   return !s.on || s.load?.online === false
 }

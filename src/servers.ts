@@ -2,7 +2,7 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import { seraphRuns } from "./seraphim.ts"
 import { noteRepairRead } from "./repair-evidence.ts"
-import { allowed, forGods, LEAST_DISK_GB, worker } from "./server-role.ts"
+import { allowed, disconnectedOnlyAgent, forGods, LEAST_DISK_GB, worker } from "./server-role.ts"
 import { answers, readModelSupport, rentedCan, wished } from "./rent-models.ts"
 import { exec, wanted } from "./agent37.ts"
 import { firstGroup } from "./first.ts"
@@ -457,7 +457,7 @@ export async function wave(server: string): Promise<() => void> {
 /** Memory for new agents. A writing agent waits for its model nearly all the time, so cores and the number of agents hold nobody back. */
 function serverHeadroom(s: Server, quest?: string, occupancy?: Crowd, now = Date.now()) {
   const l = s.load
-  if (!s.on || (s.rented && s.rented.state !== "awake") || !l || !usable(l, now)) return undefined
+  if (!s.on || disconnectedOnlyAgent(s) || (s.rented && s.rented.state !== "awake") || !l || !usable(l, now)) return undefined
   // Respect an explicit switch immediately, even before the next rental tick marks the worker off.
   // An older awake worker can predate rental settings. Missing settings never authorize a launch.
   const policy = s.rented && get("settings", "main")

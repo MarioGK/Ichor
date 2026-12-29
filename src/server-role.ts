@@ -16,6 +16,9 @@ export function worker(s: Server) {
   return !betaAddress.test(ssh)
 }
 
+/** An explicit socket close can precede the next load sample. SSH-capable hosts still have a fallback. */
+export const disconnectedOnlyAgent = (s: Server) => s.agent?.only === true && s.agent.connected === false
+
 export const LEAST_DISK_GB = 8
 export const allowed = (p: Pick<Project, "id" | "rule" | "servers">, s: Server) => worker(s) && (!s.rented || s.rented.project === p.id) && (p.rule === "any" || p.servers.includes(s.id) === (p.rule === "only"))
 /** Non-rented servers that may host Angel reviews: beta-gods or an owned worker. */
