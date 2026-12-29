@@ -1,6 +1,10 @@
 /** A private conversation. Only the explicit Start control can release reviewed briefs. */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { type HTMLAttributes, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { phases, type PlanDraft, type PlanReply, type PlanRequest } from "../../plan-draft.ts"
+import { planQuestions } from "../../plan-questions.ts"
+import type { AnswerDraft } from "./plan-answers.ts"
+import { PlanQuestionGroup } from "./plan-question-group.tsx"
+import { usePlanAnswers, usePreviousAnswers } from "./use-plan-answers.ts"
 import type { User } from "../../types.ts"
 import { clearPlannedWish, copyPlanInput, usePlanInput } from "../composer.tsx"
 import { sends, useDevice } from "../device.ts"
@@ -46,13 +50,13 @@ type SendMeta = { fromChoice?: boolean; picksKey?: string }
 const problem = (error: unknown) => error instanceof Error ? error.message : "Reopen the draft and try again."
 const isStaleError = (message: string) => /draft changed|reviewed plan changed|release rules changed|evidence changed/i.test(message)
 const replySig = (reply?: PlanReply) => reply
-  ? JSON.stringify([reply.phase, reply.text, reply.question ?? "", reply.proof ?? "", reply.briefs ?? [], reply.choices ?? [], reply.sources ?? []])
+  ? JSON.stringify([reply.phase, reply.text, reply.question ?? "", reply.proof ?? "", reply.briefs ?? [], reply.choices ?? [], reply.sources ?? [], reply.questions ?? []])
   : ""
 
 export function planTurnKey(plan: Pick<PlanDraft, "id" | "version" | "turns"> | undefined): string {
   const reply = plan?.turns.at(-1)?.reply
   if (!plan || !reply) return ""
-  return JSON.stringify([plan.id, plan.version, plan.turns.length, reply.phase, reply.question ?? ""])
+  return JSON.stringify([plan.id, plan.version, plan.turns.length, reply.phase, reply.question ?? "", ...(reply.questions ? [reply.questions] : [])])
 }
 
 function remembered(key: string) {
@@ -73,6 +77,22 @@ function readPicks(key: string): string[] {
 }
 function writePicks(key: string, labels: string[]) {
   remember(key, labels.length ? JSON.stringify(labels) : undefined)
+}
+
+function EarlierAnswers({ plan, id, record, forget }: {
+  plan: PlanDraft; id: string; record: AnswerDraft; forget: () => void
+}) {
+  const { tray, accepted } = usePreviousAnswers(plan, id, record, forget)
+  return <details className="brain-saved">
+    <summary className="fold-sum">Unsent edits for earlier questions</summary>
+    {!accepted && record.answers.map((answer, index) => <div key={index}>
+      <strong>{record.questions[index]?.question}</strong>
+      <p>{answer.selected.join(", ")}</p>
+      <p style={{ whiteSpace: "pre-wrap" }}>{answer.text}</p>
+    </div>)}
+    <Tray files={tray.files} onDrop={tray.remove} onRetry={tray.retry} onAttachMarked={tray.mark} />
+    <Button onClick={() => { tray.clear(); forget() }}>Clear earlier edits</Button>
+  </details>
 }
 
 export function Brainstorm(props: Props) {
@@ -132,14 +152,24 @@ function Conversation({ me, project, onMove, template, templateKey, freshTemplat
   const area = useRef<HTMLTextAreaElement>(null)
   const picker = useRef<HTMLInputElement>(null)
   const { enter } = useDevice()
-  const field = "plan " + (plan?.id ?? newId)
-  const draft = usePlanInput(field)
-  const overLimit = templateExceedsLimit(draft.text)
-  const take = useVoice(field, me.id)
-  const recording = !!take && take.state !== "failed" && take.state !== "done"
   const latest = plan?.turns.at(-1)
   const latestIndex = plan ? plan.turns.length - 1 : -1
-  const current = latest?.reply as AdaptivePlanReply | undefined
+  const questions = planQuestions(latest?.reply)
+  const current: AdaptivePlanReply | undefined = latest?.reply?.questions && questions.length === 1
+    ? { ...latest.reply, ...questions[0], questions: undefined } : latest?.reply
+  const changed = !!plan && (plan.projects.length !== selected.length || !selected.every(id => plan.projects.includes(id)))
+  const group = usePlanAnswers(plan, me.id)
+  const grouped = !!group.key && !changed && !editing
+  const [groupRecording, setGroupRecording] = useState(false)
+  const field = grouped ? group.key : "plan " + (plan?.id ?? newId)
+  const draft = usePlanInput(field)
+  const message = grouped ? group.text : draft.text
+  const overLimit = templateExceedsLimit(message)
+  const take = useVoice(field, me.id)
+  const recording = groupRecording || (!!take && take.state !== "failed" && take.state !== "done")
+  useLayoutEffect(() => {
+    if (grouped) group.syncTray(draft.files.length)
+  }, [field, draft.files.length, group.answers])
   const turnKey = planTurnKey(plan)
   const picksKey = turnKey ? storage("picks " + turnKey) : ""
   const currentChoices = current?.choices ?? []
@@ -149,14 +179,14 @@ function Conversation({ me, project, onMove, template, templateKey, freshTemplat
   const selectedChoices = savedPicks.filter(label => validLabels.has(label))
   const started = !!plan?.quests?.length
   const invalid = !selected.length || selected.some(id => !names.has(id))
-  const changed = !!plan && (plan.projects.length !== selected.length || !selected.every(id => plan.projects.includes(id)))
   const reviewing = current?.phase === "review" && !!current.briefs?.length
   const waiting = !!plan?.busy || !!plan?.starting && !plan.error
   const busy = pending || waiting
   const writing = !!draft.text.trim() || !!draft.files.length || recording
+  const outstanding = writing || !!group.previous.length
   const active = !started && !plan?.starting
   const reviewSig = useMemo(() => (reviewing ? replySig(current) : ""), [reviewing, current])
-  const roundSig = useMemo(() => replySig(current), [current])
+  const roundSig = useMemo(() => replySig(latest?.reply), [latest?.reply])
   const roundKey = plan ? `${plan.id}:${latestIndex}:${roundSig}` : ""
   const reviewKey = plan && reviewing && !started ? `${me.id}:${plan.id}:${latestIndex}:${reviewSig}` : ""
   const liveComparison = useMemo<PlanComparison | undefined>(
@@ -221,7 +251,7 @@ function Conversation({ me, project, onMove, template, templateKey, freshTemplat
   }, [isTemplate, plan, editing, owner, origin, newId, selected])
 
   const offer = usePlanSuggestion(
-    owner && active && !changed && !editing && !waiting && !stalePlan ? current : undefined,
+    owner && active && !grouped && !changed && !editing && !waiting && !stalePlan ? current : undefined,
     picksKey, me.id, area, draft.text, writeDraft, invalid || pending || !connected || recording || overLimit, plan?.turns,
   )
 
@@ -363,11 +393,19 @@ function Conversation({ me, project, onMove, template, templateKey, freshTemplat
     const reqUser = me.id
     const reqPlanId = planRef.current?.id
     const preserveChoices = action.action === "get" && (changed || editing)
+    const sendingGroup = grouped && action.action === "send"
+    if (grouped && action.action === "send") group.submit(action.media ?? [])
     try {
       const found = await planRequest(action).catch(async reason => {
         // The server may have saved the first turn before the connection failed.
         // Read that exact id before offering to send again.
-        if (action.action !== "send" || planRef.current) throw reason
+        if (action.action !== "send" || (planRef.current && !sendingGroup)) throw reason
+        if (sendingGroup) {
+          if (!mounted.current || useLiveStore.getState().me?.id !== reqUser) throw reason
+          const saved = await planRequest({ action: "get", id: action.id }).catch(() => { throw reason })
+          if (saved.version === action.version && planTurnKey(saved) === turnKey) throw reason
+          return saved
+        }
         return planRequest({ action: "get", id: action.id }).catch(() => { throw reason })
       })
       if (!mounted.current || useLiveStore.getState().me?.id !== reqUser) return
@@ -392,7 +430,7 @@ function Conversation({ me, project, onMove, template, templateKey, freshTemplat
       const sameWish = first && first.text === draft.text.trim() && (first.media?.length ?? 0) === draft.files.length &&
         draft.files.every((f, i) => f.ready && f.id === first.media?.[i])
       if (meta?.picksKey) dropPicks(meta.picksKey)
-      if (initial ? sameWish : action.action === "send" && !meta?.fromChoice) {
+      if (initial ? sameWish : action.action === "send" && !sendingGroup && !meta?.fromChoice) {
         notifySent(field, draft.text)
         draft.clear()
       }
@@ -411,7 +449,7 @@ function Conversation({ me, project, onMove, template, templateKey, freshTemplat
       const activePlan = planRef.current
       if (action.action !== "get" && activePlan && (activePlan.id !== action.id || activePlan.version !== action.version)) return
       const message = problem(reason)
-      if (isStaleError(message)) setStalePlan(true)
+      if (sendingGroup || isStaleError(message)) setStalePlan(true)
       setError(message)
       if (caret) requestAnimationFrame(() => {
         const target = area.current
@@ -425,9 +463,17 @@ function Conversation({ me, project, onMove, template, templateKey, freshTemplat
     }
   }
 
+  const lastHello = useRef(hello)
+  useEffect(() => {
+    if (!connected || pending || recording || lastHello.current === hello) return
+    lastHello.current = hello
+    if (grouped && plan) void request({ action: "get", id: plan.id })
+  }, [connected, hello, pending, grouped, plan, recording])
+
   function send(answer?: string, meta?: SendMeta) {
     if (invalid || stalePlan || busy || resume || !active || !connected || recording || overLimit || draft.files.some(f => !f.ready || !f.id)) return
-    const text = answer ?? (draft.text.trim() || (changed ? "Update the plan for the selected projects. Keep my earlier decisions where they still apply." : ""))
+    if (grouped && (!group.text || answer !== undefined)) return
+    const text = grouped ? group.text : answer ?? (draft.text.trim() || (changed ? "Update the plan for the selected projects. Keep my earlier decisions where they still apply." : ""))
     if (!text && !draft.files.length) return
     void request({
       action: "send",
@@ -449,14 +495,31 @@ function Conversation({ me, project, onMove, template, templateKey, freshTemplat
   if ((project && !available.includes(project)) || (plan && !ownPlan(plan, me, available))) return <Sheet open title={title} onClose={close}>
     <p role="alert">This plan is unavailable. Check your workspace access.</p>
   </Sheet>
+  const fileEvents: HTMLAttributes<HTMLDivElement> = {
+    onPaste(e) {
+      if (!owner || pending || !e.clipboardData.files.length) return
+      e.preventDefault()
+      draft.add(e.clipboardData.files)
+    },
+    onDragOver(e) { if (e.dataTransfer.types.includes("Files")) e.preventDefault() },
+    onDrop(e) {
+      if (!e.dataTransfer.files.length) return
+      e.preventDefault()
+      if (owner && !pending) draft.add(e.dataTransfer.files)
+    },
+  }
+  const attach = owner && <>
+    <input ref={picker} hidden type="file" multiple onChange={e => { if (e.target.files) draft.add(e.target.files); e.target.value = "" }} />
+    <Button icon={<Icon name="clip" />} aria-label="Attach files to draft" disabled={pending} onClick={() => picker.current?.click()}>{null}</Button>
+  </>
   const subtitle = started ? "Quest progress" : plan?.starting ? (plan.error ? "Start interrupted" : "Starting your quests")
     : isTemplate && !plan ? "Template draft · Nothing starts automatically" : "Private draft · Only Start creates quests"
   return <Sheet open title={title} subtitle={subtitle}
     onClose={close}
     footer={canStart && <div className="brain-start">
-      {writing && <small>Send or clear your reply before starting.</small>}
-      {stalePlan && !writing && <small>Reopen the latest review before starting.</small>}
-      <Button kind="you" full icon={<Icon name="play" />} loading={pending} disabled={writing || !connected || invalid || !plan.scopeKey || stalePlan}
+      {outstanding && <small>{group.previous.length ? "Check and clear earlier unsent edits before starting." : "Send or clear your reply before starting."}</small>}
+      {stalePlan && !outstanding && <small>Reopen the latest review before starting.</small>}
+      <Button kind="you" full icon={<Icon name="play" />} loading={pending} disabled={outstanding || !connected || invalid || !plan.scopeKey || stalePlan}
         onClick={() => void request({ action: "start", id: plan.id, version: plan.version, scopeKey: plan.scopeKey })}>
         {plan.starting ? "Retry Start" : "Start " + count + (count === 1 ? " quest" : " quests")}
       </Button>
@@ -477,7 +540,7 @@ function Conversation({ me, project, onMove, template, templateKey, freshTemplat
         {plan && !plan.busy && <Button disabled={pending || !connected}
           data-plan-refresh={stalePlan ? "stale" : "refresh"}
           onClick={() => void request({ action: "get", id: plan.id })}>
-          {stalePlan ? "Reopen latest review" : "Refresh draft"}
+          {stalePlan && !grouped ? "Reopen latest review" : "Refresh draft"}
         </Button>}
       </div>}
       {!stalePlan && activeAckError && <div className="brain-notice" role="status" data-plan-ack-error>
@@ -525,6 +588,8 @@ function Conversation({ me, project, onMove, template, templateKey, freshTemplat
           being={being} grand={grand}
           revise={reviewing && active && !changed && !busy && !writing
             ? text => { writeDraft(text); area.current?.focus({ preventScroll: true }) } : undefined} />}
+        {plan && group.previous.map(([id, record]) => <EarlierAnswers key={id} plan={plan} id={id} record={record}
+          forget={() => group.forget(id, record)} />)}
         {plan && !editing && !changed && <>
           {waiting && <div role="status" className="brain-wait" data-plan-latest>
             <Tag tone="run" pulse>{plan.starting ? "Starting your quests" : grand ? "Grand God is planning" : "Your God is planning"}</Tag>
@@ -533,12 +598,15 @@ function Conversation({ me, project, onMove, template, templateKey, freshTemplat
           {plan.error && <div className="brain-notice" role="alert" data-plan-latest>{plan.error}
             {!current && <Button disabled={busy || !connected} onClick={() => void request({ action: "retry", id: plan.id, version: plan.version })}>Try again</Button>}
           </div>}
-          {current && !plan.busy && <div className="brain-round" key={roundKey} aria-live="polite" data-plan-latest>
+          {current && !plan.busy && <div className="brain-round" {...(grouped && active ? fileEvents : {})} key={roundKey} aria-live="polite" data-plan-latest>
             <div className="brain-stage">
               <PlanAuthor being={being} grand={grand} />
               {!started && <small>{current.phase[0]!.toUpperCase() + current.phase.slice(1)} · {phases.indexOf(current.phase) + 1} of {phases.length}</small>}
             </div>
             {reviewing ? <PlanReview draft={plan} reply={current} projects={projects} close={close} comparison={comparison} /> :
+              grouped ? <PlanQuestionGroup key={group.key} reply={current} answers={group.answers} onChange={group.change}
+                disabled={stalePlan || pending || invalid || !active} owner={owner} turns={plan.turns}
+                draftKey={group.key} onRecordingChange={setGroupRecording} project={selected[0]} /> :
               <PlanQuestion
                 reply={current}
                 selected={multi ? selectedChoices : []}
@@ -558,32 +626,23 @@ function Conversation({ me, project, onMove, template, templateKey, freshTemplat
           {offer.control}
         </>}
       </div>
-      {active && !editing && <div className="brain-input"
-        onPaste={e => {
-          if (!owner || pending || !e.clipboardData.files.length) return
-          e.preventDefault()
-          draft.add(e.clipboardData.files)
-        }}
-        onDragOver={e => { if (e.dataTransfer.types.includes("Files")) e.preventDefault() }}
-        onDrop={e => {
-          if (!e.dataTransfer.files.length) return
-          e.preventDefault()
-          if (owner && !pending) draft.add(e.dataTransfer.files)
-        }}>
+      {active && !editing && <div className="brain-input" {...fileEvents}>
         {(overLimit || !!draft.files.length || !!draft.notes.length) && <div className="brain-extras">
           {overLimit && <p className="brain-notice" role="alert">
-            This draft is {draft.text.length.toLocaleString()} characters. Shorten it to {MAX_PLAN_TEXT.toLocaleString()} or fewer before brainstorming. Nothing was cut.
+            This draft is {message.length.toLocaleString()} characters. Shorten it to {MAX_PLAN_TEXT.toLocaleString()} or fewer before brainstorming. Nothing was cut.
           </p>}
           <Tray files={draft.files} onDrop={draft.remove} onRetry={draft.retry} onAttachMarked={draft.mark} />
           {draft.notes.map(n => <p role="status" key={n}>{n}</p>)}
           {!!draft.files.length && <small>Chat files keep their workspace access.</small>}
         </div>}
-        <Dictation key={field} field={field} target={owner ? {} : { project: selected[0] }} value={draft.text} onChange={writeDraft} textarea={area}
+        {grouped ? <div className="brain-actions">
+          {attach}
+          <Button className="brain-send" style={{ flex: 1 }} kind="main" icon={<Icon name="send" />} loading={pending}
+            disabled={pending || stalePlan || invalid || !connected || recording || waiting || overLimit || !group.text ||
+              draft.files.some(f => !f.ready || !f.id)} onClick={() => send()}>Reply</Button>
+        </div> : <Dictation key={field} field={field} target={owner ? {} : { project: selected[0] }} value={draft.text} onChange={writeDraft} textarea={area}
           around={(button, voiceBusy) => <div className="brain-actions" onMouseDown={e => { if ((e.target as Element).closest("button")) e.preventDefault() }}>
-            {owner && <>
-              <input ref={picker} hidden type="file" multiple onChange={e => { if (e.target.files) draft.add(e.target.files); e.target.value = "" }} />
-              <Button icon={<Icon name="clip" />} aria-label="Attach files to draft" disabled={pending} onClick={() => picker.current?.click()}>{null}</Button>
-            </>}
+            {attach}
             <Field label={inputLabel}>
               <textarea ref={area} id={offer.id} aria-label={inputLabel} aria-invalid={overLimit || undefined}
                 rows={isTemplate && !plan ? 6 : 1}
@@ -609,7 +668,7 @@ function Conversation({ me, project, onMove, template, templateKey, freshTemplat
               disabled={stalePlan || invalid || !!resume || !connected || recording || voiceBusy || waiting || overLimit || (!draft.text.trim() && !changed && !draft.files.length) || draft.files.some(f => !f.ready)} onClick={() => send()}>
               {label}
             </Button>
-          </div>} />
+          </div>} />}
       </div>}
     </div>
   </Sheet>
