@@ -13,5 +13,8 @@ w=$(mktemp -d); trap 'rm -rf "$w"' EXIT; cd "$w"
 ( b=$(ls -d "${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"/chromium_headless_shell-*/chrome*/*headless?shell 2>/dev/null | tail -1); echo '<body style="margin:0;background:#123"><b id=x style="font:40px monospace">Ichor 37</b><script>document.title=x.offsetWidth</script>' > p.html
   t "Browser (Chromium)" "" "$b" --version
   timeout 25 "$b" --no-sandbox --screenshot=p.png --window-size=400,200 "file://$w/p.html" >/dev/null 2>&1; [ "$(file -b --mime-type p.png 2>/dev/null)" = image/png ] && s=ok || s="draws nothing"; printf 'Picture of a page\t%s\t%s\n' "$(stat -c %s p.png 2>/dev/null) bytes" "$s"
-  f=$(fc-match -f '%{file}' monospace); printf 'Font\t%s\t%s\n' "${f##*/}" "$([ "${f##*/}" = DejaVuSans.ttf ] && echo ok || echo "not the one of our servers")" ) >b &
+  f=$(fc-match -f '%{file}' monospace); printf 'Font\t%s\t%s\n' "${f##*/}" "$([ "${f##*/}" = DejaVuSans.ttf ] && echo ok || echo "not the one of our servers")"
+  w=$(ls -d "${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"/webkit-*/ 2>/dev/null | tail -1)
+  s="does not run"; [ -n "$w" ] && [ -x "$w/pw_run.sh" ] && [ -x "$w/minibrowser-wpe/MiniBrowser" ] && s=ok
+  printf 'Browser (WebKit)\t%s\t%s\n' "${w:+$(basename "$w")}" "$s" ) >b &
 wait; cat 1 2 3 4 5 6 7 8 9 a b

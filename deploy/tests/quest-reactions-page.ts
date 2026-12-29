@@ -8,11 +8,13 @@ import { join } from "node:path"
 import type { Quest, Task } from "../../src/types.ts"
 import { readEffects } from "../../src/device-preferences.ts"
 import { fakeTs } from "../fake-ts.ts"
+import { liveProof } from "../../src/live-proof.ts"
 import { freePort } from "../side.ts"
 import { started as healthy } from "../pace.ts"
 import { findChromium, withPage, type Page } from "../page-kit.ts"
 
 const project = "harbor", owner = "owner@example.invalid"
+const verified = (ended: number) => ({ ended, commit: "a".repeat(40), liveProof: liveProof("a".repeat(40), ended, "https://example.invalid/version") })
 type Write = { id: string; create?: "posted" | "planning" | "rapid"; quest?: Partial<Quest>; task?: Task; members?: string[]; feast?: number }
 type Receipt = { id: string; error?: string }
 async function writer() {
@@ -376,7 +378,7 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
   await open("/harbor/43", `.gq-page[data-quest="${fast}"][data-state="going"]`)
   await wait("document.hasFocus() && !document.hidden", 15000)
   if (width !== 390) await wait("__ichorEffects.stageReady", 15000) // Also exercise delivery on a cold stage at 390.
-  await capture("delivery", { id: fast, quest: { state: "delivered", ended: Date.now(), built: "Tide checked", look: "https://example.invalid/tide" } }, "Delivered")
+  await capture("delivery", { id: fast, quest: { state: "delivered", ...verified(Date.now()), built: "Tide checked", look: "https://example.invalid/tide" } }, "Delivered")
 
   log.step = width + "-report"
   await detail()
@@ -411,7 +413,7 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
   await page.eval("socket.close()")
   await wait("socket.readyState===3")
   const ended = Date.now()
-  await write(change({ state: "delivered", ended, built: "Safe harbour", look: "https://example.invalid/harbor" }))
+  await write(change({ state: "delivered", ...verified(ended), built: "Safe harbour", look: "https://example.invalid/harbor" }))
   await page.cdp("Network.setBlockedURLs", { urls: [] })
   await wait("hellos===2", 15000)
   await contact(id)

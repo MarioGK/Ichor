@@ -9,6 +9,7 @@ import { MOVES, ORDERS, type Right } from "../rights.ts"
 import { seesSetting, type SettingContext } from "../setting-metadata.ts"
 import { speech } from "../speech.ts"
 import { worker } from "../server-role.ts"
+import { shownProjects } from "../project-trash.ts"
 import { all, get, state } from "../store.ts"
 import type { Project, Quest } from "../types.ts"
 import { captureQuestRevision } from "./actions.ts"
@@ -47,7 +48,7 @@ function resolve({ policy, me, project, quest, audience, socket, device, checkTu
   const settings: SettingContext = {
     role: owner ? "owner" : p || view.gods.size ? "member" : "guest",
     p: { projectOwner: audience === "private" && role === "owner" },
-    live: { get speech() { return speech() }, get project() { return owner ? all("project") : [] } },
+    live: { get speech() { return speech() }, get project() { return owner ? shownProjects() : [] } },
   }
   return { policy, actor, owner, view, settings, p, q, audience, socket, device, checkTurn }
 }

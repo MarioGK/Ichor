@@ -3,6 +3,8 @@
  * (via src/blocks.ts) into the first-load entry bundle.
  */
 
+import { outputLabel } from "../../output-format.ts"
+
 const QUEST_LINE = /^\[quest\s+([1-9]\d*)\]$/
 const PICTURES_LINE = /^\[pictures\s+([1-9]\d*)\]$/
 const LOGO_LINE = /^\[logo\]$/
@@ -62,6 +64,8 @@ export function menuPlainSnippet(text: string, opts?: MenuSnippetOptions): strin
         i++
       }
       if (i < lines.length) i++
+      const label = brackets && outputLabel(lang)
+      if (label) { parts.push(label); continue }
       if (lang === "chart") {
         const first = body.find(l => l.trim().length > 0)?.trim() ?? ""
         const head = CHART_HEAD.exec(first)

@@ -5,6 +5,7 @@
  */
 import { onLive } from "../live.ts"
 import { inboxAccess } from "./inbox-routing.ts"
+import { IMPACT_COLORS } from "./palette.ts"
 import { POWER, prefs, reducedMotion, subscribePrefs, watchDevice } from "./prefs.ts"
 import { clamp, halo, inOut, lerp, out3, span } from "./scenes.ts"
 import { MOMENT_INFO, type MomentDetail, type Strength } from "./types.ts"
@@ -554,7 +555,7 @@ function drawWoundMotif(
   const ry = h * 0.45
 
   // Local arterial origin glow (no dark veil).
-  halo(c, cx, cy, Math.min(w, h) * 0.56 * pulse, `rgba(255, 58, 82, ${clamp(0.36 * power, 0.22, 0.55)})`)
+  halo(c, cx, cy, Math.min(w, h) * 0.56 * pulse, `rgba(237, 28, 43, ${clamp(0.36 * power, 0.22, 0.55)})`)
 
   // Primary jagged fault + 3 branching secondary fissures sized from both axes.
   const branches: readonly [number, number][][] = [
@@ -606,11 +607,11 @@ function drawWoundMotif(
     c.stroke()
     trace()
     c.lineWidth = (isMain ? 6.5 : 4) * strokeScale
-    c.strokeStyle = "#ff556b"
+    c.strokeStyle = IMPACT_COLORS.crimson
     c.stroke()
     trace()
     c.lineWidth = (isMain ? 2.6 : 1.6) * strokeScale
-    c.strokeStyle = "#fff4ee"
+    c.strokeStyle = IMPACT_COLORS.ivory
     c.stroke()
   }
 
@@ -633,10 +634,10 @@ function drawWoundMotif(
     c.lineTo(sx, sy + r)
     c.lineTo(sx - r * 0.75, sy)
     c.closePath()
-    c.fillStyle = "#ff97a3"
+    c.fillStyle = IMPACT_COLORS.pale
     c.fill()
     c.lineWidth = 1.4
-    c.strokeStyle = "#fff4ee"
+    c.strokeStyle = IMPACT_COLORS.ivory
     c.stroke()
   }
   c.restore()
@@ -657,7 +658,7 @@ function drawBackMotif(
   const s = clamp(Math.min(w / 220, h / 100), 0.72, 1.55)
 
   // Local crimson flash on right origin.
-  halo(c, cx + w * 0.16, cy, Math.min(w, h) * 0.5, `rgba(255, 52, 76, ${clamp(0.38 * power, 0.22, 0.55)})`)
+  halo(c, cx + w * 0.16, cy, Math.min(w, h) * 0.5, `rgba(237, 28, 43, ${clamp(0.38 * power, 0.22, 0.55)})`)
 
   // Fracture rays behind the return arrow.
   const rays: readonly [number, number][][] = [
@@ -685,7 +686,7 @@ function drawBackMotif(
     c.stroke()
     trace()
     c.lineWidth = 2.6 * s
-    c.strokeStyle = "#fff4ee"
+    c.strokeStyle = IMPACT_COLORS.ivory
     c.stroke()
   }
 
@@ -710,11 +711,11 @@ function drawBackMotif(
   c.stroke()
   traceArrow()
   c.lineWidth = 7.5 * s
-  c.strokeStyle = "#ff556b"
+  c.strokeStyle = IMPACT_COLORS.crimson
   c.stroke()
   traceArrow()
   c.lineWidth = 3.2 * s
-  c.strokeStyle = "#fff4ee"
+  c.strokeStyle = IMPACT_COLORS.ivory
   c.stroke()
 
   // Trailing echo chevron on the right.
@@ -771,11 +772,11 @@ function drawStuckMotif(
     c.stroke()
     traceArms()
     c.lineWidth = 4.2 * s
-    c.strokeStyle = "#ff6279"
+    c.strokeStyle = IMPACT_COLORS.crimson
     c.stroke()
     traceArms()
     c.lineWidth = 1.8 * s
-    c.strokeStyle = "#fff4ee"
+    c.strokeStyle = IMPACT_COLORS.ivory
     c.stroke()
   }
 
@@ -788,7 +789,7 @@ function drawStuckMotif(
   c.strokeStyle = "rgba(212, 19, 40, 0.85)"
   c.stroke()
   c.lineWidth = 4.4 * s
-  c.strokeStyle = "#ff6279"
+  c.strokeStyle = IMPACT_COLORS.crimson
   c.stroke()
   c.setLineDash([])
 
@@ -815,11 +816,11 @@ function drawStuckMotif(
   c.stroke()
   traceX()
   c.lineWidth = 6 * s
-  c.strokeStyle = "#ff8094"
+  c.strokeStyle = IMPACT_COLORS.red
   c.stroke()
   traceX()
   c.lineWidth = 2.8 * s
-  c.strokeStyle = "#fff4ee"
+  c.strokeStyle = IMPACT_COLORS.ivory
   c.stroke()
   c.restore()
 }

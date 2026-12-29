@@ -25,7 +25,7 @@ export function checkEnv(env: NodeJS.ProcessEnv = process.env): Record<string, s
 export function checkParts(env: NodeJS.ProcessEnv = process.env): RunPart[] {
   const baseEnv = checkEnv(env)
   return [
-    { name: "tsc --noEmit", cmd: [process.execPath, join(root, "node_modules", "typescript", "bin", "tsc"), "--noEmit"], cwd: root, env: baseEnv },
+    { name: "tsc --noEmit", cmd: [process.execPath, join(root, "deploy", "compiler.ts"), "--noEmit"], cwd: root, env: baseEnv },
     { name: "deploy/smoke.ts", cmd: [process.execPath, join(root, "deploy", "smoke.ts")], cwd: root, env: baseEnv },
     { name: "deploy/push.ts", cmd: [process.execPath, join(root, "deploy", "push.ts")], cwd: root, env: baseEnv },
     ...testParts(),

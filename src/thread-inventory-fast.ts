@@ -10,6 +10,7 @@ export type FastListed = t3.Listed & {
   latestRunId?: string | null
   runCount?: number
   pendingRequestCount?: number
+  pendingBackgroundTasks?: number
   snoozedUntil?: string | null
   branch?: string | null
   worktreePath?: string | null
@@ -57,6 +58,7 @@ function validRow(row: unknown): row is FastListed {
     && isOptBool(r.waitingForInput)
     && isOptCount(r.runCount)
     && isOptCount(r.pendingRequestCount)
+    && isOptCount(r.pendingBackgroundTasks)
 }
 
 export async function fastProjectThreads(

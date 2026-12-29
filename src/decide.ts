@@ -14,6 +14,7 @@ import {
 import { chatDecision } from "./god/decision.ts"
 import { settingsParts } from "./ask-risk.ts"
 import { alike } from "./leaders.ts"
+import { projectOwnerAuthor } from "./note-author.ts"
 import { verifiedOwnerNote } from "./owner-action.ts"
 import * as prompts from "./prompts.ts"
 import { act, add, clean, list } from "./quests.ts"
@@ -28,6 +29,13 @@ export const OWNER_DECISIONS: ReadonlySet<string> = new Set<DecisionAction>([
 ])
 
 export const OWNER_ONLY = "Only the owner can answer open questions or decide on quests."
+
+/** A project Owner has these rights, but a chat message is not where they are used. */
+export const PROJECT_OWNER_PLACE = "As a project Owner, use the question card, the quest or the Inbox to answer this project's questions and approve its releases."
+
+/** Why these notes decide nothing, true for whoever wrote them. */
+export const refusal = (project: string, notes: readonly Message[]) =>
+  projectOwnerAuthor(project, notes) ? PROJECT_OWNER_PLACE : OWNER_ONLY
 
 export function isOwnerDecision(action: string): action is DecisionAction {
   return OWNER_DECISIONS.has(action)
@@ -131,6 +139,9 @@ export function decidePromptData(
 
   if (!isOwnerTurn(notes)) {
     if (!hasWaiting && !hasOpenQuest) return {}
+    if (projectOwnerAuthor(p.id, notes)) return {
+      noDecide: "Decisions: a project Owner writes. They may answer this project's questions and approve its releases, but not by a chat message: point them to the question card, the quest or the Inbox. Go and Stop there need a quest of their own wish. Record no answer and no go, change, push, try again, start anyway or stop from this turn.",
+    }
     return {
       noDecide: "Decisions: this turn is not from the owner; never answer open questions or go, change, push, try again, start anyway, or stop a quest — reply that only the owner decides.",
     }
@@ -293,20 +304,21 @@ export function applyAnswers(x: {
   const addNotice = (line: string) => { if (line && !notices.includes(line)) notices.push(line) }
   let accepted = 0
   let refused = false
+  const denied = refusal(x.p.id, x.notePool)
 
   for (const entry of entries) {
     const rawM = x.noteOf(entry.note)
     const m = rawM ? get("message", rawM.id) : undefined
     if (m && (m.project !== x.p.id || rawM?.project !== x.p.id)) {
       refused = true
-      addNotice(OWNER_ONLY)
+      addNotice(denied)
       continue
     }
     if (m) touchedNotes.add(m.id)
 
     if (!ownerTurn || !m || m.project !== x.p.id || !isOwnerNote(m) || !verifiedOwnerNote(m.id, x.p.id)) {
       refused = true
-      addNotice(OWNER_ONLY)
+      addNotice(denied)
       if (m && (!ownerTurn || !isOwnerNote(m) || !verifiedOwnerNote(m.id, x.p.id))) x.doneNote(m, "answer")
       continue
     }
@@ -437,7 +449,7 @@ export function applyOwnerDecision(x: {
     for (const m of named) {
       if (!x.ownerTurn || !isOwnerNote(m)) x.doneNote(m, "answer", undefined, undefined, x.q.id)
     }
-    return { ok: false, refused: true, notice: OWNER_ONLY }
+    return { ok: false, refused: true, notice: refusal(x.q.project, x.turnIds.flatMap(id => get("message", id) ?? [])) }
   }
 
   const exactText = x.action === "change"

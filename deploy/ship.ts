@@ -1,6 +1,7 @@
 /** bun run ship "what changed": checks, commits, pushes to main, and waits until it is live. */
 import { $ } from "bun"
 import { resolve } from "node:path"
+import { admitted, underBun } from "./compiler.ts"
 import { checkedCommit } from "./ship-check.ts"
 
 process.chdir(resolve(import.meta.dir, ".."))
@@ -17,7 +18,8 @@ await $`git fetch -q origin main`
 const included = await $`git merge-base --is-ancestor origin/main HEAD`.nothrow()
 if (included.exitCode === 1) await $`git rebase -q origin/main`
 else if (included.exitCode !== 0) throw new Error("Could not verify main ancestry")
-const commit = await checkedCommit()
+// It waits for another compile here, but always runs its own.
+const commit = await admitted(process.cwd(), () => underBun(checkedCommit))
 await $`git push -q origin ${commit}:refs/heads/main`
 const pushed = Date.now(), live = process.env.ICHOR_URL ?? "https://ichor.mariogk.com"
 console.log(`Pushed after ${((Date.now() - began) / 1000).toFixed(1)} s`)

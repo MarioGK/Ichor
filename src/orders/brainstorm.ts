@@ -6,7 +6,8 @@ import { questTemplate } from "../quest-template.ts"
 
 function request(x: Record<string, unknown>): PlanRequest {
   const action = parse(vOne(["resume", "list", "get", "send", "reviewed", "start", "retry"]), x.action)
-  if (action === "list" || action === "resume") return { action }
+  if (action === "list") return { action }
+  if (action === "resume") return x.include === undefined ? { action } : { action, include: parse(vOne(["unfinished"]), x.include) }
   const key = msgId(x.id)
   if (action === "get") return { action, id: key }
   const version = parse(vInt(0, Number.MAX_SAFE_INTEGER), x.version)

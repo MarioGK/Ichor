@@ -1,7 +1,6 @@
 import { canRun, modelList } from "./catalog.ts"
-import { flashMediaCompatible } from "./flash-work.ts"
 import { atCapacity } from "./model-capacity.ts"
-import { isFlash, MODEL_SPEC_RE, splitModel } from "./model-list.ts"
+import { MODEL_SPEC_RE, splitModel } from "./model-list.ts"
 import { label } from "./model-words.ts"
 import { limitUntil, selectModel, type Wait } from "./models.ts"
 import { rentedName } from "./rent-models.ts"
@@ -9,6 +8,7 @@ import { takes } from "./servers.ts"
 import { all } from "./store.ts"
 import type { Preference } from "./task-dispatch.ts"
 import { freshServerCatalog } from "./task-routing-match.ts"
+import { flashMediaWait } from "./task-routing-media.ts"
 import type { Project, Quest, Server, Task } from "./types.ts"
 
 // Recheck on the actual host too. T3 would otherwise approximate an unsupported
@@ -23,9 +23,8 @@ function listing(s: Server, model: string, list: ReturnType<typeof modelList>, n
   if (row?.listed && row.can && (!level || row.levels?.includes(level))) return row
 }
 
-export function exactPartyServer(s: Server, model: string) {
-  const now = Date.now()
-  const row = listing(s, model, modelList(now), now)
+export function exactPartyServer(s: Server, model: string, now = Date.now(), list = modelList(now)) {
+  const row = listing(s, model, list, now)
   return !!row && (row.until ?? 0) <= now
 }
 
@@ -56,8 +55,8 @@ export function configuredPartyRoute(p: Project, t: Partial<Task> & Preference, 
   }, limit, m => atCapacity(m, now))
   if ("wait" in result) return result
   const { model } = result
-  if (isFlash(model) && !flashMediaCompatible(t, q))
-    return wait("Flash needs text-only work. Choose a Party model that supports this media or remove the media.")
+  const unsupported = flashMediaWait(p, t, q, model)
+  if (unsupported) return unsupported
   if (!workers.some(s => listing(s, model, list, now)))
     return wait(`No approved worker currently lists ${model} with this effort. Check server access or choose another Party model and effort.`)
   const stands = model !== wanted ? { for: label(wanted, list.models), why: "limit" as const } : undefined

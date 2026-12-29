@@ -3,8 +3,15 @@
  */
 
 import type { BeingPack } from "../types.ts"
+import hussar from "../portraits/hussar.png" with { type: "dataurl" }
+import sallet from "../portraits/sallet.png" with { type: "dataurl" }
+import punch from "../portraits/punch.png" with { type: "dataurl" }
+import empress from "../portraits/empress.png" with { type: "dataurl" }
+import ursa from "../portraits/ursa.png" with { type: "dataurl" }
+import ferry from "../portraits/ferry.png" with { type: "dataurl" }
 
 export const PACK_P7: BeingPack = {
+  portraits: { hussar, sallet, punch, empress, ursa, ferry },
   specs: [
     {"id":"hussar","name":"Hussar","archetype":"Winged Lancer","world":"knights-wardens","group":"human","finish":"split","mood":"proud","role":"scout","pack":"p7","line":"Swept feather-wing bolted behind a sharp nasal helm; breaks deadlocked lines on the first charge."},
     {"id":"sallet","name":"Sallet","archetype":"Hound-Visor Knight","world":"knights-wardens","group":"human","finish":"silver","mood":"grim","role":"smith","pack":"p7","line":"Swept lobster-tail steel and pointed hound-visor; forges clean cuts under heavy siege."},

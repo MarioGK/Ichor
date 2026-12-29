@@ -3,8 +3,14 @@
  */
 
 import type { BeingPack } from "../types.ts"
+import hunch from "../portraits/hunch.png" with { type: "dataurl" }
+import lector from "../portraits/lector.png" with { type: "dataurl" }
+import brine from "../portraits/brine.png" with { type: "dataurl" }
+import laurel from "../portraits/laurel.png" with { type: "dataurl" }
+import fugue from "../portraits/fugue.png" with { type: "dataurl" }
 
 export const PACK_P14: BeingPack = {
+  portraits: { hunch, lector, brine, laurel, fugue },
   specs: [
     {"id":"hunch","name":"Hunch","archetype":"Bell-Ringer","world":"monks-prophets","group":"human","finish":"crimson","mood":"grim","role":"warden","pack":"p14","line":"Towering hunched crimson shoulder-cowl over one glaring belfry eye; sounds the alarm before walls crack."},
     {"id":"lector","name":"Lector","archetype":"Stole Deacon","world":"monks-prophets","group":"human","finish":"split","mood":"wise","role":"seer","pack":"p14","line":"Peaked monastic cowl with a long scarlet stole cascading right; reads the buried footnotes everyone skips."},

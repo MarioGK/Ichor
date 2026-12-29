@@ -27,10 +27,10 @@ export function answer(kind: MoveFeel, el: Element | null | undefined): boolean 
   if (!el || !power) return false
   if (kind !== "arm" && kind !== "count" && kind !== "press") return tapEdge(el, kind)
   const amount = Math.min(1.5, power)
-  const duration = kind === "count" ? 240 : kind === "arm" ? 170 : 130
+  const duration = kind === "count" ? 190 : kind === "arm" ? 140 : 110
   const frames = kind === "arm"
-    ? [{ translate: "0px" }, { translate: -5 * amount + "px" }, { translate: 3 * amount + "px" }, { translate: "0px" }]
-    : [{ scale: 1 }, { scale: 1 + (kind === "count" ? .24 : -.065) * amount, offset: .35 }, { scale: 1 }]
+    ? [{ translate: "0px" }, { translate: -3 * amount + "px" }, { translate: amount + "px" }, { translate: "0px" }]
+    : [{ scale: 1 }, { scale: 1 + (kind === "count" ? .13 : -.025) * amount, offset: .35 }, { scale: 1 }]
   trackMotion(el, el.animate(frames, { duration, easing: power < 1 ? "ease-out" : "steps(7, end)" }), duration)
   return true
 }

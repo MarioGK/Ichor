@@ -117,13 +117,17 @@ async function journey(page: Page, width: number, url: string, home: string) {
   assert.equal(await page.eval(`!!${q('.mn-rail [data-nav^="folder"]')}`), false, "old folder shortcut remains")
   await hit(primary)
   await settings()
-  await hit(local)
   const harbor = () => wait("Harbor files without Cinder", `${value(".god-files-head select", "harbor")} &&
     ${q('[data-file="harbor.md"]')} && !${q('[data-file="cinder.md"]')}`)
+  await harbor()
+  assert.ok(await page.eval(`!!${q(tab + " .god-files-browser")}`), "Settings must offer local files without a launcher")
+  await hit(local)
+  await wait("expanded folder page", `!${q(tab)}`)
   await harbor()
   await page.eval("history.back()")
   await settings()
   await page.eval("history.forward()")
+  await wait("browser Forward expanded folder page", `!${q(tab)}`)
   await harbor()
   await fill('.god-files input[type="search"]', "notes")
   await wait("only notes match", `!${q('[data-file="harbor.md"]')} && ${q('[data-file="notes.md"]')}`)
@@ -145,7 +149,9 @@ async function journey(page: Page, width: number, url: string, home: string) {
   await wait("Harbor draft survived switching", value(editor, draft))
   await hit(back, "local Back to Settings")
   await settings()
+  await wait("Harbor draft is directly editable in Settings", value(editor, draft))
   await hit(local)
+  await wait("expanded folder page after Back", `!${q(tab)}`)
   await wait("Harbor draft survived Settings", value(editor, draft))
   await hit(back)
   await settings()
@@ -313,13 +319,13 @@ async function restricted(page: Page, width: number, url: string, user: string) 
   for (const path of ["local/harbor", "local/cinder", sharedPath, encodeURIComponent(sharedPath)]) {
     await page.goto("about:blank")
     await page.goto(url + "/#folder/" + path)
-    await wait(user + " redirected to home for " + path, q('.app[data-page="chat"]:not([data-pending])'))
+    await wait(user + " denied direct access to " + path, q('.app[data-page="missing"]:not([data-pending]) .gt-stage[role="status"]'))
     await hidden(path)
   }
 }
 
 async function globalArrival(page: Page, width: number, url: string) {
-  const { wait, hit } = controls(page, width)
+  const { wait, hit, fill, choose } = controls(page, width)
   await enter(page, url, "owner", "settings/folder")
   await wait("direct global Settings without shared configuration", q(tab))
   assert.equal(await page.eval(`!!${q(library)}`), false, "disconnected library offers a link")
@@ -329,6 +335,23 @@ async function globalArrival(page: Page, width: number, url: string) {
   await wait("global return to folder settings", q(tab))
   await page.goto(url + "/#folder")
   await wait("disconnected shared bookmark explains recovery", `${contains(".folder-empty", "turned off")} && ${q('.folder-empty a[href^="#settings"]')}`)
+
+  // Change credentials under an open editor and let the normal reconnect replace its live account.
+  await page.goto(url + "/#settings/folder")
+  await wait("inline editor on returning to Settings", q(".st-main .god-files-head select"))
+  await choose("harbor")
+  await hit('[data-file="notes.md"]')
+  await wait("owner opened Harbor notes", value(editor, localText("harbor")))
+  await fill(editor, "Private owner draft")
+  await page.setNetwork("offline")
+  await page.eval('dispatchEvent(new Event("offline"))')
+  await wait("owner offline", contains(".god-files-notice", "Offline"))
+  await page.cdp("Network.setCookie", { name: "ichor", value: "mem", url })
+  await page.setNetwork("online")
+  await page.eval('dispatchEvent(new Event("online"))')
+  await wait("member reconnect removes owner editor", `!!${q(".app")} && !${q(".god-files")} && !${q(primary)}`)
+  assert.equal(await page.eval(`document.body.innerText.includes("Private owner draft") ||
+    [...document.querySelectorAll("textarea")].some(e => e.value.includes("Private owner draft"))`), false)
 }
 
 const widths = [360, 390, 1440]
@@ -362,6 +385,6 @@ for (const width of widths) {
   const disconnected = await fixture(false)
   try {
     await run(page => globalArrival(page, width, disconnected.url))
-    console.log(`${width}px global Settings, local default and disconnected shared library passed`)
+    console.log(`${width}px global Settings, local default, disconnected shared library and owner-to-member reconnect passed`)
   } finally { await disconnected.close() }
 }

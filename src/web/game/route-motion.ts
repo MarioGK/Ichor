@@ -375,16 +375,18 @@ export function useRouteMotion({
     if (typeof MutationObserver !== "function") return
 
     let done = false
+    let loader: Element | null = null
     let timer: ReturnType<typeof setTimeout> | undefined
     const stop = () => {
       if (done) return
       done = true
       observer.disconnect()
+      document.removeEventListener("visibilitychange", stop)
       if (timer !== undefined) clearTimeout(timer)
     }
 
     const observer = new MutationObserver(() => {
-      if (done) return
+      if (done || loader?.isConnected) return
       const next = resolveRouteTarget(root, {
         route,
         activeRoute,
@@ -398,11 +400,20 @@ export function useRouteMotion({
       if (!next.pending && next.content) {
         stop()
         dispatch(next)
-      }
+      } else if (loader) stop()
     })
 
     observer.observe(root, { childList: true, subtree: true })
-    timer = setTimeout(stop, LAZY_WAIT_MS)
+    document.addEventListener("visibilitychange", stop)
+    timer = setTimeout(() => {
+      // Ordinary missing targets expire. On a slow connection, wait only for
+      // the active pane's loading indicator to be replaced, never an error
+      // screen, the unchanged split pane or a later unrelated live update.
+      const pane = BOARD_ROUTES.has(activeRoute) ? "aside" : "main"
+      const loading = '.gk-later[role="status"]'
+      loader = root.querySelector(`:scope > ${pane}${loading}, :scope > ${pane} ${loading}`)
+      if (!loader) stop()
+    }, LAZY_WAIT_MS)
     return stop
   }, [seen, pending, redirecting, waitingNew, key, raw, activeRoute, page, view, project?.id, missing, wide])
 }

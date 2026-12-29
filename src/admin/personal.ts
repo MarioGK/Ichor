@@ -5,6 +5,7 @@ import type { Change, Context } from "../capabilities/types.ts"
 import { orders } from "../orders/inbox-priority.ts"
 import { confirmWrite, get } from "../store.ts"
 import type { Writer } from "./contracts.ts"
+import { vocabularyWriter } from "./voice-vocabulary.ts"
 
 // Browser and device preferences have their own acknowledgement protocol.
 const id = "order.inbox.priority"
@@ -18,7 +19,7 @@ function account(c: Context, x: Change) {
   return project.id
 }
 
-export const personalWriters: readonly Writer[] = [{
+export const personalWriters: readonly Writer[] = [vocabularyWriter, {
   ids: [id],
   async read(c, x) {
     account(c, x)

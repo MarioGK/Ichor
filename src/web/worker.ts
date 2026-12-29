@@ -1,6 +1,6 @@
 /** Registers the service worker quietly and lets notification clicks navigate an open tab. */
 import { emitJump } from "./game/search-state.ts"
-import { go, innerOf } from "./where.ts"
+import { goAddress } from "./where.ts"
 
 const sw = typeof navigator !== "undefined" ? navigator.serviceWorker : undefined
 
@@ -21,7 +21,7 @@ sw?.addEventListener("message", event => {
   try {
     const u = new URL(to, location.origin)
     if (u.origin !== location.origin) return
-    go(innerOf(u.pathname + u.search + u.hash))
+    goAddress(u.pathname + u.search + u.hash)
     emitJump()
   } catch {}
 })

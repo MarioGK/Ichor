@@ -1,5 +1,5 @@
 /**
- * The hour of a quest: at most 60 minutes from posting to live. Only time that waits for the owner does not count. Pure, no store.
+ * The hour of a quest excludes owner holds and confirmed prerequisite holds. Pure, no store.
  * The hour is never a reason to put something live that is not proven.
  */
 import type { Quest, Task } from "./types.ts"
@@ -25,6 +25,8 @@ export type Clock = {
   again?: number
   /** It waits for the quest that it builds on, so nothing can be decided about it yet. */
   held?: boolean
+  /** Intervals during which a prerequisite prevented all work. Older clocks only had held. */
+  prerequisites?: { from: number; to?: number }[]
   /** It was started again after it was stuck; when this hour is over too, it gets stuck and is not planned anew. */
   last?: boolean
   /** The times in which a question of the God to the owner was open. */
@@ -79,8 +81,8 @@ export function replacedByClock(why: string | undefined): boolean {
 
 type Timed = Pick<Quest, "at" | "state" | "events" | "ended"> & { clock?: Clock }
 
-/** Milliseconds since `from` in which it waited for the owner. */
-function owners(q: Timed, from: number, now: number): number {
+/** Count the union so a question or pause during a prerequisite hold is excluded only once. */
+function excluded(q: Timed, from: number, now: number): number {
   const ranges: [number, number][] = []
   const add = (a: number, b: number) => {
     const start = Math.max(a, from)
@@ -108,6 +110,7 @@ function owners(q: Timed, from: number, now: number): number {
   if (since === undefined && (q.state === "asking" || q.state === "push?")) open(events.at(-1)?.at ?? now)
   close(now)
   for (const r of q.clock?.owner ?? []) add(r.from, r.to ?? now)
+  for (const r of q.clock?.prerequisites ?? []) add(r.from, r.to ?? now)
   if (!ranges.length) return 0
   ranges.sort((a, b) => a[0] - b[0] || a[1] - b[1])
   let sum = 0
@@ -129,7 +132,7 @@ function owners(q: Timed, from: number, now: number): number {
 /** How long the quest has taken of its hour. */
 export function spent(q: Timed, now = Date.now()): number {
   const from = q.clock?.from ?? q.at, end = q.ended ?? now
-  return Math.max(0, end - from - owners(q, from, end))
+  return Math.max(0, end - from - excluded(q, from, end))
 }
 
 /** Whether something that is added now would still be live within the hour. */

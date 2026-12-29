@@ -39,7 +39,7 @@ try {
   save("user", { id: "sam", name: "Sam", email: "s@example.test", role: "guest", at: 1 })
   const models = { god: "claudeAgent/m", leader: "claudeAgent/m", party: "claudeAgent/m", judge: "claudeAgent/m", helper: "claudeAgent/m" }
   let made = 0, n = 0
-  const project = (name = `W${++made}`) => save("project", { id: `p${name}`, name, url: "https://git.example.test/x", branch: "main", rule: "any", servers: [], push: "alone", models } as Project)
+  const project = (name = `W${++made}`) => save("project", { id: `p${name}`, name, url: "https://git.example.test/x", branch: "main", members: ["sam"], rule: "any", servers: [], push: "alone", models } as Project)
   const quest = (p: Project, title: string, goal: string, x: Partial<Quest> & { began?: number } = {}) => save("quest", { id: `q${++n}`, n, project: p.id, title, goal, words: [goal], state: "planning" as QuestState, round: 1, at: Date.now() - 60_000, by: "owner", ...x })
   const task = (q: Quest, k: number, x: Partial<Task>) => save("task", { id: `${q.id}-${k}`, quest: q.id, n: k, title: `Part ${k}`, brief: "", after: [], state: "waiting", tries: 0, ...x })
 
@@ -112,11 +112,11 @@ try {
     need(nowQ.campaign?.order === 1 && next.campaign?.id === nowQ.campaign.id && next.campaign.order === 2, `A quest that is ${state} did not put the next quest into the same campaign.`)
   }
   need(same.stage({ state: "working", began: Date.now() - 45 * 60_000 } as never, [{ state: "running" }] as never) === "late" && same.stage({ state: "working", began: Date.now() - 45 * 60_000 } as never, [{ state: "waiting" }] as never) === "open", "The 60 minutes are read wrongly.")
-  // Live, and better wanted: Ichor names the old quest when the God forgot to.
+  // A prior delivery without live proof remains a delivery in the God's context and follow-up.
   {
     const p = project(), q = quest(p, "Dark mode", "A dark theme.", { state: "delivered", ended: Date.now() - 3_600_000 })
-    const r = await talk(p, [{ text: "dark mode is broken on the login page" }], (m, [a]) => { need(m.includes("[LIVE]"), "Live is not said."); return { reply: "On it.", notes: [{ id: a, became: "quest" }], quests: [{ title: "Repair dark mode on the login page", goal: "The text can be read.", notes: [a] }] } })
-    need(r.of().find(x => x.id !== q.id)!.goal.includes(`Near: quest ${q.n} ("Dark mode"), which is live.`), "The old quest is not named.")
+    const r = await talk(p, [{ text: "dark mode is broken on the login page" }], (m, [a]) => { need(m.includes("[DELIVERED]"), "The God must see the recorded finish."); return { reply: "On it.", notes: [{ id: a, became: "quest" }], quests: [{ title: "Repair dark mode on the login page", goal: "The text can be read.", notes: [a] }] } })
+    need(r.of().find(x => x.id !== q.id)!.goal.includes(`Near: quest ${q.n} ("Dark mode"), which was delivered.`), "The old quest is not named.")
   }
   // The guard: a twin is held back once. Then improve, or its word counts.
   for (const then of ["improve", "different", "silent"] as const) {
@@ -142,13 +142,13 @@ try {
     const r = await talk(p, [{ text: "A bigger logo, and a bigger logo on the phone too" }], (_, [a]) => ({ reply: "Two.", notes: [{ id: a, became: "quest" }], quests: [{ title: "A bigger logo", goal: "The logo is bigger.", notes: [a] }, { title: "A bigger logo on the phone", goal: "The logo is bigger on the phone.", notes: [a] }] }))
     need(r.of().length === 3, "Something else was held back.")
   }
-  // It goes live while the God decides.
+  // It finishes while the God decides.
   {
     const p = project(), q = quest(p, ...INBOX, { state: "going" })
     const r = await talk(p, [{ text: "an inbox for all questions" }],
       (_, [a]) => { save("quest", { ...get("quest", q.id)!, state: "delivered", ended: Date.now() + 200 }); return { reply: "It is being done.", notes: [{ id: a, became: "same", quest: q.n }] } },
-      (m, [a]) => { need(m.includes("went live while you were deciding"), "Nobody told the God."); return { reply: "It is live.", notes: [{ id: a, became: "same", quest: q.n }] } })
-    need(r.replies().length === 1 && r.replies()[0]!.text === "It is live.", "The person was told something untrue.")
+      (m, [a]) => { need(m.includes("was delivered. Say so"), "Nobody told the God."); return { reply: "It was delivered.", notes: [{ id: a, became: "same", quest: q.n }] } })
+    need(r.replies().length === 1 && r.replies()[0]!.text === "It was delivered.", "The person was told something untrue.")
   }
   // Never "is being done" for what nobody does.
   {

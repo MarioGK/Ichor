@@ -116,7 +116,7 @@ export function questGlanceInternal(
   const ask = project?.push === "ask"
   const archived = !!project?.archived
   const looks = !!q.report || lookOnly(qTasks)
-  let { state, tone } = buildStateLabel(q, qTasks, an, { live, archived, guest })
+  let { state, tone } = buildStateLabel(q, qTasks, an, { live: project?.live, archived, guest })
   if (looks && q.state === "delivered") state = "Answered"
   if (looks && state === "Being built") state = "Looking"
   const doing = buildDoing(q, qTasks, an, leader, { live, archived, guest })

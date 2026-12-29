@@ -4,6 +4,7 @@
  * Exports data only for checks and screenshots; runs nothing by itself.
  */
 import type { Happened, Leader, Project, Quest, QuestState, StuckCause, Task } from "../src/types.ts"
+import { liveProof } from "../src/live-proof.ts"
 
 export const NOW = Date.parse("2026-06-15T14:00:00Z")
 const M = 60_000
@@ -102,6 +103,7 @@ function deliveredSample(
     ended: t6,
     events,
   })
+  quest.liveProof = liveProof(quest.commit, t6, project.live!)
   const tasks: Task[] = [
     mkTask({
       id: `${id}-1`,

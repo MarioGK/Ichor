@@ -6,6 +6,7 @@ import type { Project, Quest, Task } from "../../../types.ts"
 import { questCiteAttr } from "../../cite.tsx"
 import { ProofRowItem, wishPromiseRows } from "../../proof.tsx"
 import { buildWounds } from "../fight.tsx"
+import { confirmedDelivery } from "../delivery.ts"
 import { Button, Plate } from "../kit.tsx"
 import { QuestFindings } from "../quest-summary.tsx"
 import css from "./proof-overview.css" with { type: "text" }
@@ -73,7 +74,7 @@ export function ProofOverview({ quest, project, tasks, headingRef, onQuest, cite
             <p>The Angel passed it. {project?.live ? "Review the release on the Quest tab." : "Review the changes before updating the repository."}</p>
             <Button kind="you" size="sm" onClick={onQuest}>Review decision</Button>
           </div>
-        ) : delivered ? <p>{project?.live ? "This quest is live." : "This quest has been delivered."}</p> : null}
+        ) : delivered ? <p>{confirmedDelivery(quest, project?.live) ? "This quest is live." : "This quest has been delivered."}</p> : null}
       </Plate>
       {wishRows && (
         <section className="qp-wish-proof" aria-label="Original wish promises">

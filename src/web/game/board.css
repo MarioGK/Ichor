@@ -561,7 +561,7 @@
 
 .gb-section-title[data-group="you"] { color: var(--gold); }
 .gb-section-title[data-group="run"] { color: var(--blood-bright); }
-.gb-section-title[data-group="live"] { color: var(--blood-bright); }
+.gb-section-title[data-group="live"] { color: var(--done-ink); }
 
 .gb-section-meta {
   font-size: var(--size-1);
@@ -796,6 +796,7 @@
 
 .gb-row-party-who {
   display: inline-flex;
+  flex: 1 1 7rem;
   align-items: center;
   gap: var(--space-1);
   color: var(--text);
@@ -808,8 +809,12 @@
 .gb-row-party-who > span:last-child {
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
 }
 
 .gb-row-eta {
@@ -846,8 +851,12 @@
 }
 
 .gb-row-percent {
+  display: inline-block;
+  min-width: 4ch;
+  text-align: right;
   font: 600 var(--size-1)/1.2 var(--mono);
   color: var(--silver);
+  contain: layout style;
 }
 
 .gb-row-recovery {
@@ -1426,7 +1435,7 @@
 }
 
 /* ==========================================================================
-   5. TODAY'S WINS (LIVE IS LIT RED, NOT GREEN; ONE BIG VICTORY MOMENT)
+   5. TODAY'S RESULTS (MINT FOR CONFIRMED LIVE DELIVERY)
    ========================================================================== */
 
 .gb-wins-row {
@@ -1444,29 +1453,33 @@
   gap: var(--space-2);
   padding: var(--space-2);
   min-height: 44px;
-  border: 1px solid var(--blood-border);
-  border-left: 3px solid var(--blood);
+  border: 1px solid var(--seam);
+  border-left: 3px solid var(--seam-2);
   border-radius: var(--round);
-  background: var(--blood-soft);
+  background: var(--plate);
   color: var(--text);
   text-decoration: none;
   min-width: 0;
-  transition: transform var(--move-fast);
+  transition: border-color var(--move-fast);
+}
+
+.gb-win-item[data-live] {
+  border-color: var(--done-border);
+  border-left-color: var(--done);
+  background: var(--done-soft);
 }
 
 a.gb-win-item:hover {
-  border-color: var(--blood-bright);
-  transform: translateY(-1px);
+  border-color: var(--text-2);
 }
 
 .gb-win-item[data-selected="true"] {
-  outline: 2px solid var(--blood-bright);
+  outline: 2px solid var(--text-2);
   outline-offset: 1px;
 }
 
-/* The ONE big moment of the board: a quest just went live and stays lit red */
 .gb-win-item[data-just-live="true"] {
-  border-color: var(--blood-bright);
+  border-color: var(--done-ink);
   animation: gbLiveIgnite var(--ignite) 1;
 }
 
@@ -1474,7 +1487,7 @@ a.gb-win-item:hover {
   content: "";
   position: absolute;
   inset: -2px;
-  border: 2px solid var(--blood-bright);
+  border: 2px solid var(--done-ink);
   border-radius: var(--round);
   pointer-events: none;
   opacity: 0;
@@ -1508,18 +1521,23 @@ a.gb-win-item:hover {
   gap: var(--space-1);
   font-size: var(--size-1);
   font-weight: 700;
-  color: var(--blood-bright);
+  color: var(--text-2);
   font-variant-numeric: tabular-nums;
 }
+
+.gb-win-item[data-live] .gb-win-top { color: var(--done-ink); }
 
 .gb-win-title {
   font-size: var(--size-2);
   font-weight: 640;
   line-height: 1.25;
   color: var(--text);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .gb-done-toggle {

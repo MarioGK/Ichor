@@ -91,8 +91,13 @@ async function navigation() {
   let contexts = 0
   const deleted: string[] = []
   let cookies = 0, navigations = 0, probes = 0, gateReads = 0, metrics = 0
-  let width = 390, height = 664, fixed = true
-  const visual = { width, height }
+  let width = 390, height = 664, visualWidth = 390, visualHeight = 664, fixed = false, touch = true
+  const fixedHistory: boolean[] = []
+  // Match real VisualViewport where width/height live on the prototype until overridden.
+  const visual = Object.create({
+    get width() { return visualWidth },
+    get height() { return visualHeight },
+  }) as { width: number; height: number }
   let missing = false, committed = false, evaluationError = false
   const old = { __phoneURL: url, __phoneBootstrapped: true }
   const current = { __phoneURL: url, __phoneBootstrapped: true, __setFakeVV() {}, __phoneErrors: [] as string[] }
@@ -127,10 +132,14 @@ async function navigation() {
     if (method === "Emulation.setDeviceMetricsOverride" && committed) {
       metrics++
       // A height-only resize changes layout but leaves WPE's visual rect stale.
-      if (width !== params.width) Object.assign(visual, { width: params.width, height: params.height })
+      if (width !== params.width) {
+        visualWidth = params.width
+        visualHeight = params.height
+      }
       width = params.width
       height = params.height
       fixed = params.fixedLayout
+      fixedHistory.push(Boolean(params.fixedLayout))
     }
     send({ id, result })
     if (method !== "Target.sendMessageToTarget") return
@@ -157,6 +166,7 @@ async function navigation() {
       return
     }
     if (call.method === "Page.setBootstrapScript") bootstrapped.add(target)
+    if (call.method === "Page.setTouchEmulationEnabled") touch = Boolean(call.params?.enabled)
     if (call.method !== "Runtime.evaluate") return reply({})
     const expr = call.params.expression
     if (target === "old" && navigations && ++probes === 2) {
@@ -192,9 +202,16 @@ async function navigation() {
     assert.equal(gateReads, 3)
     for (const target of [364, 664]) {
       await page.setViewport(390, target, "dark")
-      assert.deepEqual([width, height, visual.width, visual.height, fixed], [390, target, 390, target, true])
+      assert.deepEqual([width, height, visual.width, visual.height, fixed, touch], [390, target, 390, target, false, true])
       console.log("WebKit native resize", width, height, visual)
     }
+    // Switching between desktop and mobile viewports must toggle touch without
+    // ever flipping fixedLayout to true (which zeroes WPE 100dvh/vh/svh).
+    await page.setViewport(1440, 900, "dark", false, false)
+    assert.deepEqual([width, height, visual.width, visual.height, fixed, touch], [1440, 900, 1440, 900, false, false])
+    await page.setViewport(390, 664, "dark", false, true)
+    assert.deepEqual([width, height, visual.width, visual.height, fixed, touch], [390, 664, 390, 664, false, true])
+    assert.ok(fixedHistory.every(v => v === false), `expected fixedLayout=false throughout, saw ${JSON.stringify(fixedHistory)}`)
     missing = true
     current.__phoneErrors.push("pageerror: startup failed")
     await assert.rejects(page.waitFor(gate, "missing locked gate", 80), /missing locked gate.*connecting.*startup failed.*gate evaluation failed/)

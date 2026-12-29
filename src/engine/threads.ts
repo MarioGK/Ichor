@@ -12,6 +12,7 @@ import type { TellOpts } from "../ask-run.ts"
 import { blames } from "../ill.ts"
 import { heard } from "../hear.ts"
 import { scoutFiles } from "../history.ts"
+import { adaptiveReason, adapts, pickAdaptive } from "../adaptive.ts"
 import { atCapacity } from "../model-capacity.ts"
 import { canRun } from "../catalog.ts"
 import { AudioUnavailable, TranscriptUnavailable } from "../transcript-unavailable.ts"
@@ -39,6 +40,7 @@ import { limitModelOf, withEffort } from "../small.ts"
 import { splitModel } from "../model-list.ts"
 import { exactPartyServer } from "../party-order-route.ts"
 import { supportsTask } from "../task-dispatch.ts"
+import { readyVoiceNotes } from "../task-routing-media.ts"
 import { routeAngel, routeTask } from "../task-routing.ts"
 import { scoutsOnly } from "../review-only.ts"
 import { TRIES, type Kept, type KeptTask, type KeptRun, message, hash, clean, fresh } from "./kept.ts"
@@ -334,12 +336,21 @@ export async function bring(s: Server | undefined, ids: string[] | undefined, pr
 }
 
 /** Puts files on a server and routes audio files as sound or words for the target model. */
-export async function bringWithSound(s: Server | undefined, ids: string[] | undefined, opts: BringSoundOptions) {
+export async function bringWithSound(s: Server | undefined, ids: string[] | undefined, opts: BringSoundOptions & { party?: boolean }) {
   // Use only a current probe for this exact destination. Only the owner's hearing order may run a probe.
   const model = receivingModel(s, opts.model)
   const project = opts.project && get("project", opts.project)
   const audio = !!project && voiceDeliveryFor(project, model) === "audio"
-  const route = { ...opts, model, forceWords: audio ? false : opts.forceWords }
+  const textOnly = opts.party && isFlash(model) && !!ids?.length
+  const route = { ...opts, model, forceWords: audio ? false : opts.forceWords, completeSources: textOnly || opts.completeSources }
+  // These tasks were admitted on the strength of transcripts alone. Never let
+  // a probe switch them to audio or a late edit send stale or missing words.
+  const notes = textOnly && ids?.map(id => get("media", id))
+  if (notes) {
+    if (!project || !readyVoiceNotes(project, ids, model))
+      throw new TranscriptUnavailable("Flash needs complete voice transcripts. Check the attachments or choose another Party model.")
+    return prepare(undefined)
+  }
   const heard = s && model && getHearing(s.id, model)
   if (!s || !model || !heard || heard.real !== "heard" || !heard.at || !Number.isFinite(heard.at) || heard.at > Date.now() || needsTry(s.id, model)) {
     return prepare(undefined)
@@ -356,6 +367,8 @@ export async function bringWithSound(s: Server | undefined, ids: string[] | unde
         || voiceDeliveryFor(latest, model) !== voiceDeliveryFor(project, model)) {
         throw new AudioUnavailable("The voice delivery settings changed while the files were being prepared.")
       }
+      if (notes && ids?.some((id, i) => get("media", id) !== notes[i]))
+        throw new TranscriptUnavailable("The voice notes changed while their transcripts were being prepared. Try again.")
       if (result.audioRequired && s) {
         const record = getHearing(s.id, model)
         if (record?.real !== "heard" || !record.at || !Number.isFinite(record.at) || record.at > Date.now() || needsTry(s.id, model))
@@ -367,9 +380,10 @@ export async function bringWithSound(s: Server | undefined, ids: string[] | unde
 }
 
 /** Build both transport forms from the same guarded answer or steering message. */
-export async function voiceTurn(r: Run, project: string, ids: string[] | undefined, format: (files: string) => string, forceWords?: boolean): Promise<TellPayload> {
+export async function voiceTurn(r: Run, project: string, ids: string[] | undefined, format: (files: string) => string,
+  options: { forceWords?: boolean; party?: boolean } = {}): Promise<TellPayload> {
   if (!ids?.length) return format("")
-  const brought = await bringWithSound(serverOf(r), ids, { project, model: r.model, noteText: format(""), forceWords })
+  const brought = await bringWithSound(serverOf(r), ids, { project, model: r.model, noteText: format(""), ...options })
   brought.validate()
   return {
     text: format(brought.text),
@@ -383,9 +397,11 @@ export async function voiceTurn(r: Run, project: string, ids: string[] | undefin
   }
 }
 
-export const pickFor = (p: Project, tier: Tier, q?: Quest, wanted?: string, instead?: Partial<Record<Tier, string>>, fit?: string[], avoid?: string[], skip?: ReadonlySet<string>, eligible?: (model: string) => boolean) =>
-  pick(p, tier, { wanted, own: q?.own, instead: instead ?? q?.instead, fit, avoid, skip,
-    eligible: eligible ?? (tier === "leader" ? model => all("server").some(s => s.on && takes(p, s) && s.load?.online !== false && canRun(s, model)) : undefined) })
+export const pickFor = (p: Project, tier: Tier, q?: Quest, wanted?: string, instead?: Partial<Record<Tier, string>>, fit?: string[], avoid?: string[], skip?: ReadonlySet<string>, eligible?: (model: string) => boolean) => {
+  const x = { wanted, own: q?.own, instead: instead ?? q?.instead, fit, avoid, skip,
+    eligible: eligible ?? (tier === "leader" ? model => all("server").some(s => s.on && takes(p, s) && s.load?.online !== false && canRun(s, model)) : undefined) }
+  return tier === "leader" ? pickAdaptive(p, tier, x) : pick(p, tier, x)
+}
 
 /** The models that wrote the quest, used to prefer a different stand-in only at a limit. */
 export const builtWith = (quest: string) => [...new Set(all("task").filter(t => t.quest === quest && t.role !== "scout" && t.run?.model).map(t => splitModel(t.run!.model).key))]
@@ -396,7 +412,9 @@ export const dispatchTask = (p: Project, t: Partial<KeptTask> & Pick<Task, "titl
 export function limitReason(p: Project, q: Quest, tier: "leader" | "judge", model: string) {
   const selected = q.own?.[tier] || p.models[tier]
   if (selected && selected !== model && atCapacity(selected)) return `${selected} is at capacity. Using ${model}.`
-  return selected && selected !== model && atLimit(selected) ? `${selected} reached its limit. Using ${model}.` : undefined
+  if (selected && selected !== model && atLimit(selected)) return `${selected} reached its limit. Using ${model}.`
+  return tier === "leader" && selected && selected !== model && adapts(p, tier, q.own) && !q.instead?.leader
+    ? adaptiveReason(p, tier, selected, model) : undefined
 }
 
 export const decisionFor = (p: Project, q: Quest, t: KeptTask) =>
@@ -442,7 +460,7 @@ async function placeAgent(p: Project, tier: Tier, quest: string | undefined, x: 
     stuck(q, scoutsOnly, "plans")
     return { wait: scoutsOnly }
   }
-  const decide = (skip?: ReadonlySet<string>, reload = false): { model: string } | Wait => {
+  const decide = (skip?: ReadonlySet<string>, reload = false): { model: string; exactParty?: true } | Wait => {
     const project = reload ? (get("project", p.id) ?? p) : p
     const now = q && fresh(q)
     if (x.task) {
@@ -450,7 +468,7 @@ async function placeAgent(p: Project, tier: Tier, quest: string | undefined, x: 
       if (now?.project !== p.id || !task || !eligibleBuilder(now, task)) return { wait: "The task changed." }
       const choice = decisionFor(project, now, task)
       if (!task.merge && !("wait" in choice) && x.fields &&
-          (project.partyOrder === "configured" || p.partyOrder === "configured") &&
+          (project.partyOrder === "configured" || p.partyOrder === "configured" || "exactParty" in choice) &&
           ("modelWhy" in choice ? choice.modelWhy : undefined) !== x.fields.modelWhy)
         return { wait: "The Party selection changed. Choosing again." }
       return choice
@@ -491,14 +509,15 @@ async function placeAgent(p: Project, tier: Tier, quest: string | undefined, x: 
         selected ??= m.model
         if (m.model !== selected) return { wait: "The model changed. Choosing again." }
         const runModel = x.effort ? withEffort(m.model, x.effort) : m.model
-        const seat = claimWorker(project, quest, runModel, sv => supports(sv, runModel), x.title, exclude)
+        const accepts = m.exactParty ? exactPartyServer : supports
+        const seat = claimWorker(project, quest, runModel, sv => accepts(sv, runModel), x.title, exclude)
         if ("full" in seat) {
           return { wait: seat.none ? noServer(m.model) : seat.full, ...(seat.cause && { cause: seat.cause }), ...(seat.cause === "owner" && { owner: true }) }
         }
         if (!exclude.size) commit?.()
         exclude.add(seat.server.id)
         try {
-          return await launch(project, tier, quest, x, m.model, runModel, seat.server, seat.release, () => decide(undefined, true), supports, slot)
+          return await launch(project, tier, quest, x, m.model, runModel, seat.server, seat.release, () => decide(undefined, true), accepts, slot)
         } catch (e) {
           if (!(e instanceof t3.WorkerStartRefused)) throw e
           x.onIntent?.()
@@ -561,7 +580,7 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
     // Quest history can be shortened or omitted in an agent prompt. Only suppress
     // a transcript if the actual prompt already carries the complete words.
     const brought = x.media?.length
-      ? await bringWithSound(s, x.media, { project: p.id, model: runModel, noteText: x.noteText && prompt("").includes(x.noteText) ? x.noteText : undefined, forceWords: x.forceWords })
+      ? await bringWithSound(s, x.media, { project: p.id, model: runModel, party: tier === "party", noteText: x.noteText && prompt("").includes(x.noteText) ? x.noteText : undefined, forceWords: x.forceWords })
       : undefined
     const files = brought ? brought.text : ""
     const extra = await x.extra?.(s)

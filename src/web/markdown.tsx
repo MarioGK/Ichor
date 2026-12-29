@@ -2,15 +2,24 @@
  *  Uses marked's Lexer to build React elements only — never HTML. */
 import { Lexer, type Token, type Tokens } from "marked"
 import { Button } from "./game/kit.tsx"
+import { OutputFence, previewFence } from "./game/output-fence.tsx"
 import { Component, Fragment, memo, useEffect, useRef, useState, type ReactNode } from "react"
 import { formatValue, parseBlocks, type Align, type BracketBlock, type ChartBlock, type TableBlock } from "../blocks.ts"
 import { DiffBlock } from "./diff-lazy.tsx"
 import { isT3Link, type PlaceFn as Resolver } from "./places.ts"
+import { injectStyleOnce } from "./style-once.ts"
+import outputCss from "./game/markdown-output.css" with { type: "text" }
+
+injectStyleOnce("markdown-output", outputCss)
 
 // Readers with a file index can opt in to resolving relative paths in prose and inline code.
 type PlaceFn = Resolver & { file?: Resolver }
 
 export type { PlaceFn }
+
+// Fenced Markdown is a display surface. It cannot navigate, even by an
+// internal fragment, resolve an agent link or open a file through the host.
+const previewText: PlaceFn = (target, label) => ({ text: label ?? (isT3Link(target) ? "agent" : target) })
 
 const DIFF_FOLD_LINES = 2_000
 
@@ -152,7 +161,7 @@ function inline(text: string, names: string[], place?: PlaceFn, keyPrefix = "i")
   return renderInlineTokens(newLexer().inlineTokens(text), names, place, keyPrefix)
 }
 
-class DiffFenceBoundary extends Component<{ code: string; children: ReactNode }, { failed: boolean }> {
+class FenceBoundary extends Component<{ code: string; children: ReactNode }, { failed: boolean }> {
   state = { failed: false }
   static getDerivedStateFromError() { return { failed: true } }
   render() {
@@ -223,10 +232,10 @@ function LazyDiffFence({ code, lang }: { code: string; lang?: string }) {
         </div>
       )}
       {inView ? (
-        <DiffFenceBoundary code={code}>
+        <FenceBoundary code={code}>
           <DiffBlock text={code} lang={lang} />
           {alertVisible && <pre tabIndex={0}><code>{code}</code></pre>}
-        </DiffFenceBoundary>
+        </FenceBoundary>
       ) : (
         <pre tabIndex={0}><code>{code}</code></pre>
       )}
@@ -254,7 +263,7 @@ function renderBlockTokens(tokens: readonly Token[], names: string[], place: Pla
         break
       case "heading": {
         const h = tok as Tokens.Heading
-        out.push(<p key={k}><strong>{renderInlineTokens(h.tokens, names, place, k)}</strong></p>)
+        out.push(<p key={k} role="heading" aria-level={h.depth}><strong>{renderInlineTokens(h.tokens, names, place, k)}</strong></p>)
         break
       }
       case "paragraph": {
@@ -492,10 +501,12 @@ export function Chart({ block }: { block: ChartBlock }) {
   </figure>
 }
 
-export const Markdown = memo(function Markdown({ text, names = [], place, renderBracket, renderFence }: {
+export const Markdown = memo(function Markdown({ text, names = [], place, renderBracket, renderFence, output }: {
   text: string
   names?: string[]
   place?: PlaceFn
+  /** Allow static previews only on agent-authored results. */
+  output?: boolean
   renderBracket?: (block: BracketBlock, key: string) => ReactNode
   renderFence?: (lang: string, code: string, key: string) => ReactNode
 }) {
@@ -507,7 +518,14 @@ export const Markdown = memo(function Markdown({ text, names = [], place, render
     if (b.kind === "text") {
       out.push(...renderBlockTokens(newLexer().lex(b.text), names, place, key))
     } else if (b.kind === "code") {
-      out.push(renderFence?.(b.lang, b.code, key) ?? renderCodeBlock(b.lang, b.code, key))
+      const format = output && previewFence(b)
+      out.push(format
+        ? <FenceBoundary key={key} code={b.code}>
+            <OutputFence format={format} code={b.code}>
+              {format === "Markdown" && <Markdown text={b.code} names={names} place={previewText} />}
+            </OutputFence>
+          </FenceBoundary>
+        : renderFence?.(b.lang, b.code, key) ?? renderCodeBlock(b.lang, b.code, key))
     } else if (b.kind === "table") {
       out.push(<MarkdownTable key={key} block={b} names={names} place={place} />)
     } else if (b.kind === "chart") {
@@ -518,5 +536,6 @@ export const Markdown = memo(function Markdown({ text, names = [], place, render
       out.push(<p key={key}>{b.raw}</p>)
     }
   }
-  return <div className="md">{out}</div>
+  if (place === previewText && !out.length) return <pre className="rich-source" tabIndex={0}><code>{text}</code></pre>
+  return <div className="md" data-output={output || undefined}>{out}</div>
 })

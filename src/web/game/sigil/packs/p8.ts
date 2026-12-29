@@ -3,8 +3,11 @@
  */
 
 import type { BeingPack } from "../types.ts"
+import valkyr from "../portraits/valkyr.png" with { type: "dataurl" }
+import kettle from "../portraits/kettle.png" with { type: "dataurl" }
 
 export const PACK_P8: BeingPack = {
+  portraits: { valkyr, kettle },
   specs: [
     {"id":"valkyr","name":"Valkyr","archetype":"Swan-Wing Valkyrie","world":"birds-storm","group":"human","finish":"silver","mood":"proud","role":"healer","pack":"p8","line":"Twin sickle swan-wings rising from a silver helm; lifts fallen services back into battle."},
     {"id":"kettle","name":"Kettle","archetype":"War-Hat Pikeman","world":"knights-wardens","group":"human","finish":"split","mood":"wise","role":"warden","pack":"p8","line":"Wide sloped steel war-hat and strapped chin-bevor; holds the perimeter steady under siege."},

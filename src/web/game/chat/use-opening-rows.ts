@@ -5,8 +5,7 @@ import type { ChatStreamEntry } from "./stream.tsx"
  * Keep the entire stream for unread calculations and mount jump targets immediately. */
 export function useOpeningRows(stream: ChatStreamEntry[], jump: boolean) {
   const [first, setFirst] = useState(() =>
-    jump || stream.length <= 48 || typeof matchMedia !== "function" || !matchMedia("(max-width: 759px)").matches
-      ? undefined : stream.at(-24)?.key,
+    jump || stream.length <= 48 ? undefined : stream.at(-24)?.key,
   )
   useEffect(() => {
     if (!first) return

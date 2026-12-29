@@ -92,7 +92,16 @@ function isWorkingChromium(bin: string): boolean {
   }
 }
 
+let cachedDefaultChrome: { key: string; bin: string | undefined } | undefined
+
 export function findChromium(opts?: FindChromiumOptions): string | undefined {
+  const defaultCacheKey = opts === undefined
+    ? `${process.env.ICHOR_CHROME ?? ""}\0${process.env.PLAYWRIGHT_BROWSERS_PATH ?? ""}\0${process.env.HOME ?? ""}`
+    : undefined
+  if (defaultCacheKey !== undefined && cachedDefaultChrome?.key === defaultCacheKey) {
+    if (!cachedDefaultChrome.bin || existsSync(cachedDefaultChrome.bin)) return cachedDefaultChrome.bin
+    cachedDefaultChrome = undefined
+  }
   const env = opts?.env ?? process.env
   const homes = new Set<string>()
   if (opts?.homes !== undefined) {
@@ -158,8 +167,12 @@ export function findChromium(opts?: FindChromiumOptions): string | undefined {
   for (const bin of collectT3Candidates(homes)) addCandidate(bin)
 
   for (const bin of candidates) {
-    if (isWorkingChromium(bin)) return bin
+    if (isWorkingChromium(bin)) {
+      if (defaultCacheKey !== undefined) cachedDefaultChrome = { key: defaultCacheKey, bin }
+      return bin
+    }
   }
+  if (defaultCacheKey !== undefined) cachedDefaultChrome = { key: defaultCacheKey, bin: undefined }
 }
 
 const SVG_COLORED = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">

@@ -3,6 +3,7 @@ import { Database } from "bun:sqlite"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { userInfo } from "node:os"
 import { join } from "node:path"
+import { ensureWebDist, killProc } from "./browser-harness.ts"
 import { fakeTs } from "./fake-ts.ts"
 import { freePort } from "./side.ts"
 
@@ -45,12 +46,13 @@ export async function startLive(extra: Record<string, unknown[]> = {}, anyAddres
   const ts = fakeTs()
   for (const u of docs.user as { id: string; email: string }[]) ts.seedSession({ token: u.id, user: u.id, email: u.email, via: "ts", until: now + 3_600_000 })
   for (const [k, l] of Object.entries(docs)) for (const d of l as { id: string }[]) ts.seed(k, d)
+  const distDir = await ensureWebDist({ env })
   const app = Bun.spawn([process.execPath, "src/main.ts"], {
     cwd: join(import.meta.dir, ".."), stdout: "ignore", stderr: "inherit",
-    env: { PATH: process.env.PATH!, HOME: join(dir, "home"), ICHOR_HOME: home, T3CODE_HOME: t3, ICHOR_PYTHON: py, ICHOR_PORT: `${port}`, ICHOR_HOST: "127.0.0.1", ...(!anyAddress && { ICHOR_ORIGIN: url }), ICHOR_OWNER: "o@example.invalid", ICHOR_EMPTY: "1", ICHOR_HEAR: "1", ICHOR_TEST: "1", ...ts.env, ...env },
+    env: { PATH: process.env.PATH!, HOME: join(dir, "home"), ICHOR_HOME: home, T3CODE_HOME: t3, ICHOR_PYTHON: py, ICHOR_PORT: `${port}`, ICHOR_HOST: "127.0.0.1", ...(!anyAddress && { ICHOR_ORIGIN: url }), ICHOR_OWNER: "o@example.invalid", ICHOR_EMPTY: "1", ICHOR_HEAR: "1", ICHOR_TEST: "1", ...(distDir && { ICHOR_DIST: distDir }), ...ts.env, ...env },
   })
-  const close = async () => { app.kill(); await app.exited; t.close(); ts.close(); rmSync(dir, { recursive: true, force: true }) }
-  for (const end = Date.now() + 40_000; ; await Bun.sleep(50)) {
+  const close = async () => { await killProc(app); t.close(); ts.close(); rmSync(dir, { recursive: true, force: true }) }
+  for (const end = Date.now() + 40_000; ; await Bun.sleep(15)) {
     if (await fetch(`${url}/health`).then(r => r.ok, () => false)) break
     if (Date.now() > end || app.exitCode !== null) { await close(); throw new Error("Ichor did not start.") }
   }

@@ -2,8 +2,8 @@
  * The real pages against a made-up live connection: a test, or a video, says what happens, and the page hears it as from Ichor.
  * No server of Ichor runs and nothing real is touched.
  */
-import { join } from "node:path"
 import { isPage } from "../src/address.ts"
+import { loadFakeLiveBundle } from "./browser-harness.ts"
 import { freePort } from "./side.ts"
 
 type Doc = Record<string, unknown> & { id: string }
@@ -16,10 +16,7 @@ export const leader = (id: string, project: string, more: object = {}) => ({ id,
 
 let built: Map<string, Blob> | undefined
 export async function fakeLive(docs: Docs, observe?: (path: string, asset?: Blob) => void) {
-  if (!built) {
-    const b = await Bun.build({ entrypoints: [join(import.meta.dir, "../src/web/index.html")], splitting: true, minify: true, publicPath: "/", define: { "process.env.NODE_ENV": '"production"' } })
-    built = new Map(b.outputs.map(o => [o.path.replace(/^\.?\/?/, "/"), o as Blob]))
-  }
+  if (!built) built = await loadFakeLiveBundle()
   const all: Docs = { user: [{ id: "me", name: "Olive", email: "o@example.invalid", role: "owner", at: 1, feast: 1 }], ...docs }
   const open = new Set<Bun.ServerWebSocket<unknown>>(), orders: Record<string, unknown>[] = [], port = await freePort()
   const hello = () => JSON.stringify({ hello: "one", me: all.user![0], docs: all, mark: "m1", store: { kind: "file", ok: true }, home: { state: "off", pending: 0 }, speech: false })

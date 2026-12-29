@@ -12,14 +12,15 @@ import { mcpEndpointScript } from "./t3-mcp.ts"
 import { angelHost, forGods, isAngelServer, worker } from "./server-role.ts"
 import { isApprovalRequest } from "./pending.ts"
 import { firstMessage } from "./agent-search.ts"
-import { providerScript, providerSignal, type ProviderSignal } from "./provider-signal.ts"
+import type { ProviderSignal } from "./provider-signal.ts"
+import { createThreadCommands, checkoutFolder as FOLDER } from "./t3-commands.ts"
 import * as hear from "./hear.ts"
 import { pollRental } from "./rent-status.ts"
 import { optionFor } from "./catalog.ts"
 import { disabledForProject, LIMIT, modelFailure } from "./models.ts"
 export { disabledForProject } from "./models.ts"
 import { modelRouteAllowed, OPEN_CODE_CHOICE, pickLevel, splitModel } from "./model-list.ts"
-import { allowed, reserve, run, wave, type Ran } from "./servers.ts"
+import { allowed, captureWindow, reserve, run, wave, type Ran } from "./servers.ts"
 import { all, get } from "./store.ts"
 import { tellShape } from "./shapes.ts"
 import { STRUCTURE } from "./structure.ts"
@@ -40,7 +41,16 @@ v=$(sed -n 's/.*"serverVersion"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' "
 export const cli = (s: Server, script: string, env: Record<string, string>, input = "", ms = 60_000) =>
   run(s, T3 + script, env, input, ms).catch((e): Ran => ({ ok: false, out: "", err: String(e) }))
 
-const FOLDER = `d="$HOME/ichor/projects/$ID"`
+const threads = createThreadCommands(cli, read)
+
+/** Check CLI support on demand, without waking a rental or probing on each operation. */
+export async function threadCapabilities(s: Server) {
+  const current = get("server", s.id) ?? s
+  if (!current.on || (current.rented && current.rented.state !== "awake")) return
+  const result = await threads.capabilities(current)
+  if (result.ok) return result.value
+}
+
 const known = new Set<string>()
 const retired = new Set<string>()
 
@@ -194,6 +204,8 @@ export async function refresh(s: Server, p: Project, branch: string | undefined,
 
 export type Listed = {
   threadId: string
+  movedTo?: unknown
+  readOnly?: boolean
   projectId?: string
   title: string
   status: string
@@ -213,19 +225,14 @@ export type Listed = {
 /** Every thread of the project on this server, including settled ones. `undefined` means that the server did not say. */
 export async function listThreads(s: Server, p: Project, ms = 30_000, strict: boolean | "cleanup" = false, repo?: string | WorkspaceRepo): Promise<Listed[] | undefined> {
   const target = repoTarget(p, repo)
-  const missing = strict === true ? "exit 1" : "{ echo '[]'; exit 0; }"
-  const r = await cli(s, `${FOLDER}; [ -d "$d/.git" ] || ${missing}; "$T3" thread list --project "$d" --json`, { ID: target.id }, "", ms)
-  const list = r.ok && (!strict || !r.lost) ? read(r.out, "[") : undefined
-  if (!Array.isArray(list)) return
-  return list as Listed[]
+  const result = await threads.list(s, { checkout: target.id, missing: strict === true ? "fail" : "empty" }, ms)
+  if (result.ok) return result.value
 }
 
 /** Every thread of a T3 Code project (by project id or folder) on this server. `undefined` means the server did not say. */
 export async function listProjectThreads(s: Server, project: string): Promise<Listed[] | undefined> {
-  const r = await cli(s, `"$T3" thread list --project "$PROJ" --json`, { PROJ: project }, "", 30_000)
-  const list = r.ok && !r.lost ? read(r.out, "[") : undefined
-  if (!Array.isArray(list)) return
-  return list as Listed[]
+  const result = await threads.list(s, { project })
+  if (result.ok) return result.value
 }
 
 /** The unsettled threads of the project with this title, newest first. `undefined` means that the server did not say. */
@@ -233,7 +240,9 @@ async function titled(s: Server, p: Project, name: string, ms?: number, repo?: s
   const list = await listThreads(s, p, ms, false, repo)
   if (!list) return
   const oldName = name.includes("[ANGEL R") ? name.replace("[ANGEL R", "[JUDGE R") : undefined
-  return list.filter(t => !t.settled && !retired.has(`${s.id} ${t.threadId}`) && (t.title === name || (oldName !== undefined && t.title === oldName))).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
+  const matches = list.filter(t => !t.settled && !retired.has(`${s.id} ${t.threadId}`) && (t.title === name || (oldName !== undefined && t.title === oldName))).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
+  if (matches.some(t => t.movedTo != null || t.readOnly)) return
+  return matches
 }
 
 const GONE = /\bthread\b[^\r\n]*(?:no longer available|was not found)/i
@@ -322,6 +331,8 @@ export type ThreadMessage = {
 }
 
 type ShownThread = {
+  movedTo?: unknown
+  readOnly?: boolean
   latestRunId?: string | null
   activeRunId?: string | null
   threadId?: string
@@ -370,20 +381,9 @@ export async function writerDetails(s: Server, id: string, observe = false) {
 }
 
 async function show(s: Server, thread: string, messages = 0, ms = 25_000, strict: boolean | "writer" = false, observe = false): Promise<ThreadShown | Ran> {
-  // One remote request, with optional read-only evidence after a successful show.
-  const command = `"$T3" thread show "$ID" --messages "$N" --json`
-  const env: Record<string, string> = { ID: thread, N: `${messages}` }
-  if (observe) env.PROVIDER_SIGNAL = await providerScript() + "\ndirect_signal(os.environ['ID'])"
-  const r = await cli(s, observe ? `${command} && { "\${ICHOR_PYTHON:-python3}" -I -c "$PROVIDER_SIGNAL" 2>/dev/null || :; }` : command, env, "", ms)
-  const marker = "\nICHOR_PROVIDER="
-  const split = observe ? r.out.lastIndexOf(marker) : -1
-  const d = read(split < 0 ? r.out : r.out.slice(0, split)) as ThreadShown | undefined
-  if (d?.thread && observe) {
-    const evidence = split < 0 ? undefined : read(r.out.slice(split + marker.length))
-    // Check identity before the allowlist drops projection-only fields.
-    if (strict && evidence?.runId !== undefined && evidence.runId !== d.thread.activeRunId) return r
-    d.provider = !d.thread.threadId || d.thread.threadId === thread ? providerSignal(evidence, d.thread.runCount) : undefined
-  }
+  const r = await threads.show(s, thread, messages, ms, observe, !!strict)
+  if (!r.ok) return r
+  const d = r.value
   // A successful writer lookup can include the last failed turn’s provider error.
   // A CLI error or evidence for another turn cannot authorize a handoff.
   const failedTurn = strict === "writer" && d?.thread?.status === "failed" && !d.thread.activeRunId
@@ -392,7 +392,8 @@ async function show(s: Server, thread: string, messages = 0, ms = 25_000, strict
         && d.thread.latestRunId === d.messages.at(-1)?.runId
       : typeof d.error === "object" && !Array.isArray(d.error)
         && (!("runId" in d.error) || (!!d.thread.latestRunId && d.error.runId === d.thread.latestRunId)))
-  return d?.thread && (!strict || (r.ok && !r.lost && (!d.error || failedTurn))) ? d : r
+  if (strict && d.error && !failedTurn) return { ok: false, out: "", err: "Thread details unavailable" }
+  return d
 }
 
 /** Strict, uncached observation for the read-only worker audit. */
@@ -406,12 +407,7 @@ export type ThreadInfo = { ok: true; thread: ShownThread } | { ok: false; gone: 
 /** Fresh details of one thread via `t3 thread show`. */
 export async function threadInfo(s: Server, thread: string, strict = true): Promise<ThreadInfo> {
   const d = await show(s, thread, 0, 25_000, strict)
-  if ("thread" in d) {
-    if (d.thread.threadId !== undefined && d.thread.threadId !== thread) {
-      return { ok: false, gone: false, why: "Thread identity changed" }
-    }
-    return { ok: true, thread: d.thread }
-  }
+  if ("thread" in d) return { ok: true, thread: d.thread }
   if (d.lost || d.notStarted) return { ok: false, gone: false, unavailable: true, why: "Thread details unavailable" }
   return { ok: false, gone: GONE.test(said(d)), why: short(d) }
 }
@@ -432,12 +428,11 @@ export async function fetchMessages(s: Server, thread: string, maxMessages = 500
   let truncated = false
   for (let i = 0; i < counts.length; i++) {
     const n = counts[i]!
-    const r = await cli(s, `"$T3" thread show "$ID" --messages "$N" --json`, { ID: thread, N: `${n}` }, "", 30_000)
-    const d = read(r.out) as ThreadShown | undefined
-    if (d?.thread) return { ok: true, data: { ...d, messages: Array.isArray(d.messages) ? d.messages : [] }, reduced: i > 0 }
-    if (GONE.test(said(r))) return { ok: false, gone: true, why: "The agent's messages are gone from its server." }
+    const r = await threads.show(s, thread, n, 30_000)
+    if (r.ok) return { ok: true, data: { ...r.value, messages: r.value.messages ?? [] }, reduced: i > 0 }
+    if (r.kind === "failed" && GONE.test(said(r))) return { ok: false, gone: true, why: "The agent's messages are gone from its server." }
     // Cut stdout at 8M characters (or malformed/truncated JSON on exit 0) -> retry with fewer messages.
-    if (r.ok || r.out.length >= 7_500_000) {
+    if (r.kind === "unreadable" || (r.kind === "failed" && r.out.length >= 7_500_000)) {
       truncated = true
       continue
     }
@@ -449,7 +444,7 @@ export async function fetchMessages(s: Server, thread: string, maxMessages = 500
 /** The branch of a thread: string when known, null when the thread is gone, undefined when unknown or the server did not say. */
 export async function threadBranch(s: Server, thread: string): Promise<string | null | undefined> {
   const d = await show(s, thread, 0)
-  if (!("thread" in d)) return GONE.test(said(d)) ? null : undefined
+  if (!("thread" in d)) return !d.lost && !d.notStarted && GONE.test(said(d)) ? null : undefined
   return d.thread.branch || undefined
 }
 
@@ -538,7 +533,7 @@ async function readWorker(s: Server, p: Project, x: WorkerIdentity, deadline: nu
     ids.add(row.threadId)
     projectId = row.projectId
     if (row.title !== x.title) continue
-    if (row.status === "preparing" || candidates.length >= 16) return
+    if (row.status === "preparing" || row.movedTo != null || row.readOnly || candidates.length >= 16) return
     candidates.push(row)
   }
   if (!candidates.length) return null
@@ -548,7 +543,7 @@ async function readWorker(s: Server, p: Project, x: WorkerIdentity, deadline: nu
     const d = await show(s, row.threadId, !routine && row.settled ? 1 : 0, left(), true)
     if (!("thread" in d) || Date.now() >= deadline) return
     const t = d.thread
-    if (!valid(t.status) || t.status === "preparing" || (t.settled !== undefined && typeof t.settled !== "boolean") ||
+    if (!valid(t.status) || t.status === "preparing" || t.readOnly || (t.settled !== undefined && typeof t.settled !== "boolean") ||
         !valid(t.branch) || t.threadId !== row.threadId || t.title !== x.title || t.projectId !== row.projectId ||
         ("branch" in row && row.branch !== t.branch)) return
     if (t.branch !== x.branch) {
@@ -564,18 +559,17 @@ async function readWorker(s: Server, p: Project, x: WorkerIdentity, deadline: nu
   if (!match) return null
   if (!match.threadId || typeof match.link !== "string" || !awake() || deadline - Date.now() < 500) return
   const id = match.threadId
-  const cfg = await cli(s, `"$T3" thread configure "$ID" --json`, { ID: id }, "", left())
-  const value = cfg.ok && !cfg.lost ? read(cfg.out) : undefined
+  const cfg = await threads.configure(s, id, undefined, left())
+  const value = cfg.ok ? cfg.value : undefined
   const there = serverModel(s, x.model), expected = model(there)
   if (Date.now() >= deadline || value?.instanceId !== expected.provider || value.model !== expected.name ||
-      value.error || (value.threadId !== undefined && value.threadId !== id) ||
       (value.projectId !== undefined && value.projectId !== projectId)) return
   const opt = optionFor(s.id, there)
   if (routine) {
     // A catalog refresh must never round a saved effort or hide missing evidence.
     if (expected.effort) {
       const options = Array.isArray(value.options) ? value.options.filter((o: { id?: string }) => o?.id === opt.id) : []
-      if (options.length !== 1 || options[0].value !== expected.effort) return
+      if (options.length !== 1 || options[0]?.value !== expected.effort) return
     }
     return { server: s.id, thread: id, link: match.link, branch: x.branch, model: x.model, started: Date.now() }
   }
@@ -583,7 +577,7 @@ async function readWorker(s: Server, p: Project, x: WorkerIdentity, deadline: nu
   if (level) {
     if (!Array.isArray(value.options)) return
     const levels = value.options.filter((o: { id?: string }) => o?.id === opt.id)
-    if (levels.length !== 1 || levels[0].value !== level) return
+    if (levels.length !== 1 || levels[0]?.value !== level) return
   }
   const effort = ((s.rented || s.proxied) && rentedName(x.model)?.effort) || level
   const { key } = splitModel(x.model)
@@ -610,12 +604,13 @@ async function started(s: Server, p: Project, name: string, branch: string, skip
   for (const t of list.filter(t => t.threadId !== skip).slice(0, 5)) {
     if (deadline && deadline - Date.now() < 500) return
     const d = await show(s, t.threadId, 0, left())
-    if (!("thread" in d)) return undefined
+    if (!("thread" in d) || d.thread.readOnly ||
+        (t.projectId && d.thread.projectId && t.projectId !== d.thread.projectId)) return undefined
     if (d.thread.branch !== branch && (deadline || d.thread.branch || d.thread.status !== "preparing")) continue
     if (expected) {
       if (deadline && deadline - Date.now() < 500) return
-      const cfg = await cli(s, `"$T3" thread configure "$ID" --json`, { ID: t.threadId }, "", left())
-      const value = cfg.ok ? read(cfg.out) : undefined
+      const cfg = await threads.configure(s, t.threadId, undefined, left())
+      const value = cfg.ok ? cfg.value : undefined
       if (!value) return undefined
       if (value.instanceId !== expected.provider || value.model !== expected.name) continue
     }
@@ -1325,18 +1320,12 @@ export async function runMcpSound(s: Server, env: Record<string, string>, payloa
   }
 }
 
-const options = `set --; [ -z "$OPT_VAL" ] || set -- --option "$OPT_ID=$OPT_VAL"`
-
 const startingRoutines = new Set<string>()
 
 export type SentMessage = { text: string; sent: number; acknowledged: number; runId?: string }
-function acknowledgedMessage(reply: Ran, thread: string, text: string, sent: number): SentMessage | undefined {
-  if (!reply.ok || reply.lost || reply.err.trim()) return
-  const result = read(reply.out)
-  if (!result || typeof result !== "object" || Array.isArray(result) || result.error || result.ok === false ||
-      result.threadId !== undefined && result.threadId !== thread ||
-      result.runId !== undefined && (typeof result.runId !== "string" || !result.runId.trim())) return
-  return { text, sent, acknowledged: Date.now(), runId: result.runId }
+function acknowledgedMessage(reply: { err: string; value: { runId?: string | null } | null }, text: string, sent: number): SentMessage | undefined {
+  if (!reply.value || reply.value.runId === null || reply.err.trim()) return
+  return { text, sent, acknowledged: Date.now(), runId: reply.value.runId }
 }
 
 export async function start(s: Server, p: Project, x: { onLaunch?: (message: SentMessage) => void; exactRoutine?: boolean; ordinaryGodRoutine?: boolean; questId?: string; repo?: string; title: string; message: string; model: string; base: string; branch: string; sound?: SoundSendOptions; beforeLookup?: () => Promise<void> | void; beforeSubmit?: () => Promise<void>; guard?: () => boolean }): Promise<Run> {
@@ -1378,7 +1367,7 @@ export async function start(s: Server, p: Project, x: { onLaunch?: (message: Sen
     const m = model(there)
     const opt = optionFor(s.id, there)
     const level = pickLevel(m.effort, opt.levels)
-    const optEnv = { OPT_ID: opt.id, OPT_VAL: level ?? "" }
+    const selection = { provider: m.provider, model: m.name, optionId: opt.id, optionValue: level ?? "" }
     const req = splitModel(x.model)
     // An effort that the name there carries is no option, and still the one that ran.
     const effort = rented?.effort ?? level
@@ -1392,11 +1381,11 @@ export async function start(s: Server, p: Project, x: { onLaunch?: (message: Sen
       if (!list) throw new Error(`The server ${s.id} does not list its agents.`)
       const old = list[0]
       if (old) {
-        const c = await cli(s, `${options}; "$T3" thread configure "$ID" --provider "$PROVIDER" --model "$MODEL" "$@" --json`, { ID: old.threadId, PROVIDER: m.provider, MODEL: m.name, ...optEnv })
+        const c = await threads.configure(s, old.threadId, selection)
         let configured = false
         if (c.ok) {
-          const got = await cli(s, `"$T3" thread configure "$ID" --json`, { ID: old.threadId })
-          const cfg = got.ok ? read(got.out) as { instanceId?: string; model?: string; options?: { id?: string; value?: unknown }[] } | undefined : undefined
+          const got = await threads.configure(s, old.threadId)
+          const cfg = got.ok ? got.value : undefined
           const sameOpt = !level || (Array.isArray(cfg?.options) && cfg.options.some(o => o?.id === opt.id && String(o?.value) === level))
           configured = cfg?.instanceId === m.provider && cfg?.model === m.name && sameOpt
         }
@@ -1450,11 +1439,10 @@ export async function start(s: Server, p: Project, x: { onLaunch?: (message: Sen
     const cliStart = async (msg: string): Promise<Run | { err: string; retryable: boolean; noProject: boolean; refused?: boolean; collision?: boolean }> => {
       fits(msg)
       const sent = Date.now()
-      const r = await cli(s, `${FOLDER}; ${options}; "$T3" thread start "$d" - --title "$TITLE" --provider "$PROVIDER" --model "$MODEL" "$@" --worktree "$BASE" --branch "$BRANCH" --json`,
-        { ID: target.id, TITLE: x.title, PROVIDER: m.provider, MODEL: m.name, ...optEnv, BASE: x.base, BRANCH: x.branch }, msg, 120_000)
-      const id = read(r.out)?.threadId
-      if (typeof id === "string" && (!guarded || id.trim())) {
-        const receipt = x.onLaunch && acknowledgedMessage(r, id, msg, sent)
+      const r = await threads.start(s, { checkout: target.id, title: x.title, base: x.base, branch: x.branch, message: msg, ...selection })
+      if (r.ok) {
+        const id = r.value.threadId
+        const receipt = x.onLaunch && acknowledgedMessage(r, msg, sent)
         if (receipt) x.onLaunch?.(receipt)
         if (routine) return made(id, "") // Verify the branch and configuration below.
         const d = await show(s, id)
@@ -1844,6 +1832,7 @@ export function pendingTurn(t: ShownThread) {
 }
 
 function guardFollowup(r: Run, s: Server, t: ShownThread, answers: boolean) {
+  if (t.readOnly) throw new SendCancelled("The thread is read-only.")
   if (answers || !rentalTask(r, s)) return
   // A failed or completed first turn can hide a queued second run in 'thread show'.
   if (t.threadId !== r.thread || t.branch !== r.branch || t.activeRunId !== null ||
@@ -1870,12 +1859,14 @@ async function sendCli(r: Run, text: string, s: Server, answers: boolean, initia
       beforePending ??= curPending
       beforeQIds ??= curQIds
       const sent = Date.now()
-      const x = await cli(s, `"$T3" thread send "$ID" - --json`, { ID: r.thread }, text)
+      const x = await threads.send(s, r.thread, text)
       if (x.ok) {
-        const receipt = n === 1 && onSent && acknowledgedMessage(x, r.thread, text, sent)
+        const receipt = n === 1 && onSent && acknowledgedMessage(x, text, sent)
         if (receipt) onSent?.(receipt, d)
         return hear.unsure(r)
       }
+      // A successful exit with a lost receipt advances the turn without authorizing repair evidence or resending.
+      if (x.kind === "lost" && x.exitedSuccessfully) return hear.unsure(r)
       if (soundRequestId) return reconcileSend(s, r, d, text, soundRequestId)
       const raw = said(x)
       const typed = classifySendError(raw, r.server)
@@ -1977,6 +1968,10 @@ async function sendTurn(r: Run, text: string, sOrOpts?: Server | SendOpts, extra
 }
 
 
+// Only simultaneous, ordinary polls on an owned worker may share a read.
+// A later tick, a capture window or an authoritative check always asks again.
+const routineLooks = new WeakMap<Server, Map<string, Promise<Look>>>()
+
 /** What the server has said by itself, when it can be believed, else a real look at the thread. */
 export async function look(r: Run, fresh = false): Promise<Look> {
   const server = serverOf(r)
@@ -1994,24 +1989,37 @@ export async function look(r: Run, fresh = false): Promise<Look> {
   }
   const h = !fresh && r.link ? hear.heard(r) : undefined
   if (h) return { ...(h.provider && { provider: h.provider }), state: h.state as "busy" | "done", text: h.state === "done" ? h.text! : "", link: r.link, runCount: h.runs }
-  const before = hear.word(r), real = await reallyLook(r)
-  hear.compare(r, before, real)
-  return real
+  const direct = async () => {
+    const before = hear.word(r), real = await reallyLook(r)
+    hear.compare(r, before, real)
+    return real
+  }
+  if (fresh || captureWindow.getStore()) return direct()
+  let batch = routineLooks.get(server)
+  if (!batch) {
+    routineLooks.set(server, batch = new Map())
+    queueMicrotask(() => routineLooks.delete(server))
+  }
+  const key = JSON.stringify([r.thread, r.started, r.branch, r.repo, r.model, r.link])
+  const pending = batch.get(key)
+  if (pending) return pending
+  const reading = direct()
+  batch.set(key, reading)
+  return reading
 }
 
 async function reallyLook(r: Run): Promise<Look> {
   const s = serverOf(r)
   if (!s) return { state: "failed", text: "", link: r.link, gone: "server", why: `The server ${r.server} is gone.` }
   const d = await show(s, r.thread, 1, 25_000, false, true)
-  if (s.rented && "thread" in d && d.thread.threadId !== undefined && d.thread.threadId !== r.thread) {
-    return { state: "unknown", text: "", link: r.link }
-  }
+  if ("thread" in d && !d.thread.status) return { state: "unknown", text: "", link: r.link }
   if (!("thread" in d)) {
     const raw = said(d)
     const gone = GONE.test(raw)
     return gone
       ? { state: "failed", text: "", link: r.link, gone: "agent", why: "The agent is gone.", diagnostic: raw.slice(0, 300) }
-      : { state: "unknown", text: "", link: r.link, why: `The server ${r.server} did not answer.`, diagnostic: short(d) }
+      : { state: "unknown", text: "", link: r.link, why: `The server ${r.server} did not answer.`, diagnostic: short(d),
+          ...(isFlash(r.model) && { reviewEnded: false }) }
   }
   const { status, link, updatedAt, pendingRequestCount, pendingQuestionRequestIds, pendingRequests, runCount } = d.thread
   const last = d.messages?.at(-1)
@@ -2070,8 +2078,8 @@ export type Settled = { ok: boolean; why?: string; gone?: true }
 /** Puts a finished thread out of the way in T3 Code. A running one stays. A missing thread counts as settled. */
 export async function settle(r: Pick<Run, "server" | "thread"> & Partial<Run>, s?: Server): Promise<Settled> {
   try {
-    const x = await cli(s ?? at(r), `"$T3" thread settle "$ID"`, { ID: r.thread }, "", 30_000)
-    if (x.lost) return { ok: false, why: "Settlement outcome unavailable" }
+    const x = await threads.settle(s ?? at(r), r.thread, true)
+    if (x.lost || x.notStarted) return { ok: false, why: "Settlement outcome unavailable" }
     if (x.ok) return { ok: true }
     const why = short(x)
     if (GONE.test(said(x))) return { ok: true, gone: true }
@@ -2087,7 +2095,7 @@ export async function settle(r: Pick<Run, "server" | "thread"> & Partial<Run>, s
 /** Brings a settled thread back in T3 Code. */
 export async function unsettle(r: Pick<Run, "server" | "thread">): Promise<Settled> {
   try {
-    const x = await cli(at(r), `"$T3" thread unsettle "$ID"`, { ID: r.thread }, "", 30_000)
+    const x = await threads.settle(at(r), r.thread, false)
     if (x.ok) return { ok: true }
     const why = short(x)
     console.warn(`The thread ${r.thread} on ${r.server} was not unsettled:`, why)

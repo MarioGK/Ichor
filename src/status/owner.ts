@@ -2,6 +2,7 @@
  * Owner-facing quest status handlers per quest state.
  */
 import { REPAIR_READ, REPAIR_RETIREMENT } from "../recovery-hold.ts"
+import { confirmedDelivery } from "../live-proof.ts"
 import { releaseMove } from "../notice.ts"
 import { inferCause } from "../history.ts"
 import type { Quest, QuestState, Task } from "../types.ts"
@@ -365,8 +366,8 @@ export const ownerHandlers: Record<QuestState, OwnerFn> = {
     group: "run",
   }),
 
-  delivered: (_q, _qTasks, opts) => ({
-    now: opts.live ? "This quest is live." : "The changes are in the repository.",
+  delivered: (q, _qTasks, opts) => ({
+    now: confirmedDelivery(q, opts.live) ? "This quest is live." : "The changes are in the repository.",
     next: "Nothing more to do.",
     you: "You have nothing to do.",
     needs: false,

@@ -12,6 +12,7 @@ import { ReportView } from "../../report.tsx"
 import type { TaskChangeCount } from "../../tasks.tsx"
 import { folderHref, questPath, WorkspaceLogo } from "../../ui.tsx"
 import { VictoryHero, type FightCiteOpen, type TryTarget } from "../fight.tsx"
+import { deliveryLabel } from "../delivery.ts"
 import { Button, Glyph, KeysHelp, Plate, Tag, TipAnnouncer, ToastStack } from "../kit.tsx"
 import { later } from "../later.tsx"
 import { QuestionCard } from "../question.tsx"
@@ -160,6 +161,7 @@ export function QuestVictoryView({
   watch: QuestWatchController
 }) {
   const [skillDraftOpen, setSkillDraftOpen] = useState(false)
+  const result = deliveryLabel(q, project?.live)
   useEffect(() => { setSkillDraftOpen(false) }, [q.id])
 
   return (
@@ -195,7 +197,7 @@ export function QuestVictoryView({
               </span>
             </span>
             <Tag tone="run" size="md" shape="bolt">
-              {q.report ? "Answered" : project?.live ? "Live" : "Delivered"}
+              {result}
             </Tag>
             <QuestWatchButton watch={watch} />
             {onOpenChat && (
@@ -264,7 +266,7 @@ export function QuestVictoryView({
           )}
 
           {!q.report && <QuestSummary q={q} tasks={tasks} glance={glance} status={status} guest={guest} connected={connected} shown={[q.title]} variant="victory" />}
-          {!q.report && <QuestJourney steps={stepList} progress={1} live={!!project?.live} />}
+          {!q.report && <QuestJourney steps={stepList} progress={1} live={result === "Live"} />}
           <QuestTemplateOpen key={`tpl:${q.id}`} q={q} project={project} me={me} guest={guest} locked={locked} connected={connected} />
           <TakeBack key={q.id} q={q} live={!!project?.live} canAct={canAct} tell={tell} />
 

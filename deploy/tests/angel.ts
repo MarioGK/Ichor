@@ -88,6 +88,11 @@ const ALLOWED: readonly Allowed[] = [
     reason: "Flash review branch suffix keeps the internal cleanup prefix",
   },
   {
+    file: "src/engine/quest-repos.ts",
+    match: t => t.includes('git checkout -q -B judge "origin/$B"'),
+    reason: "the same merge script for each further repository",
+  },
+  {
     file: "src/engine/judging.ts",
     match: t => t === "-judge-",
     reason: "branch naming keeps ichor/qN-judge-N",
@@ -158,8 +163,8 @@ const ALLOWED: readonly Allowed[] = [
 
     const checkText = (node: ts.Node, text: string) => {
       if (!/judg/i.test(text)) return
-      // Plain lowercase code name (one lowercase word without spaces, e.g. "judge", "judging").
-      if (/^[a-z]+$/.test(text)) return
+      // A name in the code: one word that begins small, e.g. "judge", "judging", "judgeRoundDurs".
+      if (/^[a-z]+(?:[A-Z][a-z]+)*$/.test(text)) return
       if (ts.isImportDeclaration(node.parent) && node.parent.moduleSpecifier === node) return
       if (ALLOWED.some(a => a.file === rel && a.match(text))) return
       const pos = sf.getLineAndCharacterOfPosition(node.getStart(sf))

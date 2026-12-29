@@ -4,7 +4,7 @@
  * in a God's conversation, a room, a quest card, a quest page, and a future Inbox page.
  */
 import { memo, useEffect, useId, useMemo, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
-import { safeSuggestion } from "../../answer-suggestion.ts"
+import { editableRecommendation, protectedRecommendation, recommendedChoice, RECOMMENDATION_SUFFIX } from "../../question-recommendation.ts"
 import { secretQuestion, SECRET_CHOICES, SECRET_NOTICE } from "../../ask-risk.ts"
 import { canRejectQuest } from "../../reject-quest.ts"
 import { looksSecret } from "../../secret.ts"
@@ -13,10 +13,13 @@ import type { AnswerSuggestion, Quest, Question, QuestionPart } from "../../type
 import { activeAnswer } from "../answer-session.ts"
 import { liveSnapshot, useMe, useProject, type State } from "../live.ts"
 import { isOwner } from "../../rights.ts"
-import { forgetSubmission, picksStore, PICKS_PREFIX } from "../god-picks.ts"
+import { forgetSubmission, picksStore } from "../god-picks.ts"
+import {
+  bindQuestionScope, DRAFT_PREFIX, PARTS_PREFIX, PICKS_PREFIX, questionScope, scopedLocalKey, writeSessionDraft,
+} from "../question-draft-scope.ts"
 import { readerKey } from "../reply-draft.ts"
 import { useAnswerEditor, useAnswerState, type AnswerState } from "./answer-editor.ts"
-import { AnswerSuggestionControl, suggestedDraft, useSuggestionKey } from "./answer-suggestion.tsx"
+import { AnswerSuggestionControl, useSuggestionEdits, useSuggestionKey } from "./answer-suggestion.tsx"
 import { Icon } from "../icons.tsx"
 import { feel } from "../effects/feel.ts"
 import { normalizeOptions, type QuestionOption } from "../../question-options.ts"
@@ -34,14 +37,6 @@ injectStyleOnce("question", questionCss)
 export { SECRET_CHOICES, SECRET_NOTICE }
 const WARNING = "Never type keys or passwords here. Put them in Settings."
 export const TRY_AGAIN = "Try again"
-
-// Older provider requests may mark the recommendation in the option label.
-const RECOMMENDATION_SUFFIX = /\s*(?:\(recommended\)|\[recommended\])$/i
-
-function recommendedChoice(part: QuestionPart) {
-  if (part.recommended && part.choices.includes(part.recommended)) return part.recommended
-  return part.choices.find(choice => RECOMMENDATION_SUFFIX.test(choice))
-}
 
 type OptionModel = {
   options: QuestionOption[]
@@ -79,12 +74,6 @@ function ChoiceLabel({ choice, recommended }: { choice: string; recommended: boo
 // Drafts and multi-part selections survive re-renders, reconnects, and view switches until answered or closed.
 const draftStore = new Map<string, string>()
 const partDraftStore = new Map<string, Record<number, string>>()
-
-const DRAFT_PREFIX = "ichor:qdraft:"
-const PARTS_PREFIX = "ichor:qparts:"
-// Strict per-(person, project, quest, question) localStorage keys survive mobile tab eviction
-// without leaking across accounts or quests.
-const scopedLocalKey = new Map<string, string>()
 
 function localKeyFor(prefix: string, questionId: string): string {
   return prefix + (scopedLocalKey.get(questionId) ?? questionId)
@@ -152,7 +141,7 @@ function writeStorage(key: string, val: string | undefined) {
     if (scopedLocalKey.has(id) || val === undefined || val === "") {
       writeOne(local, lk, val)
     }
-    writeOne(session, key, val)
+    writeSessionDraft(prefix, id, val)
     return
   }
   writeOne(local, key, val)
@@ -307,7 +296,7 @@ function visiblePicks(saved: Record<number, string[]>, parts: readonly QuestionP
       changed = true
       continue
     }
-    const valid = values.filter(value => part.choices.includes(value))
+    const valid = [...new Set(values.filter(value => typeof value === "string" && part.choices.includes(value)))]
     if (valid.length > 1 && !part.multi) valid.length = 0
     if (valid.length !== values.length) changed = true
     if (valid.length) next[index] = valid
@@ -379,7 +368,7 @@ export type QuestionCardProps = {
   /** Tighter spacing inside a quest card or conversation bubble. */
   compact?: boolean
   /** Sends an answer for this question. Returns true if sent, false if offline or a reason for refusal. */
-  onAnswer: (questionId: string, text: string, picksDraft?: string) => boolean | string
+  onAnswer: (questionId: string, text: string, source?: { kind: "written" } | { kind: "picks"; draft: string }) => boolean | string
   /** Optional custom handler for Try again on unread/approval prompts; defaults to onAnswer(id, "Try again"). */
   onTryAgain?: () => boolean
 }
@@ -389,11 +378,7 @@ export const QuestionCard = memo(function QuestionCard(props: QuestionCardProps)
   const project = useProject(props.quest?.project ?? props.project)
   if (me?.role === "guest" && props.owner !== false) return null
   if (props.quest && me?.role === "member" && (!project?.projectOwner || !props.quest.may)) return null
-  const draftId = questionDraftKey(props.question.id, me?.id)
-  if (me?.id) {
-    const scope = JSON.stringify([me.id, props.quest?.project ?? props.project ?? "", props.quest?.id ?? "", props.question.id])
-    scopedLocalKey.set(draftId, scope)
-  }
+  const draftId = scopedQuestionDraftKey(props.question.id, me?.id, props.quest?.project ?? props.project, props.quest?.id)
   return <AnswerCard key={draftId} {...props} draftId={draftId} person={me?.id} />
 })
 
@@ -409,6 +394,11 @@ export function questionDraftKey(id: string, person?: string) {
     }
   }
   return person ? readerKey(id, person) : id
+}
+
+export function scopedQuestionDraftKey(id: string, person?: string, project?: string, quest?: string) {
+  const key = questionDraftKey(id, person)
+  return person && project ? bindQuestionScope(key, questionScope(person, project, quest, id)) : key
 }
 
 const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId: string; person?: string }) {
@@ -551,9 +541,10 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
       }]
   const multiPart = !isFallbackKind && !isSecret && parts.length > 1
   const singlePart = parts[0]!
-  const canRecommend = question.kind === "asked" && !isSecret
+  const isOrdinary = question.kind === "asked" && !isSecret
     && (question.about === "other" || question.about === "unknown")
-  const isOrdinary = canRecommend
+  const canRecommend = useMemo(() => isOrdinary && question.parts.some(part => part.suggestion || recommendedChoice(part))
+    && !question.parts.some(protectedRecommendation), [question, isOrdinary])
   const recommended = canRecommend ? recommendedChoice(singlePart) : undefined
   const hasAnyChoices = parts.some(p => p.choices.length > 0)
   const headingWho = asker ?? (isFallbackKind
@@ -593,7 +584,8 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
     }
     setLocalError("")
     const ok = tag === "__again__" && onTryAgain ? onTryAgain()
-      : godState && tag === "__picks__" ? onAnswer(question.id, clean, draftId)
+      : godState && tag === "__picks__" ? onAnswer(question.id, clean, { kind: "picks", draft: draftId })
+      : godState && tag === "__free__" ? onAnswer(question.id, clean, { kind: "written" })
       : onAnswer(question.id, clean)
     if (typeof ok === "string") return setLocalError(ok)
     if (ok) {
@@ -643,41 +635,47 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
   }
 
   const composing = useRef(false)
-  const insertion = useRef<{ field: HTMLInputElement | HTMLTextAreaElement; text: string } | null>(null)
+  const suggestionEdit = useSuggestionEdits(draftId)
+  const insertion = useRef<{ field: HTMLInputElement | HTMLTextAreaElement; text: string; start: number } | null>(null)
   useLayoutEffect(() => {
     const pending = insertion.current
     insertion.current = null
     if (!pending || !pending.field.isConnected || pending.field.value !== pending.text) return
-    pending.field.focus({ preventScroll: true })
-    pending.field.setSelectionRange(pending.text.length, pending.text.length)
+    pending.field.focus()
+    pending.field.setSelectionRange(pending.start, pending.text.length)
   }, [draft, partTexts])
 
   // Classify the held question once, not on every keystroke.
   const suggestions = useMemo(() => {
-    if (!canRecommend || !owner || archived || !isOpen) return []
-    return question.parts.map(part => !part.choices.length && part.suggestion
-      ? safeSuggestion(part.suggestion, question) : undefined)
-  }, [question, canRecommend, owner, archived, isOpen])
+    if (!canRecommend || !owner || !globalOwner || archived || !isOpen) return []
+    return question.parts.map(part => editableRecommendation(part, question))
+  }, [question, canRecommend, owner, globalOwner, archived, isOpen])
 
   function writtenOffer(suggestion: AnswerSuggestion | undefined, index?: number) {
     if (!suggestion) return
     const id = index === undefined ? inputId : inputId + "-part-" + index
     const current = index === undefined ? draft : partTexts[index] ?? ""
-    const text = suggestedDraft(current, suggestion, index !== undefined)
+    const edit = suggestionEdit(id, current, suggestion, index !== undefined)
+    const { text, start, action } = edit
     const answer = index === undefined ? text : formatMultiAnswer(parts, picks, { ...partTexts, [index]: text })
-    const unavailable = disabled || text === current || answer.length > 20_000
-    function insert() {
+    const unavailable = disabled || (action === "insert" && (text === current || answer.length > 20_000))
+    function apply() {
       const field = document.getElementById(id)
+      const live = liveSnapshot()
       if (unavailable || composing.current || pendingTagRef.current || insertion.current ||
         !(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) ||
-        field.readOnly || field.disabled || field.value !== current || inspect(liveSnapshot()) !== "open") return
-      insertion.current = { field, text }
+        field.readOnly || field.disabled || field.value !== current || live.me?.role !== "owner" || inspect(live) !== "open") return
+      const details = field.closest<HTMLDetailsElement>("details.gask-custom")
+      if (details) details.open = true
+      if (!edit.apply(field)) return
+      insertion.current = { field, text, start }
       if (index === undefined) updateDraft(text)
       else updatePartText(index, text)
     }
     return {
-      control: <AnswerSuggestionControl suggestion={suggestion} disabled={unavailable} onUse={insert} />,
-      key: (e: React.KeyboardEvent) => useSuggestionKey(e, insert, unavailable || composing.current),
+      control: <AnswerSuggestionControl suggestion={suggestion} field={id} disabled={unavailable}
+        choice={index === undefined && hasAnyChoices} action={action} onUse={apply} />,
+      key: (e: React.KeyboardEvent) => useSuggestionKey(e, apply, action === "clear" || unavailable || composing.current),
     }
   }
 
@@ -703,13 +701,14 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
   const singleOffer = multiPart ? undefined : writtenOffer(suggestions[0])
   const initiallyExpanded = useRef(Boolean(draft))
   const [customOpen, setCustomOpen] = useState(() => Boolean(draft))
+  const picksKind = customOpen && draft.trim() ? "quiet" : "you"
   const actionsRef = useRef<HTMLDivElement>(null)
   const hasOrdinaryActions = isOpen && owner && isOrdinary && !isFallbackKind && !isSecret
     && (multiPart || (singlePart.choices.length > 0 && Boolean(singlePart.multi)))
-  const actionsWriting = customOpen || Boolean(draft.trim()) || Object.values(partTexts).some(v => v.trim().length > 0)
   const actionsMode = useQuestionActionsMode(actionsRef, {
     eligible: hasOrdinaryActions && ready > 0,
-    writing: actionsWriting,
+    // The hook watches focused fields. A saved or folded draft isn't typing.
+    writing: customOpen,
     cardSelector: ".gask",
     typingSelector: ".gask",
   })
@@ -732,7 +731,8 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
         onChange={e => updateDraft(e.target.value)}
         onKeyDown={e => {
           if (singleOffer?.key(e)) return
-          if (e.key === "Enter" && !composing.current && !e.shiftKey && !e.nativeEvent.isComposing &&
+          if (e.key === "Enter" && !e.defaultPrevented && !e.repeat && !composing.current && !e.shiftKey &&
+            !e.nativeEvent.isComposing && e.keyCode !== 229 &&
             !matchMedia("(pointer: coarse)").matches) {
             e.preventDefault()
             if (draft.trim() && !disabled) sendReply(draft, "__free__")
@@ -742,6 +742,7 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
       <div className="gask-actions">
         <Button
           type="submit"
+          feelKind={false}
           kind={hasAnyChoices && !draft.trim() ? "quiet" : "you"}
           disabled={disabled || !draft.trim()}
           loading={busyTag === "__free__"}
@@ -858,14 +859,15 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
                 const recommended = canRecommend ? recommendedChoice(part) : undefined
                 return (
                   <li key={i} className="gask-part">
-                    <div className="gask-text" role="heading" aria-level={3}>
+                    <div className="gask-text" role="heading" aria-level={3} id={inputId + "-heading-" + i}>
                       <span className="gask-part-num">{i + 1}. </span>
                       {isOrdinary ? <QuestionContent text={part.text} /> : part.text}
                     </div>
+                    {offer?.control}
                     {part.choices.length > 0 ? (
                       isOpen && owner ? (
                         <>
-                          {part.multi && <p className="gask-hint">Pick one or more</p>}
+                          <p className="gask-hint" id={inputId + "-hint-" + i}>{part.multi ? "Pick one or more" : "Pick one"}</p>
                           {isOrdinary ? (() => {
                             const model = buildOptionModel(part)
                             const selectedLabels = picked.map(model.display)
@@ -873,6 +875,7 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
                             return (
                               <QuestionOptions
                                 options={model.options}
+                                labelledBy={inputId + "-heading-" + i + " " + inputId + "-hint-" + i}
                                 multi={!!part.multi}
                                 selected={selectedLabels}
                                 recommended={recommendedLabel}
@@ -915,6 +918,7 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
                           onCompositionEnd={() => { composing.current = false }}
                           onKeyDown={offer?.key}
                           type="text"
+                          maxLength={20_000}
                           className="gask-input gask-part-input"
                           value={partTexts[i] ?? ""}
                           readOnly={locked}
@@ -926,7 +930,6 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
                         <span id={inputId + "-warning-" + i}>{WARNING}</span>
                       </label>
                     ) : null}
-                    {offer?.control}
                   </li>
                 )
               })}
@@ -939,13 +942,14 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
               >
                 <span role="status">{ready} of {parts.length} ready</span>
                 <Button
-                  kind="you" icon={<Icon name="send" size={15} />}
+                  kind={picksKind} icon={<Icon name="send" size={15} />}
+                  feelKind={false}
                   aria-label="Send all answers"
                   disabled={disabled || !allPartsReady}
                   loading={busyTag === "__picks__"}
                   onClick={submitPicks}
                 >
-                  {busyTag === "__picks__" ? "Sending…" : "Send"}
+                  {busyTag === "__picks__" ? "Sending…" : customOpen ? "Send all" : "Send"}
                 </Button>
               </div>
             )}
@@ -957,7 +961,7 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
             </div>}
             {singlePart.choices.length > 0 && isOpen && owner && (
               <>
-                <p className="gask-hint">{singlePart.multi ? "Pick one or more" : "Choose an answer to send it now"}</p>
+                <p className="gask-hint" id={inputId + "-hint"}>{singlePart.multi ? "Pick one or more" : "Choose one to send now"}</p>
                 {isOrdinary ? (() => {
                   const model = buildOptionModel(singlePart)
                   const selectedLabels = singlePart.multi
@@ -973,6 +977,8 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
                   return (
                     <QuestionOptions
                       options={model.options}
+                      labelledBy={inputId + "-hint"}
+                      immediate={!singlePart.multi}
                       multi={!!singlePart.multi}
                       selected={selectedLabels}
                       recommended={recommendedLabel}
@@ -1028,13 +1034,14 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
                   >
                     <span role="status">{picks[0]?.length ?? 0} selected</span>
                     <Button
-                      kind="you" icon={<Icon name="send" size={15} />}
+                      kind={picksKind} icon={<Icon name="send" size={15} />}
+                      feelKind={false}
                       aria-label="Send selected answers"
                       disabled={disabled || !(picks[0]?.length)}
                       loading={busyTag === "__picks__"}
                       onClick={submitPicks}
                     >
-                      {busyTag === "__picks__" ? "Sending…" : "Send"}
+                      {busyTag === "__picks__" ? "Sending…" : customOpen ? "Send selected" : "Send"}
                     </Button>
                   </div>
                 )}

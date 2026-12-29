@@ -1,4 +1,6 @@
+import { onAgentHistory } from "../agents/sync.ts"
 import { recoverRepairs, recoverTerminalThreads } from "../cleanup.ts"
+import { onEnd, word } from "../hear.ts"
 import { settleFinishedQuestThreads } from "../quest-thread.ts"
 import { all, automationPaused, get, listen, manualOnly, save } from "../store.ts"
 import { questSnapshot } from "../quest-thread-snapshot.ts"
@@ -10,6 +12,7 @@ const terminal = (q: Quest) => q.state === "delivered" || q.state === "stopped"
 const available = (s?: Server) => !!s?.on && s.load?.online !== false
 const open = (q: Quest) => ["asking", "working", "judging", "push?", "pushing", "going"].includes(q.state)
 const delays = [2_000, 5_000, 15_000, 30_000, 60_000, 120_000]
+const reconcileDelay = 5 * 60_000
 
 /** Installed only after the store has loaded. Index the existing backlog once, then
  * follow changes to its owners, reservations and workers, never the engine clock. */
@@ -25,6 +28,8 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
   const completed = new Map<string, Set<string>>()
   const owners = new Map<string, Set<string>>()
   const branches = new Map<string, Set<string>>()
+  const questThreads = new Map<string, Set<string>>()
+  const questBranches = new Map<string, Set<string>>()
   const agents = new Map<string, Set<string>>()
   const projects = new Map(all("project").map(p => [p.id, p]))
   const routines = new Map(all("routine").map(r => [r.id, r]))
@@ -32,6 +37,7 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
   const prior = new Map<string, Kept>()
   const servers = new Map(all("server").map(s => [s.id, s]))
   let enabled = get("schedule", "threads")?.on === true
+  let keepIds = new Set(get("schedule", "threads")?.keep ?? [])
 
   function link(index: Map<string, Set<string>>, key: string, id: string, add: boolean) {
     const set = index.get(key) ?? new Set<string>()
@@ -66,16 +72,24 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
     cancel(id)
     enqueue(id)
   }
-  // A successful receipt needs no more probes. A worker lock, a running
+  // A successful receipt needs no more probes unless a newer completion ended
+  // after that receipt (reused repair thread). A worker lock, a running
   // descendant or a delayed T3 completion may have no store event of its own.
   function retryNeeded(questId: string, snap: StoreThreads) {
     const keep = new Set(get("schedule", "threads")?.keep)
-    for (const r of all("routine")) if (r.kind === "threads" && r.state !== "undone")
-      for (const item of r.threads ?? []) keep.add(item.thread)
-    for (const id of snap.completions.keys()) {
+    const settledAt = new Map<string, number>()
+    for (const r of all("routine")) if (r.kind === "threads" && r.state !== "undone") {
+      const at = r.ended ?? r.at
+      for (const item of r.threads ?? []) {
+        const prev = settledAt.get(item.thread)
+        if (prev === undefined || at > prev) settledAt.set(item.thread, at)
+      }
+    }
+    for (const [id, proof] of snap.completions) {
       const claim = snap.claims.get(id)
       if (claim?.quest === questId && claim.server && available(get("server", claim.server)) &&
-          !keep.has(id) && !snap.blocked.has(id) && !snap.activeRunIds.has(id)) return true
+          !keep.has(id) && !snap.blocked.has(id) && !snap.activeRunIds.has(id) &&
+          (settledAt.get(id) ?? -1) < proof.ended) return true
     }
     return false
   }
@@ -167,7 +181,7 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
             const freshQ = get("quest", id) as Kept | undefined
             if (leftovers.size && freshQ?.cleaned) {
               const extra = await recoverTerminalThreads(freshQ, leftovers)
-              if (extra === "deferred" && !retry) retry = "deferred"
+              if (extra && (!retry || (extra === "deferred" && retry === "held"))) retry = extra
             }
             return retry
           }
@@ -196,11 +210,10 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
         console.error("Quest thread cleanup", id, e)
       }).then(() => {
         if (stopped || waiting.has(id) || !enabled || !retryNeeded(id, snapshot())) return
-        const n = attempts.get(id) ?? 0, delay = delays[n]
-        if (delay !== undefined) {
-          attempts.set(id, n + 1)
-          later(id, delay)
-        }
+        const n = attempts.get(id) ?? 0
+        const delay = delays[n] ?? reconcileDelay
+        if (n < delays.length) attempts.set(id, n + 1)
+        later(id, delay)
       }).finally(() => {
         active.delete(id)
         pump()
@@ -219,23 +232,41 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
       link(workers, r.server, t.id, add)
     }
   }
+  function hasOpenEligible(q?: Kept) {
+    return !!q && open(q) && (completed.has(q.id) || !!q.agents?.some(a => a.ended) || !!q.leader?.ended)
+  }
   function affected(thread?: string, branch?: string) {
-    const wake = (id: string) => {
-      const q = prior.get(tasks.get(id)!.quest)
+    const wake = (questId: string) => {
+      const q = prior.get(questId)
       if (q && (open(q) || pending(q))) changed(q.id)
     }
-    if (thread) for (const id of owners.get(thread) ?? []) wake(id)
-    if (branch) for (const id of branches.get(branch) ?? []) wake(id)
+    if (thread) {
+      for (const id of owners.get(thread) ?? []) wake(tasks.get(id)!.quest)
+      for (const qid of questThreads.get(thread) ?? []) wake(qid)
+    }
+    if (branch) {
+      for (const id of branches.get(branch) ?? []) wake(tasks.get(id)!.quest)
+      for (const qid of questBranches.get(branch) ?? []) wake(qid)
+    }
   }
   const endedByWorker = new Map<string, Set<string>>()
   const cleanedByWorker = new Map<string, Set<string>>()
   function track(q: Kept, add: boolean) {
     if (open(q)) {
-      for (const a of q.agents ?? []) if (a.ended) link(agents, a.server, q.id, add)
-      if (q.leader?.ended) link(agents, q.leader.server, q.id, add)
+      for (const a of q.agents ?? []) {
+        if (a.ended) link(agents, a.server, q.id, add)
+        link(questThreads, a.thread, q.id, add)
+        if (a.branch) link(questBranches, a.branch, q.id, add)
+      }
+      for (const r of [q.leader, q.judge, q.short?.by]) if (r) {
+        if (r === q.leader && r.ended) link(agents, r.server, q.id, add)
+        link(questThreads, r.thread, q.id, add)
+        if (r.branch) link(questBranches, r.branch, q.id, add)
+      }
     }
     if (!terminal(q)) return
     for (const l of q.cleanup?.left ?? []) {
+      if (l.kind === "thread") link(questThreads, l.thread, q.id, add)
       if (!q.cleaned && l.kind === "server") link(endedByWorker, l.server, q.id, add)
       else if (q.cleaned && l.kind === "thread" && (l.repairTries ?? 0) < 3) link(cleanedByWorker, l.server, q.id, add)
     }
@@ -269,13 +300,20 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
       if (next) task(next, true)
       const evidence = (t?: KeptTask) => t && JSON.stringify([t.quest, t.n, t.state, t.role, t.run, t.check,
         t.commit, t.proved, t.summary, t.result, t.parked, t.workerStart, t.retryRun, t.retryProof, t.retryMerge,
-        t.proofTarget, t.shots?.length, t.providerRecovery, t.workerRepairs?.pickup, t.retainedRental, t.sleepCopy, t.agentProve?.length])
+        t.proofTarget, t.shots?.length, t.providerRecovery, t.workerRepairs?.pickup, t.retainedRental, t.sleepCopy,
+        t.collisionRetry?.original?.branch, t.failedRepair, t.agentProve?.length])
       if (evidence(old) === evidence(next)) return
       for (const t of [old, next]) if (t) {
-        if (completed.has(t.quest)) changed(t.quest)
+        // A parked or otherwise retained task can release an agent that ended
+        // earlier, with no further change to its private history.
+        const q = prior.get(t.quest)
+        if (completed.has(t.quest) || hasOpenEligible(q) || (q && pending(q))) changed(t.quest)
         affected(t.run?.thread, t.run?.branch)
         affected(t.check?.thread, t.check?.branch)
-        affected(t.parked?.thread, t.workerStart?.branch)
+        affected(t.parked?.thread, t.parked?.branch ?? t.workerStart?.branch)
+        affected(undefined, t.workerStart?.branch)
+        affected(t.sleepCopy?.thread, t.sleepCopy?.branch)
+        affected(undefined, t.collisionRetry?.original?.branch)
       }
     } else if (c.kind === "quest") {
       const old = prior.get(id), q = "doc" in c ? c.doc as Kept : undefined
@@ -296,11 +334,13 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
         track(q, true)
       }
       // Exclude progress, notice and report writes from the trigger.
-      const evidence = (x?: Kept) => x && JSON.stringify([x.state, x.project, x.n, x.ended, x.undo?.state,
+      const evidence = (x?: Kept) => x && JSON.stringify([x.state, x.project, x.n, x.round, x.ended, x.commit, x.passed, x.undo?.state,
         x.resuming, x.workerStart, x.voiceHold, x.voiceLaunch, x.backWanted, x.broke,
         x.questions?.map(a => [a.thread, a.state, a.sent, a.correction?.sent, a.why]),
         x.agents?.map(a => [a.thread, a.server, a.branch, a.state, a.ended]), x.threads, x.lostTasks,
-        x.leader?.thread, x.leader?.ended, x.judge?.thread, x.short?.by?.thread, x.cleaned, x.cleanup?.next, x.cleanup?.repairDue, x.finishFails?.until])
+        x.leader?.thread, x.leader?.ended, x.leader?.turn, x.leader?.toolAsking, x.leader?.asked?.state,
+        x.judge?.thread, x.judge?.ended, x.judge?.toolAsking, x.judge?.asked?.state, x.short?.by?.thread, x.short?.by?.ended,
+        x.cleaned, x.cleanup?.next, x.cleanup?.repairDue, x.finishFails?.until])
       if (evidence(old) === evidence(q)) {
         if (q && !active.has(id) && old?.cleanup?.left !== q.cleanup?.left) {
           const before = old && recorded(old)
@@ -336,8 +376,18 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
       // intents and confirmations must never schedule another pass.
       const now = routines.get(id)
       if (old?.pendingThread && old.pendingThread.thread !== now?.pendingThread?.thread) affected(old.pendingThread.thread)
-      if (old?.run && (old.run.thread !== now?.run?.thread || old.run.ended !== now?.run?.ended))
+      if (old?.run && (!now?.run || old.run.thread !== now.run.thread || old.run.branch !== now.run.branch || old.run.ended !== now.run.ended))
         affected(old.run.thread, old.run.branch)
+      if (old?.state === "running" && now?.state !== "running") {
+        if (old.run) affected(old.run.thread, old.run.branch)
+        if ((old.kind === "tidy" || old.kind === "improve") && old.project) {
+          for (const q of prior.values()) if (q.project === old.project && (hasOpenEligible(q) || pending(q))) changed(q.id)
+        }
+      }
+      if (old?.threads?.some(x => x.own)) {
+        const nowOwn = new Set(now?.threads?.filter(x => x.own).map(x => x.thread) ?? [])
+        for (const item of old.threads) if (item.own && !nowOwn.has(item.thread)) affected(item.thread)
+      }
     } else if (c.kind === "server") {
       const was = servers.get(id)
       if ("doc" in c) {
@@ -351,12 +401,22 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
     } else if (c.kind === "schedule" && id === "threads") {
       const was = enabled
       enabled = "doc" in c && c.doc.on
+      const prevKeep = keepIds
+      keepIds = new Set("doc" in c ? c.doc.keep ?? [] : [])
+      for (const tid of prevKeep) if (!keepIds.has(tid)) affected(tid)
       if (!enabled) {
         for (const quest of advancing) enqueue(quest)
         advancing.clear()
       }
       if (!was && enabled) {
-        for (const q of prior.values()) if (q.cleanup?.repairDue || pending(q) || (open(q) && (completed.has(q.id) || q.agents?.some(a => a.ended) || q.leader?.ended))) changed(q.id)
+        for (const q of prior.values()) {
+          if (terminal(q) && !q.cleaned && q.cleanup?.left.some(l => l.kind === "thread" && l.why === "thread cleanup is paused or disabled")) {
+            if ((q.cleanup.next ?? 0) > Date.now()) save("quest", { ...q, cleanup: { ...q.cleanup, next: Date.now() } })
+            changed(q.id)
+            continue
+          }
+          if (q.cleanup?.repairDue || pending(q) || hasOpenEligible(q)) changed(q.id)
+        }
       }
     }
   }
@@ -368,9 +428,35 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
     if (pending(q) || (terminal(q) && !q.cleaned) || (open(q) && (completed.has(q.id) || q.agents?.some(a => a.ended) || q.leader?.ended))) enqueue(q.id)
   }
   const off = listen(update)
+  const offHistory = onAgentHistory(id => {
+    const q = get("quest", id)
+    if (q && open(q) && q.agents !== prior.get(id)?.agents) update({ kind: "quest", doc: q })
+  })
+  const offEnd = onEnd(r => {
+    if (!enabled) return
+    const state = word(r)?.state
+    if (state !== "done" && state !== "ended") return
+    // Hearing an end only prompts a fresh, guarded inspection. Match the
+    // worker as well as the thread, and leave unrelated retry timers alone.
+    const matches = (run?: { server: string; thread: string }) => run?.server === r.server && run.thread === r.thread
+    for (const id of owners.get(r.thread) ?? []) {
+      const t = tasks.get(id)
+      if (!t || (!matches(t.run) && !matches(t.check))) continue
+      const q = prior.get(t.quest)
+      if (q && open(q)) changed(q.id)
+    }
+    for (const id of questThreads.get(r.thread) ?? []) {
+      const q = prior.get(id)
+      if (q && open(q) && (q.agents?.some(a => a.ended && matches(a)) || (q.leader?.ended && matches(q.leader)))) changed(id)
+      else if (q?.cleaned && q.cleanup?.left.some(item => item.kind === "thread" && matches(item) && (item.repairTries ?? 0) < 3))
+        changed(id, r.server)
+    }
+  })
   return () => {
     stopped = true
     off()
+    offHistory()
+    offEnd()
     for (const id of deadlines.keys()) cancel(id)
     waiting.clear()
   }

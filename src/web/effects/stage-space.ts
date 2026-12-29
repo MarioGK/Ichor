@@ -4,6 +4,9 @@ import { writingRects } from "./places.ts"
 /** Skip whole controls, but leave decorative sigils in news and chat available. */
 const controls = 'button:not(.nw-row-main), a[href]:not(.gb-win-item, .gchat-qrow-hit, .gchat-qcard-hit), .gchat-qrow-main, .gchat-qrow-end, summary, input, textarea, select, [contenteditable], [role="button"], [role="tab"], [role="menu"], [role="dialog"], nav, .tabbar, .mn-phonebar, .gb-row-main, .gb-win-body, .nw-row-body, .write'
 
+const SKIP_ELEMENTS = "script, style, [hidden], .effect-scene, .impact-overlay, .quest-reaction-overlay"
+const PRUNE_OFFSCREEN = "[data-quest], [data-news-quest], [data-leader], .gchat-item, .gb-col-main, .gb-col-side, .rail, .chatpane, nav, ul, ol"
+
 export function cardMasks(clip: DOMRect, preview?: HTMLElement) {
   const masks = writingRects()
   const catalogue = preview?.closest(".fx-page")
@@ -15,9 +18,9 @@ export function cardMasks(clip: DOMRect, preview?: HTMLElement) {
     // buttons scrolling behind it must not erase the scene. Keep masks for
     // the miniature itself and for navigation and overlays outside the page.
     if (el === catalogue && preview && el !== preview) return visit(preview)
-    if (el instanceof SVGElement || el.matches("script, style, [hidden]")) return
+    if (el instanceof SVGElement || el.matches(SKIP_ELEMENTS)) return
     const r = el.getBoundingClientRect()
-    if (!overlaps(r) && el.matches("[data-quest], [data-news-quest], [data-leader]")) return
+    if (!overlaps(r) && el.matches(PRUNE_OFFSCREEN)) return
     if (el.matches(controls)) {
       if (overlaps(r)) masks.push(r)
       return

@@ -30,7 +30,16 @@ export async function setRentKey(x: Record<string, unknown>): Promise<Answer> {
   const refuse = (why: string): Answer => ({ rentKey: { project: p.id, ok: false, why } })
   if (!formed(key)) return refuse("That does not look like a key of Agent 37. Nothing was saved.")
   if (keyNow(p.id).own && keyNow(p.id).key === key) return { rentKey: { project: p.id, ok: true } }
-  try { await tryKey(key) } catch (e) {
+  try {
+    const billing = await tryKey(key) as unknown
+    const valid = !!billing && typeof billing === "object" && !Array.isArray(billing) && (() => {
+      const b = billing as Record<string, unknown>
+      return typeof b.balance_usd === "number" && Number.isFinite(b.balance_usd) && typeof b.past_due === "boolean"
+        && (b.memory_limit_gb === undefined || b.memory_limit_gb === null
+          || (typeof b.memory_limit_gb === "number" && Number.isFinite(b.memory_limit_gb) && b.memory_limit_gb >= 0))
+    })()
+    if (!valid) return refuse("Agent 37 does not answer right now. Nothing was saved.")
+  } catch (e) {
     return refuse(e instanceof Refused && (e.status === 401 || e.status === 403) ? "Agent 37 does not know this key. Nothing was saved." : "Agent 37 does not answer right now. Nothing was saved.")
   }
   if (!get("project", p.id)) return refuse("There is no such workspace.")

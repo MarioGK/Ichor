@@ -4,8 +4,14 @@
  */
 
 import type { BeingPack } from "../types.ts"
+import widow from "../portraits/widow.png" with { type: "dataurl" }
+import cantor from "../portraits/cantor.png" with { type: "dataurl" }
+import flagel from "../portraits/flagel.png" with { type: "dataurl" }
+import doll from "../portraits/doll.png" with { type: "dataurl" }
+import lull from "../portraits/lull.png" with { type: "dataurl" }
 
 export const PACK_P4: BeingPack = {
+  portraits: { widow, cantor, flagel, doll, lull },
   specs: [
     // 6 HUMAN
     { id: "midas", name: "Midas", archetype: "Sunburst Death-Mask", world: "kings-queens", group: "human", finish: "split", mood: "proud", role: "smith", pack: "p4", line: "Radiating solar crown over a blindfolded funeral mask; turns raw bronze into finished law." },

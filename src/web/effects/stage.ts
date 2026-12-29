@@ -913,19 +913,24 @@ function runImpact(detail: MomentDetail, target: Destination, scene: ImpactScene
   metMoment(detail.name, "seen")
   if (!explain(detail)) announceQuiet(wordsFor(detail))
   vibrateMoment(detail.name)
-  const current = () => {
+  let cachedPaneClip: DOMRect | null = null
+  let lastProgress = ""
+  const current = (force: boolean) => {
     if (document.hidden || reducedMotion() || !document.hasFocus()) return
-    const next = destination(detail)
     if (detail.reaction && !authorizedReaction(detail)) return
+    if (!force && target.card.isConnected && target.pane.isConnected) return target
+    const next = destination(detail)
     if (!next || next.pane !== target.pane || next.surface !== target.surface) return
     return next
   }
   stop = startImpact({
     index: scene.index,
     cleanup: () => scene.cleanup(),
+    bounds: clip => scene.bounds?.(clip) ?? null,
     draw(frame) {
       try {
-        const next = current()
+        const dirty = !frame.cache || frame.cache.isDirty()
+        const next = current(dirty)
         if (!next) {
           end(true)
           if (detail.reaction && !document.hidden && document.hasFocus()) reactOnNotice(detail)
@@ -937,41 +942,57 @@ function runImpact(detail: MomentDetail, target: Destination, scene: ImpactScene
           scene.cleanup()
           scene = replacement
           target = next
+          cachedPaneClip = null
+          frame.cache?.invalidate()
         }
         const canvas = frame.ctx.canvas
         if (canvas.parentNode !== host) host.append(canvas)
-        host.dataset.progress = frame.t.toFixed(4)
-        const clip = visibleBox(target.pane)?.visible
+        if (dirty || !cachedPaneClip) {
+          cachedPaneClip = visibleBox(target.pane)?.visible ?? null
+        }
+        const clip = cachedPaneClip
         if (!clip) return end(true)
         frame.ctx.beginPath()
         frame.ctx.rect(clip.x, clip.y, clip.width, clip.height)
         frame.ctx.clip()
-        // Measure after sibling movement. Use the same exclusions for
-        // placing labels and for clearing adjacent artwork.
-        let neighbours: DOMRect[] | undefined
+        // Measure after sibling movement, cached across frames until scroll/resize/DOM change.
+        let fallbackNeighbours: DOMRect[] | undefined
         const adjacent = () => {
-          if (neighbours) return neighbours
-          neighbours = []
+          if (frame.cache) return frame.cache.adjacent(target.pane, target.card, clip)
+          if (fallbackNeighbours) return fallbackNeighbours
+          fallbackNeighbours = []
           for (const other of target.pane.querySelectorAll(".gb-row,.gb-win-item,.gchat-qrow,.gchat-qcard,.gchat-msg")) {
             if (other === target.card || other.contains(target.card)) continue
             const r = other.getBoundingClientRect()
-            if (r.bottom > clip.top && r.top < clip.bottom) neighbours.push(r)
+            if (r.bottom > clip.top && r.top < clip.bottom) fallbackNeighbours.push(r)
           }
-          return neighbours
+          return fallbackNeighbours
         }
         const masks = () => [
-          ...(frame.masks?.() ?? []), ...adjacent(),
-          ...Array.from(document.querySelectorAll("[data-effect-caption]"), el => el.getBoundingClientRect()),
+          ...(frame.masks?.() ?? []),
+          ...adjacent(),
+          ...(frame.cache
+            ? frame.cache.captions()
+            : Array.from(document.querySelectorAll("[data-effect-caption]"), el => el.getBoundingClientRect())),
         ]
+        // Read adjacent rects before scene.draw writes any inline transform/text styles.
+        const adjRects = adjacent()
+        // Update progress after layout reads and before scene.draw so canvas text probes see current frame.t.
+        const nextProgress = frame.t.toFixed(4)
+        if (nextProgress !== lastProgress) {
+          lastProgress = nextProgress
+          host.dataset.progress = nextProgress
+        }
         scene.draw({ ...frame, clip, masks })
-        for (const r of adjacent()) frame.ctx.clearRect(r.left, r.top, r.width, r.height)
+        const clearRects = frame.cache?.isDirty() ? adjacent() : adjRects
+        for (const r of clearRects) frame.ctx.clearRect(r.left, r.top, r.width, r.height)
       } catch (error) {
         console.error("Quest impact failed", error)
         end(true)
       }
     },
   }, target.pane, (index, hit) => {
-    if (detail.silent || !current()) return
+    if (detail.silent || !current(false)) return
     const handle = playImpactCue(index, hit)
     if (handle) sounds.push(handle)
   }, () => end(false))

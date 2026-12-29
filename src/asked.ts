@@ -4,6 +4,7 @@ import { normalizeEmail } from "./auth.ts"
 import { MAX_CITES } from "./cite.ts"
 import { MODEL_SPEC_RE, modelRouteAllowed, OPEN_CODE_CHOICE } from "./model-list.ts"
 import * as shared from "./shared.ts"
+import { inTrash } from "./project-trash.ts"
 import { get } from "./store.ts"
 import type { Tier } from "./types.ts"
 
@@ -129,9 +130,11 @@ export const opt = <T>(x: unknown, f: (x: unknown) => T) => x === undefined ? un
 export const model = (x: unknown) => parse(vModel, x)
 export const tiers = <T>(x: unknown, each: (item: unknown) => T): Partial<Record<Tier, T>> => parse(vTiers(fnSchema(each)), x)
 export const email = (x: unknown) => parse(vEmail, x)
-export const workspace = (x: unknown) => get("project", id(x)) ?? no("There is no such workspace.")
-export const quest = (x: unknown) => get("quest", id(x)) ?? no("There is no such quest.")
-export const hero = (x: unknown) => get("leader", id(x)) ?? no("There is no such Leader.")
+// What belongs to a deleted project is not there until it is put back.
+const there = <T>(doc: T | undefined, project: string | undefined) => inTrash(project) ? undefined : doc
+export const workspace = (x: unknown) => there(get("project", id(x)), id(x)) ?? no("There is no such workspace.")
+export const quest = (x: unknown) => { const q = get("quest", id(x)); return there(q, q?.project) ?? no("There is no such quest.") }
+export const hero = (x: unknown) => { const l = get("leader", id(x)); return there(l, l?.project) ?? no("There is no such Leader.") }
 export const replyTarget = (x: unknown): shared.ReplyInput => parse(vReplyTarget, x)
 export const citeChange = (x: unknown): NonNullable<shared.CiteInput["change"]> => parse(vCiteChange, x)
 export const citeTargets = (x: unknown): shared.CiteInput[] => parse(vCiteTargets, x)

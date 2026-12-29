@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { proofLine, provenRows } from "../../src/proven.ts"
 import { say } from "../../src/status.ts"
+import { liveProof } from "../../src/live-proof.ts"
 import type { Proof, Quest, QuestState, Task } from "../../src/types.ts"
 
 const summary = new URL("../../src/web/game/quest/summary.ts", import.meta.url)
@@ -164,6 +165,10 @@ assert.match(current().changed, /^Delivered · Drafts reopen/)
 assert.equal(current().remaining, "Follow-up in quest 18.")
 assert.equal(current().next, "Follow quest 18.")
 assert.equal(current().proof, "1 of 1 verified.")
+assert.equal(questSummary({ q, tasks, connected: true, status: say(q, tasks, { live: true }) }).progress, "The changes are in the repository.")
+q.ended = 4
+q.commit = "a".repeat(40)
+q.liveProof = liveProof(q.commit, q.ended, "https://example.invalid/version")
 assert.equal(questSummary({ q, tasks, connected: true, status: say(q, tasks, { live: true }) }).progress, "This quest is live.")
 q.broke = { at: 5, saw: ["Private log"] }
 assert.match(current().blocker, /problem was reported/)

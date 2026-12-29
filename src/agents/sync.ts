@@ -18,8 +18,23 @@ import {
   snapQuest,
   snapTask,
 } from "./records.ts"
+import { lanesOf } from "../review-lanes.ts"
 import { clearLiveCache } from "./route.ts"
 import { agentsTiming, type KeptAgent, type KeptTurn } from "./types.ts"
+
+// Agent history is deliberately absent from the socket. Let cleanup re-read it
+// after all listeners have processed the task or quest that caused the change.
+const historyListeners = new Set<(quest: string) => void>()
+export function onAgentHistory(listener: (quest: string) => void) {
+  historyListeners.add(listener)
+  return () => { historyListeners.delete(listener) }
+}
+function saveHistory(q: Quest, agents: KeptAgent[]) {
+  saveQuestAgents(q, agents)
+  if (historyListeners.size) queueMicrotask(() => {
+    for (const listener of historyListeners) listener(q.id)
+  })
+}
 
 /** Upserts a run into `agents` (one thread = one agent) and returns whether capture should be scheduled. */
 function applyRun(
@@ -141,6 +156,7 @@ function onQuestChange(q: Quest) {
     const isShort = Boolean(q.short && q.judge.thread !== q.short.by?.thread)
     note(applyRun(q, agents, q.judge, isShort ? "short" : "judge", { round: q.round }))
   }
+  for (const l of lanesOf(q)) note(applyRun(q, agents, l.run, "judge", { round: l.round }))
 
   // If quest was stopped or delivered, close any still-running agents on it.
   if (q.state === "stopped" || q.state === "delivered") {
@@ -160,7 +176,7 @@ function onQuestChange(q: Quest) {
     }
   }
 
-  if (changed) saveQuestAgents(q, agents)
+  if (changed) saveHistory(q, agents)
   for (const a of toCapture) enqueueQuestCapture(q.id, a.thread)
 }
 
@@ -195,7 +211,7 @@ function onTaskChange(t: Task) {
     note(applyRun(q, agents, t.check, "check", { n: t.n }))
   }
 
-  if (changed) saveQuestAgents(q, agents)
+  if (changed) saveHistory(q, agents)
   for (const a of toCapture) enqueueQuestCapture(q.id, a.thread)
 }
 
@@ -321,6 +337,7 @@ function reconcileOnStart() {
     const addActive = (r?: Run) => { if (r && !r.ended && !p?.archived && q.state !== "stopped" && q.state !== "delivered") activeThreads.add(r.thread) }
     addActive(q.leader)
     addActive(q.judge)
+    for (const l of lanesOf(q)) addActive(l.run)
     for (const t of tasks) { addActive(t.run); addActive(t.check) }
 
     if (!q.agents?.length && !activeThreads.size) continue
@@ -336,6 +353,7 @@ function reconcileOnStart() {
       const isShort = Boolean(q.short && q.judge.thread !== q.short.by?.thread)
       if (applyRun(q, agents, q.judge, isShort ? "short" : "judge", { round: q.round }).changed) changed = true
     }
+    for (const l of lanesOf(q)) if (activeThreads.has(l.run.thread) && applyRun(q, agents, l.run, "judge", { round: l.round }).changed) changed = true
     for (const t of tasks) {
       if (t.run && activeThreads.has(t.run.thread) && applyRun(q, agents, t.run, t.role ?? "builder", { n: t.n }).changed) changed = true
       if (t.check && activeThreads.has(t.check.thread) && applyRun(q, agents, t.check, "check", { n: t.n }).changed) changed = true

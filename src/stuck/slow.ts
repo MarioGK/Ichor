@@ -5,7 +5,7 @@ import { technicalRecovery } from "./technical.ts"
 import { recoverProvider } from "../engine/provider-recovery.ts"
 import { reopenQuest, tasksOf, type Kept, type KeptTask } from "../quests.ts"
 import { endedTwice, limitWords, quietFor, readLife, slowSteps, slowTiming, usualOf, type EndedStep, type SlowKind, type UsualSample } from "../slow.ts"
-import { all, get, save } from "../store.ts"
+import { all, confirmWrite, get, save } from "../store.ts"
 import * as t3 from "../t3.ts"
 import type { Quest, QuestHelp, QuestHelpCase, Run, Task } from "../types.ts"
 import { bumpExactReason, caseReasonKey, isCaseStillActive, onQuestCase } from "./reasons.ts"
@@ -17,6 +17,8 @@ import {
   FIX_LINE_MAX,
   formatTwoLines,
   hasTwiceStepMovedOn,
+  lookAgain,
+  lookDue,
   OPEN_CASE_STATES,
   OVERRIDE_LINE,
   runForCase,
@@ -38,6 +40,43 @@ const usualCache = new Map<string, { at: number; map: Partial<Record<SlowKind, U
 export function resetSlowWatch() {
   lastSlowLookAt = 0
   usualCache.clear()
+  stopRetry.clear()
+}
+
+const stopBusy = new Set<string>()
+const stopRetry = new Map<string, number>()
+const sameRun = (a: Run | undefined, b: Run) => !!a && a.server === b.server && a.thread === b.thread
+const withStopping = (q: Quest, r: Run): Run[] => [...(q.stopping ?? []).filter(x => !sameRun(x, r)), r]
+
+/** Stops replaced agents until their server confirms it, also after a restart. */
+function drainStopping(questId: string) {
+  for (const r of get("quest", questId)?.stopping ?? []) {
+    const key = `${r.server}\0${r.thread}`
+    if (stopBusy.has(key) || (stopRetry.get(key) ?? 0) > Date.now()) continue
+    const forget = () => {
+      stopRetry.delete(key)
+      const cur = get("quest", questId)
+      const left = cur?.stopping?.filter(x => !sameRun(x, r))
+      if (cur?.stopping && left?.length !== cur.stopping.length) save("quest", { ...cur, stopping: left?.length ? left : undefined })
+    }
+    const inUse = () => {
+      const q = get("quest", questId)
+      return !!q && [q.leader, q.judge, q.short?.by, ...tasksOf(q).flatMap(t => [t.run, t.check])].some(x => sameRun(x, r) && x!.ended === undefined)
+    }
+    // A step can take the same thread up again. Then it is not stopped.
+    if (inUse() || !get("server", r.server)) { forget(); continue }
+    stopBusy.add(key)
+    const settled = (res: { ok: boolean }) => {
+      if (!stopBusy.delete(key)) return
+      if (res.ok) forget()
+      else stopRetry.set(key, Date.now() + slowTiming.stopRetryMs)
+    }
+    // Written down first: a crash must not leave an agent that nobody stops.
+    void confirmWrite("quest", questId).then(() => {
+      if (inUse()) { stopBusy.delete(key); return }
+      return t3.stop(r, settled)
+    }).catch(() => settled({ ok: false }))
+  }
 }
 
 function cachedUsual(
@@ -56,6 +95,17 @@ function cachedUsual(
     entry.map[kind] = usualOf(kind, projectId, quests, tasks)
   }
   return entry.map[kind]
+}
+
+const withGoOnOf = (q: Quest, c: QuestHelpCase) => {
+  const goOn = withGoOn(q, c)
+  return goOn && { goOn }
+}
+
+/** Has its own id, so that the outcome can still be told under the id of the wake. */
+function saveUnread(q: Quest, n: number, text: string) {
+  const id = `unread-${q.id}-${n}`
+  if (!get("message", id)) save("message", { id, project: q.project, from: "god", quest: q.id, asks: false, text: cutWord(text, FIX_LINE_MAX), at: Date.now() })
 }
 
 /**
@@ -89,10 +139,22 @@ export async function executeSlowPending(questId: string, forwardLive?: LiveForw
     return
   }
 
+  // Not reading the worker proves nothing. The decision stays and is tried again, except that
+  // the owner's words can already go to an agent that answers.
+  if (quiet === "unknown" && !(pending.do === "owner" && life.threadAt !== undefined)) {
+    const unread = (cur.help.pending.unread ?? 0) + 1
+    if (unread === 3) saveUnread(cur, pending.n, `Quest ${cur.n}: Ichor cannot check ${stepSubject(cur, hCase)} yet. The decision is kept and tried again.`)
+    const latest = get("quest", questId) as Kept
+    if (latest.help?.pending?.n !== pending.n) return
+    const nextAt = Date.now() + Math.min(slowTiming.unreadMaxMs, slowTiming.unreadMs * 2 ** Math.min(unread - 1, 10))
+    save("quest", { ...latest, help: { ...latest.help, pending: { ...latest.help.pending, unread, nextAt } } })
+    return
+  }
+
   if (quiet !== "quiet") {
-    const goOn = withGoOn(cur, hCase)
+    const goOn = { ...withGoOnOf(cur, hCase), ...lookAgain(cur, hCase, slowTiming.relookMs) }
     if (pending.do === "owner") {
-      const next = save("quest", { ...cur, ...(goOn && { goOn }), help: clearedCaseHelp(cur.help) }) as Kept
+      const next = save("quest", { ...cur, ...goOn, help: clearedCaseHelp(cur.help) }) as Kept
       forwardLive?.(next, hCase, pending.text)
       return
     }
@@ -101,7 +163,7 @@ export async function executeSlowPending(questId: string, forwardLive?: LiveForw
       FIX_LINE_MAX,
     )
     saveFixChat(p, cur, pending.n, line, false)
-    save("quest", { ...cur, ...(goOn && { goOn }), help: clearedCaseHelp(cur.help) })
+    save("quest", { ...cur, ...goOn, help: clearedCaseHelp(cur.help) })
     return
   }
 
@@ -167,7 +229,6 @@ export async function executeSlowPending(questId: string, forwardLive?: LiveForw
       return
     }
     const oldRun = cur.leader
-    void t3.stop(oldRun).catch(() => {})
     const addText = pending.text.trim()
     const nextInstead = pending.tier === "leader" && pending.model
       ? { ...cur.instead, leader: pending.model }
@@ -176,6 +237,7 @@ export async function executeSlowPending(questId: string, forwardLive?: LiveForw
     save("quest", {
       ...cur,
       leader: undefined,
+      stopping: withStopping(cur, oldRun),
       ...(nextInstead && { instead: nextInstead }),
       ...(addText && { godNote: { step: "plan" as const, text: addText } }),
       help: finishHelp(cur.help!, pending.do, logText),
@@ -188,6 +250,7 @@ export async function executeSlowPending(questId: string, forwardLive?: LiveForw
       )
       saveFixChat(p, cur, pending.n, chat, false)
     }
+    drainStopping(cur.id)
     return
   }
 
@@ -198,7 +261,6 @@ export async function executeSlowPending(questId: string, forwardLive?: LiveForw
       return
     }
     const oldRun = cur.judge
-    void t3.stop(oldRun).catch(() => {})
     const addText = pending.text.trim()
     const nextPlan = pending.tier === "judge" && pending.model && cur.plan
       ? { ...cur.plan, judge: pending.model }
@@ -210,6 +272,7 @@ export async function executeSlowPending(questId: string, forwardLive?: LiveForw
     save("quest", {
       ...cur,
       judge: undefined,
+      stopping: withStopping(cur, oldRun),
       ...(nextPlan && { plan: nextPlan }),
       ...(nextInstead && { instead: nextInstead }),
       ...(addText && { godNote: { step: "judge" as const, text: addText } }),
@@ -224,6 +287,7 @@ export async function executeSlowPending(questId: string, forwardLive?: LiveForw
       )
       saveFixChat(p, cur, pending.n, chat, false)
     }
+    drainStopping(cur.id)
     return
   }
 
@@ -235,7 +299,8 @@ export async function executeSlowPending(questId: string, forwardLive?: LiveForw
       return
     }
     const oldRun = t.check
-    void t3.stop(oldRun).catch(() => {})
+    // Written first. If Ichor ends here, the check still counts as in use and is not stopped.
+    save("quest", { ...cur, stopping: withStopping(cur, oldRun) })
     save("task", { ...t, check: undefined } as KeptTask)
     const addText = pending.text.trim()
     const nextInstead = pending.tier === "helper" && pending.model
@@ -243,7 +308,7 @@ export async function executeSlowPending(questId: string, forwardLive?: LiveForw
       : cur.instead
     const logText = pending.model ? `helper=${pending.model}${addText ? `: ${addText}` : ""}` : addText
     save("quest", {
-      ...cur,
+      ...(get("quest", cur.id) as Kept),
       ...(nextInstead && { instead: nextInstead }),
       ...(addText && { godNote: { step: "check" as const, n: t.n, text: addText } }),
       help: finishHelp(cur.help!, pending.do, logText),
@@ -256,6 +321,7 @@ export async function executeSlowPending(questId: string, forwardLive?: LiveForw
       )
       saveFixChat(p, cur, pending.n, chat, false)
     }
+    drainStopping(cur.id)
     return
   }
 }
@@ -348,6 +414,8 @@ export function slowWatchTick(
 ) {
   const allQuests = all("quest") as Kept[]
 
+  for (const q of allQuests) if (q.stopping?.length) drainStopping(q.id)
+
   // 1. Handle quests that already have an active case (cheap in-memory checks).
   for (const q of allQuests) {
     if (q.state === "stuck" || !q.help?.case) continue
@@ -364,7 +432,7 @@ export function slowWatchTick(
     if (q.help.pending) {
       if (hCase.what === "twice" && q.help.pending.do === "smaller") {
         executeTwiceSmaller(q.id)
-      } else {
+      } else if ((q.help.pending.nextAt ?? 0) <= Date.now()) {
         runAsync(`slow-act ${q.id}`, () => executeSlowPending(q.id, forwardLive))
       }
       continue
@@ -410,8 +478,7 @@ export function slowWatchTick(
       p,
     )
     if (!slow.length) continue
-    const lookedSet = new Set(cur.looked ?? [])
-    const picked = slow.find(s => !lookedSet.has(s.key))
+    const picked = slow.find(s => lookDue(cur, s.key, now))
     if (!picked) continue
 
     const hCase: QuestHelpCase = {
@@ -426,7 +493,7 @@ export function slowWatchTick(
       fromHistory: picked.fromHistory,
     }
     const nextHelp = onQuestCase(cur, hCase)
-    const nextLooked = [...(cur.looked ?? []), picked.key].slice(-50)
+    const nextLooked = [...(cur.looked ?? []).filter(k => k !== picked.key), picked.key].slice(-50)
     // Save help.case and looked in the SAME write so a restart never wakes twice for this case.
     const saved = save("quest", { ...cur, help: nextHelp, looked: nextLooked }) as Kept
     ensureCaseWakeNote(p, saved, nextHelp, hCase)

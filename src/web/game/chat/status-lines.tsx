@@ -14,6 +14,7 @@ import { summarizeTodoLines, todoLineLabel, wakeTodoTitle } from "../../todo.tsx
 import { clock, Icon, isShortCheck, needs, questPath, StateIcon } from "../../ui.tsx"
 import { formatSince, Glyph, Tip, useClock, type Tone } from "../kit.tsx"
 import { FailedNoteRetry } from "../note-retry.tsx"
+import { deliveryLabel } from "../delivery.ts"
 import {
   asAngel,
   deliveryLinesOf,
@@ -34,7 +35,7 @@ export function QuestAnchor({ q, guest, children, className }: { q: Quest; guest
   return guest ? <span className={className}>{children}</span> : <a className={className} href={`#${questPath(q)}`}>{children}</a>
 }
 
-function outcomeStateLabel(q: Quest, guest: boolean): { text: string; tone: Tone; live?: boolean; pulse?: boolean } {
+function outcomeStateLabel(q: Quest, guest: boolean, live?: string): { text: string; tone: Tone; live?: boolean; pulse?: boolean } {
   if (!guest && needs(q)) {
     if (q.wants) return { text: "Choose model", tone: "you" }
     if (q.state === "asking") return { text: "Needs Go", tone: "you" }
@@ -48,7 +49,10 @@ function outcomeStateLabel(q: Quest, guest: boolean): { text: string; tone: Tone
     case "judging": return { text: isShortCheck(q) ? "Checking" : q.round > 1 ? `Angel, round ${q.round}` : "With the Angel", tone: "run", pulse: true }
     case "pushing": return { text: "Shipping", tone: "run", pulse: true }
     case "going": return { text: "Going live", tone: "run", pulse: true }
-    case "delivered": return { text: "Live", tone: "run", live: true }
+    case "delivered": {
+      const text = deliveryLabel(q, live)
+      return { text, tone: text === "Live" ? "run" : "calm", live: text === "Live" }
+    }
     case "paused": return { text: "Paused", tone: "wait" }
     case "stopped": return { text: q.joined !== undefined ? "Joined" : q.undo ? "Taken back" : "Stopped", tone: "calm" }
     case "stuck": return { text: "Stuck", tone: "bad" }
@@ -124,7 +128,7 @@ export function MessageOutcome({
   if (!b) return null
   const q = b.quest ? quests.find(x => x.id === b.quest) : undefined
   if (q) {
-    const st = outcomeStateLabel(q, guest)
+    const st = outcomeStateLabel(q, guest, projects.find(project => project.id === q.project)?.live)
     const numLabel = guest
       ? (b.kind === "steer" ? "Improved" : b.kind === "same" ? "Already a quest" : "Quest")
       : (b.kind === "steer" ? `Improved #${q.n}` : b.kind === "same" ? `#${q.n} has it` : `Quest ${q.n}`)

@@ -3,8 +3,11 @@
  */
 
 import type { BeingPack } from "../types.ts"
+import sibyl from "../portraits/sibyl.png" with { type: "dataurl" }
+import gauze from "../portraits/gauze.png" with { type: "dataurl" }
 
 export const PACK_P11: BeingPack = {
+  portraits: { sibyl, gauze },
   specs: [
     {"id":"sibyl","name":"Sibyl","archetype":"Veiled Prophet","world":"monks-prophets","group":"human","finish":"split","mood":"wise","role":"seer","pack":"p11","line":"Wind-swept forked shroud over bandaged eyes and a burning brow-slit; hears failing paths early."},
     {"id":"gauze","name":"Gauze","archetype":"Bandaged Ascetic","world":"plague-surgery","group":"human","finish":"silver","mood":"grim","role":"healer","pack":"p11","line":"Criss-crossed surgical linen whipping right and one steady eye; binds torn modules clean."},

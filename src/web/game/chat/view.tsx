@@ -15,6 +15,7 @@ import { snippet as replySnippet } from "../../../reply.ts"
 import type { Project } from "../../../types.ts"
 import { citeCurrentSelection, clearActiveHighlight, pinCiteSelection, useRegisterChatScope } from "../../cite.tsx"
 import { attachMarked } from "../../composer.tsx"
+import { hasInbox } from "../../decisions.ts"
 import { FreshHeadActions } from "../../fresh.tsx"
 import {
   order,
@@ -35,7 +36,7 @@ import { CopyNotice, HoldBar, JumpNotice } from "../../reply.tsx"
 import { firstNew } from "../../seen.ts"
 import { go, mark, useRoute } from "../../ui.tsx"
 import { SigilFrame, TipAnnouncer, useKeys } from "../kit.tsx"
-import { useJumpSeq } from "../search-state.ts"
+import { emitJump, useJumpSeq } from "../search-state.ts"
 import { renderChatEntry, Speaking } from "./entry.tsx"
 import { GodCaptionView } from "./god-caption.tsx"
 import { GodHead, type GodHeadMember } from "./head.tsx"
@@ -238,8 +239,6 @@ export function ChatView({
     if (committedDivider.current !== latestFreshId || resetDividerRef.current) {
       committedDivider.current = latestFreshId
       resetDividerRef.current = false
-      actions.setFocusedKey(undefined)
-      actions.setHoveredKey(undefined)
       actions.setRovingKey(undefined)
       jump.setFlashed(undefined)
       jump.setJumpFeedback(undefined)
@@ -252,8 +251,17 @@ export function ChatView({
     previousJump.current = activeJump
   }, [latestFreshId, activeJump, jump, actions])
 
+  const jumpGold = useCallback((item: { route?: string; targetId: string; targetType: "msg" | "quest" }) => {
+    if (item.route) {
+      go(item.route)
+      emitJump()
+      return
+    }
+    jump.jumpGold(item as Parameters<typeof jump.jumpGold>[0])
+  }, [jump])
+
   useKeys([
-    { key: "g", label: "Jump to next item needing you", group: "Chat", run: () => { if (!data.gold.length) return false; jump.jumpGold(data.gold[0]!) } },
+    { key: "g", label: "Jump to next item needing you", group: "Chat", run: () => { if (!data.gold.length) return false; jumpGold(data.gold[0]!) } },
     { key: "b", label: "Open quest board", group: "Chat", run: () => go(`w/${project!.id}/board`) },
   ], true)
 
@@ -270,21 +278,23 @@ export function ChatView({
     document.querySelector<HTMLButtonElement>(`.gchat .say [data-plan-open="${CSS.escape(project.id)}"]`)?.click()
   }, [project?.id])
   const openDecisions = useCallback(() => {
-    if (data.gold.length) jump.jumpGold(data.gold[0]!)
-    else go("inbox")
-  }, [data.gold, jump])
+    if (data.gold.length) jumpGold(data.gold[0]!)
+    else if (hasInbox(me, allProjects)) go("inbox")
+    else if (project) go(`w/${project.id}/board`)
+  }, [data.gold, jumpGold, me, allProjects, project?.id])
 
   const renderEntry = useCallback((it: ChatStreamEntry) => renderChatEntry({
     it, MessageComponent, itemRefs, activeRovingKey,
-    hoveredKey: actions.hoveredKey, focusedKey: actions.focusedKey, heldKey: actions.heldKey,
-    setHoveredKey: actions.setHoveredKey, setFocusedKey: actions.setFocusedKey, setRovingKey: actions.setRovingKey,
-    entryInfo: actions.entryInfo, onItemKeyDown: actions.onItemKeyDown, startReply: actions.startReply, doCopy: actions.doCopy,
+    heldKey: actions.heldKey, resetKey: latestFreshId,
+    setRovingKey: actions.setRovingKey,
+    entryInfo: actions.entryInfo, onItemKeyDown: actions.onItemKeyDown, startReply: actions.startReply,
+    replyAskMessage: actions.replyAskMessage, doCopy: actions.doCopy,
     archived, visitLineKey: visit.visitLineKey, flashed: jump.flashed, activeJump, guest, owners,
     routines: slice.routine, todos: slice.todo, media: slice.media, wrong: slice.wrong,
     liveOpen: liveState === "open", allProjects, allQuests, allUsers, messages: data.messages,
     meId: me?.id, named, chat, target, sentWishes, onOpenReply: jump.onOpenReply, markOnDraft,
-    projectById: data.projectById, titleByProject: data.titleByProject, usualByProject: data.usualByProject, tasksByQuest: data.tasksByQuest,
-  }), [MessageComponent, actions, activeRovingKey, archived, visit.visitLineKey, data, jump, activeJump, guest, owners, slice.routine, slice.todo, slice.media, slice.wrong, allProjects, allQuests, allUsers, me?.id, named, chat, target, sentWishes, liveState, markOnDraft])
+    projectById: data.projectById, titleOfByProject: data.titleOfByProject, usualByProject: data.usualByProject, tasksByQuest: data.tasksByQuest,
+  }), [MessageComponent, actions.heldKey, actions.setRovingKey, actions.entryInfo, actions.onItemKeyDown, actions.startReply, actions.replyAskMessage, actions.doCopy, activeRovingKey, latestFreshId, archived, visit.visitLineKey, data.messages, data.projectById, data.titleOfByProject, data.usualByProject, data.tasksByQuest, jump.flashed, jump.onOpenReply, activeJump, guest, owners, slice.routine, slice.todo, slice.media, slice.wrong, allProjects, allQuests, allUsers, me?.id, named, chat, target, sentWishes, liveState, markOnDraft])
 
   const visitNew = useMemo(
     () => visit.unreadReady && !visit.unreadFailed
@@ -321,7 +331,7 @@ export function ChatView({
           <FreshHeadActions project={project} guest={guest} archived={archived} openNotes={data.openNotes} />
         </>}
       />
-      <OffscreenNeedsBar scrollRef={scrollRef} items={data.gold} total={guest || archived ? 0 : data.chatScope.needsYou} onJump={jump.jumpGold} />
+      <OffscreenNeedsBar scrollRef={scrollRef} items={data.gold} total={guest || archived ? 0 : data.chatScope.needsYou} onJump={jumpGold} />
       <Scroll
         key={project!.id} scrollRef={scrollRef} innerRef={streamInnerRef} chatKey={chatKey}
         divider={latestFreshId} count={rows.length} first={rows[0]?.key} last={rows.at(-1)?.key}

@@ -88,7 +88,7 @@ button.gk-line, button.gk-now-row, button.gk-stat, .gk-done-toggle {
 .gk-toast-close, button.gk-line, button.gk-now-row, button.gk-stat, .gk-done-toggle):not(:disabled) {
   cursor: pointer;
 }
-:is(.gk-plate[data-interactive="true"], .gk-btn, .gk-tab, .gk-tip-btn, .gk-sheet-close,
+:root:not([data-effects="none"]) :is(.gk-plate[data-interactive="true"], .gk-btn, .gk-tab, .gk-tip-btn, .gk-sheet-close,
 .gk-toast-close, button.gk-line, button.gk-now-row, button.gk-stat, .gk-done-toggle):active:not(:disabled) {
   transform: translateY(1px);
 }
@@ -194,7 +194,7 @@ button.gk-line, button.gk-now-row, button.gk-stat, .gk-done-toggle {
   border: 2px solid currentColor;
   border-right-color: transparent;
   border-radius: 50%;
-  animation: gkSpin 750ms linear infinite;
+  animation: gkSpin var(--spin) infinite;
 }
 
 .gk-tag, .gk-first-mark {
@@ -213,7 +213,7 @@ button.gk-line, button.gk-now-row, button.gk-stat, .gk-done-toggle {
 .gk-live-pulse { background: var(--live) }
 .gk-sigil { position: relative; flex: none; display: inline-grid; place-items: center; line-height: 0 }
 .gk-sigil svg, .gk-sigil img { display: block }
-.gk-sigil[data-glow="true"] { box-shadow: 0 0 var(--space-2) var(--blood-soft) }
+.gk-sigil[data-glow="true"] { box-shadow: 0 0 var(--space-2) var(--gk-tint, var(--blood-soft)) }
 .gk-sigil-lv {
   position: absolute;
   right: -2px;
@@ -249,7 +249,7 @@ button.gk-line, button.gk-now-row, button.gk-stat, .gk-done-toggle {
 .gk-meter-segs { display: flex; gap: 2px }
 .gk-meter-seg { flex: 1; background: var(--seam) }
 .gk-meter-fill, .gk-meter-seg[data-s="done"] { background: var(--gk-accent, var(--silver)) }
-.gk-meter-active, .gk-meter-seg[data-s="active"] { background: var(--blood-bright) }
+.gk-meter-active, .gk-meter-seg[data-s="active"] { background: var(--live) }
 .gk-meter-repair, .gk-meter-seg[data-s="repair"] { background: var(--bad) }
 
 .gk-tabs {
@@ -565,16 +565,16 @@ button.gk-line, button.gk-now-row, button.gk-stat, .gk-done-toggle {
 }
 
 .gk-skel, .gk-live-pulse, .gk-tag[data-pulse="true"] .gk-tag-dot, .gk-meter-seg[data-s="active"] {
-  animation: gkPulse 1.6s ease-in-out infinite;
+  animation: gkPulse var(--pulse) infinite;
 }
 :root:has(> #effect:not([data-still])) :is(.gk-live-pulse, .gk-tag[data-pulse="true"] .gk-tag-dot, .gk-meter-seg[data-s="active"]) {
   animation-play-state: paused;
 }
 @keyframes gkSpin { to { transform: rotate(360deg) } }
-@keyframes gkPulse { 50% { opacity: .45 } }
+@keyframes gkPulse { 50% { opacity: .62 } }
 @keyframes gkFadeIn { from { opacity: 0 } }
-@keyframes gkSlideLeft { from { transform: translateX(var(--space-4)); opacity: .4 } }
-@keyframes gkSlideUp { from { transform: translateY(var(--space-5)); opacity: .5 } }
+@keyframes gkSlideLeft { from { transform: translateX(var(--space-2)); opacity: .7 } }
+@keyframes gkSlideUp { from { transform: translateY(var(--space-3)); opacity: .7 } }
 
 @media (prefers-reduced-motion: reduce) {
   :root:not([data-motion="anyway"]) {

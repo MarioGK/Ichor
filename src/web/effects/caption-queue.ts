@@ -174,7 +174,9 @@ export function mountCaptions(host: HTMLElement) {
   const viewport = window.visualViewport
   const filter = () => queue.retain(allowed)
   const modal = 'dialog[open], [aria-modal="true"]'
-  const obstacles = ".mn-phonebar, .tabbar, .gb-actions, .write, .toast, textarea, input:not([type=hidden])"
+  // The answer can start with a choice or disclosure before a field is visible.
+  const obstacles = ".mn-phonebar, .tabbar, .gb-actions, .write, .toast, textarea, input:not([type=hidden]), " +
+    ".help-answer, :is(.gq-page, .ib-page) :is(button, summary, select, a)"
   // Temporary update labels can move an existing answer field when they appear or expire.
   const layoutChanges = obstacles + ", .gb-row-state-note, .gchat-item, .gb-row, .gb-win-item"
   const position = () => {
@@ -241,7 +243,7 @@ export function mountCaptions(host: HTMLElement) {
   size.observe(host)
   document.addEventListener("focusin", position)
   const onScroll = (event: Event) => {
-    if (host.childElementCount && event.target instanceof Element && event.target.matches(".gb-panel, .gchat .chat, .ib-page")) position()
+    if (host.childElementCount && event.target instanceof Element && event.target.matches(".gb-panel, .gchat .chat, .ib-page, .gq-scroll")) position()
   }
   document.addEventListener("scroll", onScroll, true)
   const dialogs = new MutationObserver(records => {

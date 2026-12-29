@@ -3,21 +3,31 @@
  */
 import { Fragment, memo, type ComponentType, type KeyboardEvent, type RefObject } from "react"
 import type { Media, Message as MessageDoc, Project, Quest, ReplyRef, Routine, Task, Todo, User } from "../../../types.ts"
-import { focusComposer as focusChatComposer } from "../../composer.tsx"
 import { FreshLine } from "../../fresh.tsx"
 import type { Target } from "../../outbox.ts"
 import { agentHref as internalAgentHref } from "../../places.ts"
-import { ItemActions } from "../../reply.tsx"
 import { streamForMessage, useSaying } from "../../saying.ts"
 import type { Usual } from "../../../status.ts"
-import { messageActions } from "./message-actions.ts"
 import { DayMark } from "./needs-bar.tsx"
 import { QuestLine } from "./quest-line.tsx"
+import { ChatRowShell } from "./row-shell.tsx"
 import { StateLine, TodoChangeLine, TodoWakeLine } from "./status-lines.tsx"
 import type { ChatStreamEntry } from "./stream.tsx"
 import type { ActionableEntry, JumpTarget, MessageComponentProps } from "./types.ts"
 
-const NO_QUESTS: Quest[] = [], NO_MEDIA: Media[] = [], NO_MESSAGES: MessageDoc[] = []
+const NO_QUESTS: Quest[] = [], NO_MEDIA: Media[] = [], NO_MESSAGES: MessageDoc[] = [], EMPTY_TASKS: Task[] = []
+const agentHrefCache = new Map<string, (r: { thread?: string }) => string | undefined>()
+function cachedAgentHref(projectId: string, questId: string) {
+  const key = `${projectId}\0${questId}`
+  let fn = agentHrefCache.get(key)
+  if (!fn) {
+    const scope = { at: "w" as const, id: projectId }
+    fn = r => (r.thread ? internalAgentHref(scope, questId, r.thread) : undefined)
+    if (agentHrefCache.size >= 512) agentHrefCache.delete(agentHrefCache.keys().next().value!)
+    agentHrefCache.set(key, fn)
+  }
+  return fn
+}
 
 /** The God's answer while it is written. It looks like the finished message, which takes its place. */
 export const Speaking = memo(function Speaking({
@@ -56,15 +66,13 @@ export function renderChatEntry(opts: {
   MessageComponent: ComponentType<MessageComponentProps>
   itemRefs: RefObject<Map<string, HTMLDivElement>>
   activeRovingKey?: string
-  hoveredKey?: string
-  focusedKey?: string
   heldKey?: string
-  setHoveredKey: (next: string | undefined | ((prev: string | undefined) => string | undefined)) => void
-  setFocusedKey: (next: string | undefined | ((prev: string | undefined) => string | undefined)) => void
+  resetKey: string
   setRovingKey: (k: string | undefined) => void
   entryInfo: (it: ActionableEntry) => { who: string; preview: string; isMine: boolean; itemLabel: string; replyLabel: string; copyLabel: string }
   onItemKeyDown: (it: ActionableEntry, e: KeyboardEvent<HTMLDivElement>) => void
   startReply: (it: ActionableEntry) => void
+  replyAskMessage: (m: MessageDoc) => void
   doCopy: (it: ActionableEntry) => Promise<void>
   archived: boolean
   visitLineKey?: string
@@ -89,16 +97,16 @@ export function renderChatEntry(opts: {
   onOpenReply: (re: ReplyRef, viaKeyboard?: boolean) => void
   markOnDraft: (file: File) => true | string | Promise<true | string>
   projectById: Map<string, Project>
-  titleByProject: Map<string, Map<number, string>>
+  titleOfByProject: Map<string, (n: number) => string | undefined>
   usualByProject: Map<string, Usual>
   tasksByQuest: Map<string, Task[]>
 }) {
   const {
-    it, MessageComponent, itemRefs, activeRovingKey, hoveredKey, focusedKey, heldKey,
-    setHoveredKey, setFocusedKey, setRovingKey, entryInfo, onItemKeyDown, startReply, doCopy,
+    it, MessageComponent, itemRefs, activeRovingKey, heldKey, resetKey,
+    setRovingKey, entryInfo, onItemKeyDown, startReply, replyAskMessage, doCopy,
     archived, visitLineKey, flashed, activeJump, guest, owners, routines, todos, media, wrong,
     liveOpen, allProjects, allQuests, allUsers, messages, meId, named, chat, target, sentWishes,
-    onOpenReply, markOnDraft, projectById, titleByProject, usualByProject, tasksByQuest,
+    onOpenReply, markOnDraft, projectById, titleOfByProject, usualByProject, tasksByQuest,
   } = opts
   if (it.kind === "day") return <DayMark key={it.key} at={it.at} count={it.count} />
   if (it.kind === "fresh") {
@@ -107,70 +115,67 @@ export function renderChatEntry(opts: {
   if (it.kind === "todo-line") return owners ? <TodoChangeLine key={it.key} m={it.message} projectId={it.message.project} /> : null
 
   const info = entryInfo(it)
-  const showTools = hoveredKey === it.key || focusedKey === it.key
-  const itemProps = {
-    ref: (el: HTMLDivElement | null) => {
-      if (!el) { itemRefs.current.delete(it.key); return }
-      itemRefs.current.set(it.key, el)
-      if (it.kind !== "quest") messageActions.set(el, {
-        reply: archived ? undefined : () => startReply(it),
-        copy: () => void doCopy(it),
-      })
-    },
-    "data-item": it.key,
-    "data-stream": it.kind === "quest" ? undefined : streamForMessage(it.message.id),
-    "data-held": heldKey === it.key || undefined,
-    tabIndex: activeRovingKey === it.key ? 0 : -1,
-    "aria-label": info.itemLabel,
-    onMouseEnter: () => setHoveredKey(it.key),
-    onMouseLeave: () => setHoveredKey(prev => (prev === it.key ? undefined : prev)),
-    onFocus: () => { setRovingKey(it.key); setFocusedKey(it.key) },
-    onBlur: (e: React.FocusEvent<HTMLDivElement>) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocusedKey(prev => (prev === it.key ? undefined : prev)) },
-    onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => onItemKeyDown(it, e),
+  const shellProps = {
+    entry: it,
+    itemRefs,
+    dataStream: it.kind === "quest" ? undefined : streamForMessage(it.message.id),
+    held: heldKey === it.key,
+    roving: activeRovingKey === it.key,
+    archived,
+    resetKey,
+    itemLabel: info.itemLabel,
+    replyLabel: info.replyLabel,
+    copyLabel: info.copyLabel,
+    onFocusItem: setRovingKey,
+    onItemKeyDown,
+    onStartReply: startReply,
+    onCopy: doCopy,
   }
-  const tools = showTools ? (
-    <ItemActions canReply={!archived} replyLabel={info.replyLabel} copyLabel={info.copyLabel} onReply={() => startReply(it)} onCopy={() => void doCopy(it)} />
-  ) : null
   const newRule = visitLineKey === it.key ? (
     <div className="new-line" data-new-line="" role="separator" aria-label="New since your last visit"><span>New since your last visit</span></div>
   ) : null
 
   if (it.kind === "quest") {
-    const tMap = titleByProject.get(it.quest.project)
-    const qScope = { at: "w" as const, id: it.quest.project }
     return (
       <Fragment key={it.key}>
         {newRule}
-        <div {...itemProps} className="gchat-item gchat-item-quest" data-attached={it.attached || undefined} data-flash={flashed === it.key ? "true" : undefined}>
-          {tools}
+        <ChatRowShell
+          {...shellProps}
+          className="gchat-item gchat-item-quest"
+          dataAttached={it.attached || undefined}
+          dataFlash={flashed === it.key ? "true" : undefined}
+        >
           <QuestLine
             q={it.quest}
             hideBuilt={it.hideBuilt}
             project={projectById.get(it.quest.project)}
             usualMap={usualByProject.get(it.quest.project)}
             etaModel={usualByProject.get(it.quest.project)?.forecast?.model}
-            titleOf={tMap ? n => tMap.get(n) : undefined}
+            titleOf={titleOfByProject.get(it.quest.project)}
             history={it.history}
             latestLine={it.latestLine}
             focusedMsgId={flashed}
             revealMsgId={activeJump?.messageId}
             revealQuest={activeJump?.source === "cite" && activeJump.questId === it.quest.id && (activeJump.citePart === "built" || activeJump.citePart === "plan")}
-            agentHref={!guest && !it.quest.may ? r => (r.thread ? internalAgentHref(qScope, it.quest.id, r.thread) : undefined) : undefined}
+            agentHref={!guest && !it.quest.may ? cachedAgentHref(it.quest.project, it.quest.id) : undefined}
           />
-        </div>
+        </ChatRowShell>
       </Fragment>
     )
   }
   if (it.kind === "line") {
     const q = it.quest
-    const tMap = q ? titleByProject.get(q.project) : undefined
     return (
       <Fragment key={it.key}>
         {newRule}
-        <div {...itemProps} className="gchat-item gchat-item-line" data-msg={it.message.id} data-flash={flashed === it.key ? "true" : undefined}>
-          {tools}
-          <StateLine m={it.message} kind={it.lineKind} q={q} tasks={q ? tasksByQuest.get(q.id) ?? [] : []} project={q ? projectById.get(q.project) : undefined} titleOf={tMap ? n => tMap.get(n) : undefined} isLatest={it.isLatest} guest={guest} />
-        </div>
+        <ChatRowShell
+          {...shellProps}
+          className="gchat-item gchat-item-line"
+          dataMsg={it.message.id}
+          dataFlash={flashed === it.key ? "true" : undefined}
+        >
+          <StateLine m={it.message} kind={it.lineKind} q={q} tasks={q ? tasksByQuest.get(q.id) ?? EMPTY_TASKS : EMPTY_TASKS} project={q ? projectById.get(q.project) : undefined} titleOf={q ? titleOfByProject.get(q.project) : undefined} isLatest={it.isLatest} guest={guest} />
+        </ChatRowShell>
       </Fragment>
     )
   }
@@ -178,25 +183,38 @@ export function renderChatEntry(opts: {
     return owners ? (
       <Fragment key={it.key}>
         {newRule}
-        <div {...itemProps} className="gchat-item gchat-item-line" data-msg={it.message.id} data-flash={flashed === it.key ? "true" : undefined}>
-          {tools}
+        <ChatRowShell
+          {...shellProps}
+          className="gchat-item gchat-item-line"
+          dataMsg={it.message.id}
+          dataFlash={flashed === it.key ? "true" : undefined}
+        >
           <TodoWakeLine m={it.message} todos={todos} projects={allProjects} quests={allQuests} guest={guest} />
-        </div>
+        </ChatRowShell>
       </Fragment>
     ) : null
   }
+  const needsMessages = Boolean(
+    it.message.re
+    || it.message.cites?.length
+    || (guest && it.message.from === "god" && it.message.asks && !it.message.to),
+  )
   return (
     <Fragment key={it.key}>
       {newRule}
-      <div {...itemProps} className={`gchat-item gchat-item-msg${info.isMine ? " gchat-item-me" : ""}${it.follows && !newRule ? " gchat-item-follows" : ""}`} data-msg={it.message.id} data-flash={flashed === it.key ? "true" : undefined}>
-        {tools}
+      <ChatRowShell
+        {...shellProps}
+        className={`gchat-item gchat-item-msg${info.isMine ? " gchat-item-me" : ""}${it.follows && !newRule ? " gchat-item-follows" : ""}`}
+        dataMsg={it.message.id}
+        dataFlash={flashed === it.message.id ? "true" : undefined}
+      >
         <MessageComponent
           m={it.message}
           users={allUsers}
           projects={allProjects}
           quests={allQuests}
           media={media}
-          messages={messages}
+          messages={needsMessages ? messages : undefined}
           meId={meId}
           names={named}
           follows={it.follows && !newRule}
@@ -204,17 +222,17 @@ export function renderChatEntry(opts: {
           archived={archived}
           chat={chat}
           target={target}
-          sentWishes={sentWishes}
+          sentWishes={it.message.wishes?.length ? sentWishes : undefined}
           needsAnswer={it.needsAnswer}
           connected={liveOpen}
           wrong={wrong}
           compactQuests={it.compactQuests}
           focused={flashed === it.message.id || (activeJump?.source === "cite" && activeJump.messageId === it.message.id)}
-          onReplyAsk={() => (archived ? focusChatComposer(chat) : startReply(it))}
+          onReplyAsk={replyAskMessage}
           onOpenReply={onOpenReply}
           onMark={archived ? undefined : markOnDraft}
         />
-      </div>
+      </ChatRowShell>
     </Fragment>
   )
 }

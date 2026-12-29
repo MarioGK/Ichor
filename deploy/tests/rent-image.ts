@@ -40,7 +40,7 @@ try {
   save("project", { id: "p", name: "P", url: "https://example.test/p", branch: "main", rule: "any", servers: [], push: "ask", models: { god: "", leader: "", party: "", judge: "", helper: "" } })
   save("server", { id: "own", ssh: null, on: true, load: { at: Date.now(), online: true, cores: 8, load1: 0, freeGb: 16, totalGb: 32 } })
 
-  const core = ["T3 Code", "Claude Code", "OpenCode", "Codex", "Git", "Node", "Bun", "Browser (Chromium)", "Picture of a page", "CLIProxy"]
+  const core = ["T3 Code", "Claude Code", "OpenCode", "Codex", "Git", "Node", "Bun", "Browser (Chromium)", "Browser (WebKit)", "Picture of a page", "Font", "CLIProxy"]
   const good = [...Array.from({ length: 34 }, (_, i) => ({ name: core[i] ?? `Tool ${i}`, version: "1.0" })), { name: "Agent: Codex", version: "5 s" }]
   let answer = good, tried: string[] = []
   const trial = async (_: string | undefined, t: string) => { tried.push(t); return answer }
@@ -75,6 +75,19 @@ try {
   for (const name of core) need(!passes(good.filter(t => t.name !== name)), `Missing ${name} passed the golden image test.`)
   need(passes([...good, { name: "Agent: Neon (OpenCode)", why: "away" }] as typeof good) && !passes(good.map(t => t.name === "Agent: Codex" ? { ...t, why: "no answer" } : t) as typeof good) && !passes(good.slice(0, 34)) && !passes([]), "An agent that is away for a while stops the image, or none at all does not.")
   need(image.readTools("Git\t2.47\tok\nCodex\t\tdoes not run\nnoise\n").map(t => `${t.name}/${t.version}/${t.why}`).join() === "Git/2.47/undefined,Codex/undefined/does not run", "The answers of the test are read wrongly.")
+  // A changed test is run on the image in use; failing it stops trusting that image.
+  {
+    const saved = get("settings", "main")!.rent_images
+    writeFileSync(join(home, "bin/codex"), "#!/bin/sh\necho codex-cli 9.8.7")
+    const stale = { ...now(), recipe: "older-test", tried: clock - image.timing.recipeMs - 1 }
+    save("settings", { ...get("settings", "main")!, rent_images: { ...saved, shared: stale } })
+    answer = good.map(t => t.name === "Agent: Codex" ? { ...t, why: "no answer" } : t) as typeof good
+    const before = tried.length
+    await step(image.timing.recipeMs, () => tried.length > before && now().bad && !now().use, "A changed test did not check the image in use")
+    need(/Agent: Codex no answer/.test(now().bad!.why) && image.template(undefined) === "agent37-base", "An image that failed its changed test stayed in use.")
+    answer = good
+    save("settings", { ...get("settings", "main")!, rent_images: saved })
+  }
   const { onRented, rentedCan } = await import("../../src/rent-models.ts")
   need(rentedCan("codex/gpt-6.3-astra:medium") && rentedCan("claudeAgent/claude-opus-5-6:high") && !rentedCan("antigravity/another"), "A rented machine is not offered what it can do.")
   need(onRented("antigravity/gemini-4-neon:max") === "opencode/cliproxy/gemini-4-neon-xhigh" && onRented("antigravity/gemini-4-neon") === "opencode/cliproxy/gemini-4-neon", "Neon has another name there.")

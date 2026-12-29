@@ -1,18 +1,18 @@
 /* Shared by the page, the kit and standalone fixtures. */
 :root {
   color-scheme: dark;
-  --ground: #100d15;
-  --plate: #19151e;
-  --plate-2: #241d29;
-  --raise: #362734;
-  --seam: #3d303f;
-  --seam-2: #594453;
-  --text: #fff4ee;
-  --text-2: #dfced7;
-  --dim: #b9aaba;
+  --ground: #000000;
+  --plate: #0c0c0e;
+  --plate-2: #161618;
+  --raise: #242428;
+  --seam: #2b2b2f;
+  --seam-2: #48484f;
+  --text: #faf8f6;
+  --text-2: #d6d5d7;
+  --dim: #adadb6;
   --shadow: #0008;
   --scrim: #000b;
-  --road: #8c6972;
+  --road: #807f86;
   --silver-mid: var(--dim);
   --silver: var(--text-2);
   --silver-bright: var(--text);
@@ -20,26 +20,26 @@
   /* Only what waits for the owner. */
   --gold: #ffcf84;
   --ask: #ffcf84;
-  --gold-soft: #36241e;
-  --gold-border: #98653b;
-  --gold-ink: #21141b;
+  --gold-soft: #2b1f0f;
+  --gold-border: #95652e;
+  --gold-ink: #211508;
 
   /* Light text goes on blood. Live is only for lines and bars. */
-  --blood: #a71d3a;
-  --live: #e44360;
-  --bright: #ff8094;
-  --blood-bright: #ff8094;
-  --blood-border: #972e49;
-  --blood-soft: #351c28;
-  --blood-deep: #540e23;
-  --blood-mid: #861730;
-  --mine: #361b29;
-  --mine-seam: #733448;
+  --blood: #cf1420;
+  --live: #f52a35;
+  --bright: #ff494d;
+  --blood-bright: #ff5050;
+  --blood-border: #a3262c;
+  --blood-soft: #300d10;
+  --blood-deep: #500a10;
+  --blood-mid: #96121b;
+  --mine: #260c0e;
+  --mine-seam: #782127;
 
-  --bad: #ff6279;
-  --bad-bright: #ff97a3;
-  --bad-border: #963648;
-  --bad-soft: #321922;
+  --bad: #ff6251;
+  --bad-bright: #ff8270;
+  --bad-border: #a1372e;
+  --bad-soft: #31130e;
   --done: #84edc9;
   --done-ink: #93efd2;
   --done-border: #366c5e;
@@ -94,7 +94,7 @@
 
   /* Status indicators and highlights outlast an entrance. */
   --spin: 750ms linear;
-  --pulse: 1.6s ease-in-out;
+  --pulse: 2s steps(2, end);
   --sweep: 1.2s ease-in-out;
   --flow: 900ms linear;
   --flash: 1.4s ease-out;
@@ -104,6 +104,11 @@
   --hero-stance: 2.4s ease-in-out;
   --dot-delay: 180ms;
   --saving-delay: 350ms;
+}
+
+/* None always wins, including when the device override was previously enabled. */
+:root[data-effects="none"] {
+  &, *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important }
 }
 
 @media (prefers-reduced-motion: reduce) {

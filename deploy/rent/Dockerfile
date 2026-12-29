@@ -28,7 +28,7 @@ RUN mkdir -p /tmp/g /opt/bun /opt/mergiraf/bin && cd /tmp/g && export get="curl 
   $get $gh/gitleaks/gitleaks/releases/download/v$GITLEAKS/gitleaks_${GITLEAKS}_linux_x64.tar.gz | tar xz gitleaks && mv gitleaks /usr/local/bin/ && \
   $get https://codeberg.org/mergiraf/mergiraf/releases/download/v$MERGIRAF/mergiraf_x86_64-unknown-linux-gnu.tar.gz | tar xz -C /opt/mergiraf/bin && ln -s /opt/mergiraf/bin/mergiraf /usr/local/bin/ && \
   $get https://pkgs.tailscale.com/stable/tailscale_${TAILSCALE}_amd64.tgz | tar xz && mv tailscale_*/tailscale tailscale_*/tailscaled /usr/local/bin/ && \
-  for v in $BUN $BUNS; do $get $gh/oven-sh/bun/releases/download/bun-v$v/bun-linux-x64.zip -o b.zip; unzip -q b.zip; mkdir -p /opt/bun/$v/bin; mv bun-linux-x64/bun /opt/bun/$v/bin/bun; ln -s bun /opt/bun/$v/bin/bunx; done && \
+  for v in $BUN $BUNS; do rm -rf bun-linux-x64 b.zip; $get $gh/oven-sh/bun/releases/download/bun-v$v/bun-linux-x64.zip -o b.zip; unzip -oq b.zip; mkdir -p /opt/bun/$v/bin; mv bun-linux-x64/bun /opt/bun/$v/bin/bun; ln -s bun /opt/bun/$v/bin/bunx; done && rm -rf bun-linux-x64 b.zip && \
   ln -s /opt/bun/$BUN/bin/bun /opt/bun/$BUN/bin/bunx /usr/local/bin/ && chmod 755 /usr/local/bin/* && rm -rf /tmp/g
 
 # The languages.
@@ -45,6 +45,9 @@ RUN export HOME=/tmp/aspire-home; mkdir -p $HOME && curl -fsSL --retry 5 https:/
 
 # Those who write.
 RUN npm install -g --no-fund --no-audit --allow-scripts=@anthropic-ai/claude-code t3@$T3 @anthropic-ai/claude-code@$CLAUDE @openai/codex@$CODEX pnpm@$PNPM >/dev/null && npm cache clean --force >/dev/null 2>&1
+
+# The home volume can shadow an image tool. Bootstrap checks the actual executables against this public version list.
+RUN printf 'ichor-tools-v1 %s %s %s %s %s\n' "$T3" "$CLAUDE" "$CODEX" "$OPENCODE" "$BUN" > /opt/ichor-tools
 
 # At its first start T3 Code copies half a gigabyte of its own program into the home folder, which took ten seconds on each new machine. The copy
 # lies ready here, and nothing else of that start is kept: what it made up for itself, such as its keys, each machine makes anew.

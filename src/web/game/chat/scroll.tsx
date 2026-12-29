@@ -161,6 +161,7 @@ export function Scroll({
   const pending = useRef(false)
   const height = useRef(0)
   const anchor = useRef<{ el: HTMLElement; offset: number; selector?: string } | null>(null)
+  const anchorDirty = useRef(false)
   const placedTop = useRef<number | undefined>(undefined)
   const placedHeight = useRef(0)
   const gestureUntil = useRef(0)
@@ -178,22 +179,41 @@ export function Scroll({
   const remember = useCallback((b: HTMLElement, el?: HTMLElement) => {
     if (!el) {
       const rows = inner.current?.querySelectorAll<HTMLElement>(":scope > .gchat-item")
-      if (rows) {
-        for (const row of rows) {
-          if (relTop(b, row) + row.offsetHeight > b.scrollTop + 4) {
-            el = row
-            break
+      if (rows && rows.length) {
+        const targetTop = b.scrollTop + 4
+        let lo = 0, hi = rows.length - 1, found = -1
+        while (lo <= hi) {
+          const mid = (lo + hi) >> 1
+          const row = rows[mid]!
+          if (relTop(b, row) + row.offsetHeight > targetTop) {
+            found = mid
+            hi = mid - 1
+          } else {
+            lo = mid + 1
           }
         }
+        if (found >= 0) el = rows[found]
       }
     }
     const attr = el?.dataset.msg ? "data-msg" : el?.dataset.item ? "data-item" : "data-stream"
     const key = el?.getAttribute(attr)
     const selector = key ? `[${attr}="${CSS.escape(key)}"]` : undefined
     anchor.current = el ? { el, offset: relTop(b, el) - b.scrollTop, selector } : null
+    anchorDirty.current = false
   }, [inner])
 
-  // Scroll events can arrive much later than the write, especially on wake.
+  const rememberRaf = useRef<number | undefined>(undefined)
+  useLayoutEffect(() => () => {
+    if (rememberRaf.current !== undefined) cancelAnimationFrame(rememberRaf.current)
+  }, [])
+  const scheduleRemember = useCallback((b: HTMLElement) => {
+    anchorDirty.current = true
+    if (rememberRaf.current !== undefined) return
+    rememberRaf.current = requestAnimationFrame(() => {
+      rememberRaf.current = undefined
+      if (anchorDirty.current && !following.current && !pending.current && box.current === b) remember(b)
+    })
+  }, [box, remember])
   // Match the actual clamped position instead of guessing a frame deadline.
   const placed = useCallback((b: HTMLElement) => {
     placedTop.current = b.scrollTop
@@ -209,6 +229,7 @@ export function Scroll({
       setAway(b.scrollHeight - b.clientHeight - b.scrollTop > 2)
       return
     }
+    if (!following.current && anchorDirty.current) remember(b)
     const a = anchor.current
     if (following.current) {
       b.scrollTop = b.scrollHeight
@@ -323,7 +344,7 @@ export function Scroll({
           else {
             following.current = atEnd && !focusSeq
             if (following.current) anchor.current = null
-            else remember(b)
+            else scheduleRemember(b)
             placed(b)
           }
           if (deliberate) onUserScroll?.(atEnd)

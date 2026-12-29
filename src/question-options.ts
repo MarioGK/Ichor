@@ -44,7 +44,8 @@ export function normalizeOptions(raw: unknown, labels: string[]): QuestionOption
     if (usefulSample(entry.sample, label)) option.sample = entry.sample.trim()
     if (validOptionImage(entry.image)) option.image = entry.image
     for (const field of ["detail", "pros", "cons"] as const) {
-      const value = entry[field]
+      // The question tools that models know call it a description.
+      const value = field === "detail" ? entry.detail ?? entry.description : entry[field]
       if (typeof value !== "string" || value.length > 360 || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]|(?:javascript|data|https?):|<\/?(?!b>|i>|em>|strong>|code>|br>|p>)[a-z]/i.test(value)
         || protectedQuestionText(value)) continue
       option[field] = value.trim()

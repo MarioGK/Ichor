@@ -4,6 +4,7 @@
  */
 import { needsYou } from "../../status.ts"
 import type { Finding, Leader, Quest, Task } from "../../types.ts"
+import { confirmedDelivery } from "../game/delivery.ts"
 import { buildProgress } from "../game/glance/quest-you.ts"
 import { passedFirstTry } from "../game/glance.ts"
 import { assigned, destinationReaction } from "./classify-reaction.ts"
@@ -33,9 +34,7 @@ function tally(parts: readonly Task[]) {
   return parts.length ? { total: parts.length, done: parts.filter(t => t.state === "done").length } : {}
 }
 
-export function confirmedDelivery(q: Quest, live?: string) {
-  return q.state === "delivered" && Number.isFinite(q.ended) && !!live && !q.report && !q.broke && !q.undo
-}
+export { confirmedDelivery }
 
 export function questMoments(old: Quest | undefined, q: Quest, quests: Iterable<Quest>, leaderName?: string, parts?: readonly Task[], live?: string, created?: boolean): MomentDetail[] {
   const at = {

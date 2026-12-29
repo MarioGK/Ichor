@@ -178,7 +178,7 @@ export function useChatVisit(opts: {
     applyLookAction(flushLook(lookStateRef.current, Date.now(), true))
   }, [applyLookAction])
 
-  const evaluateSeen = useCallback((intentionalEnd = false) => {
+  const evaluateSeen = useCallback((intentionalEnd = false, verifiedVisibleKeys?: readonly string[]) => {
     const av = activeVisit
     if (!av || av.visit.chatKey !== chatKey || av.visit.state !== "open" || !av.decided) return
     if (!readyRef.current || av.reader !== reader) return
@@ -188,11 +188,17 @@ export function useChatVisit(opts: {
     const b = scrollRef.current
     if (!b || b.clientHeight <= 0 || b.clientWidth <= 0) return
 
-    // An observer batch may still describe the position before a jump or wake.
-    const viewport = b.getBoundingClientRect()
-    for (const k of currentlyIntersectingRef.current) {
-      const rect = itemRefs.current.get(k)?.getBoundingClientRect()
-      if (rect && rect.height > 0 && rect.bottom > viewport.top && rect.top < viewport.bottom) av.seenKeys.add(k)
+    // Fast path: when called directly from IntersectionObserver with already-computed rects, avoid forced getBoundingClientRect().
+    if (verifiedVisibleKeys) {
+      for (const k of verifiedVisibleKeys) av.seenKeys.add(k)
+    } else {
+      // An observer batch may still describe the position before a jump or wake.
+      const viewport = b.getBoundingClientRect()
+      for (const k of currentlyIntersectingRef.current) {
+        if (av.seenKeys.has(k)) continue
+        const rect = itemRefs.current.get(k)?.getBoundingClientRect()
+        if (rect && rect.height > 0 && rect.bottom > viewport.top && rect.top < viewport.bottom) av.seenKeys.add(k)
+      }
     }
     // Automatic placement can skip a whole page. Only an intentional return
     // to the end permits seenInOrder to cross an unseen gap.
@@ -432,13 +438,20 @@ export function useChatVisit(opts: {
     const b = scrollRef.current
     if (!b || typeof IntersectionObserver === "undefined") return
     const io = new IntersectionObserver(entries => {
+      const newlyVisible: string[] = []
       for (const e of entries) {
         const key = (e.target as HTMLElement).dataset.item
         if (!key) continue
-        if (e.isIntersecting && e.intersectionRect.height > 0) currentlyIntersectingRef.current.add(key)
-        else currentlyIntersectingRef.current.delete(key)
+        if (e.isIntersecting && e.intersectionRect.height > 0) {
+          currentlyIntersectingRef.current.add(key)
+          if (e.rootBounds && e.boundingClientRect.height > 0 && e.boundingClientRect.bottom > e.rootBounds.top && e.boundingClientRect.top < e.rootBounds.bottom) {
+            newlyVisible.push(key)
+          }
+        } else {
+          currentlyIntersectingRef.current.delete(key)
+        }
       }
-      evaluateSeen()
+      if (newlyVisible.length) evaluateSeen(false, newlyVisible)
     }, { root: b, threshold: 0 })
     itemObserverRef.current = io
     return () => {

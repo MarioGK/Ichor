@@ -40,6 +40,7 @@ export function allow(me: { id: string }, order: OrderName, x: Record<string, un
       const q = get("quest", id(x.id))
       if (!q || !mine(q.project)) return no(GONE.quest)
       if (order === "quest.watch") return
+      if (Object.hasOwn(x, "clientId") && x.what !== "say") return no(ONLY)
       if (typeof x.what !== "string" || !Object.hasOwn(MOVES, x.what)) return no(ONLY)
       if (!moves(q, me.id, owns(q.project)).includes(x.what as ActionWhat)) return no(MOVES[x.what as ActionWhat] === "own" ? "Only the owner, or whoever wished for it, can do that." : ONLY)
     }

@@ -52,7 +52,7 @@ import { attemptKey, recoverWorker, workerSlot, type Selection } from "./worker-
 import { terminalRevision, previousWorkerWait, queuedWait } from "./worker-terminal.ts"
 import { providerWait } from "./provider-wait.ts"
 import { progress, quotaWait, recoverProvider } from "./provider-recovery.ts"
-import { wakeAfterRetry, wakeTask } from "../quests.ts"
+import { rerunQuestIfBusy, wakeAfterRetry, wakeTask } from "../quests.ts"
 
 export const TASK_TRIES = 2
 export const REPORT_MAX = 20_000
@@ -94,18 +94,17 @@ export async function takeShots(q: Quest, p: Project, t: KeptTask) {
 }
 
 /** Sends a failed check's reason or a merge conflict back to the builder in its own thread. Returns true when sent, false when a new agent must take over. */
-export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string, model?: string): Promise<boolean> {
+export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string, selected?: { model: string; exactParty?: true }): Promise<boolean> {
   if (!taskForQuest(q.id, t.id) || get("project", p.id)?.archived) return false
-  if (!model) {
-    const choice = decisionFor(p, q, t)
-    if ("wait" in choice) return false
-    model = choice.model
-    t = { ...t, ...chosenFields(choice) }
-  }
+  const choice = selected ?? decisionFor(p, q, t)
+  if ("wait" in choice) return false
+  const model = choice.model
+  if (!selected) t = { ...t, ...chosenFields(choice) }
   const r = t.run
   const s = r && serverOf(r)
   const configured = !t.merge && p.partyOrder === "configured"
-  const supports = configured ? exactPartyServer : supportsTask
+  const exact = configured || ("exactParty" in choice && choice.exactParty)
+  const supports = exact ? exactPartyServer : supportsTask
   const reach = !!s?.load?.online && (!s.rented || s.rented.state === "awake"), stays = reach && s.on && takes(p, s) && r?.model === model && supports(s, model)
   // Between two turns nothing is lost, so this is the moment to leave a server that is short of room or far too busy.
   const away = stays ? leaves(p, t, q.id, sv => supports(sv, model)) : undefined
@@ -141,14 +140,15 @@ export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string,
           : t.together && !t.tries
           ? prompts.mend(p, q, t, { questBranch: branchOf(q), branch: r.branch ?? branch, byAngel: !t.tested, added: addedWords?.length ? addedWords : undefined, files: media })
           : prompts.redo(t.why ?? "The check did not pass.", r.branch ?? branch, addedWords?.length ? addedWords : undefined, media, byIchor)
-        const payload = await voiceTurn(r, curQ.project, addedWords.length ? addedMedia(curQ, previous) : undefined, formatRedo, !!t.soundFailed)
+        const payload = await voiceTurn(r, curQ.project, addedWords.length ? addedMedia(curQ, previous) : undefined,
+          formatRedo, { forceWords: !!t.soundFailed, party: !t.merge })
         return taskForQuest(q.id, t.id) ? payload : ""
-      }, keepSendBack(q.id, t.id, r.thread, () => had, saved => { sent = saved }, configured ? chosenFields(t) : undefined), {
+      }, keepSendBack(q.id, t.id, r.thread, () => had, saved => { sent = saved }, exact ? chosenFields(t) : undefined), {
         source: { questId: q.id, taskId: t.id, kind: "repair" },
         guard: () => {
           const now = fresh(q), task = taskForQuest(q.id, t.id) as KeptTask | undefined
           const project = get("project", p.id), server = serverOf(r)
-          if (!t.merge && (p.partyOrder === "configured" || project?.partyOrder === "configured")) {
+          if (!t.merge && (exact || project?.partyOrder === "configured")) {
             if (!project || !now || !task || !server || project.partyOrder !== p.partyOrder || !takes(project, server) || !supports(server, model)) return false
             const next = decisionFor(project, now, task)
             if ("wait" in next || next.model !== model || !("modelWhy" in next) || next.modelWhy !== t.modelWhy) return false
@@ -367,7 +367,7 @@ async function step(questId: string, id: string) {
       : chosenFields(choice)
     const ready = { ...t, ...fields }
     if (t.retryRun && !t.providerRecovery) {
-      if (await sendBack(p, q, ready, branch, choice.model)) return
+      if (await sendBack(p, q, ready, branch, choice)) return
       const cur = taskForQuest(questId, id) as KeptTask | undefined
       if (!cur || cur.state !== "waiting" || fresh(q)?.state !== "working" || fresh(q)?.resuming) return
     }
@@ -564,7 +564,9 @@ async function step(questId: string, id: string) {
     void settle(done)
     taskWaits.delete(id)
     save("task", { ...now, state: "done", run: done, summary, result, suggests: suggestions(a.suggests), why: undefined, parked: undefined, retryRun: undefined, retryProof: undefined } as KeptTask)
-    return updateQuestWait(p, q, { what: "done", n: now.n, server: done.server })
+    updateQuestWait(p, q, { what: "done", n: now.n, server: done.server })
+    rerunQuestIfBusy(q.id)
+    return
   }
   const righted = now.tested ? clean(a.test, 600) : ""
   if (righted) { const nq = fresh(q); if (nq) save("quest", { ...nq, testsRighted: [...(nq.testsRighted ?? []), righted].slice(-10) } as Kept) }
@@ -606,7 +608,9 @@ async function step(questId: string, id: string) {
       void settle(done)
       taskWaits.delete(id)
       save("task", { ...after, state: "done", run: done, summary, result, why: undefined, parked: undefined, retryRun: undefined, retryProof: undefined } as KeptTask)
-      return updateQuestWait(p, q, { what: "done", n: after.n, server: done.server })
+      updateQuestWait(p, q, { what: "done", n: after.n, server: done.server })
+      rerunQuestIfBusy(q.id)
+      return
     }
     const stored = save("task", {
       ...now, run: done, commit: undefined, base: undefined, proofTarget: qhead, summary, result,

@@ -354,6 +354,8 @@ function SkillTable({
 // --- Pure presentational Skills page (SSR-safe) ---
 
 export type SkillsContentProps = GatewayProps & {
+  /** In Settings, use its title, Back button and scroll pane. The item targets inventory search. */
+  setting?: string
   view?: SkillsView
   loading?: boolean
   looking?: boolean
@@ -478,7 +480,7 @@ export function SkillComparison({ grouped, view, offline, layout: layoutProp, ta
 
 export function SkillsContent(props: SkillsContentProps) {
   const { view, filter = "", offline, loading, looking, onLook, onBack, takeNotice } = props
-  const back = !onBack && settingsReturn("skills")
+  const back = !props.setting && !onBack && settingsReturn("skills")
   const query = useDeferredValue(filter)
   const grouped = useMemo(() => groupSkills(view?.skills ?? [], query, view?.servers), [view, query])
   const serverErrors = (view?.servers ?? []).filter(s => !s.online && s.why && !quietStates.has(s.why))
@@ -489,12 +491,14 @@ export function SkillsContent(props: SkillsContentProps) {
     onBack={() => onBack ? onBack() : go(settingsReturn("skills") ?? "menu")} onLeave={() => props.onCloseTake?.()}
     detail={row => view && <SkillDetail {...props} key={row.name} row={row} view={view} />}
     alerts={<>
-      {offline && <div className="sk-banner sk-banner-offline" role="status">No connection to Ichor right now. Showing what was last loaded.</div>}
-      {loading && !view && <p className="sk-loading" role="status">Loading skills…</p>}
+      {offline && <div className="sk-banner sk-banner-offline" role="status">
+        No connection to Ichor right now. {view ? "Showing what was last loaded." : "Skills will load when you reconnect."}
+      </div>}
+      {loading && !view && !offline && <p className="sk-loading" role="status">Loading skills…</p>}
       {view?.state === "off" && <div className="sk-empty">
         <h2>Skills library is turned off</h2>
-        <p>Set the address of the God’s folder so Ichor can keep the same skills on every server.</p>
-        <a className="gk-btn" data-kind="main" href="#settings/folder">Open folder settings</a>
+        <p>Set the shared library address in God’s folder to sync skills across workers.</p>
+        <a className="gk-btn" data-kind="main" href="#settings/folder/home">Open folder settings</a>
       </div>}
       {view?.state === "offline" && <div className="sk-banner sk-banner-offline" role="status">
         <p>Could not reach the library right now.{view.why ? " " + view.why : ""}</p>
@@ -523,13 +527,13 @@ export function SkillsContent(props: SkillsContentProps) {
 
 // --- Live stateful SkillsPage ---
 
-type SkillsPageProps = { live?: State; onBack?: () => void }
+type SkillsPageProps = { live?: State; onBack?: () => void; setting?: string }
 
-export function SkillsPage(props: SkillsPageProps = {}) {
+export function SkillsPage(props: SkillsPageProps) {
   return <Unfinished><Skills {...props} /></Unfinished>
 }
 
-function Skills({ live: propLive, onBack }: SkillsPageProps) {
+function Skills({ live: propLive, onBack, setting }: SkillsPageProps) {
   const liveStore = useLiveSlice(s => ({ me: s.me, state: s.state, hellos: s.hellos, wrong: s.wrong, project: s.project }))
   const live = propLive ?? liveStore
   const owner = isOwner(live.me)
@@ -648,6 +652,7 @@ function Skills({ live: propLive, onBack }: SkillsPageProps) {
     <style>{folderCss}</style>
     <style>{skillsCss}</style>
     <SkillsContent
+      setting={setting}
       view={view}
       loading={loading}
       looking={looking}

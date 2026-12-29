@@ -13,6 +13,7 @@ import { reviewDecision } from "../review-only.ts"
 import { type Kept, type KeptTask, fresh, hasBegun, hasLiveAgent } from "./kept.ts"
 import { type Event, move, closeWait } from "./record.ts"
 import { buildsOnWhy, holdBehind } from "./builds-on.ts"
+import { resumeClock } from "./waiting-clock.ts"
 
 export function lineSnapshot(): { quests: Kept[]; lineQuests: LineQuest[]; byId: Map<string, Kept>; byProjectN: Map<string, Kept> } {
   const archived = new Set(all("project").filter(p => p.archived).map(p => p.id))
@@ -74,7 +75,7 @@ export function holdRoom(q: Kept, now: number) {
   const waitEv: Event[] = !curWait.open || curWait.cause !== "room"
     ? [{ what: "waits", cause: "room", why: place }]
     : []
-  const info = classifyWait(q, { wait: place, cause: "room" }, get("settings", "main"))
+  const info = classifyWait({ ...q, behind: undefined }, { wait: place, cause: "room" }, get("settings", "main"))
   const wState = nextQuestWait(q, info, now)
   const keepReset = !!(q.behind?.length || q.resetBranch)
   if (
@@ -91,6 +92,7 @@ export function holdRoom(q: Kept, now: number) {
     || !q.wait
   ) {
     move(q, {
+      ...resumeClock(q, now),
       ...(q.ready === undefined && { ready: now }),
       ...(keepReset && { resetBranch: true }),
       behind: undefined,
@@ -133,10 +135,11 @@ export function admitLine() {
     const q = fresh(byId.get(d.id)!)
     if (!q || (!q.resuming && (q.state !== "working" || q.began !== undefined))) continue
     if (d.action === "admit" && q.resuming) {
-      move(q, { ...(q.began === undefined && { began: now }), resuming: undefined, behind: undefined, behindStuck: undefined, behindStopped: undefined, why: undefined }, ...closeWait(q))
+      move(q, { ...resumeClock(q, now), ...(q.began === undefined && { began: now }), resuming: undefined, behind: undefined, behindStuck: undefined, behindStopped: undefined, why: undefined }, ...closeWait(q))
     } else if (d.action === "admit") {
       const needsReset = !!(q.behind?.length || q.resetBranch || q.moved)
       move(q, {
+        ...resumeClock(q, now),
         began: now,
         ...(q.ready === undefined && { ready: now }),
         ...(needsReset && { resetBranch: true }),

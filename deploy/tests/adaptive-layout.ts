@@ -1195,8 +1195,8 @@ async function measureCase(
           if (!ta || document.activeElement !== ta) return { released: false, taVisible: false, note: 'missing or unfocused textarea' };
           const tr = ta.getBoundingClientRect();
           const taVisible = tr.width > 0 && tr.height > 0 && tr.top >= -1 && tr.bottom <= 421;
-          if (!bar || getComputedStyle(bar).display === 'none') {
-            return { released: true, taVisible, note: 'bar hidden while typing' };
+          if (!bar?.getClientRects().length) {
+            return { released: !root.querySelector('details.gask-custom[open]'), taVisible, note: 'bar hidden while typing' };
           }
           const pos = getComputedStyle(bar).position;
           const br = bar.getBoundingClientRect();
@@ -1210,8 +1210,8 @@ async function measureCase(
         textareaVisibleWithKeyboard = kbState.taVisible
         details.push(`simulated-keyboard(420px): ${kbState.note}`)
         await page.setFakeVisualViewport(null)
-        // An expanded custom reply hides Send. Restore the choice controls
-        // before clearing the picks and exercising the actual chat delivery.
+        // Collapse the alternative before checking how the choices behave
+        // without an editor open, including the actual chat delivery.
         await page.eval(`(() => {
           const root = ${rootExpr};
           root.querySelector('textarea')?.blur();

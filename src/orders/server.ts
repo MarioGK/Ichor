@@ -19,7 +19,10 @@ export const orders = {
     const name = match(x.id, SERVER, "A server needs a short name: small letters, digits and -.")
     const old = get("server", name)
     if (!old && name === ownName()) no(`${name} runs Ichor itself. It takes no work and cannot be switched off.`)
-    if (old?.rented && x.ssh !== undefined) no("Ichor looks after a rented server itself.")
+    // Generic server controls must never admit a sleeper, a draining worker or a recovery-only disk.
+    if (old?.rented && (x.ssh !== undefined || (x.on === true && !old.on &&
+        (old.rented.state !== "awake" || old.rented.drain || old.rented.recoveryUntil || old.rented.why ||
+          old.rented.recovered || old.rented.sleepCycle)))) no("Ichor looks after a rented server itself.")
     const ssh = x.ssh === undefined ? (old ? old.ssh : name) : parse(vServerSsh, x.ssh)
     const on = opt(x.on, flag) ?? old?.on ?? true
     const only = name === GOD_HOME

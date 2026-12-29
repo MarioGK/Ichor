@@ -26,15 +26,15 @@ export const ReportView = memo(function ReportView({ quest, folds, report, canAc
       ? <ReportFold key={JSON.stringify([quest, "answer", report.ref])} folds={folds}
           read={{ quest, source: "answer", ref: report.ref }}>Read the full report</ReportFold>
       : report.text && (long(report.text)
-      ? <details className="report-fold"><summary><Icon name="down" size={16} />Read the full report</summary><Markdown text={report.text} /></details>
-      : <Markdown text={report.text} />)}
+      ? <details className="report-fold"><summary><Icon name="down" size={16} />Read the full report</summary><Markdown output text={report.text} /></details>
+      : <Markdown output text={report.text} />)}
     {report.parts?.map((p, i) => {
       const label = <><span>{p.title}</span>{p.model && <code title={p.model}>{shortModel(p.model)}</code>}</>
       if (p.ref && !p.text) return <ReportFold key={JSON.stringify([quest, i, p.ref])} folds={folds}
         read={{ quest, source: "part", index: i, ref: p.ref }}>{label}</ReportFold>
       return <details key={i} className="report-fold">
         <summary><Icon name="down" size={16} />{label}</summary>
-        <Markdown text={p.text} />
+        <Markdown output text={p.text} />
       </details>
     })}
     {!!report.suggests.length && <ul className="report-suggests" aria-label="Suggested next">

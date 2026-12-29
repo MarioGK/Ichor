@@ -1,19 +1,10 @@
 /** Shared pixel motion, overlay runner, cue clock and drawing primitives for Ichor Impact effects. */
+import { createImpactFrameCache, type ImpactFrameCache } from "./frame-cache.ts"
+import { IMPACT_COLORS } from "./palette.ts"
 import { prefs, reducedMotion } from "./prefs.ts"
-import { cardMasks } from "./stage-space.ts"
 import type { Strength } from "./types.ts"
 
-export const IMPACT_COLORS = {
-  rose: "#ff6987",
-  pale: "#ffb7c3",
-  crimson: "#ff5066",
-  mint: "#83f9cc",
-  gold: "#ffd189",
-  ivory: "#fff5ec",
-  silver: "#bcddff",
-  cyan: "#86eeff",
-  black: "#100d15",
-} as const
+export { IMPACT_COLORS }
 
 /** Reference order 0–8 durations in ms: board (0–2), quest detail (3–5), God chat (6–8). */
 export const IMPACT_DURATIONS: readonly number[] = [
@@ -48,12 +39,15 @@ export type ImpactFrame = {
   wild: boolean
   clip: DOMRect
   masks?: () => DOMRect[]
+  cache?: ImpactFrameCache
 }
 
 export type ImpactScene = {
   index: number
   draw: (f: ImpactFrame) => void
   cleanup: () => void
+  /** Optional tighter viewport bounds for local scenes to avoid full-pane canvas clears. */
+  bounds?: (clip: RectLike) => RectLike | null
 }
 
 export type ImpactMode = {
@@ -706,6 +700,7 @@ export function startImpact(
 
   const savedTranslates = new Map<HTMLElement, string>()
   let overlay: HTMLCanvasElement | null = null
+  let frameCache: ImpactFrameCache | null = null
 
   const dispose = () => {
     if (disposed) return
@@ -717,6 +712,8 @@ export function startImpact(
     if (typeof document !== "undefined") {
       document.removeEventListener("visibilitychange", onVisibility)
     }
+    frameCache?.dispose()
+    frameCache = null
     for (const [el, prev] of savedTranslates) {
       el.style.translate = prev
     }
@@ -781,23 +778,7 @@ export function startImpact(
   overlay = canvas
   document.documentElement.append(canvas)
   document.addEventListener("visibilitychange", onVisibility)
-
-  const syncCanvas = (clip: RectLike) => {
-    const dpr = Math.min(2, typeof devicePixelRatio === "number" && devicePixelRatio > 0 ? devicePixelRatio : 1)
-    const w = max(1, Math.ceil(clip.width))
-    const h = max(1, Math.ceil(clip.height))
-    const pw = Math.ceil(w * dpr)
-    const ph = Math.ceil(h * dpr)
-    if (canvas.width !== pw || canvas.height !== ph) {
-      canvas.width = pw
-      canvas.height = ph
-    }
-    canvas.style.left = `${clip.left}px`
-    canvas.style.top = `${clip.top}px`
-    canvas.style.width = `${clip.width}px`
-    canvas.style.height = `${clip.height}px`
-    return dpr
-  }
+  frameCache = createImpactFrameCache(root, preview ? root : undefined)
 
   const loop = (now: number) => {
     if (disposed) return
@@ -805,26 +786,31 @@ export function startImpact(
       finish()
       return
     }
-    const clipRect = resolveImpactClip(root)
+    const cache = frameCache!
+    const clipRect = cache.clip(() => {
+      const base = resolveImpactClip(root)
+      if (!base) return null
+      const tight = scene.bounds?.(base)
+      return tight ? intersectRects(base, tight) : base
+    })
     if (!clipRect) {
       finish()
       return
     }
     const step = advance(now)
     if (disposed) return
-    const dpr = syncCanvas(clipRect)
+    const dpr = cache.syncCanvas(canvas, clipRect)
     const clip = new DOMRect(clipRect.left, clipRect.top, clipRect.width, clipRect.height)
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     ctx.clearRect(0, 0, clip.width, clip.height)
     ctx.save()
     ctx.translate(-clip.left, -clip.top)
-    // Read once after local movement, just before placing foreground labels.
-    let protectedRects: DOMRect[] | undefined
-    const measure = () => protectedRects ??= cardMasks(clip, preview ? root : undefined)
+    // Measure protected text/control rects once per layout change (cached across frames).
+    const measure = () => cache.masks(clip)
     const prevTranslates = activeTranslates
     activeTranslates = savedTranslates
     try {
-      scene.draw({ ctx, t: step.t, big: mode.big, wild: mode.wild, clip, masks: measure })
+      scene.draw({ ctx, t: step.t, big: mode.big, wild: mode.wild, clip, masks: measure, cache })
     } catch (error) {
       finish()
       throw error
@@ -840,6 +826,7 @@ export function startImpact(
         ctx.clearRect(m.left - clip.left - 2, m.top - clip.top - 2, m.width + 4, m.height + 4)
       }
     }
+    cache.commit()
     if (disposed) return
     if (step.done) {
       finish(true)

@@ -38,6 +38,7 @@ function persisted(f: AdminFixture, c: Context, x: Change) {
     case "setting.god.general.branch": return p.branch
     case "setting.god.live.site": return p.live
     case "order.model.star": return f.read("settings", "main").stars ?? []
+    case "setting.ichor.voice.words": return f.read("settings", "main").words ?? []
     case "setting.god.servers.rule": return p.rule
     case "setting.god.servers.servers": return p.servers
     case "setting.ichor.servers.use": return f.read("server", target!).on

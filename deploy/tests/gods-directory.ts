@@ -336,11 +336,57 @@ if (findChromium()) {
       await page.eval("document.querySelector('.wd-god-row').focus()")
       await page.press("ArrowDown")
       assert.equal(await page.eval("document.activeElement.dataset.god"), "Amber")
+      // Keep the real socket and lazy preview host. FakeLive records orders but does not issue preview receipts.
+      await page.eval(`(() => {
+        const send = WebSocket.prototype.send
+        WebSocket.prototype.send = function(data) {
+          if (typeof data === "string" && data.includes('"quest.retryPreview"')) window.__retrySocket = this
+          return send.call(this, data)
+        }
+      })()`)
+      const orders = (name: string) => live.orders.filter(o => o.order === name && o.what === "again" && o.id === "q1")
+      async function request(name: string, count: number) {
+        for (let i = 0; i < 200 && orders(name).length < count; i++) await Bun.sleep(25)
+        assert.equal(orders(name).length, count, name + " request count")
+        return orders(name)[count - 1]!
+      }
+      async function reply(ticket: unknown, confirmation: string) {
+        assert.equal(typeof ticket, "string")
+        const output = JSON.stringify({ kept: [], repeat: ["Run the unfinished check"], protected: [], extraUsd: 0, confirmation })
+        const data = JSON.stringify({ retryPreview: { ticket, output } })
+        await page.eval(`window.__retrySocket.dispatchEvent(new MessageEvent("message", { data: ${JSON.stringify(data)} }))`)
+      }
       await page.eval("document.querySelector('.wd-need-act button').focus()")
       await page.press("Enter")
-      const retries = () => live.orders.filter(o => o.order === "quest" && o.what === "again" && o.id === "q1")
-      for (let i = 0; i < 60 && !retries().length; i++) await Bun.sleep(25)
-      assert.equal(retries().length, 1, "Enter on Try again must retry the quest once")
+      const first = await request("quest.retryPreview", 1)
+      await page.waitFor(`!!document.querySelector('[data-retry-preview-status="loading"]')`)
+      await page.eval("document.querySelector('.wd-need-act button').click()")
+      await reply(first.ticket, "a".repeat(64))
+      await page.waitFor(`!!document.querySelector('[data-retry-preview-status="ready"]')`)
+      assert.equal(await page.eval("document.querySelectorAll('[data-retry-preview-status]').length"), 1)
+      assert.equal(orders("quest.retryPreview").length, 1)
+      assert.equal(orders("quest").length, 0, "Opening the preview never retries a quest")
+      live.change("quest", "q1", { round: 2 })
+      await page.waitFor(`!!document.querySelector('[data-retry-preview-status="stale"]')`)
+      assert(await page.eval("document.querySelector('[data-retry-confirm]').disabled"))
+      assert(!await page.eval("!!document.querySelector('[data-retry-cost], [data-retry-repeat]')"), "Stale plans and costs must disappear")
+      await page.eval("document.querySelector('[data-retry-cancel]').click()")
+      await page.waitFor("!document.querySelector('[data-retry-preview-status]')")
+      await page.eval("document.querySelector('.wd-need-act button').click()")
+      const second = await request("quest.retryPreview", 2)
+      await page.waitFor(`!!document.querySelector('[data-retry-preview-status="loading"]')`)
+      assert.notEqual(first.ticket, second.ticket)
+      await reply(first.ticket, "a".repeat(64))
+      assert(await page.eval("document.querySelector('[data-retry-confirm]').disabled"))
+      assert.equal(orders("quest").length, 0, "A stale receipt must never authorize a retry")
+      const fresh = "b".repeat(64)
+      await reply(second.ticket, fresh)
+      await page.waitFor("!!document.querySelector('[data-retry-confirm]:not(:disabled)')")
+      await page.eval(`(() => { const btn = document.querySelector('[data-retry-confirm]'); btn.click(); btn.click() })()`)
+      await page.waitFor("!document.querySelector('[data-retry-preview-status]')")
+      assert.equal((await request("quest", 1)).confirmation, fresh)
+      assert.equal(orders("quest.retryPreview").length, 2)
+      console.log("One preview per request. Changed quest and old receipt blocked. Double confirmation sent one fresh retry.")
       console.log("Gods directory: 360/390/1440px, search, keyboard switching, Grand God and Try again passed.")
     })
   } finally { live.close() }

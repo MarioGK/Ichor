@@ -2,93 +2,114 @@ import { dress } from "./wardrobe.ts"
 import { sculptPlanes } from "./render.ts"
 import type { BeingOptions, BeingSpec, BeingState, Sculpt } from "./types.ts"
 
-// The same eight heraldic colours as the travelling parties, indexed by saved avatar.
-const colours = [
-  "ff5965 ab1e3e 561935 fff0a6", "72d5ff 427fcc 383566 d8ffff",
-  "ffc669 c56c38 643543 fffdbc", "83e5bc 298686 273d54 f6ffcf",
-  "de9dff 9961cf 443073 ffcacc", "fb846c b34551 572045 fffaab",
-  "a8d9ff 647bc1 3e365f d9faff", "ffe293 c68934 6b3641 fffbe3",
-]
+const side = 128
 const cache = new WeakMap<Sculpt, Map<string, string>>()
-let ctx: CanvasRenderingContext2D | null | undefined
+let sample: CanvasRenderingContext2D | null | undefined
+let output: CanvasRenderingContext2D | null | undefined
 
-/** Sample the seven original sculpt layers side by side, with one read per new form.
- * Small eye slits need less coverage to stay visible on a 16 by 16 mask. */
-function portrait(spec: BeingSpec, seed: number, sc: Sculpt, level: number, state: BeingState, c: CanvasRenderingContext2D) {
-  const planes = sculptPlanes(sc, level, state)
-  c.resetTransform()
-  c.clearRect(0, 0, 112, 16)
-  planes.forEach((d, i) => {
-    c.setTransform(.25, 0, 0, .25, i * 16, 0)
-    if (d) c.fill(new Path2D(d))
+function canvas(width: number, read: boolean) {
+  const el = document.createElement("canvas")
+  el.width = width
+  el.height = side
+  return el.getContext("2d", { willReadFrequently: read })
+}
+
+// Each metal has a cut edge, shadow, base, reflection, rim and point light.
+const iron = [0x0d0e17, 0x1d1f2e, 0x343849, 0x525871, 0x8792ab, 0xbdc8db]
+const steel = [0x1d1f2e, 0x343849, 0x60687e, 0x8792ab, 0xbdc8db, 0xf3f3ef]
+const ivory = [0x343849, 0x656d85, 0xaab7ca, 0xd7dfea, 0xf3f3ef, 0xfff8eb]
+const crimson = [0x370e18, 0x581217, 0x92151b, 0xc51c21, 0xf03228, 0xff7960]
+const ember = [0x581217, 0x92151b, 0xc51c21, 0xf03228, 0xff7960, 0xffce9f]
+
+// The original masks keep their individual growth paths and eye poses. Sample
+// all seven planes in one read, leaving room below the chin for the clasp.
+function mask(spec: BeingSpec, sc: Sculpt, level: number, state: BeingState) {
+  const key = `${level}-${state}`
+  const forms = cache.get(sc) ?? new Map<string, string>()
+  const hit = forms.get(key)
+  if (hit) return hit
+  if (typeof Path2D === "undefined") return
+  if (sample === undefined) sample = canvas(side * 7, true)
+  if (output === undefined) output = canvas(side, false)
+  const ctx = sample
+  if (!ctx || !output) return
+
+  const stride = side * 7
+  ctx.resetTransform()
+  ctx.clearRect(0, 0, stride, side)
+  sculptPlanes(sc, level, state).forEach((d, plane) => {
+    if (!d) return
+    ctx.setTransform(1.75, 0, 0, 1.75, plane * side + 8, 0)
+    ctx.fill(new Path2D(d))
   })
-  const mask = c.getImageData(0, 0, 112, 16).data
-  const cells = new Uint8Array(24 * 24)
-  function rect(x: number, y: number, w: number, h: number, ink: number) {
-    for (let row = y; row < y + h; row++) cells.fill(ink, row * 24 + x, row * 24 + x + w)
-  }
-
-  const dye = dress(cells, spec.role, seed, level)
-  if (state === "won") {
-    rect(3, 5, 3, 1, 6)
-    rect(4, 4, 1, 3, 7)
-    rect(18, 3, 3, 1, 6)
-    rect(19, 2, 1, 3, 7)
-  }
-  const thresholds = [105, 105, 105, 105, 70, 65, 70]
-  for (let y = 0; y < 16; y++) {
-    for (let x = 0; x < 16; x++) {
+  const planes = ctx.getImageData(0, 0, stride, side).data
+  const cells = new Uint8Array(side * side)
+  for (let y = 0; y < side; y++) {
+    for (let x = 0; x < side; x++) {
       for (let i = 6; i >= 0; i--) {
-        if (mask[(y * 112 + i * 16 + x) * 4 + 3]! < thresholds[i]!) continue
-        cells[(y + 1) * 24 + x + 4] = i + 1
+        if (planes[(y * stride + i * side + x) * 4 + 3]! < (i >= 4 ? 86 : 128)) continue
+        cells[y * side + x] = i + 1
         break
       }
     }
   }
 
-  // A one-pixel ink outline, then run-length encode each row into paths by colour.
+  // Shade the original cells, so a bevel never propagates into the next
+  // pixel. The reflected band crosses the brow, then breaks at each facet.
+  const hot = state === "fighting" || spec.finish === "crimson"
+  const won = state === "won"
+  const rest = state === "resting"
+  const paints = [iron, hot ? crimson : iron, hot ? ember : won ? ivory : steel, ivory, rest ? crimson : ember]
+  const image = output.createImageData(side, side)
+  const rgba = image.data
   for (let i = 0; i < cells.length; i++) {
-    if (!cells[i] || cells[i] === 5) continue
-    for (const j of [i - 1, i + 1, i - 24, i + 24]) if (cells[j] === 0) cells[j] = 5
-  }
-  const paths = Array<string>(10).fill("")
-  for (let i = 0; i < cells.length;) {
     const ink = cells[i]!
-    let end = i + 1
-    while (end % 24 && cells[end] === ink) end++
-    if (ink) paths[ink] += `M${i % 24} ${Math.floor(i / 24)}h${end - i}v1h-${end - i}z`
-    i = end
+    let rgb = 0x0d0e17
+    if (!ink) {
+      if (!cells[i - 1] && !cells[i + 1] && !cells[i - side] && !cells[i + side]) continue
+    } else if (ink <= 4) {
+      const x = i % side
+      const y = Math.floor(i / side)
+      const band = (x + (y >> 1) + ink * 13) % 50
+      let shade = band < 5 ? 4 : band < 18 || band === 21 ? 3 : band > 43 ? 1 : 2
+      if (ink !== cells[i - side] || ink !== cells[i - 1]) shade = 5
+      else if (ink !== cells[i + side] || ink !== cells[i + 1]) shade = 0
+      else if (ink !== cells[i - 2 * side] || ink !== cells[i - 3]) shade = 4
+      else if (ink !== cells[i + 4 * side] || ink !== cells[i + 3]) shade = 1
+      else if (y > 68 && x > 64 && shade > 1) shade--
+      rgb = paints[ink]![shade]!
+    } else if (ink === 6) {
+      rgb = rest ? 0x8a3332 : won ? 0xfff8eb : cells[i - 2 * side] === 6 ? 0xff3828 : 0xff9970
+    } else if (ink === 7) {
+      rgb = rest ? 0xc0acaa : 0xfff8eb
+    }
+    rgba[i * 4] = rgb >> 16
+    rgba[i * 4 + 1] = rgb >> 8 & 255
+    rgba[i * 4 + 2] = rgb & 255
+    rgba[i * 4 + 3] = 255
   }
-  return { paths, dye }
+  output.putImageData(image, 0, 0)
+  const portrait = output.canvas.toDataURL()
+  forms.set(key, portrait)
+  cache.set(sc, forms)
+  return portrait
 }
 
-/** Preserve the vector fallback for print, server rendering and browsers without Canvas. */
+/** Native faces and forged masks share one wardrobe. No network requests, no
+ * wearer strings in the image and no raster work when only the size changes. */
 export function pixelBeing(spec: BeingSpec, sc: Sculpt, index: number, level: number, state: BeingState, options: BeingOptions, seed: number) {
-  if (index < 0 || options.theme?.startsWith("mono") || typeof document === "undefined" || typeof Path2D === "undefined") return
-  if (ctx === undefined) {
-    const canvas = document.createElement("canvas")
-    canvas.width = 112
-    canvas.height = 16
-    ctx = canvas.getContext("2d", { willReadFrequently: true })
-  }
-  if (!ctx) return
+  if (index < 0 || options.theme?.startsWith("mono") || typeof document === "undefined") return
   const form = level >= 20 ? 20 : level >= 10 ? 10 : level >= 5 ? 5 : 1
   const unlit = options.theme === "unlit"
-  const key = `${seed}-${form}-${unlit ? "shadow" : state}`
-  const forms = cache.get(sc) ?? new Map<string, string>()
-  let paths = forms.get(key)
-  if (!paths) {
-    const [hi, mid, lo, eye] = colours[index % colours.length]!.split(" ")
-    const accent = spec.finish === "silver" ? "c2b7cd" : spec.finish === "crimson" ? "fd3655" : "ffc472"
-    const sprite = portrait(spec, seed, sc, form, unlit ? "resting" : state, ctx)
-    const palette = unlit ? ["", "373044", "564d6a", "90839d", "635673", "140e21", "90839d", "90839d", "564d6a", "90839d"]
-      : ["", lo, mid, hi, state === "fighting" ? "ff243e" : accent, "140e21", state === "resting" ? mid : eye, "fffce8", ...sprite.dye]
-    paths = sprite.paths.map((d, i) => d ? `<path fill="#${palette[i]}" d="${d}"/>` : "").join("")
-    cache.set(sc, forms)
-    if (forms.size >= 64) forms.delete(forms.keys().next().value!)
-    forms.set(key, paths)
-  }
+  const pose = unlit ? "resting" : state
+  const face = sc.portrait?.startsWith("data:image/png;base64,") ? sc.portrait : mask(spec, sc, form, pose)
+  if (!face) return
+  const { back, front } = dress(spec.role, seed, form, pose)
   const size = options.size ? ` width="${options.size}" height="${options.size}"` : ""
   const title = options.title ? `<title>${options.title.replaceAll("&", "&amp;").replaceAll("<", "&lt;")}</title>` : ""
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" shape-rendering="crispEdges"${size} data-being="${spec.id}" data-lv="${level}" data-state="${state}">${title}${paths}</svg>`
+  const shade = unlit ? ' style="filter:grayscale(1)" opacity=".46"' : pose === "resting" ? ' opacity=".72"' : ""
+  // Downsample small rows so a one-pixel eye is not dropped. At dossier size
+  // keep the original pixels, even when the page enlarges them to 240px.
+  const sampling = options.size && options.size < side ? "" : ' image-rendering="pixelated"'
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" shape-rendering="crispEdges"${sampling}${size} data-being="${spec.id}" data-lv="${level}" data-state="${state}">${title}<g${shade}>${back}<image width="128" height="128" href="${face}"/>${front}</g></svg>`
 }

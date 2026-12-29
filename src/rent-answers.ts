@@ -73,6 +73,8 @@ while read -r k p m; do [ -z "$k" ] || one "$k" "$p" "$m" & done; wait`
 // Rentals share a single upstream model proxy. A quota is specific to its
 // route, while tool installation and the relay's local slot limit are not.
 const cooldowns = privateTable<{ until: number }>("rental_model_cooldowns")
+/** The same relay quota applies after a wake and on every new machine. */
+export const coolingDown = (model: string, now: number) => now < (cooldowns.get(probeKey(model))?.until ?? 0)
 const asking = new Map<string, { instance: string; open: string[] }>(), asked = new Map<string, number>(), lastWarn = new Map<string, Map<string, string>>()
 // Sleep and wake retain the instance id. Retire the old check before a new wake can reuse it.
 listen(c => {
@@ -108,7 +110,7 @@ export async function ask(id: string, now = Date.now(), retry = false, force = f
   let blockedByCooldown = false
   const due = wants(s.rented.project).filter(k => {
     if (old[k] && now - old[k]! < timing.freshMs) return false
-    const cooled = now < (cooldowns.get(k)?.until ?? 0)
+    const cooled = coolingDown(k, now)
     if (!force && cooled) {
       if (retry) blockedByCooldown = true
       return false
@@ -186,6 +188,6 @@ export async function ask(id: string, now = Date.now(), retry = false, force = f
       modelRetryAt: Object.keys(deadlines).length ? deadlines : undefined } })
   } finally { if (asking.get(id) === check) asking.delete(id) }
 }
-export function look(now: number) {
-  for (const s of all("server") as Server[]) if (s.rented?.state === "awake") void ask(s.id, now).catch(e => console.error("Agent 37: the models of", s.id, e instanceof Error ? e.message : e))
+export function look(now: number, servers: readonly Server[] = all("server")) {
+  for (const s of servers) if (s.rented?.state === "awake") void ask(s.id, now).catch(e => console.error("Agent 37: the models of", s.id, e instanceof Error ? e.message : e))
 }

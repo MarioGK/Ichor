@@ -81,6 +81,7 @@ export function useChatStreamData(opts: {
     const chatScope = allCounts.forProject(project.id)
     const built = buildChatStream({
       messages: msgs,
+      allMessages: shownMessages,
       quests: qs,
       fresh: freshLines,
       freshView: { archived, showBefore, jump: activeJump, fetched: activeJump?.seq === answeredSeq },

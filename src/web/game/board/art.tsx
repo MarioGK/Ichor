@@ -4,6 +4,7 @@
 import { memo } from "react"
 import type { Leader, Quest } from "../../../types.ts"
 import { busy } from "../../ui.tsx"
+import { confirmedDelivery } from "../delivery.ts"
 import { SigilFrame, type Tone } from "../kit.tsx"
 import type { BeingState } from "../sigil/being.ts"
 import type { QuestState as ArtQuestState } from "../sigil/quest.ts"
@@ -20,8 +21,8 @@ export function angelWords(s: string): string {
     .replace(/\bjudge\b/g, "Angel")
 }
 
-export function artStateForQuest(q: Quest): ArtQuestState {
-  if (q.state === "delivered") return "live"
+export function artStateForQuest(q: Quest, live?: string): ArtQuestState {
+  if (q.state === "delivered") return confirmedDelivery(q, live) ? "live" : "planned"
   if (q.state === "judging" || q.state === "push?") return "judge"
   if (q.state === "working" || q.state === "planning" || q.state === "pushing" || q.state === "going") return "building"
   return "planned"
@@ -36,12 +37,14 @@ export function beingStateForQuest(q: Quest): BeingState {
 
 export const QuestArt = memo(function QuestArt({
   q,
+  live,
   size = 36,
 }: {
   q: Quest
+  live?: string
   size?: number
 }) {
-  const artState = artStateForQuest(q)
+  const artState = artStateForQuest(q, live)
   const tone: Tone =
     artState === "live"
       ? "done"

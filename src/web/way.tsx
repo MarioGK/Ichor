@@ -2,6 +2,7 @@
 import { Button } from "./game/kit.tsx"
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { taskSay } from "../status.ts"
+import { outputLead } from "../output-format.ts"
 import type { Quest, Role, Task } from "../types.ts"
 import { Icon, RoleIcon } from "./icons.tsx"
 import { ScoutNote } from "./report-body.tsx"
@@ -374,10 +375,11 @@ export function WayPreview({ task, expanded, toggle }: {
   const text = deferred ? deferred.result ?? "" : task.summary || task.done_means || ""
   if (!text && !deferred) return null
   const long = text.length > 260 || text.split("\n").length > 5
-  const shown = long && !expanded ? `${text.slice(0, 240).trimEnd()}…` : text
+  const lead = task.summary || deferred ? outputLead(text) : text
+  const shown = long && !expanded ? `${lead.slice(0, 240).trimEnd()}…` : text
   return <div className={task.summary || deferred ? "way-result" : undefined}>
     {deferred && expanded ? <ScoutNote task={deferred} />
-      : task.summary || deferred ? <Markdown text={shown} /> : <p className="way-hint"><b>Done means:</b> {shown}</p>}
+      : task.summary || deferred ? <Markdown output text={shown} /> : <p className="way-hint"><b>Done means:</b> {shown}</p>}
     {(long || deferred) && <Button feelKind={false} type="button" className="quiet more-btn" aria-expanded={expanded} onClick={toggle}>{expanded ? "Show less" : "Show all"}</Button>}
   </div>
 }

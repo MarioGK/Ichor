@@ -35,13 +35,17 @@ import { campaignSiblings } from "./cut.ts"
 import { readPair } from "./working.ts"
 import { readShots } from "./part.ts"
 import { FETCH_COMMIT } from "./part-join.ts"
-import { changedFiles, partFiles, shareOut, testing } from "./together.ts"
+import { testing } from "./together.ts"
 import { readRawFindings, readMissingAsked, readGone, askedUsable, applyFindings } from "./findings.ts"
-import { flashStop } from "./flash-recovery.ts"
-import { flashEvidence, flashFindings, flashObservation } from "./flash-verdict.ts"
+import { failedFlash, flashStop } from "./flash-recovery.ts"
+import { flashEvidence, flashFindings, flashObservation, unansweredBlockers } from "./flash-verdict.ts"
+import { openBlockers } from "../angel-blockers.ts"
+import { narrowReview, reviewed, reviewScope } from "./review-scope.ts"
+import { sendBack } from "./review-back.ts"
+import { blockerWaits, divide, laneResults, startLanes } from "./review-lanes.ts"
+import { leadText, type Share, together as joined } from "./review-split.ts"
 import { scrubEngineText } from "../engine-text.ts"
 import { hide } from "../secret.ts"
-import { repair } from "./repair.ts"
 
 export function providerFailureDetail(l: Pick<t3.Look, "state" | "diagnostic" | "why">): string | undefined {
   if (l.state !== "failed" || !l.diagnostic) return undefined
@@ -108,6 +112,8 @@ export function readAsked(raw: unknown, knownIds: Set<string>, wishes: ReturnTyp
 }
 
 const reviewing = new Set<string>()
+/** The Angel of a quest that has answered while others of its review still look. */
+const answered = new Map<string, string>()
 
 export async function judging(p: Project, q: Kept) {
   if (reviewing.has(q.id)) return
@@ -329,29 +335,51 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     const checked = ichor ? candidate(beforeJudge) : undefined
     if (ichor && (!checked || !protectedReview())) return
     const starts = (beforeJudge.starts ?? 0) + 1
+    const proofText = (flash: boolean) => Promise.all((beforeJudge.proofs ?? []).map(pr =>
+      ichor && pr.id === ICHOR_TSC_ID
+        ? ichorReviewProof(pr, beforeJudge.findings)
+        : flash && pr.state === "ok"
+        ? formatProofsList([pr], 360, undefined, true)
+        : pr.state === "ok" && pr.now?.last && !pr.before && !pr.what.before
+        ? formatProofsList([pr], Math.max(240, (pr.what.run?.length ?? 0) + 135))
+        : formatProofs([pr], 600))).then(all => all.join("\n") || undefined)
+    const reviewBase = ichor ? beforeJudge.tested!.commit : `origin/${beforeJudge.tested?.commit !== beforeJudge.commit && beforeJudge.tested?.ref ? beforeJudge.tested.ref : B}`
+    const known_ = reviewScope(beforeJudge, prompts.wishesOf(beforeJudge), multiRepo)
+    const promptOf = (model: string, files: string, proofs: string | undefined, scope: string | undefined, quick: boolean) => prompts.judge(p, beforeJudge, {
+      model, files, proofs, scope, quick, godNote: beforeJudge.godNote?.step === "judge" ? beforeJudge.godNote.text : undefined,
+      multiRepo: multiRepoJudgeContext(p, beforeJudge, tasksOf(beforeJudge)), tasks: isFlash(model) ? [] : tasksOf(beforeJudge),
+      ...(!isFlash(model) && { known: known(p, beforeJudge, { noLeaderNotes: true }), knows: knows(beforeJudge) }),
+      siblings: campaignSiblings(beforeJudge), with: beforeJudge.tested?.ref ? beforeJudge.tested.with.filter(n => n !== beforeJudge.n) : undefined,
+      passed: beforeJudge.passed, early: !!beforeJudge.clash, cars: riding(beforeJudge).map(car), righted: beforeJudge.testsRighted,
+    })
+    if (blockerWaits(p, beforeJudge)) return // laneTick sends it to repair.
+    const [, ...rest] = divide(p, beforeJudge)
+    const beside: Share[] = await startLanes(p, beforeJudge, rest, (_, n, text) => agent(p, "judge", q.id, {
+      title: t3.titles.judge(beforeJudge),
+      reviewGuard: ichor ? () => { const now = current(); return !!now && !now.judge && protectedReview() && candidate(now) === checked } : undefined,
+      base: reviewBase, media: beforeJudge.media, noteText: (beforeJudge.words ?? []).join("\n"), forceWords: true,
+      review: async model => {
+        const flash = isFlash(model), proofs = await proofText(flash)
+        // Its own numbers, so that the Angel of the quest keeps the next one.
+        return { branch: `${B}${flash ? FLASH_BRANCH : "-judge-"}${starts * 100 + n}`, message: files => promptOf(model, files, proofs, [text, known_].filter(Boolean).join("\n"), false) }
+      },
+    }))
+    if (rest.length && (!current() || current()!.judge || !protectedReview())) return
+    const shared = leadText(prompts.wishesOf(beforeJudge).map(w => w.n), beside)
     let reserved = false
     const canStart = () => {
       const cur = current()
       return reserved && protectedReview() && cur?.state === "judging" && cur.project === p.id && !cur.judge && cur.starts === starts && candidate(cur) === checked
     }
-    const godNote = beforeJudge.godNote?.step === "judge" ? beforeJudge.godNote.text : undefined
     const r = await agent(p, "judge", q.id, {
       title: t3.titles.judge(beforeJudge),
       reviewGuard: ichor ? canStart : undefined,
-      base: ichor ? beforeJudge.tested!.commit : `origin/${beforeJudge.tested?.commit !== beforeJudge.commit && beforeJudge.tested?.ref ? beforeJudge.tested.ref : B}`,
+      base: reviewBase,
       media: beforeJudge.media, noteText: (beforeJudge.words ?? []).join("\n"), forceWords: !!beforeJudge.soundFailed?.judge,
       // Build the prompt after placement so quest choices and stand-ins get their own review format.
       review: async model => {
         const flash = isFlash(model)
-        const proofs = (await Promise.all((beforeJudge.proofs ?? []).map(pr =>
-          ichor && pr.id === ICHOR_TSC_ID
-            ? ichorReviewProof(pr, beforeJudge.findings)
-            : flash && pr.state === "ok"
-            ? formatProofsList([pr], 360, undefined, true)
-            : pr.state === "ok" && pr.now?.last && !pr.before && !pr.what.before
-            ? formatProofsList([pr], Math.max(240, (pr.what.run?.length ?? 0) + 135))
-            : formatProofs([pr], 600)
-        ))).join("\n") || undefined
+        const proofs = await proofText(flash)
         // Reserve the branch before submission. After a crash T3 can otherwise
         // rediscover an earlier thread by title and branch alone.
         const cur = current()
@@ -365,16 +393,12 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
             else prepared = updated
           }
         }
+        const scope = [shared, known_].filter(Boolean).join("\n") || undefined
         return {
           branch: `${B}${flash ? FLASH_BRANCH : "-judge-"}${starts}`,
           message: files => beforeJudge.small
-            ? prompts.look(p, beforeJudge, { model, files, proofs })
-            : prompts.judge(p, beforeJudge, {
-              model, files, proofs, godNote, multiRepo: multiRepoJudgeContext(p, beforeJudge, tasksOf(beforeJudge)), tasks: flash ? [] : tasksOf(beforeJudge),
-              ...(!flash && { known: known(p, beforeJudge, { noLeaderNotes: true }), knows: knows(beforeJudge) }),
-              siblings: campaignSiblings(beforeJudge), with: beforeJudge.tested?.ref ? beforeJudge.tested.with.filter(n => n !== beforeJudge.n) : undefined,
-              passed: beforeJudge.passed, early: !!beforeJudge.clash, cars: riding(beforeJudge).map(car), righted: beforeJudge.testsRighted,
-            }),
+            ? prompts.look(p, beforeJudge, { model, files, proofs, scope })
+            : promptOf(model, files, proofs, scope, narrowReview(beforeJudge, prompts.wishesOf(beforeJudge), multiRepo)),
         }
       },
     })
@@ -391,6 +415,8 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     }, ...closeWait(now ?? beforeJudge), ...ev)) return halt(r)
     return
   }
+  // It has passed its part. Until the others have answered there is nothing to read again.
+  if (answered.get(q.id) === `${q.judge.thread} ${q.judge.started}` && laneResults(p, q).busy && !unheard(q, q.judge).length) return
   const att = await attend(p, { who: "judge", questId: q.id })
   if (att.handled) return
   const { q: now, run: r, look: l } = att
@@ -404,7 +430,7 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     const cur = l.link && l.link !== r.link ? save("quest", { ...now, judge: { ...r, link: l.link } }) as Kept : now
     // Its time begins anew once the question has arrived.
     if (sending.has(r.thread)) return
-    const finalLook = cur.small || (flash && !!cur.passed)
+    const finalLook = cur.small || (flash && (!!cur.passed || narrowReview(cur, prompts.wishesOf(cur), isMultiRepoQuest(p, tasksOf(cur), cur))))
     const nudgeAt = finalLook ? HOUR.look : flash ? FLASH_REVIEW_MINUTES * 60_000 : undefined
     const elapsed = Date.now() - runSince(r)
     if (nudgeAt && !cur.slow?.told && elapsed > nudgeAt) {
@@ -416,13 +442,20 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     const replaceAt = nudgeAt ? 2 * nudgeAt : HOUR.angel
     // Sending the nudge starts a fresh interval for the same thread.
     const overMs = elapsed - (nudgeAt ?? HOUR.angel)
-    if (!cur.slow?.judge && overMs > 0 && clockMayReplace(cur, "judge", r, overMs)) {
+    // A Flash review has a short, known budget, so each one that hangs counts as an attempt on this commit. Any other Angel is replaced once.
+    if ((flash || !cur.slow?.judge) && overMs > 0 && clockMayReplace(cur, "judge", r, overMs)) {
       const why = replacedWhy("judge", replaceAt)
+      if (flash) {
+        failedFlash(cur, over(r, l.link), false, why)
+        const left = fresh(cur)
+        if (!left?.judge || left.judge.ended) void halt(r)
+        return
+      }
       if (move(cur, { judge: undefined, slow: { ...cur.slow, judge: true, told: undefined }, why }, { what: "lost", who: "judge", server: r.server, model: r.model, cause: "answer", why })) void halt(r)
     }
     return
   }
-  const a = l.state === "done" && !limitHit(l)
+  let a = l.state === "done" && !limitHit(l)
     ? t3.answer<{ passed?: unknown; small?: unknown; built?: unknown; customers?: unknown; look?: unknown; evidence?: unknown; asked?: unknown; findings?: unknown; problems?: unknown; notes?: unknown; gone?: unknown; shots?: unknown; pair?: unknown; learned?: { memory?: unknown; skills?: unknown } }>(l.text)
     : undefined
   if (a && now.small && a.small === false) {
@@ -440,6 +473,12 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
       : "The Angel gave no verdict with proof"
     return unusable(now, "judge", r, seen, what, missing ? now.commit : undefined)
   }
+  const beside = laneResults(p, now)
+  const alone = flash ? flashFindings(a) : [...readRawFindings(a), ...readMissingAsked(a.asked)]
+  if (alone?.some(f => f.weight === "must") || !beside.busy) answered.delete(now.id)
+  // A blocker is repaired at once. A pass needs the word of every Angel.
+  else if (alone && a.passed) return void answered.set(now.id, `${r.thread} ${r.started}`)
+  a = joined(a, beside.answers)
   const gone = readGone(a.gone)
   let rawFindings = flash ? flashFindings(a) : [...readRawFindings(a), ...readMissingAsked(a.asked)]
   if (!rawFindings) return unusable(now, "judge", r, l, "The Angel gave an incomplete wish or a blocker without an observed failure")
@@ -460,6 +499,9 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     if (now.sourceItems && now.sourceItems.length > 1 && !groupedEvidence(a.asked, now.sourceItems.length)) {
       return unusable(now, "judge", r, l, "The Angel must give an observation for each grouped outcome")
     }
+    if (flash && unansweredBlockers(a, openBlockers(now)).length) {
+      return unusable(now, "judge", r, l, "The Angel passed without saying whether the earlier blockers are repaired")
+    }
     // Flash can provide useful proof in evidence without filling out every optional field.
     if (!flash && hasLater && !askedUsable(a.asked, wishes)) return unusable(now, "judge", r, l, "The Angel gave no usable check of what was asked")
   }
@@ -475,17 +517,21 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     if (now.small && now.round >= 2) {
       return void leaveLane(now, `Second quick look still found problems: ${applied.musts.map(m => m.text).join("; ")}`, lastTryBranch(now))
     }
-    const [files, parts] = await Promise.all([changedFiles(p, now, B), partFiles(p, now)])
-    const after = current()
-    if (!protectedReview() || get("project", q.project)?.archived || after?.state !== "judging" || !after.judge || !unchanged(after.judge, r) || (ichor && !currentReview(after, r))) return
-    return repair(after, applied.musts.map(m => m.text), judge, false, {
-      files,
-      findings: applied.findings,
-      findingNums: applied.musts.map(m => m.n),
-      allNew: applied.musts.every(m => m.isNew),
-      asked,
-      fixes: shareOut(after, applied.musts.map(m => ({ text: m.text })), parts),
+    // An earlier blocker that nobody spoke of stays open for the next Angel.
+    if (flash) for (const f of unansweredBlockers(a, openBlockers(now))) for (const x of applied.findings) if (x.n === f.n) x.open = true
+    await sendBack(p, now, applied, judge, asked, after => ({
+      reviewed: reviewed(after, wishes, asked),
+      ...(after.lanes && { lanes: after.lanes.map(x => beside.used.has(x.run.thread) ? { ...x, taken: true } : x) }),
+    }), () => {
+      const after = current()
+      return !protectedReview() || get("project", q.project)?.archived || after?.state !== "judging" || !after.judge || !unchanged(after.judge, r) || (ichor && !currentReview(after, r)) ? undefined : after
     })
+    return
+  }
+  if (beside.lost) {
+    void settle(judge)
+    // What was seen stays. One Angel looks at the rest of the same version, and nothing is divided again.
+    return void move(now, { judge: undefined, reviewed: reviewed(now, wishes, asked), lanesOff: now.commit, why: "One of the parallel checks gave no answer, so another Angel checks what is left." })
   }
   if ((a.pair || a.shots) && pendingRefinement(p, now)) return
   const deadline = Date.now() + 25_000
@@ -553,7 +599,7 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     }
   }
   const ev: Event[] = [{ what: "passed", n: after.round, server: judge.server, model: judge.model }, ...(after.clash ? [] : p.push === "alone" ? [{ what: "pushing" as const }] : [])]
-  const next = move(after, { built, customers, look, evidence, ...(asked && { asked }), ...shotsUpdate, ...(proofs && { proofs }), ...(applied.findings.length && { findings: applied.findings }), left: undefined, learned, ...(after.godNote?.step === "judge" && { godNote: undefined }), passed: after.commit, ...(passedRepos && { repos: passedRepos }), tries: 0, why: undefined,
+  const next = move(after, { built, customers, look, evidence, ...(asked && { asked }), ...shotsUpdate, ...(proofs && { proofs }), ...(applied.findings.length && { findings: applied.findings }), left: undefined, learned, ...(after.godNote?.step === "judge" && { godNote: undefined }), passed: after.commit, reviewed: reviewed(after, wishes, asked), ...(passedRepos && { repos: passedRepos }), tries: 0, why: undefined,
     // Passed on its own version: now it waits for its turn, is joined once, and the Angel looks only at the join.
     ...(after.clash ? { state: "judging" as const, judge: undefined, commit: undefined, provedCommit: undefined, tested: undefined, trying: undefined } : { judge, state: p.push === "alone" ? "pushing" as const : "push?" as const }) }, ...ev)
   if (next) wakeEngine()

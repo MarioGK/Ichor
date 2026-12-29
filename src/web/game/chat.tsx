@@ -7,6 +7,7 @@
  */
 import { memo, useEffect, useMemo, useState } from "react"
 import { settlesAsk } from "../../needs.ts"
+import { outputLead } from "../../output-format.ts"
 import type { Media, Message as MessageDoc, Project, Quest, ReplyRef, User } from "../../types.ts"
 import { FirstWishes } from "../add.tsx"
 import { MessageBlocks } from "../blocks.tsx"
@@ -20,7 +21,7 @@ import { messageExpanded, setMessageExpanded, wasSaid } from "../saying.ts"
 import { SuggestionCard } from "../suggestion.tsx"
 import { clock, mark, questPath } from "../ui.tsx"
 import { WentLine } from "../voice-message.tsx"
-import { foldStats, hashSigil } from "./chat/helpers.ts"
+import { firstSentenceOf, foldStats, hashSigil } from "./chat/helpers.ts"
 import { Attachment } from "./chat/needs-bar.tsx"
 import { NoticeBanner, NoticeQuestLink, resolveNoticeQuest } from "./chat/notice.tsx"
 import { MessageOutcome, SavedLine, useInside } from "./chat/status-lines.tsx"
@@ -198,6 +199,7 @@ export const Message = memo(function Message({
     return isAsk && m.text.length <= 420 && f.extraLines <= 6 ? { ...f, shouldFold: false } : f
   }, [m.suggest, m.text, isAsk])
 
+  const output = god && !m.asks && !m.question
   const godText = god && !agentQuestion && !m.suggest && !!m.text
   const choiceKey = `${meId ?? ""}\0${m.project}\0${m.id}`
   const savedExpanded = messageExpanded(meId, m.project, m.id)
@@ -311,7 +313,7 @@ export const Message = memo(function Message({
                 data-folded={godText && isFolded ? "true" : undefined}
               >
                 {godText && isFolded && (
-                  <p className="gchat-fold-preview">{fold.preview}</p>
+                  <p className="gchat-fold-preview">{output ? firstSentenceOf(outputLead(m.text), 155) : fold.preview}</p>
                 )}
                 <div
                   ref={godText ? foldTextRef : undefined}
@@ -325,6 +327,7 @@ export const Message = memo(function Message({
                       text={m.text}
                       names={names}
                       allowBrackets={god}
+                      output={output}
                       canMark={!!onMark}
                       projectId={m.project}
                       projects={projects as Project[]}

@@ -1,4 +1,5 @@
 /** The pool: runs commands on a server, measures its load, and chooses where the next work goes. */
+import { laneRuns } from "./review-lanes.ts"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { noteRepairRead } from "./repair-evidence.ts"
 import { allowed, forGods, LEAST_DISK_GB, worker } from "./server-role.ts"
@@ -9,7 +10,7 @@ import { keyNow } from "./rent-keys.ts"
 import { rentOf, rentWait, settings } from "./rent-money.ts"
 import { COMING } from "./rent-words.ts"
 import { best as bestOf, paidFits } from "./spread.ts"
-import { uncoveredWorkers } from "./worker-demand.ts"
+import { unmatchedRequests } from "./worker-demand.ts"
 import { privateTable } from "./private-store.ts"
 import { all, get, home, show } from "./store.ts"
 import type { Load, Project, Run, Server, WaitCause } from "./types.ts"
@@ -320,6 +321,7 @@ function work(): Work[] {
     if (!over(q.id)) {
       add(q.leader, q.id)
       add(q.judge, q.id)
+      for (const r of laneRuns(q)) add(r, q.id)
     }
   }
   for (const t of all("task")) {
@@ -399,6 +401,12 @@ export function reserve(server: string, questId?: string): () => void {
   return () => void reserved.delete(r)
 }
 
+/** A slot has an owner from dispatch until the new thread is recorded or the attempt is released. */
+export function hasReservation(server: string): boolean {
+  for (const hold of reserved) if (hold.server === server) return true
+  return false
+}
+
 /** Answering an Angel restarts the provider. Count its slot only once. */
 export function reserveAnswer(s: Server, thread: string): (() => void) | undefined {
   if (!forGods(s)) return () => {}
@@ -429,6 +437,10 @@ export async function wave(server: string): Promise<() => void> {
 function serverHeadroom(s: Server, quest?: string, occupancy?: Crowd, now = Date.now()) {
   const l = s.load
   if (!s.on || (s.rented && s.rented.state !== "awake") || !l || !usable(l, now)) return undefined
+  // Respect an explicit switch immediately, even before the next rental tick marks the worker off.
+  // An older awake worker can predate rental settings. Missing settings never authorize a launch.
+  const policy = s.rented && get("settings", "main")
+  if (policy && (policy.rent_state?.halted || !rentOf(s.rented?.project).on)) return undefined
   const headroom = memoryHeadroom(l)
   if (headroom < 0 || (l.diskGb !== undefined && l.diskGb < LEAST_DISK_GB)) return undefined
   const c = occupancy ?? crowd(s.id, quest, l)
@@ -511,16 +523,21 @@ export function forgetWaiting(project: string) {
 
 /** Recheck actual demand without taking slots, refreshing waits or changing priority. */
 export function outstandingWorkerDemand(project: Project, now = Date.now()): number {
+  return waitingModels(project, now).length
+}
+
+/** Unknown model checks on a worker with room can defer a purchase. They never grant a placement. */
+export function waitingModels(project: Project, now: number, checking?: (s: Server, model: string) => boolean) {
   const pending = waiting.get(project.id)
-  if (!pending || project.archived) return 0
+  if (!pending || project.archived) return []
   const rent = rentOf(project.id)
-  if (!rent.on || rent.use === "tests" || settings().rent_state?.halted) return 0
+  if (!rent.on || rent.use === "tests" || settings().rent_state?.halted) return []
   const requests = [...pending.values()].filter(r => {
     if (now - r.at > WANTING_MS || !rentedCan(r.model)) return false
     const q = r.quest ? get("quest", r.quest) : undefined
-    return !q || (q.project === project.id && !["delivered", "stopped", "paused", "stuck"].includes(q.state))
+    return !q || (q.project === project.id && !["delivered", "stopped", "paused", "stuck", "asking", "push?", "going"].includes(q.state))
   })
-  if (!requests.length) return 0
+  if (!requests.length) return []
   const servers = all("server").filter(s => s.on && takes(project, s))
   const snapshot = crowds(undefined, undefined, undefined, now)
   const slots = new Map<string, number>()
@@ -537,14 +554,14 @@ export function outstandingWorkerDemand(project: Project, now = Date.now()): num
   const group = firstClaim && activeFirstGroup()
   const priority = firstClaim && group?.marked?.id === firstClaim.markedId && now - firstClaim.at <= claimTiming.ms
     ? get("project", firstClaim.projectId) : undefined
-  const options = requests.map(({ can, quest }) => {
-    const well = servers.filter(s => !isIll(s, project.id) && (!can || readModelSupport(() => can(s))))
+  const options = requests.map(({ can, quest, model }) => {
+    const well = servers.filter(s => !isIll(s, project.id) && (!can || readModelSupport(() => can(s)) || (model && checking?.(s, model))))
     const others = well.filter(s => !shuns(s.id, project.id, quest, now))
     return (others.length ? others : well)
       .filter(s => !priority || !quest || group?.groupIds.has(quest) || !takes(priority, s))
       .map(s => s.id)
   })
-  return uncoveredWorkers(options, slots)
+  return unmatchedRequests(options, slots).map(i => requests[i]!.model)
 }
 
 /** How long a priority group's server claim lasts after it last found all servers full; adjustable in tests. */
@@ -608,7 +625,7 @@ export function place(p: Project, quest?: string, model?: string, can?: (s: Serv
     if (model && may.some(s => s.rented && answers(s, model) === undefined)) return STILL_ASKS
     // An own server without this model used to prevent even a compatible rental from being considered.
     const r = rentOf(p.id)
-    if (!ask && quest && model && rentedCan(model) && r.on && r.adaptive && r.use !== "tests" && !p.archived &&
+    if (!ask && quest && model && rentedCan(model) && r.on && r.use !== "tests" && !p.archived &&
         !settings().rent_state?.halted && p.rule !== "only" && !may.some(s => s.rented)) {
       wished.set(p.id, (wished.get(p.id) ?? new Set()).add(model))
       remember()

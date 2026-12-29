@@ -443,7 +443,8 @@ export function seedThread(t: SeedThread) {
     snoozed: !!t.snoozed,
     parentThreadId: t.parentThreadId ?? null,
     runCount: t.runCount ?? 1,
-    messages: t.messages ?? [],
+    // A turn that runs has an ID, or nobody can interrupt it.
+    messages: t.messages ?? (t.status === "running" ? [{ role: "user", text: "", runId: `run-${threadId}` }] : []),
     ...(t.error !== undefined ? { error: t.error } : {}),
   }
   writeFileSync(`${threadsDir}/${threadId}.json`, JSON.stringify(doc))
@@ -597,6 +598,8 @@ export async function scenario(name: string, run: (c: ScenarioContext) => Promis
   customLoad = undefined
   customLoadOf = undefined
   syncServerLoads()
+  // As on the real server: a finished quest is cleaned only while threads may be put away.
+  store.save("schedule", { id: "threads", on: true, tz: "UTC", when: { days: [0, 1, 2, 3, 4, 5, 6], every: 360 }, from: Date.now() })
   const ctx: ScenarioContext = {
     project(overrides = {}, seedFiles) {
       const id = overrides.id ?? store.newId()

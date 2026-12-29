@@ -3,8 +3,11 @@
  */
 
 import type { BeingPack } from "../types.ts"
+import trepan from "../portraits/trepan.png" with { type: "dataurl" }
+import fetter from "../portraits/fetter.png" with { type: "dataurl" }
 
 export const PACK_P12: BeingPack = {
+  portraits: { trepan, fetter },
   specs: [
     {"id":"trepan","name":"Trepan","archetype":"Caliper Surgeon","world":"plague-surgery","group":"human","finish":"silver","mood":"grim","role":"healer","pack":"p12","line":"Arched steel calipers clamped around a cold brow and barred respirator; drills straight to the root fault."},
     {"id":"fetter","name":"Fetter","archetype":"Yoked Penitent","world":"monks-prophets","group":"human","finish":"crimson","mood":"grim","role":"warden","pack":"p12","line":"Crimson-cowled ascetic locked into a wide iron yoke-collar; holds the gate without yielding."},

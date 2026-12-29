@@ -1,6 +1,6 @@
 import { adminConnected, adminDisconnected, receiveAdmin } from "./admin-socket.ts"
 import { watchRepairAnswer } from "./repair-presence.ts"
-import { pingTimeoutMs, recordRtt, snapshotDeadlineMs } from "./rtt.ts"
+import { isConstrainedNetwork, pingTimeoutMs, recordRtt, snapshotDeadlineMs } from "./rtt.ts"
 
 /** A WebSocket upgrade alone says nothing about whether the workspace is current. */
 export type Outage = { last?: number; status?: number; offline?: boolean }
@@ -22,6 +22,7 @@ export function connect(hooks: Hooks) {
   let pingSentAt: number | undefined
   let outage: Outage | undefined
   let probe: AbortController | undefined
+  let deferredProbe: ReturnType<typeof setTimeout> | undefined
   const locked = () => outage?.status === 401 || outage?.status === 403
   const offline = () => typeof navigator !== "undefined" && navigator.onLine === false
 
@@ -75,8 +76,15 @@ export function connect(hooks: Hooks) {
     outage = { ...outage, last, offline: offline() }
     // On first load wait for the session check, so the sign-in screen never flashes offline.
     if (last || outage.offline || outage.status) hooks.report(outage)
-    // Defer the extra HTTP probe on the first transient hiccup so brief 3G drops stay light.
-    if (tries >= 2 || locked()) void diagnose()
+    // An upgraded socket can stay silent through the whole snapshot deadline.
+    // Give slow links one brief chance to recover without another request, but
+    // never depend on another disconnect to notice a gateway or access failure.
+    if (outage.offline || probe || deferredProbe) return
+    if (!last || !isConstrainedNetwork() || locked()) void diagnose()
+    else deferredProbe = setTimeout(() => {
+      deferredProbe = undefined
+      if (outage && !locked()) void diagnose()
+    }, 1_500)
   }
 
   function open() {
@@ -113,6 +121,8 @@ export function connect(hooks: Hooks) {
           deadline = undefined
           tries = 0
           outage = undefined
+          clearTimeout(deferredProbe)
+          deferredProbe = undefined
           probe?.abort()
           probe = undefined
           adminConnected(socket)
@@ -154,6 +164,8 @@ export function connect(hooks: Hooks) {
   }
   addEventListener("offline", () => {
     if (locked()) return
+    clearTimeout(deferredProbe)
+    deferredProbe = undefined
     probe?.abort()
     probe = undefined
     disconnect()

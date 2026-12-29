@@ -63,6 +63,8 @@ type PendingRequest = {
   payload: RetryQuestPayload
   ms?: number
   target: RetryPreviewTarget
+  reader: string
+  hello: number
   openedConfirmation: string
   helpWake?: number
   helpQuestion?: string
@@ -159,9 +161,16 @@ function matchesHelpContext(quest: Quest, helpWake?: number, helpQuestion?: stri
   return true
 }
 
+// A preview contains the caller's projected task titles. The same quest may be visible to other readers.
+function previewReader(me: State["me"], project: Project) {
+  if (!me?.id || me.role === "guest" || ("trying" in me && me.trying)) return
+  return JSON.stringify([me.id, me.role, project.id, !!project.projectOwner])
+}
+
 function stillMatches(req: PendingRequest, live: State): boolean {
   const ctx = questContext(live, req.target.id)
   if (!ctx || ctx.project.archived || ctx.quest.project !== req.target.project) return false
+  if (req.hello !== live.hellos || req.reader !== previewReader(live.me, ctx.project)) return false
   if (!can(ctx.quest, "again")) return false
   if (!matchesHelpContext(ctx.quest, req.helpWake, req.helpQuestion)) return false
   return questConfirmation(ctx.quest, ctx.project) === req.openedConfirmation
@@ -171,6 +180,7 @@ function canReloadRequest(req: PendingRequest, live: State): boolean {
   if (live.state !== "open") return false
   const ctx = questContext(live, req.target.id)
   if (!ctx || ctx.project.archived || ctx.quest.project !== req.target.project) return false
+  if (req.reader !== previewReader(live.me, ctx.project)) return false
   if (!can(ctx.quest, "again")) return false
   return matchesHelpContext(ctx.quest, req.helpWake, req.helpQuestion)
 }
@@ -350,7 +360,7 @@ export function RetryPreviewDialog({
           </Button>
         )}
 
-        {preview && cost && (
+        {online && status === "ready" && preview && cost && (
           <>
             <PreviewSection
               id={repeatHeadingId}
@@ -396,7 +406,7 @@ export function RetryPreviewDialog({
               dataAttr="data-retry-protected"
             />
 
-            {online && status === "ready" && error && (
+            {error && (
               <p className="rp-alert" role="alert">{error}</p>
             )}
           </>
@@ -423,8 +433,10 @@ export function RetryPreviewHost() {
     if (!activeId) return undefined
     const q = s.quest.find(item => item.id === activeId)
     const p = q && s.project.find(item => item.id === q.project)
-    return q && p ? { confirmation: questConfirmation(q, p), archived: !!p.archived, canAgain: can(q, "again"), helpState: q.help?.state, helpN: q.help?.n, helpQuestion: q.help?.question } : null
+    return q && p ? { reader: previewReader(s.me, p), hello: s.hellos, confirmation: questConfirmation(q, p),
+      archived: !!p.archived, canAgain: can(q, "again"), helpState: q.help?.state, helpN: q.help?.n, helpQuestion: q.help?.question } : null
   })
+  const accessible = !!req && !!watched && !watched.archived && watched.canAgain && watched.reader === req.reader
 
   const seqRef = useRef(0)
   const activeRef = useRef<PendingRequest | undefined>(undefined)
@@ -447,6 +459,10 @@ export function RetryPreviewHost() {
     setStatus("loading")
     if (current) settleRequest(current, answer)
   }, [])
+
+  useEffect(() => {
+    if (req && !accessible && activeRef.current === req) closeAndSettle({ ok: false, why: "", cancelled: true })
+  }, [req, accessible, closeAndSettle])
 
   const fetchPreview = useCallback((current: PendingRequest) => {
     const seq = ++seqRef.current
@@ -508,7 +524,8 @@ export function RetryPreviewHost() {
       return false
     }
     const ctx = questContext(live, payload.id)
-    if (!ctx || ctx.project.archived || !can(ctx.quest, "again")) {
+    const reader = ctx && previewReader(live.me, ctx.project)
+    if (!ctx || !reader || ctx.project.archived || !can(ctx.quest, "again")) {
       if (source === "order") pushToast(STALE_MESSAGE, { tone: "wait" })
       resolve?.({ ok: false, why: STALE_MESSAGE })
       return false
@@ -540,6 +557,8 @@ export function RetryPreviewHost() {
       seq: 0,
       source,
       payload,
+      reader,
+      hello: live.hellos,
       ms,
       target: {
         id: ctx.quest.id,
@@ -606,7 +625,12 @@ export function RetryPreviewHost() {
     if (!req || submittingRef.current) return
     if (status !== "loading" && status !== "ready") return
     if (watched === undefined) return
-    if (watched === null || watched.archived || !watched.canAgain || watched.confirmation !== req.openedConfirmation) {
+    if (watched && watched.hello !== req.hello) {
+      setStatus("offline")
+      setError(LOST_MESSAGE)
+      return
+    }
+    if (watched === null || watched.confirmation !== req.openedConfirmation) {
       setStatus("stale")
       setError(STALE_OPEN_MESSAGE)
       return
@@ -692,6 +716,7 @@ export function RetryPreviewHost() {
     }
     const ctx = questContext(live, current.target.id)
     if (!ctx) return
+    current.hello = live.hellos
     current.openedConfirmation = questConfirmation(ctx.quest, ctx.project)
     current.target = {
       ...current.target,
@@ -703,7 +728,7 @@ export function RetryPreviewHost() {
     fetchPreview(current)
   }, [fetchPreview])
 
-  if (!req) return null
+  if (!req || !accessible) return null
   const canReload = canReloadRequest(req, liveSnapshot())
 
   return (

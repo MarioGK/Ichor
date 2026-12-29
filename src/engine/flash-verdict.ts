@@ -1,8 +1,13 @@
-import { readMissingAsked, readRawFindings } from "./findings.ts"
+import { readGone, readMissingAsked, readRawFindings } from "./findings.ts"
+import type { Finding } from "../types.ts"
 import { clean, FINDINGS_MAX, list, texts } from "./kept.ts"
+
+/** "Could not verify the page" says what was not seen. With a result after it, it is an observation like any other. */
+const GAP = /^(?:i\s+)?(?:could not|couldn't|unable to|did not|didn't|not|was not|wasn't)\s+(?:be\s+)?(?:verify|verified|test|tested|checked|inspect|inspected|reviewed)\b(?!.*(?:[;:,\d]|\b(?:but|because|since|and|is|are|was|were|has|returns?|shows?|shown|fails?|failed|errors?|crash\w*|lost|loses|missing|broken)\b))/i
 
 // A saved screenshot is an attachment. The review still needs an observation.
 export function flashObservation(value: string): boolean {
+  if (GAP.test(value.trim().replace(/\s+/g, " "))) return false
   // Ignore link labels too. A caption such as "phone after" describes the attachment.
   const remaining = value
     .replace(/^\s*\d+[.)]\s+/gm, " ")
@@ -38,8 +43,15 @@ export function flashFindings(a: { findings?: unknown; problems?: unknown; asked
   return findings
 }
 
+/** Earlier blockers that a pass says nothing about. Silence must not close a fault that somebody observed. */
+export function unansweredBlockers(a: { gone?: unknown; asked?: unknown }, open: readonly Finding[]): Finding[] {
+  const gone = readGone(a.gone), wishes = list(a.asked, FINDINGS_MAX)
+  return open.filter(f => !gone.has(f.n) && !f.wishes?.some(n =>
+    wishes.some(w => w?.of === n && w.there === true && flashObservation(clean(w.saw, 1_000)))))
+}
+
 /** Only decide whether to request a correction. judging still validates the final answer. */
-export function flashAnswered(a: Record<string, unknown>, small: boolean): boolean {
+export function flashAnswered(a: Record<string, unknown>, small: boolean, open: readonly Finding[] = []): boolean {
   if (small && a.small === false) return true
   if (typeof a.passed !== "boolean") return false
   const findings = flashFindings(a)
@@ -47,6 +59,7 @@ export function flashAnswered(a: Record<string, unknown>, small: boolean): boole
   // Send concrete failures straight to repair, even if the verdict says pass.
   if (findings.some(f => f.weight === "must")) return true
   if (!a.passed && !findings.length) return false
+  if (unansweredBlockers(a, open).length) return false
   return flashEvidence(a.evidence).some(flashObservation) ||
     list(a.asked, FINDINGS_MAX).some(item => flashObservation(clean(item?.saw, 1_000)))
 }

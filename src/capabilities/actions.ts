@@ -2,7 +2,7 @@ import { projectRole } from "../access.ts"
 import { allow } from "../allow.ts"
 import { checkAngelModels } from "../angel-model.ts"
 import { live, sha } from "../auth.ts"
-import { isOwnerNote } from "../decide.ts"
+import { mayRetryNote } from "../note-retry.ts"
 import { restOf } from "../engine/cut.ts"
 import { decisionActor } from "../engine/decision-actor.ts"
 import { tasksOf, type Kept, type KeptTask } from "../engine/kept.ts"
@@ -203,7 +203,7 @@ function action({ key, title, description, scope, audience, sources = [control(k
       }
       if (key === "note.retry") {
         const note = target && get("message", target)
-        if (!note || !p || note.project !== p.id || !isOwnerNote(note)) return denied(missing)
+        if (!note || !p || note.project !== p.id || !mayRetryNote(c.me, note)) return denied(missing)
         const retry = note.note === "open" && note.state === "failed" && !p.reading?.includes(note.id)
         return { current: retry ? "failed" : "not waiting for retry", effective: retry ? "review in Ichor" : "unavailable",
           evidence: ["The retry must match the current attempt number."], freshness: "fresh", at: c.now }
@@ -315,8 +315,8 @@ export const entries: Entry[] = [
       control("search.literal"), control("search.filters"), control("search.remove"), control("search.reset")] }),
   nav("search.decision", "Open a decision result", "Open the visible task, quest or conversation linked to a decision in search.", "#", "global", "all"),
   nav("search.source", "Open a decision’s source conversation", "Follow a decision search result to its original conversation when that link is still available.", "#", "global", "all"),
-  action({ key: "note.retry", title: "Retry failed note", description: "Requeue a failed direct owner note in place without duplicating it.",
-    scope: "workspace", audience: "owner", sources: [order("note.retry")] }),
+  action({ key: "note.retry", title: "Retry failed note", description: "Retry a failed direct message in place, preserving its author and completed work.",
+    scope: "workspace", audience: "projectOwner", sources: [order("note.retry")] }),
   action({ key: "tavern", title: "Post a History note", description: "Share a note of up to 2,000 characters in this workspace.",
     scope: "workspace", audience: "member", sources: [order("tavern")], link: "#w/:workspace/history/notes" }),
   ...(["name", "field", "avatar", "archive", "restore"] as const).map((field, i) => action({
@@ -401,6 +401,11 @@ export const exclusions: Exclusion[] = [
   ui("answer.secret", "Sensitive replies must stay inside the protected question form."),
   ui("answer.correct", "Correcting an earlier reply requires its exact original request and revision."),
   ui("answer.recommended", "A suggestion is only a draft until the person chooses it."),
+  ui("answer.choose", "Choose an option on the open question. A single choice can send the answer immediately."),
+  ui("answer.inspect", "Inspect opens an option’s picture on this device without submitting an answer."),
+  ui("output.view", "Preview and Source switch views for the open reply or report on this device."),
+  ui("output.expand", "Expand opens a larger view of the selected output on this device."),
+  ui("output.copy", "Copy source writes the selected output to this device’s clipboard."),
   ui("chat.reply", "Select the visible message on the active composer before sending."),
   ui("chat.cite", "Select authorized source material for this outgoing draft."),
   ui("chat.copy", "Clipboard access belongs to the current device."),

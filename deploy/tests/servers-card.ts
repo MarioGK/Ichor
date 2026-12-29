@@ -225,7 +225,7 @@ const makeRented = (id: string, state: NonNullable<Server["rented"]>["state"]): 
   ssh: `ichor@${id}`,
   on: true,
   ...(state === "awake" ? { load: { ...ownStatus, freeGb: 8 } } : {}),
-  rented: { instance: `inst-${id}`, state, made: NOW - 120_000, ...(state === "asleep" ? { idle_since: NOW - 60_000 } : {}) },
+  rented: { instance: `inst-${id}`, state, size: { cpu: 4, memory_gb: 8, disk_gb: 20 }, made: NOW - 120_000, ...(state === "asleep" ? { idle_since: NOW - 60_000 } : {}) },
 })
 const groupRentedUnsorted: Server[] = [
   makeRented("rent-asleep", "asleep"),
@@ -321,10 +321,10 @@ for (const own of [undefined, betaOwn] as const) {
     const card = cardFor(page, id)
     need(!card.includes("sv-machine-divider"), `Rented card ${id} must not own the divider`)
     if (id === "rent-asleep") {
-      need(card.includes("Costs nothing now"), "Asleep rented card must keep its asleep message")
+      need(card.includes("for disk storage") && !card.includes("Costs nothing now"), "Sleep must still show the disk charge")
       need(!card.includes("sv-m-actions") && !/>Remove</.test(card), "Asleep rented card must not gain actions or Remove")
     } else {
-      need(/<button\b[^>]*>[\s\S]*?Pause[\s\S]*?<\/button>/.test(card), `Rented card ${id} must keep Pause action`)
+      need(!/>Pause<|>Use again</.test(card), `Automatic rental ${id} cannot use owned-server controls`)
       need(!card.includes(">Remove<") && !/\bRemove\b/.test(card), `Rented card ${id} must not gain Remove action`)
     }
   }
@@ -357,7 +357,7 @@ for (const own of [undefined, betaOwn] as const) {
   need(positions.every((pos, i) => pos >= 0 && (i === 0 || pos > positions[i - 1]!)), "Rented-only cards must keep rental-state and name order")
   for (const id of ["rent-awake-a", "rent-awake-z", "rent-leaving", "rent-making"]) {
     const card = cardFor(page, id)
-    need(/<button\b[^>]*>[\s\S]*?Pause[\s\S]*?<\/button>/.test(card), `Rented card ${id} must keep Pause action`)
+    need(!/>Pause<|>Use again</.test(card), `Automatic rental ${id} cannot use owned-server controls`)
     need(!/\bRemove\b/.test(card), `Rented card ${id} must not gain Remove action`)
   }
   need(!cardFor(page, "rent-asleep").includes("sv-m-actions"), "Asleep rented card must keep its sleeping state without actions")
@@ -369,7 +369,7 @@ for (const own of [undefined, betaOwn] as const) {
   assertOwnCard(page, own !== undefined)
   assertDivider(page, false)
   need(page.includes("Machines (0)"), "Empty count must stay zero")
-  need(page.includes("No server of your own yet."), "Owner empty message must remain")
+  need(page.includes("No machines yet.") && !page.includes("turn on renting below"), "Offer adding a server without a dead settings link")
   need(!page.includes("Costs nothing now"), "Empty grid must not invent machines")
   const cards = countOf(page, /<article\b[^>]*\bclass="sv-machine machine"/g)
   need(cards === 0, `Empty grid must have no machine cards, got ${cards}`)

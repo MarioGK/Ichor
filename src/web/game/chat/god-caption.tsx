@@ -490,6 +490,7 @@ export function GodCaptionView({ projectId, workspace }: { projectId: string; wo
                     <SigilFrame
                       kind="leader"
                       being={hero.avatar || hero.name}
+                      wearer={hero.id}
                       beingState={beingStateOfTone(tone)}
                       level={hero.level}
                       tone={tone}

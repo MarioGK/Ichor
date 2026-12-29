@@ -16,19 +16,37 @@ const NAME = process.env.ICHOR_RENT_IMAGE || "ichor-tools"
 const text = (file: string) => readFileSync(new URL(`../deploy/rent/${file}`, import.meta.url), "utf8")
 export const timing = { lookMs: 60 * 60_000, dayMs: 24 * 60 * 60_000, againMs: 3 * 60 * 60_000, /** When the recipe itself has changed. */ recipeMs: 20 * 60_000, pollMs: 15_000, longMs: 60 * 60_000, /** After something went wrong. */ restMs: 2 * 60_000, /** After a memory-limit refusal. */ limitRestMs: 15 * 60_000 }
 
-const ARG = /\b([A-Z][A-Z0-9]+)=([\w.-]+)(?=\s)/g
+const ARG = /^ARG\s+((?:[^\n]*\\\r?\n)*[^\n]*)/gm
+const PIN = /\b([A-Z][A-Z0-9]+)=([\w.-]+)(?=\s|$)/g
+const VERSION = /^\d+\.\d+\.\d+[\w.-]*$/
+/** Only the versions that stand in ARG lines, never an ENV or a script assignment. */
+const argText = (from: string) => [...from.matchAll(ARG)].map(m => m[1]!).join(" ")
 let known: Record<string, string> | undefined
 /** The versions as they stand in the recipe. */
-export const pins = () => known ??= Object.fromEntries([...text("Dockerfile").matchAll(ARG)].map(m => [m[1]!, m[2]!]))
+export const pins = () => known ??= Object.fromEntries([...argText(text("Dockerfile")).matchAll(PIN)].map(m => [m[1]!, m[2]!]))
 /** What a machine without the image fetches: fixed versions, so that something new at npm in this very minute breaks nothing. */
-export const npmTools = (bun = pins().BUN) => { const v = pins(); return `t3@${v.T3} @anthropic-ai/claude-code@${v.CLAUDE} @openai/codex@${v.CODEX} @opencode/cli@${v.OPENCODE} bun@${bun}` }
+export function npmTools(bun = pins().BUN) {
+  const v = pins()
+  if (![v.T3, v.CLAUDE, v.CODEX, v.OPENCODE, bun].every(n => n && VERSION.test(n))) throw new Error("Missing or invalid Agent 37 tool versions.")
+  return `t3@${v.T3} @anthropic-ai/claude-code@${v.CLAUDE} @openai/codex@${v.CODEX} @opencode/cli@${v.OPENCODE} bun@${bun}`
+}
+
+/** Send one reviewed script on create, wake and image trial, including to machines made before the manifest existed. */
+export function bootstrap(bun: string) {
+  const source = text("bootstrap.sh")
+  if (source.split("@NPM_TOOLS@").length !== 2) throw new Error("Invalid Agent 37 tool placeholder.")
+  return source.replace("@NPM_TOOLS@", npmTools(bun))
+}
 
 /** The recipe with the versions that our own server has now. What it does not have stays as it is. */
-export const recipe = (now: Record<string, string>, from = text("Dockerfile")) => from.replace(ARG, (all_, name: string) => now[name] ? `${name}=${now[name]}` : all_)
+export const recipe = (now: Record<string, string>, from = text("Dockerfile")) => from.replace(ARG, block => block.replace(PIN, (all_, name: string) => {
+  const next = now[name]
+  return next && VERSION.test(next) ? `${name}=${next}` : all_
+}))
 
 /** On an own server: which versions it has, and all lists of packages in one archive. The recipe comes in with the second run. */
 const VERSIONS = `v() { timeout 15 "$1" --version 2>/dev/null </dev/null | grep -oE '[0-9]+(\\.[0-9]+)+[-.0-9a-z]*' | head -1; }
-for x in T3:t3 CLAUDE:claude CODEX:codex OPENCODE:opencode GH:gh; do n=$(v "\${x#*:}"); [ -z "$n" ] || echo "@v \${x%%:*} $n"; done`
+for x in T3:t3 CLAUDE:claude CODEX:codex OPENCODE:opencode GH:gh BUN:bun; do n=$(v "\${x#*:}"); [ -z "$n" ] || echo "@v \${x%%:*} $n"; done`
 const PACK = `set -e
 w=$(mktemp -d); trap 'rm -rf "$w"' EXIT; mkdir "$w/raw" "$w/out" "$w/out/seed"; cat > "$w/in"
 sed '/^@seed.sh$/,$d' "$w/in" > "$w/out/Dockerfile"; sed '1,/^@seed.sh$/d' "$w/in" > "$w/seed.sh"
@@ -76,29 +94,33 @@ try {
 JS
 w=$(mktemp -d) || exit 1; cd "$w" || exit 1
 ask="Write a file named answer.txt that holds the sum of 17 and 20, only the number. Then say done."
-a() { local name=$1 s=$(date +%s); shift; mkdir "$w/$name"; cd "$w/$name"; git init -q .; timeout -k 3 90 "$@" >out 2>&1 </dev/null
-  if [ "$?" = 0 ] && [ -f answer.txt ] && [ "$(cat answer.txt)" = 37 ]; then printf 'Agent: %s\\t%s s\\tok\\n' "$name" "$(( $(date +%s) - s ))"; else printf 'Agent: %s\\t\\t%s\\n' "$name" "did not do its small task: $(tail -1 out | tr -d '\\t' | cut -c1-100)"; fi; }
+a() { local name=$1 s=$(date +%s); shift; mkdir "$w/$name"; cd "$w/$name"; git init -q .; timeout -k 3 90 "$@" >/dev/null 2>&1 </dev/null
+  local status=$?
+  if [ "$status" = 0 ] && [ -f answer.txt ] && [ "$(cat answer.txt)" = 37 ]; then printf 'Agent: %s\\t%s s\\tok\\n' "$name" "$(( $(date +%s) - s ))"; else printf 'Agent: %s\\t\\tNo verified answer (exit %s)\\n' "$name" "$status"; fi; }
 ( a "Claude Code" claude -p "$ask" --model claude-haiku-5-5 --permission-mode acceptEdits ) >1 & ( a Codex codex exec --skip-git-repo-check -m gpt-6.3-astra -c model_reasoning_effort=medium -s workspace-write "$ask" ) >4 & ( a "Flash (OpenCode Go)" opencode run -m cliproxy/opencode-go/deepseek-v4.1-flash "$ask" ) >2 & wait
 cat 1 4 2; rm -rf "$w"`
-export const testScript = () => `(\n${text("test.sh")}\n)\n${AGENTS}`
+export const testScript = () => `(\nunset ICHOR_MODEL_KEY ANTHROPIC_AUTH_TOKEN\n${text("test.sh")}\n)\n${AGENTS}`
 /** Since 26 December 2026 nearly all work is done by Codex, so an image without it is of no use. */
 const MUST = "Agent: Codex"
-const required = ["T3 Code", "Claude Code", "OpenCode", "Codex", "Git", "Node", "Bun", "Browser (Chromium)", "Picture of a page", "CLIProxy", MUST]
+const required = ["T3 Code", "Claude Code", "OpenCode", "Codex", "Git", "Node", "Bun", "Browser (Chromium)", "Browser (WebKit)", "Picture of a page", "Font", "CLIProxy", MUST]
 /** What must work before an image is used. Another model that is away for a while does not make the image bad. */
-export const passes = (t: Tool[]) => t.length > 30 && t.every(x => !x.why || (x.name.startsWith("Agent: ") && x.name !== MUST)) && required.every(name => t.some(x => x.name === name))
+export const passes = (t: Tool[]) => new Set(t.map(x => x.name)).size > 30 && t.every(x => !x.why || (x.name.startsWith("Agent: ") && x.name !== MUST)) && required.every(name => t.some(x => x.name === name))
 
 let working = false
 const looked = new Map<string, number>(), lastError = new Map<string, string>()
 const isMemoryLimit = (msg: string) => /GB of memory awake at once|GB are awake already/i.test(msg)
+/** Everything that decides whether the image and its test are still the ones we tried. */
+const recipeMark = () => createHash("sha256").update(text("Dockerfile")).update("\0").update(text("seed.sh")).update("\0").update(text("bootstrap.sh")).update("\0").update(testScript()).digest("hex").slice(0, 24)
 /** One look, for each account. `trial` starts a machine from this image, tests it and gives it back. */
 export function imageTick(now: number, keys: a37.KeyId[], trial: (k: a37.KeyId, template: string) => Promise<Tool[]>) {
   if (working) return
+  const mine = recipeMark()
   for (const k of keys) {
-    const x = imageOf(k), wait = x.building ? timing.pollMs : x.use ? timing.lookMs : 60_000
+    const x = imageOf(k), wait = x.building ? timing.pollMs : x.use ? (x.recipe !== mine ? timing.recipeMs : timing.lookMs) : 60_000
     if (now - (looked.get(id(k)) ?? 0) < wait) continue
     looked.set(id(k), now)
     working = true
-    void one(k, x, now, trial).then(() => {
+    void one(k, x, now, trial, mine).then(() => {
       lastError.delete(id(k))
     }).catch(e => {
       const msg = e instanceof Error ? e.message : String(e)
@@ -111,21 +133,31 @@ export function imageTick(now: number, keys: a37.KeyId[], trial: (k: a37.KeyId, 
     return
   }
 }
-async function one(k: a37.KeyId, x: RentImage, now: number, trial: (k: a37.KeyId, template: string) => Promise<Tool[]>) {
+async function one(k: a37.KeyId, x: RentImage, now: number, trial: (k: a37.KeyId, template: string) => Promise<Tool[]>, mine: string) {
+  const why = (tools: Tool[]) => `Its test failed: ${tools.filter(t => t.why).map(t => `${t.name} ${t.why}`).join(", ").slice(0, 300) || "it said nothing"}`
   if (x.building) {
-    const b = await a37.buildState(k, x.building.id), { mark } = x.building
-    if (b.status === "failed" || (b.status !== "succeeded" && now - x.building.at > timing.longMs)) return keep(k, { building: undefined, bad: { at: now, mark, why: `It could not be built: ${b.error?.message ?? "it took too long"}` } })
-    if (b.status !== "succeeded" || !b.template) return
+    const { mark, id: build, at } = x.building
+    const stop = (why: string) => keep(k, { building: undefined, bad: { at: now, mark, why } })
+    const b = await a37.buildState(k, build).catch(e => {
+      if (now - at > timing.longMs) stop("The image build could not be confirmed in time.")
+      throw e
+    })
+    if (b?.id === build && b.status === "failed") return stop("Agent 37 could not build the image.")
+    // In particular, a succeeded response without a usable revision must not keep this account polling forever.
+    if (b?.id !== build || b.status !== "succeeded" || b.template?.name !== NAME ||
+        !Number.isSafeInteger(b.template.revision) || b.template.revision < 1) {
+      if (now - at > timing.longMs) stop("Agent 37 did not confirm the image and revision in time.")
+      return
+    }
     const use = `${b.template.name}@${b.template.revision}`
     let tools: Tool[]
     // A machine that did not come at all says nothing about the image. It is tried again at the next look.
     try { tools = await trial(k, use) } catch (e) { if (now - x.building.at > 6 * timing.longMs) keep(k, { building: undefined, bad: { at: now, mark, why: `It could not be tested: ${e instanceof Error ? e.message : e}` } }); throw e }
-    if (!passes(tools)) return keep(k, { building: undefined, bad: { at: now, mark, why: `Its test failed: ${tools.filter(t => t.why).map(t => `${t.name} ${t.why}`).join(", ").slice(0, 300) || "it said nothing"}` } })
+    if (!passes(tools)) return keep(k, { building: undefined, bad: { at: now, mark, why: why(tools) } })
     return keep(k, { use, mark, at: now, tested: now, tools, building: undefined, bad: undefined })
   }
   // Every day the one in use shows that it still works.
   if (x.use && now - (x.tested ?? 0) > timing.dayMs) { const tools = await trial(k, x.use); return keep(k, { tested: now, tools }) }
-  const mine = createHash("sha256").update(text("Dockerfile")).update(text("seed.sh")).digest("hex").slice(0, 24)
   if (x.tried && now - x.tried < (x.recipe !== mine ? timing.recipeMs : x.use ? timing.dayMs : timing.againMs)) return
   const own = all("server").filter(s => s.on && !s.rented && worker(s) && s.load?.online).sort((a, b) => (a.load?.load1 ?? 0) / (a.load?.cores ?? 1) - (b.load?.load1 ?? 0) / (b.load?.cores ?? 1))[0]
   // Right after a start nothing is measured yet. It looks again soon and not in an hour, or a day with many releases would never have a new image.
@@ -134,7 +166,15 @@ async function one(k: a37.KeyId, x: RentImage, now: number, trial: (k: a37.KeyId
   const ids = all("project").filter(p => !p.archived && /^[\w./-]+$/.test(p.branch)).map(p => `${p.id}:${p.branch}`).sort().join(" ")
   const r = await run(own, PACK, { IDS: ids }, `${recipe(have)}\n@seed.sh\n${text("seed.sh")}`, 120_000), mark = /^@mark (\w+)$/m.exec(r.out)?.[1], tgz = /^@tgz (\S+)$/m.exec(r.out)?.[1]
   if (!r.ok || !mark || !tgz) throw new Error(`its parts could not be brought together on ${own.id}. ${r.err}`)
-  if (mark === x.mark || mark === x.bad?.mark) return x.recipe === mine ? undefined : keep(k, { recipe: mine })
+  if (mark === x.mark || mark === x.bad?.mark) {
+    // A changed test must run on the image already in use before it stays trusted.
+    if (mark === x.mark && x.use && x.recipe !== mine) {
+      const tools = await trial(k, x.use)
+      if (!passes(tools)) return keep(k, { tried: now, recipe: mine, use: undefined, mark: undefined, bad: { at: now, mark, why: why(tools) } })
+      return keep(k, { tried: now, recipe: mine, tested: now, tools, ...(x.bad?.mark === mark ? { bad: undefined } : {}) })
+    }
+    return x.recipe === mine ? undefined : keep(k, { recipe: mine })
+  }
   keep(k, { tried: now, recipe: mine })
   keep(k, { building: { id: await a37.build(k, NAME, Buffer.from(tgz, "base64"), `Tools for rented machines, made by Ichor. ${createHash("sha256").update(mark).digest("hex").slice(0, 8)}`), mark, at: now } })
 }

@@ -1,6 +1,7 @@
 // Keep the ordinary God queue independent of registry initialization. The
 // action domain itself imports shared chat, including prompt construction.
 import { policyCandidate } from "./admin-policy-intent.ts"
+import { voiceAddition } from "../voice-vocabulary.ts"
 
 const coding = /^(?:(?:can|could|would) you (?:please )?)?(?:build|implement|fix|redesign|test|write|create (?:a )?quest|remind|schedule|reschedule|(?:add|edit|update|move|drop) (?:a |the |my )?to-?do)\b/i
 const productDefault = /\b(?:by default|opt[- ]?out|opt[- ]?in)\b/i
@@ -14,6 +15,7 @@ export function adminCandidate(text: string) {
   if (productDefault.test(s) && !/\b(?:setting|order|move|control)\.[\w.-]+/i.test(s) &&
     !/^(?:show|inspect|explain|find|compare|what|how)\b/i.test(s)) return false
   if (existingControl.test(s)) return true
+  if (voiceAddition.test(s.replace(/[.!]$/, "")) || /\b(?:voice|dictation)\b/i.test(s) && mixedRequest(s)) return true
   if (coding.test(s) && !mixedRequest(s)) return false
   if (policyCandidate(text)) return true
   if (/\b(?:to-?dos?|schedules?|remind(?:ers?)?|routines?)\b/i.test(s) && !/\b(?:order|setting)\./.test(s) &&
@@ -30,7 +32,7 @@ const change = /^(?:set|change|turn|enable|disable|mute|unmute|switch|rename|pau
 export function mixedRequest(text: string) {
   const parts = text.trim().replace(/^please\s+/i, "").split(join)
   return parts.length > 1 && parts.some(part => work.test(part)) &&
-    parts.some(part => change.test(part) && (topic.test(part) || typedTopic.test(part)))
+    parts.some(part => voiceAddition.test(part.trim()) || change.test(part) && (topic.test(part) || typedTopic.test(part)))
 }
 
 // A proposal needs a single, unambiguous subject in the current message.

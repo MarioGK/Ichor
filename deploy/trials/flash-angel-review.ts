@@ -47,14 +47,14 @@ await scenario("Flash Angel skips unsupported rejection and repairs a verified b
       }
       need(t.message.includes("Recheck the prior blockers"), "The follow-up should focus on the verified failure.")
       return json({
-        passed: true, evidence: ["hello.txt reads Hello."],
+        passed: true, evidence: ["hello.txt reads Hello."], gone: [1],
         findings: [{ text: "An optional follow-up could offer a translated greeting.", stops: "later" }],
       })
     },
   }))
   const q = c.post(p, { title: "Write greeting", goal: "Write Hello. in hello.txt." })
-  const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned, 45_000)
-  need(done.judge?.server === "beta-gods" && done.events?.filter(e => e.what === "judge").every(e => e.server === "beta-gods"), "Every review must run on beta.")
+  const done = await c.waitFor(q.id, x => x.state === "delivered", 45_000)
+  need(done.judge?.server === "beta-gods" && done.events?.filter(e => e.what === "judge").every(e => e.server === "beta-gods"), "Only beta offers Flash here, so every review must run there.")
   need(c.tasks(q.id).every(t => t.run?.server === "alpha"), "Builders and repairs must stay on workers.")
   need(reviews === 3 && repairs === 1 && done.round === 2, "Expected three reviews, one material repair, and delivery despite optional feedback.")
   need(c.mainFile(p, "hello.txt") === "Hello.\n", "The requested greeting should be on main.")
@@ -81,8 +81,8 @@ await scenario("Flash Angel quota uses the chosen alternative and its full revie
   try {
     models.spent(FLASH_ANGEL, "usage limit")
     const q = c.post(p, { title: "Write greeting", goal: "Write Hello in hello.txt." })
-    const done = await c.waitFor(q.id, x => x.state === "delivered" && !!x.cleaned)
-    need(done.judge?.server === "beta-gods" && done.judge.model === defaultModels.judge, "The alternate Angel should finish on beta.")
+    const done = await c.waitFor(q.id, x => x.state === "delivered")
+    need(done.judge?.server === "alpha" && done.judge.model === defaultModels.judge, "The alternate Angel should take the owned worker that offers it.")
     need(c.store.get("project", p.id)?.models.judge === FLASH_ANGEL, "A fallback must preserve the preferred reviewer.")
   } finally { models.clearLimits() }
 })

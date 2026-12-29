@@ -9,7 +9,7 @@ function routineEvidence() {
   return JSON.stringify(all("routine").flatMap(r => {
     const personal = r.threads?.filter(item => item.own).map(item => item.thread)
     if (!r.run && !r.pendingThread && !personal?.length && r.kind === "threads") return []
-    const run = r.run && [r.run.thread, r.run.server, r.run.branch, !!r.run.ended]
+    const run = r.run && [r.run.thread, r.run.server, r.run.branch, r.run.repo, !!r.run.ended]
     return [[r.id, r.kind, r.state, r.project, run, r.pendingThread?.thread, personal]]
   }))
 }

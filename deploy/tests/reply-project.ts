@@ -171,6 +171,12 @@ q.setQuestionPartDrafts(south, { 1: "South title" })
 assert.match(render(owner, a, northAsk), /North title/)
 assert.match(render(owner, b, southAsk), /South title/)
 assert.doesNotMatch(render(member, a, northAsk), /North title/)
+// Imported records can reuse a provider's question ID. Neither memory nor
+// session fallback may follow it to another quest or workspace.
+for (const other of [b, { ...b, project: a.project }]) {
+  const parallel = render(owner, other, northAsk)
+  assert.doesNotMatch(parallel, /North title|Legacy answer|aria-pressed="true"/)
+}
 assert.match(render(owner, a, northAsk), /North title/)
 q.setQuestionDraft(readerKey("hazel", member), secret)
 beginAnswer(north, {} as HTMLElement)
@@ -186,6 +192,29 @@ assert.equal(q.getQuestionDraft(readerKey("hazel", member)), "")
 assert.equal(q.getQuestionDraft(south), "South answer")
 assert.ok(!session.values().includes(secret))
 endAnswer(north)
+
+// A tab can have session storage while durable writes fail. Simulate
+// reopening its two questions in the reverse order, then clearing one.
+const { scopedLocalKey } = await import("../../src/web/question-draft-scope.ts")
+const scope = (quest: typeof a) => q.scopedQuestionDraftKey("shared", owner, quest.project, quest.id)
+const homeKey = scope(a), awayKey = scope(b)
+const writeLocal = local.setItem
+try {
+  local.setItem = () => { throw Error("Quota exceeded") }
+  q.setStoredPicks(homeKey, { 0: ["Print"] })
+  q.setStoredPicks(awayKey, { 0: ["Digital"] })
+  scopedLocalKey.clear()
+  assert.equal(scope(b), awayKey)
+  assert.equal(scope(a), homeKey)
+  q.clearQuestionDraft(homeKey)
+  scopedLocalKey.clear()
+  assert.equal(scope(b), awayKey, "The remaining session-only picks must stay reachable")
+  assert.deepEqual(q.getStoredPicks(scope(b)), { 0: ["Digital"] })
+  assert.deepEqual(q.getStoredPicks(scope(a)), {})
+  q.clearQuestionDraft(awayKey)
+} finally {
+  local.setItem = writeLocal
+}
 
 const { messageProgress } = await import("../../src/web/game/chat/message-progress.ts")
 const note: Message = { id: "elm", project: a.project, by: owner, from: "you", text: "North", at: 1,

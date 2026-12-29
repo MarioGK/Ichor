@@ -244,8 +244,13 @@ async function verifyPlantedFaults() {
       .fresh { position:absolute; left:25%; width:50%; bottom:8px; height:${blocked ? 88 : 44}px; pointer-events:auto }
     </style><div class="chat"><button>Open message</button><button class="last">Last</button></div>
     <div class="fresh-controls"><button class="fresh"><span>To the end</span></button></div>`
+  const overview = (content: string) =>
+    `<!doctype html><div class="app" data-page="agents-overview" data-view="page">${content}</div>`
   const fixtures: Record<string, string> = {
     ...layoutFixtures(),
+    agentsShell: overview("<main></main>"),
+    agentsLoading: overview('<div class="ao-page"><div role="status">Loading snapshot…</div></div>'),
+    agentsLoaded: overview('<div class="ao-page"><div class="ao-status-grid"><button class="ao-status-card">Running 0</button></div></div>'),
     shortChat: shortChat(false),
     blockedChat: shortChat(true),
     nestedForm: nestedForm(false),
@@ -339,7 +344,11 @@ async function verifyPlantedFaults() {
       const layoutCount = await verifyLayouts(page, baseUrl)
 
       // Verify waitExprForRoute rejects loading/empty-before-load states and accepts loaded states in a real browser.
+      const agentsWait = waitExprForRoute({ name: "agents-overview", page: "agents-overview", view: "page" })
       const waitChecks: { path: string; expr: string; expect: boolean; label: string }[] = [
+        { path: "agentsShell", expr: agentsWait, expect: false, label: "Agents before its page loads" },
+        { path: "agentsLoading", expr: agentsWait, expect: false, label: "Agents before its snapshot loads" },
+        { path: "agentsLoaded", expr: agentsWait, expect: true, label: "Agents with activity totals, including zero" },
         { path: "folderLoading", expr: waitExprForRoute({ name: "folder", page: "folder", view: "page" }), expect: false, label: "folder while loading" },
         { path: "folderEmptyLoaded", expr: waitExprForRoute({ name: "folder", page: "folder", view: "page" }), expect: false, label: "folder-empty when files expected" },
         { path: "folderLoaded", expr: waitExprForRoute({ name: "folder", page: "folder", view: "page" }), expect: true, label: "folder after .folder-group loads" },

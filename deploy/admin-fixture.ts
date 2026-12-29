@@ -18,6 +18,8 @@ export async function adminFixture(id = "") {
   Object.defineProperty(globalThis, "fetch", { configurable: true, writable: true,
     value: async () => { throw Error("External requests are disabled in the administration fixture") } })
   const base = await capabilityFixture()
+  // Include the owner's conditional Voice writer in full administration catalogs.
+  process.env.SPEECH = JSON.stringify({ url: "http://127.0.0.1:1" })
   const { store, owner } = base
   const { get, save, newId } = store
   const { defaults } = await import("../src/rent-sizes.ts")

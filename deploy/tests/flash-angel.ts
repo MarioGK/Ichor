@@ -70,11 +70,12 @@ try {
     })
   }
   const server = placeFlashAngel(p, "quest")
-  assert.ok("id" in server && server.id === "beta-gods")
+  assert.ok("id" in server && server.id === "verified", "An owned worker with room comes before beta")
   const restricted = placeFlashAngel({ ...p, rule: "only", servers: ["verified"] }, "quest")
-  assert.ok("id" in restricted && restricted.id === "beta-gods")
+  assert.ok("id" in restricted && restricted.id === "verified")
   save("server", { id: "beta-gods", only: "gods", on: false, ssh: null, load })
-  const unavailable = placeFlashAngel({ ...p, rule: "but", servers: ["verified"] }, "quest")
+  const closed = save("project", { ...p, rule: "only", servers: ["full"] })
+  const unavailable = placeFlashAngel(closed, "quest")
   assert.ok("wait" in unavailable && unavailable.cause === "room" && !unavailable.owner)
   save("server", { id: "beta-gods", only: "gods", on: true, ssh: null, load: { ...load, freeGb: 0 } })
   const quest = save("quest", { id: "quest", project: p.id, n: 1, title: "Review", goal: "Review", state: "judging", round: 1, at: now })
@@ -84,9 +85,10 @@ try {
     title: "Flash verification", base: "origin/main", branch: "verify",
     message: () => { throw Error("No Angel should start when Flash has no room") },
   })
+  save("project", p)
   assert.ok("wait" in outcome && outcome.cause === "room" && !outcome.owner)
   assert.deepEqual(wanting().projects, [])
-  console.log("Flash Angels use only beta-gods and wait when disabled or full. No rental requested.")
+  console.log("Flash Angels take an owned worker first, then beta, and wait when all are disabled or full. No rental requested.")
   assert.equal(FLASH_ANGEL, "opencode/cliproxy/opencode-go/deepseek-v4.1-flash")
   assert.ok(isFlash(FLASH_ANGEL + ":low") && isFlash("opencode/opencode-go/deepseek-v4.1-flash"))
   assert.ok(!isFlash(other) && !isFlash(FLASH_ANGEL + "-fast"))

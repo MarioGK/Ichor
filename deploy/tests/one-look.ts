@@ -64,6 +64,7 @@ for (const name of required) {
   if (!values.get(name)?.value) errors.push(`${TOKENS}:${line(source, root.index)} missing --${name} in :root`)
 }
 
+let contrastPairs = 0
 function contrast(ink: string, ground: string) {
   const a = values.get(ink)
   const b = values.get(ground)
@@ -71,19 +72,27 @@ function contrast(ink: string, ground: string) {
   const pair = `${TOKENS}:${a.line} --${ink} on --${ground} (line ${b.line})`
   try {
     const score = ratio(a.value, b.value)
+    contrastPairs++
     if (score < 4.5) errors.push(`${pair} is ${score.toFixed(3)}:1, needs 4.5:1`)
   } catch (error) {
     errors.push(`${pair} ${error}`)
   }
 }
 
-for (const ink of ["text", "text-2", "dim"]) {
-  for (const ground of ["ground", "plate", "plate-2"]) contrast(ink, ground)
+if (values.get("ground")?.value !== "#000000") errors.push("OLED ground must be black")
+for (const name of ["blood", "live", "bright", "blood-bright"]) {
+  const hex = values.get(name)?.value ?? ""
+  const [r, g, b] = hex.slice(1).match(/../g)?.map(c => parseInt(c, 16)) ?? []
+  if (r === undefined || g === undefined || b === undefined || r < 180 || Math.max(g, b) > r / 2 || Math.abs(b - g) > 20) {
+    errors.push(`--${name} must stay crimson red (${hex})`)
+  }
+}
+for (const ink of ["text", "text-2", "dim", "blood-bright", "bright"]) {
+  for (const ground of ["ground", "plate", "plate-2", "raise", "blood-soft", "mine"]) contrast(ink, ground)
 }
 contrast("gold", "gold-soft")
 contrast("gold-ink", "gold")
 contrast("text", "blood")
-contrast("blood-bright", "plate")
 contrast("bad-bright", "bad-soft")
 contrast("done-ink", "done-soft")
 
@@ -192,4 +201,4 @@ const { serviceWorkerSource, recoveryStyle } = await import("../../src/recovery-
 if (!serviceWorkerSource().includes(recoveryStyle) || !recoveryStyle.includes(await Bun.file(TOKENS).text())) {
   throw new Error("src/web/sw.js:1 offline recovery must embed the War Table tokens")
 }
-console.log(`War Table covers all ${MOVED.length} web stylesheets and shared parts. All 15 contrast pairs meet 4.5:1.`)
+console.log(`War Table covers all ${MOVED.length} web stylesheets and shared parts. All ${contrastPairs} contrast pairs meet 4.5:1.`)

@@ -3,8 +3,12 @@
  */
 
 import type { BeingPack } from "../types.ts"
+import burgon from "../portraits/burgon.png" with { type: "dataurl" }
+import reeve from "../portraits/reeve.png" with { type: "dataurl" }
+import zanni from "../portraits/zanni.png" with { type: "dataurl" }
 
 export const PACK_P9: BeingPack = {
+  portraits: { burgon, reeve, zanni },
   specs: [
     {"id":"burgon","name":"Burgon","archetype":"Cheek-Wing Burgonet","world":"knights-wardens","group":"human","finish":"silver","mood":"wise","role":"smith","pack":"p9","line":"High combed Renaissance helm with hinged winged cheek-guards; tempers open designs into battle steel."},
     {"id":"reeve","name":"Reeve","archetype":"Iron-Collar Headsman","world":"knights-wardens","group":"human","finish":"crimson","mood":"grim","role":"warden","pack":"p9","line":"Swept executioner cowl-tail and flaring iron gorget over fierce slanted eyes; ends broken releases with one stroke."},

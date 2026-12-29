@@ -11,6 +11,7 @@ import { escalateStuckRepair, openInvestigation, repairBlocked, reviewStuckRepai
 import { reopenQuest, type Kept } from "../quests.ts"
 import { matchesReconnect, reconnect, reconnectWait } from "../recovery.ts"
 import { hide } from "../secret.ts"
+import { slowTiming } from "../slow.ts"
 import { inferStuckCause } from "../status.ts"
 import { all, automationPaused, get, manualOnly, save } from "../store.ts"
 import type { Message, Project, Quest, QuestHelp, QuestHelpCase } from "../types.ts"
@@ -27,6 +28,7 @@ import {
   fixChatId,
   nextWakeN,
   hasTwiceStepMovedOn,
+  lookAgain,
   matchesWake,
   oneLine,
   ownsWake,
@@ -141,11 +143,13 @@ export function fallbackAsk(questId: string, wakeN: number) {
     const line = cutWord(
       hCase.what === "twice"
         ? `Quest ${q.n}: the God could not find out why the agent stopped (${stepSubject(q, hCase)}), so it goes on.`
-        : `Quest ${q.n}: the God could not find out why ${stepSubject(q, hCase)} takes so long, so it goes on.`,
+        : q.help.blocked?.n === wakeN && !note?.missed
+          ? `Quest ${q.n}: the God could not look at ${stepSubject(q, hCase)} yet. It goes on and is looked at again later.`
+          : `Quest ${q.n}: the God could not find out why ${stepSubject(q, hCase)} takes so long, so it goes on.`,
       FIX_LINE_MAX,
     )
     saveFixChat(p, q, wakeN, line, false)
-    save("quest", { ...q, help: clearedCaseHelp(q.help) })
+    save("quest", { ...q, ...lookAgain(q, hCase, slowTiming.missedLookMs), help: clearedCaseHelp(q.help) })
     closeWakeNote(wakeNoteId(q.id, wakeN), q.id, "dropped", "God gave no usable answer")
     return
   }

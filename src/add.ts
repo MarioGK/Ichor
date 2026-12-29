@@ -17,6 +17,7 @@ import {
 import { installations, known, reposOf, tokenFor } from "./github.ts"
 import { hide, looksSecret } from "./secret.ts"
 import { run } from "./servers.ts"
+import { shownProjects } from "./project-trash.ts"
 import { all, get, newId, save, secret } from "./store.ts"
 import { repoKey } from "./suggest.ts"
 import type { Project, Server } from "./types.ts"
@@ -675,7 +676,8 @@ async function lsRemote(server: Server, url: string, timeoutMs: number): Promise
 function existingFor(url: string): Project | undefined {
   const key = repoKey(url)
   if (!key) return
-  const matches = all("project").filter(p => repoKey(p.url) === key)
+  // A deleted one is out of the way: the repository can be added anew.
+  const matches = shownProjects().filter(p => repoKey(p.url) === key)
   return matches.find(p => !p.archived) ?? matches[0]
 }
 

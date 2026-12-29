@@ -3,7 +3,7 @@
  * Heavy sigil packs (catalogue/quest/subjects, relics, world scenes/angels) are lazy-loaded
  * on first mount of a frame that actually needs them.
  */
-import { useEffect, useMemo, useState } from "react"
+import { memo, useEffect, useMemo, useState } from "react"
 import { svgUrl, useBeing, useSubject } from "../art.tsx"
 import { frames, type FrameKind } from "../../frames.ts"
 import { sigil as sigilByNumber, vacant as vacantSigil } from "../../sigils.ts"
@@ -30,12 +30,11 @@ export const svgToDataUrl = svgUrl
 
 // Filtering a board unmounts whole rows. Reuse their finished drawings on remount.
 const drawings = new Map<string, string>()
-function drawn(inputs: readonly unknown[], render: () => string) {
-  const key = JSON.stringify(inputs)
+function drawn(key: string, render: () => string) {
   const hit = drawings.get(key)
   if (hit) return hit
   const url = svgToDataUrl(render())
-  if (drawings.size >= 128) drawings.delete(drawings.keys().next().value!)
+  if (drawings.size >= 192) drawings.delete(drawings.keys().next().value!)
   drawings.set(key, url)
   return url
 }
@@ -102,6 +101,23 @@ export type GlyphName =
   | StepName
   | ClassCrestName
 
+const glyphUrls = new Map<string, string>()
+function glyphUrl(name: GlyphName, theme: "dark" | "light", active: boolean, size: number): string {
+  const key = `${name}|${theme}|${active ? 1 : 0}|${size}`
+  const hit = glyphUrls.get(key)
+  if (hit) return hit
+  let svg: string
+  if (UI_ICON_SET.has(name)) svg = uiIcon(name as UiIconName, { tone: theme, active, size })
+  else if (QUEST_STATE_SET.has(name)) svg = questState(name as QuestStateName, { tone: theme, active, size })
+  else if (STEP_SET.has(name)) svg = stepEmblem(name as StepName, { tone: theme, active, size })
+  else if (CREST_SET.has(name)) svg = classCrest(name as ClassCrestName, { tone: theme, active, size })
+  else svg = uiIcon("empty", { tone: theme, active, size })
+  const url = svgToDataUrl(svg)
+  if (glyphUrls.size >= 160) glyphUrls.delete(glyphUrls.keys().next().value!)
+  glyphUrls.set(key, url)
+  return url
+}
+
 export function Glyph({
   name,
   size = 15,
@@ -114,26 +130,8 @@ export function Glyph({
   className?: string
 }) {
   const theme = useThemeMode()
-
-  if (UI_ICON_SET.has(name)) {
-    const svg = uiIcon(name as UiIconName, { tone: theme, active, size })
-    return <img className={`gk-art-img${className ? ` ${className}` : ""}`} src={svgToDataUrl(svg)} width={size} height={size} alt="" aria-hidden="true" draggable={false} />
-  }
-  if (QUEST_STATE_SET.has(name)) {
-    const svg = questState(name as QuestStateName, { tone: theme, active, size })
-    return <img className={`gk-art-img${className ? ` ${className}` : ""}`} src={svgToDataUrl(svg)} width={size} height={size} alt="" aria-hidden="true" draggable={false} />
-  }
-  if (STEP_SET.has(name)) {
-    const svg = stepEmblem(name as StepName, { tone: theme, active, size })
-    return <img className={`gk-art-img${className ? ` ${className}` : ""}`} src={svgToDataUrl(svg)} width={size} height={size} alt="" aria-hidden="true" draggable={false} />
-  }
-  if (CREST_SET.has(name)) {
-    const svg = classCrest(name as ClassCrestName, { tone: theme, active, size })
-    return <img className={`gk-art-img${className ? ` ${className}` : ""}`} src={svgToDataUrl(svg)} width={size} height={size} alt="" aria-hidden="true" draggable={false} />
-  }
-
-  const svg = uiIcon("empty", { tone: theme, active, size })
-  return <img className={`gk-art-img${className ? ` ${className}` : ""}`} src={svgToDataUrl(svg)} width={size} height={size} alt="" aria-hidden="true" draggable={false} />
+  const src = glyphUrl(name, theme, active, size)
+  return <img className={`gk-art-img${className ? ` ${className}` : ""}`} src={src} width={size} height={size} alt="" aria-hidden="true" draggable={false} />
 }
 
 export type SigilBaseRole =
@@ -183,7 +181,7 @@ const FRAME_STROKES: Record<Tone, string> = {
   bad: "var(--bad-bright)",
 }
 
-export function SigilFrameView({
+export const SigilFrameView = memo(function SigilFrameView({
   wearer,
   sigil,
   src,
@@ -198,7 +196,7 @@ export function SigilFrameView({
   quest,
   being,
   beingState,
-  judgeState = "fighting",
+  judgeState = tone === "done" ? "beaten" : "fighting",
   relic: relicProp,
   emptyKind = "no-quests",
   glow,
@@ -206,15 +204,16 @@ export function SigilFrameView({
   const theme = useThemeMode()
   const needsQuest = kind === "quest" && !src && !vacant
   const needsRelic = kind === "relic" && !src && !vacant
-  const needsWorld = (kind === "angel" || kind === "empty") && !src && !vacant
+  const isAngel = kind === "angel" || kind === "judge"
+  const needsWorld = (isAngel || kind === "empty") && !src && !vacant
 
   const qPack = useLazyPack(questPack, needsQuest)
   const rPack = useLazyPack(relicsPack, needsRelic)
   const wPack = useLazyPack(worldPack, needsWorld)
 
-  const isBeingKind = !src && !vacant && (kind === "leader" || kind === "builder" || kind === "checker" || kind === "judge")
+  const isBeingKind = !src && !vacant && (kind === "leader" || kind === "builder" || kind === "checker" || kind === "ichor")
   const beingInput = isBeingKind
-    ? (being ?? (sigil !== undefined ? Math.max(1, sigil) : kind === "judge" ? "vesper" : "sable"))
+    ? (being ?? (sigil !== undefined ? Math.max(1, sigil) : kind === "ichor" ? "Ichor" : "sable"))
     : undefined
   const beingCanonicalId = beingInput !== undefined ? resolveBeingId(beingInput) : undefined
   const beingReady = useBeing(beingCanonicalId)
@@ -229,7 +228,7 @@ export function SigilFrameView({
     if (src || vacant) return null
     if (needsQuest) {
       if (!qPack || !spec || !subjectReady) return { url: "", w: size, h: size }
-      const url = drawn(["quest", spec.subject, spec.act, spec.ground, spec.state, theme, size],
+      const url = drawn(`q|${spec.subject}|${spec.act}|${spec.ground}|${spec.state}|${theme}|${size}`,
         () => qPack.questSigil(spec.subject, spec.act, spec.ground, spec.state, { theme, size }))
       return { url, w: size, h: size, isLive: spec.state === "live" }
     }
@@ -238,20 +237,18 @@ export function SigilFrameView({
         beingState ??
         (tone === "done"
           ? "won"
-          : kind === "judge" && active
-            ? "fighting"
-            : active || tone === "run"
-              ? "working"
-              : "resting")
+          : active || tone === "run"
+            ? "working"
+            : "resting")
       const render = () => beingSvg(beingCanonicalId, level ?? 1, st, { wearer, theme, size })
-      const url = beingReady ? drawn(["being", beingCanonicalId, level ?? 1, st, wearer, theme, size], render) : svgToDataUrl(render())
+      const url = beingReady ? drawn(`b|${beingCanonicalId}|${level ?? 1}|${st}|${wearer ?? ""}|${theme}|${size}`, render) : svgToDataUrl(render())
       return { url, w: size, h: size, isLive: st === "won" }
     }
     if (kind === "workspace") {
       const svg = extendedUiIcon("workspace", { tone: theme, size })
       return { url: svgToDataUrl(svg), w: size, h: size, isLive: tone === "done" }
     }
-    if (needsWorld && kind === "angel") {
+    if (needsWorld && isAngel) {
       if (!wPack) return { url: "", w: size, h: size }
       const svg = size >= 96
         ? wPack.angel256(judgeState, { tone: theme, active: judgeState !== "waiting", size })
@@ -276,7 +273,7 @@ export function SigilFrameView({
       return { url: svgToDataUrl(svg), w, h: size }
     }
     return null
-  }, [needsQuest, qPack, needsRelic, rPack, needsWorld, wPack, beingReady, wearer, spec, subjectReady, src, vacant, kind, isBeingKind, beingCanonicalId, tone, theme, size, beingState, active, level, judgeState, relicProp, emptyKind])
+  }, [needsQuest, qPack, needsRelic, rPack, needsWorld, wPack, beingReady, wearer, spec, subjectReady, src, vacant, kind, isBeingKind, isAngel, beingCanonicalId, tone, theme, size, beingState, active, level, judgeState, relicProp, emptyKind])
 
   const litGlow = glow ?? (art?.isLive || tone === "done")
 
@@ -292,7 +289,7 @@ export function SigilFrameView({
         style={{ width: art.w, height: art.h }}
       >
         {art.url && <img className="gk-art-img" src={art.url} width={art.w} height={art.h} alt="" aria-hidden="true" draggable={false} />}
-        {level !== undefined && kind !== "leader" && kind !== "builder" && kind !== "checker" && kind !== "judge" && (
+        {level !== undefined && !isBeingKind && !isAngel && (
           <span className="gk-sigil-lv" aria-hidden="true">{level}</span>
         )}
       </span>
@@ -326,4 +323,4 @@ export function SigilFrameView({
       {level !== undefined && <span className="gk-sigil-lv" aria-hidden="true">{level}</span>}
     </span>
   )
-}
+})

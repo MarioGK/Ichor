@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { liveProof } from "../../src/live-proof.ts"
 import type { Quest, Run, Task } from "../../src/types.ts"
 import { captionParts } from "../../src/web/effects/captions.ts"
 import { questMoments, taskMoments } from "../../src/web/effects/happened.ts"
@@ -15,7 +16,8 @@ const review: Quest = { ...work, state: "judging" }
 const waiting: Quest = { ...work, wait: { at: 0, key: "PRIVATE", n: 1, cause: "room" } }
 const asked: Quest = { ...work, questions: [{ id: "a", n: 1, at: 0, kind: "asked", state: "open", who: "leader",
   server: "PRIVATE", thread: "PRIVATE", about: "other", parts: [{ text: "PRIVATE", choices: [] }] }] }
-const delivered: Quest = { ...work, state: "delivered", ended: 0 }
+const commit = "a".repeat(40)
+const delivered: Quest = { ...work, state: "delivered", ended: 1, commit, liveProof: liveProof(commit, 1, "site") }
 const arrival = (q: Quest) => questMoments(undefined, q, [], "Unknown", [], undefined, true)
 function check(list: MomentDetail[], reaction: MomentDetail["reaction"], label: string) {
   const results = list.filter(m => m.reaction)
@@ -99,6 +101,7 @@ assert.equal(replayResult(entrance, work, true)?.reaction, "status")
 assert.equal(replayResult(entrance, undefined, true), undefined)
 for (const [q, live, confirmed] of [
   [delivered, "site", true], [delivered, undefined, false],
+  [{ ...delivered, liveProof: undefined }, "site", false], [delivered, "another", false],
   [{ ...delivered, ended: undefined }, "site", false],
   [{ ...delivered, report: { short: "Done", text: "", suggests: [] } }, "site", false],
   [{ ...delivered, broke: { at: 1, saw: [] } }, "site", false],

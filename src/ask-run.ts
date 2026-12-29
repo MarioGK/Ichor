@@ -60,6 +60,7 @@ export type AskEngineQuest = Quest & {
 }
 
 export type AskEngineTask = Task & {
+  merge?: { other?: string }
   retryRun?: boolean
   retryProof?: boolean
   retryMerge?: { files: string[]; questBranch: string; need?: string }
@@ -84,6 +85,9 @@ export type AttendTarget =
   | { who: "judge"; questId: string; short?: boolean }
   | { who: "task"; questId: string; taskId: string }
   | { who: "check"; questId: string; taskId: string }
+
+// Merge tasks use the Leader route, including on a later reply.
+const voiceRoute = (target: AttendTarget, task?: AskEngineTask) => ({ party: target.who === "task" && !task?.merge })
 
 export type AttendResult<Q extends AskEngineQuest, T extends AskEngineTask> =
   | { handled: true }
@@ -815,7 +819,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
           clearShorter = work.clearShorter
           heardTo = work.heard
           if (heardTo !== undefined) setQuestionSentHeard(curQ.id, curQuestion.id, heardTo)
-          return d.voiceTurn(curSlot.run, curQ.project, ids, media => formatDeliveryText(sendQuestion, work.extra(media)))
+          return d.voiceTurn(curSlot.run, curQ.project, ids, media => formatDeliveryText(sendQuestion, work.extra(media)), voiceRoute(target, curSlot.task))
         },
         stamp => {
           answerLost.delete(question.id)
@@ -933,7 +937,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
           if (!curQuestion?.correction || curQuestion.correction.sent || curQuestion.correction.revision !== rev) return ""
           if (!validCorrectionAuthority(curQ.id, curQuestion)) return ""
           return d.voiceTurn(curSlot.run, curQ.project, answerMedia(curQ, curQuestion), files =>
-            [formatCorrectionForAgent(curQuestion), files].filter(Boolean).join("\n\n"))
+            [formatCorrectionForAgent(curQuestion), files].filter(Boolean).join("\n\n"), voiceRoute(target, curSlot.task))
         },
         stamp => {
           if (!ready()) return
@@ -993,7 +997,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
           const words = unheard(curSlot.q, eff)
           if (!words.length) return ""
           heardTo = wordsTotal(curSlot.q)
-          return d.voiceTurn(curSlot.run, curSlot.q.project, addedMedia(curSlot.q, eff), files => prompts.steer(words.join("\n"), files))
+          return d.voiceTurn(curSlot.run, curSlot.q.project, addedMedia(curSlot.q, eff), files => prompts.steer(words.join("\n"), files), voiceRoute(target, curSlot.task))
         },
         stamp => {
           if (heardTo === undefined) return

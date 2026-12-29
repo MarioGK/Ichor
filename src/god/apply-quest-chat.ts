@@ -3,8 +3,8 @@ import { separateRequest } from "./refinement.ts"
 import { isOwnerNote } from "../decide.ts"
 import { clean } from "../quest-text.ts"
 import { writtenAsk } from "../god-suggestion.ts"
-import { godChoices } from "../quick-answer.ts"
-import { improve, refinementStage } from "../same.ts"
+import { godChoices, withLostChoices } from "../quick-answer.ts"
+import { refinementStage, tryImprove } from "../same.ts"
 import { all, get, save } from "../store.ts"
 import type { Project, Quest, Run, RunTurn } from "../types.ts"
 import { close, freshAt, tag, type Answer, type Note } from "./shared.ts"
@@ -50,7 +50,7 @@ export function applyQuestChat(p: Project, notes: Note[], a: Answer, run: Run, t
     const media = attachVisuals && visuals?.mediaIds.length ? visuals.mediaIds : undefined
     if (!previous && !get("message", id)) save("message", {
       id, project: p.id, from: "god", questChat: m.questChat, ownerOnly: true,
-      text, ...(media && { media }), asks, ...choices, ...(suggestion && { suggestion }),
+      text: asks && offered ? withLostChoices(text, offered, choices.answers) : text, ...(media && { media }), asks, ...choices, ...(suggestion && { suggestion }),
       turn: run.started, at: Math.max(Date.now(), m.at),
     })
     close(m, target ? target.id === selected?.id ? "steer" : "quest" : "answer", target)
@@ -96,7 +96,8 @@ export function applyQuestChat(p: Project, notes: Note[], a: Answer, run: Run, t
     && Array.isArray(follow?.notes) && follow.notes.length === 1 && matches(follow.notes[0])
   const other = [a.answer, a.remember, a.tell, a.routines, a.todo, a.schedule, a.save, a.read, a.fix].some(present)
   if (bound && (add || linked) && !other && !a.asks && !selected.joined && questChatRefinement(m.text, selected)) {
-    const target = improve(selected, { decision: chatDecision(selected, "add", [m], turn.done, turn.notes)?.decision, text: m.text, media: m.media, by: m.by, note: true, notes: [m.id], privateSource: true })
+    const target = tryImprove(selected, { decision: chatDecision(selected, "add", [m], turn.done, turn.notes)?.decision, text: m.text, media: m.media, by: m.by, note: true, notes: [m.id], privateSource: true })
+    if (typeof target === "string") return finish(target, true)
     if (target.notes?.includes(m.id)) return report(target)
     if (target.id !== selected.id) return finish(`Quest ${target.n} already covers your request.`, false, target)
     return finish("That request is already on this quest. I left it unchanged.")

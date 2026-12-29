@@ -1,6 +1,7 @@
 import { policyCandidate } from "./admin-policy-intent.ts"
 import { applySettledCorrection, hideSecretReply, isOwnerNote } from "../decide.ts"
 import { consumeDeletion } from "./delete-quest.ts"
+import { recoverAddition } from "./coverage-recovery.ts"
 import { validSource } from "./targets.ts"
 import { reviewAddition } from "./pending-refinement.ts"
 import { separateRequest } from "./refinement.ts"
@@ -8,13 +9,14 @@ import { routeReviewEvidence } from "./review-evidence.ts"
 import { directStatus } from "../direct-status.ts"
 import { chatQuest, requireChatQuest } from "./quest-chat.ts"
 import { freshNote } from "../fresh-notes.ts"
-import { stageQuestWish } from "../todos.ts"
+import { releaseWishes, stageQuestWish } from "../todos.ts"
 import { wakeEngine } from "../hear.ts"
 import { ownerOnlyMessage } from "../member.ts"
 import { bindOwnerNote } from "../owner-action.ts"
+import { guardReply } from "../party-input.ts"
 import { scrubEngineText } from "../owner-view.ts"
 import { post, tellChat } from "../quests.ts"
-import { improve, joinCampaign, underReview } from "../same.ts"
+import { joinCampaign, tryImprove, underReview } from "../same.ts"
 import { hide } from "../secret.ts"
 import { all, get, newId, save } from "../store.ts"
 import { dropQuestCase, fallbackAsk, isWakeActive, matchesWake } from "../stuck.ts"
@@ -37,6 +39,7 @@ import {
   replyOrigin,
   runKey,
   slimRun,
+  unassignedItem,
   type Kept,
   type Note,
 } from "./shared.ts"
@@ -188,6 +191,9 @@ export function wish(p: Project, m: { id?: string; inferredSender?: boolean; pro
     ? "(hidden)"
     : hide(m.text).trim()
   if (text.length > 20_000) throw new Error("A wish can contain up to 20,000 characters. Send the full request as a file or split it into messages.")
+  if (!hidden && !m.questChat && m.re?.message && m.media?.length && isOwnerNote({ ...m, from: "you" })) {
+    guardReply(p.id, m.re.message, m.media)
+  }
   const id = m.id ?? newId()
   const ownerAction = hidden ? undefined : bindOwnerNote(id, p.id, text, m.re?.message, m.re?.quest, m.about, m.questChat)
   const routine = m.habit && get("habit", m.habit)
@@ -227,7 +233,11 @@ function clarifyLostReply(p: Project, m: Note) {
 
 // A crash can leave several campaign parts saved before the note closes.
 function closeLinked(m: Note) {
-  if (m.coverage) return false
+  if (m.coverage) {
+    if (!recoverAddition(m)) return false
+    releaseWishes(m.project, new Set([m.id]))
+    return true
+  }
   const [first, ...rest] = all("quest").filter(q => q.project === m.project && q.notes?.includes(m.id))
   // A saved item proves only its own write. A retry still has to reconcile
   // the rest of this open request before either closing it or falling back.
@@ -265,7 +275,12 @@ export function fallbackAbout(p: Project, m: Note): boolean {
   }
   // Written when nothing was asked, so it is never the answer to a question that the God has asked the owner since.
   const privateSource = !cur.wake && ownerOnlyMessage(cur)
-  const target = improve(q, { text: cur.text, media: cur.media, by: cur.by, note: !guest(cur), notes: [cur.id], ...(privateSource && { privateSource: true }) })
+  const target = tryImprove(q, { text: cur.text, media: cur.media, by: cur.by, note: !guest(cur), notes: [cur.id], ...(privateSource && { privateSource: true }) })
+  if (typeof target === "string") {
+    tellChat(`reply-${cur.id}-${cur.at}`, p.id, target, { quest: q.id, ownerOnly: privateSource })
+    close(cur, "answer", undefined, target, q.id)
+    return true
+  }
   close(cur, "steer", target)
   return true
 }
@@ -314,7 +329,14 @@ export function miss(p: Project, notes: Note[], why: string) {
     if (now?.note !== "open" || now.project !== p.id || (now.wake && !isWakeActive(now))) continue
     const missed = (now.missed ?? 0) + 1
     if (!now.wake && missed >= MISSES && now.about && fallbackAbout(p, now)) continue
-    save("message", { ...now, missed, state: missed >= MISSES ? "failed" : undefined })
+    const prior = unassignedItem(m), pending = unassignedItem(now)
+    const repeated = missed >= 2 && !!prior && prior.key === pending?.key && prior.quote === pending.quote
+      && why === "Some requested outcomes remain unresolved"
+    save("message", { ...now, missed, state: repeated || missed >= MISSES ? "failed" : undefined })
+    if (repeated) {
+      console.info("God outcome pending", { project: p.id, note: now.id, retrySeq: now.retrySeq ?? 0, missed, reason: "no-proposal" })
+      continue
+    }
     if (now.wake) {
       if (missed >= MISSES) fallbackAsk(now.wake.quest, now.wake.n)
       continue

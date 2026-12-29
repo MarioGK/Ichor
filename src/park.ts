@@ -1,4 +1,5 @@
 /** Unfinished work of a run, parked in the repository and picked up again. */
+import { laneRuns } from "./review-lanes.ts"
 import { run, type Ran } from "./servers.ts"
 import { all, get } from "./store.ts"
 import { recoveryPass } from "./parked-rental.ts"
@@ -178,7 +179,7 @@ export async function park(s: Server, onlyOrPass?: Run | Pass, maybePass?: Pass,
     ? [only]
     : [
         ...all("task").flatMap(t => [t.run, t.check]),
-        ...all("quest").flatMap(q => [q.leader, q.judge]),
+        ...all("quest").flatMap(q => [q.leader, q.judge, ...laneRuns(q)]),
         ...all("project").flatMap(p => [p.god, p.memberGod]),
         ...all("routine").map(r => r.run),
       ]

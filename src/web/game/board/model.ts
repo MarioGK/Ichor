@@ -26,6 +26,7 @@ import type {
 } from "../../../types.ts"
 import { counts, type AgentEntry } from "../../counts.ts"
 import { over } from "../../ui.tsx"
+import { confirmedDelivery } from "../delivery.ts"
 import { questGlance, type EtaModel, passedFirstTry } from "../glance.ts"
 import {
   formatEta,
@@ -106,30 +107,59 @@ export function questToGlance(
     modelNames?: ModelNames
     usualMap?: Usual
     titleOf?: (n: number) => string | undefined
+    precomputedStatus?: Status
+    compact?: boolean
     owner: boolean
     locked?: boolean
     now: number
   },
 ): { glance: QuestGlance; status: Status; qSteps: QuestStep[]; parts: ProgressParts } {
-  const rawStatus = say(q, [...qTasks], {
-    modelNames: opts.modelNames,
-    guest: !opts.owner,
-    ask: opts.project ? opts.project.push === "ask" : undefined,
-    live: !!opts.project?.live,
-    archived: !!opts.locked,
-    title: opts.titleOf,
-    now: opts.now,
-  })
+  const rawStatus = (opts.precomputedStatus && !opts.modelNames)
+    ? opts.precomputedStatus
+    : say(q, [...qTasks], {
+        modelNames: opts.modelNames,
+        guest: !opts.owner,
+        ask: opts.project ? opts.project.push === "ask" : undefined,
+        live: !!opts.project?.live,
+        archived: !!opts.locked,
+        title: opts.titleOf,
+        now: opts.now,
+      })
   const status: Status = {
     ...rawStatus,
     now: angelWords(rawStatus.now),
     next: angelWords(rawStatus.next),
     you: angelWords(rawStatus.you),
   }
-  const qSteps = steps(q, [...qTasks], opts.now).map(s =>
-    s.step === "judge" ? { ...s, label: "Angel" } : s,
-  )
-  const { parts } = questProgress(q, qTasks, qSteps)
+  const doneCompact = opts.compact && (q.state === "delivered" || q.state === "stopped")
+  const qSteps = doneCompact
+    ? []
+    : steps(q, [...qTasks], opts.now).map(s =>
+        s.step === "judge" ? { ...s, label: "Angel" } : s,
+      )
+  const { parts } = doneCompact
+    ? { parts: { done: 1, active: 0, repair: 0, total: 1 } }
+    : questProgress(q, qTasks, qSteps)
+  const tone = toneFor(q, status, opts.owner)
+  if (doneCompact) {
+    return {
+      glance: {
+        id: q.id,
+        n: q.n,
+        title: q.title,
+        gets: angelWords(status.now),
+        state: q.state === "delivered" ? "Done" : "Stopped",
+        tone,
+        progress: 1,
+        now: [],
+        left: [],
+        stats: [],
+      },
+      status,
+      qSteps,
+      parts,
+    }
+  }
   const rawGlance = questGlance(q, {
     modelNames: opts.modelNames,
     tasks: qTasks,
@@ -141,7 +171,6 @@ export function questToGlance(
     now: opts.now,
     guest: !opts.owner,
   })
-  const tone = toneFor(q, status, opts.owner)
   const etaVal = opts.owner && status.group === "run" ? rawGlance.eta : undefined
   const glance: QuestGlance = {
     ...rawGlance,
@@ -367,6 +396,7 @@ export function computeBoardTelemetry({
   quests,
   tasksByQuest,
   project,
+  projectById,
   notes,
   usualMap,
   agents,
@@ -378,6 +408,7 @@ export function computeBoardTelemetry({
   tasksByQuest: ReadonlyMap<string, Task[]>
   servers?: readonly Server[]
   project?: Project
+  projectById?: ReadonlyMap<string, Project>
   notes: readonly Message[]
   usualMap?: Usual
   model?: EtaModel
@@ -417,7 +448,8 @@ export function computeBoardTelemetry({
   const capacityWaiting = scopedQuests.some(capacityDelayed)
 
   const delivered = scopedQuests.filter(q => q.state === "delivered")
-  const todayDelivered = delivered.filter(q => isSameDay(q.ended ?? q.at, now))
+  const todayDelivered = delivered.filter(q =>
+    confirmedDelivery(q, (project ?? projectById?.get(q.project))?.live) && isSameDay(q.ended!, now))
   const todayText = `${todayDelivered.length} live today`
   const todayTip = todayDelivered.length
     ? `Went live today: ${todayDelivered.slice(0, 6).map(q => `#${q.n} ${q.title}`).join(", ")}${todayDelivered.length > 6 ? ` (+${todayDelivered.length - 6} more)` : ""}`
@@ -439,7 +471,7 @@ export function computeBoardTelemetry({
     ? `usually ${medianMin < 60 ? `${medianMin} min` : formatMs(medianMs!)}`
     : "time unknown"
   const medianTip = medianMs !== undefined
-    ? `Median time from wish to live across ${durations.length} delivered quests.`
+    ? `Median time from wish to completion across ${durations.length} delivered quests.`
     : "Not enough delivered quests to measure usual time."
 
   // The estimator floors remaining time at one minute, even for malformed live samples.

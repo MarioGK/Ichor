@@ -39,6 +39,7 @@ for (const key of [
   "order.brainstorm:template", "control.plan.template", "control.plan.useFresh", "control.search.decision", "control.search.source",
   "control.plan.history", "control.plan.save", "control.plan.attach", "control.quest.deliveryRecovery", "control.chat.fold",
   "control.chat.unread", "control.chat.retryUnread", "control.chat.latest",
+  "control.answer.choose", "control.answer.inspect", "control.output.view", "control.output.expand", "control.output.copy",
   "control.inbox.impact", "control.schedule.runs.more", "control.schedule.runs.all", "control.schedule.runs.fewer",
 ]) {
   assert(required.has(key), "missing fixture identity " + key)

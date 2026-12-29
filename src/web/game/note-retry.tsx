@@ -1,11 +1,11 @@
 /**
  * Accessible Try again action for a failed open owner note.
- * Calls the owner-only `note.retry` order with the exact retry generation,
+ * Calls the workspace-scoped `note.retry` order with the exact retry generation,
  * prevents double taps, and shows rejection text inline without losing content.
  */
 import { useState } from "react"
 import type { Message, Project } from "../../types.ts"
-import { change, type Answer } from "../live.ts"
+import { change, useLiveSlice, type Answer } from "../live.ts"
 import { Button } from "./kit.tsx"
 
 export type RetryEligibilityOptions = {
@@ -47,8 +47,10 @@ export function FailedNoteRetry({
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
+  const role = useLiveSlice(s => s.me?.role)
   const eligible = canRetryFailedNote(m, { projects, guest, reading, mine })
-  if (!eligible) return null
+  if (!eligible || (role === "member" && (!mine || m.retrySeq === undefined ||
+      !projects.some(p => p.id === m.project && p.projectOwner)))) return null
 
   const run = async () => {
     if (busy) return

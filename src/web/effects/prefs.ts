@@ -2,6 +2,7 @@
 import type { Prefs, Strength } from "./types.ts"
 
 import { readEffects as parse, strengths as STRENGTHS } from "../../device-preferences.ts"
+import "./page-activity.ts"
 
 const KEY = "effects"
 export const POWER: Record<Strength, number> = { none: 0, calm: 0.42, strong: 1, wild: 2.1 }
@@ -26,6 +27,7 @@ export const subscribePrefs = (f: () => void) => {
 /** The style sheets read this: with it their rules for "reduce motion" do not count. */
 function markPage() {
   if (typeof document === "undefined") return
+  document.documentElement.dataset.effects = chosen.strength
   if (chosen.anyway) document.documentElement.dataset.motion = "anyway"
   else delete document.documentElement.dataset.motion
 }

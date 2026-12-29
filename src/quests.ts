@@ -12,6 +12,7 @@ import { reviewRepairQuestions } from "./engine/repair-questions.ts"
 import { releaseLegacyQuestions } from "./legacy-questions.ts"
 import { homeTick } from "./home.ts"
 import { all, automationPaused, get, taskForQuest, initialSnapshotReady, listen, manualOnly, save } from "./store.ts"
+import { laneTick } from "./engine/review-lanes.ts"
 import { slowWatchTick, stuckHelp, stuckTick } from "./stuck.ts"
 import * as t3 from "./t3.ts"
 import { unsureNotice } from "./touched.ts"
@@ -146,6 +147,13 @@ const runQuest = (id: string) => once(`quest ${id}`, () => {
   else if (cur) stuck(cur, why, "error", { stepFails: undefined })
 }, questFailStore(id, "stepFails"))
 
+/** Re-checks an in-flight quest once its current step finishes, without bypassing admission or waking peers. */
+export function rerunQuestIfBusy(id: string) {
+  if (engineHalted) return
+  const key = `quest ${id}`
+  if (busy.has(key)) rerun.set(key, () => runQuest(id))
+}
+
 export function wakeQuest(id: string) {
   const key = `quest ${id}`
   if (busy.has(key)) rerun.set(key, () => runQuest(id))
@@ -220,6 +228,7 @@ export function dispatchEnd(q: Kept) {
 }
 
 export function tick() {
+  laneTick((key, f) => once(key, f, () => {}))
   illTick()
   homeTick()
   const { orderedGroupIds, groupIds, starts } = admitLine()

@@ -4,6 +4,7 @@ import { https, live, origin, session, sha, tooMany, type Me } from "./auth.ts"
 import { plain } from "./blocks.ts"
 import { citePreview } from "./cite.ts"
 import { wish } from "./god.ts"
+import { deliveryOutcome } from "./live-proof.ts"
 import { inInbox, openNeeds, type Need, type NeedAnswer, type NeedKind } from "./needs.ts"
 import { quietPair, quietRevision, repeatedKeys } from "./admin-device-protocol.ts"
 import { privateRevision, privateTable } from "./private-store.ts"
@@ -13,7 +14,9 @@ import { MAX_PUSH_ANSWER_LABEL, quickAnswers } from "./quick-answer.ts"
 import { belongs, godsOf } from "./access.ts"
 import { seen } from "./member.ts"
 import { can } from "./rights.ts"
-import { names, partOf, resolveReply, view } from "./shared.ts"
+import { acceptConversationReply } from "./conversation-answer.ts"
+import { acceptProjectReply } from "./project-answer.ts"
+import { checkQuestChat, names, partOf, resolveReply, view } from "./shared.ts"
 import { say } from "./status.ts"
 import { all, get, listen } from "./store.ts"
 import type { Change, Docs, Kind, Message, Project, Quest, QuestState } from "./types.ts"
@@ -59,7 +62,7 @@ export type DeviceView = {
   closesToday: number
 }
 export type ToldRow = { key: string; told: number; reminded: number; tag: string }
-export type LiveItem = { id: string; project: string; title: string; body: string; url: string; icon?: string }
+export type LiveItem = { id: string; project: string; title: string; body: string; url: string; icon?: string; verified?: boolean }
 export type Decision = {
   send?: {
     payload: AlertPayload
@@ -562,13 +565,14 @@ export function decide(input: {
     })
   }
 
+  const finished = dueLives.every(item => item.verified) ? `${dueLives.length} things went live` : `${dueLives.length} quests finished`
   if (sendNeeds.length === 0 && dueLives.length >= 2) {
     const sp = singleProjectOf(dueLives.map(l => l.project))
     const icon = sp ? iconOf?.(sp) : undefined
     return finish({
       send: {
         payload: {
-          title: `${dueLives.length} things went live`,
+          title: finished,
           body: bundleBody(dueLives.map(l => l.title)),
           tag: `live-${dueLives[dueLives.length - 1]!.id}`,
           url: sp ? `/#w/${sp}/board` : "/#menu",
@@ -585,7 +589,7 @@ export function decide(input: {
   }
 
   // Combined morning summary: both needs and live quests.
-  const liveLine = dueLives.length === 1 ? dueLives[0]!.title : `${dueLives.length} things went live`
+  const liveLine = dueLives.length === 1 ? dueLives[0]!.title : finished
   const title = sendNeeds.length === 1 ? sendNeeds[0]!.title : `${sendNeeds.length} things need you`
   const body = sendNeeds.length === 1
     ? `${sendNeeds[0]!.body}\n${liveLine}`.slice(0, 300)
@@ -679,7 +683,8 @@ export function buildLiveItem(raw: Quest, me?: Me): LiveItem | undefined {
   if (!p || p.archived) return
   const ws = oneLine(p.name) || "Ichor"
   const qt = oneLine(q.title) || "this work"
-  const title = framedTitle(`${ws}: '`, qt, "' is live")
+  const outcome = deliveryOutcome(q, p.live)
+  const title = framedTitle(`${ws}: '`, qt, "' " + outcome)
   const tasks = all("task").filter(t => t.quest === q.id).flatMap(t => me ? view(me, "task", t) ?? [] : t)
   const peers = all("quest").filter(o => o.project === q.project)
   const s = say(q, tasks, { ask: p.push === "ask", live: !!p.live, title: n => {
@@ -689,7 +694,7 @@ export function buildLiveItem(raw: Quest, me?: Me): LiveItem | undefined {
   const body = clipWord(q.built?.trim() || s.now, 300)
   const url = `/#w/${q.project}/quest/${q.id}`
   const icon = projectIcon(p)
-  return { id: q.id, project: q.project, title, body, url, ...(icon && { icon }) }
+  return { id: q.id, project: q.project, title, body, url, verified: outcome === "is live", ...(icon && { icon }) }
 }
 
 // --- Visibility: no notification while the page is open and visible on that device ---
@@ -943,7 +948,17 @@ export function answer(me: Me, x: { endpoint: string; key: string; action: strin
         !quickAnswers(question.answers, MAX_PUSH_ANSWER_LABEL).includes(chosen.text)) return { ok: false, url: need.url }
     const msgId = sha(`push-answer:${need.key}`).slice(0, 24)
     if (get("message", msgId)) return { ok: false, url: need.url }
-    wish(p, { id: msgId, text: chosen.text, by: me.id, re: resolveReply(me, { message: question.id }, p.id) })
+    // The same target, right and settlement as a reply in the chat. Whatever changed since the alert opens the question instead.
+    try {
+      const { questChat } = question
+      checkQuestChat(me, p.id, questChat)
+      const re = resolveReply(me, { message: question.id }, p.id, questChat)
+      const answer = acceptConversationReply(me, question, acceptProjectReply(me, p.id, question.id, chosen.text, msgId))
+      wish(p, { id: msgId, ...answer, questChat, text: chosen.text, by: me.id, re })
+    } catch (e) {
+      console.error("A choice of a notification was not taken:", e instanceof Error ? e.message : e)
+      return { ok: false, url: need.url }
+    }
     return { ok: true }
   }
   return { ok: false, url: need.url }

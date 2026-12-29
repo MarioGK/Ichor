@@ -40,6 +40,7 @@ export async function journeyFixture(row: JourneyCase) {
   const at = Date.now(), project = "private"
   const load = { online: true, at, cores: 8, freeGb: 24, totalGb: 32, diskGb: 100, load1: 0 }
   const { id, changes } = row
+  if (id === "setting.ichor.voice.words") process.env.SPEECH = JSON.stringify({ url: "http://127.0.0.1:1" })
   for (const id of ["beta-gods", "delta", "worker"])
     save("server", { id, only: id === "beta-gods" ? "gods" : undefined, on: true, ssh: null, load,
       ...(id === "worker" && { quietThreads: { on: false, days: 7 } }) })
@@ -116,6 +117,7 @@ export async function journeyFixture(row: JourneyCase) {
       case "setting.god.general.branch": return p().branch
       case "setting.god.live.site": return p().live
       case "order.model.star": return get("settings", "main")!.stars
+      case "setting.ichor.voice.words": return get("settings", "main")!.words ?? []
       case "setting.god.servers.rule": return p().rule
       case "setting.god.servers.servers": return p().servers
       case "setting.ichor.servers.use": return get("server", server)!.on
@@ -151,7 +153,8 @@ export async function journeyFixture(row: JourneyCase) {
       projects: all("project").filter(x => x.id !== project), quests: all("quest").filter(x => x.project !== project),
       servers: all("server").filter(s => !["setting.ichor.servers.use", "order.server.quiet"].includes(id) || s.id !== server),
       habits: id === "order.habit" ? undefined : all("habit"), schedules: id === "order.schedule" ? undefined : all("schedule"),
-      settings: id === "order.model.star" ? undefined : all("settings"),
+      settings: id === "order.model.star" ? undefined : id === "setting.ichor.voice.words"
+        ? all("settings").map(({ words, ...rest }) => rest) : all("settings"),
     })
   }
   return { ...f, project, actor, memberOnly, quest, server, p, q, push, writes, read, unrelated }

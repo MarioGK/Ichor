@@ -30,7 +30,7 @@ try {
       const scope = r.origin === "device" ? "device"
         : /^(move\.|order\.quest\.model\.)/.test(r.id) ? "quest"
         : ["setting.ichor.servers.use", "order.server.quiet"].includes(r.id) ? "server"
-        : ["order.model.star", "order.schedule"].includes(r.id) ? "global"
+        : ["order.model.star", "order.schedule", "setting.ichor.voice.words"].includes(r.id) ? "global"
         : r.id === "order.inbox.priority" ? "personal" : "workspace"
       assert.equal(e.scope, scope, r.id)
       assert.equal(r.changes.length, 1, r.id)

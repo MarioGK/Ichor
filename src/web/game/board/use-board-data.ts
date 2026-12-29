@@ -116,6 +116,12 @@ export function useBoardData(input: UseBoardDataInput) {
     return byP
   }, [allQuests, quests])
 
+  const titleOfByProject = useMemo(() => {
+    const fns = new Map<string, (n: number) => string | undefined>()
+    for (const [pid, m] of titleByProject) fns.set(pid, n => m.get(n))
+    return fns
+  }, [titleByProject])
+
   const usualByProject = useMemo(() => {
     if (guest) return new Map<string, Usual>()
     const source = allQuests ?? quests
@@ -135,9 +141,12 @@ export function useBoardData(input: UseBoardDataInput) {
     const pids = new Set(quests.map(q => q.project))
     if (project) pids.add(project.id)
     const m = new Map<string, EtaModel>()
-    for (const pid of pids) m.set(pid, etaModel(source, tasks, pid, tasksByQuest))
+    for (const pid of pids) {
+      const fromUsual = usualByProject.get(pid)?.forecast?.model
+      m.set(pid, fromUsual ?? etaModel(source, tasks, pid, tasksByQuest))
+    }
     return m
-  }, [guest, allQuests, quests, tasks, tasksByQuest, project])
+  }, [guest, allQuests, quests, tasks, tasksByQuest, project, usualByProject])
 
   const openSuggestions = useMemo(
     () => (guest || !isOwnerHere ? [] : suggestions.filter(m => m.suggest?.state === "open")),
@@ -228,6 +237,7 @@ export function useBoardData(input: UseBoardDataInput) {
       quests: scopedQuests,
       tasksByQuest,
       project,
+      projectById,
       notes,
       usualMap: project ? usualByProject.get(project.id) : undefined,
       model: project ? etaModelByProject.get(project.id) : undefined,
@@ -236,7 +246,7 @@ export function useBoardData(input: UseBoardDataInput) {
       routines,
       now: refNow,
     })
-  }, [guest, quests, tasksByQuest, project, notes, usualByProject, etaModelByProject, scope.agents, scope.runningQuests, routines, refNow])
+  }, [guest, quests, tasksByQuest, project, projectById, notes, usualByProject, etaModelByProject, scope.agents, scope.runningQuests, routines, refNow])
 
   const leaderOptions = useMemo(() => {
     if (guest) return []
@@ -324,6 +334,7 @@ export function useBoardData(input: UseBoardDataInput) {
     leaderById,
     tasksByQuest,
     titleByProject,
+    titleOfByProject,
     usualByProject,
     etaModelByProject,
     openSuggestions,

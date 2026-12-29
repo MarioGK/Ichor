@@ -2,15 +2,22 @@
  * Shared notes list & composer for quest details and History ("Notes without a quest"),
  * plus pure helpers for partitioning stored notes and resolving old Tavern links.
  */
-import { memo, useMemo, useRef, useState, type FormEvent } from "react"
+import { memo, useEffect, useMemo, useRef, useState, type FormEvent } from "react"
 import { sends } from "../device.ts"
 import { levelOf } from "../../level.ts"
-import { hide } from "../../secret.ts"
 import { badge, needsYou } from "../../status.ts"
 import type { Leader, Quest, Tavern, User } from "../../types.ts"
 import { Dictation, notifySent } from "../dictation.tsx"
 import { feel } from "../effects/feel.ts"
 import { makeActionId } from "../action-id.ts"
+import {
+  clearKeptText,
+  clearStoredIfMatches,
+  readKeptText,
+  useKeptTextState,
+  writeKeptText,
+  type KeptTextOptions,
+} from "../kept-text.ts"
 import { change } from "../live.ts"
 import { Markdown } from "../markdown.tsx"
 import { useTheme } from "../plate.ts"
@@ -34,36 +41,27 @@ function sayAngel(s: string): string {
     .replace(/\bJudge\b/g, "Angel")
 }
 
-// --- Unsent draft persistence per workspace (survives fold close, navigation, reload) ---
+// --- Unsent draft persistence per signed-in reader & workspace (survives fold close, navigation, reload) ---
 
-const drafts = new Map<string, string>()
-/** The key of `useKeptText`, so that what was half written in the Tavern is still there. */
-const draftKey = (projectId: string) => `text tavern ${projectId}`
+export type NoteDraftOptions = string | KeptTextOptions
 
-export function readNoteDraft(projectId: string): string {
-  if (drafts.has(projectId)) return drafts.get(projectId)!
-  let saved = ""
-  try {
-    saved = localStorage.getItem(draftKey(projectId)) ?? ""
-  } catch {}
-  drafts.set(projectId, saved)
-  return saved
+const noteFieldOf = (projectId: string) => `tavern ${projectId}`
+
+function noteDraftOpts(projectId: string, opts?: NoteDraftOptions): KeptTextOptions {
+  if (typeof opts === "string") return { reader: opts, projectId }
+  return opts ? { ...opts, projectId: opts.projectId ?? projectId } : { projectId }
 }
 
-export function writeNoteDraft(projectId: string, text: string): void {
-  drafts.set(projectId, text)
-  try {
-    const clean = hide(text)
-    if (clean) localStorage.setItem(draftKey(projectId), clean)
-    else localStorage.removeItem(draftKey(projectId))
-  } catch {}
+export function readNoteDraft(projectId: string, opts?: NoteDraftOptions): string {
+  return readKeptText(noteFieldOf(projectId), noteDraftOpts(projectId, opts))
 }
 
-export function clearNoteDraft(projectId: string): void {
-  drafts.delete(projectId)
-  try {
-    localStorage.removeItem(draftKey(projectId))
-  } catch {}
+export function writeNoteDraft(projectId: string, text: string, opts?: NoteDraftOptions): void {
+  writeKeptText(noteFieldOf(projectId), text, noteDraftOpts(projectId, opts))
+}
+
+export function clearNoteDraft(projectId: string, opts?: NoteDraftOptions): void {
+  clearKeptText(noteFieldOf(projectId), noteDraftOpts(projectId, opts))
 }
 
 // --- Shared Notes List ---
@@ -231,19 +229,49 @@ export const NotesList = memo(function NotesList({
 export type NoteComposerProps = {
   projectId: string
   archived?: boolean
+  me?: User
   onSend?: (text: string) => boolean
 }
 
-export function NoteComposer({ projectId, archived, onSend }: NoteComposerProps) {
-  const [text, setText] = useState(() => readNoteDraft(projectId))
+export function NoteComposer(props: NoteComposerProps) {
+  const { projectId, archived, me, onSend } = props
+  const hasMeProp = "me" in props
+  const noteField = noteFieldOf(projectId)
+  const draftOpts = useMemo<KeptTextOptions>(
+    () => (hasMeProp ? { reader: me?.id, role: me?.role, projectId } : { projectId }),
+    [hasMeProp, me?.id, me?.role, projectId],
+  )
+  const [text, setText, storageKey] = useKeptTextState(noteField, draftOpts)
   const [sending, setSending] = useState(false)
   const [status, setStatus] = useState("")
   const textRef = useRef(text)
   textRef.current = text
   const pendingRef = useRef<{ text: string; clientId: string } | undefined>(undefined)
   const areaRef = useRef<HTMLTextAreaElement>(null)
-  const noteField = `tavern ${projectId}`
   const noteTarget = useMemo(() => ({ project: projectId }), [projectId])
+  const scopeKey = `${storageKey ?? ""}\0${projectId}`
+  const [prevScope, setPrevScope] = useState(scopeKey)
+  const scopeRef = useRef(scopeKey)
+  scopeRef.current = scopeKey
+  const sendGenRef = useRef(0)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
+
+  useEffect(() => {
+    sendGenRef.current++
+    pendingRef.current = undefined
+  }, [scopeKey])
+
+  // Reset transient send/error state immediately whenever the reader, revocation state, or workspace changes.
+  if (prevScope !== scopeKey) {
+    setPrevScope(scopeKey)
+    if (sending) setSending(false)
+    if (status) setStatus("")
+  }
 
   if (archived) return null
 
@@ -251,43 +279,62 @@ export function NoteComposer({ projectId, archived, onSend }: NoteComposerProps)
     textRef.current = next
     setText(next)
     if (status) setStatus("")
-    writeNoteDraft(projectId, next)
   }
 
-  const finishSent = (trimmed: string) => {
+  const finishSent = (trimmed: string, rawSent: string) => {
     pendingRef.current = undefined
     notifySent(noteField, trimmed)
     feel("send")
-    textRef.current = ""
-    setText("")
     setStatus("")
-    clearNoteDraft(projectId)
+    if (textRef.current.trim() === trimmed) {
+      textRef.current = ""
+      setText("", rawSent)
+    }
   }
 
   const send = () => {
-    const trimmed = textRef.current.trim()
+    const rawSent = textRef.current
+    const trimmed = rawSent.trim()
     if (!trimmed || sending) return
     if (onSend) {
-      if (onSend(trimmed)) finishSent(trimmed)
+      if (onSend(trimmed)) finishSent(trimmed, rawSent)
       return
     }
+    const sendStorageKey = storageKey
+    const sendScope = scopeRef.current
+    if (!sendStorageKey) {
+      setStatus("Sign in to write a note.")
+      return
+    }
+    const gen = ++sendGenRef.current
     const clientId = pendingRef.current?.text === trimmed ? pendingRef.current.clientId : makeActionId()
     pendingRef.current = { text: trimmed, clientId }
     setSending(true)
     setStatus("")
     void change("tavern", { project: projectId, text: trimmed, clientId })
       .then(a => {
+        const stillCurrent = mountedRef.current && scopeRef.current === sendScope && sendGenRef.current === gen
         if (a.ok) {
-          finishSent(trimmed)
-        } else if (a.offline) {
-          // Keep draft and clientId so retrying after a half-open drop never duplicates or loses text.
-          setStatus("Connection lost. Your note is kept — tap Write to retry.")
-        } else {
-          pendingRef.current = undefined
-          setStatus(a.why || "Could not send your note. Your draft is kept.")
+          if (stillCurrent) {
+            finishSent(trimmed, rawSent)
+          } else {
+            clearStoredIfMatches(sendStorageKey, rawSent)
+          }
+        } else if (stillCurrent) {
+          if (a.offline) {
+            // Keep draft and clientId so retrying after a half-open drop never duplicates or loses text.
+            setStatus("Connection lost. Your note is kept — tap Write to retry.")
+          } else {
+            pendingRef.current = undefined
+            setStatus(a.why || "Could not send your note. Your draft is kept.")
+          }
         }
       })
-      .finally(() => setSending(false))
+      .finally(() => {
+        if (mountedRef.current && scopeRef.current === sendScope && sendGenRef.current === gen) {
+          setSending(false)
+        }
+      })
   }
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -312,7 +359,7 @@ export function NoteComposer({ projectId, archived, onSend }: NoteComposerProps)
       <Button type="submit" kind="main" disabled={!text.trim() || sending} loading={sending}>
         Write
       </Button>
-      <Dictation field={noteField} target={noteTarget} value={text} onChange={update} textarea={areaRef} />
+      <Dictation key={scopeKey} field={noteField} target={noteTarget} value={text} onChange={update} textarea={areaRef} />
       {status && <p className="gn-status" role="status">{status}</p>}
     </form>
   )

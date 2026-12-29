@@ -35,6 +35,12 @@ In **Configured order**, only a real usage limit or provider overload can trigge
 
 An incompatible assignment waits with a reason. For example, a text-only Flash route cannot inspect a screenshot, even if a vision model is next in the list. Choose a capable authorized route for the quest or correct the project choice, then [retry](recovery.md). Check the exact account and effort on an eligible server. Permissions, sensitive-work approvals and media restrictions still apply. Select **Auto** to restore automatic matching.
 
+A spoken wish can still be text work. In either mode, if every attachment is a [voice note with a complete transcript](../../src/task-routing-media.ts) in this workspace, Flash can use the words for an otherwise compatible task. The [worker receives the words](../../src/engine/threads.ts) once and the original recording stays in Ichor. In Portuguese, checking a version before saving a database change (“versão antes da gravação”) does not require hearing a recording.
+
+Requests to inspect media, mixed attachments, incomplete transcripts and **Audio without transcription** still rule out this text-only route. In Configured order, check the saved choice and voice delivery preference before retrying. The [voice task regression](../../deploy/tests/flash-voice-task.ts) checks exact model selection, attachment privacy and delivery on a retry.
+
+If a Flash worker is already running, Ichor [checks attachments](../../src/party-input.ts) before accepting an answer, correction or addition for that worker. If the worker cannot read a file, remove it and send the details as text. The original question or answer stays in place. The [reply and addition checks](../../deploy/tests/flash-party-input.ts) cover retries and paused work.
+
 ### Owner API
 
 Only the global owner can read or write the mode through the [API](../../src/main.ts). Replace `<identifier>` with the project ID. Use `GET /api/party-order?project=<identifier>` to read `partyOrder`. Send `POST /api/party-order?project=<identifier>` with the JSON body `{"partyOrder":"configured"}` or `{"partyOrder":"auto"}`. Read the same project again to confirm the saved value.

@@ -5,9 +5,10 @@ import { all } from "../store.ts"
 import type { Quest } from "../types.ts"
 import { classifyWait, nextQuestWait } from "../waits.ts"
 import { buildsOnNumbers } from "../first.ts"
-import { type Kept, sameNums } from "./kept.ts"
+import { type Kept, sameNums, tasksOf } from "./kept.ts"
 import { type Event, move } from "./record.ts"
 import { questNumsText } from "./say.ts"
+import { idleForPrerequisite, prerequisiteTime } from "./waiting-clock.ts"
 
 export function buildOnBlockers(q: Quest, opts: { afterOnly?: boolean } = {}): Quest[] {
   if (q.small) return []
@@ -52,8 +53,11 @@ export function holdBehind(
   const info = classifyWait({ ...q, behind, behindStuck, behindOwner }, { wait: opts.why, cause: "quest" })
   const wState = nextQuestWait(q, info)
   const readyChanged = opts.ready !== undefined && q.ready !== opts.ready
+  const clock = behind.length && (!q.clock?.held || !q.clock.prerequisites?.length) && idleForPrerequisite(q, tasksOf(q))
+    ? prerequisiteTime(q, true) : undefined
   if (
     readyChanged
+    || clock
     || !sameNums(q.behind, behind)
     || !sameNums(q.behindStuck, behindStuck)
     || !sameNums(q.behindOwner, behindOwner)
@@ -66,6 +70,7 @@ export function holdBehind(
     || !q.wait
   ) {
     move(q, {
+      ...(clock && { clock }),
       ...(opts.ready !== undefined && { ready: opts.ready }),
       behind,
       behindStuck,

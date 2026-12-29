@@ -30,7 +30,6 @@ import { fetchQuestSummary, getQuestSummary } from "../changes/cache-store.ts"
 import { CiteGoneBanner, type CiteOpenRequest, type CiteTarget } from "../cite.tsx"
 import { useKeptText } from "../kept-text.ts"
 import {
-  loadQuestById,
   order,
   useAllTasks,
   useConnectionState,
@@ -53,12 +52,12 @@ import { ProofList } from "../proof.tsx"
 import { questAdditions, questScope } from "../quest.tsx"
 import type { ReportFolds } from "../report-body.tsx"
 import type { TaskChangeCount } from "../tasks.tsx"
-import { go, isShortCheck, mark, over, questPath, WorkspaceLogo } from "../ui.tsx"
+import { go, isShortCheck, over, questPath, WorkspaceLogo } from "../ui.tsx"
 import { extractJudgeRounds, otherShots, shouldShowJudgeFight, type FightCiteOpen, type TryTarget } from "./fight.tsx"
 import { modelFromMove, questGlance } from "./glance.ts"
 // Keep GoLiveCard referenced here (deploy/tests/golive-card.ts checks this file).
 export { GoLiveCard } from "./golive.tsx"
-import { Button, Empty, formatMs, Glyph, pushToast, useClock, useSlowClock } from "./kit.tsx"
+import { Button, formatMs, Glyph, pushToast, useClock, useSlowClock } from "./kit.tsx"
 import { later } from "./later.tsx"
 import { resolveTabPanel, switchFeedback, useLocalViewMotion } from "./local-view-motion.ts"
 import { questNotes } from "./notes.tsx"
@@ -81,6 +80,8 @@ import {
 import { buildDevChips } from "./quest/pulse.tsx"
 import { QuestAskedSection, QuestDevDetailsSection, QuestPlanSection } from "./quest/sections.tsx"
 import { QuestNonQuestTab, QuestSubHeader, QuestTabsBar } from "./quest/tabs.tsx"
+import { QuestMissing } from "./quest/missing.tsx"
+import { isQuest, useOlderQuest, type QuestLookup } from "./quest/use-older-quest.ts"
 import { useQuestNavigation } from "./quest/use-quest-navigation.ts"
 import { QuestVictoryView } from "./quest/victory.tsx"
 import { useQuestWatch } from "./quest/watch.tsx"
@@ -102,8 +103,8 @@ export function QuestPageView({
   q, questId, tasks, quests: allQuests, allTasks, messages, servers, hero, project, leaders, users, media, notes, me,
   usualMap, titleOf, laterQuest, locked, guest, glance: providedGlance, backTo, backLabel, backShort, target,
   jumpSeq = 0, now: overrideNow, connected = true, reconnectKey = 0, wrong, tell, onAnswer, onBack, onRestore, onGo,
-  openProofKeys, proofOutputs, agents, loadAgents, changedFiles, questChanges, taskCounts, changesLoad, changesInitial, loadingQuest,
-}: QuestPageViewProps) {
+  openProofKeys, proofOutputs, agents, loadAgents, changedFiles, questChanges, taskCounts, changesLoad, changesInitial, lookup,
+}: QuestPageViewProps & { lookup?: QuestLookup }) {
   const clockNow = useClock(overrideNow ?? (q && over(q) ? (q.ended ?? q.at) : undefined))
   const etaNow = useSlowClock(overrideNow ?? (q && over(q) ? (q.ended ?? q.at) : undefined))
   const headingRef = useRef<HTMLHeadingElement>(null)
@@ -149,8 +150,16 @@ export function QuestPageView({
   const [activeCiteJump, setActiveCiteJump] = useState<{ seq: number; req: CiteOpenRequest } | undefined>()
   const [composerMode, setComposerMode] = useState<"change" | "add" | null>(null)
   const [pendingAdditions, setPendingAdditions] = useState<string[]>([])
-  const [goLiveDraft, setGoLiveDraft] = useKeptText(`quest ${q?.id ?? ""} change`)
-  const [draft, setDraft] = useKeptText(`quest ${q?.id ?? ""}`)
+  const draftOpts = useMemo(
+    () => (guest
+      ? { reader: undefined, project, disabled: !q?.id }
+      : me
+        ? { reader: me.id, role: me.role, project, disabled: !q?.id }
+        : { project, disabled: !q?.id }),
+    [guest, me?.id, me?.role, project, q?.id],
+  )
+  const [goLiveDraft, setGoLiveDraft] = useKeptText(`quest ${q?.id ?? ""} change`, draftOpts)
+  const [draft, setDraft] = useKeptText(`quest ${q?.id ?? ""}`, draftOpts)
   const narrow = useNarrow()
   const [flashed, setFlashed] = useState<string>()
   const effectiveQuestId = q?.id ?? questId
@@ -166,13 +175,21 @@ export function QuestPageView({
     connected,
     reconnectKey,
   })
-  const [chatOpen, setChatOpen] = useState<boolean>(() => canQuestChat && target === "chat")
+  const wantsChatTarget = target === "chat" || Boolean(target?.startsWith("chat/"))
+  const chatFocus = useMemo(() => {
+    if (!target?.startsWith("chat/")) return undefined
+    const raw = target.slice(5).split("?", 1)[0] ?? ""
+    if (!raw) return undefined
+    try { return decodeURIComponent(raw) } catch { return raw }
+  }, [target])
+  const [localChatOpen, setLocalChatOpen] = useState<boolean>(() => canQuestChat && wantsChatTarget)
+  const chatOpen = onGo ? (canQuestChat && wantsChatTarget) : (canQuestChat && localChatOpen)
 
   useEffect(() => {
-    if (!canQuestChat) { setChatOpen(false); return }
-    if (target === "chat") setChatOpen(true)
-    else if (target) setChatOpen(false)
-  }, [canQuestChat, target, jumpSeq, q?.id])
+    if (!canQuestChat) { setLocalChatOpen(false); return }
+    if (wantsChatTarget) setLocalChatOpen(true)
+    else if (target || onGo) setLocalChatOpen(false)
+  }, [canQuestChat, wantsChatTarget, target, onGo, jumpSeq, q?.id])
 
   useLocalViewMotion({
     scope: `quest-tabs:${effectiveQuestId}`,
@@ -277,12 +294,7 @@ export function QuestPageView({
             </div>
             <div className="gq-missing-wrap">
               {goneCite && <CiteGoneBanner cite={goneCite} onClose={() => setGoneCite(undefined)} />}
-              {loadingQuest ? (
-                <Empty title="Loading quest…" text="Fetching this older quest from Ichor." icon={<img src={mark} alt="" width={40} height={40} />} />
-              ) : (
-                <Empty title="This quest is gone" text="It is not here any more. It may have been removed or belongs to another workspace."
-                  icon={<img src={mark} alt="" width={40} height={40} />} action={<Button kind="main" onClick={goBack}>{backLabel}</Button>} />
-              )}
+              <QuestMissing lookup={lookup} backLabel={backLabel} onBack={goBack} />
             </div>
           </div>
         </div>
@@ -465,12 +477,14 @@ export function QuestPageView({
         questEta={questEta}
         locked={locked}
         narrow={narrow}
-        onBackToQuest={() => { setChatOpen(false); navigate(questHref(here, q.id)) }}
+        focus={chatFocus}
+        jumpSeq={jumpSeq}
+        onBackToQuest={() => { setLocalChatOpen(false); navigate(questHref(here, q.id)) }}
       />
     )
   }
 
-  const openChat = canQuestChat ? () => { setChatOpen(true); navigate(questChatHref(here, q.id)) } : undefined
+  const openChat = canQuestChat ? () => { setLocalChatOpen(true); navigate(questChatHref(here, q.id)) } : undefined
 
   if (isLive) {
     return (
@@ -543,19 +557,9 @@ export function QuestPage({ project, questId, target, backTo, backLabel, backSho
   const hellos = useLiveStore(s => s.hellos)
   const wrong = useLiveStore(s => s.wrong)
   const me = useLiveStore(s => (guest ? undefined : s.me))
-  const q = useLiveStore(s => s.quest.find(x => x.id === questId && x.project === project?.id))
-  const [loadingQuest, setLoadingQuest] = useState(false)
-  const fetchedQuestRef = useRef("")
-  useEffect(() => {
-    if (q || connState !== "open" || !questId) { setLoadingQuest(false); return }
-    const key = `${project?.id ?? ""}:${questId}:${hellos}`
-    if (fetchedQuestRef.current === key) return
-    fetchedQuestRef.current = key
-    let alive = true
-    setLoadingQuest(true)
-    void loadQuestById(questId, project?.id).finally(() => { if (alive) setLoadingQuest(false) })
-    return () => { alive = false }
-  }, [q, connState, questId, project?.id, hellos])
+  const numericQuestN = /^\d+$/.test(questId) ? Number(questId) : undefined
+  const q = useLiveStore(s => s.quest.find(x => isQuest(x, project?.id, questId, numericQuestN)))
+  const lookup = useOlderQuest(!!q, project?.id, questId, numericQuestN)
   const locked = useProjectArchived(q?.project)
   const hero = useLeader(q?.hero)
   const fallbackProject = useProject(project ? undefined : q?.project)
@@ -600,7 +604,7 @@ export function QuestPage({ project, questId, target, backTo, backLabel, backSho
       hero={hero} project={questProject} leaders={leaders} users={users} media={media} notes={qNotes} me={me} usualMap={usualMap}
       titleOf={titleOf} laterQuest={laterQuest} locked={locked} guest={guest} backTo={backTo} backLabel={backLabel} backShort={backShort}
       target={target} jumpSeq={jumpSeq} connected={connState === "open"} reconnectKey={hellos} wrong={wrong} tell={tell} onAnswer={handleAnswer} onGo={go}
-      changedFiles={needsFilesForPlace ? summaryInfo?.files : undefined} questChanges={summaryInfo?.count} loadingQuest={loadingQuest} />
+      changedFiles={needsFilesForPlace ? summaryInfo?.files : undefined} questChanges={summaryInfo?.count} lookup={lookup} />
     <style>{questCss}</style>
     <style>{attributionCss}</style>
     <style>{deadlineCss}</style>

@@ -6,6 +6,7 @@
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { setupReply } from "../rent-handshake-fixture.ts"
 
 const need = (ok: unknown, what: string) => { if (!ok) throw new Error(what) }
 type Made = { id: string; status: string; type: string; metadata: Record<string, string>; resources: { cpu: number; memory: number; disk: number } }
@@ -14,6 +15,7 @@ const billing = { balance_usd: 25, past_due: false, memory_limit_gb: 36 }
 const did: string[] = [], bodies: Record<string, any>[] = []
 const LONG = Buffer.from("äöü€ long output\n".repeat(60_000))
 let blockBackup = false, rejectStart = false
+let fault = "", probes = 0, activations = 0, changedTarget = false, foreignRequests = 0
 let walletGate: Promise<void> | undefined, walletCalls = 0
 let gate: Promise<void> | undefined, githubTries = 0, keyDead = true
 
@@ -21,6 +23,7 @@ const away = Bun.serve({
   hostname: "127.0.0.1", port: 0,
   async fetch(r) {
     const u = new URL(r.url)
+    if (u.pathname.includes("/instances/foreign")) foreignRequests++
     if (u.pathname.endsWith("/info/refs")) {
       githubTries++
       if (u.searchParams.get("service") !== "git-receive-pack") return new Response("read only", { status: 200 })
@@ -31,6 +34,23 @@ const away = Bun.serve({
     if (u.pathname.endsWith("/exec")) {
       const b = await r.json() as { command: string; user?: string }
       if (b.user === "root") did.push("root")
+      const setup = setupReply(b.command)
+      if (setup) {
+        let stdout = setup
+        if (setup.startsWith("@ichor-setup")) {
+          activations++
+          did.push("setup")
+          if (fault === "missing-ready") stdout = ""
+        } else {
+          probes++
+          if (fault === "missing") stdout = ""
+          if (fault === "stale") stdout = setup.replace(/[0-9a-f-]{36}/, crypto.randomUUID())
+          if (fault === "duplicate") stdout += setup
+          if (fault === "wrong-version") stdout = setup.replace("tools 1", "tools 2")
+          if (fault === "wrong-workspace") changedTarget = true
+        }
+        return Response.json({ exit_code: 0, stdout, stderr: "" })
+      }
       // One that says more than Agent 37 lets through at once: it is fetched in parts.
       const inner = Buffer.from(b.command.match(/printf %s '([^']+)' \| base64 -d > \$d\/s/)?.[1] ?? "", "base64").toString(), mark = b.command.match(/@long-[0-9a-f-]+/)?.[0]
       if (inner.includes(".ichor/setup.lock") || inner.includes("/agent/install") || inner.includes(".ichor/skills.json")) did.push("setup")
@@ -51,10 +71,16 @@ const away = Bun.serve({
     // The image has a test of its own (rent-image.ts). Here none can be built, and machines come from the plain one.
     if (u.pathname.startsWith("/v1/template-builds")) return Response.json({ error: "not_found" }, { status: 404 })
     if (u.pathname === "/v1/usage") return Response.json({ instances: [] })
-    if (r.method === "GET") return Response.json({ data: instances })
+    if (r.method === "GET") return Response.json({ data: changedTarget
+      ? instances.map(i => ({ ...i, metadata: { ...i.metadata, project: "elsewhere" } })) : instances })
     if (r.method === "POST" && !id) {
       const b = await r.json() as Record<string, any>
       bodies.push(b); did.push("create")
+      if (b.metadata.project === "mismatch") {
+        const foreign = { id: "foreign", status: "running", type: b.type, metadata: { ichor: "another-installation" }, resources: b.resources }
+        instances.push(foreign)
+        return Response.json(foreign)
+      }
       await gate
       const made: Made = { id: `i${instances.length}${bodies.length}`, status: "running", type: b.type, metadata: b.metadata, resources: b.resources }
       instances.push(made)
@@ -261,6 +287,19 @@ try {
   await elastic.controlRental(one().id, "sleep")
   await until("Manual sleep ignored.", () => one().rented!.state === "asleep")
   console.log("Sleep waited for active work. Wake obeyed off and past due. One manual start.")
+  // No credential on a missing, replayed, duplicate or unsupported receipt or changed worker identity.
+  for (const kind of ["missing", "stale", "duplicate", "wrong-version", "wrong-workspace", "missing-ready"]) {
+    await until("The provider did not sleep before a setup check.", () => instances[0]?.status === "sleeping")
+    await Bun.sleep(100)
+    const before = { probes, activations, calls: did.length }
+    fault = kind
+    await elastic.controlRental(one().id, "wake")
+    await until(`Invalid setup was accepted: ${kind}`, () => probes > before.probes && one().rented!.state === "asleep")
+    fault = ""; changedTarget = false
+    need(activations === before.activations + Number(kind === "missing-ready"), `Unexpected credential delivery: ${kind}`)
+    need(!one().on && !did.slice(before.calls).includes("agent"), `An unverified machine received a join code: ${kind}`)
+  }
+  console.log("Setup rejected absent, stale, duplicate and unknown receipts, workspace drift and missing activation confirmation.")
   // A protected disk can predate the current size or image. Retry its save without offering it work.
   await until("The provider did not sleep before recovery.", () => instances[0]?.status === "sleeping")
   await Bun.sleep(100)
@@ -395,6 +434,15 @@ try {
   clearInterval(askOther)
   need(store.get("server", donor.id)?.rented?.state === "asleep" && store.get("server", donor.id)?.rented?.project === mine.id, "A borrowed disk crossed workspaces.")
   console.log("Model gap routed. Owned capacity preferred. Upcoming tests woke one sleeper. Idle memory released across workspaces with separate disks.")
+  billing.memory_limit_gb = 200
+  const mismatch = project("mismatch", "mine")
+  own()
+  const askMismatch = setInterval(() => { own(); servers.place(mismatch, "wrong", "codex/x") }, 20)
+  await until("Unexpected provider identity was not rejected.", () =>
+    store.get("settings", "main")?.rents?.[mismatch.id]?.state?.why?.includes("order did not match"))
+  clearInterval(askMismatch)
+  need(foreignRequests === 0 && instances.some(i => i.id === "foreign"), "Setup or cleanup contacted a machine belonging to another installation.")
+  console.log("A foreign create reply received no provisioning, credentials or deletion.")
   ac.abort()
   await loop
   console.log(`The life of a rented machine works: ${did.join(", ")}.`)

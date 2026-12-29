@@ -11,6 +11,7 @@ import { heroFor } from "../leaders.ts"
 import { isActiveState } from "../line.ts"
 import { allow, clearLimits } from "../models.ts"
 import { doubleOf, SURE, touched } from "../near.ts"
+import { guardAddition } from "../party-input.ts"
 import type { QuestDecision } from "../quest-decision.ts"
 import { newQuestId } from "../quest-id.ts"
 import { nextQuestNumber } from "../quest-numbers.ts"
@@ -267,6 +268,7 @@ export function add(quest: Quest, text: string, media?: string[], x: { by?: stri
       [followUpDecision]: x.decision,
     }, x.direct ? x.by : undefined)
   }
+  if (newMedia && media) guardAddition(p, q, media, `${text}\n${x.change ?? ""}`)
   const askedQuestion = !!askedCase || (q.state === "stuck" && q.help?.state === "asked" && !!q.help.question)
   const reviewing = q.state === "judging" || (q.state === "paused" && q.before === "judging")
   if (q.reviewAddition) restoreReviewTask(q)

@@ -69,7 +69,7 @@ function captureJs(cardSel: string, inputSel: string, scrollerSel: string, detai
       selStart: input.selectionStart,
       selEnd: input.selectionEnd,
       selDir: input.selectionDirection,
-      choices: card.querySelectorAll('.gask-choice[aria-pressed="true"]').length,
+      choices: card.querySelectorAll('[data-option-btn][aria-pressed="true"]').length,
       detailsOpen: det ? Boolean(det.open) : false,
       rect: { left: r.left, top: r.top, width: r.width, height: r.height },
       scrollTop: scroller ? scroller.scrollTop : 0,
@@ -96,7 +96,7 @@ function verifyJs(cardSel: string, inputSel: string, scrollerSel: string, detail
       selStart: input.selectionStart,
       selEnd: input.selectionEnd,
       selDir: input.selectionDirection,
-      choices: card.querySelectorAll('.gask-choice[aria-pressed="true"]').length,
+      choices: card.querySelectorAll('[data-option-btn][aria-pressed="true"]').length,
       detailsOpen: det ? Boolean(det.open) : false,
       rect: { left: r.left, top: r.top, width: r.width, height: r.height },
       scrollTop: scroller ? scroller.scrollTop : 0,
@@ -387,12 +387,13 @@ async function insert(page: EnginePage, card: string, input: string, mode: "tap"
       b.click();
     })()`)
   }
-  await page.waitFor(`${field}.value.includes("${suggestion.text}") && ${button}.disabled`, `${label} inserted once`)
+  const clear = `Array.from(${el(card)}.querySelectorAll("button")).find(b => b.textContent.includes("Clear suggestion"))`
+  await page.waitFor(`${field}.value.includes("${suggestion.text}") && !${button} && ${clear}?.disabled === false`, `${label} inserted once`)
   const value = await page.eval<string>(`${field}.value`)
   assert.ok(value.startsWith(draft) && value.endsWith(suggestion.text), `${label} existing draft`)
   assert.equal(value.split(suggestion.text).length, 2, label)
   assert.ok(await page.eval(`window.__suggestField === ${field} && document.activeElement === ${field} &&
-    ${field}.selectionStart === ${value.length} && ${field}.selectionEnd === ${value.length}`), `${label} caret`)
+    ${field}.selectionStart === ${value.length - suggestion.text.length} && ${field}.selectionEnd === ${value.length}`), `${label} selected only inserted words`)
   return value
 }
 
@@ -429,7 +430,7 @@ async function runMatrixForEngine(
     await checkProtected(page, ".ib-page", seed.protectedQs, label)
     // Each tap must reach a visible choice. Later widths can restore saved picks.
     for (const part of [1, 2]) {
-      const choice = `document.querySelector(${JSON.stringify(`${qCard} .gask-part:nth-child(${part}) .gask-choice:first-child`)})`
+      const choice = `document.querySelector(${JSON.stringify(`${qCard} .gask-part:nth-child(${part}) [data-option-btn]`)})`
       await page.eval(`${choice}.scrollIntoView({ block: "center", behavior: "instant" })`)
       await page.waitFor(`(() => {
         const button = ${choice}
@@ -445,7 +446,7 @@ async function runMatrixForEngine(
     assert.ok(await page.eval(`!!${el(qCard + " .gask-recommended")}`), label)
     assert.equal(stored(seed.multiQ.id)?.state, "open", label)
     await simulateInputAndComposition(page, qInput, draft, 5, 19, "backward")
-    await page.waitFor(`document.querySelector(${JSON.stringify(qCard)})?.querySelectorAll('.gask-choice[aria-pressed="true"]').length === 2`, `${label} Inbox choices selected`)
+    await page.waitFor(`document.querySelector(${JSON.stringify(qCard)})?.querySelectorAll('[data-option-btn][aria-pressed="true"]').length === 2`, `${label} Inbox choices selected`)
     const beforeInbox = await page.eval<Snapshot>(captureJs(qCard, qInput, ".ib-page"))
     if (vp.mobile) assert.ok(beforeInbox.scrollTop > 0, `${label} Inbox must be scrolled before testing reconnect`)
     if (SHOTS && engine === "chromium" && vp.width === 390) {

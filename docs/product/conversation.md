@@ -119,6 +119,8 @@ See [choice parsing](../../src/quick-answer.ts), [God visuals](../../src/god/vis
 
 Use **Reply** on the God’s question in chat, or answer that same question in **Inbox** if it appears there. For a shared project question, the first valid reply from the global owner or a project Owner wins. If the God asks a Member directly, only that Member can answer. If someone else answers first, you keep your draft. A stale reply or one sent after permission ends cannot replace the answer.
 
+When an agent asks about a quest, a project Owner can use its question card or **Reply** to that card in chat. The [reply is recorded as the answer](../../src/project-answer.ts) at once, with the same checks as the card. Use text only, and send files or quotes in a separate message. Other chat messages from a project Owner do not answer agent questions or approve a release. The God points to the question card, the quest or **Inbox** instead. See the [reply checks](../../deploy/tests/project-owner-god.ts).
+
 Beside the accepted reply, **Answered** shows the sender’s name, role and reply time. Each project Owner appears under their own name, distinct from the global owner. Retries, reconnects and restarts keep one label. You see it only when you can see both the question and the reply under the [existing access rules](access.md#project-ownership).
 
 Ordinary messages and automated responses have no **Answered** label. Older replies get one only when the server can verify who sent the reply and which question it resolved. A nearby message or similar wording is never enough.

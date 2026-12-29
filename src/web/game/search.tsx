@@ -18,6 +18,7 @@ import { resolveNoteRoute } from "../routes.ts"
 import { questPath } from "../ui.tsx"
 import { busy, go, over, short, Tile } from "../ui.tsx"
 import { BeingArt, SvgArt } from "./art.tsx"
+import { deliveryLabel } from "./delivery.ts"
 import { useArtTone } from "./gate.tsx"
 import { Button, pushToast, Tag } from "./kit.tsx"
 import { cleanQuestFilters, QuestFilterBar, type QuestFilterKey } from "./search-filters.tsx"
@@ -160,14 +161,14 @@ const VERB_MATCHERS: { verb: MoveVerb; re: RegExp; label: string; asksFirst?: bo
   { verb: "open", re: /^(?:open|jump|show)\s+(?:quest\s+|q|#)(\d+)$/i, label: "Open", allowed: () => true },
 ]
 
-function plainState(q: Quest): string {
+function plainState(q: Quest, live?: string): string {
   switch (q.state) {
     case "judging": return q.round > 1 ? `With the Angel, round ${q.round}` : "With the Angel"
     case "asking": return "Plan ready"
     case "push?": return "Ready to go live"
     case "working": return "Building"
     case "planning": return "Planning"
-    case "delivered": return "Live"
+    case "delivered": return deliveryLabel(q, live)
     case "paused": return "Paused"
     case "stuck": return "Stuck"
     case "stopped": return q.undo ? "Taken back" : "Stopped"
@@ -375,7 +376,7 @@ export function buildLocalEntries(opts: {
   // --- B. LOCAL QUESTS (0ms, works offline too) ---
   for (const q of scopeQuests) {
     const pName = projectMap.get(q.project)?.name ?? ""
-    const stateText = plainState(q)
+    const stateText = plainState(q, projectMap.get(q.project)?.live)
     const hay = fold(`#${q.n} q${q.n} ${q.title} ${q.goal} ${q.state} ${stateText} ${q.built ?? ""}`)
     const match = (qNum !== undefined && q.n === qNum) || tokens.every(t => hay.includes(t))
     if (!match) continue
@@ -823,11 +824,15 @@ function SearchPanelBody({
     const cur = liveRef.current
     if (!canAccessHit(hit, cur, scopeRef.current)) return ""
     if (hit.kind === "message") {
-      return `w/${hit.project}/chat/${hit.id}`
+      const loadedMsg = cur.message.find(m => m.id === hit.id && m.project === hit.project)
+      if (loadedMsg?.questChat) {
+        return `w/${hit.project}/quest/${encodeURIComponent(loadedMsg.questChat)}/chat/${encodeURIComponent(hit.id)}`
+      }
+      return `w/${hit.project}/chat/${encodeURIComponent(hit.id)}`
     }
     if (hit.kind === "quest" || hit.kind === "task" || hit.kind === "result") {
       const qid = hit.quest ?? hit.id
-      const q = cur.quest.find(x => x.id === qid)
+      const q = cur.quest.find(x => x.id === qid && x.project === hit.project)
       const base = q ? questPath(q) : `w/${hit.project}/quest/${qid}`
       if (hit.kind === "task") return `${base}/task/${encodeURIComponent(hit.id)}`
       if (hit.kind === "result") {

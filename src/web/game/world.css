@@ -265,6 +265,30 @@
   outline-offset: 2px;
 }
 
+.wd-sec-head:has([data-plan-index]) {
+  flex-wrap: wrap;
+}
+
+.wd-sec-head [data-plan-index] {
+  margin-inline-start: auto;
+}
+
+#unfinished-plans > .wd-god-item {
+  align-self: stretch;
+  align-content: stretch;
+}
+
+.wd-plan-entry.gk-btn {
+  align-items: flex-start;
+}
+
+.wd-plan-detail {
+  color: var(--dim);
+  font-size: var(--size-1);
+  line-height: 1.4;
+}
+
+.wd-plan-entry .gk-btn-label,
 .wd-god-resume .gk-btn-label {
   width: 100%;
   min-width: 0;

@@ -85,13 +85,16 @@ function browserZone(): string {
   }
 }
 
-function metaKey(questId: string): string {
-  return `deadline-meta ${questId}`
+function metaKey(questId: string, reader?: string): string | undefined {
+  if (!reader) return undefined
+  return reader === "owner" ? `deadline-meta ${questId}` : `deadline-meta ${JSON.stringify([reader, questId])}`
 }
 
-function readMeta(questId: string): DraftMeta | undefined {
+function readMeta(questId: string, reader?: string): DraftMeta | undefined {
+  const key = metaKey(questId, reader)
+  if (!key) return undefined
   try {
-    const raw = localStorage.getItem(metaKey(questId))
+    const raw = localStorage.getItem(key)
     if (!raw) return undefined
     const parsed = JSON.parse(raw) as Partial<DraftMeta>
     if (
@@ -105,10 +108,12 @@ function readMeta(questId: string): DraftMeta | undefined {
   return undefined
 }
 
-function writeMeta(questId: string, meta: DraftMeta | undefined) {
+function writeMeta(questId: string, meta: DraftMeta | undefined, reader?: string) {
+  const key = metaKey(questId, reader)
+  if (!key) return
   try {
-    if (meta) localStorage.setItem(metaKey(questId), JSON.stringify(meta))
-    else localStorage.removeItem(metaKey(questId))
+    if (meta) localStorage.setItem(key, JSON.stringify(meta))
+    else localStorage.removeItem(key)
   } catch {}
 }
 
@@ -136,19 +141,31 @@ export function QuestDeadline({
   const savedRev = q.deadlineRev ?? 0
   const canEdit = canSee && !locked && !readOnly && !over(q)
 
+  const reader = canSee ? me?.id : undefined
   const draftField = `quest ${q.id} deadline`
-  const [draft, setDraft] = useKeptText(draftField)
+  const [draft, setDraft] = useKeptText(draftField, { reader, role: me?.role })
   const [prefill, setPrefill] = useState("")
   const [open, setOpen] = useState(false)
-  const [meta, setMeta] = useState<DraftMeta | undefined>(() => (draft.trim() ? readMeta(q.id) : undefined))
+  const [meta, setMeta] = useState<DraftMeta | undefined>(() => (draft.trim() ? readMeta(q.id, reader) : undefined))
   const inputRef = useRef<HTMLInputElement | null>(null)
+  const scopeKey = `${reader ?? ""}\0${q.id}`
+  const [prevScope, setPrevScope] = useState(scopeKey)
+  const scopeRef = useRef(scopeKey)
+  scopeRef.current = scopeKey
+  if (prevScope !== scopeKey) {
+    setPrevScope(scopeKey)
+    if (open) setOpen(false)
+    if (prefill) setPrefill("")
+    setMeta(draft.trim() ? readMeta(q.id, reader) : undefined)
+  }
 
   const onConfirmed = useCallback(() => {
+    if (scopeRef.current !== scopeKey) return
     setDraft("")
-    writeMeta(q.id, undefined)
+    writeMeta(q.id, undefined, reader)
     setMeta(undefined)
     setOpen(false)
-  }, [q.id, setDraft])
+  }, [q.id, reader, scopeKey, setDraft])
 
   const saver = useQuestDeadlineSave(q.id, saved, savedRev, connected, onConfirmed)
 
@@ -176,7 +193,7 @@ export function QuestDeadline({
   const formattedPreview = preview ? formatDeadline(preview) : undefined
 
   const openEditor = () => {
-    const existingMeta = draft.trim() ? readMeta(q.id) : undefined
+    const existingMeta = draft.trim() ? readMeta(q.id, reader) : undefined
     const nextMeta: DraftMeta = existingMeta ?? {
       rev: savedRev,
       zone: saved ? saved.zone : browserZone(),
@@ -184,7 +201,7 @@ export function QuestDeadline({
     }
     // Offer the saved wall time without writing an untouched edit into the draft.
     setPrefill(!draft && saved ? deadlineInput(saved) : "")
-    writeMeta(q.id, nextMeta)
+    writeMeta(q.id, nextMeta, reader)
     setMeta(nextMeta)
     saver.clearError()
     setOpen(true)
@@ -200,7 +217,7 @@ export function QuestDeadline({
       zone: saved ? saved.zone : browserZone(),
       refNow: now ?? Date.now(),
     }
-    writeMeta(q.id, refreshed)
+    writeMeta(q.id, refreshed, reader)
     setMeta(refreshed)
     saver.clearError()
   }
@@ -214,7 +231,7 @@ export function QuestDeadline({
         zone: saved ? saved.zone : browserZone(),
         refNow: now ?? Date.now(),
       }
-      writeMeta(q.id, nextMeta)
+      writeMeta(q.id, nextMeta, reader)
       setMeta(nextMeta)
     }
     if (saver.error && !saver.conflict) saver.clearError()

@@ -44,7 +44,7 @@ export const routines: Tab = {
   name: "Routines and care",
   what: "What happens again and again by itself.",
   icon: "schedule",
-  who: "member",
+  who: "owner",
   items: S,
   now: ({ live, p }) => {
     const n = live.habit.filter(h => h.project === p?.id && h.on).length

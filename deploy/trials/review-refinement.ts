@@ -8,6 +8,9 @@ import { byRole, json } from "../trial-t3.ts"
 await scenario("review refinement supersedes a running Angel", async c => {
   const { improve } = await import("../../src/same.ts")
   const { judging } = await import("../../src/engine/judging.ts")
+  // It follows one Angel. That parallel ones end with a new wish is in deploy/tests/angel-lanes.ts.
+  const { laneLimit } = await import("../../src/engine/review-lanes.ts")
+  laneLimit.most = 1
   const p = c.project({ models: { ...defaultModels, judge: FLASH_ANGEL } },
     { "hello.txt": "before\n", "bye.txt": "before\n" })
   await flashBeta(p.id)

@@ -173,12 +173,13 @@ export function parseCommit(body: string): Going {
   return { why: seen ? `That is not a commit: "${seen.slice(0, 60)}".` : "No commit was found in the JSON answer." }
 }
 
-type Hop = { status: number; location?: string; type?: string; body?: string } | { why: string }
+type Readiness = { commit: string; node: string }
+type Hop = { status: number; location?: string; type?: string; body?: string; readiness?: Readiness } | { why: string }
 
-export type Guarded = { status: number; type: string; body: string; url: string } | { why: string }
-export type GuardedOpts = { maxBytes?: number; timeoutMs?: number; accept?: string }
+export type Guarded = { status: number; type: string; body: string; url: string; readiness?: Readiness } | { why: string }
+export type GuardedOpts = { maxBytes?: number; timeoutMs?: number; accept?: string; version?: boolean }
 
-function fetchOnce(u: URL, addrs: Addr[], deadline: number, opts: { maxBytes: number; accept: string }): Promise<Hop> {
+function fetchOnce(u: URL, addrs: Addr[], deadline: number, opts: { maxBytes: number; accept: string; version?: boolean }): Promise<Hop> {
   const rem = deadline - Date.now()
   if (rem <= 0) return Promise.resolve({ why: "It took too long." })
   const rawHost = stripBrackets(u.hostname)
@@ -210,7 +211,7 @@ function fetchOnce(u: URL, addrs: Addr[], deadline: number, opts: { maxBytes: nu
       servername,
       rejectUnauthorized: true,
       lookup,
-      headers: { accept: opts.accept, "accept-encoding": "identity", "user-agent": "ichor" },
+      headers: { accept: opts.accept, "accept-encoding": "identity", "user-agent": "ichor", ...(opts.version && { "cache-control": "no-cache" }) },
     }, res => {
       const status = res.statusCode ?? 0
       if (status >= 300 && status < 400) {
@@ -248,7 +249,12 @@ function fetchOnce(u: URL, addrs: Addr[], deadline: number, opts: { maxBytes: nu
         }
         chunks.push(buf)
       })
-      res.on("end", () => finish({ status, type, body: Buffer.concat(chunks, total).toString("utf8") }))
+      // Only these two headers participate in the readiness contract. No cookies
+      // or arbitrary response headers leave the transport.
+      const commit = res.headers["x-bryta-commit"], node = res.headers["x-bryta-node"]
+      const readiness = opts.version && (commit !== undefined || node !== undefined)
+        ? { commit: typeof commit === "string" ? commit : "", node: typeof node === "string" ? node : "" } : undefined
+      res.on("end", () => finish({ status, type, body: Buffer.concat(chunks, total).toString("utf8"), ...(readiness && { readiness }) }))
       res.on("aborted", () => finish({ why: "The connection ended before the answer was complete." }))
       res.on("error", e => finish({ why: whyOf(e) }))
     })
@@ -274,7 +280,7 @@ export async function guardedGet(url: string, opts: GuardedOpts = {}): Promise<G
   const addrs = await resolvePublic(current.hostname, deadline)
   if ("why" in addrs) return addrs
   for (let hops = 0; ; hops++) {
-    const r = await fetchOnce(current, addrs, deadline, { maxBytes, accept })
+    const r = await fetchOnce(current, addrs, deadline, { maxBytes, accept, version: opts.version })
     if ("why" in r) return r
     if (r.status >= 300 && r.status < 400) {
       if (hops >= MAX_REDIRECTS) return { why: "Too many redirects." }
@@ -286,16 +292,38 @@ export async function guardedGet(url: string, opts: GuardedOpts = {}): Promise<G
       current = next
       continue
     }
-    return { status: r.status, type: r.type ?? "", body: r.body ?? "", url: current.href }
+    return { status: r.status, type: r.type ?? "", body: r.body ?? "", url: current.href, ...(r.readiness && { readiness: r.readiness }) }
   }
 }
 
 /** Asks the address which commit runs there. Never throws. */
-export async function running(url: string): Promise<Going> {
-  const r = await guardedGet(url)
-  if ("why" in r) return r
-  if (r.status < 200 || r.status >= 300) return { why: `The address answered with HTTP ${r.status}.` }
-  return parseCommit(r.body)
+export async function running(url: string, read = guardedGet): Promise<Going> {
+  let target: string
+  try { target = goodAddress(url) } catch (e) { return { why: whyOf(e) } }
+  const deadline = Date.now() + TIMEOUT_MS
+  let commit = "", rounds = 0
+  const nodes = new Set<string>()
+  for (let i = 0; i < 16; i++) {
+    const timeoutMs = deadline - Date.now()
+    if (timeoutMs <= 0) return { why: "It took too long." }
+    const r = await read(target, { version: true, timeoutMs })
+    if ("why" in r) return r
+    if (r.status < 200 || r.status >= 300) return { why: `The address answered with HTTP ${r.status}.` }
+    if (!i && !r.readiness) return parseCommit(r.body)
+    // Bryta identifies its version in readiness headers. Require two healthy
+    // replicas twice on the exact configured endpoint, within one probe budget.
+    const ready = r.readiness
+    if (new URL(target).pathname !== "/health/ready" || r.url !== target || r.status !== 200 ||
+      r.body !== "Healthy" || !ready || !/^[a-f0-9]{40}$/.test(ready.commit) || !/^[a-z0-9._-]{1,128}$/i.test(ready.node))
+      return { why: "The readiness address must return Healthy, a full commit and a serving replica." }
+    if (commit && commit !== ready.commit) return { why: "The serving replicas report different commits." }
+    commit = ready.commit
+    nodes.add(ready.node.toLowerCase())
+    if (nodes.size < 2) continue
+    if (++rounds === 2) return { commit }
+    nodes.clear()
+  }
+  return { why: "Two healthy replicas have not yet confirmed the same commit twice." }
 }
 
 function fetchStatus(u: URL, addrs: Addr[], deadline: number): Promise<Hop> {

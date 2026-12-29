@@ -54,7 +54,9 @@ import { hearQuota, quotas } from "./quota-live.ts"
 import { resolveQuest } from "./quest-ref.ts"
 import { act, byHand, drainEngine, engine, haltEngine } from "./quests.ts"
 import { drainRelay, MOST as RELAY_MOST, relay } from "./relay.ts"
+import { hiddenDoc, inTrash, shownProjects } from "./project-trash.ts"
 import { partyOrderApi } from "./party-order-api.ts"
+import { PartyInputError } from "./party-input.ts"
 import { etaSeen } from "./eta-seen.ts"
 import { readReport } from "./report-read.ts"
 import { inside, isMember, roleOf, seen } from "./member.ts"
@@ -71,7 +73,7 @@ import * as skills from "./skills.ts"
 import { speech } from "./speech.ts"
 import { eta, say, usual, type Usual } from "./status.ts"
 import * as voice from "./voice.ts"
-import { all, automationPaused, ensureMedia, get, listen, manualOnly, openStore, save, settled, state } from "./store.ts"
+import { all, automationPaused, ensureMedia, get, listen, manualOnly, openStore, save, settled, state, storageDiagnostics } from "./store.ts"
 import type { Change, Project, Quest, Task } from "./types.ts"
 import { view as viewMedia } from "./view.ts"
 import { Retry, no, again, text, id, msgId, one, opt, SERVER, SSH, replyTarget, citeTargets, WHAT } from "./asked.ts"
@@ -144,7 +146,7 @@ const orders = await allOrders()
 
 const OWNER: Me = { id: "owner", owner: true, session: "" }
 const byName = (ref: unknown) => typeof ref === "string"
-  ? get("project", ref) ?? all("project").find(p => p.name === ref && !p.archived) ?? all("project").find(p => p.name === ref)
+  ? shownProjects().find(p => p.id === ref) ?? shownProjects().find(p => p.name === ref && !p.archived) ?? shownProjects().find(p => p.name === ref)
   : undefined
 const withTasks = (q: Quest) => {
   const allTasks = all("task"), tasks = allTasks.filter(t => t.quest === q.id).sort((a, b) => a.n - b.n)
@@ -160,8 +162,8 @@ function about(c: Extract<Change, { doc: unknown }>, project: string) {
 }
 /** What the CLI and agents look at: the workspaces, their quests and the servers. */
 const stateOf = (p?: Project) => {
-  const projects = p ? [p] : all("project"), projById = new Map(projects.map(x => [x.id, x]))
-  const rawQuests = all("quest").filter(q => !p || q.project === p.id), allTasks = all("task")
+  const projects = p ? [p] : shownProjects(), projById = new Map(projects.map(x => [x.id, x]))
+  const rawQuests = all("quest").filter(q => p ? q.project === p.id : !inTrash(q.project)), allTasks = all("task")
   const tasksByQuest = new Map<string, Task[]>(), titlesByProj = new Map<string, Map<number, string>>(), questsByProj = new Map<string, Quest[]>()
   for (const t of allTasks) { const l = tasksByQuest.get(t.quest); if (l) l.push(t); else tasksByQuest.set(t.quest, [t]) }
   for (const q of rawQuests) {
@@ -194,6 +196,7 @@ function events(p?: Project) {
       const put = (s: string) => { c.enqueue(s); if ((c.desiredSize ?? 0) < -1_000) { end(); c.close() } }
       const off = listen(change => {
         if (change.kind === "message" && (("doc" in change && change.doc.wake) || ("gone" in change && change.gone.startsWith("wake-")))) return
+        if ("doc" in change && hiddenDoc(change.kind, change.doc)) return
         if (p && "gone" in change && !known.delete(`${change.kind} ${change.gone}`)) return
         if (p && "doc" in change) { if (!about(change, p.id)) return; known.add(`${change.kind} ${change.doc.id}`) }
         const shown = "doc" in change ? { kind: change.kind, doc: forOwnerApi(change.kind, change.doc) } : change
@@ -495,6 +498,7 @@ const server = Bun.serve<Socket>({
     "/changes": route(activeOnly(withSession(({ r, url }, me) => changesRoute(r, url, me)))),
     "/changes/*": route(activeOnly(withSession(({ r, url }, me) => changesRoute(r, url, me)))),
     "/api/state": { GET: route(apiRoute((_, p) => Response.json(stateOf(p)))) },
+    "/api/storage": { GET: route(withBearer(() => Response.json(storageDiagnostics(), { headers: { "cache-control": "no-store" } }))) },
     "/api/party-order": {
       GET: route(apiRoute(({ r }, p) => partyOrderApi(r, p))),
       ...apiPost(async ({ r }, p) => {
@@ -504,7 +508,7 @@ const server = Bun.serve<Socket>({
     },
     "/api/history": { GET: route(apiRoute((_, p) => {
       const qs = all("quest"), ts = all("task")
-      return Response.json(p ? { project: p, history: history(qs, ts, p.id) } : all("project").map(proj => ({ project: proj, history: history(qs, ts, proj.id) })))
+      return Response.json(p ? { project: p, history: history(qs, ts, p.id) } : shownProjects().map(proj => ({ project: proj, history: history(qs, ts, proj.id) })))
     })) },
     "/api/events": { GET: route(apiRoute(({ r, s }, p) => (s.timeout(r, 0), events(p)))) },
     "/api/eta/seen": apiPost(({ r }, p) => etaSeen(r, r.headers.get("X-Ichor-CLI") === "1" ? "cli" : "api", p?.id)),
@@ -523,8 +527,8 @@ const server = Bun.serve<Socket>({
         () => wish(to, { id: mid, text: words, by: "owner", re, cites }),
       )))
     }),
-    "/api/message/:ref": { GET: route(apiRoute<"ref">(({ params }) => { const m = get("message", params.ref); return m && !m.wake ? Response.json(forOwnerApi("message", m)) : missing() })) },
-    "/api/media/:ref": { GET: route(apiRoute<"ref">(async ({ r, url, params }) => { const m = await ensureMedia(params.ref); return m ? serve(m, r.headers.get("range"), url.searchParams.get("download") === "1") : missing() })) },
+    "/api/message/:ref": { GET: route(apiRoute<"ref">(({ params }) => { const m = get("message", params.ref); return m && !m.wake && !inTrash(m.project) ? Response.json(forOwnerApi("message", m)) : missing() })) },
+    "/api/media/:ref": { GET: route(apiRoute<"ref">(async ({ r, url, params }) => { const m = await ensureMedia(params.ref); return m && !inTrash(m.project) ? serve(m, r.headers.get("range"), url.searchParams.get("download") === "1") : missing() })) },
     "/api/quest/:ref": {
       GET: questRoute((_, q) => Response.json(withTasks(q))),
       POST: questRoute(async ({ r }, q) => {
@@ -635,7 +639,7 @@ const server = Bun.serve<Socket>({
         if (ack) ws.send(JSON.stringify({ ack }))
       } catch (e) {
         const retry = e instanceof Retry
-        const plain = retry || (e instanceof Error && e.constructor === Error)
+        const plain = retry || (e instanceof Error && (e.constructor === Error || e.constructor === PartyInputError))
         if (!plain && !(e instanceof SyntaxError)) console.error(e)
         ws.send(JSON.stringify({ ...(ack && { ack, again: retry }), wrong: plain ? e.message : "That did not work.", ...(sayId && { id: sayId, ...(retry && { again: true }) }), ...(olderAsk && { ask: olderAsk }) }))
       }
@@ -714,6 +718,8 @@ async function stop() {
   push.stop()
   stopAgents()
   await settled(4_000)
+  const writes = storageDiagnostics()
+  if (writes.public.pending || writes.private.pending) console.error("TerraScale shutdown with unconfirmed writes", writes)
   flushFeedLog()
   process.exit(0)
 }

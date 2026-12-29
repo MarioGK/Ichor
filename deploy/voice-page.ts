@@ -593,7 +593,7 @@ async function main() {
 
     // =========================================================================
     // TEST 2: Hand correction triggers offer ("Remember Veloxis when I hear velox?"),
-    //         persists right after sending, Yes saves to Settings "Words I use",
+    //         persists right after sending, Yes saves to Settings "Voice dictionary",
     //         and Settings supports add / change / remove.
     // =========================================================================
     await cdp1.eval(`(() => {
@@ -626,10 +626,10 @@ async function main() {
     await cdp1.eval(`document.querySelector(".say .voice-offer button.go").click()`)
     await cdp1.waitFor("offer dismissed after Yes", `!document.querySelector(".say .voice-offer")`, 4_000)
 
-    // Open Settings -> Dictation and verify Veloxis is listed under "Words I use", then test add/change/remove
+    // Open Settings -> Voice and verify Veloxis is listed in the dictionary, then test add/remove.
     await cdp1.eval(`location.hash = "settings/voice"`)
     await cdp1.waitFor("Dictation settings tab loaded", `!!document.querySelector('.st-main[data-tab="voice"]')`, 20_000)
-    await cdp1.waitFor("Veloxis shown in Words I use", `document.querySelector(".voice-words-list")?.textContent?.includes("Veloxis")`, 10_000)
+    await cdp1.waitFor("Veloxis shown in Voice dictionary", `document.querySelector(".voice-words-list")?.textContent?.includes("Veloxis")`, 10_000)
 
     // Add a word in Settings
     await cdp1.eval(`(() => {
@@ -641,25 +641,19 @@ async function main() {
       inputs[1].dispatchEvent(new Event("input", { bubbles: true }));
     })()`)
     await cdp1.eval(`document.querySelector(".voice-word-add button.go").click()`)
-    await cdp1.waitFor("OpenTofu added to Words I use", `document.querySelector(".voice-words-list")?.textContent?.includes("OpenTofu")`, 10_000)
+    await cdp1.waitFor("OpenTofu added to Voice dictionary", `document.querySelector(".voice-words-list")?.textContent?.includes("OpenTofu")`, 10_000)
 
-    // Capture Shot 3 (desktop dark Settings showing Dictation + Words I use)
+    // Capture Shot 3 (desktop dark Settings showing the Voice dictionary)
     if (shotsDir) {
       await Bun.sleep(120)
       await cdp1.screenshot(join(shotsDir, "voice-desktop-settings.png"))
     }
 
     // Remove OpenTofu in Settings
-    await cdp1.eval(`(() => {
-      for (const row of document.querySelectorAll(".voice-word-row")) {
-        if (row.textContent.includes("OpenTofu")) {
-          const btns = [...row.querySelectorAll("button")];
-          btns.find(b => b.textContent.trim() === "Remove").click();
-          break;
-        }
-      }
-    })()`)
-    await cdp1.waitFor("OpenTofu removed from Words I use", `!document.querySelector(".voice-words-list")?.textContent?.includes("OpenTofu")`, 10_000)
+    await cdp1.eval(`document.querySelector('.voice-word-row [aria-label="Remove OpenTofu"]').click()`)
+    await cdp1.waitFor("Review removing OpenTofu", `document.querySelector(".voice-remove")?.textContent?.includes("OpenTofu")`)
+    await cdp1.eval(`document.querySelector('.voice-form-actions [data-kind="danger"]').click()`)
+    await cdp1.waitFor("OpenTofu removed from Voice dictionary", `!document.querySelector(".voice-words-list")?.textContent?.includes("OpenTofu")`, 10_000)
 
     // Navigate back to Atlas God
     await cdp1.eval(`location.hash = "w/proj-atlas/chat"`)
@@ -1007,7 +1001,7 @@ async function main() {
 
     console.log(
       `PASS voice-page.ts: God/Room/Change-something/Tavern dictation, tap/hold/slide+undo/shortcut/Esc, ` +
-      `firm+lighter text, out-of-order, As-I-said-it, offer->Settings Words I use, 429, away+back, reload resume, ` +
+      `firm+lighter text, out-of-order, As-I-said-it, offer->Settings Voice dictionary, 429, away+back, reload resume, ` +
       `Stop keeps draft, used-up quota sent once, silence=0 STT calls, 0 CSP/page errors (sttCalls=${sttCalls - sttBefore1}, modelCalls=${modelCalls}).`,
     )
   } finally {

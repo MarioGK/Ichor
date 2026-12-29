@@ -2,8 +2,8 @@
 import type { Scene } from "./scenes.ts"
 
 const palette: Record<string, string> = {
-  x: "#190e22", a: "#48344d", b: "#877c98", c: "#bfc7db", d: "#eef1ff", w: "#fffbed",
-  r: "#640f31", s: "#af153b", t: "#e92c46", u: "#ff6971", v: "#ffc3b4",
+  x: "#101012", a: "#424248", b: "#83838e", c: "#bfc7db", d: "#eef1ff", w: "#fffbed",
+  r: "#560c12", s: "#b5141f", t: "#ed1c2b", u: "#ff5050", v: "#ffa184",
 }
 
 // Merge adjacent pixels when the lazy stage loads. No asset fetch or frame-by-frame resampling.

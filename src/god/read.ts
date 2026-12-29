@@ -20,6 +20,7 @@ import * as t3 from "../t3.ts"
 import type { FollowUp, PendingFollow, Project, Run, RunTurn } from "../types.ts"
 import { checkpoint, numbered, ordinary, reconcile, replyParts } from "./coverage-recovery.ts"
 import { applyStep } from "./apply.ts"
+import { redirectToolQuestion } from "./tool-question.ts"
 import { hasGodVisuals, resolveGodVisuals } from "./visuals.ts"
 import { addLeaving, drainLeaving, markSoundFailed, miss, settleNotes } from "./notes.ts"
 import { formatNotes } from "./prompt.ts"
@@ -48,7 +49,7 @@ import {
   type Kept,
   type Note,
 } from "./shared.ts"
-import { FreshChanged, starting, waits } from "./start.ts"
+import { FreshChanged, otherWork, starting, waits } from "./start.ts"
 
 // The clock already coalesces its ticks. Direct and recovery callers must also
 // share the same claim from launch preparation through answer application.
@@ -83,8 +84,10 @@ function handleGodAsking(
 ) {
   void t3.stop(run).catch(() => {})
   const theirs = ofMembers(notes)
-  const base: RunTurn = run.turn
-    ? { ...run.turn, ...(follow && { follow }), pending: undefined }
+  const live = runOf(project(p.id) ?? p, theirs)
+  const kept = live?.thread === run.thread ? live.turn ?? run.turn : run.turn
+  const base: RunTurn = kept
+    ? { ...kept, ...(follow && { follow }), pending: undefined }
     : cloneTurn(run, notes)
   const asked = base.toolAsks ?? 0
   if (asked < GOD_ASKS) {
@@ -298,7 +301,16 @@ async function reading(p: Kept) {
     || (launch && (launch.server !== run.server || launch.branch !== run.branch || launch.model !== run.model)))) {
     return recordGodWait(p.id, notes, "routine:identity", "Check the routine thread and its selected model before resuming.", true)
   }
-  const waitForResult = () => recordGodWait(p.id, notes, "routine:read", "Check the original routine thread on beta. I will wait for its result.", true)
+  const waitForResult = () => {
+    recordGodWait(p.id, notes, "routine:read", "Check the original routine thread on beta. I will wait for its result.", true)
+    // The note keeps its launch, so the same thread is found again later and never sent twice.
+    // Meanwhile it gives its place to other work.
+    const cur = project(p.id), note = tracked && get("message", tracked.id)
+    const sent = note?.routineLaunch
+    if (!cur || !note || note.note !== "open" || run!.turn || !sent || sent.submitted === false || !otherWork(cur, [note.id])) return
+    save("message", { ...note, routineLaunch: { ...sent, started: run!.started } })
+    setTurn(project(p.id) ?? cur, theirs, undefined, undefined)
+  }
   let l: t3.Look & { lost?: boolean }
   if (run.turn?.pending) {
     const pending = run.turn.pending
@@ -342,6 +354,7 @@ async function reading(p: Kept) {
       return
     }
     if (look.state === "asks") {
+      if (await redirectToolQuestion(now, lane, run, notes, look, pending.follow)) return
       handleGodAsking(now, lane, run, notes, look.why ?? "I waited for an answer that Ichor cannot give", pending.follow)
       return
     }
@@ -418,6 +431,7 @@ async function reading(p: Kept) {
     return setTurn(now, theirs, undefined, undefined, carried ? { lane, turn: carried } : undefined)
   }
   if (l.state === "asks") {
+    if (await redirectToolQuestion(now, lane, run, notes, l)) return
     handleGodAsking(now, lane, run, notes, l.why ?? "I waited for an answer that Ichor cannot give")
     return
   }

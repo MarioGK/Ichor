@@ -1,92 +1,86 @@
-import type { RoleClass } from "./types.ts"
+import type { BeingState, RoleClass } from "./types.ts"
 
-// Each tile is a row of palette indices per line, '.' leaves lower layers visible.
-// 1–3 heraldry, 4 trim, 5 ink, 6 eye light, 7 glint, 8–9 dyed cloth.
-// Paired pieces are drawn on the left, then mirrored across the centre seam.
-const boots = ["122/.23", ".21/321", "142/221", "122/342", "821/981", ".81/831"]
-const cloaks = [
-  "11188/18888/18888/19888/89188/91",
-  "11188/11888/18888/18889/19999",
-  "11111/11181/11881/11881/.1891/..91",
-  "11888/11888/11888/18888/18888/184/14",
-  "11111/11111/11181/11891/18911/91",
-  "11188/11888/18888/18888/89888/9.9",
-]
+// Garments sit behind the native portrait. The clasp and the turned edge of the
+// collar pass in front of the neck. Each dye has a shadow, fold and lit edge.
+const dyes = [
+  ["581217", "b31a1c", "f03228"],
+  ["202539", "465373", "899cb9"],
+  ["123134", "245957", "70a499"],
+  ["492824", "95503b", "ed9d65"],
+  ["302338", "644765", "ad859e"],
+  ["33242b", "79403e", "ce7562"],
+  ["162a42", "2e577e", "709dcc"],
+  ["242734", "545d74", "b6c2d8"],
+] as const
+
+// One side of each mantle. Points are on a 128-cell grid and mirrored about x=64.
 const shoulders = [
-  ".3332/32221/21111/.884/.941",
-  "3/23/12322/13331/.824/.941",
-  "..99/.9889/98881/81111/.441",
-  "4.4/24232/12221/.1211/.982/.881",
-  ".933/98221/83221/.1111/.344",
-  "..43/.4232/42221/41111/.844",
-]
-const tunics = [
-  "888888/998899/189981/118811",
-  "322223/132231/213312/821128",
-  "188881/198891/198891/198891",
-  "222222/333333/122221/133331",
-  "988881/198882/219882/221981",
-  "333333/822228/898898/818818",
-  "288882/228822/322223/132231",
-  "188881/118811/128821/138831",
-]
-// Bucklers, pointed shields, books, lantern, gauntlet, flask and a banner.
-const offhands = [
-  ".333./32221/32621/12221/.111",
-  "44444/42221/42321/42321/.121/..4",
-  ".9441/.9881/.9884/.9881/.9441/.7731",
-  "..4/.414/41114/46764/46664/11111/.444",
-  "...../..333/.3221/.4231/.221",
-  "..44/..77/.7113/71883/19981/.111",
-  "43333/41232/41232/41.12/4...2/4/4/4",
-  ".3333/38881/38981/38981/.181/..9",
-]
-// Tool heads share a haft at x=20, relative column 3, below row 4.
-const tools: Record<RoleClass, string[]> = {
-  smith: ["..4/333333/321122/221122/11.4.1", "...3/..3333/.32221/11.221/...4", "...4/443344/433224/422114/...4"],
-  mason: ["...4/.33333/321412/1..4", "..3333/..3221/..3221/...21/...4", "..44/.33332/321411/1..4"],
-  scout: ["....7/...73/...32/..332/..321/..32/.44444", "...4/...4/..343/..242/.2.4.2/1..4.1", "....33/...31/..321/..32/..32/.4444"],
-  warden: ["...7/..732/..332/..321/..321/..321/..321/.44444", "...7/..733/.33221/..321/...4", ".4...4/.34.43/.32423/..222/...4"],
-  healer: ["...4/..474/.47774/..474/...4", "...7/..363/.36663/..333/...4", "..4.4/.3.7.3/.36663/..323/...4"],
-  seer: ["..333/.32/.3.7/.32/..333", "...6/..939/.93739/..939/...4", ".3...3/.32.23/..363/..232/...4"],
+  ["M1 115L10 94L27 85L45 101L32 113Z", "M2 113L12 95L27 87L16 99Z"],
+  ["M6 118L15 98L8 77L31 88L48 107Z", "M10 80L31 90L16 89L18 99Z"],
+  ["M2 113L6 97L18 89L36 93L46 111L17 106Z", "M5 108L8 97L18 91L33 93L17 94Z"],
+  ["M1 111L11 99L6 96L24 83L35 92L41 109L16 114L23 106Z", "M9 96L24 85L29 90L22 89Z"],
+  ["M3 121L17 90L25 86L40 97L46 109L15 112Z", "M8 111L18 91L25 88L22 94Z"],
+  ["M4 117L12 94L5 85L27 87L44 107L22 104Z", "M7 86L25 88L32 95L20 91L13 95Z"],
+] as const
+
+// The badge cut into the clasp still identifies the wearer's class.
+const crest: Record<RoleClass, string> = {
+  smith: "M59 113H69V116H65V122H63V116H59Z",
+  mason: "M59 113H69V121H66V116H62V121H59Z",
+  scout: "M59 119L64 112L69 119L64 117Z",
+  warden: "M60 113H68V118L64 122L60 118Z",
+  healer: "M63 112H65V115H68V118H65V121H63V118H60V115H63Z",
+  seer: "M58 117L64 113L70 117L64 120ZM62 117L64 119L66 117L64 115Z",
 }
 
-const dyes = ["922039 f84958", "4b4572 988de6", "285773 4bceb6", "7f4834 f7be59", "3b465e 9ebccf", "75335e e37db5", "275581 61adff", "63243a c96751"]
+const path = (color: string, d: string) => `<path fill="#${color}" d="${d}"/>`
+const pair = (s: string) => s + `<g transform="translate(128 0) scale(-1 1)">${s}</g>`
 
-/** Mixed-radix indices keep the pieces independent. A saved face may have many wearers. */
-export function dress(cells: Uint8Array, role: RoleClass, seed: number, level: number) {
-  function pick(tiles: string[]) {
-    const tile = tiles[seed % tiles.length]!
-    seed = Math.floor(seed / tiles.length)
-    return tile
+export function dress(role: RoleClass, seed: number, level: number, state: BeingState) {
+  const [dark, cloth, light] = dyes[seed % dyes.length]!
+  const [plate, bevel] = shoulders[Math.floor(seed / dyes.length) % shoulders.length]!
+  const metal = ["49526b", "7c8196", "78534c", "414559"][seed >>> 10 & 3]!
+  const rim = state === "resting" ? "777d90" : ["bdc8db", "dda88a", "acb3cc", "8b94a9"][seed >>> 15 & 3]!
+  const ink = "0d0e17"
+  const red = state === "resting" ? "723039" : state === "fighting" ? "ff4935" : "c51c21"
+  const flare = state === "won" ? "fff8eb" : state === "resting" ? "8792ab" : "ff7960"
+
+  // Glints and shoulder fins mark victory and the upper tiers even at list size.
+  let back = ""
+  if (state === "fighting") {
+    back += path("63151b", "M64 3L87 8L109 25L120 51V75L108 96L64 114L20 96L8 75V51L19 25L41 8Z")
+    back += pair(path(red, "M8 75V51L19 25L41 8L28 22L16 45ZM15 29L9 35L2 52Z"))
   }
-  function stamp(x: number, y: number, tile: string, mirror = false) {
-    for (const row of tile.split("/")) {
-      for (let i = 0; i < row.length; i++) {
-        const ink = Number(row[i])
-        if (!ink) continue
-        cells[y * 24 + x + i] = ink
-        if (mirror) cells[y * 24 + 23 - x - i] = ink
-      }
-      y++
-    }
+  if (state === "won") {
+    back += pair(path("fff8eb", "M9 35L17 32L20 21L23 32L31 35L23 37L20 47L17 37ZM24 14L28 13L29 8L30 13L34 14L30 15L29 19L28 15Z"))
   }
-  // Collar and belt backing join a narrow mask or a short cloak to the body.
-  stamp(8, 14, "11111111/12222221")
-  stamp(7, 20, "1111111111")
-  stamp(8, 21, pick(boots), true)
-  stamp(4, 15, pick(cloaks), true)
-  stamp(9, 16, pick(tunics))
-  stamp(4, 14, pick(shoulders), true)
-  stamp(9, 20, level >= 5 ? "336633" : "116611")
+  if (level >= 20) {
+    back += pair(path(metal, "M21 99L1 47L21 65L17 47L40 76L43 104Z") +
+      path(rim, "M2 50L20 67L12 65L23 91ZM18 49L37 75L24 64Z") +
+      path(red, "M9 62L31 79L25 91Z"))
+  }
+
+  back += path(ink, "M1 120L9 95L28 86L23 69L48 78H80L105 69L100 86L119 95L127 120L104 115L75 126H53L24 115Z")
+  back += pair(path(dark, "M6 116L14 96L47 77H64V127L35 116L26 119L29 112Z") +
+    path(cloth, "M12 111L27 91L48 88L64 117V125L35 112L26 116L33 105Z") +
+    path(metal, plate) + path(rim, bevel) +
+    path("262838", "M14 108L27 98L50 111L35 107L23 111L29 104Z") +
+    path(light, "M19 114L30 106L50 117L31 110Z") +
+    path(ink, "M20 68L52 79L64 100V122L34 106Z") +
+    path(dark, "M23 72L47 81L64 100V117L37 105Z") +
+    path(cloth, "M23 72L34 81L40 99L59 112L37 103Z") +
+    path(light, "M22 70L34 80L40 101L30 81Z"))
   if (level >= 10) {
-    stamp(5, 13, "6/4/4", true)
-    stamp(8, 20, "4", true)
+    back += pair(path("bdc8db", "M4 97L19 78L28 86L17 86ZM6 103L16 94L23 93Z") +
+      path(red, "M8 93L18 81L23 84L17 84Z"))
   }
-  if (level >= 20) stamp(3, 11, "3/32/32/31/3", true)
-  stamp(1, 14, pick(offhands))
-  stamp(20, 10, "4/4/4/4/4/4/4/4/4/4/4/4")
-  stamp(17, 7, pick(tools[role]))
-  stamp(18, 18, "1332/1221")
-  return pick(dyes).split(" ")
+
+  let front = pair(path(ink, "M31 94L64 109V121L40 108Z") +
+    path(level >= 5 ? rim : metal, "M33 96L64 110V116L41 107Z") +
+    path(dark, "M40 102L64 113V115Z"))
+  front += path(ink, "M53 115L64 104L75 115L64 128Z")
+  front += path(level >= 5 ? red : metal, "M55 115L64 106L73 115L64 126Z")
+  front += path(level >= 5 ? flare : rim, "M56 115L64 106L70 112L64 109Z")
+  front += path(level >= 5 ? "fff8eb" : "bdc8db", crest[role])
+  return { back, front }
 }

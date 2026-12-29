@@ -6,6 +6,7 @@ import { registry } from "../capabilities/registry.ts"
 import type { Change, Context, Entry } from "../capabilities/types.ts"
 import { goodAddress } from "../going.ts"
 import { MAX_EXTRA_REPOS, normalizeRepoUrl, repoSlug } from "../repos.ts"
+import { requestedSpelling, voiceAddition, voiceWords } from "../voice-vocabulary.ts"
 import { policyCandidate } from "./admin-policy-intent.ts"
 import { allowedChange, resolveScoped } from "./admin-scoped.ts"
 
@@ -190,6 +191,7 @@ function explicit(s: string): Resolution {
   const m = /^(?:set|change|execute) ([\w.-]+)(?: target ([\w.-]+))? (?:to |with )?(.+)$/i.exec(s)
   if (!m || !registry.some(e => e.id === m[1])) return none
   const [, id, target, raw] = m
+  if (id === voiceWords) return clarify
   if (/["“‘«`](?:please )?(?:set|change|execute|turn|stop|undo|ignore)\s/i.test(raw!)) return clarify
   let value: unknown
   try { value = JSON.parse(raw!) } catch {
@@ -231,6 +233,11 @@ export function resolveLanguage(text: string, c?: Context): Resolution {
   if (!s || text.length > 8192 || policyCandidate(text)) return none
   if (/[?\r\n]/.test(text)) return none
   try {
+    const add = voiceAddition.exec(s)
+    if (add) {
+      const value = requestedSpelling(add[1]!)
+      return value ? checked(exact({ id: voiceWords, value }), c) : clarify
+    }
     const direct = explicit(s)
     if (direct.kind !== "none") return checked(direct, c)
     if (/["'“”‘’«»`<>;{}]/.test(s)) return none

@@ -58,7 +58,8 @@ function seedDraft(n: number, opts: {
   projects: string[]
   updated: number
   text: string
-  reply: PlanReply
+  reply?: PlanReply
+  busy?: boolean
 }) {
   const d: PlanDraft = {
     id: String(n).padStart(24, "0"),
@@ -66,6 +67,7 @@ function seedDraft(n: number, opts: {
     version: 3,
     updated: opts.updated,
     projects: opts.projects,
+    ...(opts.busy && { busy: true }),
     turns: [{ text: opts.text, reply: opts.reply }],
   }
   app.ts.seedPrivate("planning", d.id, { ...d, ownerContext: opts.ownerContext })
@@ -97,7 +99,7 @@ const ownerMultiDraft = seedDraft(1, {
   text: "Coordinate reconnects across Ichor and TerraScale",
   reply: askReply(OWNER_MULTI_Q),
 })
-seedDraft(2, {
+const ownerOlder = seedDraft(2, {
   by: owner.id,
   ownerContext: true,
   projects: ["ichor"],
@@ -105,7 +107,7 @@ seedDraft(2, {
   text: "Older local plan",
   reply: askReply(OWNER_OLDER_Q),
 })
-seedDraft(3, {
+const ownerReview = seedDraft(3, {
   by: owner.id,
   ownerContext: true,
   projects: ["atlas"],
@@ -144,6 +146,14 @@ seedDraft(7, {
   updated: baseTime + 700,
   text: "Member A multi-project plan",
   reply: askReply(MEMBER_A_MULTI_Q),
+})
+const ownerRetry = seedDraft(8, {
+  by: owner.id,
+  ownerContext: true,
+  projects: ["atlas"],
+  updated: baseTime + 350,
+  text: "Retry import for averylongworkspaceidentifierwithoutanyseparators",
+  busy: true,
 })
 
 await app.restart()
@@ -190,6 +200,11 @@ const probeScript = `(() => {
           let parsed = null
           try { parsed = JSON.parse(msg.brainstorm.output) } catch {}
           state.responses.push({ ticket: msg.brainstorm.ticket, output: parsed })
+          if (state.failNext) {
+            state.failNext = false
+            msg.brainstorm.output = "Internal provider error"
+            event = new MessageEvent("message", { data: JSON.stringify(msg) })
+          }
           if (state.holdNext) {
             state.holdNext = false
             const handler = this._handler
@@ -206,7 +221,7 @@ const probeScript = `(() => {
       try {
         const msg = JSON.parse(data)
         if (msg && msg.order === "brainstorm" && msg.action === "resume") {
-          state.requests.push({ ticket: msg.ticket, at: Date.now() })
+          state.requests.push({ ticket: msg.ticket, at: Date.now(), include: msg.include })
         }
       } catch {}
       return super.send(data)
@@ -243,7 +258,7 @@ async function checkLayout(page: BrowserPage, label: string, expectShortcut: boo
     if (world && world.scrollWidth > world.clientWidth + 1) {
       issues.push("world horizontal overflow: " + world.scrollWidth + " > " + world.clientWidth)
     }
-    for (const el of document.querySelectorAll(".wd-god-row, .wd-search-input${expectShortcut ? ", .wd-god-resume" : ""}")) {
+    for (const el of document.querySelectorAll(".wd-god-row, .wd-search-input, [data-plan-index], [data-plan-entry]${expectShortcut ? ", .wd-god-resume" : ""}")) {
       const r = el.getBoundingClientRect()
       if (!r.height) continue
       if (r.x < -1 || r.right > innerWidth + 1) issues.push(el.className + " clipped horizontally")
@@ -355,6 +370,56 @@ try {
       await assertNoLeaks(page, [OWNER_MULTI_Q, OWNER_OLDER_Q, MEMBER_A_ICHOR_Q], `${width}px storage/url`)
       if (dir) await page.screenshot(`${dir}/${width}-after.png`)
 
+      // One request lists every unfinished plan, including an interrupted turn and an older question in the same project.
+      const count = () => page.eval<number>("window.__resumeProbe.requests.length")
+      assert.equal(await count(), 1)
+      assert.equal(await page.eval("window.__resumeProbe.requests[0].include"), "unfinished")
+      await tap(page, "[data-plan-index]", "Your plans (4)")
+      await wait(page, 'document.querySelectorAll("[data-plan-entry]").length === 4')
+      const entries = await page.eval<{ id: string; text: string }[]>(`[...document.querySelectorAll("[data-plan-entry]")]
+        .map(el => ({ id: el.dataset.planEntry, text: el.innerText }))`)
+      assert.deepEqual(entries.map(e => e.id), [ownerMultiDraft.id, ownerReview.id, ownerRetry.id, ownerOlder.id])
+      assert.match(entries[0]!.text, /Waiting for you.*Ichor, TerraScale.*ago/)
+      assert.match(entries[1]!.text, /Ready to review.*Atlas/)
+      assert.match(entries[2]!.text, /Retry.*Atlas/)
+      assert.match(entries[3]!.text, /Older local plan/)
+      await checkLayout(page, `${width}px plan list`, true)
+      assert.equal(await count(), 1, "Opening the disclosure must use the existing private result")
+      await assertNoLeaks(page, ["Older local plan", "Atlas review plan", ownerRetry.turns[0]!.text], "private plan titles")
+      if (dir) await page.screenshot(`${dir}/${width}-index.png`)
+      for (const [d, snippet] of [[ownerReview, "Tidy atlas docs"], [ownerRetry, "Try again"], [ownerOlder, OWNER_OLDER_Q]] as const) {
+        const before = await count()
+        await tap(page, `[data-plan-entry="${d.id}"]`)
+        await wait(page, `document.querySelector(".brainstorm")?.innerText.includes(${JSON.stringify(snippet)})`)
+        if (dir && d === ownerReview) {
+          await wait(page, '!document.querySelector(".gk-sheet-backdrop")?.getAnimations().some(a => a.playState === "running")')
+          await page.screenshot(`${dir}/${width}-review.png`)
+        }
+        await tap(page, ".gk-sheet-close")
+        await wait(page, `document.activeElement?.dataset.planEntry === "${d.id}"`)
+        assert.equal(await count(), before + 1, "Exactly one refresh on editor close")
+      }
+      await tap(page, "[data-plan-index]")
+      await wait(page, '!document.querySelector("[data-plan-entry]")')
+      if (width === 1440) {
+        // A harmless project update must not cause a new query. Returning to a tab must.
+        const before = await count()
+        app.ts.seed("project", { ...atlasProject, name: "East Atlas" })
+        await wait(page, 'document.querySelector("[data-god=atlas]")?.textContent.includes("East Atlas")')
+        app.ts.seed("project", atlasProject)
+        await wait(page, '!document.querySelector("[data-god=atlas]")?.textContent.includes("East Atlas")')
+        await Bun.sleep(150)
+        assert.equal(await count(), before)
+        await page.eval('window.__resumeProbe.failNext = true; document.dispatchEvent(new Event("visibilitychange"))')
+        await wait(page, 'document.body.innerText.includes("Couldn’t load your plans.")')
+        assert.equal(await count(), before + 1)
+        assert(!await page.eval('document.body.innerText.includes("Internal provider error")'))
+        await tap(page, ".wd-sec-head button", "Retry")
+        await wait(page, '!!document.querySelector("[data-plan-index]")')
+        assert.equal(await count(), before + 2)
+      }
+      console.log(`${width}px · one private query, four ordered plans, review/retry/older draft reopened, one refresh and focus restored per close.`)
+
       // 2. Search must not match private resume snippets
       await page.eval(`(() => {
         const input = document.querySelector(".wd-search-input")
@@ -378,7 +443,10 @@ try {
       assert.equal(await page.eval<string>('document.activeElement?.getAttribute("data-plan-resume") || ""'), "ichor")
       await page.key("Enter", { code: "Enter", keyCode: 13 })
       await wait(page, '!!document.querySelector(".brainstorm") && document.querySelector(".brainstorm").innerText.includes("Should the shared reconnect token")')
-      if (dir) await page.screenshot(`${dir}/${width}-after-open.png`)
+      if (dir) {
+        await wait(page, '!document.querySelector(".gk-sheet-backdrop")?.getAnimations().some(a => a.playState === "running")')
+        await page.screenshot(`${dir}/${width}-after-open.png`)
+      }
 
       // Close returns focus safely
       await tap(page, ".gk-sheet-close")
@@ -415,6 +483,9 @@ try {
         assert.ok(memberAText.includes(MEMBER_A_TERRA_Q), "Member A should see their own terra question")
         assert.ok(!memberAText.includes(OWNER_MULTI_Q), "Owner question must disappear after account switch")
         assert.ok(!memberAText.includes(MEMBER_A_MULTI_Q), "Non-owner must never see multi-project plan")
+        await tap(page, "[data-plan-index]", "Your plans (2)")
+        await wait(page, 'document.querySelectorAll("[data-plan-entry]").length === 2')
+        assert(!await page.eval('document.body.innerText.includes("Atlas review plan")'))
 
         // Verify Member A's planner textarea does NOT inherit Owner's unsent text
         await tap(page, "[data-plan-resume=ichor]")
@@ -427,6 +498,8 @@ try {
         app.ts.seed("project", { ...ichorProject, members: [] })
         await wait(page, '!document.querySelector(".wd-god-row[data-god=ichor]") && !document.querySelector("[data-plan-resume=ichor]")')
         await wait(page, `document.querySelector("[data-plan-resume=terra]")?.textContent.includes(${JSON.stringify(MEMBER_A_TERRA_Q)})`)
+        await wait(page, 'document.querySelector("[data-plan-index]")?.textContent.includes("Your plans (1)")')
+        assert(!await page.eval('document.body.innerText.includes("Member A ichor plan")'))
 
         // 7. Disconnect hides cached results immediately; reconnect refreshes
         await page.setOffline(true)
@@ -455,6 +528,7 @@ try {
         assert.equal(await page.eval<number>("window.__resumeProbe.releaseHeld()"), 1)
         await Bun.sleep(150)
         assert.ok(!(await page.eval<string>("document.body.innerText")).includes(MEMBER_A_TERRA_Q), "Late response from previous account must be discarded")
+        assert(!await page.eval('!!document.querySelector("[data-plan-index]")'), "A late response must not revive a private plan list")
 
         // 9. Switch back to Owner -> owner draft and unsent input are restored
         app.ts.seed("project", ichorProject)

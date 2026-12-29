@@ -13,6 +13,19 @@ type Props = {
   children: (plan: PlanDraft) => ReactNode
 }
 
+export function ownPlan(found: PlanDraft, me: User, available: string[]) {
+  return found.by === me.id && me.role !== "guest" && found.projects.length > 0 && found.projects.length <= 12 &&
+    new Set(found.projects).size === found.projects.length &&
+    found.projects.every(id => available.includes(id)) && (me.role === "owner" || found.projects.length === 1)
+}
+
+// The directory preview can be out of date by the time the person taps it.
+// The signed-in read, not a cached question or a status, identifies the draft.
+export function canResumePlan(found: PlanDraft, me: User, project: string, resumeId: string, active: string[]) {
+  return !!resumeId && found.id === resumeId && ownPlan(found, me, active) &&
+    found.projects.includes(project) && !!found.turns.length && !found.quests
+}
+
 // Discard the entire editor, including pending reads, at each access or connection boundary.
 export function ResumePlan(props: Props) {
   const { me, project, resumeId, close } = props
@@ -36,12 +49,8 @@ function ReadPlan({ me, project, resumeId, close, active, children }: Props & { 
     let gone = false
     void planRequest({ action: "get", id: resumeId }).then(found => {
       if (gone) return
-      const reply = found.turns.at(-1)?.reply
-      if (found.id !== resumeId || found.by !== me.id || !found.projects.includes(project) ||
-          !found.projects.every(id => active.includes(id)) || (me.role !== "owner" && found.projects.length !== 1) ||
-          found.busy || found.starting || found.quests || !reply?.question?.trim()) {
-        setFailed(true)
-      } else setPlan(found)
+      if (canResumePlan(found, me, project, resumeId, active)) setPlan(found)
+      else setFailed(true)
     }).catch(() => { if (!gone) setFailed(true) })
     return () => { gone = true }
   }, [failed]) // The key above binds this read to a single reader, scope and hello.

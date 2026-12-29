@@ -174,7 +174,8 @@ export function roleLabel(role: string): string {
   if (key === "repair") return "Repair"
   if (key === "leader") return "Leader"
   if (key === "god") return "God"
-  if (key === "checker") return "Checker"
+  if (key === "check" || key === "checker") return "Checker"
+  if (key === "short") return "Quick check"
   return role.trim() ? role.trim().charAt(0).toUpperCase() + role.trim().slice(1) : "Unknown"
 }
 
@@ -306,7 +307,7 @@ function sortRows(rows: OverviewRowView[]): OverviewRowView[] {
   })
 }
 
-function summarizeServers(
+export function summarizeServers(
   servers: readonly OverviewServer[],
   serverFilter: string,
   now: number,
@@ -382,13 +383,14 @@ export function summarizeOverview(
     if (s.id) serverKeys.add(s.id)
   }
 
-  const facetRole = (filters.role ?? "").trim().toLowerCase()
+  // Workload bars use visible role names. Resolve aliases on both sides (e.g. Angel).
+  const facetRole = filters.role?.trim() ? roleLabel(filters.role).toLowerCase() : ""
 
   const matchesFacets = (row: OverviewRow) => {
     if (filters.project && row.project !== filters.project) return false
     if (filters.model && keyOfNullable(row.model) !== filters.model) return false
     if (filters.server && keyOfNullable(row.server) !== filters.server) return false
-    if (facetRole && row.role.trim().toLowerCase() !== facetRole) return false
+    if (facetRole && roleLabel(row.role).toLowerCase() !== facetRole) return false
     return true
   }
 

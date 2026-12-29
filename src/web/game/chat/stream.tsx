@@ -35,6 +35,8 @@ export type GoldItem = {
   detail: string
   targetId: string
   targetType: "msg" | "quest"
+  /** Optional cross-surface route (e.g. a God question living in a quest's dedicated chat). */
+  route?: string
   url?: string
   quest?: Quest
   message?: MessageDoc
@@ -61,6 +63,7 @@ function fallbackCountUsers(
 
 export function collectGoldItems(opts: {
   messages: readonly MessageDoc[]
+  allMessages?: readonly MessageDoc[]
   quests: readonly Quest[]
   projects: readonly Project[]
   tasks?: readonly Task[]
@@ -72,7 +75,7 @@ export function collectGoldItems(opts: {
   now?: number
   scope?: ScopeCounts
 }): GoldItem[] {
-  const { messages, quests, projects, tasks, users, settings, guest, meId, now, scope } = opts
+  const { messages, allMessages, quests, projects, tasks, users, settings, guest, meId, now, scope } = opts
   if (guest) return []
   const mine = "mine" in opts ? opts.mine : OWNER
   const ownerCall = mine !== undefined
@@ -81,7 +84,7 @@ export function collectGoldItems(opts: {
     projects,
     quests,
     tasks: tasks ?? [],
-    messages,
+    messages: allMessages ?? messages,
     users: fallbackCountUsers(users, ownerCall, mine, meId),
     settings,
     guest: false,
@@ -90,6 +93,7 @@ export function collectGoldItems(opts: {
     now,
   }).all
   const msgById = new Map(messages.map(m => [m.id, m]))
+  const allMsgById = allMessages ? new Map(allMessages.map(m => [m.id, m])) : msgById
   const askMsgByQuestion = new Map<string, MessageDoc>()
   for (const m of messages) if (m.question) askMsgByQuestion.set(m.question, m)
   const questById = new Map(quests.map(q => [q.id, q]))
@@ -100,7 +104,10 @@ export function collectGoldItems(opts: {
   for (const n of resolved.needs) {
     if (n.kind === "money") continue
     if (n.kind === "question" && n.message) {
-      const m = msgById.get(n.message)
+      const m = msgById.get(n.message) ?? allMsgById.get(n.message)
+      const qchatRoute = m?.questChat && m.project
+        ? `w/${encodeURIComponent(m.project)}/quest/${encodeURIComponent(m.questChat)}/chat/${encodeURIComponent(m.id)}`
+        : undefined
       asks.push({
         at: m?.at ?? n.at,
         item: {
@@ -110,6 +117,7 @@ export function collectGoldItems(opts: {
           detail: "Waiting for your reply",
           targetId: n.message,
           targetType: "msg",
+          ...(qchatRoute ? { route: qchatRoute } : {}),
           url: n.url,
           ...(m && { message: m }),
         },
@@ -166,6 +174,7 @@ export function collectGoldItems(opts: {
 
 export function buildChatStream(opts: {
   messages: readonly MessageDoc[]
+  allMessages?: readonly MessageDoc[]
   quests: readonly Quest[]
   projects: readonly Project[]
   tasks?: readonly Task[]
@@ -201,7 +210,7 @@ export function buildChatStream(opts: {
   const { messages, quests, fresh = [] } = view ?? opts
   const cut = view?.cut ?? 0
   const questById = new Map(quests.map(q => [q.id, q]))
-  const gold = collectGoldItems({ messages, quests, projects, tasks, users, settings, guest, meId, ...mineOpt, now, scope })
+  const gold = collectGoldItems({ messages, allMessages: opts.allMessages, quests, projects, tasks, users, settings, guest, meId, ...mineOpt, now, scope })
   const unansweredAskIds = new Set(gold.filter(g => g.kind === "ask").map(g => g.targetId))
 
   const foldedByQuest = new Map<string, MessageDoc[]>()

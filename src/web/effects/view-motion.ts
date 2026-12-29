@@ -64,9 +64,9 @@ function play(scope: string, part: Part, target: HTMLElement, frames: Keyframe[]
 }
 
 const travel = {
-  calm: [4, 2, 1, 0],
-  strong: [16, 10, 6, 3, 1, 0],
-  wild: [24, 16, 10, 6, 4, 2, 1, 0],
+  calm: [2, 1, 0],
+  strong: [8, 5, 3, 1, 0],
+  wild: [16, 10, 6, 3, 1, 0],
 }
 
 /** Called on a committed change, never on initial render or a live refresh. */

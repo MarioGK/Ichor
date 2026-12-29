@@ -10,7 +10,7 @@ import { isMultiRepoQuest } from "../../../repos.ts"
 import type { ModelNames } from "../../../model-words.ts"
 import { can } from "../../../rights.ts"
 import { hide } from "../../../secret.ts"
-import { eta, usual, type StatusGroup, type Usual } from "../../../status.ts"
+import { eta, usual, type Status, type StatusGroup, type Usual } from "../../../status.ts"
 import type { Leader, Project, Quest, Server, Task } from "../../../types.ts"
 import { feel } from "../../effects/feel.ts"
 import { reducedMotion } from "../../effects/prefs.ts"
@@ -75,8 +75,14 @@ export type QuestCardViewProps = {
   hideBuilt?: boolean
   connected?: boolean
   wrong?: string
-  tell: (what: string, text?: string) => boolean
+  /** Optional precomputed activeFirst from QuestsView so 60 cards do not recompute it individually. */
+  activeFirst?: ReturnType<typeof resolveActiveFirst>
+  /** Optional precomputed status from QuestsView so collapsed cards do not re-run say(). */
+  precomputedStatus?: Status
+  tell?: (what: string, text?: string) => boolean
+  onTell?: (id: string, what: string, text?: string) => boolean
   onAnswer?: (questionId: string, text: string) => boolean
+  onAnswerQuest?: (questId: string, questionId: string, text: string) => boolean
   now?: number
   onSelect?: (q: Quest) => void
 }
@@ -106,11 +112,19 @@ export const QuestCardView = memo(function QuestCardView({
   hideBuilt,
   connected = true,
   wrong,
-  tell,
+  activeFirst: activeFirstProp,
+  precomputedStatus,
+  tell: tellProp,
+  onTell,
   onAnswer,
+  onAnswerQuest,
   now: overrideNow,
   onSelect,
 }: QuestCardViewProps) {
+  const tell = useCallback(
+    (what: string, text?: string) => (tellProp ? tellProp(what, text) : onTell ? onTell(q.id, what, text) : false),
+    [tellProp, onTell, q.id],
+  )
   const canAct = owner && !locked
   const rowRef = useRef<HTMLElement | null>(null)
   const refNow = useSlowClock(overrideNow ?? q.ended)
@@ -147,12 +161,13 @@ export const QuestCardView = memo(function QuestCardView({
     rowRef.current?.querySelector('[data-golive-card="true"]')?.scrollIntoView({ block: "start", behavior: reducedMotion() ? "auto" : "smooth" })
   }, [expanded])
 
-  const liveNames = useLimitNames(q, canAct && !providedNames)
+  const liveNames = useLimitNames(q, canAct && !providedNames && !!q.wants)
   const modelNames = providedNames ?? liveNames
-  const activeFirst = useMemo(
-    () => (canAct ? resolveActiveFirst(allQuests) : undefined),
-    [canAct, allQuests],
+  const computedActiveFirst = useMemo(
+    () => (activeFirstProp === undefined && canAct ? resolveActiveFirst(allQuests) : undefined),
+    [activeFirstProp, canAct, allQuests],
   )
+  const activeFirst = activeFirstProp !== undefined ? activeFirstProp : computedActiveFirst
   const isFirst = isFirstActive(q, canAct, activeFirst, allQuests)
   const isMovedUp = isMovedUpActive(q, canAct, activeFirst, allQuests)
   const effectiveQ = useMemo(
@@ -160,6 +175,7 @@ export const QuestCardView = memo(function QuestCardView({
     [q, isFirst, isMovedUp],
   )
 
+  const isOpen = !expandable || expanded
   const { glance, status, qSteps, parts } = useMemo(
     () =>
       questToGlance(effectiveQ, tasks, {
@@ -171,23 +187,24 @@ export const QuestCardView = memo(function QuestCardView({
         modelNames,
         usualMap,
         titleOf,
+        precomputedStatus,
+        compact: !isOpen,
         owner,
         locked,
         now: refNow,
       }),
-    [effectiveQ, tasks, hero, project, allQuests, servers, modelProp, modelNames, usualMap, titleOf, owner, locked, refNow],
-  )
-
-  const questEta = useMemo(
-    () => eta(q, tasks, usualMap, { now: refNow, guest: !owner, live: !!project?.live, archived: !!locked }),
-    [q, tasks, usualMap, refNow, owner, project?.live, locked],
+    [effectiveQ, tasks, hero, project, allQuests, servers, modelProp, modelNames, usualMap, titleOf, precomputedStatus, isOpen, owner, locked, refNow],
   )
 
   const href = `#${questPath(q)}`
   const rowKind: StatusGroup = groupOverride ?? status.group
+  const needsEta = isOpen || rowKind === "run"
+  const questEta = useMemo(
+    () => (needsEta ? eta(q, tasks, usualMap, { now: refNow, guest: !owner, live: !!project?.live, archived: !!locked }) : undefined),
+    [needsEta, q, tasks, usualMap, refNow, owner, project?.live, locked],
+  )
   const showNeeds = canAct && status.needs && rowKind === "you"
   const isPushAsk = canAct && (!q.may || !!project?.projectOwner) && rowKind === "you" && q.state === "push?" && !q.wants && can(q, "push")
-  const isOpen = !expandable || expanded
   const primaryAct = canAct && rowKind === "you" ? status.act : (canAct && !status.needs ? status.act : undefined)
   const showPrimaryOnRow = expandable && !!primaryAct && (primaryAct.what !== "push" || isPushAsk) && !(isOpen && isPushAsk)
   const pushMove = releaseMove(!!project?.live)
@@ -283,7 +300,7 @@ export const QuestCardView = memo(function QuestCardView({
 
       <div className="gb-row-top">
         <div className="gb-row-art">
-          <QuestArt q={q} size={rowKind === "run" ? 36 : 34} />
+          <QuestArt q={q} live={project?.live} size={rowKind === "run" ? 36 : 34} />
           {owner && rowKind === "run" && !q.small && (
             <span className="gb-being-badge" title={hero ? `${hero.name} (Lv ${hero.level})` : "Leader at work"}>
               <BeingArt hero={hero} state={beingStateForQuest(q)} size={22} />
@@ -403,7 +420,9 @@ export const QuestCardView = memo(function QuestCardView({
                   onAnswer={(questionId, text) =>
                     onAnswer
                       ? onAnswer(questionId, text)
-                      : order("answer", { quest: q.id, question: questionId, text })
+                      : onAnswerQuest
+                        ? onAnswerQuest(q.id, questionId, text)
+                        : order("answer", { quest: q.id, question: questionId, text })
                   }
                 />
               ))}

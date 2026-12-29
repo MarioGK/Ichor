@@ -68,7 +68,8 @@ try {
     }
     const field = report + " .gask-part-input"
     const send = report + ' button[aria-label="Send all answers"]'
-    const chosen = report + ' .gask-choice[aria-pressed="true"]'
+    const chosen = report + ' [data-option-btn][aria-pressed="true"]'
+    const selected = () => page.eval<string[]>(`[...document.querySelectorAll('${chosen}')].map(b => b.dataset.optionBtn)`)
     await page.setViewport({ width: 360, height: 740, mobile: true })
     await app.signIn(page, "inbox")
     await page.waitFor(`!!${el(field)}`)
@@ -77,6 +78,7 @@ try {
     await tap(report + " .gask-part:nth-child(2) button:first-child")
     await tap(report + " .gask-part:nth-child(2) button:last-child")
     await page.waitFor(`document.querySelectorAll('${chosen}').length === 3`)
+    assert.deepEqual(await selected(), ["Markdown", "Title", "Tags"])
     assert.ok(await page.eval(`${el(send)}.disabled`), "An incomplete request cannot be sent")
     await tap(field)
     await page.keys("Weekly digest")
@@ -86,11 +88,11 @@ try {
     await tap(".ib-filters [role=tab]:nth-child(2)")
     await page.waitFor(`!!${el(field)} && !${el(".ib-item[data-decision]")}`)
     assert.equal(await page.eval(`${el(field)}.value`), "Weekly digest")
-    assert.equal(await page.eval(`document.querySelectorAll('${chosen}').length`), 3)
+    assert.deepEqual(await selected(), ["Markdown", "Title", "Tags"])
     await page.reload()
     await page.waitFor(`${el(field)} && !${el(field)}.disabled`)
     assert.equal(await page.eval(`${el(field)}.value`), "Weekly digest")
-    assert.equal(await page.eval(`document.querySelectorAll('${chosen}').length`), 3)
+    assert.deepEqual(await selected(), ["Markdown", "Title", "Tags"])
     assert.equal(await page.eval("document.documentElement.scrollWidth"), 360)
     if (process.env.SHOTS) await page.shot(process.env.SHOTS + "/inbox-ready-360.png")
     await tap(send)
@@ -183,7 +185,9 @@ try {
       const overflow = await page.eval<number>("document.documentElement.scrollWidth - innerWidth")
       assert.ok(overflow <= 0, `${tag}: horizontal overflow (${overflow}px)`)
       await page.waitFor(`${present(extraId)} && ${present(siblingId)}`, `${tag}: other requests visible before editing`)
-      const count = await page.eval<number>('document.querySelectorAll(".ib-item").length')
+      const entries = () => page.eval<string[]>('[...document.querySelectorAll(".ib-item")].map(el => el.dataset.entry)')
+      const initial = await entries()
+      const count = initial.length
 
       // Begin typing in the exact target textarea and hold a mid-text selection.
       const draft = `Keep typing ${tag}`
@@ -204,7 +208,8 @@ try {
         };
       })()`)
 
-      // The title follows live counts, while the active editor holds the list snapshot.
+      // The title follows live counts. Keep the editor and the order of remaining
+      // requests steady, without leaving a remotely settled sibling actionable.
       app.ts.seed("message", {
         id: arrivalId, project: project.id, from: "god", asks: true, at: Date.now(),
         text: `Incoming unrelated ${tag}?`, answers: ["One", "Two"],
@@ -215,7 +220,8 @@ try {
         text: "Settled elsewhere", re: { message: extraId },
       })
       await page.waitFor(`document.title === "(${count}) Ichor"`, `${tag}: unrelated request settled in the background`)
-      assert.ok(await page.eval(`${present(extraId)} && !${present(arrivalId)}`), `${tag}: list changed while typing`)
+      await page.waitFor(`!${present(extraId)}`, `${tag}: settled sibling no longer actionable`)
+      assert.deepEqual(await entries(), initial.filter(id => id !== extraId), `${tag}: requests moved or arrived while typing`)
 
       const after = await page.eval<{
         sameNode: boolean

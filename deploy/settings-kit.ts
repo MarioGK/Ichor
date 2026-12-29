@@ -22,20 +22,30 @@ export const made: Record<string, { id: string }[]> = {
 const stores = new Map<string, FakeTs>()
 
 /** A session for the member and one for the owner, without a sign-in. */
-export const start = (env: Record<string, string> = {}) => startIchor({
-  docs: Object.entries(made).flatMap(([kind, l]) => l.map(doc => ({ kind, id: doc.id, doc: doc as never }))),
-  env: { ICHOR_TEST: "1", ICHOR_OWNER: "o@example.invalid", SPEECH: JSON.stringify({ url: "http://127.0.0.1:1" }), ...env },
-  beforeStart(home, ts) {
-    for (const u of made.user as { id: string; email: string }[]) {
-      ts.seedSession({ token: u.id, user: u.id, email: u.email, until: now + 10 * H })
-    }
-    stores.set(home, ts)
-  },
-})
+export const start = async (env: Record<string, string> = {}) => {
+  const srv = await startIchor({
+    docs: Object.entries(made).flatMap(([kind, l]) => l.map(doc => ({ kind, id: doc.id, doc: doc as never }))),
+    env: { ICHOR_TEST: "1", ICHOR_OWNER: "o@example.invalid", SPEECH: JSON.stringify({ url: "http://127.0.0.1:1" }), ...env },
+    beforeStart(home, ts) {
+      for (const u of made.user as { id: string; email: string }[]) {
+        ts.seedSession({ token: u.id, user: u.id, email: u.email, until: now + 10 * H })
+      }
+      stores.set(home, ts)
+    },
+  })
+  const origClose = srv.close.bind(srv)
+  srv.close = async () => {
+    stores.delete(srv.home)
+    await origClose()
+  }
+  return srv
+}
 /** Opens a page as this user at an address. */
 export async function enter(page: Page, url: string, user: "owner" | "mem", hash: string) {
-  await page.cdp("Emulation.setFocusEmulationEnabled", { enabled: true })
-  await page.cdp("Network.setCookie", { name: "ichor", value: user, url })
+  await Promise.all([
+    page.cdp("Emulation.setFocusEmulationEnabled", { enabled: true }),
+    page.cdp("Network.setCookie", { name: "ichor", value: user, url }),
+  ])
   await page.goto(`${url}/#${hash}`)
   await page.waitFor(`!!document.querySelector(".app")`, { label: "the page", timeout: 40_000 })
 }

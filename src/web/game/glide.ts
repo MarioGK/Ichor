@@ -225,9 +225,15 @@ export function useGlide(root: RefObject<HTMLElement | null>, groups: ReadonlyMa
   const from = useRef<Map<string, Spot> | undefined>(undefined)
   const deliveries = useRef<Set<string>>(new Set())
 
-  const movedEntries = [...groups]
-    .filter(([id, g]) => kept.current.has(id) && kept.current.get(id) !== g)
-    .map(([id, toGroup]) => ({ id, fromGroup: kept.current.get(id)!, toGroup }))
+  const movedEntries: { id: string; fromGroup: string; toGroup: string }[] = []
+  if (kept.current !== groups) {
+    for (const [id, toGroup] of groups) {
+      const fromGroup = kept.current.get(id)
+      if (fromGroup !== undefined && fromGroup !== toGroup) {
+        movedEntries.push({ id, fromGroup, toGroup })
+      }
+    }
+  }
   const moved = movedEntries.map(x => x.id)
 
   const canAnimate =

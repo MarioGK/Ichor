@@ -4,8 +4,13 @@
  */
 
 import type { BeingPack } from "../types.ts"
+import noon from "../portraits/noon.png" with { type: "dataurl" }
+import stoker from "../portraits/stoker.png" with { type: "dataurl" }
+import czar from "../portraits/czar.png" with { type: "dataurl" }
+import vein from "../portraits/vein.png" with { type: "dataurl" }
 
 export const PACK_P6: BeingPack = {
+  portraits: { noon, stoker, czar, vein },
   specs: [
     // 6 HUMAN
     { id: "bell", name: "Bell", archetype: "Cracked Temple Bell", world: "monks-prophets", group: "human", finish: "silver", mood: "calm", role: "warden", pack: "p6", line: "Inverted forged iron temple bell with a split rim and glowing clapper-eye; tolls when guards fail." },

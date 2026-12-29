@@ -16,6 +16,7 @@ import { TaskEvidence, taskEvidence } from "../task-evidence.tsx"
 import { QuestDetails } from "../quest-summary.tsx"
 import { ProofOverview } from "./proof-overview.tsx"
 import type { Tone } from "../types.ts"
+import { deliveryLabel } from "../delivery.ts"
 import { angelWords, parseChangesTarget, type QuestTab, type TaskWithChecks } from "./helpers.ts"
 
 export function QuestTabsBar({
@@ -104,7 +105,7 @@ export function QuestSubHeader({
         </span>
       </span>
       <Tag tone={effectiveTone} size="sm" shape={effectiveTone === "bad" ? "repair" : effectiveTone === "you" ? "bolt" : "dot"}>
-        {isLive ? (q.report ? "Answered" : project?.live ? "Live" : "Delivered") : angelWords(glanceState)}
+        {isLive ? deliveryLabel(q, project?.live) : angelWords(glanceState)}
       </Tag>
     </header>
   )

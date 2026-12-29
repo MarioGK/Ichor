@@ -29,6 +29,7 @@ setting.god.live.site consequential workspace undo order.project:live setting.go
 setting.god.teach.words protected protected-ui manual order.project:routing setting.god.teach.words
 setting.god.archive.archive protected protected-ui manual order.project:archived setting.god.archive.archive
 setting.ichor.archive.back protected protected-ui manual control.archive.restore setting.ichor.archive.back
+setting.ichor.archive.deleted protected protected-ui manual control.archive.delete control.archive.putBack order.project.delete order.project.delete:id order.project.delete:name order.project.delete:version order.project.delete:what setting.ichor.archive.deleted
 setting.god.general.logo protected protected-ui manual order.logo order.logo:file order.logo:pick order.logo:project setting.god.general.logo
 order.project protected protected-ui manual control.add.look control.add.new control.add.repos control.project.create order.project order.project:id
 setting.ichor.github.app protected protected-ui manual control.github.state setting.ichor.github.app
@@ -320,6 +321,11 @@ control.quest.rejectDelete protected-ui
 control.answer.secret protected-ui
 control.answer.correct protected-ui
 control.answer.recommended protected-ui
+control.answer.choose protected-ui
+control.answer.inspect protected-ui
+control.output.view protected-ui
+control.output.expand protected-ui
+control.output.copy protected-ui
 control.chat.reply protected-ui
 control.chat.cite protected-ui
 control.chat.copy protected-ui

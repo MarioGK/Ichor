@@ -3,15 +3,21 @@ import { existsSync, mkdtempSync, readdirSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, isAbsolute, join } from "node:path"
 import { limit, runParts, tracker, type RunPart } from "./side.ts"
+import { bunPath } from "./compiler.ts"
 import { ownTmp } from "./own-tmp.ts"
 import { refuseInWriter } from "./writer.ts"
 
 const root = join(import.meta.dir, "..")
 const dir = join(import.meta.dir, "tests")
 
-// Resolve the runtimes before the sandbox replaces HOME. A version-manager
-// shim can no longer find its installation there. The locked tsc uses Node.
+// The locked tsc runs under this Bun, also when a sandbox replaces HOME.
 export function compilerPath() {
+  return bunPath()
+}
+
+// Resolve the runtimes before the sandbox replaces HOME. A version-manager
+// shim can no longer find its installation there. Installed clients use Node.
+function clientPath() {
   const node = Bun.which("node")
   const probe = node && Bun.spawnSync([node, "-p", "process.execPath"], { timeout: 5000 })
   const binary = probe && probe.exitCode === 0 ? probe.stdout.toString().trim() : ""
@@ -20,7 +26,7 @@ export function compilerPath() {
 
 // Discovery runs the installed clients without inheriting a real client home.
 // Resolve mise launchers before both the suite and the fixture swap HOME.
-export function skillDiscoveryPath(tools = compilerPath()) {
+export function skillDiscoveryPath(tools = clientPath()) {
   const mise = Bun.which("mise")
   if (!mise) return tools
   const dirs = ["opencode", "codex"].flatMap(name => {
@@ -43,7 +49,7 @@ export function testParts(): RunPart[] {
     name: `deploy/tests/${file}`,
     cmd: [process.execPath, join(dir, file)],
     cwd: root,
-    env: { PATH: file === "skill-rental-sync.ts" ? skillDiscoveryPath(tools)
+    env: { PATH: file === "skill-rental-sync.ts" ? skillDiscoveryPath()
       : /^ichor-(landing|takeback|typecheck|typecheck-batch)\.ts$/.test(file) ? tools : process.env.PATH!, ICHOR_TEST: "1" },
     mkTmp: () => mkdtempSync(join(tmpdir(), "ichor-test-")),
   }))

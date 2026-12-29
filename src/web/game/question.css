@@ -133,6 +133,10 @@
   white-space: pre-wrap;
 }
 
+/* Keep line breaks inside formatted paragraphs without a trailing blank
+   line between the question and its first choice. */
+.gask-text:has(> :is(p, pre, blockquote, ul, ol)) { white-space: normal; }
+
 .gask-part-num + p {
   display: inline;
 }
@@ -178,8 +182,8 @@
 
 .gask-hint {
   margin: 0;
-  font-size: var(--size-1);
-  color: var(--dim);
+  font-size: var(--size-2);
+  color: var(--text-2);
 }
 
 .gask-choices {
@@ -227,13 +231,16 @@
   justify-content: space-between;
   color: var(--text-2);
   font-size: var(--size-2);
+  font-weight: 620;
   font-variant-numeric: tabular-nums;
 }
 
+.gask-progress:has(button:enabled) > [role="status"] { color: var(--gold); }
 .gask-progress .gk-btn { min-width: 36%; }
 .gask-custom { border-top: 1px solid var(--seam); }
 .gask-custom .gask-form { border-top: 0; padding: 0; }
-.gask-body:has(> .gask-custom[open]) > .gask-progress { display: none; }
+.gask-custom[open] > summary { color: var(--text); }
+.gask-custom > summary:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
 
 .gask-guest-choices {
   margin: 0;
@@ -434,7 +441,7 @@
 
 .gask-form textarea {
   field-sizing: content;
-  max-height: 10lh;
+  max-height: min(10lh, 32dvh);
   resize: none;
 }
 
@@ -448,6 +455,10 @@
   .gask-form { grid-template-columns: minmax(0, 1fr) auto; }
   .gask-form > .gask-field-label { grid-column: 1 / -1; }
   .gask-form > .gask-actions { align-self: end; }
+}
+
+@container question (min-width: 560px) {
+  .gask-progress .gk-btn { min-width: 9rem; }
 }
 
 @container question (max-width: 440px) {
@@ -480,10 +491,16 @@
   align-items: center;
   gap: var(--space-1) var(--space-3);
   min-width: 0;
-  padding: var(--space-1) var(--space-2);
+  padding: var(--space-2);
   border-left: 2px solid var(--gold);
   background: var(--plate-2);
   overflow-wrap: anywhere;
+}
+
+.gask-suggestion[data-choice] {
+  padding: 0;
+  border: 0;
+  background: none;
 }
 
 .gask-suggestion-text {
@@ -492,6 +509,12 @@
   color: var(--text);
   font-size: var(--size-3);
   line-height: 1.4;
+}
+
+.gask-suggestion-text > strong {
+  display: block;
+  font-size: var(--size-2);
+  color: var(--gold);
 }
 
 .gask-suggestion-text > div {
@@ -510,4 +533,8 @@
 .gask-suggestion .gk-btn:focus-visible {
   outline: 2px solid var(--gold-ink);
   outline-offset: -4px;
+}
+
+@media (pointer: coarse) {
+  .gask-suggestion .gask-hint { display: none; }
 }

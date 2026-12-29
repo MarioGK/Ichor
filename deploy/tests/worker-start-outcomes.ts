@@ -66,11 +66,12 @@ try {
   await assert.rejects(pending, WorkerStartRefused)
   assert.deepEqual(events, ["ready"])
   prepare = true
-  for (const stop of [1, 2, 3, 4]) {
+  // Check both sides of beforeLookup, preparation, the worker read, persistence and the last dispatch guard.
+  for (const stop of [1, 2, 3, 4, 5, 6]) {
     let checks = 0
     events.length = 0
     await assert.rejects(start(s, p, { ...x, guard: () => ++checks !== stop }), SendCancelled)
-    assert.deepEqual(launches(), stop === 4 ? ["persist"] : [])
+    assert.deepEqual(launches(), stop >= 5 ? ["persist"] : [])
   }
   events.length = 0
   await assert.rejects(start(s, p, { ...x, beforeSubmit: async () => { throw Error("storage failed") } }), /storage failed/)

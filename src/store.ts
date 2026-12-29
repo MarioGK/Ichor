@@ -10,7 +10,7 @@ import { createClient, type DatabaseClient, type SdkError } from "@terrascale/sd
 import { startSync } from "./store-sync.ts"
 import { freshRead, missing, terraStorage, waitForWrites, writeQueue } from "./write-queue.ts"
 import { isProofMedia } from "./proof-media.ts"
-import { loadPrivate, privateCollection, startPrivateWrites, PRIVATE_COLLECTION, privateWritesPending, takePrivateEvent } from "./private-store.ts"
+import { loadPrivate, privateCollection, startPrivateWrites, PRIVATE_COLLECTION, privateWriteDiagnostics, privateWritesPending, takePrivateEvent } from "./private-store.ts"
 import { deletedQuests } from "./deleted-quests.ts"
 import { rememberQuestNumber } from "./quest-numbers.ts"
 import { collections, kinds } from "./schema.ts"
@@ -532,7 +532,12 @@ export async function openStore() {
   startPrivateWrites()
   initialSnapshotReady = true
 }
-/** Waits until TerraScale has everything, for a clean end. */
+/** Counts and bounded failure classes only. Safe for operator diagnostics. */
+export function storageDiagnostics() {
+  return { public: pending.diagnostics(), private: privateWriteDiagnostics() }
+}
+
+/** Waits for both stores up to one shared shutdown deadline. */
 export async function settled(ms = 5_000) {
   if (db) await waitForWrites(() => pending.size > 0 || privateWritesPending(), ms)
 }

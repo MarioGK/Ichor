@@ -3,6 +3,7 @@ import { holdVoice } from "./voice-hold.ts"
 import { currentReview } from "../ichor-review-proof.ts"
 import { needsIchorTypecheck } from "../ichor-typecheck.ts"
 import { FLASH_CORRECTION } from "../angel-review.ts"
+import { openBlockers } from "../angel-blockers.ts"
 import { isFlash } from "../model-sets.ts"
 import { flashAnswered } from "./flash-verdict.ts"
 import { hasUnreadAsk, hear } from "../ask.ts"
@@ -98,7 +99,7 @@ export function attendLook(r: KeptRun, target: AttendTarget): Promise<Seen> {
       const a = t3.answer<Record<string, unknown>>(text)
       if (!a) return false
       if (hasUnreadAsk(target.who, a)) return true
-      if (flash) return flashAnswered(a, !!quest()?.small)
+      if (flash) return flashAnswered(a, !!quest()?.small, openBlockers(quest() ?? {}))
       if (target.who === "leader") return "tasks" in a || "waits" in a || !!hasSplit(a)
       return typeof a[target.who === "judge" ? "passed" : "done"] === "boolean"
     },

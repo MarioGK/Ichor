@@ -8,6 +8,7 @@ import type { Status } from "../../../status.ts"
 import type { Message, Project, Quest, Task } from "../../../types.ts"
 import { feel } from "../../effects/feel.ts"
 import { go, questPath } from "../../ui.tsx"
+import { deliveryLabel } from "../delivery.ts"
 import { Button, CountUp, formatMs, Glyph } from "../kit.tsx"
 import { QuestArt } from "./art.tsx"
 import { ChainPlate } from "./chain-plate.tsx"
@@ -224,6 +225,7 @@ export function WaitingSection({
 
 export function LiveTodaySection({
   todayWins,
+  projectById,
   owner,
   chosen,
   selectedId,
@@ -231,20 +233,23 @@ export function LiveTodaySection({
   onSelect,
 }: {
   todayWins: readonly Quest[]
+  projectById: ReadonlyMap<string, Project>
   owner: boolean
   chosen: string
   selectedId?: string
-  justLiveIds: Record<string, true>
+  justLiveIds: ReadonlyMap<string, number>
   onSelect: (id: string) => void
 }) {
   if (!todayWins.length) return null
+  const label = (q: Quest) => deliveryLabel(q, projectById.get(q.project)?.live)
+  const allLive = todayWins.every(q => label(q) === "Live")
+  const heading = allLive ? "Live today" : "Delivered today"
   return (
-    <section className="gb-section" aria-label="Live today">
+    <section className="gb-section" aria-label={heading}>
       <div className="gb-section-head">
-        <h2 className="gb-section-title" data-group="live">
-          <span className="gk-live-pulse" aria-hidden="true" />
-          <span>Live today</span>
-          <span className="gb-ftab-n" data-tone="run"><CountUp value={todayWins.length} /></span>
+        <h2 className="gb-section-title" data-group={allLive ? "live" : "done"}>
+          <span>{heading}</span>
+          <span className="gb-ftab-n" data-tone="done"><CountUp value={todayWins.length} /></span>
         </h2>
       </div>
       <div className="gb-wins-row">
@@ -252,13 +257,14 @@ export function LiveTodaySection({
           const href = `#${questPath(q)}`
           const dur = q.ended && q.at ? formatMs(Math.max(0, q.ended - q.at)) : undefined
           const isSel = q.id === selectedId || q.id === chosen
-          const justLive = !!justLiveIds[q.id]
+          const result = label(q)
+          const justLive = result === "Live" && justLiveIds.has(q.id)
           const inner = (
             <>
-              <QuestArt q={q} size={26} />
+              <QuestArt q={q} live={projectById.get(q.project)?.live} size={26} />
               <div className="gb-win-body">
                 <div className="gb-win-top">
-                  <span>#{q.n} · Live</span>
+                  <span>#{q.n} · {result}</span>
                   {owner && dur && <span>{dur}</span>}
                 </div>
                 <span className="gb-win-title">{q.title}</span>
@@ -273,6 +279,7 @@ export function LiveTodaySection({
               data-quest={q.id}
               data-state={q.state}
               data-group="done"
+              data-live={result === "Live" || undefined}
               data-selected={isSel || undefined}
               data-just-live={justLive || undefined}
               onClick={() => onSelect(q.id)}
@@ -286,6 +293,7 @@ export function LiveTodaySection({
               data-quest={q.id}
               data-state={q.state}
               data-group="done"
+              data-live={result === "Live" || undefined}
               data-just-live={justLive || undefined}
             >
               {inner}

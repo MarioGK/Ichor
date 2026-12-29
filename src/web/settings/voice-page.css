@@ -1,0 +1,81 @@
+/* Only the dictionary loads these rules. Keep one scrolling surface on phones. */
+.st-main[data-tab="voice"] .st-grid { columns: auto }
+.st-main[data-tab="voice"] .st-row { container-type: inline-size }
+.st-main[data-tab="voice"] .st-head > h3 { font-size: var(--size-5); font-weight: 700 }
+.st-main[data-tab="voice"] .voice-count {
+  flex: none;
+  margin-inline-start: auto;
+  font: 500 var(--size-2)/1.4 var(--mono);
+  color: var(--text-2);
+}
+
+.voice-words-block {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-4);
+  padding-top: var(--space-2);
+}
+.voice-entry, .voice-form, .voice-remove {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  overflow-wrap: anywhere;
+}
+.voice-form-actions { display: flex; gap: var(--space-2); justify-content: flex-end; flex-wrap: wrap }
+.voice-form [role="alert"], .voice-remove [role="alert"] { color: var(--bad-bright); font-size: var(--size-3) }
+.voice-note { color: var(--text-2); font-size: var(--size-3) }
+.voice-chat-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  color: var(--dim);
+  font-size: var(--size-2);
+}
+.voice-chat-hint b { color: var(--text-2); font-weight: 600 }
+.voice-chat-hint p { margin-top: var(--space-half) }
+.voice-saved { min-width: 0; border-top: 1px solid var(--seam); padding-top: var(--space-3) }
+.voice-saved h4 { margin: 0 0 var(--space-2); font-size: var(--size-4) }
+.voice-search {
+  display: flex;
+  align-items: center;
+  position: sticky;
+  top: calc(-1 * var(--space-2));
+  z-index: 1;
+  background: var(--plate);
+  padding-block: var(--space-1);
+}
+.voice-search > :first-child { position: absolute; left: var(--space-3); pointer-events: none; color: var(--dim) }
+.voice-search input { padding-inline: calc(var(--tap) - var(--space-1)) var(--tap) }
+.voice-search button { position: absolute; right: 0 }
+@media (min-width: 1000px) {
+  .voice-search { top: calc(-1 * var(--space-3)) }
+}
+.voice-search + .voice-note { padding-block: var(--space-3) }
+.voice-word-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--tap) var(--tap);
+  align-items: center;
+  padding-block: var(--space-2);
+  scroll-margin-block-start: calc(var(--tap) + var(--space-3));
+}
+.voice-word-row + .voice-word-row { border-top: 1px solid var(--seam) }
+.voice-word-row button { align-self: start }
+.voice-word-text { display: grid; gap: var(--space-half); padding-inline-end: var(--space-2); overflow-wrap: anywhere }
+.voice-word-text b { color: var(--text); font-size: var(--size-4); font-weight: 600 }
+.voice-word-text small { line-height: 1.35 }
+.voice-word-row .gk-btn[data-icon-only]:last-child { color: var(--dim) }
+.voice-word-row .gk-btn[data-icon-only]:is(:hover, :focus-visible) { background: var(--plate-2); color: var(--text) }
+.voice-word-row .gk-btn[data-icon-only]:last-child:is(:hover, :focus-visible) { color: var(--bright) }
+
+@container (min-width: 42rem) {
+  .voice-words-block {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+    gap: var(--space-5);
+    padding-block: var(--space-3);
+  }
+  .voice-entry { gap: var(--space-4) }
+  .voice-chat-hint { border-top: 1px solid var(--seam); padding-top: var(--space-4) }
+  .voice-saved { border: 0; border-left: 1px solid var(--seam); padding: 0 0 0 var(--space-5) }
+  .voice-saved h4 { margin-bottom: 0 }
+}

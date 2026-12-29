@@ -1,9 +1,9 @@
 /** One lasting dictation button for each field. The composer places it beside Send
  * and can ask the current take to finish before submitting the message. */
 import { Button } from "./game/kit.tsx"
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react"
 import { isOwner } from "../rights.ts"
-import { hide, looksSecret } from "../secret.ts"
+import { hide } from "../secret.ts"
 import type { Project, Quest } from "../types.ts"
 import { fold, offer, right, type Word } from "../words.ts"
 import { reducedMotion } from "./effects/prefs.ts"
@@ -1347,119 +1347,5 @@ export function WaitingVoiceBanner({ route, project, view }: { route: Route; pro
         <span>{ready ? "Something you said is ready in" : "Something you said is waiting in"}</span>
         <a href={href}>{label}</a>
       </>}
-  </div>
-}
-
-// --- The owner's own words, in the tab "Voice" of the settings ---
-
-function parseHeardInput(raw: string): string[] {
-  return raw
-    .split(/[,;\n]+/)
-    .map(s => s.trim())
-    .filter(Boolean)
-}
-
-export function VoiceWords() {
-  const { owner, rawWords } = useLiveSlice(s => ({
-    owner: isOwner(s.me),
-    rawWords: s.settings.find(x => x.id === "main")?.words,
-  }))
-  const [newWord, setNewWord] = useState("")
-  const [newHeard, setNewHeard] = useState("")
-  const [formError, setFormError] = useState("")
-  const [editing, setEditing] = useState<{ was: string; word: string; heard: string } | null>(null)
-
-  if (!owner) return null
-
-  const words = rawWords ?? []
-
-  const addEntry = (e: FormEvent) => {
-    e.preventDefault()
-    setFormError("")
-    const w = newWord.trim()
-    const heard = parseHeardInput(newHeard)
-    if (!w) return
-    if (looksSecret(w) || heard.some(looksSecret)) {
-      setFormError("Do not put secrets in the word list.")
-      return
-    }
-    if (order("word", { word: w, heard })) {
-      invalidateWords()
-      setNewWord("")
-      setNewHeard("")
-    }
-  }
-
-  const saveEdit = (e: FormEvent) => {
-    e.preventDefault()
-    if (!editing) return
-    setFormError("")
-    const w = editing.word.trim()
-    const heard = parseHeardInput(editing.heard)
-    if (!w) return
-    if (looksSecret(w) || heard.some(looksSecret)) {
-      setFormError("Do not put secrets in the word list.")
-      return
-    }
-    if (order("word", { was: editing.was, word: w, heard, replace: true })) {
-      invalidateWords()
-      setEditing(null)
-    }
-  }
-
-  const removeEntry = (word: string) => {
-    if (order("word.gone", { word })) {
-      invalidateWords()
-      if (editing && fold(editing.was) === fold(word)) setEditing(null)
-    }
-  }
-
-  return <div className="voice-words-block">
-      {words.length > 0 ? <ul className="voice-words-list">
-        {words.map(w => {
-          const isEdit = editing && fold(editing.was) === fold(w.word)
-          if (isEdit) {
-            return <li key={w.word} className="voice-word-edit">
-              <form className="stack" onSubmit={saveEdit}>
-                <label>Word
-                  <input value={editing.word} maxLength={80} required onChange={e => setEditing({ ...editing, word: e.target.value })} />
-                </label>
-                <label>What is heard instead (separated by commas)
-                  <input value={editing.heard} maxLength={400} placeholder="itcher, icor" onChange={e => setEditing({ ...editing, heard: e.target.value })} />
-                </label>
-                <div className="orders">
-                  <Button kind="main" type="submit" className="go" disabled={!editing.word.trim()}>Save</Button>
-                  <Button kind="quiet" feelKind={false} type="button" className="quiet" onClick={() => setEditing(null)}>Cancel</Button>
-                </div>
-              </form>
-            </li>
-          }
-          return <li key={w.word} className="voice-word-row">
-            <div className="voice-word-text">
-              <b>{w.word}</b>
-              <small>{w.heard.length ? `Heard instead: ${w.heard.join(", ")}` : "Exact spelling only"}</small>
-            </div>
-            <div className="voice-word-actions">
-              <Button kind="quiet" feelKind={false} type="button" className="quiet" onClick={() => setEditing({ was: w.word, word: w.word, heard: w.heard.join(", ") })}>Change</Button>
-              <Button kind="quiet" feelKind={false} type="button" className="quiet" onClick={() => removeEntry(w.word)}>Remove</Button>
-            </div>
-          </li>
-        })}
-      </ul> : <p><small>No own words added yet.</small></p>}
-
-      <form className="stack voice-word-add" onSubmit={addEntry}>
-        <div className="two">
-          <label>Word
-            <input value={newWord} maxLength={80} placeholder="TerraScale" onChange={e => setNewWord(e.target.value)} />
-          </label>
-          <label>What is heard instead
-            <input value={newHeard} maxLength={400} placeholder="terascale, terra scale" onChange={e => setNewHeard(e.target.value)} />
-          </label>
-        </div>
-        {formError && <p className="why" role="alert">{formError}</p>}
-        <div className="orders">
-          <Button kind="main" type="submit" className="go" disabled={!newWord.trim()}>Add word</Button>
-        </div>
-      </form>
   </div>
 }

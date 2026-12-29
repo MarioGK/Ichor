@@ -16,6 +16,7 @@ import assert from "node:assert/strict"
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
+import { checkAnswerCaption } from "../answer-caption-proof.ts"
 import { fakeLive, god, leader, quest, type Docs } from "../fake-live.ts"
 import { findChromium, withPage, type Page } from "../page-kit.ts"
 import { findWebKit, WebKitBrowser, type PageHandle } from "../phone.ts"
@@ -88,7 +89,10 @@ function wrapChromium(page: Page): Driver {
         dispatchEvent(new StorageEvent("storage", { key: "effects", newValue: val }))
       })()`)
     },
-    goto: url => page.goto(url),
+    async goto(url) {
+      await page.goto(url)
+      await page.cdp("Page.bringToFront")
+    },
     reload: () => page.reload(),
     eval: expr => page.eval(expr),
     waitFor: async (expr, label, timeout = 14_000) => {
@@ -964,6 +968,7 @@ async function main() {
     const driver = wrapChromium(page)
     const originals = []
     for (const width of WIDTHS) {
+      await checkAnswerCaption(driver, width, SHOTS_DIR ? shotPath(width, driver.engine, "answer") : undefined)
       const frame = await runWidth(driver, width, FULL)
       if (frame) originals.push(frame)
     }
@@ -997,6 +1002,7 @@ async function main() {
         try {
           const driver = wrapWebKit(handle)
           for (const width of WIDTHS) {
+            await checkAnswerCaption(driver, width, SHOTS_DIR ? shotPath(width, driver.engine, "answer") : undefined)
             await runWidth(driver, width, true)
             if (CAPTURE !== "before") {
               await runFoldedVariants(driver, width)

@@ -12,7 +12,9 @@ import { placeGod, staysAt } from "../gods-home.ts"
 import * as home from "../home.ts"
 import { localInstructions } from "../home/local.ts"
 import { FLASH_ANGEL } from "../model-list.ts"
-import { allowedFor, godModelLine, LIMIT, pick, recordModelError, type Wait } from "../models.ts"
+import { atCapacity } from "../model-capacity.ts"
+import { allowedFor, godModelLine, LIMIT, limitUntil, recordModelError, type Wait } from "../models.ts"
+import { adaptiveReason, adapts, pickAdaptive } from "../adaptive.ts"
 import { scrubEngineText } from "../owner-view.ts"
 import * as prompts from "../prompts.ts"
 import { bringWithSound, tellChat, tellRun } from "../quests.ts"
@@ -105,6 +107,13 @@ export function godModelChanged(p: Project, prev: string | undefined, next: stri
   tellChat(`${prefix}${newId().slice(-8)}`, p.id, godModelLine(next))
 }
 
+/** Says once in the chat why Auto thinks with another model than the saved one. */
+function godRouted(p: Project, before: string | undefined, model: string) {
+  const saved = p.models.god
+  if (!saved || model === before || model === saved || !adapts(p, "god") || limitUntil(saved, Date.now()) || atCapacity(saved)) return
+  tellChat(`route-${p.id}-${newId().slice(-8)}`, p.id, adaptiveReason(p, "god", saved, model))
+}
+
 export class Archived extends Error {}
 export class FreshChanged extends Error {}
 
@@ -131,7 +140,7 @@ function nextCarried(p: Kept): { lane: string; turn: RunTurn; notes: Note[]; all
     if (allNotes.some(m => m.questChat && (allNotes.length !== 1 || !chatQuest(p.id, m.questChat, m.by)))) continue
     const open = allNotes.filter(m => m.note === "open")
     if ((turn.missed ?? 0) >= MISSES && !open.some(m => m.retrySeq && !m.state && !m.missed)) continue
-    if (open.length > 0 && !open.some(m => (m.missed ?? 0) < MISSES)) continue
+    if (open.length > 0 && !open.some(m => (m.missed ?? 0) < MISSES && !(m.state === "failed" && m.coverage))) continue
     return { lane, turn, notes: open.length ? open : allNotes, allNotes, allClosed: open.length === 0 }
   }
   return undefined
@@ -147,8 +156,8 @@ async function buildCarry(
 ): Promise<TurnCarry | undefined> {
   const recovery = allNotes.flatMap(m => {
     if (!m.coverage || m.note !== "open") return []
-    const items = m.coverage.items.map(i => [i.key, i.state, i.quote])
-    return [`Resume only unresolved outcomes for ${m.id}. Preserve keys, skip created/reused items, check omitted source material. No other actions. Data: ${JSON.stringify({ items, remaining: m.coverage.remaining })}`]
+    const items = m.coverage.items.map(i => [i.key, i.state, i.quote, i.reason])
+    return [`Resume only unresolved outcomes for ${m.id}. Preserve keys and quotes, skip created/reused items, check omitted source material. Include the matching items in quests[] for genuinely new work. For an existing change keep the original item in coverage. Never duplicate the work, repeat an edit, ask the user to retry or claim success from similar wording. No other actions. Data: ${JSON.stringify({ items, remaining: m.coverage.remaining })}`]
   })
   if (carriedTurn) {
     const doneText = formatTurnDone(carriedTurn.done)
@@ -194,7 +203,7 @@ export function godWaitingForBeta(): boolean {
       allNotes = first ? [first] : []
     }
     if (!first || first.habit || first.routineModel !== undefined || first.soundUnknown) continue
-    const chosen = pick(p, "god", { eligible: model => canRun(GOD_HOME, model) })
+    const chosen = pickAdaptive(p, "god", { eligible: model => canRun(GOD_HOME, model) })
     if ("wait" in chosen) continue
     const theirs = ofMembers(allNotes)
     const scope = first.questChat ? "none" : todoScope(p, allNotes)
@@ -212,6 +221,16 @@ export function godWaitingForBeta(): boolean {
     if (!("full" in placeGod(p, chosen.model, can))) return true
   }
   return false
+}
+
+/** Work other than these notes that could start now, so that a lost routine may give its place away. */
+export function otherWork(p: Kept, ids: readonly string[]): boolean {
+  const waiting = p.godWait?.notes
+  const next = nextCarried(p)?.notes[0] ?? nextFreshNote(p, openNotes(p).filter(m => validSource(p, m) && !ids.includes(m.id)
+    && !((m.habit || m.routineModel !== undefined) && waiting?.includes(m.id))))
+  if (!next || (godBackoffUntil.get(p.id) ?? 0) > Date.now()) return false
+  const chosen = pickAdaptive(p, "god", { eligible: model => canRun(GOD_HOME, model) })
+  return !("wait" in chosen) && !("full" in placeGod(p, chosen.model, s => canRun(s, chosen.model)))
 }
 
 export async function starting(p: Kept, snapshot: Project) {
@@ -271,6 +290,8 @@ export async function starting(p: Kept, snapshot: Project) {
   }
 
   const theirs = ofMembers(allNotes)
+  // The steps of one turn share a thread. Better numbers wait for the next turn.
+  const keep = carriedTurn && runOf(p, theirs)?.model
   const ids = notes.map(m => m.id), media = noteMedia(p, notes)
   const noteText = notes.map(m => m.text).filter(Boolean).join("\n")
   const forceWords = notes.some(m => !!(get("message", m.id) as Note | undefined)?.soundFailed || !!m.soundFailed)
@@ -283,7 +304,7 @@ export async function starting(p: Kept, snapshot: Project) {
   function stillDue(cur: Project) {
     if (cur.archived || cur.reading?.length) return false
     if (media.length) {
-      const selection = pick(cur, "god", { eligible: model => canRun(GOD_HOME, model) })
+      const selection = pickAdaptive(cur, "god", { eligible: model => canRun(GOD_HOME, model) }, keep)
       if ("wait" in selection || "wait" in chosen || selection.model !== chosen.model) return false
     }
     if (first.questChat && !chatQuest(cur.id, first.questChat, first.by)) return false
@@ -378,6 +399,8 @@ export async function starting(p: Kept, snapshot: Project) {
     recovered = await t3.findRoutineLaunch(homeServer, p, launch).catch(() => undefined)
     if (!ownsLaunch()) return
     if (recovered === undefined || (!recovered && launch.submitted !== false)) return deliveryWait()
+    // Its time goes on from the first start, or a hung routine would hold the God again each time.
+    if (recovered && launch.started) recovered = { ...recovered, started: launch.started }
   }
   const prior = first.routineRequestedModel ?? first.routineUsedModel
   const fresh = habit && !carriedTurn && !first.missed && !first.retrySeq && !first.done && !prior
@@ -388,7 +411,7 @@ export async function starting(p: Kept, snapshot: Project) {
     const target = get("server", GOD_HOME)
     const preferred = fresh && target && preferredRoutineFlash(cur, "god", eligible, target)
     if (preferred && !("full" in placeGod(cur, preferred, s => canRun(s, preferred), occupancy))) return { model: preferred }
-    const ordinary = pick(cur, "god", { eligible })
+    const ordinary = pickAdaptive(cur, "god", { eligible }, keep)
     if (habit && prior && (!first.missed || first.routineUsedModel) && routineRoute(cur, prior)) {
       const retry = pickScheduleModel(cur, "god", prior, eligible, target)
       if ("model" in retry) return retry
@@ -601,7 +624,7 @@ export async function starting(p: Kept, snapshot: Project) {
                 memoryPending: Math.max(0, load.memoryPending - 1) })) return false
             }
             if (ordinary) {
-              const result = pick(cur, "god", { eligible })
+              const result = pickAdaptive(cur, "god", { eligible }, keep)
               return "model" in result && result.model === launch.model && eligible(launch.model)
             }
             return (pin !== undefined || routineRoute(cur, launch.model))
@@ -644,6 +667,7 @@ export async function starting(p: Kept, snapshot: Project) {
       setTurn(p, theirs, { ...run, told: built.told, heardNews: built.heardNews, heardMissed: built.heardMissed, turn: carriedTurn, ...(turnWent.length ? { went: [...turnWent] } : {}) }, ids, carriedTurn ? { lane, turn: carriedTurn } : undefined)
       if (!carriedTurn) acceptAdminTurn(p.id, theirs, notes, ids)
       rememberRoutineModel(run)
+      if (!tracked && !theirs) godRouted(now, old?.model, run.model)
       if (old && old.thread !== run.thread && (old.branch?.startsWith("ichor/god-routine-") || (pin === undefined && (!sameAudience || old.server !== run.server)))) {
         void t3.settle(old).catch(() => {})
       }

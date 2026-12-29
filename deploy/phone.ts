@@ -1339,31 +1339,26 @@ export class WebKitBrowser {
       async setViewport(width, height, theme, _safeArea, mobile = true) {
         const previous = self.pagePrefs.get(pageProxyId)
         self.pagePrefs.set(pageProxyId, { width, height, mobile, theme })
-        const resize = (w: number, fixedLayout = mobile) => self.send("Emulation.setDeviceMetricsOverride", {
-          width: w, height, fixedLayout, deviceScaleFactor: 1,
+        // Keep fixedLayout disabled in WPE WebKit: fixedLayout=true locks 100dvh
+        // across height changes, and any false->true transition zeroes 100dvh/vh/svh
+        // to 0px for the document. Touch emulation and visualViewport checks still run.
+        const resize = (w: number) => self.send("Emulation.setDeviceMetricsOverride", {
+          width: w, height, fixedLayout: false, deviceScaleFactor: 1,
         }, { pageProxyId })
         await resize(width)
-        // WPE can acknowledge a height-only change while retaining the old
-        // visual viewport. Recompute it at the requested height in a fluid
-        // layout, then restore mobile emulation before auditing any controls.
-        // With the folder editor focused, force reflow on both keyboard
-        // transitions. The 100dvh shell can lag even after innerHeight changes.
+        // If a height-only resize leaves WPE's native visual viewport stale,
+        // nudge width by 1 px and restore it while staying in fluid layout.
         if (previous?.width === width && previous.height !== height &&
-            await evalFn(`document.activeElement?.matches(".folder-editor textarea") ||
-              (!!document.querySelector(".sr-panel") && Math.round(visualViewport.height) !== ${height})`)) {
+            await evalFn(`!Object.hasOwn(visualViewport, "height") && Math.round(visualViewport.height) !== ${height}`)) {
           const dimensions = (w: number) => `innerWidth === ${w} && innerHeight === ${height} &&
             Math.round(visualViewport.width) === ${w} && Math.round(visualViewport.height) === ${height}`
           try {
-            await resize(width + 1, false)
+            await resize(width + 1)
             await waitFor(dimensions(width + 1), "WebKit visual viewport reflow", 4000)
-            // Restore both dimensions before switching layout modes. WPE can
-            // otherwise leave the visual width one pixel wider than the page.
-            await resize(width, false)
-            await waitFor(dimensions(width), "WebKit visual viewport width", 4000)
           } finally {
             await resize(width)
           }
-          await waitFor(dimensions(width), "WebKit mobile viewport", 4000)
+          await waitFor(dimensions(width), "WebKit visual viewport width", 4000)
         }
         await self.sendTarget(pageProxyId, "Page.setTouchEmulationEnabled", { enabled: mobile })
         await self.sendTarget(pageProxyId, "Page.overrideUserPreference", {
@@ -1387,7 +1382,7 @@ export class WebKitBrowser {
         await waitFor("window.__phoneBootstrapped && typeof window.__setFakeVV === 'function'", "phone bootstrap")
         const prefs = self.pagePrefs.get(pageProxyId)!
         await self.send("Emulation.setDeviceMetricsOverride", {
-          width: prefs.width, height: prefs.height, fixedLayout: prefs.mobile, deviceScaleFactor: 1,
+          width: prefs.width, height: prefs.height, fixedLayout: false, deviceScaleFactor: 1,
         }, { pageProxyId })
       },
       eval: evalFn,
@@ -1458,6 +1453,9 @@ export function waitExprForRoute(
       return `${base} && Boolean(document.querySelector(".chatpane, .hello, .gt-inline-wrap"))`
     case "menu":
       return `${base} && Boolean(document.querySelector(".mn-rail .mn-row, .mn-rail .mn-foot"))`
+    case "agents-overview":
+      // The route commits before its lazy page and the activity snapshot.
+      return `${base} && Boolean(document.querySelector(".ao-page .ao-status-grid .ao-status-card"))`
     case "workspace-board":
       return `${base} && document.querySelector('.gb-topbar-tabs [role=tab][aria-selected=true]')?.textContent?.startsWith("Quests") === true`
     case "workspace-todo":

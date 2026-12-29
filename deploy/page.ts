@@ -3,7 +3,8 @@
  * Lives outside deploy/tests/ because every file inside deploy/tests/ is executed by `bun run check`.
  */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { basename, dirname, join, resolve } from "node:path"
+import { dirname, join, resolve } from "node:path"
+import { ensureWebDist, killProc, LocalCdpSocket, spawnSandboxedChrome, waitUntil } from "./browser-harness.ts"
 import { fakeTs, type FakeTs } from "./fake-ts.ts"
 import { findChromium } from "./logo-shots.ts"
 import { freePort as pickPort } from "./side.ts"
@@ -78,17 +79,6 @@ export async function freePort(): Promise<number> {
   return pickPort()
 }
 
-async function killProc(p: Bun.Subprocess | undefined) {
-  if (!p) return
-  try { p.kill("SIGTERM") } catch {}
-  const end = Date.now() + 2_000
-  while (p.exitCode === null && Date.now() < end) await Bun.sleep(25)
-  if (p.exitCode === null) {
-    try { p.kill("SIGKILL") } catch {}
-    await Bun.sleep(50)
-  }
-}
-
 function writeDocs(ts: FakeTs, docs: SeedDoc[]) {
   for (const d of docs) ts.seed(d.kind, d.doc)
 }
@@ -115,6 +105,7 @@ export async function startIchor(opts: StartIchorOptions = {}): Promise<IchorApp
   let port = await freePort()
   let url = `http://127.0.0.1:${port}`
   const ownerEmail = opts.ownerEmail ?? "owner@example.com"
+  const distDir = await ensureWebDist({ env: opts.env })
   let proc: Bun.Subprocess | undefined
 
   const spawn = async () => {
@@ -131,6 +122,7 @@ export async function startIchor(opts: StartIchorOptions = {}): Promise<IchorApp
         ICHOR_ORIGIN: url,
         ICHOR_OWNER: ownerEmail,
         ICHOR_EMPTY: "1",
+        ...(distDir ? { ICHOR_DIST: distDir } : {}),
         ...ts.env,
         ...opts.env,
       },
@@ -151,7 +143,7 @@ export async function startIchor(opts: StartIchorOptions = {}): Promise<IchorApp
         throw new Error(`Ichor exited before ready (${proc.exitCode}): ${err}`)
       }
       if (output.includes(" listens on ") && await fetch(`${url}/health`).then(r => r.ok, () => false)) return
-      await Bun.sleep(25)
+      await Bun.sleep(15)
     }
     throw new Error("Timed out waiting for Ichor /health.")
   }
@@ -229,56 +221,25 @@ function keyMeta(key: string) {
   return { code: key, keyCode: key.length === 1 ? key.charCodeAt(0) : 0, text: key.length === 1 ? key : undefined }
 }
 
-/** Starts one headless Chromium instance over CDP with isolated browser contexts per page. */
+/** Starts one sandboxed headless Chromium instance over CDP with isolated browser contexts per page. */
 export async function startBrowser(opts?: { chromeBin?: string }): Promise<HeadlessBrowser> {
   const chromeBin = opts?.chromeBin ?? findChromium()
   if (!chromeBin) throw new Error("Chromium not installed.")
 
-  const profileDir = mkdtempSync("/tmp/ichor-chrome-")
-  const isHeadlessShell = basename(chromeBin).includes("headless")
-  const chrome = Bun.spawn([
-    chromeBin,
-    ...(isHeadlessShell ? [] : ["--headless=new"]),
-    "--remote-debugging-port=0",
-    "--no-sandbox",
-    "--disable-gpu",
-    "--disable-dev-shm-usage",
-    "--hide-scrollbars",
-    "--no-first-run",
-    "--no-default-browser-check",
-    "--blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2",
-    `--user-data-dir=${profileDir}`,
-  ], { stdout: "pipe", stderr: "pipe" })
+  const { proc: chrome, profileDir, wsUrl } = await spawnSandboxedChrome(chromeBin, "page")
+  let ws: LocalCdpSocket
+  try {
+    ws = await LocalCdpSocket.connect(wsUrl)
+  } catch (err) {
+    await killProc(chrome)
+    rmSync(profileDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+    throw err
+  }
 
-  const wsUrl = await new Promise<string>((res, rej) => {
-    let buf = ""
-    const dec = new TextDecoder()
-    const timer = setTimeout(() => rej(new Error("CDP startup timeout")), 15_000)
-    ;(async () => {
-      const reader = chrome.stderr.getReader()
-      while (true) {
-        const { value, done } = await reader.read()
-        if (done) break
-        buf += dec.decode(value)
-        const m = buf.match(/DevTools listening on (ws:\/\/[^\s]+)/)
-        if (m) {
-          clearTimeout(timer)
-          res(m[1]!)
-          // Keep draining stderr in background so Chromium never blocks on a full pipe.
-          void (async () => { try { while (!(await reader.read()).done) {} } catch {} })()
-          return
-        }
-      }
-      clearTimeout(timer)
-      rej(new Error(`Chrome exited before CDP ready: ${buf}`))
-    })()
-  })
-
-  const ws = new WebSocket(wsUrl)
   let nextId = 1
   const pending = new Map<number, { ok: (v: any) => void; fail: (e: Error) => void }>()
-  ws.onmessage = ev => {
-    const m = JSON.parse(String(ev.data))
+  ws.onMessage = text => {
+    const m = JSON.parse(text)
     if (typeof m.id === "number" && pending.has(m.id)) {
       const p = pending.get(m.id)!
       pending.delete(m.id)
@@ -286,19 +247,34 @@ export async function startBrowser(opts?: { chromeBin?: string }): Promise<Headl
       else p.ok(m.result)
     }
   }
-  await new Promise<void>((ok, fail) => {
-    ws.onopen = () => ok()
-    ws.onerror = () => fail(new Error("CDP WebSocket failed"))
-  })
+  ws.onClose = reason => {
+    const err = new Error(reason)
+    for (const p of pending.values()) p.fail(err)
+    pending.clear()
+  }
 
   const send = <T = any>(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<T> =>
     new Promise((ok, fail) => {
       const id = nextId++
       pending.set(id, { ok, fail })
-      ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }))
+      try {
+        ws.sendText(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }))
+      } catch (err) {
+        pending.delete(id)
+        fail(err instanceof Error ? err : new Error(String(err)))
+      }
     })
 
   const openPages = new Set<() => Promise<void>>()
+  let browserClosed = false
+  const onProcessExit = () => {
+    if (browserClosed) return
+    browserClosed = true
+    try { ws.close() } catch {}
+    try { process.kill(-chrome.pid, "SIGKILL") } catch { try { chrome.kill("SIGKILL") } catch {} }
+    try { rmSync(profileDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 10 }) } catch {}
+  }
+  process.once("exit", onProcessExit)
 
   const newPage = async (pageOpts: Partial<ViewportOptions> & { isolated?: boolean } = {}): Promise<BrowserPage> => {
     const isolated = pageOpts.isolated !== false
@@ -310,46 +286,51 @@ export async function startBrowser(opts?: { chromeBin?: string }): Promise<Headl
     const { targetId } = await send<{ targetId: string }>("Target.createTarget", {
       url: "about:blank",
       ...(browserContextId ? { browserContextId } : {}),
+      ...(openPages.size > 0 ? { newWindow: true } : {}),
     })
     const { sessionId } = await send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true })
     const cdp = <T = any>(method: string, params: Record<string, unknown> = {}) => send<T>(method, params, sessionId)
 
-    await cdp("Page.enable")
-    await cdp("Runtime.enable")
-    await cdp("Network.enable")
-
     let touchEnabled = false
     const setViewport = async (v: ViewportOptions) => {
       const mobile = !!v.mobile
-      await cdp("Emulation.setDeviceMetricsOverride", {
-        width: v.width,
-        height: v.height,
-        deviceScaleFactor: v.deviceScaleFactor ?? 1,
-        mobile,
-      })
+      const ops: Promise<unknown>[] = [
+        cdp("Emulation.setDeviceMetricsOverride", {
+          width: v.width,
+          height: v.height,
+          deviceScaleFactor: v.deviceScaleFactor ?? 1,
+          mobile,
+        }),
+      ]
       if (mobile !== touchEnabled) {
-        await cdp("Emulation.setTouchEmulationEnabled", mobile ? { enabled: true, maxTouchPoints: 5 } : { enabled: false })
         touchEnabled = mobile
+        ops.push(cdp("Emulation.setTouchEmulationEnabled", mobile ? { enabled: true, maxTouchPoints: 5 } : { enabled: false }))
       }
       if (v.theme) {
-        await cdp("Emulation.setEmulatedMedia", {
+        ops.push(cdp("Emulation.setEmulatedMedia", {
           features: [
             { name: "prefers-color-scheme", value: v.theme },
             { name: "prefers-reduced-motion", value: "no-preference" },
           ],
-        })
+        }))
       }
+      await Promise.all(ops)
     }
 
-    if (pageOpts.width && pageOpts.height) {
-      await setViewport({
-        width: pageOpts.width,
-        height: pageOpts.height,
-        mobile: pageOpts.mobile,
-        theme: pageOpts.theme ?? "dark",
-        deviceScaleFactor: pageOpts.deviceScaleFactor,
-      })
-    }
+    await Promise.all([
+      cdp("Page.enable"),
+      cdp("Runtime.enable"),
+      cdp("Network.enable"),
+      ...(pageOpts.width && pageOpts.height
+        ? [setViewport({
+            width: pageOpts.width,
+            height: pageOpts.height,
+            mobile: pageOpts.mobile,
+            theme: pageOpts.theme ?? "dark",
+            deviceScaleFactor: pageOpts.deviceScaleFactor,
+          })]
+        : []),
+    ])
 
     const evalPage = async <T = any>(expression: string): Promise<T> => {
       const r = await cdp<any>("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })
@@ -360,12 +341,7 @@ export async function startBrowser(opts?: { chromeBin?: string }): Promise<Headl
     }
 
     const waitFor = async (expression: string, label: string, timeoutMs = 10_000) => {
-      const end = Date.now() + timeoutMs
-      while (Date.now() < end) {
-        if (await evalPage<boolean>(`Boolean(${expression})`)) return
-        await Bun.sleep(30)
-      }
-      throw new Error(`Timed out waiting for: ${label}`)
+      await waitUntil(() => evalPage<boolean>(`Boolean(${expression})`), { timeout: timeoutMs, label })
     }
 
     const touchStart = (x: number, y: number, id = 0) =>
@@ -476,9 +452,18 @@ export async function startBrowser(opts?: { chromeBin?: string }): Promise<Headl
   return {
     newPage,
     close: async () => {
+      if (browserClosed) return
+      browserClosed = true
+      process.off("exit", onProcessExit)
       for (const fn of [...openPages]) await fn()
+      try {
+        await Promise.race([
+          send("Browser.close").catch(() => {}).then(() => chrome.exited),
+          Bun.sleep(250),
+        ])
+      } catch {}
       try { ws.close() } catch {}
-      await killProc(chrome)
+      await killProc(chrome, 250, true)
       rmSync(profileDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     },
   }

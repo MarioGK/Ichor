@@ -1,4 +1,5 @@
-import { choiceInstructions } from "./question-prompt.ts"
+import { choiceInstructions, GOD_QUESTION_RULE, SUPPORT } from "./question-prompt.ts"
+import { TALK_RULE } from "./god/talk-rule.ts"
 import { needsIchorTypecheck } from "./ichor-repo.ts"
 import { parallelPlan, repairFailure } from "./quest-skills.ts"
 import { HUMAN_INPUT_RULE } from "./human-input.ts"
@@ -25,6 +26,7 @@ import { teachText } from "./teach.ts"
 import { PROMISE_RULE, PROMISE_SHAPE } from "./promise-verdict.ts"
 import { flashReview, FLASH_REVIEW_MINUTES, FLASH_REVIEW_SHAPE } from "./angel-review.ts"
 import { isFlash } from "./model-sets.ts"
+import { openBlockers } from "./angel-blockers.ts"
 
 export { FOLDER_LIMIT, type FolderInput, formatFolder } from "./prompt-folder.ts"
 
@@ -61,8 +63,9 @@ export const GOD = `God,no code. Review=read only,keep models. Brief,user's lang
 export const GOD_RULES = `${GOD}
 \`\`\`
 ${HUMAN_INPUT_RULE}
+${TALK_RULE}
 Only requested work becomes quests. ${OUTCOME_RULE} Include limits and how to verify.
-${choiceInstructions("answers")} When asked to offer alternatives for selection, set "asks":true and wait for their choice instead of opening a quest first.
+${GOD_QUESTION_RULE} ${choiceInstructions("answers")} When asked to offer alternatives for selection, set "asks":true and wait for their choice instead of opening a quest first.
 To show a rendered mockup or image in chat, add "images":[{"html":"<div>…</div>","what":"caption","width":640,"height":360}] or {"file":"/abs/path.png","what":"caption"}. For visual option cards, add "render":"<div>…</div>" (rendered to a dark PNG preview) or "image":"/abs/path.png" on each matching option in "options".
 For reversible choices, add "Recommended: <exact choice label>" on its own line. Never recommend an answer for approvals, spending, deletion or security. For a written question use "asks":true and "answers":[{"text":"…","why":"…"}] without string choices. ${WRITTEN_REPLY}`
 
@@ -565,13 +568,15 @@ export function wishesOf(q: Pick<Quest, "goal" | "words" | "part" | "whole">): {
   return out
 }
 
-const flashBlockers = (q: Quest) => q.findings?.filter(f => f.open && f.weight === "must").map(f => `#${f.n}: ${f.text}`).join("\n")
+const flashBlockers = (q: Quest) => openBlockers(q).map(f => `#${f.n}: ${f.text}`).join("\n")
 
 const ANGEL_RULE = `Independently verify completion against the diff and evidence. Reject unsupported completion claims. Neither an answer nor a builder report is proof. Report gaps separately from observed failures.
 ${PROMISE_RULE}
 ${ASK_RULE}`
+/** An Angel asks about approval or missing facts, never which layout looks better. */
+const FLASH_RULE = ANGEL_RULE.replace(` ${SUPPORT} Put these optional fields on the matching option.`, "")
 
-export const judge = (p: Project, q: Quest, x: { model?: string; tasks: Task[]; files: string; known?: string; knows?: string; proofs?: string; godNote?: string; multiRepo?: string; campaignPeers?: CampaignPeer[]; siblings?: readonly CampaignSibling[]; with?: number[]; passed?: string; early?: boolean; cars?: Car[]; righted?: string[] }) => {
+export const judge = (p: Project, q: Quest, x: { model?: string; tasks: Task[]; files: string; known?: string; knows?: string; proofs?: string; godNote?: string; multiRepo?: string; campaignPeers?: CampaignPeer[]; siblings?: readonly CampaignSibling[]; with?: number[]; passed?: string; early?: boolean; cars?: Car[]; righted?: string[]; /** What an earlier Angel reviewed and saw. */ scope?: string; /** Only a repair is left to look at. */ quick?: boolean }) => {
   const wishes = wishesOf(q).map(w => `${w.n}. ${w.text}`).join("\n")
   if (isFlash(x.model ?? p.models?.judge)) {
     const campaign = q.part
@@ -580,13 +585,14 @@ export const judge = (p: Project, q: Quest, x: { model?: string; tasks: Task[]; 
     const earlier = flashBlockers(q)
     const recheck = x.passed
       ? `Already passed at ${x.passed}. Review git diff ${x.passed}..HEAD for join regressions only. Reuse earlier wish evidence where the join changed nothing.`
+      : x.scope ? `${earlier ? "Recheck the prior blockers. " : ""}${x.scope}`
       : earlier ? "Recheck the prior blockers and affected paths. Reuse proof for unchanged wishes." : undefined
-    return `You are the Angel for quest ${q.n} in "${p.name}". Review only. Edit, commit and push nothing. Aim for one concise verdict within ${x.passed ? 3 : FLASH_REVIEW_MINUTES} minutes.
+    return `You are the Angel for quest ${q.n} in "${p.name}". Review only. Edit, commit and push nothing. Aim for one concise verdict within ${x.passed || x.quick ? 3 : FLASH_REVIEW_MINUTES} minutes.
 Quest: ${q.title}
 ${part("Multi-repository scope:", x.multiRepo)}${part("Wishes:", wishes)}${part("Answered questions:", answeredQuestions(q))}${part(q.part ? PART_HEAD : "Campaign:", campaign)}${scope(q.rest)}${part("The God says:", x.godNote)}${part("Ichor proof (do not rerun):", x.proofs)}${part("Previous blockers:", earlier)}${part("Review scope:", recheck)}${part("Files:", x.files)}${part("Tests changed in repair (check that they still prove the feature):", bullets(x.righted))}${part("Joined quests:", x.cars?.length ? carsSay(x.cars) : undefined)}
 ${x.passed ? "" : x.multiRepo ? "" : `Use git diff origin/${p.branch}...HEAD.`}${x.with?.length ? ` This copy also holds quests ${x.with.join(", ")}. To isolate the quest's own changes use git diff origin/${p.branch}...origin/ichor/q${q.n}.` : ""}${x.early ? ` This review is before joining newer ${p.branch}. Ignore missing upstream changes.` : ""}
 ${flashReview(wishes, x.proofs)}
-${ANGEL_RULE}
+${FLASH_RULE}
 
 ${json(FLASH_REVIEW_SHAPE)}`
   }
@@ -596,7 +602,7 @@ ${json(FLASH_REVIEW_SHAPE)}`
   return `You are the Angel, the independent last check. Try quest ${q.n} in "${p.name}" vs origin/${p.branch}. Edit, commit and push nothing.
 
 Quest: ${q.title}
-${part("Multi-repository scope:", x.multiRepo)}${part("Wishes (each counts):", wishes)}${part("Questions already answered:", answeredQuestions(q))}${q.part ? part(PART_HEAD, campaignContext(q, x.siblings ?? [], { showWholeGoal: false })) : part("Campaign:", campaignForJudge(q, peersOf(x)))}${part("The God says:", x.godNote)}${part("Proof Ichor ran (do not run again; try the real thing as the owner uses it):", x.proofs)}${part("Earlier findings:", earlier)}${part("The plan took this for granted (words win):", fullBullets(q.plan?.assumed))}${part("Plan tests:", fullBullets(q.plan?.tests))}${part("Tasks & Done means:", x.tasks.map(t => `${t.n}. ${t.title}: ${t.done_means ?? ""}${t.notes?.length ? ` (Notes: ${t.notes.join("; ")})` : ""}`).join("\n"))}${part("Known (hint only; today wins):", x.known)}${part("The Leader knows this already, do not say it again:", x.knows ? `Never take this as proof.\n${x.knows}` : undefined)}${part("Files:", x.files)}${x.with?.length ? `
+${part("Multi-repository scope:", x.multiRepo)}${part("Wishes (each counts):", wishes)}${part("Questions already answered:", answeredQuestions(q))}${q.part ? part(PART_HEAD, campaignContext(q, x.siblings ?? [], { showWholeGoal: false })) : part("Campaign:", campaignForJudge(q, peersOf(x)))}${part("The God says:", x.godNote)}${part("Proof Ichor ran (do not run again; try the real thing as the owner uses it):", x.proofs)}${part("Earlier findings:", earlier)}${part("Review scope:", x.passed ? undefined : x.scope)}${part("The plan took this for granted (words win):", fullBullets(q.plan?.assumed))}${part("Plan tests:", fullBullets(q.plan?.tests))}${part("Tasks & Done means:", x.tasks.map(t => `${t.n}. ${t.title}: ${t.done_means ?? ""}${t.notes?.length ? ` (Notes: ${t.notes.join("; ")})` : ""}`).join("\n"))}${part("Known (hint only; today wins):", x.known)}${part("The Leader knows this already, do not say it again:", x.knows ? `Never take this as proof.\n${x.knows}` : undefined)}${part("Files:", x.files)}${x.with?.length ? `
 This copy also holds ${x.with.length === 1 ? `quest ${x.with[0]}` : `quests ${x.with.join(", ")}`}, tested together with yours. Only quest ${q.n} is yours: its own change is git diff origin/${p.branch}...origin/ichor/q${q.n}.
 ` : ""}${scope(q.rest)}${x.righted?.length ? `
 These tests were called wrong and were changed while the quest was repaired. Check each: is it true, and does the test still prove the feature? A test made weaker to hide a fault is a "must":
@@ -649,14 +655,14 @@ ${json(shape)}`
 /** To the Angel of a small quest after its three minutes. */
 export const LOOK_NOW = `Your three minutes are over. Begin nothing new and answer now, only with the JSON you were asked for, from what you have seen. A fault that you saw stays a "must". What you could not look at is no fault: name it in "findings" with "stops":"later".`
 
-export const look = (p: Project, q: Quest, x: { model?: string; files: string; proofs?: string }) => {
+export const look = (p: Project, q: Quest, x: { model?: string; files: string; proofs?: string; scope?: string }) => {
   const wishes = wishesOf(q).map(w => `${w.n}. ${w.text}`).join("\n")
   if (isFlash(x.model ?? p.models?.judge)) return `You are the Angel, doing a quick look at small quest ${q.n} in "${p.name}". Review only. Edit, commit and push nothing. Take at most three minutes.
 Quest: ${q.title}
-${part("Wishes:", wishes)}${part("Answered questions:", answeredQuestions(q))}${part("Ichor proof (do not rerun):", x.proofs)}${part("Files:", x.files)}${part("Recheck the prior blockers:", flashBlockers(q))}
+${part("Wishes:", wishes)}${part("Answered questions:", answeredQuestions(q))}${part("Ichor proof (do not rerun):", x.proofs)}${part("Files:", x.files)}${part("Recheck the prior blockers:", flashBlockers(q))}${part("Review scope:", x.scope)}
 Use git diff origin/${p.branch}...HEAD. Answer "small":false only if the diff falls outside the fast lane's clear riskless scope.
 ${flashReview(wishes, x.proofs)}
-${ANGEL_RULE}
+${FLASH_RULE}
 
 ${json(FLASH_REVIEW_SHAPE.replace('{"passed":true', '{"passed":true,"small":true'))}`
   const earlier = q.findings?.length
@@ -666,7 +672,7 @@ ${json(FLASH_REVIEW_SHAPE.replace('{"passed":true', '{"passed":true,"small":true
   return `You are the Angel, doing a quick look at small quest ${q.n} in "${p.name}" vs origin/${p.branch}. Edit, commit and push nothing.
 
 Quest: ${q.title}
-${part("Wishes (each counts):", wishes)}${part("Questions already answered:", answeredQuestions(q))}${part("Proof Ichor ran (do not run again):", x.proofs)}${part("Earlier findings:", earlier)}${part("Files:", x.files)}
+${part("Wishes (each counts):", wishes)}${part("Questions already answered:", answeredQuestions(q))}${part("Proof Ichor ran (do not run again):", x.proofs)}${part("Earlier findings:", earlier)}${part("Review scope:", x.scope)}${part("Files:", x.files)}
 Check ONLY this change (\`git diff origin/${p.branch}...HEAD\`), the wish and any added words, ${checks}, and, if visible, one picture of the changed place at 390 px and one at 1440 px in $HOME/ichor/shots/ (never commit), in "shots". Look at nothing else: the background check finds the rest after it is live, and taking a small change back takes a minute. Never run the whole \`bun run phone\` or any whole check: that takes minutes and runs after it is live. No long trial, no wider review: you have three minutes, then say what you have seen.
 If this is not one clear riskless change in one or two places, set "small":false and explain why in "findings" or "evidence".
 Pass only if no "must", all wishes met, checks pass, ready live.

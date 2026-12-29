@@ -1,11 +1,13 @@
-import { useLiveSlice, type State } from "../../live.ts"
-import { Own, Section } from "../row.tsx"
+import { later } from "../../game/later.tsx"
+import type { State } from "../../live.ts"
 import { items, type Tab, type TabMark } from "../tab.ts"
+
+const Library = later(async () => (await import("../../skills.tsx")).SkillsPage, "div")
 
 const S = items({
   library: {
     name: "Skills library",
-    what: "Open Skills to review proposals, compare worker copies and manage MCP links.",
+    what: "Review proposals, compare worker copies and check MCP.",
     help: "Proposed skills wait for your approval before spreading to workers. Worker copies show which servers match, and MCP links connect tools.",
     words: "skills proposals worker copies mcp review library waiting approval scan",
   },
@@ -35,40 +37,15 @@ function skillsMark(live: Pick<State, "state" | "skillsWaiting">): TabMark | und
   return undefined
 }
 
-function skillsNote(state: State["state"], count: number | undefined): string {
-  const countText = typeof count !== "number"
-    ? "Proposal count is unavailable right now."
-    : count > 0
-      ? `${proposalLabel(count)}.`
-      : "No proposals waiting."
-  if (state === "closed") return `Offline. ${countText}`
-  if (state !== "open") return `Connecting. ${countText}`
-  return countText
-}
-
-function View() {
-  const { state, skillsWaiting } = useLiveSlice(s => ({ state: s.state, skillsWaiting: s.skillsWaiting }))
-  return (
-    <Section title="Skills library">
-      <Own s={S.library}>
-        <p className="st-note" role="status">{skillsNote(state, skillsWaiting)}</p>
-        <div className="orders">
-          <a className="button" href="#skills">Open Skills</a>
-        </div>
-      </Own>
-    </Section>
-  )
-}
-
 export const skills: Tab = {
   id: "skills",
   place: "ichor",
   name: "Skills",
-  what: "Review skill proposals, worker copies and MCP links.",
+  what: "Review skills and check MCP on your workers.",
   icon: "repo",
   who: "owner",
   items: S,
   now: ({ live }) => skillsSummary(live),
   mark: ({ live }) => skillsMark(live),
-  View,
+  View: () => <Library setting={S.library.id} />,
 }

@@ -4,8 +4,16 @@
  */
 
 import type { BeingPack } from "../types.ts"
+import trapper from "../portraits/trapper.png" with { type: "dataurl" }
+import druid from "../portraits/druid.png" with { type: "dataurl" }
+import tempest from "../portraits/tempest.png" with { type: "dataurl" }
+import crag from "../portraits/crag.png" with { type: "dataurl" }
+import relic from "../portraits/relic.png" with { type: "dataurl" }
+import cleaver from "../portraits/cleaver.png" with { type: "dataurl" }
+import stryx from "../portraits/stryx.png" with { type: "dataurl" }
 
 export const PACK_P5: BeingPack = {
+  portraits: { trapper, druid, tempest, crag, relic, cleaver, stryx },
   specs: [
     // 6 HUMAN
     { id: "trapper", name: "Trapper", archetype: "Pelt-Hooded Hunter", world: "hunters-wood", group: "human", finish: "split", mood: "grim", role: "scout", pack: "p5", line: "Wolf-pelt hood framing a scarred narrow hunter face and jagged jaw-collar; corners flaky bugs." },

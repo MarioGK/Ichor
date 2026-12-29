@@ -7,6 +7,7 @@ import type { Context, Entry } from "../capabilities/types.ts"
 import { MAX_EXTRA_REPOS } from "../repos.ts"
 import { SCHEDULE_IDS } from "../schedules.ts"
 import { MAX_EVERY, MIN_EVERY } from "../when.ts"
+import { voiceWords } from "../voice-vocabulary.ts"
 import { writers } from "./writers.ts"
 
 const entries = new Map(registry.map(e => [e.id, e]))
@@ -51,7 +52,10 @@ function valueSchema(e: Entry) {
       if (field && choices.length && choices.every(x => deviceValue(field, x.value))) return options()
       break
     }
-    case "personal": if (id === "order.inbox.priority") return options()
+    case "personal":
+      if (id === "order.inbox.priority") return options()
+      if (id === voiceWords) return { ...string, minLength: 1, maxLength: 80,
+        description: "Add one new spelling exactly as requested to the owner's voice dictionary." }
       break
     case "fleet":
       if (id === "setting.god.servers.servers") return { type: "array", maxItems: 100, items: { ...string, description: "Owned worker ID" } }

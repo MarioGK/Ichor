@@ -11,7 +11,7 @@ import { onlyOf, ownerOnlyMessage } from "../member.ts"
 import { questFormatter } from "../quest-text.ts"
 import { clean, list, tellChat } from "../quests.ts"
 import { writtenAsk } from "../god-suggestion.ts"
-import { godChoices } from "../quick-answer.ts"
+import { godChoices, withLostChoices } from "../quick-answer.ts"
 import { runNow, SCHEDULE_IDS, setSchedule } from "../schedules.ts"
 import { hide, looksSecret } from "../secret.ts"
 import { all, get, newId, save } from "../store.ts"
@@ -24,6 +24,7 @@ import { applyQuestsAndSteers, pickupAnswer } from "./apply-quests.ts"
 import { consumeDeletion } from "./delete-quest.ts"
 import { automaticNotice, noticeId } from "./notices.ts"
 import { refinement } from "./refinement.ts"
+import { tooSoon } from "./talk-first.ts"
 import { wish } from "./notes.ts"
 import { routineRequested, scheduleRequested } from "./schedule-request.ts"
 import {
@@ -359,6 +360,14 @@ export function applyStep(
         && r.todoOnly && r.asks && r.id.startsWith(`reply-${wake.id}-`))
       a = pickupAnswer(p, wake, turn, a, noteOf, previousQuestion)
     }
+  }
+  // Before anything is saved: an idea or a question is talked about first. Told once, the word of the God counts,
+  // except where the person said that no quest may be made.
+  const soon = tooSoon(p, notes, a, noteOf)
+  if (soon.ask.length && (soon.forbidden || (followCapable && !turn.talked))) {
+    if (!followCapable || turn.talked) return { ...reject(), missWhy: "You asked for no quest yet, and I tried to make one" }
+    turn.talked = true
+    return { left: notes, turn, follow: { kind: "near", what: soon.ask }, nextNotes: notes, newlySaved: false }
   }
   const byNumber = (n: number) => localNumber(p.id, n)
   const reQuestOf = (m: Note) => {
@@ -757,7 +766,7 @@ export function applyStep(
   const isPrivate = privateTurn(notePool)
   const privOpt = (todoTurn || isPrivate) ? { ...(todoTurn && { todoOnly: true }), ...(isPrivate && { ownerOnly: true }) } : undefined
   const replyId = delivering?.id ?? previousQuestion?.id ?? `reply-${first.id}-${receipt ? run.started : turn.started}`
-  const [head = "", ...continuation] = replyParts(finalReply)
+  const [head = "", ...continuation] = replyParts(allowChoices && !delivering ? withLostChoices(finalReply, a, choices.answers) : finalReply)
   if ((finalReply || savedWithState.length || mediaIds?.length) && !get("message", replyId)) {
     const savedReply = save("message", {
       id: replyId,

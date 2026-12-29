@@ -160,7 +160,7 @@ aside { border-left: 1px solid var(--seam) }
 .state-line[data-kind=stuck] { border-color: color-mix(in srgb, var(--ask) 45%, var(--blood)); background: color-mix(in srgb, var(--blood) 10%, var(--plate)) }
 .state-line[data-kind=stuck] .state-icon { color: var(--ask) }
 .state-line[data-kind=done] { border-color: color-mix(in srgb, var(--done) 42%, var(--seam)); background: color-mix(in srgb, var(--done) 8%, var(--plate)) }
-.state-line[data-kind=done] .state-icon { color: var(--bright) }
+.state-line[data-kind=done] .state-icon { color: var(--done-ink) }
 .state-line[data-kind=wait] .state-icon { color: var(--dim) }
 .msg { max-width: min(100%, 640px); min-width: 0; align-self: flex-start; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-1); contain: layout style }
 .msg .body { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); min-width: 0; max-width: 100%; justify-items: start }
@@ -227,7 +227,7 @@ aside { border-left: 1px solid var(--seam) }
 a.md-quest-ref:hover { border-color: var(--seam-2); background: var(--raise) }
 .md-quest-ref .state-icon { flex: none; color: var(--bright) }
 .md-quest-ref[data-state=asking] .state-icon, .md-quest-ref[data-state="push?"] .state-icon, .md-quest-ref[data-state=stuck] .state-icon { color: var(--ask) }
-.md-quest-ref[data-state=delivered] .state-icon { color: var(--bright) }
+.md-quest-ref[data-state=delivered] .state-icon { color: var(--done-ink) }
 .md-quest-ref[data-state=paused] .state-icon, .md-quest-ref[data-state=stopped] .state-icon, .md-quest-ref[data-state=posted] .state-icon { color: var(--dim) }
 .md-quest-ref-n { flex: none; font-weight: 650; color: var(--dim); font-variant-numeric: tabular-nums }
 .md-quest-ref-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550 }

@@ -25,6 +25,7 @@ import { basename, join, resolve } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { noticeOf } from "../../src/notice.ts"
+import { liveProof } from "../../src/live-proof.ts"
 import { eta, say, usual } from "../../src/status.ts"
 import type { Message, Project, Quest, Server, Task } from "../../src/types.ts"
 import {
@@ -311,6 +312,8 @@ if (!captureOnly) {
     title: "Shipped today win",
     at: NOW - 40 * 60_000,
     ended: NOW - 10 * 60_000,
+    commit: "a".repeat(40),
+    liveProof: liveProof("a".repeat(40), NOW - 10 * 60_000, project.live!),
     events: undefined,
   }
   const allBoardQuests = [...quests, ...chainedQuests, todayWin]
@@ -339,6 +342,25 @@ if (!captureOnly) {
     `Expected plain-word developer telemetry, got: ${telemText}`)
   need(!telemText.includes("srv") && !telemText.includes("MEDIAN") && !telemText.includes("1ST TRY"),
     `Telemetry must use plain words, not jargon: ${telemText}`)
+
+  const mixed: Quest[] = [
+    todayWin,
+    { ...todayWin, id: "answer", report: { short: "Answer", text: "No change requested", suggests: [] } },
+    { ...todayWin, id: "unconfirmed", ended: undefined },
+    { ...todayWin, id: "broken", broke: { saw: ["Wrong revision"], at: NOW } },
+    { ...todayWin, id: "undo", undo: { state: "taken", at: NOW } },
+    { ...todayWin, id: "repository", project: "repository" },
+  ]
+  const global = computeBoardTelemetry({
+    quests: mixed, tasksByQuest: tasksByQ, notes: [], now: NOW,
+    projectById: new Map([[project.id, project], ["repository", { ...project, id: "repository", live: undefined }]]),
+  })
+  need(global.todayLiveCount === 1, "Only the confirmed release should count as Live across workspaces")
+  const repository = computeBoardTelemetry({
+    quests: [todayWin], tasksByQuest: tasksByQ, notes: [], now: NOW,
+    project: { ...project, live: undefined },
+  })
+  need(repository.todayLiveCount === 0, "Repository delivery cannot count as Live")
 
   const openSuggestion: Message = {
     id: "m-sug-1",
@@ -383,7 +405,8 @@ if (!captureOnly) {
 
   need(boardHtml.includes("gb-dev-line"), "owner board missing quiet unframed developer line")
   need(boardHtml.includes("wait for Quest 11") && boardHtml.includes("Show all 8"), "owner board missing collapsed chain")
-  need(boardHtml.includes("Live today") && boardHtml.includes("Shipped today win"), "owner board missing Live today row")
+  need(boardHtml.includes("Delivered today") && boardHtml.includes("#99 · Live") && boardHtml.includes("Shipped today win"),
+    "mixed history must distinguish today's verified release from unverified deliveries")
   need(boardHtml.includes('data-group="done" aria-expanded="false"'), "Older done must stay folded by default")
   need(boardHtml.includes("Model of the Angel") && boardHtml.includes(">Do it<"), "owner board missing open suggestion")
   need(boardHtml.includes('aria-label="Suggestions"') && boardHtml.includes(">Suggestions<"), "owner board must keep suggestions in their own Suggestions section, not in Needs you")
@@ -562,6 +585,7 @@ writeFileSync(harnessEntry, `
 import { useEffect, useState } from "react"
 import { createRoot } from "react-dom/client"
 import { QuestsView } from ${JSON.stringify(join(REPO, "src/web/game/board.tsx"))}
+import { liveProof } from ${JSON.stringify(join(REPO, "src/live-proof.ts"))}
 import { KeysHelp, TipAnnouncer } from ${JSON.stringify(join(REPO, "src/web/game/kit.tsx"))}
 import { byKey, leaders, NOW, project, tasks as baseTasks } from ${JSON.stringify(join(REPO, "deploy/made-up.ts"))}
 
@@ -794,7 +818,8 @@ function Harness() {
                   ...q,
                   state: nextState as any,
                   round: q.round + 1,
-                  ...(nextState === "delivered" ? { ended: NOW - 10_000 } : {}),
+                  ...(nextState === "delivered" ? { ended: NOW - 10_000, commit: "a".repeat(40),
+                    liveProof: liveProof("a".repeat(40), NOW - 10_000, project.live) } : {}),
                 }
               : q,
           ),

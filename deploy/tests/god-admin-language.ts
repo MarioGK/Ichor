@@ -17,6 +17,8 @@ const start = { id: "setting.ichor.notifications.from", value: "23:10" }
 const end = { id: "setting.ichor.notifications.to", value: "06:30" }
 const docs = { id: "docs", name: "Docs", url: "https://example.org/docs.git", branch: "Main" }
 const cases: [Change[], string, string][] = [
+  [[{ id: "setting.ichor.voice.words", value: "OpenTofu" }],
+    "Add OpenTofu to my voice dictionary", "Remember “OpenTofu” for dictation"],
   [[{ id: "setting.god.models.party", value: route }],
     "Set the Party model to codex/gpt-6.3-astra", "Change the model for the Party to codex/gpt-6.3-astra"],
   [[{ id: "setting.god.models.judge", value: route }],

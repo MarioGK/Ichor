@@ -39,6 +39,9 @@ git merge-base --is-ancestor "$c" "refs/remotes/origin/$MAIN"; then echo "@live 
 elif [ "$c" != "$COMMIT" ] && git merge-base --is-ancestor "$c" "$COMMIT"; then echo @older
 fi`,
     { RUN: running, COMMIT: commit })
-  const live = g.ready && g.ok && /^@live ([0-9a-f]{40,64})$/m.exec(g.out)?.[1]
-  return { response, included: !!live, later: !!live && live !== commit, older: g.ready && g.ok && /^@older$/m.test(g.out) ? running : undefined }
+  if (!currentTarget(p) || !g.ready || !g.ok || g.lost) return { response, included: false }
+  const answers = g.out.split("\n").filter(line => /^@(live|older)\b/.test(line))
+  const live = answers.length === 1 && /^@live ([0-9a-f]{40}|[0-9a-f]{64})$/.exec(answers[0]!)?.[1]
+  const included = !!live && live.length === commit.length && live.startsWith(running)
+  return { response, included, later: included && live !== commit, older: answers.length === 1 && answers[0] === "@older" ? running : undefined }
 }

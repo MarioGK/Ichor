@@ -17,7 +17,7 @@ export function liveTryTarget(q: Quest, project?: Project): TryTarget {
   if (!safe) return { place }
   try {
     const u = new URL(safe)
-    if (!urlInLook && /^\/(?:health|healthz|status|ready|version|api\/health)\/?$/i.test(u.pathname)) {
+    if (!urlInLook && /^\/(?:health(?:\/(?:ready|live))?|healthz|status|ready|version|api\/health)\/?$/i.test(u.pathname)) {
       u.pathname = "/"
       u.search = ""
       u.hash = ""

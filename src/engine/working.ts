@@ -16,6 +16,7 @@ import { taskWaits, wait, gitWait } from "./waits.ts"
 import { leaveLane } from "./lane.ts"
 import { addTask } from "./orders.ts"
 import { describeTried } from "./plan.ts"
+import { lateBlocker } from "./review-lanes.ts"
 import { restoreReviewTask } from "./review-refinement.ts"
 import { readyTasks } from "./ready-tasks.ts"
 import { taskStep } from "./part.ts"
@@ -170,6 +171,7 @@ export async function working(p: Project, q: Kept) {
   const now = tasksOf(q)
   if (now.every(t => t.state === "done")) {
     const curQ = fresh(q) ?? q
+    if (lateBlocker(p, curQ)) return
     if (curQ.reviewOnly) return void deliver(p, curQ)
     const last = curQ.events?.at(-1)
     const joinEv: Event[] = last?.what === "step" && last.step === "join" && last.n === undefined ? [] : [{ what: "step", step: "join" }]

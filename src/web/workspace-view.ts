@@ -15,12 +15,15 @@ export function showsChat(view: AppView, godOpen: boolean, wide: boolean) {
   return !godOpen && (view === "chat" || (view === "board" && wide))
 }
 
-export type AppPage = PageKind
+/** "missing" is no page of the table: the address opens nothing for the one who looks. */
+export type AppPage = PageKind | "missing"
 export type AppView = ViewKind
 
 export type ResolvedView = {
   id?: string
   activeRoute: RouteName
+  /** Unknown and closed addresses alike, so that nobody learns which of the two it is. */
+  gone: boolean
   page: AppPage
   base: string
   questOpen: boolean
@@ -41,6 +44,7 @@ export function resolveView({
   project,
   lastViews,
   world,
+  moving,
 }: {
   route: Route
   seen: boolean
@@ -52,15 +56,18 @@ export function resolveView({
   lastViews: Map<string, string>
   /** The home page shows every God when there is more than one. */
   world?: boolean
+  /** An old address that is about to be replaced by its new one. */
+  moving?: boolean
 }): ResolvedView {
   const id = project?.id
   const activeRoute = resolveRouteName(route, guest, { project: !!project && project.id === route.id, scopedInbox }, member)
   const def = routeByName[activeRoute]
+  const gone = seen && !guest && !moving && (!route.matched || !canSee(route.name, guest, member, scopedInbox))
   // The home page shows every God when there is more than one.
-  const page: AppPage = route.at === "home" && activeRoute === "home" && world && !guest ? "world" : def.page
+  const page: AppPage = gone ? "missing" : route.at === "home" && activeRoute === "home" && world && !guest ? "world" : def.page
   const base = project ? `w/${encodeURIComponent(project.id)}` : ""
 
-  if (seen && base && activeRoute === route.name) {
+  if (seen && !gone && base && activeRoute === route.name) {
     if (route.at === "home" && page !== "world") {
       lastViews.set(base, "chat")
     } else if (route.at === "w" && route.id === id && route.view !== "quest" && route.view !== "setup" && route.view !== "god") {
@@ -97,6 +104,7 @@ export function resolveView({
   return {
     id,
     activeRoute,
+    gone,
     page,
     base,
     questOpen,
@@ -110,9 +118,16 @@ export function resolveView({
   }
 }
 
+/** The full page of a Settings tab, where Escape returns to the tab that opened it. A file in the folder goes to its list first. */
+export function settingsPage(route: Route): "folder" | "skills" | "schedules" | undefined {
+  if (route.at === "skills" || route.at === "schedules") return route.at
+  if (route.at === "folder" && (!route.id || route.id === "local" || route.id.startsWith("local/"))) return "folder"
+}
+
 /** Target hash when pressing Escape outside text inputs. */
 export function escapeTarget(route: Route, questOpen: boolean, backTo: string): string | undefined {
   if (questOpen) return backTo
+  if (!route.matched) return ""
   if (route.at === "folder") return route.id ? "folder" : ""
   // From a tab of the settings to their list, and from there away.
   if (route.view === "setup" && route.quest) return `w/${encodeURIComponent(route.id)}/setup`

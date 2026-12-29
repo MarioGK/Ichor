@@ -12,6 +12,7 @@ import { taskWaits, wait, gitWait, updateQuestWait } from "./waits.ts"
 import { addRepairTask } from "./orders.ts"
 import { noteAhead, clashWhy } from "./turn.ts"
 import { takeShots, sendBack } from "./part.ts"
+import { rerunQuestIfBusy } from "../quests.ts"
 
 export const TASK_MERGES = 4
 
@@ -146,6 +147,7 @@ git merge-base --is-ancestor "origin/$MAIN" HEAD 2>/dev/null || printf '@ahead %
   taskWaits.delete(t.id)
   save("task", { ...after, state: "done", why: undefined, shots: undefined, agentProve: undefined, retryRun: undefined, retryProof: undefined, retryMerge: undefined, parked: undefined } as KeptTask)
   updateQuestWait(p, q, { what: "done", n: after.n, server: after.run?.server })
+  rerunQuestIfBusy(q.id)
 }
 
 /** A part is only written. It goes on the quest's branch at once, and is compiled and tested together with all the others. */
@@ -165,4 +167,5 @@ export async function joinPart(p: Project, q: Kept, t: KeptTask, B: string) {
   taskWaits.delete(t.id)
   save("task", { ...now, state: "done", why: undefined, shots: undefined, agentProve: undefined, proofTarget: undefined, parked: undefined, retryRun: undefined, retryProof: undefined } as KeptTask)
   updateQuestWait(p, nq, { what: "done", n: now.n, server: now.run?.server })
+  rerunQuestIfBusy(nq.id)
 }

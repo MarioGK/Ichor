@@ -1,6 +1,7 @@
 import { adminPrompt } from "./admin-prompt.ts"
 import { choiceInstructions } from "../question-prompt.ts"
 import { localReference } from "../conversation-target.ts"
+import { talkHints } from "./talk-first.ts"
 import { validSource } from "./targets.ts"
 import { todoReview, todoScope } from "./todo-review.ts"
 import { modelList } from "../catalog.ts"
@@ -12,6 +13,7 @@ import { noticePrompt } from "./notice-prompt.ts"
 import { decidePromptData, isOwnerTurn } from "../decide.ts"
 import { defaultZone } from "../habits.ts"
 import * as home from "../home.ts"
+import { rolesLine } from "../note-author.ts"
 import { memberCite, onlyOf, ownerOnlyMessage, publicQuest, replyTitle, safeQuestTitle } from "../member.ts"
 import { allowedFor } from "../models.ts"
 import * as prompts from "../prompts.ts"
@@ -72,6 +74,9 @@ export function formatNote(p: Project, m: Note, wakeDir?: string): string {
     lines.push(`    Replying to (quoted, not a new wish) — ${o.who}${o.when ? `, ${o.when}` : ""}:`)
     const quoted = exact(o.rawText)
     if (quoted) lines.push(`    > ${quoted.replaceAll("\n", "\n    > ")}`)
+    const offered = m.re.message ? get("message", m.re.message) : undefined
+    if (offered?.project === p.id && offered.from === "god" && offered.asks && offered.answers?.length)
+      lines.push(`    Choices offered: ${offered.answers.join("; ")}`)
     if (o.fileNames.length) lines.push(`    Quoted files: ${o.fileNames.join(", ")}`)
     if (!m.questChat && o.origQuest) lines.push("    Steer that quest or answer; a new quest only when they clearly ask for something separate.")
   }
@@ -345,9 +350,12 @@ export function buildTurn(
   if (theirs) noteLines.unshift(projectFirstAuthor(p.id, notes)
     ? "Only put work first in this workspace on explicit request. For a new quest with first:true, include firstRequest quoting the exact queue instruction from the note."
     : "Create requested quests normally. Omit first and priority for this turn.")
+  const roles = rolesLine(p, notes)
+  if (roles) noteLines.unshift(roles)
   const priorityRule = isOwnerTurn(notes) ? shortHash(PRIORITY_RULE) : prevTold?.priorityRule
   if (priorityRule !== prevTold?.priorityRule) noteLines.unshift(PRIORITY_RULE)
   if (isOwnerTurn(notes) && notes.some(m => /\bdelete\b/i.test(m.text))) noteLines.unshift(DELETE_RULE)
+  noteLines.unshift(...talkHints(p, notes))
   const examples = theirs ? undefined : fittingExamples(modelRules, notes.map(m => m.text).join("\n"))
   const near = safe(nearLines(p, notes))
   const rules = shortHash(prompts.GOD_RULES), lines = shortHash(prompts.abilitiesText(prompts.ABILITIES_ORDER))

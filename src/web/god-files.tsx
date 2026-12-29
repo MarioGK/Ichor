@@ -1,318 +1,266 @@
-import { useEffect, useRef, useState } from "react"
-import type { LocalResult } from "../local-files.ts"
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { isOwner } from "../rights.ts"
 import type { Project } from "../types.ts"
 import { Button, Empty, Field, Plate } from "./game/kit.tsx"
+import { later } from "./game/later.tsx"
 import { Icon } from "./icons.tsx"
-import { holds } from "./live.ts"
+import { useMe } from "./live.ts"
 import { requestLocal } from "./local-files.ts"
+import { CodeEditor } from "./god-files-editor.tsx"
+import { dirty, errorText, gitText, instructions, opened, stateFor, tooLong, type Edit, type WorkspaceFiles } from "./god-files-model.ts"
+import { language } from "./god-files-syntax.tsx"
+import { FileBrowser } from "./god-files-tree.tsx"
+import { FileHistory, SaveIssue } from "./god-files-versions.tsx"
 import css from "./god-files.css" with { type: "text" }
 
-type Edit = { text: string; saved: string; base: string }
-type History = NonNullable<LocalResult["history"]>
-type WorkspaceFiles = { files: string[]; loaded: boolean; edits: Map<string, Edit>; active: string }
-const caches = new Map<string, WorkspaceFiles>()
-const instructions = "INSTRUCTIONS.md"
+const Preview = later(async () => (await import("./markdown.tsx")).Markdown, "div")
+type Props = { project: Project; projects: Project[]; onProject: (id: string) => void; connected: boolean; fullHref?: string }
 
-// Do not let a live update reload the page with a draft in this or another God.
-holds.add(() => {
-  for (const cache of caches.values()) {
-    for (const edit of cache.edits.values()) if (!edit.base || edit.saved !== edit.text) return true
-  }
-  return false
-})
-
-function stateFor(id: string): WorkspaceFiles {
-  let state = caches.get(id)
-  if (!state) {
-    state = { files: [], loaded: false, edits: new Map(), active: "" }
-    caches.set(id, state)
-  }
-  return state
-}
-
-function errorText(error: unknown) {
-  return error instanceof Error ? error.message : "The repository could not be reached."
-}
-
-type Tree = { files: { path: string; name: string }[]; folders: Map<string, Tree> }
-function folders(paths: string[]): Tree {
-  const root: Tree = { files: [], folders: new Map() }
-  for (const path of paths) {
-    let branch = root
-    const parts = path.split("/")
-    const depth = Math.min(parts.length - 1, 6)
-    for (const segment of parts.slice(0, depth)) {
-      if (!branch.folders.has(segment)) branch.folders.set(segment, { files: [], folders: new Map() })
-      branch = branch.folders.get(segment)!
-    }
-    branch.files.push({ path, name: parts.slice(depth).join("/") })
-  }
-  // Show delivered quests in descending number order, including across 9/10 and 99/100.
-  root.folders.get("plans")?.files.sort((a, b) => (parseInt(b.name, 10) || 0) - (parseInt(a.name, 10) || 0))
-  return root
-}
-
-function FileTree({ tree, active, select, edits, filtering, prefix = "" }: {
-  tree: Tree; active: string; select: (path: string) => void; edits: Map<string, Edit>; filtering: boolean; prefix?: string
-}) {
-  return <ul className="god-file-tree">
-    {tree.files.map(({ path, name }) => {
-      const edit = edits.get(path)
-      const changed = edit && (!edit.base || edit.saved !== edit.text)
-      return <li key={path}><Button className="god-file-link" size="sm" full data-file={path}
-        aria-current={active === path ? "true" : undefined} icon={<Icon name="file" size={16} />}
-        onClick={() => select(path)}>
-        {name}{changed && <small>Draft</small>}
-      </Button></li>
-    })}
-    {[...tree.folders].map(([name, node]) => <li key={name}><details open={(!prefix && name === "plans") || filtering || active.startsWith(prefix + name + "/") || undefined}>
-      <summary><Icon name="down" size={14} /><span>{name} <small>({node.files.length + node.folders.size})</small></span></summary>
-      <FileTree tree={node} active={active} select={select} edits={edits} filtering={filtering} prefix={prefix + name + "/"} />
-    </details></li>)}
-  </ul>
-}
-
-type Props = { project: Project; projects: Project[]; onProject: (id: string) => void; connected: boolean }
 export function GodFiles(props: Props) {
-  return <Repository key={props.project.id} {...props} />
+  const me = useMe()
+  if (!isOwner(me) || props.project.archived) return null
+  return <Repository key={JSON.stringify([me?.id, props.project.id])} cache={stateFor(me?.id, props.project.id)} {...props} />
 }
 
-function Repository({ project, projects, onProject, connected }: Props) {
-  const cache = stateFor(project.id)
-  const [files, setFiles] = useState(cache.files)
-  const [active, setActive] = useState(cache.active)
-  const [editor, setEditor] = useState(!!cache.active)
+type TabProps = { cache: WorkspaceFiles; panel: string; choose: (path: string) => void; close: (path: string) => void }
+const leaf = (path: string) => path.slice(path.lastIndexOf("/") + 1)
+
+function OpenFiles({ cache, panel, choose, close }: TabProps) {
+  const bar = useRef<HTMLDivElement>(null)
+  const labels = useMemo(() => {
+    const names = new Map<string, number>()
+    for (const path of cache.tabs) names.set(leaf(path), (names.get(leaf(path)) ?? 0) + 1)
+    return names
+  }, [cache.tabs])
+  useLayoutEffect(() => {
+    const active = bar.current?.querySelector<HTMLElement>('[aria-selected="true"]')
+    active?.parentElement?.scrollIntoView({ block: "nearest", inline: "nearest" })
+  }, [cache.active, cache.tabs])
+  return <div className="gk-tabs god-file-tabs" ref={bar} role="tablist" aria-label="Open files">
+    {cache.tabs.map((path, index) => {
+      const edit = cache.edits.get(path), unsaved = dirty(edit)
+      const selected = cache.active === path
+      const label = labels.get(leaf(path)) === 1 ? leaf(path) : path
+      const detail = edit?.conflict ? "Conflict" : edit?.saving ? "Saving" : unsaved ? "Unsaved" : ""
+      return <div className="god-file-tab" key={path} data-selected={selected || undefined}>
+        <Button role="tab" className="gk-tab" size="sm" aria-selected={selected} aria-controls={panel} tabIndex={selected ? 0 : -1}
+          aria-label={detail ? `${path}, ${detail}` : path} title={path} data-path={path} data-dirty={unsaved || undefined}
+          data-conflict={edit?.conflict || undefined} icon={<Icon name="file" size={16} />}
+          onClick={() => choose(path)} onKeyDown={event => {
+            let next: number
+            switch (event.key) {
+              case "Home": next = 0; break
+              case "End": next = cache.tabs.length - 1; break
+              case "ArrowLeft": next = (index + cache.tabs.length - 1) % cache.tabs.length; break
+              case "ArrowRight": next = (index + 1) % cache.tabs.length; break
+              case "Delete": event.preventDefault(); close(path); return
+              default: return
+            }
+            event.preventDefault()
+            choose(cache.tabs[next]!)
+            bar.current?.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus()
+          }}>{label}</Button>
+        <Button aria-label={`Close ${path}${unsaved ? " and keep draft" : ""}`} disabled={edit?.saving}
+          title={unsaved ? "Close tab and keep draft in Files" : "Close tab"} icon={<Icon name="close" size={14} />}
+          onClick={() => close(path)}>{null}</Button>
+      </div>
+    })}
+  </div>
+}
+
+function Repository({ project, projects, onProject, connected, fullHref, cache }: Props & { cache: WorkspaceFiles }) {
+  useSyncExternalStore(cache.subscribe, cache.snapshot)
+  const { files, active, drafts } = cache
+  const [editor, setEditor] = useState(!!active)
   const [filter, setFilter] = useState("")
-  const [create, setCreate] = useState(false)
-  const [path, setPath] = useState("")
-  const [, setRevision] = useState(0)
   const [loadError, setLoadError] = useState("")
-  const [issue, setIssue] = useState("")
-  const [status, setStatus] = useState("")
-  const [saving, setSaving] = useState(false)
-  const [history, setHistory] = useState<History | null>(null)
+  const [readError, setReadError] = useState("")
   const [historyOpen, setHistoryOpen] = useState(false)
-  const [old, setOld] = useState<{ commit: string; text: string } | null>(null)
-  const [compare, setCompare] = useState<{ text: string; base: string } | null>(null)
+  const [mode, setMode] = useState<"edit" | "find" | "preview">("edit")
   const [refresh, setRefresh] = useState(0)
-  const request = useRef(0)
-  const headline = useRef<HTMLHeadingElement>(null)
-  const browserHeading = useRef<HTMLHeadingElement>(null)
+  const root = useRef<HTMLElement>(null)
+  const panel = useId()
+  const retry = useCallback(() => setRefresh(n => n + 1), [])
   const edit = cache.edits.get(active)
-  const dirty = edit && (!edit.base || edit.saved !== edit.text)
-  const max = active === instructions ? 1500 : undefined
-  const tooLong = !!edit && max !== undefined && edit.text.length > max
+  const lang = language(active)
+  const draft = dirty(edit)
+  const long = !!edit && tooLong(active, edit)
+  const paths = useMemo(() => [...new Set([...files, ...drafts])].sort(), [files, drafts])
 
   useEffect(() => {
     if (!connected) return
     let current = true
     setLoadError("")
+    const existing = cache.files
     void requestLocal(project.id, { op: "list" }).then(result => {
       if (!current) return
-      cache.files = result.files ?? []
+      // A save may have created another path while this list was travelling.
+      const additions = existing === cache.files ? [] : cache.files.filter(path => !existing.includes(path))
+      cache.files = [...new Set([...(result.files ?? []), ...additions])]
       cache.loaded = true
-      setFiles(cache.files)
+      cache.notify()
     }, error => { if (current) setLoadError(errorText(error)) })
     return () => { current = false }
   }, [cache, connected, project.id, refresh])
 
-  function patch(file: string, next: Edit) {
-    cache.edits.set(file, next)
-    setRevision(value => value + 1)
-  }
-
-  function choose(file: string) {
-    request.current++
-    setActive(file)
-    cache.active = file
-    setEditor(true)
-    setHistory(null)
-    setHistoryOpen(false)
-    setOld(null)
-    setCompare(null)
-    setIssue("")
-    setStatus("")
-    setCreate(false)
-    requestAnimationFrame(() => headline.current?.focus({ preventScroll: true }))
-  }
-
   useEffect(() => {
     const previous = cache.edits.get(active)
-    if (!active || !connected || (previous && (!previous.base || previous.saved !== previous.text))) return
+    if (!active || !connected || dirty(previous) || previous?.saving) return
     let current = true
-    setIssue("")
+    setReadError("")
     void requestLocal(project.id, { op: "read", path: active }).then(result => {
       if (!current || previous !== cache.edits.get(active)) return
-      const text = result.text ?? ""
-      cache.edits.set(active, { text, saved: text, base: result.base ?? "" })
-      setRevision(value => value + 1)
-    }, error => { if (current) setIssue(errorText(error)) })
+      if (result.text === undefined || !result.base) return setReadError("Git did not confirm this version.")
+      if (previous?.base === result.base) return
+      cache.patch(active, opened(result.text, result.base))
+    }, error => { if (current) setReadError(errorText(error)) })
     return () => { current = false }
   }, [active, cache, connected, project.id, refresh])
 
-  function newFile(name: string) {
-    if (!files.includes(name) && !cache.edits.has(name)) patch(name, { text: "", saved: "", base: "" })
-    setPath("")
-    choose(name)
-  }
+  useLayoutEffect(() => {
+    const box = root.current
+    // Only transfer keyboard focus after a slow read if the owner has not moved on.
+    if (edit && !navigator.maxTouchPoints && box?.querySelector(".god-file-editor-head h2:focus")) {
+      box.querySelector("textarea")?.focus({ preventScroll: true })
+    }
+  }, [active, !!edit])
 
-  function discard() {
-    cache.edits.delete(active)
-    cache.active = ""
-    request.current++
-    setActive("")
+  const choose = useCallback((path: string) => {
+    cache.choose(path)
+    setEditor(true)
+    setHistoryOpen(false)
+    setReadError("")
+    setMode("edit")
+    setFilter("")
+    requestAnimationFrame(() => {
+      const box = root.current
+      if (!box || box.querySelector(".god-file-tabs:focus-within")) return
+      const head = box.querySelector<HTMLElement>(".god-file-editor-head h2")
+      head?.scrollIntoView({ block: "nearest" })
+      if (!navigator.maxTouchPoints && box.querySelector("textarea")) box.querySelector("textarea")?.focus({ preventScroll: true })
+      else head?.focus({ preventScroll: true })
+    })
+  }, [cache])
+
+  function showFiles(quick = false) {
     setEditor(false)
-    setStatus("")
-    setIssue("")
-    setCompare(null)
-    requestAnimationFrame(() => browserHeading.current?.focus({ preventScroll: true }))
+    setHistoryOpen(false)
+    setMode("edit")
+    if (quick) setFilter("")
+    requestAnimationFrame(() => {
+      const box = root.current
+      const search = box?.querySelector<HTMLInputElement>(".god-files-quick input")
+      const row = box?.querySelector<HTMLElement>('[data-file][aria-current="true"]')
+      const target = quick ? search : row ?? search
+      target?.focus({ preventScroll: true })
+      target?.scrollIntoView({ block: "nearest" })
+    })
   }
-
-  async function save() {
-    if (!connected || !edit || !dirty || tooLong || saving) return
-    const serial = request.current
-    setSaving(true)
-    setIssue("")
-    setStatus("")
-    setCompare(null)
-    try {
-      const result = await requestLocal(project.id, { op: "save", path: active, text: edit.text, base: edit.base })
-      if (!result.base) throw new Error("Git did not confirm the saved version. Check the current version before you retry.")
-      patch(active, { text: cache.edits.get(active)?.text ?? edit.text, saved: edit.text, base: result.base })
-      if (!cache.files.includes(active)) {
-        cache.files = [...cache.files, active].sort()
-        setFiles(cache.files)
+  function close(path: string, discard = false) {
+    if (cache.edits.get(path)?.saving) return
+    cache.close(path, discard)
+    if (path !== active) return
+    if (cache.active) choose(cache.active)
+    else {
+      setMode("edit")
+      setFilter("")
+      showFiles()
+    }
+  }
+  function resume() {
+    setMode("edit")
+    requestAnimationFrame(() => root.current?.querySelector("textarea")?.focus({ preventScroll: true }))
+  }
+  function find() {
+    setEditor(true)
+    setMode("find")
+    if (mode === "find") root.current?.querySelector<HTMLInputElement>(".god-file-find input")?.select()
+  }
+  function save() {
+    if (connected && active) void cache.save(active)
+  }
+  useEffect(() => {
+    function keys(event: KeyboardEvent) {
+      const box = root.current
+      if (!box || event.defaultPrevented || event.isComposing || event.altKey || document.querySelector("dialog[open]")) return
+      if (event.target !== document.body && !box.contains(event.target as Node)) return
+      if ((event.metaKey || event.ctrlKey) && !event.shiftKey) {
+        switch (event.key.toLowerCase()) {
+          case "p": event.preventDefault(); showFiles(true); break
+          case "f": if (edit) { event.preventDefault(); find() } break
+          case "s": if (active) { event.preventDefault(); save() } break
+        }
+      } else if (event.key === "Escape") {
+        if (mode !== "edit") resume()
+        else if (historyOpen) setHistoryOpen(false)
+        else if (filter) setFilter("")
+        else if (active && !editor) { setEditor(true); resume() }
+        else if (active && box.querySelector<HTMLElement>(".god-file-back")?.offsetHeight) showFiles()
+        else return
+        event.preventDefault()
       }
-      if (serial === request.current) {
-        setHistory(null)
-        setHistoryOpen(false)
-        setStatus(result.commit ? "Saved in " + result.commit.slice(0, 7) : "Saved")
-      }
-    } catch (error) {
-      if (serial === request.current) setIssue(errorText(error))
-    } finally { setSaving(false) }
-  }
-
-  async function savedVersion() {
-    const serial = request.current
-    try {
-      const result = await requestLocal(project.id, { op: "read", path: active })
-      if (serial === request.current) setCompare({ text: result.text ?? "", base: result.base ?? "" })
-    } catch (error) {
-      if (serial === request.current) setIssue(errorText(error))
     }
-  }
+    document.addEventListener("keydown", keys)
+    return () => document.removeEventListener("keydown", keys)
+  })
 
-  async function readHistory() {
-    if (!connected || history) return
-    const serial = request.current
-    try {
-      const result = await requestLocal(project.id, { op: "history", path: active })
-      if (serial === request.current) setHistory(result.history ?? [])
-    } catch (error) {
-      if (serial === request.current) setIssue(errorText(error))
-    }
-  }
-
-  async function viewVersion(commit: string) {
-    const serial = ++request.current
-    try {
-      const result = await requestLocal(project.id, { op: "read", path: active, commit })
-      if (serial === request.current) setOld({ commit, text: result.text ?? "" })
-    } catch (error) {
-      if (serial === request.current) setIssue(errorText(error))
-    }
-  }
-
-  const visible = [...new Set([...files, ...cache.edits.keys()])].sort().filter(file => file.toLowerCase().includes(filter.trim().toLowerCase()))
-
-  return <section className="god-files" aria-label="God files" data-editor={editor || undefined}>
+  const update = (next: Edit) => cache.patch(active, next)
+  const versions = edit && { edit, project: project.id, path: active, connected, update }
+  return <section ref={root} className="god-files" aria-label="God files" data-editor={editor || undefined}
+    onMouseDown={event => {
+      // Blurring a field brings the phone bar back and moves controls between press and release.
+      if (matchMedia("(max-width: 759px)").matches && (event.target as Element).closest("button, summary")
+        && event.currentTarget.querySelector("textarea:focus, input:focus")) event.preventDefault()
+    }}>
     <style>{css}</style>
     <header className="god-files-head">
       <Field label="God"><select value={project.id} onChange={event => onProject(event.currentTarget.value)}>
         {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
       </select></Field>
-      <small><Icon name="file" size={16} /> Local Git repository</small>
+      <small><Icon name="repo" size={16} /> Local Git</small>
+      {fullHref && <a className="button" href={fullHref} title="Open full page" aria-label="Open files in full page"><Icon name="expand" size={16} /> <span>Full page</span></a>}
     </header>
     {!connected && <p className="god-files-notice" role="status">Offline. Reconnect to load files or save your draft.</p>}
     <div className="god-files-grid">
-      <aside className="god-files-browser" aria-label="Repository files">
-        <div className="god-files-list-head">
-          <h2 ref={browserHeading} tabIndex={-1}>Files</h2>
-          <Button size="sm" icon={<Icon name="plus" size={16} />} onClick={() => setCreate(value => !value)} aria-expanded={create}>New file</Button>
-        </div>
-        {create && <form className="god-file-new" onSubmit={event => {
-          event.preventDefault()
-          const name = path.trim()
-          if (!name) return
-          newFile(name)
-        }}>
-          <Field label="File path" hint="Use / for folders or INSTRUCTIONS.md for this God’s instructions."><input value={path} maxLength={240} required
-            placeholder="INSTRUCTIONS.md" onChange={event => setPath(event.currentTarget.value)} /></Field>
-          <Button size="sm" kind="main" type="submit">Create draft</Button>
-        </form>}
-        {!create && cache.loaded && !files.includes(instructions) && !cache.edits.has(instructions) &&
-          <Button size="sm" className="god-file-instructions" icon={<Icon name="file" size={16} />}
-            onClick={() => newFile(instructions)}>Add God instructions</Button>}
-        <Field label="Find a file"><input type="search" value={filter} onChange={event => setFilter(event.currentTarget.value)} /></Field>
-        {loadError ? <div className="god-files-notice" role="alert">{loadError} <Button size="sm" onClick={() => setRefresh(n => n + 1)}>Try again</Button></div> : null}
-        {visible.length ? <div className="god-file-tree-scroll"><FileTree tree={folders(visible)} active={active} select={choose} edits={cache.edits} filtering={!!filter.trim()} /></div> :
-          cache.loaded ? <Empty title={filter.trim() ? "No matching files" : "No files yet"} /> :
-            connected && !loadError ? <p role="status">Loading files…</p> : null}
-      </aside>
-      <Plate className="god-files-work" tone="calm">
-        {!active ? <Empty title="Open a file to edit it" /> : <>
-          <div className="god-file-editor-head">
-            <Button className="god-file-back" size="sm" icon={<Icon name="back" size={16} />} onClick={() => {
-              setEditor(false)
-              requestAnimationFrame(() => browserHeading.current?.focus({ preventScroll: true }))
-            }}>Files</Button>
-            <h2 ref={headline} tabIndex={-1}>{active}</h2>
-            {dirty && <span className="god-file-dirty">Unsaved</span>}
-            <Button className="god-file-save" size="sm" kind="main" loading={saving}
-              disabled={!dirty || !connected || tooLong} onClick={() => void save()}>Save to Git</Button>
+      <FileBrowser cache={cache} paths={paths} active={active} connected={connected} loadError={loadError}
+        retry={retry} choose={choose} filter={filter} setFilter={setFilter} />
+      <Plate className="god-files-work" tone="calm" flush>
+        {!active ? <div className="god-files-start">
+          <Empty title="Open a file to edit it" />
+          <Button size="sm" shortcut="Ctrl P" icon={<Icon name="find-file" size={16} />} onClick={() => showFiles(true)}>Find a file</Button>
+        </div> : <>
+          <OpenFiles cache={cache} panel={panel} choose={choose} close={close} />
+          <div className="god-file-pane" id={panel} role="tabpanel" key={active} aria-label={active}>
+            <div className="god-file-editor-head">
+              <Button className="god-file-back" size="sm" icon={<Icon name="back" size={16} />} onClick={() => showFiles()}>Files</Button>
+              <h2 tabIndex={-1} title={active}>{active}</h2>
+              {draft && <span className="god-file-dirty" title="Save before reloading or closing this browser tab.">Unsaved</span>}
+              {edit && <div className="god-file-actions">
+                <Button size="sm" aria-label="Find in file" aria-keyshortcuts="Control+f Meta+f" title="Find in file (Ctrl / Cmd + F)"
+                  icon={<Icon name="search" size={16} />} aria-pressed={mode === "find"} onClick={() => mode === "find" ? resume() : find()}>{null}</Button>
+                {lang === "Markdown" && <Button size="sm" className="god-file-preview-toggle" aria-pressed={mode === "preview"}
+                  onClick={() => mode === "preview" ? resume() : setMode("preview")}>{mode === "preview" ? "Edit" : "Preview"}</Button>}
+                <Button className="god-file-save" size="sm" kind="main" loading={edit.saving} aria-keyshortcuts="Control+s Meta+s"
+                  title="Save to Git (Ctrl / Cmd + S)" icon={<Icon name="save" size={16} />}
+                  disabled={!draft || !connected || long || edit.conflict} onClick={save}>Save</Button>
+              </div>}
+            </div>
+            {active === instructions && <p className="god-files-instruction" role={long ? "alert" : undefined}>
+              Applies to your messages to this God. {edit && <span>{gitText(edit).length}/1500 characters</span>}
+            </p>}
+            {readError && <p className="god-files-notice" role="alert">{readError} <Button size="sm" disabled={!connected} onClick={retry}>Try again</Button></p>}
+            {edit && versions ? <>
+              {edit.issue && <SaveIssue {...versions} />}
+              {edit.status && <p className="god-file-saved" role="status">{edit.status}</p>}
+              {mode === "preview" ? <article className="god-file-preview" aria-label="Markdown preview"><Preview text={edit.text} /></article> :
+                <CodeEditor edit={edit} lang={lang} update={update} finding={mode === "find"} closeFind={resume} />}
+              <div className="god-file-foot">
+                {edit.base && <FileHistory key={edit.base} {...versions} open={historyOpen} toggle={setHistoryOpen} />}
+                {draft && <Button size="sm" className="god-file-discard" disabled={edit.saving} asksFirst={!!edit.text || !!edit.base}
+                  confirmLabel="Discard this draft?" onClick={() => close(active, true)}>Discard draft</Button>}
+              </div>
+            </> : !readError && connected ? <p role="status">Loading file…</p> : null}
           </div>
-          {active === instructions && <p className="god-files-instruction">Applies to your messages to this God. {edit && <span>{edit.text.length}/1500 characters</span>}</p>}
-          {issue && <p className="god-files-notice" role="alert">{issue}</p>}
-          {status && <p className="god-file-saved" role="status">{status}</p>}
-          {edit ? <>
-            <Field label="File contents"><textarea rows={14} value={edit.text} spellCheck={false} readOnly={saving}
-              onChange={event => {
-                patch(active, { ...edit, text: event.currentTarget.value })
-                setStatus("")
-              }}
-              onKeyDown={event => {
-                if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
-                  event.preventDefault()
-                  void save()
-                }
-              }} /></Field>
-            {dirty && issue && <Button size="sm" disabled={!connected} onClick={() => void savedVersion()}>Show saved version</Button>}
-            {dirty && <Button size="sm" className="god-file-discard" disabled={saving} asksFirst={!!edit.text || !!edit.base}
-              confirmLabel="Discard this draft?" onClick={discard}>Discard draft</Button>}
-            {compare && <div className="god-file-version">
-              <strong>Current saved version</strong>
-              <pre>{compare.text}</pre>
-              <Button size="sm" kind="danger" confirmLabel="Use draft on next save?"
-                onClick={() => {
-                  patch(active, { ...edit, base: compare.base, saved: compare.text })
-                  setCompare(null)
-                  setIssue("")
-                  setStatus("Draft kept. Review it before saving over the current version.")
-                }}>Keep draft for next save</Button>
-            </div>}
-          </> : issue ? <Button size="sm" disabled={!connected} onClick={() => setRefresh(n => n + 1)}>Try again</Button>
-            : connected ? <p role="status">Loading file…</p> : null}
-          {edit?.base && <details className="god-file-history" open={historyOpen}
-            onToggle={event => { setHistoryOpen(event.currentTarget.open); if (event.currentTarget.open) void readHistory() }}>
-            <summary className="fold-sum"><Icon name="down" size={14} />Git history</summary>
-            {history === null ? <p>{connected ? "Loading history…" : "Reconnect to load history."}</p> : history.length === 0 ? <p>No commits for this file.</p> :
-              <ul>{history.map(entry => <li key={entry.commit}>
-                <Button size="sm" disabled={!connected} onClick={() => void viewVersion(entry.commit)} title={entry.commit}>{entry.commit.slice(0, 7)}</Button>
-                <span>{entry.message}<small>{new Date(entry.at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</small></span>
-              </li>)}</ul>}
-            {old && <div className="god-file-version"><strong>Version {old.commit.slice(0, 7)}</strong><pre>{old.text}</pre></div>}
-          </details>}
         </>}
       </Plate>
     </div>

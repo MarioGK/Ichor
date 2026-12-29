@@ -15,6 +15,7 @@ export type MessageBlocksProps = {
   names?: string[]
   /** True for God messages; false for people so bracket forms stay plain text. */
   allowBrackets?: boolean
+  output?: boolean
   canMark?: boolean
   projectId?: string
   projects?: Project[]
@@ -39,6 +40,7 @@ export function MessageBlocks({
   text,
   names = [],
   allowBrackets = false,
+  output,
   canMark = false,
   projectId,
   projects = [],
@@ -78,5 +80,5 @@ export function MessageBlocks({
     return <Fragment key={key} />
   }
 
-  return <Markdown text={text} names={names} renderBracket={renderBracket} />
+  return <Markdown text={text} names={names} renderBracket={renderBracket} output={output} />
 }

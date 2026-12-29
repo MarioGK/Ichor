@@ -145,7 +145,7 @@ try {
   const scout = { ...edit, role: "scout" as const, files: [], title: "Trace the duration formatter", brief: "List its callers" }
   const test = { ...edit, role: "tester" as const, title: "Add regression coverage", files: ["deploy/tests/format.ts"] }
   const ichor = { ...configured, name: "Ichor" }
-  assert.equal(routed(configured, edit).model, astra)
+  assert.equal(routed(configured, edit).model, m.flash, "Auto can assign routine work in any workspace")
   for (const name of ["Ichor", "Bryta"]) {
     const project = { ...configured, name, teach: [] }
     for (const part of [edit, scout, test]) {
@@ -261,7 +261,8 @@ try {
   console.log("Bryta keeps each saved Flash route and effort across queued work, card changes and limit recovery.")
   assert.deepEqual(pick(configured, "party", { wanted: m.flash }), { model: m.flash })
   spent(m.flash, "429")
-  assert.equal(routed(ichor, edit).model, astra)
+  assert.equal(routed(ichor, edit).model, m.helium, "Auto uses the available lightweight worker when Flash is limited")
+  assert.equal(routed({ ...ichor, allowed: { party: [m.flash] } }, edit).model, astra)
   assert("wait" in dispatchTask({ ...ichor, fallback: "ask" }, edit, q))
   assert.equal(routed(configured, planned("R1")).stands?.why, "limit")
   assert("wait" in pick(configured, "judge"))

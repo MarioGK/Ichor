@@ -8,16 +8,18 @@ import { reviewed } from "../../quest-confirmation.ts"
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import type { Need } from "../../needs.ts"
+import type { PlanSummary } from "../../plan-draft.ts"
 import type { Project, Quest, Task } from "../../types.ts"
 import { isMultiRepo } from "../../repos.ts"
 import { isOwner } from "../../rights.ts"
 import { openAdd } from "../add-state.ts"
 import { agentsLabel, liveCounts, needsLabel } from "../counts.ts"
 import { feel } from "../effects/feel.ts"
-import { order, useAllTasks, useLiveSlice, useLiveStore, type State } from "../live.ts"
-import { planRequest } from "../planning.ts"
+import { order, useAllTasks, useLiveSlice, type State } from "../live.ts"
 import { orderProjects } from "../order.ts"
+import { planStatus, useUnfinishedPlans } from "../unfinished-plans.ts"
 import { go, Icon, questPath, WorkspaceLogo } from "../ui.tsx"
+import { innerOf } from "../where.ts"
 import { Planner, PlanOpen } from "./brainstorm-open.tsx"
 import { BeingArt, SvgArt } from "./art.tsx"
 import { NoGod, useArtTone, Welcome } from "./gate.tsx"
@@ -27,6 +29,7 @@ import {
   Button,
   formatSince,
   pushToast,
+  SigilFrame,
   useClock,
   type GodGlance,
   type Move,
@@ -175,36 +178,11 @@ export type WorldProps = {
   onAddWorkspace?: () => void
 }
 
-type PlanResume = { id: string; projects: string[]; question: string; updated: number }
-type ResumeSelection = { key: string; accountId: string; projectId: string; draftId: string }
-type ResumeFocusTarget = { accountId: string; role: string; accessKey: string; projectId: string; draftId: string }
+type ResumeSelection = { key: string; projectId: string; draftId: string; index?: boolean }
 
-function isPlanResume(value: unknown): value is PlanResume {
-  if (!value || typeof value !== "object") return false
-  const d = value as Partial<PlanResume>
-  return typeof d.id === "string" && !!d.id
-    && Array.isArray(d.projects) && d.projects.length > 0 && d.projects.every(id => typeof id === "string" && !!id)
-    && typeof d.question === "string" && !!d.question.trim()
-    && typeof d.updated === "number" && Number.isFinite(d.updated)
-}
-
-function isTryingMe(me: State["me"]): boolean {
-  return !!me && "trying" in me && Boolean((me as { trying?: unknown }).trying)
-}
-
-function memberHasProject(project: Project, meId: string, owner: boolean): boolean {
-  return !project.archived && (owner || !!project.members?.includes(meId))
-}
-
-function resumeAccessKey(projects: Project[], meId: string, owner: boolean): string {
-  return projects
-    .map(p => [
-      p.id,
-      owner ? "global" : p.projectOwner || p.owners?.includes(meId) ? "owner" : p.members?.includes(meId) ? "member" : "",
-      p.peopleRev ?? 0,
-    ].join(":"))
-    .sort()
-    .join("|")
+function planAge(updated: number, now: number): string {
+  const minutes = Math.floor((now - updated) / 60_000)
+  return minutes < 1 ? "just now" : formatSince(updated, updated + minutes * 60_000) + " ago"
 }
 
 type WorldNeedRow =
@@ -218,7 +196,7 @@ function cleanNeedTitle(title: string, godName: string): string {
 
 function needRoutePath(url: string): string {
   const hash = url.indexOf("#")
-  return hash >= 0 ? url.slice(hash + 1) : url.replace(/^\/+/, "")
+  return hash >= 0 ? url.slice(hash + 1) : innerOf(url)
 }
 
 export function World({
@@ -245,20 +223,16 @@ export function World({
   const now = useClock(propNow)
   const tone = useArtTone()
   const guest = live.me?.role === "guest"
-  const meId = live.me?.id ?? ""
-  const meRole = live.me?.role ?? ""
-  const meTrying = isTryingMe(live.me)
   const owner = isOwner(live.me)
 
   const [showAllYou, setShowAllYou] = useState(initialShowAllYou)
   const [showAllAgents, setShowAllAgents] = useState(initialShowAllAgents)
   const [query, setQuery] = useState("")
-  const [resumeState, setResumeState] = useState<{ key: string; items: PlanResume[] }>({ key: "", items: [] })
+  const [plansOpen, setPlansOpen] = useState("")
   const [resumeSelection, setResumeSelection] = useState<ResumeSelection | null>(null)
-  const [historyEpoch, setHistoryEpoch] = useState(0)
-  const [refreshEpoch, setRefreshEpoch] = useState(0)
+  const directory = useRef<HTMLElement>(null)
   const listRef = useRef<HTMLUListElement>(null)
-  const focusAfterCloseRef = useRef<ResumeFocusTarget | null>(null)
+  const focusAfterCloseRef = useRef<ResumeSelection | null>(null)
 
   const allCounts = liveCounts(live, tasks, now)
 
@@ -270,161 +244,51 @@ export function World({
     () => (guest ? [] : live.project.filter(p => p.archived).sort((a, b) => a.name.localeCompare(b.name))),
     [guest, live.project],
   )
-  const participatingProjects = useMemo(
-    () => (!meId || (meRole !== "owner" && meRole !== "member") || meTrying
-      ? []
-      : activeProjects.filter(p => memberHasProject(p, meId, owner))),
-    [activeProjects, meId, meRole, meTrying, owner],
-  )
-  const participatingIds = useMemo(() => new Set(participatingProjects.map(p => p.id)), [participatingProjects])
-  const activeAccessKey = useMemo(
-    () => (meId && participatingProjects.length ? resumeAccessKey(participatingProjects, meId, owner) : ""),
-    [participatingProjects, meId, owner],
-  )
-  const canLoadResumes = !propLive
-    && live.state === "open"
-    && !!meId
-    && (meRole === "owner" || meRole === "member")
-    && !meTrying
-    && participatingProjects.length > 0
-    && !(autoRedirectSingle && activeProjects.length === 1)
-  const resumeContextKey = canLoadResumes
-    ? JSON.stringify([meId, meRole, meTrying ? 1 : 0, live.hellos, activeAccessKey, historyEpoch, refreshEpoch])
-    : ""
-  const activeResume = resumeContextKey && resumeSelection?.key === resumeContextKey ? resumeSelection : null
-
+  const { plans, contextKey, refresh, loading, error } = useUnfinishedPlans(!propLive && !(autoRedirectSingle && activeProjects.length === 1))
+  const expanded = !!contextKey && plansOpen === contextKey
+  const activeResume = contextKey && resumeSelection?.key === contextKey ? resumeSelection : null
   const resumeByProject = useMemo(() => {
-    const map = new Map<string, PlanResume>()
-    if (!resumeContextKey || resumeState.key !== resumeContextKey) return map
-    for (const d of resumeState.items) {
-      if (!isPlanResume(d)) continue
-      if (!owner && d.projects.length !== 1) continue
-      if (!d.projects.every(id => participatingIds.has(id))) continue
-      for (const projectId of d.projects) {
-        if (!map.has(projectId)) map.set(projectId, d)
-      }
+    const map = new Map<string, PlanSummary>()
+    for (const d of plans) {
+      if (d.status !== "question") continue
+      for (const id of d.projects) if (!map.has(id)) map.set(id, d)
     }
     return map
-  }, [resumeContextKey, resumeState, owner, participatingIds])
+  }, [plans])
 
   useEffect(() => {
     if (propLive || typeof window === "undefined") return
-    const clearNow = (bump: boolean) => {
-      setResumeState({ key: "", items: [] })
+    const reset = () => {
       setResumeSelection(null)
+      setPlansOpen("")
       focusAfterCloseRef.current = null
-      if (bump) setHistoryEpoch(n => n + 1)
     }
-    const onPageHide = () => clearNow(false)
-    const onPageShow = (e: PageTransitionEvent) => { if (e.persisted) clearNow(true) }
-    const onHistory = () => clearNow(true)
-    window.addEventListener("pagehide", onPageHide)
-    window.addEventListener("pageshow", onPageShow)
-    window.addEventListener("popstate", onHistory)
-    window.addEventListener("hashchange", onHistory)
+    reset()
+    window.addEventListener("popstate", reset)
+    window.addEventListener("hashchange", reset)
     return () => {
-      window.removeEventListener("pagehide", onPageHide)
-      window.removeEventListener("pageshow", onPageShow)
-      window.removeEventListener("popstate", onHistory)
-      window.removeEventListener("hashchange", onHistory)
+      window.removeEventListener("popstate", reset)
+      window.removeEventListener("hashchange", reset)
     }
-  }, [propLive])
-
-  useEffect(() => {
-    if (!resumeContextKey) {
-      setResumeState(prev => (prev.key || prev.items.length ? { key: "", items: [] } : prev))
-      setResumeSelection(null)
-      return
-    }
-    setResumeSelection(prev => (prev && prev.key !== resumeContextKey ? null : prev))
-    let cancelled = false
-    const requestedKey = resumeContextKey
-    const requestedMeId = meId
-    const requestedMeRole = meRole
-    const requestedHello = live.hellos
-    const requestedOwner = owner
-    const requestedAccess = activeAccessKey
-    const requestedProjects = participatingIds
-
-    const stillValid = () => {
-      if (cancelled) return false
-      const cur = useLiveStore.getState()
-      const curMe = cur.me
-      if (cur.state !== "open" || !curMe || isTryingMe(curMe)) return false
-      if (curMe.id !== requestedMeId || curMe.role !== requestedMeRole || cur.hellos !== requestedHello) return false
-      const curActive = cur.project.filter(p => memberHasProject(p, requestedMeId, requestedOwner))
-      return resumeAccessKey(curActive, requestedMeId, requestedOwner) === requestedAccess
-    }
-
-    planRequest({ action: "resume" })
-      .then(result => {
-        if (!stillValid()) return
-        const rows = Array.isArray(result) ? result : []
-        const items = rows.filter((d: unknown): d is PlanResume =>
-          isPlanResume(d)
-          && (requestedOwner || d.projects.length === 1)
-          && d.projects.every(id => requestedProjects.has(id)),
-        )
-        setResumeState({ key: requestedKey, items })
-      })
-      .catch(() => {
-        if (!stillValid()) return
-        setResumeState({ key: requestedKey, items: [] })
-      })
-
-    return () => { cancelled = true }
-  }, [resumeContextKey, meId, meRole, live.hellos, owner, activeAccessKey, participatingIds])
+  }, [contextKey, propLive])
 
   useEffect(() => {
     const target = focusAfterCloseRef.current
-    if (!target) return
-    if (!resumeContextKey || target.accountId !== meId || target.role !== meRole || target.accessKey !== activeAccessKey) {
-      focusAfterCloseRef.current = null
-      return
-    }
-    if (activeResume || resumeState.key !== resumeContextKey) return
+    if (!target || target.key !== contextKey || activeResume || loading) return
     focusAfterCloseRef.current = null
-    const list = listRef.current
-    if (!list) return
-    const resumeButtons = [...list.querySelectorAll<HTMLButtonElement>("[data-plan-resume]")]
-    const resumeBtn = resumeButtons.find(el => el.dataset.planResume === target.projectId && el.dataset.planDraft === target.draftId)
-      ?? resumeButtons.find(el => el.dataset.planResume === target.projectId)
-    const godBtn = [...list.querySelectorAll<HTMLButtonElement>("[data-god]")]
-      .find(el => el.dataset.god === target.projectId)
-    const el = resumeBtn?.isConnected ? resumeBtn : godBtn?.isConnected ? godBtn : null
-    el?.focus({ preventScroll: true })
-  }, [resumeContextKey, resumeState.key, activeResume, meId, meRole, activeAccessKey])
+    const buttons = [...(directory.current?.querySelectorAll<HTMLButtonElement>("button") ?? [])]
+    const button = target.index
+      ? buttons.find(el => el.dataset.planEntry === target.draftId) ?? buttons.find(el => el.hasAttribute("data-plan-index"))
+      : buttons.find(el => el.dataset.planResume === target.projectId)
+    const next = button ?? buttons.find(el => el.dataset.god === target.projectId)
+    next?.focus({ preventScroll: true })
+  }, [contextKey, activeResume, loading])
 
   const closeResume = useCallback(() => {
-    const cur = resumeSelection
-    const nowState = useLiveStore.getState()
-    const curMe = nowState.me
-    const canRestore = !!cur
-      && nowState.state === "open"
-      && !!curMe
-      && !isTryingMe(curMe)
-      && curMe.id === cur.accountId
-      && curMe.role === meRole
-      && resumeAccessKey(
-        nowState.project.filter(p => memberHasProject(p, cur.accountId, curMe.role === "owner")),
-        cur.accountId,
-        curMe.role === "owner",
-      ) === activeAccessKey
+    focusAfterCloseRef.current = activeResume
     setResumeSelection(null)
-    setResumeState({ key: "", items: [] })
-    if (canRestore && cur) {
-      focusAfterCloseRef.current = {
-        accountId: cur.accountId,
-        role: meRole,
-        accessKey: activeAccessKey,
-        projectId: cur.projectId,
-        draftId: cur.draftId,
-      }
-      setRefreshEpoch(n => n + 1)
-    } else {
-      focusAfterCloseRef.current = null
-    }
-  }, [resumeSelection, meRole, activeAccessKey])
+    refresh()
+  }, [activeResume, refresh])
   const gods = useMemo(
     () => activeProjects.map(p => projectGodGlance(p, live, tasks, now)),
     [activeProjects, live, tasks, now],
@@ -436,7 +300,7 @@ export function World({
     if (gods.length === 1) {
       const only = gods[0]!
       if (onOpenGod) onOpenGod(only)
-      else go(`w/${only.id}`)
+      else go(`w/${only.id}`, true)
     }
   }, [autoRedirectSingle, guest, gods, onOpenGod])
 
@@ -700,15 +564,49 @@ export function World({
         />
 
         {/* 3. GODS DIRECTORY — Accessible list of Gods */}
-        <section className="wd-sec" aria-label="Gods directory">
+        <section className="wd-sec" aria-label="Gods directory" ref={directory}>
           <div className="wd-sec-head">
             <span className="wd-sec-label">
               <Icon name="workspace" size={14} />
               <span>Gods</span>
               <span className="gk-num">{gods.length}</span>
             </span>
+            {plans.length > 0 && (
+              <Button data-plan-index="" size="sm" aria-expanded={expanded}
+                aria-controls={expanded ? "unfinished-plans" : undefined}
+                onClick={() => setPlansOpen(expanded ? "" : contextKey)}>
+                Your plans ({plans.length})
+              </Button>
+            )}
             {isOwner(live.me) && <PlanOpen />}
           </div>
+
+          {error && (
+            <div className="wd-sec-head" role="status">
+              <span>{error}</span>
+              <Button size="sm" onClick={refresh}>Retry</Button>
+            </div>
+          )}
+          {expanded && plans.length > 0 && (
+            <ul id="unfinished-plans" className="wd-gods" role="list" aria-label="Your unfinished plans">
+              {plans.map(plan => (
+                <li key={plan.id} className="wd-god-item">
+                  <Button size="sm" full className="wd-plan-entry" data-plan-entry={plan.id}
+                    aria-haspopup="dialog" aria-expanded={!!activeResume?.index && activeResume.draftId === plan.id}
+                    feelKind="open" onClick={() => setResumeSelection({
+                      key: contextKey, projectId: plan.projects[0]!, draftId: plan.id, index: true,
+                    })}>
+                    <span className="wd-god-resume-text">
+                      <strong>{plan.title}</strong>
+                      <span className="wd-plan-detail">
+                        {planStatus[plan.status]} · {plan.projects.map(id => projectById.get(id)?.name).join(", ")} · {planAge(plan.updated, now)}
+                      </span>
+                    </span>
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
 
           {gods.length > 1 && (
             <div className="wd-search">
@@ -790,18 +688,10 @@ export function World({
                         data-plan-resume={g.id}
                         data-plan-draft={resume.id}
                         aria-haspopup="dialog"
-                        aria-expanded={activeResume?.projectId === g.id && activeResume.draftId === resume.id}
+                        aria-expanded={!activeResume?.index && activeResume?.projectId === g.id && activeResume.draftId === resume.id}
                         aria-label={`Continue your plan for ${g.name}: ${resume.question}`}
-                        onClick={() => {
-                          if (!resumeContextKey || !meId) return
-                          feel("open")
-                          setResumeSelection({
-                            key: resumeContextKey,
-                            accountId: meId,
-                            projectId: g.id,
-                            draftId: resume.id,
-                          })
-                        }}
+                        feelKind="open"
+                        onClick={() => setResumeSelection({ key: contextKey, projectId: g.id, draftId: resume.id })}
                       >
                         <span className="wd-god-resume-text">
                           <span className="wd-god-resume-label">Continue your plan</span>
@@ -852,7 +742,9 @@ export function World({
                     <span
                       className="wd-being-svg"
                       aria-hidden="true"
-                      ><BeingArt being={a.sigil ?? a.who} wearer={a.wearer} level={a.level ?? 1} state={"working"} theme={tone === "light" ? "light" : "dark"} size={28} /></span>
+                      >{a.kind === "judge"
+                        ? <SigilFrame kind="angel" size={28} />
+                        : <BeingArt being={a.sigil ?? a.who} wearer={a.wearer} level={a.level ?? 1} state={"working"} theme={tone === "light" ? "light" : "dark"} size={28} />}</span>
                     <span className="wd-being-text">
                       <span className="wd-being-who">{a.who} · {a.projectName}</span>
                       <span className="wd-being-does">{a.does}</span>
@@ -869,7 +761,7 @@ export function World({
       </div>
       {activeResume && live.me && (
         <Planner
-          key={`${activeResume.accountId}:${activeResume.projectId}:${activeResume.draftId}`}
+          key={`${activeResume.key}:${activeResume.projectId}:${activeResume.draftId}`}
           me={live.me}
           project={activeResume.projectId}
           resumeId={activeResume.draftId}

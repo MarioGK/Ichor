@@ -1,7 +1,8 @@
-import { suggestedReply } from "../../god-suggestion.ts"
-import { protectedQuestionText } from "../../answer-suggestion.ts"
+import { godRecommendedChoice, suggestedReply } from "../../god-suggestion.ts"
+import { protectedQuestionText, restrictedMetadata } from "../../answer-suggestion.ts"
 import { asksForSecret } from "../../ask-risk.ts"
 import { looksSecret } from "../../secret.ts"
+import { quickAnswers } from "../../quick-answer.ts"
 import { plain } from "../../blocks.ts"
 import { openGodQuestion, questionVersion } from "../decisions.ts"
 import { questionParts } from "../../needs-words.ts"
@@ -13,11 +14,9 @@ import { enqueue, queuedReply, useOutbox, type OutboxItem } from "../outbox.ts"
 import { Icon } from "../ui.tsx"
 import { Attachment } from "./chat/needs-bar.tsx"
 import { QuestionContent } from "./question-content.tsx"
+import { recommendationLine, RECOMMENDATION_SUFFIX } from "../../question-recommendation.ts"
 import { QuestionCard } from "./question.tsx"
 import css from "./god-question.css" with { type: "text" }
-
-const recommendationLine = /^[ \t]*(?:recommended(?: answer| option)?|recommendation)[ \t]*:[ \t]*(.+?)[ \t]*\r?$/im
-const recommendationSuffix = /\s*(?:\(recommended\)|\[recommended\])$/i
 
 export function replyToGod(person: string | undefined, message: Message, who: string, text: string) {
   const result = enqueue({
@@ -44,26 +43,33 @@ type QuestionViewProps = {
 export function GodQuestionView({ note, connected, person, projects, quests, media, pending, since, onMark, reply }: QuestionViewProps) {
   const project = projects.find(p => p.id === note.project)
   const who = project ? "The God of " + project.name : "The God"
+  const labels = note.answers ?? quickAnswers(note.options)
+  const safe = !protectedQuestionText(note.text) && !asksForSecret(note.text) && !restrictedMetadata(note) &&
+    !labels.some(label => typeof label === "string" && protectedQuestionText(label))
+  // Only recover missing labels on ordinary questions. Explicit answers,
+  // including an empty list, always take precedence over preview metadata.
+  const offered = note.answers ?? (safe && note.asks && !note.notice && !note.question ? labels : [])
+  const canonical = new Set(offered.filter(answer => typeof answer === "string" && answer.trim() && !looksSecret(answer)))
+  const multi = safe && note.multi === true
+  // A suggestion is display metadata. Never let stripping it alias two distinct
+  // replies or attach the other option's preview to the button being pressed.
   const answers = new Map<string, string>()
-  for (const answer of note.answers ?? []) {
-    const label = answer.replace(recommendationSuffix, "").trim()
-    if (label && !looksSecret(answer) && !answers.has(label)) answers.set(label, answer)
+  for (const answer of canonical) {
+    const label = answer.replace(RECOMMENDATION_SUFFIX, "").trim()
+    if (!label) continue
+    const collision = label !== answer && (canonical.has(label) || answers.has(label))
+    if (collision && !safe) continue
+    answers.set(multi || collision ? answer : label, answer)
   }
   const choices = [...answers.keys()]
-  const marker = recommendationLine.exec(note.text)
-  const safe = !protectedQuestionText(note.text) && !choices.some(protectedQuestionText) && !asksForSecret(note.text)
-  const recommended = safe
-    ? choices.find(answer => answer.toLowerCase() === marker?.[1]?.trim().toLowerCase())
-      ?? choices.find(answer => recommendationSuffix.test(answers.get(answer) ?? ""))
-    : undefined
-  const text = note.text.replace(recommendationLine, "")
-  const ordinary = safe
-  const multi = ordinary && note.multi === true
-  // Preserve the original values before QuestionCard joins multiple selections.
-  const labels = multi ? [...answers.values()] : choices
-  const options = !ordinary ? undefined : multi ? note.options : note.options?.map(option => ({
-    ...option, label: option.label.replace(recommendationSuffix, "").trim(),
-  }))
+  const byAnswer = new Map([...answers].map(([label, original]) => [original, label]))
+  const marker = safe && !note.notice ? godRecommendedChoice(note.text, [...byAnswer.keys()]) : undefined
+  const recommended = marker ? byAnswer.get(marker) : undefined
+  const text = note.text.replace(recommendationLine, "").trim()
+  const options = !safe ? undefined : note.options?.flatMap(option => {
+    const label = byAnswer.get(option?.label)
+    return label ? [{ ...option, label }] : []
+  })
   // Splitting raw markup can separate closing tags or expose discarded content.
   const formatted = safe && (!!options || multi || /[<>*_`~[\]]|^\s*(?:[-+#]|\d+\.)\s/m.test(text))
   const { head, rest } = formatted ? { head: "", rest: "" }
@@ -85,8 +91,7 @@ export function GodQuestionView({ note, connected, person, projects, quests, med
       return openGodQuestion(live.me, live.project, live.user, live.message, current) ? "open" : "stale"
     }}
     question={{ id: "god:" + note.id, state: "open", kind: "asked", about: "other",
-      parts: [{ text: note.text, choices: labels, options, multi,
-        recommended: multi && recommended ? answers.get(recommended) : recommended, suggestion: suggestedReply(note) }] }}
+      parts: [{ text: note.text, choices, options, multi, recommended, suggestion: choices.length ? undefined : suggestedReply(note) }] }}
     asker={who + " asks"} since={since} project={note.project} archived={!!project?.archived}
     questHref={note.questChat ? `#w/${note.project}/quest/${note.questChat}/chat` : `#w/${note.project}/chat/${note.id}`}
     body={<div className="ib-message">
@@ -117,11 +122,11 @@ export function GodQuestionView({ note, connected, person, projects, quests, med
       )}
     </div>}
     connected={connected} error={pending?.wrong} queued={!!pending && !pending.wrong}
-    onAnswer={(_, text, picksDraft) => {
+    onAnswer={(_, text, source) => {
       if (queuedReply(person, note.project, note.id)) return "Your reply is already queued."
-      const result = reply(person, note, who, multi ? text : answers.get(text) ?? text)
+      const result = reply(person, note, who, multi || source?.kind === "written" ? text : answers.get(text) ?? text)
       if (result === true) sentId = queuedReply(person, note.project, note.id)?.id
-      if (result === true && multi && person && picksDraft && sentId) trackGodPicks(picksDraft, person, note, sentId)
+      if (result === true && multi && person && source?.kind === "picks" && sentId) trackGodPicks(source.draft, person, note, sentId)
       return result
     }} />
 }

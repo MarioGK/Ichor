@@ -1,6 +1,7 @@
 /** Dictation on the server: the word list of the owner, the pieces of speech and their finished text, and recordings whose text
  *  comes later because the speech service was away or used up. Nothing of it is in `main.ts` but its addresses. */
 import { createHash } from "node:crypto"
+import { isDeepStrictEqual } from "node:util"
 import { belongs, NOT_HERE } from "./access.ts"
 import { session, tooMany, type Me } from "./auth.ts"
 import { defaults } from "./elastic.ts"
@@ -98,11 +99,36 @@ export function setWords(x: Record<string, unknown>) {
   save("settings", { ...cur, id: "main", words })
 }
 
+// The editor sends the entry it showed, or null when adding a new spelling.
+// A correction made on another device must survive an older open form.
+function checkWord(actual: Word | undefined, expected: unknown) {
+  if (expected !== undefined && !isDeepStrictEqual(actual ?? null, expected))
+    no("This word changed. Review the saved spelling and try again.")
+}
+
 export function addWord(x: Record<string, unknown>) {
   const word = line(x.word, 80)
   const heard = x.heard === undefined ? [] : typeof x.heard === "string" ? [line(x.heard, 80)] : list(x.heard, 20, h => line(h, 80))
   const entry = cleanWordEntry({ word, heard })
   const cur = get("settings", "main") ?? { id: "main" as const, rent: { ...defaults } }
+  if (x.expected !== undefined) {
+    const words = [...(cur.words ?? [])]
+    const key = fold(word)
+    if (!key) no("Enter a spelling to save.")
+    const index = words.findIndex(w => fold(w.word) === key)
+    const prior = words[index]
+    checkWord(prior, x.expected)
+    if (prior) {
+      const heard = [...prior.heard, ...entry.heard.filter(h => !prior.heard.some(a => fold(a) === fold(h)))]
+      if (heard.length > 20) no("Each spelling can have up to 20 alternatives.")
+      words[index] = { ...prior, heard }
+    } else {
+      if (words.length >= 200) no("Voice has reached its limit of 200 words.")
+      words.push(entry)
+    }
+    save("settings", { ...cur, id: "main", words })
+    return
+  }
   const words = mergeWords([...(cur.words ?? []), entry])
   save("settings", { ...cur, id: "main", words })
 }
@@ -119,6 +145,15 @@ export function setWord(x: Record<string, unknown>) {
     const oldKey = fold(was ?? word)
     const newKey = fold(entry.word)
     const idx = existing.findIndex(e => fold(e.word) === oldKey)
+    if (x.expected !== undefined) {
+      checkWord(existing[idx], x.expected)
+      if (idx < 0) no("This word changed. Check the saved list.")
+      if (!newKey) no("Enter a spelling to save.")
+      if (existing.some((e, i) => i !== idx && fold(e.word) === newKey)) no("That spelling is already saved.")
+      existing[idx] = entry
+      save("settings", { ...cur, id: "main", words: existing })
+      return
+    }
     const filtered = existing.filter((e, i) => i === idx || fold(e.word) !== newKey)
     const pos = filtered.findIndex(e => fold(e.word) === oldKey)
     if (pos >= 0) filtered[pos] = entry
@@ -132,6 +167,7 @@ export function setWord(x: Record<string, unknown>) {
 export function removeWord(x: Record<string, unknown>) {
   const key = fold(line(x.word, 80))
   const cur = get("settings", "main")
+  checkWord(cur?.words?.find(e => fold(e.word) === key), x.expected)
   if (!cur?.words?.length) return
   const next = cur.words.filter(e => fold(e.word) !== key)
   if (next.length !== cur.words.length) save("settings", { ...cur, id: "main", words: next })

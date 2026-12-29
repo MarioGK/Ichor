@@ -1,0 +1,23 @@
+/* Agent replies use the existing Markdown reader, including inside an expanded preview. */
+:is(.md[data-output], .rich-panel > .md) > p[role="heading"] {
+  font: 700 1.06em/1.35 var(--font-head);
+  color: var(--text);
+}
+
+:is(.md[data-output], .rich-panel > .md) > p[role="heading"]:is([aria-level="1"], [aria-level="2"]) {
+  font-size: 1.22em;
+}
+
+:is(.md[data-output], .rich-panel > .md) > p[role="heading"]:not(:first-child) { margin-top: var(--space-2) }
+
+:is(.md[data-output], .rich-panel > .md) > blockquote {
+  display: grid;
+  gap: var(--space-1);
+  padding-left: var(--space-3);
+  color: var(--text-2);
+  border-left: 3px solid var(--seam-2);
+}
+
+:is(.md[data-output], .rich-panel > .md) > hr { border: 0; border-top: 1px solid var(--seam-2) }
+.md [data-rich-output] { min-width: 0 }
+.md [data-rich-output] > pre { max-height: clamp(12rem, 32dvh, 22rem); overflow: auto }

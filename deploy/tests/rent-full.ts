@@ -6,6 +6,7 @@
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { setupReply } from "../rent-handshake-fixture.ts"
 
 const need = (ok: unknown, what: string) => { if (!ok) throw new Error(what) }
 type Made = { id: string; status: string; type: string; metadata: Record<string, string>; resources: { cpu: number; memory: number; disk: number } }
@@ -16,9 +17,13 @@ const away = Bun.serve({
   async fetch(r) {
     const u = new URL(r.url), [, , , id, what] = u.pathname.split("/")
     if (u.pathname.endsWith("/info/refs")) return new Response("ok")
-    if (u.pathname.endsWith("/exec")) return Response.json({ exit_code: 0, stdout: "@done\n", stderr: "" })
+    if (u.pathname.endsWith("/exec")) {
+      const b = await r.json() as { command: string }
+      return Response.json({ exit_code: 0, stdout: setupReply(b.command) ?? "@done\n", stderr: "" })
+    }
     if (u.pathname === "/v1/billing") return Response.json({ balance_usd: 25, past_due: false, memory_limit_gb: 40 })
     if (u.pathname === "/v1/usage") return Response.json({ instances: [] })
+    if (u.pathname.startsWith("/v1/template-builds")) return Response.json({ error: "not_found" }, { status: 404 })
     if (r.method === "GET") return Response.json({ data: instances })
     if (r.method === "POST" && !id) {
       const b = await r.json() as Omit<Made, "id" | "status">, made = { ...b, id: `i${++n}`, status: "running" }

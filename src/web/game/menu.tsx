@@ -11,7 +11,7 @@ import { hasInbox, inboxNeeds } from "../decisions.ts"
  *   Skills, Schedules and God’s folder live in Settings, not as menu shortcuts.
  *   Servers, Quota, Settings, and Search live in the menu without duplicating the bottom bar.
  */
-import { useCallback, useEffect, useState, useTransition } from "react"
+import { useCallback, useSyncExternalStore, useTransition } from "react"
 import { godAt } from "../device.ts"
 import { menuPlainSnippet } from "./menu-snippet.ts"
 import { spaceLine } from "../../status.ts"
@@ -25,27 +25,21 @@ import { feel } from "../effects/feel.ts"
 import { useAllTasks, useLiveSlice, type State } from "../live.ts"
 import { projectSummary, useRailOrder } from "../order.ts"
 import { go, Icon, short, WorkspaceLogo, type Route } from "../ui.tsx"
-import { Tag } from "./kit.tsx"
+import { Tag, useSlowClock } from "./kit.tsx"
 import { multiRepoCountLabel, repoSummaryTip } from "./repo-ui.ts"
 import { SearchTrigger } from "./search-trigger.tsx"
 import "./menu.css"
 
-/** Half-minute clock for "Delivered N min ago" lines without ticking every second. */
+/** Half-minute clock for "Delivered N min ago" lines; shares the pause-when-hidden 30s timer. */
 function useHalfMinute(override?: number): number {
-  const [now, setNow] = useState(() => override ?? Date.now())
-  useEffect(() => {
-    if (override !== undefined) return
-    const bump = () => setNow(Date.now())
-    const timer = setInterval(bump, 30_000)
-    const onVisible = () => { if (!document.hidden) bump() }
-    document.addEventListener("visibilitychange", onVisible)
-    return () => {
-      clearInterval(timer)
-      document.removeEventListener("visibilitychange", onVisible)
-    }
-  }, [override])
-  return override ?? now
+  return useSlowClock(override)
 }
+
+// From this width on, `/menu` shows All Gods beside the rail. On a phone it is only the menu itself.
+const besideRail = typeof matchMedia === "function" ? matchMedia("(min-width: 760px)") : undefined
+const useBesideRail = () => useSyncExternalStore(
+  f => { besideRail?.addEventListener("change", f); return () => besideRail?.removeEventListener("change", f) },
+  () => !!besideRail?.matches, () => true)
 
 const latestMessage = (live: State, match: (m: State["message"][number]) => boolean) =>
   live.message.reduce<State["message"][number] | undefined>((a, m) => (match(m) && (!a || m.at > a.at) ? m : a), undefined)
@@ -128,7 +122,8 @@ function MenuView({
   const awayServers = live.server.filter(s => s.on && s.load && !s.load.online && !s.rented).length
   const awakeServers = live.server.filter(s => s.on && s.load?.online).length
 
-  const isWorldPage = route.at === "home" && !current
+  const beside = useBesideRail()
+  const isWorldPage = route.matched && !current && (route.at === "home" || (route.name === "menu" && beside))
 
   return (
     <nav className="rail mn-rail" aria-label="Ichor">
