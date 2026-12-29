@@ -188,7 +188,9 @@ export function useCountUp(target: number, opts?: { duration?: number; sound?: b
     if (opts?.sound) feel("count", { gesture: false, el: opts.el?.current })
     else answer("count", opts?.el?.current)
     const step = (now: number) => {
-      const k = Math.min(1, (now - started) / dur)
+      // A busy frame can start before this render. Negative progress
+      // turned Running 0 → 1 into −1 just as the arrival looked it up.
+      const k = dur > 0 ? Math.max(0, Math.min(1, (now - started) / dur)) : 1
       const eased = 1 - (1 - k) ** 3
       setVal(from + (target - from) * eased)
       if (k < 1) raf = requestAnimationFrame(step)

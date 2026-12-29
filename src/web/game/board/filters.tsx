@@ -188,7 +188,7 @@ export function BoardCommandHead({
             >
               <span>{t.label}</span>
               {t.count !== undefined && (
-                <span className="gb-ftab-n" data-tone={t.tone}><CountUp value={t.count} /></span>
+                <span className="gb-ftab-n" data-tone={t.tone} data-count={t.count}><CountUp value={t.count} /></span>
               )}
             </button>
           ))}
