@@ -261,6 +261,8 @@ A [saved wait](../../src/wait-chain.ts) follows the original quest ID even if it
 
 Ichor checks the workspace, quest and open request before [preparing diagnostics](../../src/stuck/files.ts) or [applying a recovery answer](../../src/stuck/answer.ts). An expired answer cannot restart work. See the [workspace recovery checks](../../deploy/tests/project-recovery-waits.ts) and [circular wait checks](../../deploy/tests/wake-chain.ts).
 
+When a running step takes longer than expected, [slow-step recovery](../../src/stuck/slow.ts) checks signs of life before replacing it. An unreadable worker or unreadable Git check never marks the step healthy and keeps the pending decision for retry with backoff across restarts, informing the owner once if checks continue to fail. A step that is still working or could not be inspected yet goes on and is scheduled for another look later with backoff, while capacity waits for the God stay open without blocking the step’s [hour clock](../../src/stuck/reasons.ts) past its hold window. Replaced Leaders, Angels and checks are recorded before clearing the run and stopped until settlement is confirmed, including across restarts, unless that thread is in use again. See the [slow-step recovery checks](../../deploy/tests/slow-recovery.ts).
+
 ### Worker launch recovery
 
 When a provider stalls mid-turn, [recovery](../../src/engine/worker-ownership.ts) checks the original thread, active run, latest message and queued work again before stopping that run. [Conflicting ownership, a pending request or background work](../../deploy/tests/worker-ownership.ts) blocks the stop. Automatic thread cleanup always leaves active runs alone.

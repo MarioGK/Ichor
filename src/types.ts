@@ -422,7 +422,8 @@ export type Message = {
   routineRequestedModel?: string
   /** Exact provider route and effort of the accepted recurring wish turn. */
   routineUsedModel?: string
-  routineLaunch?: { server: string; branch: string; title: string; model: string; submitted?: boolean }
+  /** `started` is kept when the God goes on with other work before this answer is there. */
+  routineLaunch?: { server: string; branch: string; title: string; model: string; submitted?: boolean; started?: number }
   id: string
   /** The workspace whose God is meant. */
   project: string
@@ -770,6 +771,9 @@ export type QuestHelpPending = {
   tier?: Tier
   model?: string
   reply?: string
+  /** Looks at the worker that proved nothing, and when it is looked at again. The decision waits meanwhile. */
+  unread?: number
+  nextAt?: number
 }
 
 export type QuestHelp = {
@@ -993,6 +997,10 @@ export type Quest = {
   looked?: string[]
   /** Keys of slow steps (`${kind}:${thread}`) that the God or the owner let go on, so the clock does not replace them (newest 50). */
   goOn?: string[]
+  /** When a slow step that went on is looked at again, and how often it went on (newest 50). */
+  relook?: Record<string, { at: number; n: number }>
+  /** Replaced agents whose stop is not confirmed yet. */
+  stopping?: Run[]
   /** Per-step timestamps where the God restarted a step (resets endedTwice for that step without a 'resumed' event). */
   twiceReset?: Record<string, number>
   /** Short optional guidance from the God for the next Leader, Angel or check start; cleared once that step has a result. */

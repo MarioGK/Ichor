@@ -8,7 +8,7 @@ import type { Quest, Undo } from "../../types.ts"
 import { undoView } from "../../undo-words.ts"
 import { Dictation, notifySent } from "../dictation.tsx"
 import { Icon } from "../icons.tsx"
-import { hasText, useKeptText } from "../kept-text.ts"
+import { hasText, useKeptTextState } from "../kept-text.ts"
 import { Button, Glyph, Plate, Tag } from "./kit.tsx"
 import { injectStyleOnce } from "../style-once.ts"
 import css from "./takeback.css" with { type: "text" }
@@ -56,10 +56,16 @@ export function TakeBack({ q, live, canAct, tell }: TakeBackProps) {
   const [sent, setSent] = useState<string>()
   const [failed, setFailed] = useState(false)
   const field = `quest ${q.id} repair`
-  const [draft, setDraft] = useKeptText(field)
+  const [draft, setDraft, draftKey] = useKeptTextState(field)
   const draftRef = useRef(draft)
   draftRef.current = draft
   const [writing, setWriting] = useState(() => hasText(field))
+  const [prevDraftKey, setPrevDraftKey] = useState(draftKey)
+  if (prevDraftKey !== draftKey) {
+    setPrevDraftKey(draftKey)
+    const nextWriting = hasText(field)
+    if (writing !== nextWriting) setWriting(nextWriting)
+  }
   const titleId = useId()
   const card = useRef<HTMLDivElement>(null)
   const openRef = useRef<HTMLDivElement>(null)

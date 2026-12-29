@@ -147,6 +147,13 @@ const runQuest = (id: string) => once(`quest ${id}`, () => {
   else if (cur) stuck(cur, why, "error", { stepFails: undefined })
 }, questFailStore(id, "stepFails"))
 
+/** Re-checks an in-flight quest once its current step finishes, without bypassing admission or waking peers. */
+export function rerunQuestIfBusy(id: string) {
+  if (engineHalted) return
+  const key = `quest ${id}`
+  if (busy.has(key)) rerun.set(key, () => runQuest(id))
+}
+
 export function wakeQuest(id: string) {
   const key = `quest ${id}`
   if (busy.has(key)) rerun.set(key, () => runQuest(id))

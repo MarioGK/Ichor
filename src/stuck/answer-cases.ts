@@ -4,7 +4,7 @@
 import { allow } from "../models.ts"
 import { clean, resetTaskForRetry, tasksOf, type Kept, type KeptTask } from "../quests.ts"
 import { hide } from "../secret.ts"
-import { endedStepKey, type EndedStep } from "../slow.ts"
+import { endedStepKey, slowTiming, type EndedStep } from "../slow.ts"
 import { save } from "../store.ts"
 import type { Message, Project, QuestHelp, QuestHelpCase, QuestHelpPending, Tier } from "../types.ts"
 import { bumpExactReason, caseReasonKey, isCaseStillActive, twiceResetMark } from "./reasons.ts"
@@ -15,6 +15,7 @@ import {
   cutWord,
   FIX_LINE_MAX,
   formatTwoLines,
+  lookAgain,
   hasTwiceStepMovedOn,
   oneLine,
   saveFixChat,
@@ -71,7 +72,7 @@ export function applySlowCaseAnswer(
     const base = clearedCaseHelp(q.help)!
     const tried = [...(base.tried ?? []), { n: wakeN, do: "wait", text: chat, at: Date.now() }].slice(-12)
     const goOn = withGoOn(q, hCase)
-    save("quest", { ...q, ...(goOn && { goOn }), help: { ...base, tried } })
+    save("quest", { ...q, ...(goOn && { goOn }), ...lookAgain(q, hCase, slowTiming.relookMs), help: { ...base, tried } })
     closeWakeNote(m.id, q.id, "answer")
     return { ok: true }
   }

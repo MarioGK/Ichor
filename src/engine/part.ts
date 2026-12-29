@@ -56,7 +56,7 @@ import { attemptKey, recoverWorker, workerSlot, type Selection } from "./worker-
 import { terminalRevision, previousWorkerWait, queuedWait } from "./worker-terminal.ts"
 import { providerWait } from "./provider-wait.ts"
 import { progress, quotaWait, recoverProvider } from "./provider-recovery.ts"
-import { wakeAfterRetry, wakeTask } from "../quests.ts"
+import { rerunQuestIfBusy, wakeAfterRetry, wakeTask } from "../quests.ts"
 
 export const TASK_TRIES = 2
 export const REPORT_MAX = 20_000
@@ -571,7 +571,9 @@ async function step(questId: string, id: string) {
     void settle(done)
     taskWaits.delete(id)
     save("task", { ...now, state: "done", run: done, summary, result, suggests: suggestions(a.suggests), why: undefined, parked: undefined, retryRun: undefined, retryProof: undefined } as KeptTask)
-    return updateQuestWait(p, q, { what: "done", n: now.n, server: done.server })
+    updateQuestWait(p, q, { what: "done", n: now.n, server: done.server })
+    rerunQuestIfBusy(q.id)
+    return
   }
   const righted = now.tested ? clean(a.test, 600) : ""
   if (righted) { const nq = fresh(q); if (nq) save("quest", { ...nq, testsRighted: [...(nq.testsRighted ?? []), righted].slice(-10) } as Kept) }
@@ -624,7 +626,9 @@ async function step(questId: string, id: string) {
       void settle(done)
       taskWaits.delete(id)
       save("task", { ...after, state: "done", run: done, summary, result, why: undefined, parked: undefined, retryRun: undefined, retryProof: undefined } as KeptTask)
-      return updateQuestWait(p, q, { what: "done", n: after.n, server: done.server })
+      updateQuestWait(p, q, { what: "done", n: after.n, server: done.server })
+      rerunQuestIfBusy(q.id)
+      return
     }
     const stored = save("task", {
       ...now, run: done, commit: undefined, base: undefined, proofTarget: qhead, summary, result,

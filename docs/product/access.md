@@ -55,7 +55,7 @@ Only the global owner can open [Full thread](fleet.md#reading-a-full-thread), in
 
 The global owner’s review and delivery recovery lists do not change who can open a quest, see its proof or approve release. [Historical records](../../deploy/tests/retired-city-storage.ts) keep their saved data. The [member view](../../src/member.ts) omits obsolete layout fields.
 
-Keep secrets in the appropriate settings. Each person has their own drafts and read positions. A member speaks through a separate God thread with restricted context. The shared conversation carries messages between the threads. Private instructions, machine addresses and keys stay out of member context.
+Keep secrets in the appropriate settings. Each person has their own [scoped drafts](../../src/web/kept-text.ts) and read positions (see [draft privacy checks](../../deploy/tests/draft-privacy.ts)). A member speaks through a separate God thread with restricted context. The shared conversation carries messages between the threads. Private instructions, machine addresses and keys stay out of member context.
 
 ## Private plans
 

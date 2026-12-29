@@ -36,6 +36,15 @@ export const slowTiming = {
   quietMs: 20 * MIN,
   holdMs: 10 * MIN,
   lifeTimeoutMs: 10_000,
+  /** A step that goes on is looked at again after this, then after twice as long each time. */
+  relookMs: 30 * MIN,
+  /** The same for a step that nobody could look at. */
+  missedLookMs: 10 * MIN,
+  relookMaxMs: 240 * MIN,
+  /** An unreadable worker is read again after this, twice as long each time, up to unreadMaxMs. */
+  unreadMs: MIN,
+  unreadMaxMs: 10 * MIN,
+  stopRetryMs: 10 * MIN,
 }
 
 export type UsualSample = {

@@ -772,6 +772,88 @@ try {
   const hasArchForm = await evalPage<boolean>(`Boolean(document.querySelector(".gn-form"))`)
   need(!hasArchForm, "Archived workspace must hide note composer")
 
+  // 3g-race. Rapid unknown-note redirect -> archived workspace History must never be clobbered by stale redirect
+  for (let round = 1; round <= 5; round++) {
+    await openBoard(`board before race round ${round}`)
+    const race = await evalPage<{ finalPath: string; hasArch: boolean; clobbered: boolean; log: { from: string; to: string }[] }>(`new Promise(resolve => {
+      const log = [];
+      const orig = history.replaceState.bind(history);
+      history.replaceState = function(state, title, url) {
+        log.push({ from: location.pathname + location.hash, to: String(url) });
+        return orig(state, title, url);
+      };
+      let triggered = false;
+      const check = () => {
+        if (!triggered && location.pathname === "/lantern/history/notes" && document.querySelector(".ghist-notes-fold[open]")) {
+          triggered = true;
+          location.hash = "#w/cinder/history/notes";
+          setTimeout(() => {
+            history.replaceState = orig;
+            const clobbered = log.some(e => e.from.includes("#w/cinder/history/notes") && e.to === "/lantern/history/notes");
+            resolve({
+              finalPath: location.pathname,
+              hasArch: Boolean(document.querySelector('.ghist-notes-fold[open] [data-note="tv-arch-1"]')),
+              clobbered,
+              log,
+            });
+          }, 500);
+          return;
+        }
+        if (!triggered) setTimeout(check, 0);
+      };
+      location.hash = "#w/lantern/tavern/unknown-note-id";
+      check();
+    })`)
+    need(
+      !race.clobbered && race.finalPath === "/cinder/history/notes" && race.hasArch,
+      `Race round ${round}: stale History note redirect clobbered navigation: ${JSON.stringify(race)}`,
+    )
+  }
+
+  // 3g-canonical. Canonical History note URLs keep no redundant self-redirect; .gn-status spans full composer width
+  await openBoard("board before canonical history notes check")
+  const canonRes = await evalPage<{ path: string; hasForm: boolean; statusW: number; formW: number; statusColor: string; selfRedirects: number }>(`new Promise(resolve => {
+    const log = [];
+    const orig = history.replaceState.bind(history);
+    history.replaceState = function(state, title, url) {
+      log.push({ from: location.pathname + location.hash, to: String(url) });
+      return orig(state, title, url);
+    };
+    location.hash = "#w/lantern/history/notes";
+    const start = Date.now();
+    const check = () => {
+      if (location.pathname === "/lantern/history/notes" && document.querySelector('.ghist-notes-fold[open] .gn-form')) {
+        setTimeout(() => {
+          history.replaceState = orig;
+          const form = document.querySelector(".gn-form");
+          const p = document.createElement("p");
+          p.className = "gn-status";
+          p.setAttribute("role", "status");
+          p.textContent = "Connection lost. Your note is kept — tap Write to retry.";
+          form.appendChild(p);
+          const formR = form.getBoundingClientRect();
+          const pR = p.getBoundingClientRect();
+          const color = getComputedStyle(p).color;
+          p.remove();
+          const selfRedirects = log.filter(e => e.from === "/lantern/history/notes" && e.to === "/lantern/history/notes").length;
+          resolve({ path: location.pathname, hasForm: true, statusW: Math.round(pR.width), formW: Math.round(formR.width), statusColor: color, selfRedirects });
+        }, 250);
+        return;
+      }
+      if (Date.now() - start > 10000) {
+        history.replaceState = orig;
+        resolve({ path: location.pathname, hasForm: false, statusW: 0, formW: 0, statusColor: "", selfRedirects: -1 });
+        return;
+      }
+      setTimeout(check, 20);
+    };
+    check();
+  })`)
+  need(canonRes.hasForm && canonRes.path === "/lantern/history/notes", `Canonical History notes check failed: ${JSON.stringify(canonRes)}`)
+  need(canonRes.selfRedirects === 0, `Canonical History notes must not trigger redundant self-redirect: ${JSON.stringify(canonRes)}`)
+  need(Math.abs(canonRes.statusW - canonRes.formW) <= 1, `.gn-status must span full .gn-form width: ${JSON.stringify(canonRes)}`)
+  need(canonRes.statusColor !== "rgb(250, 248, 246)" && canonRes.statusColor !== "", `.gn-status must use error token color, got ${canonRes.statusColor}`)
+
   // 3h. Old History note links scroll only .hist-page, never document.body, at 390x844, 360x740 and 1440x900
   const sizes: readonly [number, number][] = [[390, 844], [360, 740], [1440, 900]]
   const oldNoteLinks = ["tavern", "history/notes", "tavern/unknown-note-id", "tavern/tv-missing-q"] as const

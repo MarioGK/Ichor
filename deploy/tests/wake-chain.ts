@@ -547,8 +547,9 @@ try {
     const slowChat = store.get("message", stuck.fixChatId(qSlow.id, 1))
     need(afterSlow?.help?.case === undefined && afterSlow?.help?.blocked === undefined,
       `slow-case fallback must clear case and blocked: ${JSON.stringify(afterSlow?.help)}`)
-    need(!!slowChat && slowChat.asks === false && /takes so long, so it goes on\.$/.test(slowChat.text),
-      `slow-case fallback must preserve ordinary release chat: ${JSON.stringify(slowChat)}`)
+    need(!!slowChat && slowChat.asks === false && /could not look at planning yet\. It goes on and is looked at again later\.$/.test(slowChat.text),
+      `slow-case fallback must say that nobody looked yet: ${JSON.stringify(slowChat)}`)
+    need((afterSlow?.relook?.["plan:thr-slow-1"]?.at ?? 0) > Date.now(), "a look that never happened must be planned again")
     need(store.get("message", slowWake.id)?.note === "done", "slow-case fallback must close wake note")
 
     // 10d. Cleanup on new wake, case drop, clearedCaseHelp, and accepted decisions (stuck ask + slow pending).

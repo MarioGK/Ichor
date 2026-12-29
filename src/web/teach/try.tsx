@@ -31,17 +31,26 @@ export const SAMPLE_WISHES = [
   "Measure which search is faster and use that one",
 ] as const
 
-function readStoredGod(): string {
+function godStorageKey(reader?: string): string | undefined {
+  if (!reader) return undefined
+  return reader === "owner" ? GOD_STORAGE_KEY : `${GOD_STORAGE_KEY}:${reader}`
+}
+
+function readStoredGod(reader?: string): string {
+  const key = godStorageKey(reader)
+  if (!key) return ""
   try {
-    return typeof localStorage !== "undefined" ? (localStorage.getItem(GOD_STORAGE_KEY) ?? "") : ""
+    return typeof localStorage !== "undefined" ? (localStorage.getItem(key) ?? "") : ""
   } catch {
     return ""
   }
 }
 
-function writeStoredGod(id: string) {
+function writeStoredGod(id: string, reader?: string) {
+  const key = godStorageKey(reader)
+  if (!key) return
   try {
-    if (typeof localStorage !== "undefined") localStorage.setItem(GOD_STORAGE_KEY, id)
+    if (typeof localStorage !== "undefined") localStorage.setItem(key, id)
   } catch {}
 }
 
@@ -222,7 +231,11 @@ export function TryView({ t, name = label, now, leader, onAgain }: TryViewProps)
 
 /** Interactive "Try it" panel: pick a God (if needed), write or dictate a wish, and inspect the Leader's model picks. */
 export function TeachTry({ p }: { p?: Project }) {
-  const { projects, liveTry } = useLiveSlice(s => ({ projects: s.project, liveTry: s.settings[0]?.teachTry }))
+  const { projects, liveTry, reader } = useLiveSlice(s => ({
+    projects: s.project,
+    liveTry: s.settings[0]?.teachTry,
+    reader: s.state === "locked" || s.state === "nogod" || s.me?.role === "guest" ? undefined : s.me?.id,
+  }))
   const cat = useModels()
   const reduced = useReduced()
   const godSelectId = useId()
@@ -233,7 +246,7 @@ export function TeachTry({ p }: { p?: Project }) {
     [projects],
   )
 
-  const [pickedId, setPickedId] = useState<string>(() => readStoredGod())
+  const [pickedId, setPickedId] = useState<string>(() => readStoredGod(reader))
   const chosen = useMemo(() => {
     if (p) return p
     return activeProjects.find(x => x.id === pickedId) ?? activeProjects[0]
@@ -250,6 +263,26 @@ export function TeachTry({ p }: { p?: Project }) {
   const [error, setError] = useState("")
 
   const [blocked, setBlocked] = useState(false)
+  const [prevReader, setPrevReader] = useState(reader)
+  const readerRef = useRef(reader)
+  readerRef.current = reader
+  const sendGenRef = useRef(0)
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
+  useEffect(() => {
+    sendGenRef.current++
+  }, [reader])
+  if (prevReader !== reader) {
+    setPrevReader(reader)
+    const nextGod = readStoredGod(reader)
+    if (pickedId !== nextGod) setPickedId(nextGod)
+    if (sending) setSending(false)
+    if (error) setError("")
+    if (blocked) setBlocked(false)
+  }
   const tooLong = wish.length > MOST_WISH
   const limitId = fieldId + "-limit"
 
@@ -318,15 +351,20 @@ export function TeachTry({ p }: { p?: Project }) {
     }
     setError("")
     setSending(true)
+    const sendReader = readerRef.current
+    const gen = ++sendGenRef.current
     try {
       const ans = await change("teach.try", { project: projectId, wish: text })
+      if (!mountedRef.current || readerRef.current !== sendReader || sendGenRef.current !== gen) return
       if (!ans.ok) {
         setError(ans.why || "Could not try that right now.")
       } else {
         notifySent(fieldKey, text)
       }
     } finally {
-      setSending(false)
+      if (mountedRef.current && readerRef.current === sendReader && sendGenRef.current === gen) {
+        setSending(false)
+      }
     }
   }, [projectId, sending, fieldKey, setWish, blocked])
 
@@ -337,7 +375,7 @@ export function TeachTry({ p }: { p?: Project }) {
 
   const pickGod = (nextId: string) => {
     setPickedId(nextId)
-    writeStoredGod(nextId)
+    writeStoredGod(nextId, reader)
     setError("")
   }
 

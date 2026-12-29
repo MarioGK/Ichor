@@ -176,7 +176,12 @@ export function clockMayReplace(
   if (!slowHelp.on) return true
   const key = `${kind}:${r.thread}`
   if (q.goOn?.includes(key)) return false
-  if (q.help?.case?.what === "slow" && q.help.case.key === key) return false
+  if (q.help?.case?.what === "slow" && q.help.case.key === key) {
+    // A God that finds no room must not keep a hung agent from its clock.
+    const { blocked, n, state, pending } = q.help
+    return state === "looking" && !pending && blocked?.n === n
+      && Date.now() - blocked.since >= slowTiming.holdMs && overMs >= slowTiming.holdMs
+  }
   if (q.looked?.includes(key)) return true
   return overMs >= slowTiming.holdMs
 }

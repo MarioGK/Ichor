@@ -561,6 +561,10 @@ export function connect(me: Me, send: (text: string) => void, close: () => void,
       if (c.kind === "task" && "doc" in c && deferredQuests.has(c.doc.quest)) return
       if (c.kind === "tavern" && "doc" in c && c.doc.quest && deferredQuests.has(c.doc.quest)) return
       if (feed) return feed.see(c)
+      // Only an active operator needs live offers. Keep them out of the shared replay log and preview.
+      if (c.kind === "server" && "doc" in c && c.doc.rented?.state === "asleep" && !me.trying && isWatchingPeer(peer)) {
+        return sendFullForOwner("server", c.doc)
+      }
       if (me.trying) {
         if (c.kind === "message" && hiddenDeadlineMessage(me, "gone" in c ? c.gone : c.doc.id)) return
         if (c.kind === "quest" && "doc" in c) return send(JSON.stringify({ ...c, doc: ownerDoc("quest", previewQuest(c.doc), me) }))
