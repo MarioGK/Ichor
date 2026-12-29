@@ -60,6 +60,7 @@ type DistManifest = {
   version: string
   minify: boolean
   fingerprint: string
+  inputs?: string[]
   integrity?: string
   files: Array<{
     urlPath: string
@@ -73,6 +74,14 @@ type DistManifest = {
     gzFile?: string
   }>
 }
+
+type TestCachePointer = {
+  dir: string
+  fingerprint: string
+  inputs: string[]
+}
+
+const fileHashes = new Map<string, { stamp: string; hash: string }>()
 
 const urlToDiskRel = (urlPath: string) => urlPath === "/" ? "index.html" : urlPath.replace(/^\/+/, "")
 
@@ -188,30 +197,65 @@ async function saveDiffWorkerCache(
   }
 }
 
-function sourceFingerprint(): string {
+function extractMetaInputs(metafile: { inputs?: Record<string, unknown> } | undefined): string[] {
+  if (!metafile?.inputs) return []
+  const out = new Set<string>()
+  for (const raw of Object.keys(metafile.inputs)) {
+    const clean = raw.replace(/^[^:]+:/, "")
+    const full = resolve(ROOT, clean)
+    const rel = relative(ROOT, full).replaceAll("\\", "/")
+    if (!rel || rel.startsWith("..") || rel.startsWith("node_modules/")) continue
+    if (existsSync(full)) out.add(rel)
+  }
+  return [...out].sort()
+}
+
+function hashFile(full: string): string {
+  try {
+    const st = statSync(full, { bigint: true })
+    if (!st.isFile()) return "missing"
+    const stamp = `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`
+    let cached = fileHashes.get(full)
+    if (cached?.stamp !== stamp) {
+      cached = { stamp, hash: new Bun.CryptoHasher("sha256").update(readFileSync(full)).digest("hex") }
+      fileHashes.set(full, cached)
+    }
+    return cached.hash
+  } catch {
+    return "missing"
+  }
+}
+
+function sourceFingerprint(extraInputs: readonly string[] = []): string {
   const h = new Bun.CryptoHasher("sha256")
   h.update(JSON.stringify([Bun.version, Bun.revision, process.platform, process.arch, process.env.ICHOR_VERSION ?? ""]))
-  const rows: string[] = []
-  const addFile = (full: string) => {
-    try {
-      const st = statSync(full, { bigint: true })
-      if (st.isFile()) rows.push(`${relative(ROOT, full)}\0${st.ino}\0${st.size}\0${st.mtimeNs}\0${st.ctimeNs}\n`)
-    } catch {}
+  const tracked = new Set<string>()
+  const addPath = (full: string) => {
+    const rel = relative(ROOT, full).replaceAll("\\", "/")
+    if (rel && !rel.startsWith("..")) tracked.add(rel)
   }
-  for (const top of ["bun.lock", "bun.lockb", "bunfig.toml", "package.json", "tsconfig.json"]) addFile(join(ROOT, top))
+  for (const top of ["bun.lock", "bun.lockb", "bunfig.toml", "package.json", "tsconfig.json", "src/bundle.ts", "src/http-compress.ts"]) {
+    const full = join(ROOT, top)
+    if (existsSync(full)) addPath(full)
+  }
   const walk = (dir: string) => {
     let entries
     try { entries = readdirSync(dir, { withFileTypes: true }) } catch { return }
     for (const e of entries) {
       const full = join(dir, e.name)
       if (e.isDirectory()) walk(full)
-      else if (e.isFile()) addFile(full)
+      else if (e.isFile()) addPath(full)
     }
   }
-  walk(join(ROOT, "src"))
+  walk(join(ROOT, extraInputs.length ? "src/web" : "src"))
   if (existsSync(join(ROOT, "vendor"))) walk(join(ROOT, "vendor"))
-  rows.sort()
-  for (const r of rows) h.update(r)
+  for (const rel of extraInputs) {
+    if (typeof rel !== "string" || !rel || rel.startsWith("..") || relative(ROOT, resolve(ROOT, rel)).replaceAll("\\", "/") !== rel) throw Error("Invalid bundle input")
+    tracked.add(rel)
+  }
+  for (const rel of [...tracked].sort()) {
+    h.update(rel).update("\0").update(hashFile(join(ROOT, rel))).update("\n")
+  }
   return h.digest("hex")
 }
 
@@ -228,7 +272,8 @@ async function loadDistBundle(
     if (manifest.minify !== minify || !Array.isArray(manifest.files) || manifest.files.length === 0) return undefined
     const currentVersion = process.env.ICHOR_VERSION ?? ""
     if (manifest.version && currentVersion && manifest.version !== currentVersion) return undefined
-    if (manifest.fingerprint !== (expectedFingerprint ?? sourceFingerprint())) return undefined
+    const inputs = Array.isArray(manifest.inputs) ? manifest.inputs.filter((x): x is string => typeof x === "string") : []
+    if (manifest.fingerprint !== (expectedFingerprint ?? sourceFingerprint(inputs))) return undefined
     if (verifyIntegrity && (typeof manifest.integrity !== "string" || !/^[0-9a-f]{64}$/.test(manifest.integrity))) return undefined
 
     const files = new Map<string, BundledFile>()
@@ -286,6 +331,7 @@ async function persistDistBundle(
   minify: boolean,
   fingerprint: string,
   allowConcurrentRace = false,
+  inputs: string[] = [],
 ): Promise<DistManifest> {
   const parent = dirname(target)
   mkdirSync(parent, { recursive: true })
@@ -297,6 +343,7 @@ async function persistDistBundle(
       version: process.env.ICHOR_VERSION ?? "",
       minify,
       fingerprint,
+      inputs,
       files: [],
     }
     const integrityHash = new Bun.CryptoHasher("sha256")
@@ -368,9 +415,9 @@ async function persistDistBundle(
 export async function writeWebBundle(distDir?: string, options: BundleOptions = {}): Promise<{ distDir: string; fileCount: number; manifest: DistManifest }> {
   const target = resolve(distDir || options.distDir || process.env.ICHOR_DIST || DEFAULT_DIST)
   const minify = options.minify ?? true
-  const fingerprint = sourceFingerprint()
-  const built = await bundleWeb({ ...options, dev: false, minify, distDir: target, fresh: true })
-  const manifest = await persistDistBundle(target, built, minify, fingerprint, false)
+  const built = await bundleWebWithInputs({ ...options, dev: false, minify, distDir: target, fresh: true })
+  const fingerprint = sourceFingerprint(built.inputs)
+  const manifest = await persistDistBundle(target, built.files, minify, fingerprint, false, built.inputs)
   return { distDir: target, fileCount: manifest.files.length, manifest }
 }
 
@@ -426,6 +473,10 @@ function failIfBroken(what: string, result: Awaited<ReturnType<typeof Bun.build>
 }
 
 export async function bundleWeb(options: BundleOptions = {}): Promise<Map<string, BundledFile>> {
+  return (await bundleWebWithInputs(options)).files
+}
+
+async function bundleWebWithInputs(options: BundleOptions = {}): Promise<{ files: Map<string, BundledFile>; inputs: string[] }> {
   const dev = !!options.dev
   const minify = options.minify ?? !dev
   const entry = options.entry ? resolve(options.entry) : DEFAULT_ENTRY
@@ -434,19 +485,28 @@ export async function bundleWeb(options: BundleOptions = {}): Promise<Map<string
 
   if (!dev && isDefaultEntry && !options.fresh) {
     const cached = await loadDistBundle(distDir, minify)
-    if (cached) return cached
+    if (cached) return { files: cached, inputs: [] }
   }
 
   const useTestCache = process.env.ICHOR_TEST === "1" && !dev && isDefaultEntry && !options.fresh && !options.distDir && !process.env.ICHOR_DIST
-  const testFp = useTestCache ? sourceFingerprint() : undefined
   const testCacheBase = useTestCache ? join(cacheRoot(), "ichor-web-dist") : undefined
-  const testCacheDir = testCacheBase && testFp ? join(testCacheBase, `${minify ? "min" : "raw"}-${testFp}`) : undefined
-  if (testCacheDir && testFp) {
-    const cached = await loadDistBundle(testCacheDir, minify, testFp, true)
-    if (cached) return cached
+  const modeTag = minify ? "min" : "raw"
+  const pointerFile = testCacheBase ? join(testCacheBase, `${modeTag}-latest.json`) : undefined
+  if (testCacheBase && pointerFile && existsSync(pointerFile)) {
+    try {
+      const ptr = JSON.parse(readFileSync(pointerFile, "utf8")) as TestCachePointer
+      if (ptr && typeof ptr.fingerprint === "string" && /^[0-9a-f]{64}$/.test(ptr.fingerprint) && ptr.dir === `${modeTag}-${ptr.fingerprint}` && Array.isArray(ptr.inputs)) {
+        const currentFp = sourceFingerprint(ptr.inputs)
+        if (currentFp === ptr.fingerprint) {
+          const cached = await loadDistBundle(join(testCacheBase, ptr.dir), minify, currentFp, true)
+          if (cached) return { files: cached, inputs: ptr.inputs }
+        }
+      }
+    } catch {}
   }
 
   const files = new Map<string, BundledFile>()
+  let inputs: string[] = []
   const define = { "process.env.NODE_ENV": dev ? '"development"' : '"production"' }
 
   if (!dev) {
@@ -455,10 +515,12 @@ export async function bundleWeb(options: BundleOptions = {}): Promise<Map<string
       splitting: true,
       minify,
       publicPath: "/",
+      metafile: true,
       define,
       plugins: [trimDiffsPlugin(false)],
     })
     failIfBroken("page", page)
+    inputs = extractMetaInputs(page.metafile as { inputs?: Record<string, unknown> } | undefined)
     for (const o of page.outputs) {
       const path = o.path.startsWith("./") ? o.path.slice(1) : o.path.startsWith("/") ? o.path : `/${o.path}`
       const type = builtContentType(path, o.type)
@@ -536,11 +598,19 @@ export async function bundleWeb(options: BundleOptions = {}): Promise<Map<string
     await saveDiffWorkerCache(workerCache, toCache)
   }
 
-  if (testCacheDir && testCacheBase && testFp && sourceFingerprint() === testFp) {
+  if (testCacheBase && pointerFile) {
+    const testFp = sourceFingerprint(inputs)
+    const dirName = `${modeTag}-${testFp}`
+    const testCacheDir = join(testCacheBase, dirName)
     try {
-      await persistDistBundle(testCacheDir, files, minify, testFp, true)
+      await persistDistBundle(testCacheDir, files, minify, testFp, true, inputs)
+      if (sourceFingerprint(inputs) === testFp) {
+        const tmpPtr = `${pointerFile}.${process.pid}.${Date.now()}`
+        writeFileSync(tmpPtr, JSON.stringify({ dir: dirName, fingerprint: testFp, inputs } satisfies TestCachePointer))
+        renameSync(tmpPtr, pointerFile)
+      }
       for (const e of readdirSync(testCacheBase, { withFileTypes: true })) {
-        if (!e.isDirectory() || e.name === `${minify ? "min" : "raw"}-${testFp}` || !/^(?:min|raw)-[0-9a-f]{64}$/.test(e.name)) continue
+        if (!e.isDirectory() || e.name === dirName || !/^(?:min|raw)-[0-9a-f]{64}$/.test(e.name)) continue
         const p = join(testCacheBase, e.name)
         try { if (Date.now() - statSync(p).mtimeMs > 3 * 86_400_000) rmSync(p, { recursive: true, force: true }) } catch {}
       }
@@ -548,7 +618,7 @@ export async function bundleWeb(options: BundleOptions = {}): Promise<Map<string
     }
   }
 
-  return files
+  return { files, inputs }
 }
 
 if (import.meta.main) {
