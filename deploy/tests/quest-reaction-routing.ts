@@ -44,7 +44,9 @@ mock.module("../../src/web/effects/places.ts", () => ({
 const starts: { d: MomentDetail; target: Node; notice: boolean; at: number }[] = []
 let cancelled = 0, impacts = 0, sounds = 0
 const captions: MomentDetail[] = []
+const captionQueue = await import("../../src/web/effects/caption-queue.ts")
 mock.module("../../src/web/effects/caption-queue.ts", () => ({
+  ...captionQueue,
   captionMoment(d: MomentDetail) {
     if (!d.captionQueued) captions.push(d)
     return true
@@ -173,3 +175,34 @@ assert.equal(frames.length, 0, "notice lookup ran past the retry bound")
 assert.equal(starts.length, 6, "a recycled caption for the same quest was animated")
 assert.equal(engineStatus().playing, "")
 console.log("One committed anchor, milestone priority, exact queued notice, cancellation and latest replay at 700 ms")
+
+// A claim can arrive just after the queued row painted. Moving that row
+// into the running group must not start a second arrival on its old caption.
+// Losing the same row to scrolling still uses the caption.
+for (const claimed of [true, false]) {
+  q.state = "posted"
+  cards = [node("board")]
+  route = "w/p/board"
+  const first = { ...arrival, questId: q.id, stateLabel: "Queued" }
+  const count: number = starts.length
+  playReplay(first)
+  assert.equal(starts.length, count + 1)
+  assert.equal(starts.at(-1)?.target, cards[0])
+  const own = captionTicket(first)
+  showTicket(own)
+  notice.dataset.occurrence = String(own.id)
+  notice.dataset.moment = first.name
+  if (claimed) {
+    q.state = "planning"
+    playReplay({ ...event(), questId: q.id })
+  }
+  cards[0]!.area = 0
+  await Bun.sleep(100)
+  frames.shift()?.(0)
+  assert.equal(starts.length, count + (claimed ? 1 : 2), claimed
+    ? "claim replayed arrival on its old queued notice"
+    : "scrolling away should hand the arrival to its own notice")
+  if (!claimed) assert.equal(starts.at(-1)?.target, notice)
+  cancelActive()
+}
+console.log("A claimed row plays one arrival while an offscreen row keeps its named notice")

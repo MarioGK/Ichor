@@ -584,8 +584,11 @@ try {
   need((fuQuest.words ?? []).join("\n").includes(LIVE_FU_ORIG) && (fuQuest.words ?? []).join("\n").includes(LIVE_FU_TODO),
     "owner retains both markers on follow-up quest")
   const { mQuest: mFu } = await assertHiddenFromMember(fuQuest, [LIVE_FU_ORIG, LIVE_FU_TODO], "new follow-up wake steer without steer text")
-  need(mFu.goal.includes(`Builds on quest ${qDelivered.n} ("Shared changelog"), which is live.`),
-    `member keeps public follow-up reference: ${mFu.goal}`)
+  const reference = `Builds on quest ${qDelivered.n} ("Shared changelog"), which was delivered.`
+  eq(mFu.goal, reference, "the private instruction stays hidden on a repository delivery")
+  const answered = { ...fuQuest, goal: fuQuest.goal.replace("which was delivered.", "which was answered.") }
+  eq(shared.view(guestMe, "quest", answered)?.goal, reference.replace("was delivered", "was answered"),
+    "report follow-ups retain only the public reference")
 
   // Existing stored non-open follow-up fallback copy (created before repair).
   const STORED_FU_ORIG = "STORED_FU_ORIG_MARKER_991"

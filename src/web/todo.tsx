@@ -122,7 +122,7 @@ export function TodoListView({
         <ul className="todo-list" aria-label="Open to-dos">
           {open.map(t => {
             const due = isDue(t)
-            const dueWhy = due ? formatTodoDueWhyUi(t.due, quests) : ""
+            const dueWhy = due ? formatTodoDueWhyUi(t.due, quests, project.live) : ""
             const whenUi = formatTodoWhenUi(t.when, quests, now)
             const dueQuest = t.due?.quest && t.due.quest !== whenUi?.quest?.id
               ? quests.find(q => q.id === t.due!.quest)

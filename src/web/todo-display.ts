@@ -47,11 +47,11 @@ export function formatTodoWhenUi(
 }
 
 /** Plain sentence explaining why a due to-do woke up (e.g. "Quest 11 is live"). */
-export function formatTodoDueWhyUi(due: TodoDue | undefined, quests: readonly Quest[]): string {
+export function formatTodoDueWhyUi(due: TodoDue | undefined, quests: readonly Quest[], live?: string): string {
   if (!due) return ""
   const quest = due.quest ? quests.find(q => q.id === due.quest) : undefined
   if (!quest && (due.why === "live" || due.why === "stopped")) return "Quest unavailable"
-  const raw = sayTodoDue(due, { quest: () => quest })
+  const raw = sayTodoDue(due, { quest: () => quest, live })
   return raw ? raw[0]!.toUpperCase() + raw.slice(1) : ""
 }
 

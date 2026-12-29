@@ -66,7 +66,7 @@ try {
     eq(words.sayTodoWhen({ at: T0 }, { tz: "UTC" }), "at 2026-06-01 12:00", "sayTodoWhen at")
     eq(words.sayTodoWhen({ after: "q1" }, { quest: () => ({ n: 11, title: "X" }) }), "after quest 11", "sayTodoWhen after")
     eq(words.sayTodoWhen({ with: "q1" }, { quest: () => ({ n: 11, title: "X" }) }), "with quest 11", "sayTodoWhen with")
-    eq(words.sayTodoDue({ at: T0, why: "live", quest: "q1" }, { quest: () => ({ n: 11, title: "X" }) }), "quest 11 is live", "sayTodoDue live")
+    eq(words.sayTodoDue({ at: T0, why: "live", quest: "q1" }, { quest: () => ({ n: 11, title: "X" }) }), "quest 11 was delivered", "a number and title alone cannot certify a live release")
     eq(words.sayTodoDue({ at: T0, why: "stopped", quest: "q1" }, { quest: () => ({ n: 11, title: "X" }) }), "quest 11 was stopped", "sayTodoDue stopped")
     eq(words.sayTodoDue({ at: T0, why: "old" }), "open for 3 days without a date", "sayTodoDue old")
     eq(words.sayTodoClosed(tDone), "Quest 4 is live", "sayTodoClosed")
@@ -138,7 +138,7 @@ try {
     const afterAfter = store.get("todo", tAfter.id)!
     const withAfter = store.get("todo", tWith.id)!
     eq(withAfter.state, "done", "`with` closes when quest is live")
-    need(withAfter.closed?.includes(`Quest ${q1.n}`), `expected plain closed reason, got: ${withAfter.closed}`)
+    eq(withAfter.closed, `Quest ${q1.n} was delivered`, "closed reason for a repository-only delivery")
     eq(afterAfter.state, "open", "`after` stays open when quest is live")
     eq(afterAfter.due?.why, "live", "`after` due why is live")
     eq(afterAfter.due?.quest, q1.id, "`after` due quest id matches")
@@ -147,7 +147,7 @@ try {
     eq(wakeMsg.id, afterAfter.due?.note, "due.note points to wake message")
     eq(wakeMsg.todo?.id, tAfter.id, "Message.todo.id set")
     eq(wakeMsg.todo?.why, "live", "Message.todo.why set")
-    need(wakeMsg.text.includes("Send the schedules") && wakeMsg.text.includes("is live") && wakeMsg.text.includes("First build dark mode"),
+    need(wakeMsg.text.includes("Send the schedules") && wakeMsg.text.includes("was delivered") && wakeMsg.text.includes("First build dark mode"),
       `wake text must hold to-do, why now, and start of original message:\n${wakeMsg.text}`)
 
     // Restart / repeat scan never doubles wake!

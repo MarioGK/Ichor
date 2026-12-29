@@ -1,5 +1,6 @@
 import { deepStrictEqual, doesNotMatch, equal, match, throws } from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
+import { liveProof } from "../../src/live-proof.ts"
 import type { Todo } from "../../src/types.ts"
 
 const tmp = mkdtempSync("/tmp/ichor-project-todo-wakes-")
@@ -48,13 +49,15 @@ try {
     todo("wrong-stop", { due: { why: "stopped", at: now, quest: qb.id } }),
     todo("stale", { due: { why: "live", at: now, quest: "absent" } }),
   ]
-  for (const t of crossed) doesNotMatch(formatTodoPromptLine(t, "UTC"), /quest 1|is live|was stopped/)
+  for (const t of crossed) doesNotMatch(formatTodoPromptLine(t, "UTC"), /quest 1|is live|was delivered|was answered|was stopped/)
   deepStrictEqual(await scans(), [])
   save("quest", { ...qa, state: "delivered", ended: now })
   const live = await scans()
   equal(live.length, 1)
   equal(live[0]!.id, todoWakeId(after.id, `live:${qa.id}`))
-  match(live[0]!.text, /is live/)
+  match(live[0]!.text, /was delivered/)
+  equal(current(tracked).closed, "Quest 1 was delivered")
+  match(formatTodoPromptLine(current(after), "UTC"), /quest 1 was delivered/)
   doesNotMatch(live[0]!.text, /Private beta/)
   equal(current(tracked).state, "done")
   deepStrictEqual(current(other), other)
@@ -121,6 +124,25 @@ try {
   reopen()
   deepStrictEqual(await scans(), [])
 
+  // Delivery remains the single trigger even for reports and previous targets.
+  const target = "https://app.example.invalid/health", commit = "a".repeat(40)
+  save("project", { ...a, live: target })
+  for (const [n, outcome] of [[2, "is live"], [3, "was delivered"], [4, "was answered"]] as const) {
+    const q = save("quest", { ...qa, n, id: "wake-" + n, state: "delivered", ended: now, commit,
+      liveProof: liveProof(commit, now, n === 3 ? target + "?old" : target),
+      ...(n === 4 && { report: { text: "Findings", short: "Results", suggests: [] } }) })
+    const watch = todo("watch-" + n, { when: { with: q.id } })
+    const follow = todo("follow-" + n, { when: { after: q.id } })
+    const wakes = await scans()
+    equal(wakes.length, 1)
+    equal(wakes[0]!.id, todoWakeId(follow.id, `live:${q.id}`))
+    equal(current(follow).due?.why, "live")
+    equal(current(follow).due?.at, now)
+    equal(current(watch).closed, `Quest ${n} ${outcome}`)
+    match(wakes[0]!.text, new RegExp(outcome))
+    match(formatTodoPromptLine(current(follow), "UTC"), new RegExp(outcome))
+    deepStrictEqual(await scans(), [])
+  }
   const user = save("user", { id: "member", name: "Member", email: "member@test.invalid", role: "guest", at: now })
   savePeople(a.id, [user.id], [])
   const me = { id: user.id, owner: false, session: "member" }

@@ -12,6 +12,7 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
+import { liveProof } from "../../src/live-proof.ts"
 import { dueCount } from "../../src/todowords.ts"
 import type { Message, Project, Quest, Todo, User } from "../../src/types.ts"
 import { resolveView } from "../../src/web/workspace-view.ts"
@@ -93,7 +94,13 @@ const quests: Quest[] = [q11, q12, q13]
   const with12 = formatTodoWhenUi({ with: q12.id }, quests, NOW)
   need(with12?.label === "Closes with quest 12" && with12.quest?.id === q12.id, "with quest label and link")
 
-  need(formatTodoDueWhyUi({ at: NOW, why: "live", quest: q11.id }, quests) === "Quest 11 is live", "live why")
+  const due = { at: NOW, why: "live" as const, quest: q11.id }
+  const address = "https://example.invalid/health", commit = "b".repeat(40)
+  const verified = { ...q11, commit, liveProof: liveProof(commit, q11.ended!, address) }
+  need(formatTodoDueWhyUi(due, quests) === "Quest 11 was delivered", "unverified delivery")
+  need(formatTodoDueWhyUi(due, [verified], address) === "Quest 11 is live", "verified live delivery")
+  need(formatTodoDueWhyUi(due, [verified], address + "?new") === "Quest 11 was delivered", "changed address")
+  need(formatTodoDueWhyUi(due, [{ ...verified, report: { text: "Report", short: "Done", suggests: [] } }], address) === "Quest 11 was answered", "report")
   need(formatTodoDueWhyUi({ at: NOW, why: "stopped", quest: q12.id }, quests) === "Quest 12 was stopped", "stopped why")
   need(formatTodoDueWhyUi({ at: NOW, why: "now" }, quests) === "Due now", "now why")
   need(formatTodoDueWhyUi({ at: NOW, why: "time" }, quests) === "Time reached", "time why")
@@ -229,7 +236,8 @@ const quests: Quest[] = [q11, q12, q13]
   need(i1 > 0 && i1 < i2 && i2 < i3 && i3 < i4, "open to-dos must render in strict order of `order`")
 
   need(html.includes('data-todo="td-1" data-due="true"'), "due to-do marked with data-due=true")
-  need(hasText(html, "Quest 11 is live"), "due reason 'Quest 11 is live' shown")
+  need(hasText(html, "Quest 11 was delivered"), "due reason for a repository-only finish")
+  need(hasText(html, "Quest 11 is live"), "stored closed reasons are unchanged")
   need(hasText(html, "Quest 12 was stopped"), "due reason 'Quest 12 was stopped' shown")
   need(hasText(html, "Tomorrow 09:00"), "future time formatted plainly")
   need(hasText(html, "Closes with quest 13"), "with quest formatted plainly")

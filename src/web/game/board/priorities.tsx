@@ -181,7 +181,7 @@ function PriorityTodos({ project, todos, quests, connected }: PriorityTodoProps)
       ) : (
         <ul>
           {items.map(item => {
-            const when = isDue(item) ? formatTodoDueWhyUi(item.due, quests) : formatTodoWhenUi(item.when, quests, now)?.label
+            const when = isDue(item) ? formatTodoDueWhyUi(item.due, quests, project.live) : formatTodoWhenUi(item.when, quests, now)?.label
             return (
               <li key={item.id} data-todo={item.id} data-due={isDue(item) || undefined}>
                 <span>{item.text}{when && <small>{when}</small>}</span>

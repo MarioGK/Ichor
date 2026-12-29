@@ -304,19 +304,25 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
     else await wait(`!!notice("${id}") && overlays().some(e=>box(e))`)
       .catch(() => check(false, "no visible named reaction for " + id))
     const early = x.create ? await frame(id) : undefined
-    const counter = x.create ? await shot("counter") : undefined
-    // Waiting paints only four small bars. Sample the card while those pixels
-    // are present, without adding a host-side delay after observing the overlay.
-    const waiting = !baseline && name === "waiting"
-    if (!waiting && (baseline || !scene)) await Bun.sleep(x.create ? 285 : 225)
-    const hit = waiting ? await page.waitFor<Frame>(`(() => {
-      const target=findVisible('.gq-page[data-quest="${id}"][data-reaction="waiting"]')
-      const canvas=overlays().find(e=>e.dataset.reactionKind==="waiting"&&!e.dataset.reactionNotice)
+    // A counter PNG round trip or a fixed delay can outlast a compact
+    // reaction. Capture its actual paint and lit counters in the same frame.
+    if (baseline) await Bun.sleep(x.create ? 285 : 225)
+    const hit = baseline || scene ? await frame(id, boardReview) : await page.waitFor<Frame>(`(() => {
+      const target=${offscreen}?notice("${id}"):card("${id}")
+      const kind=target?.dataset.reaction
+      if (!kind || (${name === "waiting"} && (!target.matches(".gq-page") || kind!=="waiting"))) return
+      const canvas=overlays().find(e=>e.dataset.reactionKind===kind && !!e.dataset.reactionNotice===${offscreen} &&
+        (!e.dataset.questId || e.dataset.questId==="${id}"))
       const ink=inkOn(target,canvas)
-      return ink>20 && {...snapshot("${id}",false),waitingInk:ink}
-    })()`, { timeout: 6500, interval: 35, label: log.step + " painted Waiting bars on quest detail" })
+      if (ink<=20) return
+      if (${!!x.create}) {
+        const sigil=inkOn(target.querySelector(".gb-row-art,.face,.gb-art-svg"),canvas)
+        const progress=inkOn(target.querySelector(".gb-row-bar"),canvas)
+        return sigil>12 && progress>2 && {...snapshot("${id}",false),arrivalInk:{sigil,progress}}
+      }
+      return {...snapshot("${id}",false),reactionInk:ink}
+    })()`, { timeout: 6500, interval: 35, label: log.step + " painted reaction on " + (offscreen ? "notice" : "card") })
       .catch(error => { check(false, String(error)); return frame(id) })
-      : await frame(id, boardReview)
     const during = await shot("during")
     if (name === "chat-return") {
       check(await page.eval('document.activeElement===editor && editor.value==="Keep this draft" && editor.selectionStart===5 && editor.selectionEnd===9'), "lost chat draft, focus or selection")
@@ -327,7 +333,7 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
     const changes = (a: string, b: string) => page.eval<Record<string, number>>(
       `diff(${JSON.stringify([a,b])},${JSON.stringify(hit.targets)})`)
     const changed = await changes(before, during), transient = await changes(during, after)
-    const counterPixels = counter ? (await changes(counter, after)).count : undefined
+    const counterPixels = x.create ? transient.count : undefined
     const end = await frame(id, boardReview)
     const trace = await page.eval(`({beforeWrite,feed,starts,notices,played:stats().played})`)
 
@@ -353,7 +359,7 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
       check(hit.group && hit.counters.includes("all") && hit.counters.includes(hit.group), "missing All or " + hit.group + " counter")
       check(await page.eval(`feed.filter(m=>m.id==="${id}"&&m.created).length===1 && starts.filter(s=>s.kind==="arrival").length===1`), "arrival provenance or multiplicity")
       check(end.count === pre.count + 1, "All count did not increment once")
-      check(early?.countMoving || (counterPixels ?? 0) > 2 || (transient.count ?? 0) > 2, "no visible count response")
+      check(early?.countMoving || (counterPixels ?? 0) > 2, "no visible count response")
       check(hit.counters.every(group=>group==="all" || group===hit.group), "unrelated counter lit")
       for (const key of ["sigil", "progress"]) {
         check(hit.targets[key] && (transient[key] ?? 0) > 2, "no local " + key + " response")

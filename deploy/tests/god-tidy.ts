@@ -80,6 +80,7 @@ try {
     equal(saved.text, t.text)
     ok(saved.ended && saved.closed && saved.closed !== "claimed delivery")
   }
+  equal(get("todo", complete.id)?.closed, "Quest 1 was delivered")
   deepStrictEqual(all("quest"), quests)
   deepStrictEqual(get("project", p.id), p)
   equal(all("habit").length, 1)

@@ -109,6 +109,7 @@ export function paintReaction(d: MomentDetail, target: HTMLElement, noticeId?: n
   const id = d.questId!
   active.get(id)?.stop()
   const still = reducedMotion()
+  const paintedState = target.dataset.state
   const dispose = startQuestReaction(d, target, !!noticeId)
   let timer: ReturnType<typeof setTimeout>
   const stop = () => {
@@ -124,7 +125,10 @@ export function paintReaction(d: MomentDetail, target: HTMLElement, noticeId?: n
         (noticeId ? target.dataset.occurrence !== String(noticeId) || target.dataset.paused === "true"
           : target.dataset.state !== q.state || target.closest(hidden))) {
       stop()
-      if (!noticeId) reactOnNotice(d)
+      // A claim can replace a queued row with a running one. Its arrival
+      // already painted, so don't restart it on the stale queued caption.
+      const moved = d.reaction === "arrival" && paintedState !== q.state
+      if (!noticeId && !moved) reactOnNotice(d)
       return
     }
     if (!target.hasAttribute("data-reaction")) return stop()

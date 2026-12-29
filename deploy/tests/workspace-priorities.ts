@@ -85,7 +85,7 @@ const linked = render(ended, { todos: [
   { ...task, id: "with", when: { with: "q8" } },
 ] })
 assert.deepEqual([...linked.matchAll(/<small>([^<]+)<\/small><\/span>/g)].map(m => m[1]), [
-  "Quest 6 is live", "Quest unavailable", "After quest", "Closes with quest",
+  "Quest 6 was delivered", "Quest unavailable", "After quest", "Closes with quest",
 ])
 assert.match(linked, /Follow up/)
 assert.match(page, /Private to this workspace/)

@@ -1,4 +1,5 @@
 /** The God's own to-do list: store, due scan, idempotent wakes, clean-up, God answer application and chat lines. */
+import { deliveryOutcome } from "./live-proof.ts"
 import { questName } from "./member-privacy.ts"
 import { createHash } from "node:crypto"
 import { isOwnerNote } from "./decide.ts"
@@ -212,10 +213,10 @@ function matchesWake(t: Todo, m: Message, why: TodoDueWhy): boolean {
   return m.from === "you" && m.todo?.id === t.id && m.todo.why === why && localMessage(t.project, m)
 }
 
-function buildWakeText(t: Todo, why: TodoDueWhy, quest?: Quest): string {
+function buildWakeText(t: Todo, why: TodoDueWhy, quest?: Quest, live?: string): string {
   const reason = why === "now" ? "due now"
     : why === "time" ? "time reached"
-    : why === "live" ? (quest ? `${questName(quest)} is live` : "quest is live")
+    : why === "live" ? (quest ? `${questName(quest)} ${deliveryOutcome(quest, live)}` : "quest was delivered")
     : why === "stopped" ? (quest ? `${questName(quest)} was stopped` : "the quest it depended on was stopped or is gone")
     : "open for 3 days without a date — do it, keep it, or drop it"
   const orig = t.from ? get("message", t.from) : undefined
@@ -330,7 +331,7 @@ function makeDueAndWake(
   const prior = get("message", msgId)
   if (prior && !matchesWake(t, prior, why)) return undefined
   if (prior?.note === "done" && !t.due && !t.pickup) return { wake: prior, created: false }
-  const wakeText = buildWakeText(t, why, quest)
+  const wakeText = buildWakeText(t, why, quest, p.live)
   const msg = wish(p, { id: msgId, text: wakeText, todo: { id: t.id, why }, at: now })
   const order = t.due || t.pickup ? t.order : lowestOpenOrder(p.id, t.id) - 1
   const next: Todo = {
@@ -393,8 +394,8 @@ function reconcile(p: Project, now: number, lines: TodoLine[], wakes?: Message[]
         continue
       }
     }
-    const live = delivered(t)
-    const closed = live ? `Quest ${live.n} is live` : !t.when && tidyEvidence(t, now, items)
+    const completed = delivered(t)
+    const closed = completed ? `Quest ${completed.n} ${deliveryOutcome(completed, p.live)}` : !t.when && tidyEvidence(t, now, items)
     if (closed) {
       save("todo", { ...t, state: "done", due: undefined, ended: now, changed: now, closed })
       closeTodoWakeNotes(t.id, closed, "dropped", t.due?.note)
@@ -470,7 +471,7 @@ function reconcile(p: Project, now: number, lines: TodoLine[], wakes?: Message[]
 export function formatTodoPromptLine(t: Todo, tz: string): string {
   const quest = (id: string) => localQuest(t.project, id)
   const when = sayTodoWhen(t.when, { tz, quest })
-  const due = t.due && validSchedule(t) ? sayTodoDue(t.due, { quest }) : ""
+  const due = t.due && validSchedule(t) ? sayTodoDue(t.due, { quest, live: get("project", t.project)?.live }) : ""
   const extra = [when, due ? `due: ${due}` : ""].filter(Boolean).join("; ")
   return `[${todoTag(t.id)}] ${t.text}${extra ? `, ${extra}` : ""}`
 }

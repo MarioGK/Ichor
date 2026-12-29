@@ -1,7 +1,8 @@
 /** Pure helpers for the God's to-do list, shared by server and page. No store, no React, no clock reads. */
+import { deliveryOutcome } from "./live-proof.ts"
 import type { Quest, Todo, TodoDue, TodoLine, TodoWhen } from "./types.ts"
 
-export type QuestLookup = (id: string) => Pick<Quest, "n" | "title"> | undefined
+export type QuestLookup = (id: string) => Quest | (Pick<Quest, "n" | "title"> & { state?: never }) | undefined
 
 /** Open to-do whose time, quest, or 3-day check has come. */
 export function isDue(t: Pick<Todo, "state" | "due">): boolean {
@@ -88,13 +89,15 @@ export function sayTodoWhen(when: TodoWhen | undefined, opts?: { tz?: string; qu
 }
 
 /** Plain words explaining why an open to-do became due. */
-export function sayTodoDue(due: TodoDue | undefined, opts?: { quest?: QuestLookup }): string {
+export function sayTodoDue(due: TodoDue | undefined, opts?: { quest?: QuestLookup; live?: string }): string {
   if (!due) return ""
   if (due.why === "now") return "due now"
   if (due.why === "time") return "time reached"
   if (due.why === "live") {
     const q = due.quest ? opts?.quest?.(due.quest) : undefined
-    return q ? `quest ${q.n} is live` : "quest is live"
+    // Older wakes use "live" for every delivery, including reports.
+    const outcome = q?.state === "delivered" ? deliveryOutcome(q, opts?.live) : "was delivered"
+    return q ? `quest ${q.n} ${outcome}` : "quest was delivered"
   }
   if (due.why === "stopped") {
     const q = due.quest ? opts?.quest?.(due.quest) : undefined

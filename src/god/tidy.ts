@@ -1,3 +1,4 @@
+import { deliveryOutcome } from "../live-proof.ts"
 import { all, get, save } from "../store.ts"
 import { delivered } from "../todo-progress.ts"
 import { emitTodoLine, findTodoById, sameTodo } from "../todos.ts"
@@ -21,7 +22,7 @@ export function tidyEvidence(t: Todo, started: number, candidates: readonly Todo
   if (t.when) {
     const q = delivered(t)
     if (q && q.ended && q.ended >= t.at && q.ended <= started && !q.broke && !q.undo && !q.backWanted
-      && !q.joined && !q.rest && !q.questions?.some(x => x.state === "open")) return `Quest ${q.n} is live`
+      && !q.joined && !q.rest && !q.questions?.some(x => x.state === "open")) return `Quest ${q.n} ${deliveryOutcome(q, get("project", t.project)?.live)}`
     return
   }
 

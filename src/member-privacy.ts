@@ -262,7 +262,7 @@ function memberWish(q: Quest, changes: Map<string, string>) {
       const text = addition && changes.get(addition[2]!)
       return text ? `A follow-up to ${name}, which ${addition![1]}: ${text}` : `A follow-up to ${name}.`
     }
-    const match = /, which (is nearly live|is live|was stopped)\.(?: (Public instruction|What is wanted now):\n([\s\S]*))?$/.exec(base)
+    const match = /, which (is nearly live|is live|was delivered|was answered|was stopped)\.(?: (Public instruction|What is wanted now):\n([\s\S]*))?$/.exec(base)
     if (!match) return `Builds on ${name}.`
     const raw = match[3]
     const instruction = match[2] === "Public instruction"
