@@ -19,6 +19,7 @@ import { describeTried } from "./plan.ts"
 import { lateBlocker } from "./seraphim.ts"
 import { restoreReviewTask } from "./review-refinement.ts"
 import { readyTasks } from "./ready-tasks.ts"
+import { partsUnsaved } from "./saved-parts.ts"
 import { taskStep } from "./part.ts"
 import { clearReposTransient, earlyMergeRepos, ensureQuestBranches } from "./quest-repos.ts"
 import { deliver } from "./land.ts"
@@ -170,7 +171,10 @@ export async function working(p: Project, q: Kept) {
   if (!pendingSmaller && cur.some(t => t.state === "waiting")) offerBuilders(q.id)
   const now = tasksOf(q)
   if (now.every(t => t.state === "done")) {
-    const curQ = fresh(q) ?? q
+    const curQ = fresh(q)
+    if (curQ?.state !== "working") return
+    const saving = partsUnsaved(curQ, now)
+    if (saving) return saving
     if (lateBlocker(p, curQ)) return
     if (curQ.reviewOnly) return void deliver(p, curQ)
     const last = curQ.events?.at(-1)
