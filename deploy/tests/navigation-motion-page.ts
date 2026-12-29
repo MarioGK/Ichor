@@ -371,7 +371,7 @@ async function exercise(page: Page, width: number, live: Awaited<ReturnType<type
   const card = ".gb-row[data-quest=q1]"
   if (await evaluate(`!!q("${card} button[aria-expanded=false].gb-row-main")`)) await click(card+" .gb-row-main")
   const detail = ".gq-page[data-quest=q1]"
-  const open = card+" .gb-open-link:not([aria-label])"
+  const open = card+' .gb-open-link[aria-label="Open the quest #1"]'
   await step("enter-quest",open,detail,1)
   const address = await page.eval<string>("location.href")
   assert.equal(new URL(address).pathname,"/lantern/1")
