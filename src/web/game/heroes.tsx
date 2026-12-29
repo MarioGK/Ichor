@@ -362,6 +362,7 @@ export const LeadersView = memo(function LeadersView({
   const theme = useSvgTheme()
   const [beingOverrides, setBeingOverrides] = useState<Record<string, string>>({})
   const [pickerOpen, setPickerOpen] = useState(false)
+  const [pickerPartial, setPickerPartial] = useState(false)
   const [draft, setDraft] = useState<{ projectId: string; heroId: string; ownerId: string }>()
   const [allPickerBeings, setAllPickerBeings] = useState<readonly BeingSpec[]>(CORE_BEINGS)
   const [pickerGroup, setPickerGroup] = useState<"all" | "human" | "monster">("all")
@@ -374,8 +375,11 @@ export const LeadersView = memo(function LeadersView({
   useEffect(() => {
     if (!pickerOpen) return
     let alive = true
+    setPickerPartial(false)
     void loadAllBeings().then(list => {
-      if (alive && list.length) setAllPickerBeings(list)
+      if (!alive) return
+      setAllPickerBeings(list)
+      setPickerPartial(list.length < BEING_IDS.length)
     })
     return () => { alive = false }
   }, [pickerOpen])
@@ -669,12 +673,14 @@ export const LeadersView = memo(function LeadersView({
         open={pickerOpen}
         onClose={() => setPickerOpen(false)}
         title={`Choose being for ${selected.leader.name}`}
-        subtitle={`Pick any of ${BEING_IDS.length} beings.`}
+        subtitle={pickerPartial
+          ? `${allPickerBeings.length} of ${BEING_IDS.length} portraits loaded. Reopen to try again.`
+          : `Pick any of ${BEING_IDS.length} beings.`}
         tone="calm"
       >
-        <Tabs label="Filter beings by kind" value={pickerGroup}
+        <Tabs className="gh-picker-tabs" label="Filter beings by kind" value={pickerGroup}
           items={[
-            { id: "all", label: `All (${BEING_IDS.length})` },
+            { id: "all", label: `All (${allPickerBeings.length})` },
             { id: "human", label: "Human & Masked" },
             { id: "monster", label: "Monster & Abstract" },
           ]}

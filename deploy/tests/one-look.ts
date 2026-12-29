@@ -87,6 +87,17 @@ for (const name of ["blood", "live", "bright", "blood-bright"]) {
     errors.push(`--${name} must stay crimson red (${hex})`)
   }
 }
+// SVGs inside <image> cannot inherit CSS variables. Keep the fallback badges
+// on the same crimson and silver ramp as the rest of the app.
+const badgeFills = new Set(["blood-mid", "blood", "blood-bright", "dim", "text-2", "text"].map(k => values.get(k)?.value))
+const badges = [...new Glob("src/web/sigils/*.svg").scanSync(".")]
+if (!badges.length) errors.push("Workspace badges missing")
+for (const file of badges) {
+  const svg = await Bun.file(file).text()
+  const fills = new Set([...svg.matchAll(/fill="([^"]+)"/g)].map(m => m[1]!))
+  if (!fills.has(values.get("blood")?.value ?? "")) errors.push(`${file} needs a crimson base`)
+  for (const fill of fills) if (!badgeFills.has(fill)) errors.push(`${file} unknown badge colour ${fill}`)
+}
 for (const ink of ["text", "text-2", "dim", "blood-bright", "bright"]) {
   for (const ground of ["ground", "plate", "plate-2", "raise", "blood-soft", "mine"]) contrast(ink, ground)
 }
@@ -201,4 +212,4 @@ const { serviceWorkerSource, recoveryStyle } = await import("../../src/recovery-
 if (!serviceWorkerSource().includes(recoveryStyle) || !recoveryStyle.includes(await Bun.file(TOKENS).text())) {
   throw new Error("src/web/sw.js:1 offline recovery must embed the War Table tokens")
 }
-console.log(`War Table covers all ${MOVED.length} web stylesheets and shared parts. All ${contrastPairs} contrast pairs meet 4.5:1.`)
+console.log(`War Table covers all ${MOVED.length} web stylesheets, ${badges.length} badges and shared parts. All ${contrastPairs} contrast pairs meet 4.5:1.`)

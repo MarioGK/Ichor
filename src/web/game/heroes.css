@@ -828,7 +828,17 @@
   color: var(--dim);
 }
 
-/* --- Being Picker Filter Tabs --- */
+/* The portrait picker has three filters. Keep every label in view on a phone. */
+.gh-picker-tabs .gk-tab {
+  flex: 1 1 auto;
+  min-width: var(--tap);
+  padding-inline: var(--space-1);
+}
+
+.gh-picker-tabs .gk-tab > span {
+  white-space: normal;
+  text-wrap: balance;
+}
 
 @media (max-width: 520px) {
   .gh-stage-info {

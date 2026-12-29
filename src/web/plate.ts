@@ -5,12 +5,12 @@ export type PlateKind = "none" | "light" | "dark"
 export type Theme = "dark" | "light"
 export type Surface = "ground" | "plate" | "raise" | "dark" | "light"
 
-/** Theme grounds matching the CSS tokens in style.css. */
+/** Theme grounds matching the CSS tokens in design/tokens.css. */
 export const GROUNDS: Record<Theme, Record<"ground" | "plate" | "raise", RGB>> = {
   dark: {
     ground: [0, 0, 0],
-    plate: [10, 11, 14],
-    raise: [20, 22, 27],
+    plate: [12, 12, 14],
+    raise: [36, 36, 40],
   },
   light: {
     ground: [255, 255, 255],
@@ -19,8 +19,8 @@ export const GROUNDS: Record<Theme, Record<"ground" | "plate" | "raise", RGB>> =
   },
 }
 
-const LIGHT_PLATE: RGB = [238, 240, 244]
-const DARK_PLATE: RGB = [24, 27, 34]
+const LIGHT_PLATE: RGB = [250, 248, 246] // --text
+const DARK_PLATE: RGB = [22, 22, 24] // --plate-2
 
 const ALPHA_MIN = 24
 const OPAQUE_ALPHA = 230

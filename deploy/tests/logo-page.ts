@@ -4,7 +4,7 @@
  *   opaque-with-white-edge, opaque-with-dark-edge, opaque-coloured, wide wordmark and two-tone logos
  *   on dark and light grounds (including the chosen rail row `--raise`)
  * - static safety audit: no code under src/web/ puts a logo's content into the DOM
- * - history.tsx stays pure (no live.ts or ui.tsx imports)
+ * - History receives its picture from the caller
  * - SSR rendering of WorkspaceLogo, quest page crumb, and HistoryPage picture prop
  */
 import { readdirSync, readFileSync, statSync } from "node:fs"
@@ -56,6 +56,19 @@ const lightGrounds: [string, RGB][] = [
 ]
 
 // --- 1. Pure plate decision checks on both grounds ---
+
+// On the selected workspace, a charcoal logo needs a light backing. The same
+// file can stand on its own against the black background of unselected rows.
+{
+  const charcoal = centeredMark(76, 76, 76)
+  need(needsPlate(charcoal, W, H, GROUNDS.dark.ground) === "none", "Charcoal logo on OLED black needs no plate")
+  need(needsPlate(charcoal, W, H, GROUNDS.dark.raise) === "light", "Charcoal logo vanishes on the selected workspace")
+  const tokens = readFileSync(resolve(import.meta.dir, "../../src/web/design/tokens.css"), "utf8")
+  for (const [name, rgb] of Object.entries(GROUNDS.dark)) {
+    const hex = "#" + rgb.map(c => c.toString(16).padStart(2, "0")).join("")
+    need(tokens.includes(`--${name}: ${hex};`), `Logo measurement drifted from --${name}`)
+  }
+}
 
 // 1a. Black on transparent: needs light plate on dark, none on light.
 {
@@ -207,9 +220,19 @@ function walkFiles(dir: string): string[] {
 
     // Never inject raw HTML or SVG text into the DOM.
     need(!src.includes("dangerouslySetInnerHTML"), `${rel}: must not use dangerouslySetInnerHTML`)
-    need(!/\.\s*(?:innerHTML|outerHTML|insertAdjacentHTML)\b/.test(src), `${rel}: must not write raw HTML into DOM`)
+    // A board departure reads the departing SVG. Reading outerHTML does not
+    // insert HTML. Static previews parse only in a detached, inert template.
+    const markup = rel === "game/rich-document.ts"
+      ? src.replace(/const template = document\.implementation\.createHTMLDocument\(""\)\.createElement\("template"\)\s+template\.innerHTML = source\s*$/m, "")
+      : src
+    need(!/\.\s*(?:innerHTML|insertAdjacentHTML)\b|\.\s*outerHTML\s*(?:[+\-*/%&|^?]*=)(?!=)/.test(markup), `${rel}: must not write raw HTML into DOM`)
     need(!/\bDOMParser\b/.test(src), `${rel}: must not parse SVG/HTML with DOMParser`)
-    need(!/<(?:object|embed|iframe)\b/i.test(src), `${rel}: must not render <object>, <embed>, or <iframe>`)
+    // Only the sandboxed static report gets a frame. No source URL or
+    // permissions can ride along. rich-output.ts also exercises the sandbox.
+    const embeds = rel === "game/rich-output.tsx"
+      ? src.replace(/<iframe sandbox="" referrerPolicy="no-referrer" title="Static HTML preview" srcDoc=\{text\}\s+onLoad=\{\(\) => setLoaded\(text\)\} \/>/, "")
+      : src
+    need(!/<(?:object|embed|iframe)\b/i.test(embeds), `${rel}: must not embed an object or frame`)
 
     // Any fetch of /logo/ must strictly be a POST upload, never fetching logo bytes to inspect or inline.
     for (const m of src.matchAll(/fetch\s*\(/g)) {
@@ -230,9 +253,10 @@ function walkFiles(dir: string): string[] {
     need(!/className="face"[^>]*>[^<]*<(?:WorkspaceLogo|Tile)\b/.test(src), `${rel}: must not place logo inside .face`)
   }
 
-  // history.tsx must stay pure (no imports from live.ts or ui.tsx).
+  // History paginates through live.ts. Its logo still comes from the caller.
   const historySrc = readFileSync(join(webDir, "game/history.tsx"), "utf8")
-  need(!/from\s+["']\.\.\/(?:live|ui)\.tsx?["']/.test(historySrc), "src/web/game/history.tsx must not import live.ts or ui.tsx")
+    .replace('import { loadOlderQuests, useMoreQuests } from "../live.ts"', "")
+  need(!/from\s+["']\.\.\/(?:live|ui)\.tsx?["']/.test(historySrc), "History may only import pagination from live.ts and must receive its picture as a prop")
 
   // ui.tsx renders workspace logos strictly via <img>.
   const uiSrc = readFileSync(join(webDir, "ui.tsx"), "utf8")
@@ -292,7 +316,7 @@ function walkFiles(dir: string): string[] {
 
 if (findChromium()) {
   await verifyLogosInBrowser({ writeShots: false })
-  console.log("All logo-page checks passed (plate contrast decisions, DOM safety audit, history purity, SSR logo placement, and live Chromium verification across all views & reload).")
+  console.log("All logo-page checks passed (plate contrast decisions, DOM safety audit, History picture prop, SSR logo placement, and live Chromium verification across all views & reload).")
 } else {
-  console.log("All logo-page checks passed (plate contrast decisions, DOM safety audit, history purity, SSR logo placement; Chromium not installed so browser step skipped).")
+  console.log("All logo-page checks passed (plate contrast decisions, DOM safety audit, History picture prop, SSR logo placement; Chromium not installed so browser step skipped).")
 }

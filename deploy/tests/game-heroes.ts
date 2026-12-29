@@ -901,11 +901,28 @@ try {
       need(audit.smallButtons.length === 0, `${view} @ ${w}x${h} ${theme}: phone targets < 44px: ${audit.smallButtons.join(", ")}`)
       need(audit.firstFoldText > 40, `${view} @ ${w}x${h} ${theme}: page rendered empty`)
 
-      if (shotsDir && view !== "guest" && (w === 390 || w === 1440)) {
+      if (shotsDir && view !== "guest") {
         const { data } = await send<{ data: string }>("Page.captureScreenshot", { format: "png", fromSurface: true }, p.sessionId)
         const fname = `r2-${view}-${w}-${theme}.png`
         writeFileSync(join(shotsDir, fname), Buffer.from(data, "base64"))
         writeFileSync(join(shotsDir, `after-${view}-${w}-${theme}.png`), Buffer.from(data, "base64"))
+      }
+      if (view === "heroes" && w === 360) {
+        await p.evalJs(`document.querySelector(".gh-change-being").click()`)
+        for (let i = 0; i < 80; i++) {
+          if (await p.evalJs<number>(`document.querySelectorAll(".gh-picker-cell").length`) === BEING_IDS.length) break
+          await Bun.sleep(40)
+        }
+        const filters = await p.evalJs(`(() => {
+          const tabs = document.querySelector('[aria-label="Filter beings by kind"]')
+          return tabs?.scrollWidth <= tabs?.clientWidth + 1 && tabs.querySelectorAll("button").length === 3 &&
+            [...tabs.querySelectorAll("button")].every(button => {
+              const text = button.querySelector("span")
+              return button.offsetHeight >= 44 && button.offsetWidth >= 44 &&
+                text.scrollWidth <= text.clientWidth + 1 && text.scrollHeight <= text.clientHeight + 1
+            })
+        })()`)
+        need(filters, "Portrait filters must fit at 360px without clipping or sideways scrolling")
       }
       await p.close()
     }

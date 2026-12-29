@@ -15,14 +15,13 @@ const source = JSON.stringify(await bundle.outputs[0]!.text())
 
 await withPage(async page => {
   await page.setViewport({ width: 1216, height: 1000 })
-  const results = await page.eval<{ sameMask: number; masks: number; forms: number; states: number; angels: number; painted: number }>(`(async () => {
+  const results = await page.eval<{ sameMask: number; masks: number; forms: number; states: number; angels: number; painted: number; nativeFaces: number }>(`(async () => {
     const url = URL.createObjectURL(new Blob([${source}], { type: "text/javascript" }))
     const { loadAllBeings, loadBeingPack, beingSvg, checkRoleFrames, checkNativeFace } = await import(url)
     URL.revokeObjectURL(url)
     const specs = await loadAllBeings()
     const angels = await checkRoleFrames()
-    await checkNativeFace(beingSvg("sable"))
-    await checkNativeFace(beingSvg("trench"))
+    const nativeFaces = new Set()
     for (const theme of ["dark", "mono", "unlit"]) {
       const svg = beingSvg("sable", 5, "working", { theme, title: "A & B </title><script/>" })
       if (svg.includes("<script") || !svg.includes("A &amp; B &lt;/title>")) throw Error("Portrait title not escaped")
@@ -65,17 +64,23 @@ await withPage(async page => {
         const svg = beingSvg(spec, level)
         if (!svg.includes("crispEdges") || !svg.includes('viewBox="0 0 128 128"')) throw Error("Missing 128px art for " + spec.id)
         forms.add(paths(svg))
-        if (level === 5) add(svg)
+        if (level === 5) {
+          const pixels = await checkNativeFace(svg)
+          if (nativeFaces.has(pixels)) throw Error("Duplicate face for " + spec.id)
+          nativeFaces.add(pixels)
+          add(svg)
+        }
       }
       states += new Set(["resting", "working", "fighting", "won"].map(s => paths(beingSvg(spec, 1, s)))).size
     }
     await Promise.all([...document.images].map(img => img.decode()))
-    return { sameMask: outfits.size, masks: specs.length, forms: forms.size, states, angels, painted: painted.size }
+    return { sameMask: outfits.size, masks: specs.length, forms: forms.size, states, angels, painted: painted.size, nativeFaces: nativeFaces.size }
   })()`)
   if (process.env.ICHOR_WARDROBE_SHOT) await page.shot(process.env.ICHOR_WARDROBE_SHOT, { fullPage: true })
   console.log("Hero wardrobe", results)
   assert.equal(results.sameMask, 15)
   assert(results.masks >= 146)
+  assert.equal(results.nativeFaces, results.masks)
   assert.equal(results.forms, results.masks * 4)
   assert.equal(results.states, results.masks * 4)
   assert.equal(results.angels, 3)

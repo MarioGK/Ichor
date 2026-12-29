@@ -58,11 +58,11 @@ export function registerBeingPack(pack: BeingPack): void {
   }
 }
 
-/** Dynamically load a single 12-being pack chunk on demand. */
+/** Every reader of this pack shares its request and at most one network retry. */
 export async function loadBeingPack(packId: PackId): Promise<BeingPack> {
   let pending = LOADED_PACKS.get(packId)
   if (!pending) {
-    pending = (async () => {
+    const read = async (): Promise<BeingPack> => {
       switch (packId) {
         case "p1": { const m = await import("./packs/p1.ts"); registerBeingPack(m.PACK_P1); return m.PACK_P1 }
         case "p2": { const m = await import("./packs/p2.ts"); registerBeingPack(m.PACK_P2); return m.PACK_P2 }
@@ -79,7 +79,19 @@ export async function loadBeingPack(packId: PackId): Promise<BeingPack> {
         case "p13": { const m = await import("./packs/p13.ts"); registerBeingPack(m.PACK_P13); return m.PACK_P13 }
         case "p14": { const m = await import("./packs/p14.ts"); registerBeingPack(m.PACK_P14); return m.PACK_P14 }
       }
-    })()
+    }
+    pending = read().catch(async error => {
+      if (!(error instanceof TypeError) || typeof window === "undefined") throw error
+      await new Promise<void>(resume => {
+        if (navigator.onLine === false) window.addEventListener("online", () => resume(), { once: true })
+        else window.setTimeout(resume, 400)
+      })
+      return read()
+    }).catch(error => {
+      // A failed download must not keep every later view in the vacant mask.
+      LOADED_PACKS.delete(packId)
+      throw error
+    })
     LOADED_PACKS.set(packId, pending)
   }
   return pending
@@ -124,7 +136,9 @@ export async function loadBeings(inputs: readonly (string | number | BeingSpec)[
 
 /** Load all available packs (for full hero gallery / pickers when opened). */
 export async function loadAllBeings(packs: readonly PackId[] = BEING_PACKS): Promise<BeingSpec[]> {
-  await Promise.all(packs.map(loadBeingPack))
+  // A missing pack must not hide the rest of the picker. Keep the original
+  // order so saved IDs and the other Leaders' previews stay stable.
+  await Promise.allSettled(packs.map(loadBeingPack))
   const out: BeingSpec[] = []
   for (const p of packs) {
     for (const id of PACK_MANIFEST[p] ?? []) {

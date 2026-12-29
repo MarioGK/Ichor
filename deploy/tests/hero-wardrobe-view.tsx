@@ -19,6 +19,8 @@ export async function checkNativeFace(svg: string) {
   const pixels = ctx.getImageData(0, 0, 128, 128).data
   const colors = new Set(new Uint32Array(pixels.buffer))
   if (!colors.has(0) || colors.size < 10) throw Error("Blank or flattened portrait")
+  // Compare the decoded pixels, independent of metadata and PNG compression.
+  return canvas.toDataURL()
 }
 
 /** Exercise the internal task discriminator and the public Angel frame together.
