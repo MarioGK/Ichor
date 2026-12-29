@@ -42,14 +42,15 @@ function sameBranchConflict(rows: readonly t3.Listed[], id: string, branch: stri
       ("activeRunId" in other && other.activeRunId != null)))
 }
 
-async function inspect(s: Server, p: Project, id: string, branch: string, listed?: t3.Listed[], repo?: string, allowFailed = false) {
+async function inspect(s: Server, p: Project, id: string, branch: string, listed?: t3.Listed[], repo?: string, allowFailed = false, onSettled?: () => void) {
   const rows = listed ?? await readQuestInventory(s, p, "fresh", repo)
   if (!rows) return
   const byId = indexRows(rows)
   if (!byId) return
   const row = byId.get(id)
-  if (!row || row.parentThreadId || row.readOnly || row.movedTo != null || row.settled || ("branch" in row && row.branch !== branch) ||
-      sameBranchConflict(rows, id, branch)) return
+  if (!row || row.parentThreadId || row.readOnly || row.movedTo != null) return
+  if (row.settled) { onSettled?.(); return }
+  if (("branch" in row && row.branch !== branch) || sameBranchConflict(rows, id, branch)) return
   const rowReady = statusOk(row.status, allowFailed) && t3.endedWorker(row) && !t3.pendingTurn(row) &&
     !("activeRunId" in row && row.activeRunId != null)
   if (!rowReady) {
@@ -66,7 +67,9 @@ async function inspect(s: Server, p: Project, id: string, branch: string, listed
   if (!info.ok) return
   const shown = info.thread
   if (shown.threadId !== id || shown.parentThreadId || shown.projectId !== row.projectId || shown.title !== row.title ||
-      shown.branch !== branch || shown.settled || !statusOk(shown.status, allowFailed) ||
+      shown.branch !== branch || shown.readOnly || shown.movedTo != null) return
+  if (shown.settled) { onSettled?.(); return }
+  if (!statusOk(shown.status, allowFailed) ||
       shown.activeRunId !== null || !t3.endedWorker(shown) || t3.pendingTurn(shown) ||
       (shown.createdAt && row.createdAt && shown.createdAt !== row.createdAt)) return
   const matchesShown = (r: t3.Listed) =>
@@ -96,7 +99,7 @@ async function inspect(s: Server, p: Project, id: string, branch: string, listed
   return { row: freshRow, rows: freshRows, byId: freshById }
 }
 
-async function release(questId: string, id: string, initial: StoreThreads, snapshotNow: () => StoreThreads, p: Project, s: Server, listed?: t3.Listed[], repo?: string) {
+async function release(questId: string, id: string, initial: StoreThreads, snapshotNow: () => StoreThreads, p: Project, s: Server, listed?: t3.Listed[], repo?: string, onAlreadySettled?: (server: string, thread: string, ended: number) => void) {
   const lifecycle = { questId }
   const proof = initial.completions.get(id)!
   const claim = initial.claims.get(id)!
@@ -116,7 +119,7 @@ async function release(questId: string, id: string, initial: StoreThreads, snaps
   }
   await withQuestThread(s.id, id, async () => {
     if (!current(snapshotNow())) return
-    const before = await inspect(s, p, id, proof.branch, listed, resolvedRepo, allowsFailedStatus(proof.receipt))
+    const before = await inspect(s, p, id, proof.branch, listed, resolvedRepo, allowsFailedStatus(proof.receipt), () => onAlreadySettled?.(s.id, id, proof.ended))
     if (!before) return
     const valid = (view: NonNullable<typeof before>) => {
       const snapshot = snapshotNow()
@@ -133,7 +136,11 @@ async function release(questId: string, id: string, initial: StoreThreads, snaps
   })
 }
 
-export async function settleFinishedQuestThreads(questId: string, snapshotNow = questSnapshot(questId)): Promise<void> {
+export async function settleFinishedQuestThreads(
+  questId: string,
+  snapshotNow = questSnapshot(questId),
+  onAlreadySettled?: (server: string, thread: string, ended: number) => void,
+): Promise<void> {
   const q = get("quest", questId)
   const p = q && get("project", q.project)
   if (!enabled() || !p || p.archived) return
@@ -164,10 +171,15 @@ export async function settleFinishedQuestThreads(questId: string, snapshotNow = 
       }
       return inventories.get(invKey)
     }
+    const uniqueTargets = new Map<string, { server: Server; repo?: string }>()
     for (const { server, repo } of members) {
+      const invKey = `${server.id}\0${repo ? repoTarget(p, repo).id : p.id}`
+      if (!uniqueTargets.has(invKey)) uniqueTargets.set(invKey, { server, repo })
+    }
+    await poolLimit([...uniqueTargets.values()], 4, async ({ server, repo }) => {
       if (!enabled()) return
       await loadInventory(server, repo)
-    }
+    })
     await poolLimit(members, 4, async ({ id, server, repo }) => {
       try {
         if (!enabled()) return
@@ -184,8 +196,15 @@ export async function settleFinishedQuestThreads(questId: string, snapshotNow = 
             }
           }
         }
-        if (!listed?.some(row => row?.threadId === id && !row.settled)) return
-        await release(questId, id, initial, snapshotNow, p, server, listed, resolvedRepo)
+        const match = listed?.find(row => row?.threadId === id)
+        if (!match) return
+        if (match.settled) {
+          if (!match.parentThreadId && !match.readOnly && match.movedTo == null) {
+            onAlreadySettled?.(server.id, id, initial.completions.get(id)!.ended)
+          }
+          return
+        }
+        await release(questId, id, initial, snapshotNow, p, server, listed, resolvedRepo, onAlreadySettled)
       } catch (e) { console.warn("Could not verify finished quest thread", questId, server.id, id, hide(String(e)).slice(0, 200)) }
     })
   })

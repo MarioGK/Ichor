@@ -31,7 +31,7 @@ import { pickScheduleModel, preferredRoutineFlash } from "./schedule-model.ts"
 import { positiveCatalogServers } from "./task-routing-match.ts"
 import { allowed, crowd, place, room } from "./servers.ts"
 import { recoverQuestThreads } from "./thread-pending.ts"
-import { all, confirmWrite, get, manualOnly, newId, remove, save } from "./store.ts"
+import { all, automationPaused, confirmWrite, get, manualOnly, newId, remove, save } from "./store.ts"
 import {
   careLine,
   existingSuggestions,
@@ -860,7 +860,8 @@ export function careNow(p: Project, kind: Care): Routine {
 
 /** Picks up routines that were still running when Ichor stopped. Scheduling itself lives in src/schedules.ts. */
 export function care(): void {
-  if (!manualOnly) void recoverQuestThreads().catch(e => console.error("Quest thread recovery failed", e))
+  const recoveryEnabled = () => !automationPaused && !manualOnly && !!get("schedule", "threads")?.on
+  if (recoveryEnabled()) void recoverQuestThreads(undefined, recoveryEnabled).catch(e => console.error("Quest thread recovery failed", e))
   for (const r of all("routine").filter(r => r.state === "running")) {
     if (manualOnly && !r.manual && r.kind !== "fresh") continue
     if (r.project && get("project", r.project)?.archived) {

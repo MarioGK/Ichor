@@ -75,17 +75,26 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
     cancel(id)
     enqueue(id)
   }
+  const observedSettled = new Map<string, number>()
+  const hostKeyOf = (server: string) => {
+    const s = get("server", server) ?? servers.get(server)
+    return s ? s.ssh ?? "@local" : server
+  }
+  const threadKeyOf = (server: string, thread: string) => hostKeyOf(server) + "\0" + thread
+  const clearObservedThread = (thread: string) => {
+    const suffix = "\0" + thread
+    for (const k of observedSettled.keys()) if (k.endsWith(suffix)) observedSettled.delete(k)
+  }
   // A successful receipt needs no more probes unless a newer completion ended
   // after that receipt (reused repair thread). A worker lock, a running
   // descendant or a delayed T3 completion may have no store event of its own.
   function retryNeeded(questId: string, snap: StoreThreads) {
     const keep = new Set(get("schedule", "threads")?.keep)
     const settledAt = new Map<string, number>()
-    const key = (server: string, thread: string) => (servers.get(server)?.ssh ?? server) + "\0" + thread
     for (const r of routines.values()) if (r.kind === "threads" && r.state !== "undone") {
       const at = r.ended ?? r.at
       for (const item of r.threads ?? []) {
-        const identity = key(item.server, item.thread)
+        const identity = threadKeyOf(item.server, item.thread)
         const prev = settledAt.get(identity)
         if (prev === undefined || at > prev) settledAt.set(identity, at)
       }
@@ -93,8 +102,10 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
     for (const [id, proof] of snap.completions) {
       const claim = snap.claims.get(id)
       if (claim?.quest === questId && claim.server && available(get("server", claim.server)) &&
-          !keep.has(id) && !snap.blocked.has(id) && !snap.activeRunIds.has(id) &&
-          (settledAt.get(key(claim.server, id)) ?? -1) < proof.ended) return true
+          !keep.has(id) && !snap.blocked.has(id) && !snap.activeRunIds.has(id)) {
+        const idKey = threadKeyOf(claim.server, id)
+        if (Math.max(settledAt.get(idKey) ?? -1, observedSettled.get(idKey) ?? -1) < proof.ended) return true
+      }
     }
     return false
   }
@@ -214,7 +225,11 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
       waiting.delete(id)
       active.add(id)
       const snapshot = questSnapshot(id)
-      void settleFinishedQuestThreads(id, snapshot).catch(e => {
+      void settleFinishedQuestThreads(id, snapshot, (server, thread, ended) => {
+        const idKey = threadKeyOf(server, thread)
+        const prev = observedSettled.get(idKey)
+        if (prev === undefined || ended > prev) observedSettled.set(idKey, ended)
+      }).catch(e => {
         console.error("Quest thread cleanup", id, e)
       }).then(() => {
         if (stopped || waiting.has(id) || !enabled || !retryNeeded(id, snapshot())) return
@@ -249,6 +264,7 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
       if (q && (open(q) || pending(q))) changed(q.id)
     }
     if (thread) {
+      clearObservedThread(thread)
       for (const id of owners.get(thread) ?? []) wake(tasks.get(id)!.quest)
       for (const qid of questThreads.get(thread) ?? []) wake(qid)
     }
@@ -405,6 +421,8 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
         servers.set(id, c.doc)
         if (available(c.doc) && (!available(was) || (was?.agent?.connected === false && c.doc.agent?.connected) ||
             (was && !was.load && c.doc.load?.online))) {
+          const prefix = (c.doc.ssh ?? "@local") + "\0"
+          for (const k of observedSettled.keys()) if (k.startsWith(prefix)) observedSettled.delete(k)
           receipts.resume(id)
           returned(id)
           for (const alias of servers.values()) if (alias.id !== id && alias.ssh === c.doc.ssh) returned(alias.id)
@@ -413,7 +431,10 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
     } else if (c.kind === "schedule" && id === "threads") {
       const was = enabled
       enabled = "doc" in c && c.doc.on
-      if (was !== enabled) receipts.resume()
+      if (was !== enabled) {
+        observedSettled.clear()
+        receipts.resume()
+      }
       const prevKeep = keepIds
       keepIds = new Set("doc" in c ? c.doc.keep ?? [] : [])
       for (const tid of prevKeep) if (!keepIds.has(tid)) affected(tid)

@@ -7,7 +7,7 @@ const delays = [2_000, 5_000, 15_000, 30_000, 60_000, 120_000]
  * intents, even when a later listing already omits the settled thread. */
 export function settlementRecovery(reopened: (thread: string) => void) {
   let timer: ReturnType<typeof setTimeout> | undefined
-  let stopped = false, running = false, attempt = 0
+  let stopped = false, running = false, attempt = 0, pendingAdded = false
   const enabled = () => !stopped && !automationPaused && !manualOnly && !!get("schedule", "threads")?.on
   const needed = (worker?: string) => enabled() && all("routine").some(r => r.lifecyclePending?.some(item => {
     if (worker && item.server !== worker) return false
@@ -35,6 +35,10 @@ export function settlementRecovery(reopened: (thread: string) => void) {
       console.error("Quest thread confirmation", error)
     } finally {
       running = false
+      if (pendingAdded) {
+        pendingAdded = false
+        attempt = 0
+      }
       schedule()
     }
   }
@@ -42,7 +46,11 @@ export function settlementRecovery(reopened: (thread: string) => void) {
     // A new intent normally disappears before the first timeout. Coalesce
     // a whole burst and keep the backoff when only part of it is confirmed.
     changed(added: boolean) {
-      if (running || (timer && attempt <= 1 && added)) return
+      if (running) {
+        if (added) pendingAdded = true
+        return
+      }
+      if (timer && attempt <= 1 && added) return
       if (!added && !needed()) { cancel(); attempt = 0; return }
       if (added && attempt > 1) { cancel(); attempt = 0 }
       schedule()

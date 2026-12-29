@@ -128,8 +128,12 @@ export async function recoverQuestThreads(reopened?: (thread: string) => void, e
     for (let job; (job = jobs.pop());) {
       const { id, item } = job
       if (!enabled()) return
-      const state = await withQuestThread(item.server, item.thread, async () => enabled() ? resolveIntent(id, item) : undefined)
-      if (state === "open") reopened?.(item.thread)
+      try {
+        const state = await withQuestThread(item.server, item.thread, async () => enabled() ? resolveIntent(id, item) : undefined)
+        if (state === "open") reopened?.(item.thread)
+      } catch (e) {
+        console.warn("Could not recover quest thread intent", item.server, item.thread, e instanceof Error ? e.message : String(e))
+      }
     }
   }))
 }
@@ -257,11 +261,15 @@ async function prepareLocked(id: string, item: Item, unlock: () => void) {
 
 async function settleKept(id: string, item: Item): Promise<{ ok: true } | { ok: false; why?: string; unsure: boolean }> {
   const res = await t3.settle({ server: item.server, thread: item.thread })
-  const state = res.ok ? "settled" : await ask(item)
+  const state = res.ok && !res.gone ? "settled" : await ask(item)
   if (state === "settled") {
     confirm(id, item)
+    await confirmWrite("routine", id)
     return { ok: true }
   }
-  if (state === "open") forget(id, item)
+  if (state === "open") {
+    forget(id, item)
+    await confirmWrite("routine", id)
+  }
   return { ok: false, why: res.ok ? undefined : res.why, unsure: state === "unknown" }
 }
