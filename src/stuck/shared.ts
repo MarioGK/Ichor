@@ -254,15 +254,15 @@ export function slowWakeSummaryText(q: Pick<Quest, "n" | "title" | "short">, c: 
   const line1 = c.what === "twice"
     ? `Quest ${q.n} "${title}" (${step}) stopped twice without a result.`
     : `Quest ${q.n} "${title}" (${step}) takes long.`
-  const decisions = mustAsk
+  const decisions = c.what === "slow" && c.step === "prepare"
+    ? 'Only "wait" is allowed. The scheduler handles preparation.'
+    : mustAsk
     ? 'Only "ask" is allowed.'
     : c.what === "twice"
       ? (c.step === "task"
           ? 'Possible: wait, repair, smaller, model, ask ("wait" lets it go on as usual and says why in one line).'
           : 'Possible: wait, repair, model, ask ("wait" lets it go on as usual and says why in one line).')
-      : c.step === "prepare"
-        ? 'Possible: wait, ask ("wait" means let it go on and say why in one line).'
-        : 'Possible: wait, repair, model, ask ("wait" means let it go on and say why in one line).'
+      : 'Possible: wait, repair, model, ask ("wait" means let it go on and say why in one line).'
   const line2 = `Files: ${folderPath} — read 00-start.md first. ${decisions}`
   return `${line1}\n${line2}`
 }

@@ -226,7 +226,7 @@ export async function buildWakeFiles(
           )
         }
       } else if (hCase.step === "prepare") {
-        nowParts.push("", "No agent is running right now (preparing step). Only wait or ask are possible.")
+        nowParts.push("", "Preparation is automatic. Wait for the scheduler.")
       } else {
         nowParts.push("", "## Signs of life", "- Unreadable (no active run found).")
       }
@@ -413,15 +413,15 @@ export async function buildWakeFiles(
         `- Step: ${stepLabel(q, hCase)}`,
         hCase.what === "twice" ? `- Summary: ${hCase.line}` : `- Timing: ${hCase.line}`,
         `- Rounds: ${q.round}`,
-        ...(q.help?.mustAsk
+        ...(hCase.what === "slow" && hCase.step === "prepare"
+          ? ['- Only wait. The scheduler handles preparation.']
+          : q.help?.mustAsk
           ? ['- LIMIT REACHED: Only "ask" is allowed in this turn.']
           : hCase.what === "twice"
             ? (hCase.step === "task"
                 ? ['- Allowed decisions: wait, repair, smaller, model, ask ("wait" lets it go on as usual and says why in one line).']
                 : ['- Allowed decisions: wait, repair, model, ask ("wait" lets it go on as usual and says why in one line; "smaller" is only for a task).'])
-            : hCase.step === "prepare"
-              ? ['- Allowed decisions: wait, ask ("wait" lets it go on and says why in one line; "repair", "model" and "smaller" are not possible here).']
-              : ['- Allowed decisions: wait, repair, model, ask ("wait" lets it go on and says why in one line; "smaller" is not possible here).']),
+            : ['- Allowed decisions: wait, repair, model, ask ("wait" lets it go on and says why in one line; "smaller" is not possible here).']),
       ]
     : [
         `- Note: ${noteId}`,

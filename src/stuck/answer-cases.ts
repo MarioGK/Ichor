@@ -24,6 +24,7 @@ import {
   type RawFix,
 } from "./shared.ts"
 import { executeTwiceSmaller } from "./slow.ts"
+import { preparationWait } from "./preparation.ts"
 import { dropQuestCase } from "./tick.ts"
 
 export function applySlowCaseAnswer(
@@ -49,12 +50,16 @@ export function applySlowCaseAnswer(
   }
   const fixText = hide(clean(fix.text, 10_000))
   const wakeN = m.wake!.n
+  // Retire a pre-deployment wake even if its late answer tries to ask the owner.
+  if (hCase.step === "prepare" && (action === "ask" || action === "wait")) {
+    return preparationWait(q, hCase) ? { ok: true } : { ok: false, why: "Preparation is no longer waiting." }
+  }
   if (action === "ichor") return askIchorFault(p, q, wakeN, m.id, fixText, hCase)
   if (q.help!.mustAsk && action !== "ask") {
     return { ok: false, why: 'Restart limit reached; only "ask" is allowed.' }
   }
   if (hCase.step === "prepare" && (action === "repair" || action === "model")) {
-    return { ok: false, why: 'Prepare has no agent; only "wait" or "ask" is allowed.' }
+    return { ok: false, why: 'Preparation has no worker to restart. Leave it with the scheduler.' }
   }
 
   // 1. wait: nothing changes; ONE line in owner's chat (<=200 chars); after/minutes ignored; does not count as a try.

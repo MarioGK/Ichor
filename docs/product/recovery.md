@@ -238,6 +238,8 @@ The [repair coordinator](../../src/stuck/root-repair.ts) links matching incident
 
 ## Work appears stationary
 
+When work is waiting between steps, there may be no agent running. Ichor [records a slow preparation](../../src/stuck/preparation.ts) once for that interval and keeps scheduling work. It sends no model request, Inbox card or alert. A delayed reply from an earlier check cannot turn that wait into an owner decision. Pauses, approvals and checks on the combined work still apply. See the [preparation and restart tests](../../deploy/tests/prepare-recovery.ts).
+
 | Observation | Check first |
 | --- | --- |
 | Waiting for another quest | Read the named dependency and check whether it has delivered or stopped. |

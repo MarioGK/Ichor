@@ -1,6 +1,7 @@
 /**
  * Slow-step and silent-end watching, plus asynchronous execution of pending slow-case decisions.
  */
+import { preparationWait } from "./preparation.ts"
 import { technicalRecovery } from "./technical.ts"
 import { recoverProvider } from "../engine/provider-recovery.ts"
 import { reopenQuest, tasksOf, type Kept, type KeptTask } from "../quests.ts"
@@ -371,6 +372,7 @@ export function slowWatchTick(
     }
     if (q.help.state === "asked" && q.help.question && technicalRecovery(q, q.help.question)) continue
     if (q.help.state === "looking") {
+      if (preparationWait(q, hCase)) continue
       const id = wakeNoteId(q.id, q.help.n)
       const note = get("message", id)
       if (!note) {
@@ -425,6 +427,7 @@ export function slowWatchTick(
       line: limitWords(picked),
       fromHistory: picked.fromHistory,
     }
+    if (preparationWait(cur, hCase)) continue
     const nextHelp = onQuestCase(cur, hCase)
     const nextLooked = [...(cur.looked ?? []), picked.key].slice(-50)
     // Save help.case and looked in the SAME write so a restart never wakes twice for this case.
