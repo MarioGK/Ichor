@@ -34,7 +34,7 @@ export type Server = {
   /** The small Ichor agent running on this machine. */
   agent?: { metrics?: import("./agents/machine-metrics.ts").MachineMetrics; joined: number; connected?: boolean; seen?: number; version?: string; only?: boolean; revoked?: true; why?: string }
 }
-export type Load = { at: number; online: boolean; cores: number; /** Cores that really work now. */ load1: number; freeGb: number; totalGb: number; diskGb?: number; turns?: number; error?: string }
+export type Load = { at: number; online: boolean; cores: number; /** Cores that really work now. */ load1: number; freeGb: number; totalGb: number; diskGb?: number; turns?: number; error?: string; proofHoldUntil?: number }
 
 export type Tier = "god" | "leader" | "party" | "judge" | "helper"
 /** One card of "Teach": a model, or the families to take the best of, what it is for in the owner's words, and examples. */

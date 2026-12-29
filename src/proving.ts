@@ -20,6 +20,7 @@ import { proofCachePrefix, proofShell } from "./proof-shell.ts"
 import { orderProofs } from "./proof-order.ts"
 import { worker } from "./server-role.ts"
 import { hide } from "./secret.ts"
+import { pressured, PRESSURE_WAIT } from "./proof-pressure.ts"
 import { compilerFits } from "./compiler-capacity.ts"
 import { buildBudget, buildScope, plannedBuild, startupLock, type Build } from "./proof-build.ts"
 import { measured } from "./startup-memory.ts"
@@ -101,8 +102,9 @@ function repoId(projectId: string): string {
 const GIT_AUTH = /permission denied|authentication failed|could not read username|repository not found/i
 
 // The commands running side by side on a server, bounded by perServer(id).
-type CompilerHold = { started: number; freeGb: number; totalGb: number; build: Build; cpus: number }
-type ServerSlot = { active: number; compiling: Set<CompilerHold>; queue: ProofQueue<CompilerHold> }
+type CompilerHold = { started: number; freeGb: number; totalGb: number; build: Build; cpus: number; candidate?: string }
+type BuildAdmission = CompilerHold | "pressure"
+type ServerSlot = { active: number; compiling: Set<CompilerHold>; queue: ProofQueue<BuildAdmission> }
 const serverSlots = new Map<string, ServerSlot>()
 
 /** Rented machines with <= 12 GB (or unmeasured memory) serialize independent TypeScript compiler runs to avoid OOM kills. */
@@ -115,7 +117,7 @@ function isSmallRented(s: Server | undefined): boolean {
 /** Whether a rented machine can run one command more than its base slots, without oversubscribing past cores or running short of memory. */
 export function roomForMore(s: Server | undefined, active: number): boolean {
   const l = s?.load
-  return !!s?.rented && !!l?.online && active < l.cores && l.load1 < l.cores * 0.75 && l.freeGb > 2.5
+  return !!s?.rented && !!l?.online && !pressured(l) && active < l.cores && l.load1 < l.cores * 0.75 && l.freeGb > 2.5
 }
 /** One more every two seconds, so that the next look already sees what the last one costs. */
 let looking: ReturnType<typeof setInterval> | undefined
@@ -130,20 +132,24 @@ function lookForRoom() {
 }
 
 /** No await between reading the worker, charging it and waking the caller. */
-function reserveCompiler(id: string, slot: ServerSlot, build: Build): CompilerHold | undefined {
+function reserveCompiler(id: string, slot: ServerSlot, build: Build, candidate?: string): BuildAdmission | undefined {
   const server = get("server", id)
+  // A fresh pressure report can arrive after placement or while queued.
+  // Give the workshop back so another eligible worker can take the check.
+  if (pressured(server?.load)) return "pressure"
   if (!server?.load || (slot.compiling.size > 0 && isSmallRented(server))) return
   const headroom = compilerHeadroom(server)
   if (headroom === undefined) return
   const started = Date.now(), { load } = server
-  const budget = buildBudget(load, !!server.rented)
   const active = Array.from(slot.compiling)
   if (build === "bryta-startup" && active.some(h => h.build === build)) return
-  if (slot.compiling.size >= budget.concurrent &&
-      (build !== "independent" || active.some(h => h.build !== "independent"))) return
+  if (candidate && active.some(h => h.candidate === candidate)) return
+  const independent = build === "independent" && active.every(h => h.build === "independent")
+  const budget = buildBudget(load, !!server.rented, independent)
+  if (active.length >= budget.concurrent) return
   const settled = active.filter(h => h.totalGb === load.totalGb && measured(id, load, h.started, started))
   if (!compilerFits(headroom, load.freeGb, slot.compiling.size, settled.map(h => h.freeGb))) return
-  const hold = { started, freeGb: load.freeGb, totalGb: load.totalGb, build, cpus: budget.cpus }
+  const hold = { started, freeGb: load.freeGb, totalGb: load.totalGb, build, cpus: budget.cpus, candidate }
   slot.compiling.add(hold)
   return hold
 }
@@ -173,12 +179,12 @@ function drainServerSlot(id: string, slot: ServerSlot) {
   syncQueue(id, slot)
 }
 
-async function withServerSlot(id: string, fn: (hold?: CompilerHold) => Promise<RunResult>, free: boolean, build?: Build): Promise<RunResult> {
+async function withServerSlot(id: string, fn: (hold?: CompilerHold) => Promise<RunResult>, free: boolean, build?: Build, candidate?: string): Promise<RunResult> {
   if (free && !build) return await fn()
-  const slot: ServerSlot = serverSlots.get(id) ?? { active: 0, compiling: new Set(), queue: new ProofQueue<CompilerHold>() }
+  const slot: ServerSlot = serverSlots.get(id) ?? { active: 0, compiling: new Set(), queue: new ProofQueue<BuildAdmission>() }
   serverSlots.set(id, slot)
-  let hold: CompilerHold | undefined
-  const reserve = build && (() => reserveCompiler(id, slot, build))
+  let hold: BuildAdmission | undefined
+  const reserve = build && (() => reserveCompiler(id, slot, build, candidate))
   if (!slot.queue.length && slot.active < perServer(id) && (!reserve || (hold = reserve()))) {
     slot.active++
   } else {
@@ -200,10 +206,11 @@ async function withServerSlot(id: string, fn: (hold?: CompilerHold) => Promise<R
     if (!admitted) return { wait: WAIT_SHOP, cause: "room" }
   }
   try {
+    if (hold === "pressure") return { wait: PRESSURE_WAIT, cause: "room" }
     return await fn(hold)
   } finally {
     slot.active--
-    if (hold) slot.compiling.delete(hold)
+    if (hold && hold !== "pressure") slot.compiling.delete(hold)
     drainServerSlot(id, slot)
   }
 }
@@ -1153,14 +1160,16 @@ async function executeRun(
   // Explicit standalone runners have no fleet telemetry. Every held workshop
   // and every independent compiler shares the registered worker's budget.
   const build = spec.coverage ? "independent" : server.load || get("server", server.id) ? plannedBuild(spec.cmd) : undefined
+  const target = repoTarget(p, repo)
+  const candidate = build === "dotnet" || build === "bryta-startup"
+    ? sha256(JSON.stringify([target.id, spec.checkout])) : undefined
   return withServerSlot(server.id, async hold => {
-    const target = repoTarget(p, repo)
     const env: Record<string, string> = {
       ID: repoId(target.id),
       ROLE: spec.role,
       COMPARISON_MAIN: spec.comparisonMain ?? "",
       MAIN_BRANCH: target.branch,
-      ...((hold?.build === "dotnet" || hold?.build === "bryta-startup") && { ICHOR_BUILD_CPUS: String(hold.cpus) }),
+      ...(hold?.candidate && { ICHOR_BUILD_CPUS: String(hold.cpus), ICHOR_DOTNET_CANDIDATE: hold.candidate }),
       ...(hold?.build === "bryta-startup" && { ICHOR_BRYTA_STARTUP: "1" }),
       ...(spec.coverage && { COVERAGE: spec.coverage, EXPECTED_TREE: spec.tree, FILES: "", NODE_OPTIONS: "--max-old-space-size=4096" }),
       CHECKOUT: spec.checkout,
@@ -1186,7 +1195,7 @@ async function executeRun(
     if (spec.afterAttempt && (!r.ok || ("lost" in r && r.lost) || afterTree(r.out, spec.key, spec.checkout) !== spec.tree))
       return { wait: "Waiting for the worker's post-release result.", cause: "room" }
     return parseAnswer(server, p, spec, r)
-  }, job === "light", build)
+  }, job === "light", build, candidate)
 }
 
 async function parseAnswer(server: Server, p: Project, spec: RunSpec, r: Awaited<ReturnType<typeof run>>): Promise<RunResult> {

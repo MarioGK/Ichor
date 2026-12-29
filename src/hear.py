@@ -159,6 +159,20 @@ def knock():
         time.sleep(4)
 
 
+def stalls(resource, group):
+    # PSI is optional on older kernels and in restricted containers.
+    try:
+        with open("/proc/pressure/" + resource) as f:
+            for line in f:
+                if line.startswith(group + " avg10="):
+                    n = float(line.split()[1].split("=")[1])
+                    if 0 <= n <= 100:
+                        return n
+    except (OSError, ValueError, IndexError):
+        pass
+    return 0
+
+
 def load(before, clock):
     # The controller sent its timestamp before this helper received it.
     # Add only elapsed monotonic time here. Transit can age a reading, never
@@ -175,7 +189,8 @@ def load(before, clock):
                 mem[k] = int(v.split()[0])
     disk = os.statvfs(os.path.expanduser("~"))
     now = ticks()
-    out({"load": {"sampledAt": sampled_at, "average": average, "cores": len(os.sched_getaffinity(0)), "ticks": [*before, *now], "free": mem["MemAvailable"], "total": mem["MemTotal"], "disk": disk.f_bavail * disk.f_frsize // 1024, "t3": t3["up"]}})
+    out({"load": {"memoryFull": stalls("memory", "full"), "cpuSome": stalls("cpu", "some"),
+                  "sampledAt": sampled_at, "average": average, "cores": len(os.sched_getaffinity(0)), "ticks": [*before, *now], "free": mem["MemAvailable"], "total": mem["MemTotal"], "disk": disk.f_bavail * disk.f_frsize // 1024, "t3": t3["up"]}})
     return now
 
 

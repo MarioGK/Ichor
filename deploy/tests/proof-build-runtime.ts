@@ -24,6 +24,7 @@ assert.deepEqual(buildBudget(load, true), { concurrent: 1, cpus: 4 })
 assert.deepEqual(buildBudget(load, false), { concurrent: 1, cpus: 3 })
 assert.deepEqual(buildBudget({ ...load, load1: 20 }, false), { concurrent: 1, cpus: 1 })
 assert.deepEqual(buildBudget({ ...load, cores: 56, load1: 51 }, false), { concurrent: 1, cpus: 5 })
+assert.deepEqual(buildBudget({ ...load, cores: 56, load1: 55 }, false), { concurrent: 1, cpus: 1 })
 
 const dir = mkdtempSync(join(tmpdir(), "proof-build-runtime-"))
 try {
@@ -54,5 +55,12 @@ exec "$@"`, { mode: 0o755 })
   assert.equal(shell(held + attempt), "@busy")
   assert.equal(shell(held + attempt, { ICHOR_BRYTA_STARTUP: "" }), "started")
   assert.equal(shell(attempt), "started")
+  // The previous controller is gone, but its worker still has the file open.
+  const candidate = { root: dir, ICHOR_DOTNET_CANDIDATE: "a".repeat(64), ICHOR_BRYTA_STARTUP: "" }
+  const prior = 'mkdir -p "$root/done"; exec 8>"$root/done/dotnet-' + candidate.ICHOR_DOTNET_CANDIDATE + '.lock"; flock -n 8\n'
+  assert.equal(shell(prior + attempt, candidate), "@busy")
+  assert.equal(shell(prior + attempt, { ...candidate, ICHOR_DOTNET_CANDIDATE: "b".repeat(64) }), "started")
+  assert.equal(shell(attempt, candidate), "started")
+  console.log("A surviving .NET checkout deferred its own candidate, allowed another revision and released the lock.")
   console.log("Verified build detection, explicit CPU ceilings, literal shell arguments, fallback, fixed-port lock and release.")
 } finally { rmSync(dir, { recursive: true, force: true }) }

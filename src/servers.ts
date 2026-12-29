@@ -14,6 +14,7 @@ import { uncoveredWorkers } from "./worker-demand.ts"
 import { privateTable } from "./private-store.ts"
 import { all, get, home, show } from "./store.ts"
 import type { Load, Project, Run, Server, WaitCause } from "./types.ts"
+import { holdBuilds, pressured, type Stalls } from "./proof-pressure.ts"
 import { measured, observe, usable } from "./startup-memory.ts"
 import { AGENT_GB, memoryHeadroom } from "./agent-memory.ts"
 import { illWait, isIll, shuns } from "./ill.ts"
@@ -171,6 +172,8 @@ const MEASURE = `cpu() { awk '/^cpu /{t=0; for (i=2;i<=9;i++) t+=$i; print t-$5-
 a=$(cpu); sleep 1; b=$(cpu)
 echo "@load $(cut -d' ' -f1 /proc/loadavg) $(nproc) $a $b"
 awk '/^MemTotal/{t=$2} /^MemAvailable/{a=$2} END{print "@mem", a, t}' /proc/meminfo
+awk '/^full avg10=/{print "@memoryFull", substr($2,7)}' /proc/pressure/memory 2>/dev/null || true
+awk '/^some avg10=/{print "@cpuSome", substr($2,7)}' /proc/pressure/cpu 2>/dev/null || true
 echo "@disk $(df -Pk "$HOME" | awk 'NR==2{print $4}')"
 echo "@t3 $(curl -s -m 3 -o /dev/null -w '%{http_code}' http://127.0.0.1:3773/)"`
 
@@ -195,15 +198,24 @@ async function measure(s: Server): Promise<Load | undefined> {
   const [average, cores, ...ticks] = line("load"), [free, total] = line("mem"), [disk] = line("disk"), [t3] = line("t3")
   if (!r.ok || !Number(cores) || !free || !total || !disk || !average || !(Number(average) >= 0)) return { at, online: false, cores: 0, load1: 0, freeGb: 0, totalGb: 0, error: r.err || "The server does not answer." }
   const load: Load = { at, online: true, cores: Number(cores), load1: busyCores(Number(cores), Number(average), ticks.map(Number), s.load?.online ? s.load.load1 : undefined), freeGb: Number(free) / 1048576, totalGb: Number(total) / 1048576, diskGb: disk ? Number(disk) / 1048576 : undefined }
+  holdBuilds(load, { memoryFull: Number(line("memoryFull")[0]), cpuSome: Number(line("cpuSome")[0]) }, s.load)
   return t3 && t3 !== "000" ? load : { ...load, online: false, error: "T3 Code does not run there." }
 }
 
+// Cached readings help locate existing work. They cannot account for a
+// build still running on the worker after a controller restart.
+const restored = new WeakSet<Load>()
 const loadCache = privateTable<{ load: Load }>("server_loads")
 const loadCachedAt = new Map<string, number>()
 function keepLoad(id: string, load: Load) {
   if (!load.online) return
+  const before = get("server", id)?.load
+  if (pressured(load) !== pressured(before)) {
+    console.info("Worker proof pressure", id, pressured(load) ? "waiting" : "clear",
+      Math.round(load.load1), "of", load.cores, "cores busy,", load.freeGb.toFixed(1), "GiB available")
+  }
   const now = Date.now()
-  if (now - (loadCachedAt.get(id) ?? 0) < 10_000) return
+  if (pressured(load) === pressured(before) && now - (loadCachedAt.get(id) ?? 0) < 10_000) return
   loadCachedAt.set(id, now)
   loadCache.set(id, { load })
 }
@@ -213,12 +225,16 @@ export function restoreLoads(now = Date.now()) {
   for (const s of all("server")) {
     if (!s.on || s.load) continue
     const saved = loadCache.get(s.id)?.load
-    if (saved && usable(saved, now)) show("server", { ...s, load: { ...saved } })
+    if (saved && usable(saved, now)) {
+      const load = { ...saved }
+      restored.add(load)
+      show("server", { ...s, load })
+    }
   }
 }
 
 /** What a server says of its load by itself, every two seconds. Then nobody has to ask. */
-export function heardLoad(id: string, x: { sampledAt?: number; average: number; cores: number; ticks: number[]; free: number; total: number; disk: number; t3: boolean }) {
+export function heardLoad(id: string, x: Stalls & { sampledAt?: number; average: number; cores: number; ticks: number[]; free: number; total: number; disk: number; t3: boolean }) {
   const now = get("server", id)
   if (!now?.on) return
   const valid = Number.isFinite(x.average) && x.average >= 0 && Array.isArray(x.ticks) &&
@@ -237,7 +253,8 @@ export function heardLoad(id: string, x: { sampledAt?: number; average: number; 
     // receipt time on every rejection for a slightly slower remote clock.
     load.at = now.load?.at ?? 0
     load.online = false
-  }
+    if (now.load?.proofHoldUntil) load.proofHoldUntil = now.load.proofHoldUntil
+  } else holdBuilds(load, x, now.load)
   misses.set(id, load.online ? 0 : 1)
   keepLoad(id, load)
   show("server", { ...now, load })
@@ -351,12 +368,12 @@ export function isPureServerTelemetry(prev: Server | undefined, next: Server): b
   if (prev.on !== next.on || prev.ssh !== next.ssh || prev.only !== next.only || prev.proxied !== next.proxied || prev.quiet !== next.quiet) return false
   if (prev.ill !== next.ill || prev.rented !== next.rented || prev.quietThreads !== next.quietThreads || prev.agent !== next.agent) return false
   const a = prev.load, b = next.load
-  return a.online === b.online && a.cores === b.cores && a.totalGb === b.totalGb && a.error === b.error && tight(prev) === tight(next)
+  return a.online === b.online && pressured(a) === pressured(b) && a.cores === b.cores && a.totalGb === b.totalGb && a.error === b.error && tight(prev) === tight(next)
 }
 /** Deadband check so tiny load/memory jitter is not pushed over sockets. */
 export function telemetryMoved(prev: Load | undefined, next: Load | undefined): boolean {
   if (!prev || !next) return prev !== next
-  if (prev.online !== next.online || prev.cores !== next.cores || prev.totalGb !== next.totalGb || prev.error !== next.error) return true
+  if (prev.online !== next.online || pressured(prev) !== pressured(next) || prev.cores !== next.cores || prev.totalGb !== next.totalGb || prev.error !== next.error) return true
   return Math.abs(next.load1 - prev.load1) >= 0.05
     || Math.abs(next.freeGb - prev.freeGb) >= 0.1
     || Math.abs((next.diskGb ?? 0) - (prev.diskGb ?? 0)) >= 0.5
@@ -459,12 +476,12 @@ export function room(s: Server, quest?: string, occupancy?: Crowd): number {
 
 /** Fresh worker memory after host reserve and unmeasured agent starts. */
 export function compilerHeadroom(s: Server): number | undefined {
-  return worker(s) ? serverHeadroom(s)?.memHead : undefined
+  return worker(s) && s.load && !restored.has(s.load) && !pressured(s.load) ? serverHeadroom(s)?.memHead : undefined
 }
 
 /** Whether a server has the memory and disk for one job of compiling and testing. */
 export function shopFits(s: Server): boolean {
-  if (!worker(s)) return false
+  if (!worker(s) || pressured(s.load)) return false
   const h = serverHeadroom(s)
   return !!h && h.memHead > 0
 }

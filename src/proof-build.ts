@@ -14,16 +14,24 @@ export function plannedBuild(command: string): Build | undefined {
 /** Base parallelism on three quarters of the idle cores on a shared worker.
  * A single .NET build still gets up to a tenth of the host when busy. A
  * single-core quota can exceed the entire proof timeout on large projects. */
-export function buildBudget(load: Load, rented: boolean) {
+export function buildBudget(load: Load, rented: boolean, independent = false) {
   const spare = Math.max(1, Math.floor((load.cores - load.load1) * (rented ? 1 : 0.75)))
   // Bryta's build wrapper normally sees up to eight CPUs per checkout.
-  const minimum = Math.floor(load.cores / 10)
-  return { concurrent: Math.max(1, Math.floor(spare / 8)), cpus: Math.min(8, Math.max(minimum, spare)) }
+  const minimum = Math.min(Math.floor(load.cores / 10), Math.floor(load.cores - load.load1))
+  // Independent TypeScript checks need fewer cores but still share the
+  // worker's CPU budget. Mixed batches keep the larger reservation.
+  return { concurrent: Math.max(1, Math.floor(spare / (independent ? 2 : 8))), cpus: Math.min(8, Math.max(minimum, spare)) }
 }
 
 /** A proof process can survive an Ichor restart and still own the fixed port.
  * Let its checkout finish. A busy port is no evidence of a failed check. */
-export const startupLock = `if [ "\${ICHOR_BRYTA_STARTUP:-}" = 1 ]; then
+export const startupLock = `if [[ "\${ICHOR_DOTNET_CANDIDATE:-}" =~ ^[0-9a-f]{64}$ ]]; then
+  # A fresh controller can see a quiet CPU reading before the first build
+  # spins up. Give that checkout five seconds, then return an ordinary wait.
+  exec 5>"$root/done/dotnet-$ICHOR_DOTNET_CANDIDATE.lock"
+  flock -w 5 5 || { echo @busy; exit 0; }
+fi
+if [ "\${ICHOR_BRYTA_STARTUP:-}" = 1 ]; then
   exec 6>"$shop/bryta-startup.lock"
   flock -n 6 || { echo @busy; exit 0; }
 fi`

@@ -6,6 +6,7 @@
  */
 import { providerScript, providerSignal, type ProviderSignal } from "./provider-signal.ts"
 import { join } from "node:path"
+import type { Stalls } from "./proof-pressure.ts"
 import { heardLoad, link, setHears } from "./servers.ts"
 import { all, get, show } from "./store.ts"
 import type { Run, Server } from "./types.ts"
@@ -24,7 +25,7 @@ const MOST = 16_000_000
 export type Word = { provider?: ProviderSignal; state: string; runs: number; role?: string; text?: string; at: number }
 export type Saying = { thread: string; item: string; runs: number; text: string }
 type Watch = { n: number; say: boolean; wanted: number; checked: number; word?: Word; saying?: Saying }
-type Raw = { sampledAt?: number; average: number; cores: number; ticks: number[]; free: number; total: number; disk: number; t3: boolean }
+type Raw = Stalls & { sampledAt?: number; average: number; cores: number; ticks: number[]; free: number; total: number; disk: number; t3: boolean }
 type Line = { server: string; send(x: object): void; end(): void; last: number; open: boolean; proven: boolean; wrong: number }
 
 const lines = new Map<string, Line>()

@@ -7,6 +7,7 @@ import { tested } from "./rent-use.ts"
 
 import { LEAST_DISK_GB, shopFits, takes } from "./servers.ts"
 import { usable } from "./startup-memory.ts"
+import { pressured, PRESSURE_WAIT } from "./proof-pressure.ts"
 import { WAIT_RELEASE_SHOP, WAIT_SHOP } from "./status/shared.ts"
 import { matchWorkshops } from "./workshop-reservations.ts"
 import { all, get } from "./store.ts"
@@ -254,5 +255,6 @@ export function shopWait(p: Project): { wait: string; cause: WaitCause; owner?: 
   if (active.every(s => !s.load?.online || (s.load.diskGb ?? Infinity) < LEAST_DISK_GB)) {
     return { wait: "The disk is full on every server. Free some space.", cause: "owner", owner: true }
   }
+  if (active.some(s => s.load?.online && pressured(s.load))) return { wait: PRESSURE_WAIT, cause: "room" }
   return { wait: "The servers are short of memory or disk. It is tested as soon as some is free.", cause: "room" }
 }
