@@ -47,7 +47,7 @@ const near = [
 ]
 for (const run of near) {
   assert.deepEqual(share([run, build, pos("disabled")])![0]!.checks.map(c => c.at), [1, 2], run)
-  const plan = collectQuestProofs([{ id: "t", quest: "q", n: 1, title: "", brief: "", state: "done", after: [], tries: 1, prove: [{ run }] } as unknown as Task])
+  const plan = collectQuestProofs([{ id: "t", quest: "q", n: 1, title: "", brief: "", state: "done", after: [], tries: 1, prove: [{ run }] } satisfies Task])
   assert(nativeRelease(repo, plan.runWants)!.plan(plan).runWants.some(w => w.run === run), `The release dropped ${run}`)
 }
 for (const run of five) {
@@ -84,7 +84,7 @@ if [ "\${FAIL:-}" = "$1" ]; then echo "FAIL $1: wrong total"; exit 1; fi
 if [ "\${ONCE:-}" = "$1" ] && [ ! -f artifacts/once ]; then touch artifacts/once; exit 1; fi
 echo "pos conditional proof ok: profile=$1"`)
   git("add", "."); git("commit", "-qm", "base")
-  const head = git("rev-parse", "HEAD")
+  const head = git("rev-parse", "HEAD"), tree = git("rev-parse", "HEAD^{tree}")
   git("update-ref", "refs/remotes/origin/main", head)
   const sh = (run: string, extra: Record<string, string> = {}) => {
     git("clean", "-qfdx"); writeFileSync(calls, "")
@@ -94,8 +94,8 @@ echo "pos conditional proof ok: profile=$1"`)
   }
   const results = (shared: SharedRun, extra: Record<string, string> = {}) => {
     const r = sh(shared.what.run!, extra), last = r.out.trimEnd().split("\n").at(-1)!
-    const run: ProofRun = { key: "k", commit: head, requested: head, code: r.code, ms: 1, at: 1, server: "s", last }
-    const codes = stepCodes(shared, run, { commit: head }, r.out)
+    const run: ProofRun = { key: "k", commit: head, requested: head, tree, code: r.code, ms: 1, at: 1, server: "s", last }
+    const codes = stepCodes(shared, run, { commit: head, tree }, r.out)
     assert(codes, r.out)
     return { ...r, run, own: shared.checks.map(c => ownRun(shared, c, codes, run, r.out)) }
   }
@@ -137,7 +137,7 @@ echo "pos conditional proof ok: profile=$1"`)
   assert.equal(sh(`mkdir "$HOME/build.log"; ${fn}\nzero_warnings; code=$?; rmdir "$HOME/build.log"; exit $code`).code, 1, "An unreadable log counted as zero warnings")
   console.log("One build, three profiles, five own exit codes and logs. Warnings, a missing log and a cut-off run prove nothing.")
 
-  const plan = collectQuestProofs([{ id: "t", quest: "q", n: 1, title: "", brief: "", state: "done", after: [], tries: 1, prove: five.map(run => ({ run })) } as unknown as Task])
+  const plan = collectQuestProofs([{ id: "t", quest: "q", n: 1, title: "", brief: "", state: "done", after: [], tries: 1, prove: five.map(run => ({ run })) } satisfies Task])
   const native = nativeRelease(repo, plan.runWants)!, planned = native.plan(plan)
   assert.equal(planned.runWants.length, 1)
   assert.equal(native.what.minutes, 30)
@@ -153,8 +153,9 @@ echo "pos conditional proof ok: profile=$1"`)
   for (const profile of ["enabled", "disabled", "prerequisite"]) {
     assert.notEqual(release({ FAIL: profile }).code, 0, `The release hid the failure of ${profile}`)
   }
-  for (const extra of [{ SAYS: "warning NU1603: other version" }, { BROKEN: "1" }, { UNHEALTHY: "1" }]) {
-    const r = release(extra as Record<string, string>)
+  const failures: Record<string, string>[] = [{ SAYS: "warning NU1603: other version" }, { BROKEN: "1" }, { UNHEALTHY: "1" }]
+  for (const extra of failures) {
+    const r = release(extra)
     assert.notEqual(r.code, 0, JSON.stringify(extra))
     assert(!r.log.some(l => l.startsWith("pos ")), JSON.stringify(extra))
   }
