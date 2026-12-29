@@ -7,6 +7,7 @@
  * modifies threads, changes model settings, or prints credentials, content, or titles.
  */
 import { join } from "node:path"
+import { workerMilliseconds } from "../src/worker-clock.ts"
 import { list as listInstances, type Instance } from "../src/agent37.ts"
 import { hideKeys, keyOf } from "../src/rent-keys.ts"
 import { createRentalPoller } from "../src/rent-status.ts"
@@ -1342,10 +1343,10 @@ export async function runLiveBenchmark(opts: {
     const script = [
       `d="$HOME/ichor/projects/$ID"`,
       `[ -d "$d/.git" ] || exit 2`,
-      `t0=$(date +%s%3N)`,
+      `t0=${workerMilliseconds}`,
       `out=$("$T3" thread list --project "$d" --json)`,
       `c=$?`,
-      `t1=$(date +%s%3N)`,
+      `t1=${workerMilliseconds}`,
       `p=$(pgrep -fc '/t3\\b|t3 thread' 2>/dev/null || echo 0)`,
       `bg_load=$(cut -d' ' -f1 /proc/loadavg 2>/dev/null || echo 0)`,
       `bg_cores=$(nproc 2>/dev/null || echo 1)`,
@@ -1375,10 +1376,10 @@ export async function runLiveBenchmark(opts: {
   const runTimedShow = async (s: Server, threadId: string) => {
     const apiStart = performance.now()
     const script = [
-      `t0=$(date +%s%3N)`,
+      `t0=${workerMilliseconds}`,
       `out=$("$T3" thread show "$ID" --messages 1 --json)`,
       `c=$?`,
-      `t1=$(date +%s%3N)`,
+      `t1=${workerMilliseconds}`,
       `p=$(pgrep -fc '/t3\\b|t3 thread' 2>/dev/null || echo 0)`,
       `printf '@cli_ms %s\\n@t3_procs %s\\n' "$((t1 - t0))" "$p"`,
       `printf '%s\\n' "$out"`,

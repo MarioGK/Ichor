@@ -1,5 +1,6 @@
 /** Runs task and quest proofs on an own server in a fresh checkout, hides secrets, and keeps the real output. */
 import { createHash } from "node:crypto"
+import { workerMilliseconds } from "./worker-clock.ts"
 import { buildReceiptMatches, readBuildReceipt, sameWorker, type BuildAttempt } from "./build-receipt.ts"
 import { afterKey, afterOwner, afterTree, afterWorker, publishAfter, readAfter, type AfterAttempt } from "./after-attempt.ts"
 import { agentWorkshop } from "./agent-workshop.ts"
@@ -855,7 +856,7 @@ if [ -n "\${AFTER_CHECK:-}" ]; then
   [ ! -e "$root/after/$PROOF_OF.cancel" ] || exit 1
   touch "$receipt.started"
 fi
-t0=$(date +%s%3N)
+t0=${workerMilliseconds}
 set +e
 (
   cd "$wt" ${strict ? "|| exit 1" : ""}
@@ -863,7 +864,7 @@ set +e
 )
 trc=$?
 set -e
-t1=$(date +%s%3N)
+t1=${workerMilliseconds}
 kill_proof_procs
 cleaned_procs=1
 

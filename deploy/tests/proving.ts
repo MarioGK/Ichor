@@ -13,6 +13,7 @@
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
+import { workerMilliseconds } from "../../src/worker-clock.ts"
 import { proofCachePrefix, proofShell } from "../../src/proof-shell.ts"
 import type { Project, Proof, ProofRun, Quest, Server, Task } from "../../src/types.ts"
 import { spawnGroup, tracker } from "../side.ts"
@@ -502,8 +503,8 @@ console.log("final tail marker");
   const res = await prove(project, {
     commit: c2,
     wants: [
-      { run: "s=$(date +%s%3N); sleep 1.0; e=$(date +%s%3N); echo \"$s $e\"" },
-      { run: "s=$(date +%s%3N); sleep 1.0; e=$(date +%s%3N); echo \"$s $e\" # b" },
+      { run: `s=${workerMilliseconds}; sleep 1.0; e=${workerMilliseconds}; echo "$s $e"` },
+      { run: `s=${workerMilliseconds}; sleep 1.0; e=${workerMilliseconds}; echo "$s $e" # b` },
     ],
   })
   const elapsedTwo = performance.now() - tTwo0
