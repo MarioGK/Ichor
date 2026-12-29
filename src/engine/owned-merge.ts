@@ -1,15 +1,17 @@
-/** A completed repair can advance an original builder's branch. A later,
- * never-sent offer to that same thread has no checkout of its own. */
+/** A completed repair can advance an original builder's branch, or prove its
+ * commit again. A later, never-sent offer to that thread has no checkout of its own. */
 import { createHash } from "node:crypto"
 import { openQuestionForThread, unsentAnswerForThread } from "../ask.ts"
 import { unsentCorrectionForThread } from "../answer-delivery.ts"
 import { gitRead } from "../git.ts"
 import { sameGitObjectFormat } from "../git-object-format.ts"
 import { writerSnapshot } from "../park.ts"
+import { run } from "../servers.ts"
 import { get, taskForQuest } from "../store.ts"
 import { endedWorker, pendingTurn, writerDetails } from "../t3.ts"
 import { sending } from "../thread-sending.ts"
-import type { Project } from "../types.ts"
+import type { Project, Server } from "../types.ts"
+import { accountedTurns, clearedBuilder } from "../worker-terminal-probe.ts"
 import { eligibleBuilder } from "./builder-dispatch.ts"
 import { branchOf, fresh, taskBranch, tasksOf, type Kept, type KeptTask } from "./kept.ts"
 import { originOf } from "./legacy-start.ts"
@@ -41,7 +43,7 @@ function source(p: Project, q: Kept, t: KeptTask, intent?: WorkerStart) {
   if (new Set(tasks.map(x => x.n)).size !== tasks.length || peers.length !== 2 || !offered ||
       !first?.run?.ended || !owner?.run?.ended || first.role !== "builder" || owner.role !== "repair" ||
       first.n >= owner.n || owner.n >= t.n || first.run.ended > owner.run.started || owner.run.ended > offered ||
-      first.commit === owner.commit || first.run.model !== owner.run.model || !owner.run.seen || owner.run.seenCount !== 1 ||
+      first.run.model !== owner.run.model || !owner.run.seen || !Number.isSafeInteger(owner.run.seenCount) || owner.run.seenCount! < 1 ||
       agents?.length !== 1 || !agent || agent.state !== "done" || agent.role !== "builder" || agent.n !== first.n ||
       agent.started !== first.run.started || agent.ended !== first.run.ended || agent.model !== first.run.model ||
       agent.branch !== a.branch || agent.server !== s.id || !new RegExp("^ichor/q" + q.n + "-" + first.n + "-[a-z0-9]+$").test(a.branch) ||
@@ -52,7 +54,8 @@ function source(p: Project, q: Kept, t: KeptTask, intent?: WorkerStart) {
   const turns = [...peers, ...siblings]
   if (new Set(siblings.map(x => x.run?.thread)).size !== siblings.length ||
       new Set(siblings.map(x => x.run?.branch)).size !== siblings.length ||
-      new Set(turns.map(x => x.commit)).size !== turns.length) return
+      // A proof-only repair keeps the builder's commit. No sibling may repeat it.
+      new Set(turns.map(x => x.commit)).size !== turns.length - Number(first.commit === owner.commit)) return
   for (const x of turns) {
     const r = x.run
     if (!r?.thread || !r.server || !r.branch || !r.model || !r.started || !r.ended || r.started > r.ended ||
@@ -79,24 +82,54 @@ export function ownedMergeReady(p: Project, q: Kept, t: KeptTask) {
   return !!check && saved.stamp === seal(check.stamp, saved.tip)
 }
 
+/** A clean checkout, or a settled thread whose checkout cleanup removed while
+ * the exact local branch stayed. Anything else is unsaved or unknown work. */
+async function checkout(s: Server, p: Project, offer: KeptTask, commit: string, count: number) {
+  const r = offer.run!
+  const revision = await terminalRevision(p, offer, true)
+  const row = (await writerDetails(s, r.thread))?.thread
+  if (!row?.worktreePath || row.branch !== r.branch || row.status !== "completed" || row.activeRunId !== null ||
+      row.runCount !== count || !endedWorker(row) || pendingTurn(row)) return
+  if (revision) {
+    const files = await writerSnapshot(s, p.id, p.url, r.branch!, row.worktreePath, "", true)
+    return files?.changed === false && files.saved === commit
+      ? async () => await terminalRevision(p, offer, true) === revision : undefined
+  }
+  if (!row.settled) return
+  const env = { ID: p.id, THREAD: r.thread, BRANCH: r.branch!, WORK: row.worktreePath, COMMIT: commit }
+  const cleared = async () => {
+    const check = await run(s, clearedBuilder, env, "", 30_000).catch(() => undefined)
+    return check?.ok && !check.lost ? /^@cleared [a-f0-9]{16}$/.exec(check.out.trim())?.[0] : undefined
+  }
+  const receipt = await cleared()
+  return receipt ? async () => await cleared() === receipt : undefined
+}
+
+/** The repair saw every earlier turn of its thread. More than one of them
+ * needs the worker's own history to place each inside the builder's run. */
+async function accounted(s: Server, p: Project, first: KeptTask, owner: KeptTask) {
+  const a = first.run!, r = owner.run!
+  if (r.seenCount === 1) return "single"
+  const check = await run(s, accountedTurns, { ID: p.id, THREAD: r.thread, BRANCH: r.branch!, BUILDER_TURNS: String(r.seenCount),
+    START: String(a.started), END: String(a.ended), REPAIR: String(r.started), REPAIRED: String(r.ended) }, "", 30_000).catch(() => undefined)
+  return check?.ok && !check.lost ? /^@turns [a-f0-9]{16}$/.exec(check.out.trim())?.[0] : undefined
+}
+
 /** Run twice, before detaching and after a confirmed intent. The second
  * verification returns a synchronous guard for the actual transport. */
 export async function proveOwnedMerge(p: Project, q: Kept, t: KeptTask, intent?: WorkerStart) {
   const saved = t.parked?.ownedMerge, initial = source(p, q, t, intent)
   if (!initial || fresh(q) !== q) return
-  const { s, offer, first, owner, siblings, offered, stamp } = initial, r = offer.run
+  const { s, offer, first, owner, siblings, offered, stamp } = initial
   if (saved && (!intent || saved.stamp !== seal(stamp, saved.tip))) return
   const current = () => {
     const now = fresh(q)
     return !!now && source(p, now, t, intent)?.stamp === stamp
   }
-  const revision = await terminalRevision(p, offer, true)
-  if (!revision || !current()) return
-  const row = (await writerDetails(s, r.thread))?.thread
-  if (!row?.worktreePath || row.branch !== r.branch || row.status !== "completed" || row.activeRunId !== null ||
-      row.runCount !== 2 || !endedWorker(row) || pendingTurn(row) || !current()) return
-  const files = await writerSnapshot(s, p.id, p.url, r.branch!, row.worktreePath, "", true)
-  if (files?.changed !== false || files.saved !== owner.commit || !current()) return
+  const turns = await accounted(s, p, first, owner)
+  if (!turns || !current()) return
+  const unchanged = await checkout(s, p, offer, owner.commit!, owner.run!.seenCount! + 1)
+  if (!unchanged || !current()) return
   let tip = saved?.tip
   if (!tip) {
     const result = await gitRead(p, 'git ls-remote --refs origin "refs/heads/$B"', { B: branchOf(q) })
@@ -104,7 +137,7 @@ export async function proveOwnedMerge(p: Project, q: Kept, t: KeptTask, intent?:
     if (!result.ready || !result.ok || !current() || extra || !oid || ref !== "refs/heads/" + branchOf(q)) return
     tip = oid
   }
-  const recheck = async () => current() && await terminalRevision(p, offer, true) === revision && current()
+  const recheck = async () => current() && await accounted(s, p, first, owner) === turns && await unchanged() && current()
   if (!await ownedSiblingMerge(p, q, offer, siblings, tip, owner.commit!, first.commit!, recheck) || !current()) return
   return { receipt: { stamp: seal(stamp, tip), tip, offered }, current }
 }

@@ -66,7 +66,7 @@ function borrowedFrom(q: Kept, t: KeptTask, dispatch = false, retired = false, o
     if (!parked.unsentRepair || peers.length !== 2 || !first?.run?.ended || first.n >= owner.n ||
         first.run.started !== agent.started || first.run.ended !== agent.ended || first.run.ended > owner.run.started ||
         (!owned && first.commit !== owner.commit) || first.proved !== first.commit || owner.proved !== owner.commit ||
-        owner.role !== "repair" || r.seenCount !== 1 || !r.seen || (!retired && !get("server", r.server))) return
+        owner.role !== "repair" || (owned ? !Number.isSafeInteger(r.seenCount) || r.seenCount! < 1 : r.seenCount !== 1) || !r.seen || (!retired && !get("server", r.server))) return
   }
   // Only these paths in sendBack precede tellRun. An exception during a
   // submission can also leave tries at zero, so absence of a receipt is insufficient.
@@ -220,15 +220,18 @@ export async function detachBorrowedRun(p: Project, q: Kept, t: KeptTask) {
   const receipt = borrowedFrom(q, t)
   // The first builder and a later repair can have different proved commits
   // on the same thread. Only a fresh owned checkout can prove that advance.
-  if (!receipt && t.parked?.unsentRepair && !t.sleepCopy && borrowedFrom(q, t, false, false, true)) {
+  // The same proof covers several joined siblings when the commits are equal.
+  const joined = !!receipt && !get("server", t.run!.server)?.rented && completedSiblings(q, t).length > 1
+  if ((!receipt || joined) && t.parked?.unsentRepair && !t.sleepCopy && borrowedFrom(q, t, false, false, true)) {
     const checked = await proveOwnedMerge(p, q, t).catch(() => undefined)
-    if (!checked?.current()) return false
-    save("task", { ...t, parked: { ...t.parked, ownedMerge: checked.receipt },
-      run: undefined, together: undefined, providerRecovery: undefined } as KeptTask)
-    await confirmWrite("task", t.id)
-    taskWaits.delete(t.id)
-    updateQuestWait(p, q)
-    return true
+    if (checked?.current()) {
+      save("task", { ...t, parked: { ...t.parked, ownedMerge: checked.receipt },
+        run: undefined, together: undefined, providerRecovery: undefined } as KeptTask)
+      await confirmWrite("task", t.id)
+      taskWaits.delete(t.id)
+      updateQuestWait(p, q)
+      return true
+    }
   }
   if (!receipt) return false
   const { owner, history } = receipt

@@ -1,8 +1,11 @@
-import { repairHistoryProbe } from "./repair-history-probe.ts"
+import { ownerTurnHistory } from "./owner-turn-history.ts"
+import { repairHistoryProbe, type RepairRun } from "./repair-history-probe.ts"
+import { workerProbe, type WorkerProjection } from "./t3-projection.ts"
+import { workerEvidence } from "./worker-evidence.ts"
 
-// Use the same bytes for the immutable writer receipt and the last check before submission.
-// Keep the index separate from the working tree, including when both changed the same path.
-export const fileVersions = `  git rev-parse HEAD || exit 1
+// Share the exact bytes with the immutable writer receipt. Include staged and unstaged versions separately.
+function fileVersionScript() {
+  return `  git rev-parse HEAD || exit 1
   git ls-files -s -z || exit 1
   git diff --no-ext-diff --no-textconv --binary || exit 1
   git ls-files --others --exclude-standard -z | while IFS= read -r -d '' f; do
@@ -10,116 +13,101 @@ export const fileVersions = `  git rev-parse HEAD || exit 1
     stat -c %f -- "$f"
     if [ -L "$f" ]; then readlink -- "$f"; else [ -f "$f" ] && sha256sum -- "$f" || exit 1; fi
   done`
+}
+export const fileVersions = fileVersionScript()
 
-// thread show can omit a queued turn behind a failed one. Read the same T3
-// projections as hear.py, in one snapshot, without exposing any transcript.
-const turnSnapshot = `python3 -I -S - "\${T3CODE_HOME:-$HOME/.t3}/userdata/statev2.sqlite" "$HOME/ichor/projects/$ID" "$THREAD" "$BRANCH" "\${VERIFY_WORK:-}" 2>/dev/null <<'PY'
-import hashlib, json, os, sqlite3, subprocess, sys
-from pathlib import Path
-file, checkout, thread, branch, expected = sys.argv[1:]
-db = sqlite3.connect(Path(file).absolute().as_uri() + "?mode=ro", uri=True, timeout=1)
-db.execute("PRAGMA query_only=ON")
-db.execute("BEGIN")
-(payload,), = db.execute("""SELECT t.payload_json FROM orchestration_v2_projection_threads t
-    JOIN projection_projects p ON p.project_id=t.project_id
-    WHERE t.thread_id=? AND p.workspace_root=? AND COALESCE(t.deleted_at,'')='' AND COALESCE(p.deleted_at,'')=''""",
-    (thread, checkout)).fetchall()
-row = json.loads(payload)
-if row.get("branch") != branch or row.get("activeRunId"):
-    sys.exit(1)
-runs = db.execute("SELECT run_id, status FROM orchestration_v2_projection_runs WHERE thread_id=? ORDER BY run_id", (thread,)).fetchall()
-if os.environ.get("REPORT_QUEUE") == "1" and any(status == "queued" for _, status in runs):
-    print("@queued")
-    sys.exit(1)
-if not runs or not {status for _, status in runs} <= {"completed", "cancelled", "interrupted", "failed", "rolled_back"}:
-    sys.exit(1)
-if db.execute("SELECT 1 FROM orchestration_v2_projection_runtime_requests WHERE thread_id=? AND status='pending' LIMIT 1", (thread,)).fetchone():
-    sys.exit(1)
-for provider, in db.execute("SELECT payload_json FROM orchestration_v2_projection_provider_threads WHERE thread_id=?", (thread,)):
-    if json.loads(provider).get("pendingBackgroundTasks"):
-        sys.exit(1)
-`
-const readTurns = turnSnapshot + "db.close()\n"
+// A plain thread show can omit a queued turn behind a failed one.
+function turnSnapshot<T>(tools: WorkerProjection, history?: (...args: Parameters<typeof repairHistoryProbe>) => T) {
+  const { env, path, open, P } = tools
+  const evidence = workerEvidence(tools)
+  const { check, id, one, query, record } = evidence
+  const thread = id(env.THREAD), branch = id(env.BRANCH), checkout = path.join(env.HOME!, "ichor", "projects", id(env.ID))
+  const db = open()
+  try {
+    const rows = query(db)
+    const row = record(one(rows(`SELECT t.payload_json FROM ${P}threads t JOIN projection_projects p ON p.project_id=t.project_id
+      WHERE t.thread_id=? AND p.workspace_root=? AND COALESCE(t.deleted_at,'')='' AND COALESCE(p.deleted_at,'')=''`,
+      thread, checkout))[0])
+    check(row.branch === branch && !row.activeRunId)
+    const runs = rows<[string, string]>(`SELECT run_id,status FROM ${P}runs WHERE thread_id=? ORDER BY run_id`, thread)
+    if (env.REPORT_QUEUE === "1" && runs.some(([, status]) => status === "queued")) {
+      console.log("@queued")
+      throw Error()
+    }
+    check(runs.length && runs.every(([, state]) => ["completed", "cancelled", "interrupted", "failed", "rolled_back"].includes(state)))
+    check(!rows(`SELECT 1 FROM ${P}runtime_requests WHERE thread_id=? AND status='pending' LIMIT 1`, thread).length)
+    for (const [raw] of rows(`SELECT payload_json FROM ${P}provider_threads WHERE thread_id=?`, thread)) {
+      const bg = record(raw).pendingBackgroundTasks
+      check(bg == null || bg === 0 || (Array.isArray(bg) && !bg.length))
+    }
+    const proof = history?.(tools, evidence, rows, row, rows<RepairRun>(`SELECT ordinal,run_id,status,requested_at,completed_at
+      FROM ${P}runs WHERE thread_id=? ORDER BY ordinal`, thread))
+    return { evidence, checkout, branch, runs, row, tree: id(row.worktreePath), proof }
+  } finally { db.close() }
+}
 
-export const terminal = readTurns + `# park() skips missing or mismatched worktrees. A skipped checkout is not a backup.
-tree = row["worktreePath"]
-def git(*args):
-    return subprocess.check_output(["git", "-C", tree, *args], text=True, timeout=2).strip()
-if ((expected and not Path(tree).samefile(expected)) or Path(tree).resolve() == Path(checkout).resolve() or git("symbolic-ref", "HEAD") != "refs/heads/" + branch or
-    not Path(git("rev-parse", "--path-format=absolute", "--git-common-dir")).samefile(Path(checkout) / ".git")):
-    sys.exit(1)
-# Hash on the worker, without buffering the diff or sending any file contents.
-versions = subprocess.check_output(["bash", "-c", ${JSON.stringify(`set -eo pipefail
+function verifyOwnerTurns(tools: WorkerProjection) {
+  const { evidence, proof } = turnSnapshot(tools, ownerTurnHistory)
+  console.log("@turns", evidence.sha(evidence.receiptBytes(proof)).slice(0, 16))
+}
+export const accountedTurns = workerProbe(verifyOwnerTurns, workerEvidence, turnSnapshot, ownerTurnHistory)
+
+function verifyTerminal(tools: WorkerProjection) {
+  const { env, fs, path } = tools
+  const { evidence, checkout, branch, runs, tree } = turnSnapshot(tools)
+  const { check, same, sha, receiptBytes, command } = evidence
+  const git = (...args: string[]) => command(["git", ...args], tree, 2000).trim()
+  check((!env.VERIFY_WORK || same(tree, env.VERIFY_WORK)) && fs.realpathSync(tree) !== fs.realpathSync(checkout) &&
+    git("symbolic-ref", "HEAD") === "refs/heads/" + branch &&
+    same(git("rev-parse", "--path-format=absolute", "--git-common-dir"), path.join(checkout, ".git")))
+  // Hash on the worker. Only the digest goes over the transport.
+  const script = `set -eo pipefail
 export GIT_OPTIONAL_LOCKS=0
 {
-${fileVersions}
-} | sha256sum`)}], cwd=tree, timeout=20, text=True).split()[0]
-print("@terminal", hashlib.sha256(json.dumps([runs, versions]).encode()).hexdigest()[:16])
-PY`
+${fileVersionScript()}
+} | sha256sum`
+  const versions = command(["bash", "-c", script], tree, 20_000).split(" ")[0]!
+  check(/^[0-9a-f]{64}$/.test(versions))
+  console.log("@terminal", sha(receiptBytes([runs, versions])).slice(0, 16))
+}
 
-// A settled builder can lose its worktree before an offer to repair is made.
-// This is never proof for parking, interrupting or retrying a submitted turn.
-export const clearedBuilder = readTurns + `import os
-tree = row.get("worktreePath")
-commit, work = os.environ["COMMIT"], os.environ["WORK"]
-if not row.get("settledAt") or not tree or tree != work or not Path(tree).is_absolute():
-    sys.exit(1)
-if any(status != "completed" for _, status in runs):
-    sys.exit(1)
-try:
-    Path(tree).lstat()
-except FileNotFoundError:
-    pass
-else:
-    sys.exit(1)
-def git(*args):
-    return subprocess.check_output(["git", "-C", checkout, *args], text=True, timeout=5).strip()
-ref = "refs/heads/" + branch
-if git("rev-parse", "--verify", ref) != commit or "branch " + ref in git("worktree", "list", "--porcelain").splitlines():
-    sys.exit(1)
-print("@cleared", hashlib.sha256(json.dumps([runs, row["settledAt"], tree, commit]).encode()).hexdigest()[:16])
-PY`
+// A settled builder may have lost its worktree before a repair offer was made.
+// This receipt does not authorize parking, an interruption or a retry of a submitted turn.
+function verifyCleared(tools: WorkerProjection) {
+  const { path, env } = tools
+  const { evidence, checkout, branch, row, tree, runs } = turnSnapshot(tools)
+  const { check, absent, command, id, sha, receiptBytes } = evidence
+  const commit = id(env.COMMIT), ref = "refs/heads/" + branch
+  check(row.settledAt && tree === env.WORK && path.isAbsolute(tree) && runs.every(([, state]) => state === "completed"))
+  absent(tree)
+  const git = (...args: string[]) => command(["git", ...args], checkout, 5000).trim()
+  check(git("rev-parse", "--verify", ref) === commit && !git("worktree", "list", "--porcelain").split("\n").includes("branch " + ref))
+  console.log("@cleared", sha(receiptBytes([runs, row.settledAt, tree, commit])).slice(0, 16))
+}
 
-// Preserve the original two-turn history bytes for pre-existing receipts.
-export const failedRepairCheckout = turnSnapshot + `
-history = db.execute("""SELECT ordinal, run_id, status, requested_at, completed_at
- FROM orchestration_v2_projection_runs WHERE thread_id=? ORDER BY ordinal""", (thread,)).fetchall()
-from datetime import datetime
-def ms(value):
-    dt = datetime.fromisoformat(value.replace("Z","+00:00"))
-    if dt.tzinfo is None: sys.exit(1)
-    return round(dt.timestamp()*1000)
-${repairHistoryProbe}
-multi = "REPAIR_TURNS" in os.environ
-if multi:
-    history = ordered_history(json.loads(os.environ["REPAIR_TURNS"]))
-else:
-    first, second = history
-    if (first[:3] != (1, os.environ["RUN_ID"][:-1]+"1", "completed") or
-        second[:3] != (2, os.environ["RUN_ID"], "completed") or
-        ms(first[4]) < int(os.environ["AUTHOR"]) or
-        # Ichor stamps the builder when launch returns, but stamps the repair before sending.
-        not (ms(first[3]) <= ms(first[4]) <= int(os.environ["AUTHOR_END"])
-             <= int(os.environ["START"]) <= ms(second[3]) <= ms(second[4]) <= int(os.environ["END"]))):
-        sys.exit(1)
-db.close()
-tree = row["worktreePath"]
-def git(*args):
-    return subprocess.check_output(["git","-C",tree,*args], text=True, timeout=5).strip()
-if (not Path(tree).is_absolute() or Path(tree).resolve() == Path(checkout).resolve() or
-    git("symbolic-ref","HEAD") != "refs/heads/"+branch or
-    not Path(git("rev-parse","--path-format=absolute","--git-common-dir")).samefile(Path(checkout)/".git") or
-    git("config","--get-all","remote.origin.url") != os.environ["URL"] or
-    git("status","--porcelain","--untracked-files=all","--ignore-submodules=none") or
-    any(line[:1] == "S" or line[:1].islower() for line in git("ls-files","-v").splitlines())):
-    sys.exit(1)
-head = git("rev-parse","HEAD")
-if multi:
-    ref = "refs/heads/" + branch
-    require(Path(tree).resolve() == Path(tree) and git("rev-parse","--show-toplevel") == tree)
-    require(git("remote","get-url","--all","origin") == os.environ["URL"])
-    require(git("ls-remote","--refs","--exit-code","origin",ref) == head + "\t" + ref)
-    require(git("rev-parse","--verify","HEAD^{commit}") == head)
-print("@clean",head,hashlib.sha256(tree.encode()).hexdigest(),
-      hashlib.sha256(json.dumps(history).encode()).hexdigest())
-PY`
+function verifyRepair(tools: WorkerProjection) {
+  const { env, path, fs } = tools
+  const { evidence, checkout, branch, tree, proof } = turnSnapshot(tools, repairHistoryProbe)
+  const { check, same, command, sha, receiptBytes } = evidence
+  const git = (...args: string[]) => command(["git", ...args], tree, 5000).trim()
+  check(path.isAbsolute(tree) && fs.realpathSync(tree) !== fs.realpathSync(checkout) &&
+    git("symbolic-ref", "HEAD") === "refs/heads/" + branch &&
+    same(git("rev-parse", "--path-format=absolute", "--git-common-dir"), path.join(checkout, ".git")) &&
+    git("config", "--get-all", "remote.origin.url") === env.URL &&
+    !git("status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none") &&
+    !/^[Sa-z]/m.test(git("ls-files", "-v")))
+  const head = git("rev-parse", "HEAD")
+  if (env.REPAIR_TURNS !== undefined) {
+    const ref = "refs/heads/" + branch
+    check(fs.realpathSync(tree) === tree && git("rev-parse", "--show-toplevel") === tree &&
+      git("remote", "get-url", "--all", "origin") === env.URL &&
+      git("ls-remote", "--refs", "--exit-code", "origin", ref) === head + "\t" + ref &&
+      git("rev-parse", "--verify", "HEAD^{commit}") === head)
+  }
+  console.log("@clean", head, sha(tree), sha(receiptBytes(proof)))
+}
+
+// PARK sets these as shell variables when checking a particular worktree.
+export const terminal = "export VERIFY_WORK BRANCH THREAD ID\n" + workerProbe(verifyTerminal, workerEvidence, turnSnapshot, fileVersionScript)
+export const clearedBuilder = workerProbe(verifyCleared, workerEvidence, turnSnapshot)
+export const failedRepairCheckout = workerProbe(verifyRepair, workerEvidence, turnSnapshot, repairHistoryProbe)
