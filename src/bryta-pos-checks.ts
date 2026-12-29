@@ -1,6 +1,7 @@
 /** The Bryta checks of the conditional transfer in the POS, which each compiled the host and the POS again.
  * Only these exact commands are known. One other character, and the command keeps its own checkout. Decides only. */
 import type { Step } from "./release-checks.ts"
+import type { Prove } from "./types.ts"
 
 const limited = ".agents/skills/bryta-build/scripts/limited.sh"
 const host = `${limited} dotnet build src/Bryta.Host -c Release`
@@ -28,6 +29,52 @@ export const onlyShared = (steps: readonly Step[]) => steps.some(s => s.pos || s
 /** Not inside `limited.sh`: the script takes its own share for the POS and starts its own host. */
 export const posCommand = (profile: PosProfile) => `${proof} ${profile}`
 export const startupCommand = `${limited} ${startup}`
+
+/** Only these two exact requests, on this side. A normalized Journey command alone does not establish a pair. */
+export function posPairs(wants: readonly Prove[]) {
+  const exact = new Set(wants.filter(w => !w.before && !w.exit && !w.files?.length).map(w => w.run))
+  return POS_PROFILES.flatMap(profile => {
+    const journey = `${limited} dotnet run --project tests/Bryta.Journey -c Release --no-build -- --pos-conditional ${profile}`
+    const direct = posCommand(profile)
+    return exact.has(journey) && exact.has(`${host} && ${pos} && ${direct}`) ? [{ profile, journey, direct }] : []
+  })
+}
+
+/** The handler in Bryta 88af70a86 calls the very same executable via bash, waits and returns its exit code.
+ * Pin only that handler. A retry cannot inherit a previous attempt's directory, log or receipt. Verify the
+ * evidence when Journey ends and again when the direct check is due, after any intervening suites. */
+export const posCoverage = `declare -A pos_stamp=() pos_receipt=()
+pos_digest() {
+  local p=$1 stamp=\${pos_stamp[$1]} out="$(pwd -P)/artifacts/proof/q106/$CHECKOUT/$1" file
+  local handler=tests/Bryta.Journey/Program.cs script=${proof}
+  [[ "$(git rev-parse HEAD)" = "$CHECKOUT" && "$(realpath "$out")" = "$out" ]] || return 1
+  [[ -f "$script" && -x "$script" && ! -L "$script" && -f "$handler" && ! -L "$handler" ]] || return 1
+  [[ "$(head -n1 "$script")" = '#!/usr/bin/env bash' ]] || return 1
+  [[ "$(sed -n '/^if (args is \\["--pos-conditional"/,/^}/p' "$handler" | sha256sum)" = '234af5f9851d0781b70e9c8b1b9936b1cd62ad826d4b49360a2fca9e7269ec31  -' ]] || return 1
+  local files=("$out/combined-sha.txt")
+  if [ "$p" = disabled ]; then files+=("$out/report-dedicated.json" "$out/report-common.json"); else files+=("$out/report.json"); fi
+  for file in "\${files[@]}"; do [[ -f "$file" && -s "$file" && ! -L "$file" && "$file" -nt "$stamp" ]] || return 1; done
+  cmp -s "$out/combined-sha.txt" - <<<"$CHECKOUT" || return 1
+  [[ "$(grep -ac '^pos conditional proof ok:' "$stamp.log")" = 1 ]] || return 1
+  grep -aFxq "pos conditional proof ok: profile=$p sha=$CHECKOUT evidence=$out" "$stamp.log" || return 1
+  sha256sum "$stamp.log" "\${files[@]}"
+}
+pos_journey() {
+  local p=$1 out="$(pwd -P)/artifacts/proof/q106/$CHECKOUT/$1" stamp digest
+  shift
+  pos_receipt[$p]=
+  if [[ -e "$out" || -L "$out" ]] || ! stamp=$(mktemp "$HOME/pos-$p.XXXXXXXX"); then "$@"; return $?; fi
+  pos_stamp[$p]=$stamp
+  "$@" 2>&1 | tee "$stamp.log" || return $?
+  if digest=$(pos_digest "$p" 2>/dev/null); then pos_receipt[$p]=$digest; fi
+  return 0
+}
+reuse_pos() {
+  local digest
+  [[ -n "\${pos_receipt[$1]:-}" ]] && digest=$(pos_digest "$1" 2>/dev/null) && [[ "$digest" = "\${pos_receipt[$1]}" ]] || return 1
+  printf 'Journey ran the direct POS check.\\n'
+  cat "\${pos_stamp[$1]}.log"
+}`
 
 /** Shell: reads the whole log of the one build. A log that is missing or cannot be read is no proof of zero warnings.
  * The last line names these exact warnings, in letters, so another warning on main is never taken for the same fault. */

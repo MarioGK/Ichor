@@ -1,5 +1,5 @@
 /** Repository-specific release requirements. The engine plans them, a workshop runs them at the joined commit. */
-import { posCommand, posSteps, startupCommand, zeroWarnings, type PosProfile } from "./bryta-pos-checks.ts"
+import { posCommand, posCoverage, posPairs, posSteps, startupCommand, zeroWarnings, type PosProfile } from "./bryta-pos-checks.ts"
 import { sameGitObjectFormat } from "./git-object-format.ts"
 import { repoKey } from "./ichor-repo.ts"
 import type { ComparisonBuild } from "./proof-build.ts"
@@ -161,8 +161,13 @@ export function nativeRelease(repo: Target, requested: readonly Prove[]) {
   // The release always starts the host within 180 seconds. That also answers a check that would wait for 300.
   const full = FULL_LOJA, covered = scenarios.length > 0 && chapters.includes(full)
   const single = scenarios.map(scenario => command({ journey: full, scenario }))
+  const pairs = posPairs(requested)
   const runs = [
-    ...suites.map(j => command({ journey: j })),
+    ...(pairs.length ? [posCoverage] : []),
+    ...suites.map(j => {
+      const run = command({ journey: j }), pair = pairs.find(p => p.journey === run)
+      return pair ? `pos_journey ${pair.profile} ${run}` : run
+    }),
     ...chapters.map(j => command({ journey: j }) + (covered && j === full ? ` | tee "$HOME/loja.log"` : "")),
     // The full chapter runs every voucher scenario. Trust that only when this commit fails without all four
     // and this run reached them. Otherwise each scenario runs by itself.
@@ -171,7 +176,10 @@ export function nativeRelease(repo: Target, requested: readonly Prove[]) {
   else
     ${single.join("\n    ")}
   fi`] : single),
-    ...unique(steps.flatMap(s => s.pos ?? [])).map(profile => `${posCommand(profile as PosProfile)} 2>&1 | tee "$HOME/pos-${profile}.log"`),
+    ...unique(steps.flatMap(s => s.pos ?? [])).map(profile => {
+      const log = `"$HOME/pos-${profile}.log"`, run = `${posCommand(profile as PosProfile)} 2>&1 | tee ${log}`
+      return pairs.some(p => p.profile === profile) ? `if reuse_pos ${profile} >${log}; then cat ${log}; else ${run}; fi` : run
+    }),
   ]
   const run = `set -euo pipefail
 verify_checkout() {

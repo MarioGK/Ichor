@@ -1,7 +1,7 @@
 /** Bryta checks before the Angel: one build of the candidate, one of the old code, and still one result for each check.
  * Decides and reads only. `engine/shared-checks.ts` runs it. */
 import { createHash } from "node:crypto"
-import { onlyShared, zeroWarnings } from "./bryta-pos-checks.ts"
+import { onlyShared, posCoverage, posPairs, zeroWarnings } from "./bryta-pos-checks.ts"
 import { brytaSteps, buildCommand, checkMinutes, compiles, environment, FULL_LOJA, journeyBuild, needsNativeRelease, reviewCommand, stepCommand, VOUCHER_GUARD, VOUCHER_STEP, type Step } from "./release-checks.ts"
 import { faultOf, readSections, sectionShell, unclear } from "./shared-check-log.ts"
 import type { ProofRun, Prove } from "./types.ts"
@@ -14,7 +14,7 @@ export type SharedRun = { what: Prove; role: "now" | "before"; base?: string; di
 
 const order = (s: Step) => s.build ? 1 : s.clean ? 1.5 : s.startup ? 2 : s.pos ? 6 : !s.journey ? 0 : s.scenario ? 5 : s.journey.startsWith("--app ") ? 4 : 3
 
-function sharedRun(role: SharedRun["role"], wants: { at: number; what: Prove; steps: Step[] }[], files?: string[], base?: string): SharedRun {
+function sharedRun(role: SharedRun["role"], wants: { at: number; what: Prove; steps: Step[] }[], pairs: ReturnType<typeof posPairs>, files?: string[], base?: string): SharedRun {
   const locked = wants.some(w => w.steps.some(s => s.locked))
   const runOf = (s: Step) => s.build ? buildCommand + (locked ? " -p:RestoreLockedMode=true" : "") : compiles(s) ? stepCommand(s) : reviewCommand
   const steps = new Map<string, Step>()
@@ -34,7 +34,7 @@ function sharedRun(role: SharedRun["role"], wants: { at: number; what: Prove; st
     if (role === "now" && !own.includes(runOf({ build: true }))) own.splice(own[0] === reviewCommand ? 1 : 0, 0, runOf({ build: true }))
     return { at, what, parts: [...new Set(own.map(run => names.get(run)!))] }
   })
-  const digest = sha(JSON.stringify([role, parts, checks.map(c => [c.what.run, c.parts])])).slice(0, 16)
+  const digest = sha(JSON.stringify([role, parts, checks.map(c => [c.what.run, c.parts]), ...pairs])).slice(0, 16)
   const full = parts.find(p => p.run === stepCommand({ journey: FULL_LOJA }))
   // Those on the old code that did not ask for the whole build themselves.
   const lone = new Set(role === "before" ? wants.filter(w => !w.steps.some(s => s.build)).flatMap(w => w.steps.map(runOf)) : [])
@@ -44,6 +44,15 @@ function sharedRun(role: SharedRun["role"], wants: { at: number; what: Prove; st
     const scenario = /^BRYTA_/.test(run)
     // Only the current code can show that the full chapter ran them. On the old code each one has to fail by itself.
     if (lone.has(run)) return [`alone ${name} ${words}`]
+    const journey = pairs.find(p => p.journey === run), direct = pairs.find(p => p.direct === run)
+    if (journey) return [`built ${name} pos_journey ${journey.profile} ${words}`]
+    if (direct) {
+      const source = names.get(direct.journey)!
+      return [`if [ "\${codes[${source}]}" = 0 ] && reuse_pos ${direct.profile} >"$HOME/${name}.log"; then
+  codes[${name}]=0 took[${name}]=\${took[${source}]}
+  show ${name}
+else built ${name} ${words}; fi`]
+    }
     return scenario && full && role === "now"
       ? [`if [ "\${codes[${full.name}]}" = 0 ] && ${VOUCHER_GUARD} && ${VOUCHER_STEP(`"$HOME/${full.name}.log"`)}; then covered ${name} ${full.name}; else built ${name} ${words}; fi`]
       : [`built ${name} ${words}`]
@@ -92,7 +101,7 @@ alone() {
   printf 'The full Loja chapter ran this scenario.\\n' >"$HOME/$1.log"
   show "$1"
 }
-${parts.some(p => p.name === "warnings") ? zeroWarnings + "\n" : ""}printf '%s\\n' 'Bryta start ${digest}'
+${pairs.length ? posCoverage + "\n" : ""}${parts.some(p => p.name === "warnings") ? zeroWarnings + "\n" : ""}printf '%s\\n' 'Bryta start ${digest}'
 ${lines.join("\n")}
 end=0
 ${role === "now" ? `git diff --quiet HEAD -- && test "$(git rev-parse HEAD)" = "$CHECKOUT" || exit 3
@@ -119,7 +128,8 @@ export function sharedChecks(repo: { url: string }, wants: readonly Prove[], bas
     const id = JSON.stringify([bases[w.at], [...w.what.files ?? []].sort(), w.steps.some(s => s.locked)])
     old.set(id, [...old.get(id) ?? [], w])
   }
-  return [sharedRun("now", known), ...[...old.values()].map(list => sharedRun("before", list, list[0]!.what.files, bases[list[0]!.at]))]
+  const pairs = alone ? [] : posPairs(known.map(w => w.what))
+  return [sharedRun("now", known, pairs), ...[...old.values()].map(list => sharedRun("before", list, [], list[0]!.what.files, bases[list[0]!.at]))]
 }
 
 /** The same checks once more, only those at these places. One that is left alone still runs as it ran with the others. */
