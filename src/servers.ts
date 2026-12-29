@@ -18,6 +18,7 @@ import { holdBuilds, pressured, type Stalls } from "./proof-pressure.ts"
 import { measured, observe, usable } from "./startup-memory.ts"
 import { AGENT_GB, memoryHeadroom } from "./agent-memory.ts"
 import { illWait, isIll, shuns } from "./ill.ts"
+import { waitUpTo } from "./wait-up-to.ts"
 
 const MEASURE_MS = 5_000
 export { LEAST_DISK_GB }
@@ -74,7 +75,7 @@ export function link(server: Server, script: string, env: Record<string, string>
     }
   })().catch(() => {})
   void p.exited.then(async code => {
-    await Promise.race([errDone, Bun.sleep(500)])
+    await waitUpTo(errDone, 500)
     const tail = stderrTail.trim()
     if (!over && (code !== 0 || tail)) {
       console.warn(`link(${server.id}) exited ${code}${tail ? `: ${tail.split("\n").slice(-4).join(" | ")}` : ""}`)
@@ -161,7 +162,7 @@ function drain(stream: ReadableStream<Uint8Array>) {
     for (let x = await reader.read(); !x.done; x = await reader.read()) if (text.length < 8_000_000) text += decoder.decode(x.value, { stream: true })
   })().catch(() => {})
   return async () => {
-    await Promise.race([done, Bun.sleep(2_000)])
+    await waitUpTo(done, 2_000)
     reader.cancel().catch(() => {})
     return text
   }

@@ -27,6 +27,7 @@ import { voiceDeliveryFor } from "./voice-delivery.ts"
 import { requireAudioFormat } from "./required-audio.ts"
 import { AudioUnavailable, SourceUnavailable, TranscriptUnavailable } from "./transcript-unavailable.ts"
 import { containsWords } from "./transcript.ts"
+import { waitUpTo } from "./wait-up-to.ts"
 
 export const MAX_FILES = 10
 const MAX_CONCURRENT_FILES = 3
@@ -785,7 +786,7 @@ async function ensureWords(mediaId: string, waitMs: number, transcriptOnly = fal
     obtainingWords.set(mediaId, job)
   }
   if (waitMs > 0) {
-    await Promise.race([job, Bun.sleep(waitMs)])
+    await waitUpTo(job, waitMs)
   } else {
     await job
   }
