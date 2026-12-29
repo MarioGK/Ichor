@@ -1107,7 +1107,7 @@ async function checkInBrowser(writeShots: boolean, shotsDir: string) {
       const picker = document.querySelector('select[aria-label="Choose which changes to show"]')
       if (!picker || picker.disabled || picker.value !== "quest") throw new Error("Whole quest must be selected initially")
       const options = [...picker.options].filter(o => o.value === "quest")
-      if (options.length !== 1 || options[0].disabled || options[0].label !== "Whole quest") throw new Error("Missing whole quest choice")
+      if (options.length !== 1 || options[0].disabled || options[0].label !== "The whole quest") throw new Error("Missing whole quest choice")
       picker.value = "open-2"
       picker.dispatchEvent(new Event("change", { bubbles: true }))
     })()`)
