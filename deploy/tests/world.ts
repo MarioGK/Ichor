@@ -14,7 +14,8 @@
  *   bun deploy/tests/world.ts --shots ~/ichor/shots/ui-world
  */
 import { bundleWeb } from "../../src/bundle.ts"
-import { parseRoute } from "../../src/web/routes.ts"
+import { canSee, parseRoute, resolveRouteName } from "../../src/web/routes.ts"
+import { resolveView } from "../../src/web/workspace-view.ts"
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { basename, join, resolve } from "node:path"
 import { createElement } from "react"
@@ -273,6 +274,7 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
 // 2. PURE SSR & UNIT VERIFICATION (every state, guest isolation, search moves)
 // ==========================================================================
 
+const firstScene = svgUrl(emptyScene("first-start"))
 {
   const { live, tasks } = makeFixture()
 
@@ -295,6 +297,17 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   const idxQuota = menuHtml.indexOf(">Quota<")
   const idxSettings = menuHtml.indexOf(">Settings<")
   need(idxServers > 0 && idxQuota > idxServers && idxSettings > idxQuota, "Quota entry must sit strictly between Servers and Settings")
+  const footerNavs = (html: string) => {
+    const start = html.indexOf('<footer class="mn-foot">')
+    const end = html.indexOf("</footer>", start)
+    return start >= 0 && end > start ? [...html.slice(start, end).matchAll(/data-nav="([^"]+)"/g)].map(m => m[1]) : []
+  }
+  const hasRelocatedShortcut = (html: string) =>
+    /data-nav="(?:skills|schedules|folder[^"]*)"/.test(html) || /<span>(?:Skills|Schedules|God’s folder)<\/span>/.test(html)
+  need(!hasRelocatedShortcut(menuHtml),
+    "Owner menu must not show relocated Skills, Schedules or God’s folder shortcuts (they live in Settings)")
+  need(footerNavs(menuHtml).join(",") === "servers,quota,settings",
+    `Owner footer must show only Servers, Quota and Settings in order, got ${footerNavs(menuHtml).join(",")}`)
 
   // 2b. The menu of a member: the Gods that they share, and what is left of the quota, but nothing to add
   const memberLive: State = { ...live, me: { id: "u-guest", name: "Elena", email: "elena@example.com", role: "member", at: NOW }, project: live.project.filter(p => p.id === "lantern") }
@@ -305,9 +318,55 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   const guestLive: State = { ...live, me: { ...memberLive.me!, role: "guest" }, project: [], quest: [] }
   const guestMenuHtml = renderToStaticMarkup(createElement(Menu, { route: parseRoute("menu"), live: guestLive, tasks, now: NOW }))
   need(!guestMenuHtml.includes(">Quota<") && !guestMenuHtml.includes(">Servers<"), "Who belongs to nothing must see neither quota nor servers")
+  for (const [who, html] of [["Member", memberMenuHtml], ["Guest", guestMenuHtml]] as const) {
+    need(!hasRelocatedShortcut(html), `${who} menu must not show relocated Skills, Schedules or God’s folder shortcuts`)
+    need(footerNavs(html).includes("settings") && html.includes(">Settings<"), `${who} menu must keep Settings accessible`)
+  }
+  need(footerNavs(memberMenuHtml).join(",") === "servers,quota,settings",
+    `Member footer must show only Servers, Quota and Settings in order, got ${footerNavs(memberMenuHtml).join(",")}`)
+  need(footerNavs(guestMenuHtml).join(",") === "settings",
+    `Guest footer must show only Settings, got ${footerNavs(guestMenuHtml).join(",")}`)
 
-  // 2c. The owner has Inbox in both layouts. Members without Inbox keep three tabs.
+  // 2c. The owner has Inbox and Agents in both layouts. Members and guests keep three tabs.
   need(menuHtml.includes(">Inbox<") && !memberMenuHtml.includes(">Inbox<") && !guestMenuHtml.includes(">Inbox<"), "Only the owner has the Inbox row")
+  need(menuHtml.includes('data-nav="menu/agents"') && menuHtml.includes(">Agents<") && !memberMenuHtml.includes('data-nav="menu/agents"') && !guestMenuHtml.includes('data-nav="menu/agents"'), "Only the owner has the Agents row in the desktop rail")
+  const agentsRoute = parseRoute("#menu/agents")
+  need(agentsRoute.matched && agentsRoute.name === "agents-overview" && agentsRoute.at === "menu", `Expected #menu/agents to match agents-overview, got ${JSON.stringify(agentsRoute)}`)
+  need(canSee("agents-overview", false, false) && !canSee("agents-overview", false, true) && !canSee("agents-overview", true, false), "Only the global owner may see agents-overview")
+  need(resolveRouteName(agentsRoute, false, { project: false }, false) === "agents-overview", "Owner resolves #menu/agents to agents-overview")
+  need(resolveRouteName(agentsRoute, false, { project: true }, true) === "home", "Member resolves #menu/agents to home")
+  need(resolveRouteName(agentsRoute, true, { project: true }, false) === "home", "Guest resolves #menu/agents to home")
+  const ownerAgentsView = resolveView({ route: agentsRoute, seen: true, guest: false, member: false, project: live.project.find(p => p.id === "lantern"), lastViews: new Map() })
+  need(ownerAgentsView.activeRoute === "agents-overview" && ownerAgentsView.page === "agents-overview" && ownerAgentsView.view === "page" && !ownerAgentsView.showBoard, `Expected owner agents-overview view page, got ${JSON.stringify(ownerAgentsView)}`)
+  const memberAgentsView = resolveView({ route: agentsRoute, seen: true, guest: false, member: true, project: memberLive.project[0], lastViews: new Map() })
+  need(memberAgentsView.activeRoute === "home" && memberAgentsView.page !== "agents-overview", "Member view must not render agents-overview")
+  const guestAgentsView = resolveView({ route: agentsRoute, seen: true, guest: true, lastViews: new Map() })
+  need(guestAgentsView.activeRoute === "home" && guestAgentsView.page !== "agents-overview", "Guest view must not render agents-overview")
+  const questAgentsRoute = parseRoute("#w/lantern/quest/q1/agents")
+  need(questAgentsRoute.matched && questAgentsRoute.name === "workspace-quest" && questAgentsRoute.target === "agents", `Per-quest Agents route must stay distinct, got ${JSON.stringify(questAgentsRoute)}`)
+  const agentsMenuHtml = renderToStaticMarkup(createElement(Menu, { route: agentsRoute, live, tasks, now: NOW }))
+  need(/data-nav="menu\/agents"[^>]*aria-current="page"/.test(agentsMenuHtml), "Desktop rail must mark Agents as current page on #menu/agents")
+  need(!/data-nav="settings"[^>]*aria-current="page"/.test(agentsMenuHtml) && (agentsMenuHtml.match(/aria-current="page"/g) ?? []).length === 1,
+    "Agents alone is current on #menu/agents while Settings stays unselected")
+  const settingsRoute = parseRoute("#settings")
+  need(settingsRoute.matched && settingsRoute.name === "settings" && settingsRoute.at === "settings",
+    `Expected #settings to match settings, got ${JSON.stringify(settingsRoute)}`)
+  const settingsMenuHtml = renderToStaticMarkup(createElement(Menu, { route: settingsRoute, live, tasks, now: NOW }))
+  need(/data-nav="settings"[^>]*aria-current="page"/.test(settingsMenuHtml),
+    "Desktop rail must mark Settings as current page on #settings")
+  need(!/data-nav="menu\/agents"[^>]*aria-current="page"/.test(settingsMenuHtml) && (settingsMenuHtml.match(/aria-current="page"/g) ?? []).length === 1,
+    "Settings alone is current on #settings and Agents is no longer selected")
+  for (const [hash, name, at] of [["#skills", "skills", "skills"], ["#schedules", "schedules", "schedules"], ["#folder", "folder", "folder"], ["#folder/local", "folder-file", "folder"]] as const) {
+    const bookmarked = parseRoute(hash)
+    need(bookmarked.matched && bookmarked.name === name && bookmarked.at === at,
+      `Bookmark ${hash} must keep its ${name} destination, got ${JSON.stringify(bookmarked)}`)
+    need(canSee(name, false, false) && !canSee(name, false, true) && !canSee(name, true, false),
+      `${hash} must remain owner-only`)
+    const viewed = resolveView({ route: bookmarked, seen: true, guest: false, member: false, project: live.project.find(p => p.id === "lantern"), lastViews: new Map() })
+    need(viewed.activeRoute === name && viewed.view === "page",
+      `Owner must still open ${hash} directly, got ${JSON.stringify(viewed)}`)
+  }
+
   const ownerBar = renderToStaticMarkup(createElement(PhoneBar, {
     route: parseRoute("inbox/question-1"),
     view: "page",
@@ -316,13 +375,46 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
     onOpenInbox: () => {},
     inboxCount: 2,
     inboxActive: true,
+    onOpenAgents: () => {},
+    agentsActive: false,
   }))
-  need(ownerBar.includes('data-cols="4"') && ownerBar.includes(">God<") && ownerBar.includes(">Quests<") && ownerBar.includes(">Inbox<"), "Owner phone bar must include God, Quests and Inbox")
-  need(ownerBar.includes('aria-label="2 need you"') && ownerBar.match(/aria-current="page"/g)?.length === 1, "Inbox alone is current and labels the count")
+  const ownerNavs = [...ownerBar.matchAll(/data-nav="([^"]+)"/g)].map(m => m[1])
+  need(ownerBar.includes('data-cols="5"') && ownerNavs.join(",") === "menu,w/lantern/chat,w/lantern/board,inbox,menu/agents", `Owner phone bar must show all five destinations in order, got ${ownerNavs.join(",")}`)
+  need(ownerBar.includes(">God<") && ownerBar.includes(">Quests<") && ownerBar.includes(">Inbox<") && ownerBar.includes(">Agents<"), "Owner phone bar must include God, Quests, Inbox and Agents")
+  need(ownerBar.includes('aria-label="2 need you"') && ownerBar.match(/aria-current="page"/g)?.length === 1 &&
+    /data-nav="inbox"[^>]*aria-current="page"/.test(ownerBar) && !/data-nav="menu\/agents"[^>]*aria-current="page"/.test(ownerBar),
+    "Inbox alone is current and labels the count while Agents stays unselected")
   need(!ownerBar.includes("Servers") && !ownerBar.includes("Search"), "Phone bar must not duplicate Servers or Search from Menu")
+  need(!hasRelocatedShortcut(ownerBar), "Owner phone bar must not show relocated Skills, Schedules or God’s folder shortcuts")
 
-  const memberBar = renderToStaticMarkup(createElement(PhoneBar, { route: parseRoute("w/lantern/chat"), view: "chat", project: memberLive.project[0], live: memberLive }))
-  need(memberBar.includes('data-cols="3"') && memberBar.includes(">God<") && memberBar.includes(">Quests<") && !memberBar.includes(">Inbox<"), "Members keep three tabs without Inbox")
+  const ownerAgentsBar = renderToStaticMarkup(createElement(PhoneBar, {
+    route: agentsRoute,
+    view: "page",
+    project: live.project.find(p => p.id === "lantern"),
+    live,
+    onOpenInbox: () => {},
+    inboxCount: 2,
+    inboxActive: false,
+    onOpenAgents: () => {},
+    agentsActive: true,
+  }))
+  need(/data-nav="menu\/agents"[^>]*aria-current="page"/.test(ownerAgentsBar) && ownerAgentsBar.match(/aria-current="page"/g)?.length === 1 &&
+    !/data-nav="inbox"[^>]*aria-current="page"/.test(ownerAgentsBar) && !/data-nav="menu"[^>]*aria-current="page"/.test(ownerAgentsBar),
+    "Agents alone is current on #menu/agents")
+  const ownerAgentsNavs = [...ownerAgentsBar.matchAll(/data-nav="([^"]+)"/g)].map(m => m[1])
+  need(ownerAgentsNavs.join(",") === ownerNavs.join(","), `Agents tab must keep all five destinations in order, got ${ownerAgentsNavs.join(",")}`)
+  need(!hasRelocatedShortcut(ownerAgentsBar), "Owner Agents phone bar must not show relocated Skills, Schedules or God’s folder shortcuts")
+
+  const memberBar = renderToStaticMarkup(createElement(PhoneBar, { route: parseRoute("w/lantern/chat"), view: "chat", project: memberLive.project[0], live: memberLive, onOpenAgents: () => {} }))
+  need(memberBar.includes('data-cols="3"') && memberBar.includes(">God<") && memberBar.includes(">Quests<") && !memberBar.includes(">Inbox<") && !memberBar.includes(">Agents<"), "Members keep three tabs without Inbox or Agents even if handler is passed")
+  const memberBarNavs = [...memberBar.matchAll(/data-nav="([^"]+)"/g)].map(m => m[1])
+  need(memberBarNavs.join(",") === "menu,w/lantern/chat,w/lantern/board", `Member phone bar must keep three destinations in order, got ${memberBarNavs.join(",")}`)
+  need(!hasRelocatedShortcut(memberBar), "Member phone bar must not show relocated Skills, Schedules or God’s folder shortcuts")
+  const guestBar = renderToStaticMarkup(createElement(PhoneBar, { route: parseRoute("menu"), view: "menu", live: guestLive, onOpenAgents: () => {} }))
+  need(guestBar.includes('data-cols="3"') && !guestBar.includes(">Inbox<") && !guestBar.includes(">Agents<"), "Guests keep three tabs without Inbox or Agents even if handler is passed")
+  const guestBarNavs = [...guestBar.matchAll(/data-nav="([^"]+)"/g)].map(m => m[1])
+  need(guestBarNavs.length === 3 && guestBarNavs[0] === "menu" && !guestBarNavs.includes("inbox") && !guestBarNavs.includes("menu/agents"), `Guest phone bar must keep three destinations without Inbox or Agents, got ${guestBarNavs.join(",")}`)
+  need(!hasRelocatedShortcut(guestBar), "Guest phone bar must not show relocated Skills, Schedules or God’s folder shortcuts")
 
   // 2d. World: Needs you first, Since you left next (or first when cleared), Gods directory, no model choice when none is free, beings strip, no Live today
   await loadAllBeings()
@@ -523,7 +615,6 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   }
   const gate = (state: State["state"]) => renderToStaticMarkup(createElement(Gate, { live: { ...live, seen: false, state } }))
   const pitch = "Say what you want. Your God gets it built, tested and live."
-  const firstScene = svgUrl(emptyScene("first-start"))
   const opening = gate("opening")
   need(match(opening, '.gt-screen[data-gate="opening"]').count === 1 && match(opening, ".gt-opening").count === 1, "Opening needs its own screen and layout")
   need(match(opening, '.gt-opening-art[aria-hidden="true"]').count === 1, "Opening art must be decorative")
@@ -544,7 +635,9 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   const gateClosed = gate("closed")
   need(gateClosed.includes("No connection to Ichor. Trying again.") && match(gateClosed, "button").text === "Try now" && !gateClosed.includes("What still works offline"), "Before the first update, explain retries and offer Try now without promising offline data")
   const welcomeEmpty = renderToStaticMarkup(createElement(Welcome, { archived: [] }))
-  need(welcomeEmpty.includes("Wake your first God") && welcomeEmpty.includes(firstScene) && match(welcomeEmpty, "button").text === "Add a workspace" && !welcomeEmpty.includes("<form"), "First start must keep its scene and Add a workspace button")
+  // SceneArt loads the drawing in an effect, after the initial render.
+  need(match(welcomeEmpty, '.gt-scene[aria-hidden="true"]').count === 1, "First start must reserve its decorative scene")
+  need(welcomeEmpty.includes("Wake your first God") && match(welcomeEmpty, "button").text === "Add a workspace" && !welcomeEmpty.includes("<form"), "First start must keep its heading and Add a workspace button")
   for (const [view, html] of Object.entries({ gateLocked, gateNoGod, gateClosed, welcomeEmpty })) {
     need(!/gt-opening|data-gate="opening"|Opening Ichor…/.test(html), `Opening must not appear in ${view}`)
   }
@@ -664,6 +757,7 @@ function Harness() {
         view={view}
         project={scene === "guest" ? undefined : activeProject}
         onOpenInbox={scene === "guest" ? undefined : () => nav("inbox")}
+        onOpenAgents={scene === "guest" ? undefined : () => nav("menu/agents")}
         inboxCount={liveNeeds(live).length}
         live={live}
         onGo={nav}
@@ -887,6 +981,10 @@ createRoot(document.getElementById("app")!).render(<Harness />)
   for (const scene of scenesToCheck) {
     await evalPage(`window.__setScene(${JSON.stringify(scene)})`)
     await Bun.sleep(50)
+    if (scene === "welcome") {
+      await waitFor(`document.querySelector(".gt-inline-wrap .gt-scene img")?.naturalWidth > 0`, "first-start image to load")
+      need(await evalPage(`document.querySelector(".gt-inline-wrap .gt-scene img").getAttribute("src")`) === firstScene, "Welcome must show the first-start drawing")
+    }
     for (const theme of ["dark", "light"] as const) {
       for (const vp of viewports) {
         // Desktop doesn't have separate #menu full-screen view (rail is always visible beside world)

@@ -1,4 +1,5 @@
 /** Threads of T3 Code, on any server, over its own command line. */
+import { noteRepairRead } from "./repair-evidence.ts"
 import { AudioUnavailable } from "./transcript-unavailable.ts"
 import { requireAudioFormat } from "./required-audio.ts"
 import { pickScheduleModel, supportedRoutineModel } from "./schedule-model.ts"
@@ -364,6 +365,7 @@ export type ThreadShown = {
 /** Ownership needs a fresh, strict show, never the cached worker feed. */
 export async function writerDetails(s: Server, id: string, observe = false) {
   const d = await show(s, id, 1, 20_000, "writer", observe)
+  if (!("thread" in d)) noteRepairRead(d)
   if ("thread" in d && d.thread.threadId === id && Array.isArray(d.messages)) return d
 }
 
@@ -1337,7 +1339,7 @@ function acknowledgedMessage(reply: Ran, thread: string, text: string, sent: num
   return { text, sent, acknowledged: Date.now(), runId: result.runId }
 }
 
-export async function start(s: Server, p: Project, x: { onLaunch?: (message: SentMessage) => void; exactRoutine?: boolean; ordinaryGodRoutine?: boolean; questId?: string; repo?: string; title: string; message: string; model: string; base: string; branch: string; sound?: SoundSendOptions; beforeSubmit?: () => Promise<void>; guard?: () => boolean }): Promise<Run> {
+export async function start(s: Server, p: Project, x: { onLaunch?: (message: SentMessage) => void; exactRoutine?: boolean; ordinaryGodRoutine?: boolean; questId?: string; repo?: string; title: string; message: string; model: string; base: string; branch: string; sound?: SoundSendOptions; beforeLookup?: () => Promise<void> | void; beforeSubmit?: () => Promise<void>; guard?: () => boolean }): Promise<Run> {
   if (!modelRouteAllowed(x.model)) throw new Error(OPEN_CODE_CHOICE)
   if (x.questId !== undefined && get("quest", x.questId)?.project !== p.id) throw new Error("The quest is missing from this workspace.")
   const target = repoTarget(p, x.repo)
@@ -1358,8 +1360,10 @@ export async function start(s: Server, p: Project, x: { onLaunch?: (message: Sen
   }
   const free = reserve(s.id, x.questId), begun = await wave(s.id)
   try {
-    const guarded = routine || (worker(s) && !review && !!(x.guard || x.beforeSubmit))
+    const guarded = routine || (worker(s) && !review && !!(x.guard || x.beforeLookup || x.beforeSubmit))
     const check = () => { if (guarded && x.guard && !x.guard()) throw new SendCancelled() }
+    check()
+    if (guarded) await x.beforeLookup?.()
     check()
     try { await ready(s, p, false, guarded ? 1 : 3) }
     catch (e) {

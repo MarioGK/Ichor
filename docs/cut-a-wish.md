@@ -10,6 +10,10 @@ Measurement of how the real God model cuts ten real multi-part Ichor wishes (que
   - Final measurement (improved `CUT_SKILL` / `CUT_FORM` and 25-quest apply cap, 10 wishes × 2 runs): `~/.cache/ichor-notes/cut-q48-v2-final/`
 - **No wish texts or raw answers are stored in this repository.**
 
+## Shared delivery benchmark
+
+The owner’s December 28 decision for ordinary chat in every workspace used 36 scripted engine runs. For six short related edits, the reported median among completed runs was 27.5 seconds for one parallel quest versus 91.5 seconds for six quests, with 10 versus 19 calls. These figures come from the supplied benchmark report. They do not predict live model latency or justify combining distinct tickets or approvals. See [campaigns from chat](product/quests.md#campaigns-from-chat) for the current rule. The older measurements below describe earlier versions.
+
 ## How to run
 
 ```sh

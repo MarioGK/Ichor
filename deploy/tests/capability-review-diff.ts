@@ -49,6 +49,8 @@ await assert.rejects(api.discover(file => {
   const source = readFileSync("src/" + file, "utf8")
   switch (file) {
     case "orders/brainstorm.ts": return source + '\nvOne(["unreviewed", "unreviewed", dynamicValue])\nif (x.action === "direct") run()'
+    case "project-change.ts": return source.replace('["auto", "configured"]', '["auto", "unreviewed"]')
+    case "orders/watch.ts": return source.replace("on: vFlag", "on: vFlag, unexpected: vFlag")
     case "orders/logo.ts": return source + '\none(x.extraField, variants)'
     case "web/agent.tsx": return source + '\nlocalStorage.setItem("unreviewedWrite", value)'
     default: return source
@@ -56,6 +58,9 @@ await assert.rejects(api.discover(file => {
 }), error => {
   assert(error instanceof Error)
   for (const finding of [
+    "-1 stale site src/project-change.ts operation:partyOrder:configured",
+    "+1 unclassified site src/project-change.ts operation:partyOrder:unreviewed",
+    "stale orders/watch.ts order field unexpected",
     "+2 unclassified site src/orders/brainstorm.ts operation:unreviewed",
     "+1 unclassified site src/orders/brainstorm.ts operation:direct",
     "duplicate orders/brainstorm.ts unreviewed", "unresolved operation orders/brainstorm.ts dynamicValue",

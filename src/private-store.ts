@@ -32,6 +32,8 @@ type KeyRef = { ns: string; id: string }
 
 const NS_NAME = /^[a-z0-9_]+$/
 const SAFE_KEY = /^[A-Za-z0-9._-]{1,64}$/
+// High-volume webhook deduplication rows are checked on demand via ensurePrivate() rather than streamed on every boot.
+const LAZY_PRIVATE_NS = new Set(["github_events"])
 
 const tables = new Map<string, Map<string, Record<string, unknown>>>()
 const keyOfDoc = new Map<string, KeyRef>()
@@ -208,15 +210,29 @@ export async function loadPrivate(removed?: ReadonlySet<string>) {
   const unseen = new Map(keyOfDoc)
   const writing = pending.keys()
   for (const docId of writing) unseen.delete(docId)
-  for await (const r of db.collection(PRIVATE_COLLECTION).query().limit(500).includeTotal(false).streamItems()) {
+  for await (const r of db.collection(PRIVATE_COLLECTION).query().where({ ns: { neq: "github_events" } }).limit(500).includeTotal(false).streamItems()) {
     if (!r.ok) throw new Error(`TerraScale does not give ${PRIVATE_COLLECTION}: ${wrong(r.error)}`)
     if (removed?.has(PRIVATE_COLLECTION + "/" + r.data.id)) continue
     unseen.delete(r.data.id)
     if (!writing.has(r.data.id) || pending.has(r.data.id)) take(r.data.id, r.data.data, r.data.updatedAt)
   }
   for (const [docId, ref] of unseen) {
+    if (LAZY_PRIVATE_NS.has(ref.ns)) continue
     if (keyOfDoc.get(docId) === ref && !pending.has(docId)) forget(docId)
   }
+}
+
+/** Loads a single row from a lazy private_kv namespace (e.g. github_events) on demand and caches it in memory. */
+export async function ensurePrivate<T extends Record<string, unknown>>(ns: string, id: string): Promise<T | undefined> {
+  const existing = tableMap(ns).get(id)
+  if (existing) return existing as T
+  if (!db) return undefined
+  const docId = docIdOf(ns, id)
+  if (pending.has(docId)) return tableMap(ns).get(id) as T | undefined
+  const r = await db.collection(PRIVATE_COLLECTION).get(docId, freshRead)
+  if (!r.ok || r.data.id !== docId || !r.data.data) return tableMap(ns).get(id) as T | undefined
+  take(docId, r.data.data, r.data.updatedAt)
+  return tableMap(ns).get(id) as T | undefined
 }
 
 /** Creates `private_kv` (ignoring 409), streams all items into memory, and starts the background flush loop. */

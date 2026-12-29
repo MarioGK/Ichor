@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { deviceRevision, pushField, type DeviceField, type DeviceRequest, type DeviceValue } from "../src/admin-device-protocol.ts"
 import { defaultPushPrefs, type PushPrefs } from "../src/device-preferences.ts"
-import type { AdminCase, AdminFixture } from "./admin-fixture.ts"
+import type { AdminCase, AdminFixture, DeviceObserver } from "./admin-fixture.ts"
 
 const changes: Record<DeviceField, [string, DeviceValue]> = {
   enter: ["setting.ichor.you.enter", "line"], read: ["setting.ichor.look.read", "largest"],
@@ -64,12 +64,12 @@ export async function isolatedPush(f: AdminFixture, actor: AdminFixture["owner"]
 
 // The test runner gives each case a new process. Only browser APIs and the
 // socket boundary are simulated. The preference routes use the isolated store.
-async function run(f: AdminFixture, field: DeviceField) {
+async function run(f: AdminFixture, field: DeviceField, observe?: DeviceObserver) {
   const [id, value] = changes[field]
   const { deviceWriters, handleDeviceReply } = await import("../src/admin/device.ts")
   const { openAdminSocket, closeAdminSocket } = await import("../src/admin/origin.ts")
   const { bindAdminPage, resolveAdmin } = await import("../src/admin/binding.ts")
-  const { executeAdmin } = await import("../src/admin/execute.ts")
+  const { executeAdmin, undoAdmin } = await import("../src/admin/execute.ts")
   const { useLiveStore } = await import("../src/web/live.ts")
   const { handleAdminDevice } = await import("../src/web/admin-device.ts")
   const { getPushState } = await import("../src/web/notify.tsx")
@@ -83,8 +83,8 @@ async function run(f: AdminFixture, field: DeviceField) {
   const c = current(), x = { id, value }
   const snap = { ...useLiveStore.getState().snap, state: "open" as const, me: f.read("user", actor.id) }
   useLiveStore.setState({ ...snap, snap })
-  const data = new Map([["effects", JSON.stringify({ sound: true, volume: 63, offered: true })],
-    ["device", JSON.stringify({ read: "large", enter: "send" })]])
+  const data = new Map([["effects", JSON.stringify({ strength: "strong", anyway: false, sound: true, volume: 63, offered: true })],
+    ["ichor.voice.speed", "1"], ["device", JSON.stringify({ read: "large", enter: "send" })]])
   let writes = 0
   provide("localStorage", { getItem: (k: string) => data.get(k) ?? null,
     setItem(k: string, v: string) {
@@ -94,6 +94,12 @@ async function run(f: AdminFixture, field: DeviceField) {
     } })
   provide("matchMedia", () => ({ matches: true }))
   const { endpoint, prefs, saved } = await isolatedPush(f, actor, pushField(field), () => writes++)
+  const key = field === "speed" ? "ichor.voice.speed" : field === "read" || field === "enter" ? "device" : "effects"
+  const stored = () => pushField(field) ? saved()[field] :
+    field === "speed" ? Number(data.get(key)) : JSON.parse(data.get(key)!)[field]
+  const records: import("../src/admin/journal.ts").AdminRecord[] = []
+  observe?.(stored, records)
+  const original = stored()
   const requests: DeviceRequest[] = []
   let failure: unknown
   Object.assign(socket, { send(raw: string) {
@@ -109,7 +115,7 @@ async function run(f: AdminFixture, field: DeviceField) {
       assert.equal(handleDeviceReply(socket, { ...reply, operation: crypto.randomUUID() }), false)
       assert.equal(handleDeviceReply(socket, { ...reply, expires: 0 }), false)
       assert.equal(handleDeviceReply(socket, { ...reply, snapshot: {} }), false)
-      if (field === "speed" && reply.kind === "ack") return // drop the actual save receipt
+      if (field === "speed" && reply.kind === "ack" && writes === 1) return // drop the actual save receipt
       assert.equal(handleDeviceReply(socket, reply), true)
       assert.equal(handleDeviceReply(socket, reply), false)
     })().catch(e => { failure = e })
@@ -118,7 +124,8 @@ async function run(f: AdminFixture, field: DeviceField) {
   const initial = new Map(data)
   const initialPush = saved()
   const before = await writer.read(c, x)
-  assert.notEqual(before.value, value)
+  assert.equal(before.value, original)
+  assert.notEqual(original, value)
   assert.equal(writes, 0)
   assert.deepEqual(data, initial)
   assert.deepEqual(saved(), initialPush)
@@ -127,7 +134,7 @@ async function run(f: AdminFixture, field: DeviceField) {
   assert.equal(receipt.status, "verified", id + " " + receipt.reason)
   assert.equal(receipt.items[0]?.status, "verified")
   assert.ok(receipt.operationId)
-  const { getAdmin } = await import("../src/admin/journal.ts")
+  const { getAdmin, listAdmin } = await import("../src/admin/journal.ts")
   const recorded = getAdmin(current(), receipt.operationId)
   assert.equal(recorded?.items[0]?.id, id)
   assert.equal(recorded?.items[0]?.phase, "verified")
@@ -142,21 +149,37 @@ async function run(f: AdminFixture, field: DeviceField) {
     assert.deepEqual(saved(), { ...prefs, v: 3, [field]: value })
     assert.equal(getPushState().prefs[field], value)
     assert.equal(getPushState().savedPrefs[field], value)
-  } else if (field === "speed") assert.equal(data.get("ichor.voice.speed"), "1.5")
-  else {
-    const local = JSON.parse(data.get(field === "read" || field === "enter" ? "device" : "effects")!)
-    assert.equal(local[field], value)
-    if (field === "enter") assert.equal(local.read, "large")
-    if (field === "volume") assert.equal(local.sound, true)
+  }
+  function checkStorage(expected: unknown) {
+    assert.equal(stored(), expected)
+    for (const [name, raw] of initial) {
+      if (pushField(field) || name !== key) assert.equal(data.get(name), raw)
+      else if (field === "speed") assert.equal(data.get(key), String(expected))
+      else assert.deepEqual(JSON.parse(data.get(key)!), { ...JSON.parse(raw), [field]: expected })
+    }
+    assert.deepEqual(saved(), pushField(field) ? { ...initialPush, [field]: expected } : initialPush)
+  }
+  checkStorage(value)
+  if (field === "sound") {
+    const request = { kind: "read", field: "volume", operation: crypto.randomUUID(), challenge: crypto.randomUUID(),
+      expectedRevision: null, expires: Date.now() + 10000 }
+    assert.deepEqual(await handleAdminDevice(request), { ...request, kind: "unavailable", value: null })
+    assert.equal(await handleAdminDevice({ ...request, expires: 0 }), undefined)
+    assert.equal(await handleAdminDevice({ ...request, kind: "apply", expectedRevision: deviceRevision("volume", 63), value: null }), undefined)
   }
 
+  assert.equal(receipt.undo, true)
+  const reversal = await undoAdmin(page, receipt.operationId)
+  if (failure) throw failure
+  assert.equal(reversal.status, "verified", id + " " + reversal.reason)
+  assert.ok(reversal.operationId)
+  assert.equal(getAdmin(current(), reversal.operationId)?.undoOf, receipt.operationId)
+  assert.equal(getAdmin(current(), receipt.operationId)?.items[0]?.reversedBy, reversal.operationId)
+  assert.equal(writes, 2)
+  checkStorage(original)
+  records.push(...listAdmin(current()))
   if (field === "enter") {
-    const undo = { id, value: before.value }
-    await writer.apply(c, undo, { operation: crypto.randomUUID(), recheck: current })
-    const restored = await writer.read(c, undo)
-    assert.equal(writer.verify(after, restored, undo), true)
-    assert.deepEqual(JSON.parse(data.get("device")!), { enter: "send", read: "large" })
-    assert.equal(writes, 2)
+    await writer.read(c, x)
     const changed = () => ({ ...current(), me: f.member })
     await assert.rejects(writer.apply(c, x, { operation: crypto.randomUUID(), recheck: changed }))
     assert.equal(writes, 2)
@@ -165,15 +188,8 @@ async function run(f: AdminFixture, field: DeviceField) {
     data.set("device", JSON.stringify({ read: "usual", enter: "line" }))
     const undo = { id, value: before.value }
     await assert.rejects(writer.apply(c, undo, { operation: crypto.randomUUID(), recheck: current }))
-    assert.equal(writes, 1)
+    assert.equal(writes, 2)
     assert.deepEqual(JSON.parse(data.get("device")!), { read: "usual", enter: "line" })
-  }
-  if (field === "sound") {
-    const request = { kind: "read", field: "volume", operation: crypto.randomUUID(), challenge: crypto.randomUUID(),
-      expectedRevision: null, expires: Date.now() + 10000 }
-    assert.deepEqual(await handleAdminDevice(request), { ...request, kind: "unavailable", value: null })
-    assert.equal(await handleAdminDevice({ ...request, expires: 0 }), undefined)
-    assert.equal(await handleAdminDevice({ ...request, kind: "apply", expectedRevision: deviceRevision("volume", 63), value: null }), undefined)
   }
   if (field === "enter") await browserStorage(f.store.home)
   closeAdminSocket(socket)
@@ -182,7 +198,7 @@ async function run(f: AdminFixture, field: DeviceField) {
 }
 
 export const deviceCases: AdminCase[] = (Object.keys(changes) as DeviceField[]).map(field => ({
-  id: changes[field][0], run: f => run(f, field),
+  id: changes[field][0], run: (f, observe) => run(f, field, observe),
 }))
 
 export async function browserStorage(home: string) {

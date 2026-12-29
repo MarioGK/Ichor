@@ -1,9 +1,11 @@
 /** Inventory the application independently. Never use a capability provider to discover its own obligations. */
 import ts from "typescript"
+import { VOICE_DELIVERY_MODES } from "../src/voice-delivery.ts"
 import type { Entry, Exclusion, Source } from "../src/capabilities/types.ts"
 import { reviewed, controls, fields, permissionFields, operationLists, inputs } from "./capability-controls.ts"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { equalSets, sites } from "./capability-sites.ts"
+import { obligations, excludedSources } from "./admin-inventory.ts"
 import { reviewDiff } from "./capability-diff.ts"
 export { sites, reviewDiff }
 
@@ -129,12 +131,18 @@ function validatorSites(file: string, source: string, errors: string[]) {
     }
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && ["one", "vOne"].includes(node.expression.text)) {
       const values = node.arguments[node.expression.text === "one" ? 1 : 0]
-      if (!values || !ts.isArrayLiteralExpression(values) || !values.elements.length) errors.push("unresolved operations in " + file)
+      // Project choices reuse literals (e.g. auto) across different fields.
+      const project = file === "project-change.ts"
+      const field = project ? node.arguments[0]?.getText(tree).match(/^x\.(\w+)$/)?.[1] : undefined
+      if (project && node.expression.text === "vOne" && values?.getText(tree) === "VOICE_DELIVERY_MODES")
+        variants.push(...VOICE_DELIVERY_MODES.map(mode => "voiceDelivery:" + mode))
+      else if ((project && !field) || !values || !ts.isArrayLiteralExpression(values) || !values.elements.length) errors.push("unresolved operations in " + file)
       else for (const el of values.elements) {
         if (!ts.isStringLiteralLike(el)) errors.push("unresolved operation " + file + " " + el.getText())
         else {
-          if (variants.includes(el.text)) errors.push(`duplicate ${file} ${el.text}`)
-          variants.push(el.text)
+          const variant = field ? field + ":" + el.text : el.text
+          if (variants.includes(variant)) errors.push(`duplicate ${file} ${variant}`)
+          variants.push(variant)
         }
       }
     }
@@ -216,6 +224,16 @@ export function audit(required: ReadonlySet<string>, entries: readonly Entry[], 
         throw Error(`empty adapter ${e.id}.${method}`)
     }
   }
+
+  // Discovery above establishes which sources must exist. The independently
+  // reviewed assignments also catch a source moved to another otherwise valid ID.
+  const expected = obligations.trim().split("\n").flatMap(row => {
+    const [id, , , , ...sources] = row.split(" ")
+    return sources.map(key => key + " -> " + id)
+  })
+  const actual = entries.flatMap(entry => entry.sources.map(source => identity(source) + " -> " + entry.id))
+  equalSets(actual, expected, "assignment")
+  equalSets(exclusions.map(e => identity(e.source) + " " + e.kind), excludedSources.trim().split("\n"), "exclusion")
 }
 
 /** Only inspect the isolated read fixture. No validation or execution request is sent to the server. */

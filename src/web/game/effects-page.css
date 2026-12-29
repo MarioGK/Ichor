@@ -13,6 +13,8 @@
 .fx-stage { position: sticky; top: -1px; z-index: 3; display: grid; gap: var(--space-2); padding: var(--space-2) 0 var(--space-1); background: var(--ground); border-bottom: 1px solid var(--seam) }
 .fx-stage .sample-plate { min-height: 112px; padding: var(--space-2) var(--space-3); gap: var(--space-1) }
 .fx-note { height: 38px; font-size: var(--size-3); line-height: 19px; color: var(--silver, var(--text)); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
+.fx-idx { width: 24px; height: 24px; display: grid; place-items: center; font: 400 var(--size-2)/1 var(--pixel, var(--font-head)); color: var(--text); background: var(--plate-2); border: 1px solid var(--seam-2); font-variant-numeric: tabular-nums }
+.fx-row[aria-pressed="true"] { border-color: var(--seam-2); background: var(--raise) }
 .fx-go { display: flex; align-items: center; gap: var(--space-4) }
 .fx-go .gk-btn { min-width: 128px; min-height: 44px }
 .fx-sound { min-height: 44px }

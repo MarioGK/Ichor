@@ -35,7 +35,7 @@ If you change the requirements during review, [Ichor sets aside the pending verd
 
 While an Ichor quest waits for or runs an Angel, an unrelated deployment can move main without changing the quest branch the Angel inspects. The [review step](../../src/engine/judging.ts) keeps the checked commit, tree, valid command results and running Angel intact across restarts using a host-local [compiler signing key](../../src/ichor-typecheck.ts) stored outside the document store and repository. Rotating or removing that key invalidates prior receipts and causes the [workshop](../../src/engine/together.ts) to run the independent TypeScript check again on that exact commit before review.
 
-When a saved checkpoint needs a compiler refresh, the quest must still match the candidate and valid ordinary evidence that produced it. Changed requirements, a different candidate or incomplete ordinary evidence sends the quest back through the necessary checks. Incomplete compiler output leaves review waiting. Compiler errors require repair. The [queued review regression](../../deploy/tests/queued-review-restart.ts) follows four restarts, key rotation, admission to Flash and verification of the new merge with main before push.
+After a restart, Ichor [checks saved proof](../../src/engine/review-checkpoint.ts) on demand for both waiting and running reviews. A temporary storage failure leaves verified progress intact for another attempt. Missing files, inconsistent file sizes or evidence from another workspace invalidate the checkpoint. When a saved checkpoint needs a compiler refresh, the quest must still match the candidate and valid ordinary evidence that produced it. Changed requirements, a different candidate or incomplete ordinary evidence sends the quest back through the necessary checks. Incomplete compiler output leaves review waiting. Compiler errors require repair. The [queued review regression](../../deploy/tests/queued-review-restart.ts) covers cold storage, interrupted reads, four restarts, key rotation, admission to Flash and verification of the new merge with main before push.
 
 After a restart, [saved solo proof runs](../../src/engine/together.ts) resume on their original worker when ready. If one is waiting for its worker, [another can resume](../../deploy/tests/proof-resume-queue.ts) on a ready worker. On a busy worker, [queued compiler checks](../../src/proof-queue.ts) get a turn between ordinary checks when no compiler is running. [Both queues](../../deploy/tests/proof-queue.ts) share the same command limit. A compiler retry uses an owned retry slot without taking the main job’s lock.
 
@@ -134,6 +134,16 @@ For a failed push or deployment, only the global owner sees **Recover delivery**
 
 For a repository with `deploy/starts.ts` or `scripts/starts.sh`, the start check and relevant tests run before review. The exact release commit must start. The [full check](../../src/after.ts) follows delivery and failures go privately to the owner. A failed background check does not automatically create a repair quest. Without a start check the full check stays before release.
 
+### Settings coverage before release
+
+Only Ichor’s primary repository gets this automatic check. [Proof planning](../../src/merged-checks.ts) requires [`bun deploy/tests/admin-coverage.ts`](../../deploy/tests/admin-coverage.ts) before Angel review and on every joined release candidate, even for unrelated changes with no planned tests. [Other repositories](../../deploy/tests/admin-coverage-plan.ts) keep their own checks. Batched quests can share a passing result for the exact commit, tree and comparison main. Missing or stale proof blocks [landing](../../src/engine/land.ts). A failure blocks release even if it also occurs on main.
+
+The guard compares Settings and the [reviewed inventory](../../deploy/admin-inventory.ts) with the registry, authorized catalog, God hints and writer contracts in both directions. A missing or unexpected source, schema, hint or writer fails the check. Disabled values (`false`) and permitted `null` values remain valid. Protected and read-only controls stay outside the writable set. [Option C](recovery.md#option-c) still requires the same permissions and human approvals.
+
+The guard checks that every writer has a test case. Run the [writer tests](../../deploy/tests/admin-writers.ts) separately to observe saved effects and the [capability audit](../../deploy/tests/capability-audit.ts) to find unclassified or stale source sites. When a quest declares these checks, the [capability contract](../../deploy/tests/capability-contract.ts) or [discovery counts](../../deploy/tests/admin-discovery-counts.ts), [God hints](../../deploy/tests/god-admin-discovery.ts) and [catalog checks](../../deploy/tests/ichor-mcp-catalog.ts), Ichor requires their results on the branch and again on the joined candidate. Open **Proof** to inspect each command’s output and exit code. Unrelated quests keep the automatic guard alone. Startup, independent TypeScript checks and Angel review remain required. The standard full suite (`bun run check`) is deferred until after delivery when Ichor’s startup check applies.
+
+### Full suite and delivery tracking
+
 Ichor’s [full suite](../../src/engine/after-delivery.ts) defaults to 15 minutes on a free owned worker, even while an Angel checks a quest elsewhere. [Placement](../../src/engine/land.ts) yields to waiting quests and releases. Only an already awake rental with spare capacity may take the first attempt. A rental keeps its existing time limit. When the whole suite is interrupted or its execution times out, Ichor [waits up to ten minutes](../../deploy/tests/after-delivery.ts) for one owned retry of the same commit, with a default limit of 30 minutes. Explicit command limits still apply. After a restart or a lost reply, Ichor [checks the original worker’s result](../../src/engine/after-result.ts) before advancing the queue, even when every workshop is busy. A completed failure goes privately to the owner. A started retry cannot start again. If its result is still missing ten minutes after its execution budget, the owner gets an incomplete-check notice and the [next queued check proceeds](../../deploy/tests/after-delivery.ts). The [runner](../../deploy/side.ts) reports a shutdown signal once and cleans up its jobs. A [single test exiting 143](../../deploy/tests/check-interruption.ts) while the runner continues still fails.
 
 In [manual-only mode](operations.md), run the full check explicitly. [Delivery](../../src/engine/land.ts) skips new and queued background checks while this mode is active. Pre-release proof still runs. See [manual delivery tests](../../deploy/tests/manual-only.ts).
@@ -149,6 +159,27 @@ If the [push response is lost](../../deploy/tests/reconcile-delivery.ts), Ichor 
 If Git cannot identify the running version yet, Ichor retries the lookup even when the host reports the same version. For Ichor’s own deployment, a later successful signed-in browser check can [resolve a delivery timeout](../../src/engine/reconcile-live.ts) when Git confirms the earlier push is included. The quest keeps its original commit and failure history. Active repairs and requested rollbacks stay untouched. See the [shared release regression](../../deploy/tests/reconcile-live.ts).
 
 For older shared releases missing the push event, [recovery](../../src/engine/delivery-recovery.ts) requires a recorded send failure, a matching reviewed commit, membership in the tested release and completed tasks. The [shared release check](../../deploy/tests/reconcile-release.ts) covers a later main commit and a quest paused during verification.
+
+## Measure whether a release helped
+
+As the [global owner](access.md#release-goal-access), open an active or delivered quest in **Quests**. Under [Release goal](../../src/web/game/release-goal.tsx), choose **Shorter working time for comparable delivered quests** and tap **Attach goal**. Each quest accepts one goal. If the connection drops while saving, reopen the quest to see whether it was saved. Joined, stopped, review-only, report and rollback quests are ineligible. Attaching a goal leaves release approval unchanged.
+
+Return after the [seven-day check](automation.md#when-a-release-goal-is-checked) to compare each week’s observation count and median [working time](../../src/eta/timeline.ts) in milliseconds (ms). The baseline starts seven days before delivery and excludes the delivery instant. The outcome includes that instant and ends just before the same time seven days later. Attaching late keeps both windows.
+
+The [measure](../../src/release-metrics.ts) uses existing local history. Each other verified delivery in the same workspace counts once if its size (small or regular) and delivery kind (live or repository) match the target. Ichor checks the commit and delivery time against private receipts and requires a usable work history. The quest being measured never counts toward its own result.
+
+| Result | How to read it |
+| --- | --- |
+| Missing data | At least one week lacks usable observations. A measured 0 ms is valid. |
+| Low sample | Both weeks have observations, but at least one has fewer than seven. |
+| Improved | Both weeks have at least seven observations. Even the longest outcome time is shorter than the shortest baseline time. |
+| Worse | Both weeks have at least seven observations. Even the shortest outcome time is longer than the longest baseline time. |
+| Inconclusive | Both weeks have at least seven observations but their ranges overlap or touch. A lower median alone cannot establish improvement. |
+| Unavailable | Ichor could not read or safely compare the evidence. Check the delivery record and [access](access.md#release-goal-access). |
+
+Even a clear improvement does not establish cause. To verify with synthetic history, run [`bun deploy/tests/release-goals.ts`](../../deploy/tests/release-goals.ts) for the comparison and [`bun deploy/tests/release-goal-ui.ts`](../../deploy/tests/release-goal-ui.ts) for the quest page.
+
+For independent verification, the Flash Angel checks the [approved metric fixture](../../deploy/tests/release-metrics.ts), the single follow-up and revoked access. Run `bun deploy/tests/release-goal-ui.ts --pairs` for [matching quest screenshots](../../deploy/release-goal-fixtures.ts). Have an independent image reviewer compare the next action, attachment and result at 360, 390 and 1440 px alongside the phone sheet.
 
 ## Take it back
 

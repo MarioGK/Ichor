@@ -6,7 +6,7 @@ import { interruptLegacyCheck, legacyUnclaimed, lookupReceipt, originOf } from "
 import { openQuestionForThread, unsentAnswerForThread, wordsTotal } from "../ask.ts"
 import { unsentCorrectionForThread } from "../answer-delivery.ts"
 import { sending } from "../thread-sending.ts"
-import { validateSiblingStart } from "./borrowed-run.ts"
+import { precheckSiblingStart, validateSiblingStart } from "./borrowed-run.ts"
 import { pickupAllowed, pickupHold, repairPickup, workerRepairs } from "./parked-pickup.ts"
 import { sleepingCopy } from "../worker-backup.ts"
 import { reconcileWriter, repairReceipt } from "./worker-ownership.ts"
@@ -75,7 +75,7 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
   type Repairs = { workerRepairs?: { key: string; count: number } }
   function repairs() {
     const part = task()
-    if (part && repairReceipt(part)) return workerRepairs(q, part)
+    if (part && repairReceipt(part)) return workerRepairs(quest() ?? q, part)
     const saved = ((t ? task() : quest()) as Repairs | undefined)?.workerRepairs
     return saved?.key === key ? saved.count : 0
   }
@@ -94,7 +94,7 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
     const server = get("server", data.server)
     const origin = server && originOf(server, p)
     const record: WorkerStart = { ...data, key, token: newId(), origin }
-    let submitted = false, stoppedByGuard = false
+    let submitted = false, stoppedByGuard = false, confirmed = false
     let stillClear: (() => boolean) | undefined
     const owns = () => pending() === record
     const valid = () => {
@@ -102,7 +102,7 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
       if (t?.parked) {
         const now = quest()
         if (!now || wordsTotal(now) !== wordsTotal(q) || !pickupAllowed(now, t) ||
-            (repairReceipt(t) && pickupHold(now, t))) return false
+            ((repairReceipt(t) || t.parked.siblingMerge) && pickupHold(now, t))) return false
       }
       if (t?.collisionRetry && t.parked) {
         const now = quest(), part = task()
@@ -130,7 +130,7 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
     }
     const uncertain = async () => {
       if (t?.collisionRetry && !submitted) return false
-      if (!record.phase && !pending() && unchanged()) {
+      if (!record.phase && !pending() && unchanged() && valid()) {
         record.phase = "lookup"
         record.lookupReceipt = lookupReceipt(record)
         write(record)
@@ -142,16 +142,30 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
       if (!owns()) return
       // Publish the positive cancellation evidence atomically with the clear.
       // A refusal, an interrupted transport or a replaced intent cannot mint it.
-      const proved = beforeSend && (!submitted || stoppedByGuard) && t?.parked?.siblingMerge &&
+      const proved = confirmed && beforeSend && (!submitted || stoppedByGuard) && t?.parked?.siblingMerge &&
         record.phase === "submit" && task() === expected
       write(undefined, false, proved ? record.token : undefined)
     }
-    async function beforeSubmit() {
+    async function beforeLookup() {
+      const part = task()
+      if (part?.parked?.siblingMerge) {
+        const now = quest()
+        if (!now) throw new t3.SendCancelled("The worker assignment changed.")
+        const hold = pickupHold(now, part)
+        if (hold) throw new t3.SendCancelled(hold.wait)
+        const why = precheckSiblingStart(p, now, part)
+        if (why) throw new t3.SendCancelled(why)
+      }
       if (record.phase || pending() || !guard()) throw new t3.SendCancelled("The worker assignment changed.")
+    }
+    async function beforeSubmit() {
       if (t?.parked?.siblingMerge) {
-        const hold = pickupHold(q, t)
+        const now = quest()
+        if (!now) throw new t3.SendCancelled("The worker assignment changed.")
+        const hold = pickupHold(now, t)
         if (hold) throw new t3.SendCancelled(hold.wait)
       }
+      if (record.phase || pending() || !guard()) throw new t3.SendCancelled("The worker assignment changed.")
       if (t?.providerRecovery) {
         // Pickup and prompt preparation can outlive a change of ownership.
         const report = await reconcileWriter(p, quest()!, t, "inspect")
@@ -175,6 +189,7 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
       record.phase = "submit"
       write(record)
       try { await confirm() } catch { throw new t3.SendCancelled("Waiting for storage to confirm the worker start.") }
+      confirmed = true
       if (repair) {
         if (!owns() || !guard())
           throw new t3.SendCancelled("The verified pickup or repair assignment changed.")
@@ -201,7 +216,7 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
       if (!owns() || !guard()) throw new t3.SendCancelled("The worker assignment changed.")
       submitted = true
     }
-    return { guard, valid, beforeSubmit, cancel, uncertain, submitted: () => submitted, token: record.token,
+    return { guard, valid, beforeLookup, beforeSubmit, cancel, uncertain, submitted: () => submitted, token: record.token,
       refuseRetiredSibling: () => {
         if (!sibling?.retired || !submitted || !owns()) return false
         // A definite no-thread refusal ends this placement round. Charge
@@ -293,13 +308,16 @@ export async function recoverWorker(p: Project, q: Kept, record: WorkerStart, t?
   const legacy = !saved.phase && await legacyUnclaimed(server, p, saved, run === null, same)
   if (!same()) return wait
   if (run === null && (saved.phase === "lookup" || legacy || scout)) {
-    probeBackoffs.delete(saved)
     const prior = t && repairReceipt(t) ? t.providerRecovery!.attempts : 0
-    if (slot.repairs() + prior >= 3) return { ...wait, wait: `${wait.wait} Three automatic retries have been used.` }
+    if (slot.repairs() + prior >= 3) {
+      recordProbeBackoff(q, saved, repairs, Date.now())
+      return { ...wait, wait: `${wait.wait} Three automatic retries have been used.`, cause: "owner", owner: true }
+    }
+    probeBackoffs.delete(saved)
     slot.retry()
     return { wait: "The original worker has no matching launch. Returning to the queue.", cause: "room" }
   }
-  if (run === undefined) {
+  if (run === undefined || (run === null && saved.phase === "submit")) {
     recordProbeBackoff(q, saved, repairs, Date.now())
     return wait
   }

@@ -110,8 +110,14 @@ export const workCases: AdminCase[] = [
     assert.equal(f.read("schedule", before.id).on, true)
   } },
   { id: "order.habit", async run(f) {
-    const h = f.save("habit", { ...f.habit, tidyOnly: true })
+    const h = f.save("habit", { ...f.habit, tidyOnly: true, model: "codex/gpt-6.3-astra" })
     await unavailable(f, { id: "order.habit", value: { id: h.id, tidyOnly: false } })
+    assert.deepEqual(f.read("habit", h.id), h)
+    await execute(f, { id: "order.habit", value: { id: h.id, model: null } })
+    const cleared = f.read("habit", h.id)
+    assert.equal(cleared.model, undefined)
+    assert.equal(cleared.on, false)
+    assert.deepEqual(cleared.when, h.when)
     const when = { days: [5], at: "11:30" }
     await execute(f, { id: "order.habit", value: { id: h.id, on: true, when } })
     const after = f.read("habit", h.id)

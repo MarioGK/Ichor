@@ -97,6 +97,7 @@ export function QuestActiveView({
   planSection,
   askedSection,
   proofSection,
+  releaseGoalSection,
   devDetailsSection,
   workDetailsOpen,
   selectedTaskId,
@@ -179,6 +180,7 @@ export function QuestActiveView({
   planSection: ReactNode
   askedSection: ReactNode
   proofSection: ReactNode
+  releaseGoalSection?: ReactNode
   devDetailsSection: ReactNode
   workDetailsOpen: boolean
   selectedTaskId: string | null
@@ -393,6 +395,7 @@ export function QuestActiveView({
                 <StepBreakdown stepList={stepList} questEta={questEta} guest={guest} />
                 {!guest && <QuietDevLine chips={devChips} onOpen={onOpenDetails} />}
               </QuestDetails>
+              {releaseGoalSection}
               {showStandaloneShots && <QuestDetails label="Pictures"><ProofShots shots={looseShots} label="Pictures" onMark={markProof} /></QuestDetails>}
               <div className="gq-desktop-only gq-col-stack">{devDetailsSection}</div>
             </div>

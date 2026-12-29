@@ -18,7 +18,7 @@ import { hide } from "./secret.ts"
 import { get, newId } from "./store.ts"
 import type { AnswerAttribution, Message, Quest, Question } from "./types.ts"
 
-export type OwnerActionKind = "answer" | "say" | "memory.add" | "memory.forget" | "home.save" | "home.takeBack"
+export type OwnerActionKind = "project" | "answer" | "say" | "memory.add" | "memory.forget" | "home.save" | "home.takeBack"
 
 export type OwnerTarget = {
   project?: string

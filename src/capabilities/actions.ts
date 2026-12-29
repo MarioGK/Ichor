@@ -5,7 +5,8 @@ import { live, sha } from "../auth.ts"
 import { isOwnerNote } from "../decide.ts"
 import { restOf } from "../engine/cut.ts"
 import { decisionActor } from "../engine/decision-actor.ts"
-import type { Kept } from "../engine/kept.ts"
+import { tasksOf, type Kept, type KeptTask } from "../engine/kept.ts"
+import { hasOwnerRecoveryHold } from "../engine/recovery-retry.ts"
 import { planLaunched, reviewed } from "../engine/plan-launch.ts"
 import { planNeeds, staging } from "../engine/plan-release.ts"
 import { canMarkFirst } from "../first.ts"
@@ -107,7 +108,8 @@ function questGate(id: string, q: Kept, p: Project, c: Context, move?: ActionWha
     case "stop": return s !== "stopped" && s !== "delivered" ? undefined : unavailable
     case "pause": return ["posted", "planning", "asking", "working", "judging", "push?"].includes(s) ? undefined : unavailable
     case "resume": return s === "paused" ? undefined : unavailable
-    case "again": return !u && (s === "stuck" || s === "stopped") ? undefined : unavailable
+    case "again": return !u && (s === "stuck" || s === "stopped"
+      || (c.me.owner && s === "working" && hasOwnerRecoveryHold(q, tasksOf(q) as KeptTask[]))) ? undefined : unavailable
     case "anyway": return !q.planHold && !restOf(q) && !q.anyway && s !== "delivered" && s !== "stopped"
       ? undefined : "Required dependencies cannot be skipped or work has already moved on."
     case "first": return canMarkFirst(q) ? undefined : unavailable
@@ -305,6 +307,8 @@ export const entries: Entry[] = [
     scope: "workspace", audience: "member", sources: [order("say")] }),
   action({ key: "older", title: "Load older messages", description: "Read earlier visible messages in this conversation.",
     scope: "workspace", audience: "member", sources: [order("older")], read: true }),
+  action({ key: "quests.older", title: "Load older quests", description: "Load earlier finished quests and their tasks on demand.",
+    scope: "workspace", audience: "member", sources: [order("quests.older")], read: true }),
   action({ key: "search", title: "Search Ichor", description: "Find visible messages, quests and notes by text. Filter quests by requester, state, local dates or screenshots. Remove filters, reset the query or switch between filters and literal words.",
     scope: "global", audience: "all", read: true,
     sources: [order("search"), control("search.requester"), control("search.state"), control("search.dates"), control("search.screenshots"),
@@ -344,6 +348,7 @@ export const entries: Entry[] = [
   nav("nav.trophies", "Trophies", "Inspect workspace achievements.", "#w/:workspace/trophies"),
   nav("nav.history", "History", "Find completed and stopped work and workspace notes.", "#w/:workspace/history"),
   nav("nav.quest", "Open quest", "Read the wish, progress, next step and delivery estimate.", detail, "quest"),
+  nav("nav.agents", "Agents overview", "Filter agent activity by workspace, model, role, server and status.", "#menu/agents", "global", "owner"),
   nav("nav.agent", "Agent thread", "Inspect a specific worker conversation.", detail + "/agent/:thread", "quest", "owner"),
   nav("nav.god", "God turn", "Read the selected God thread.", "#w/:workspace/god/:turn", "workspace", "owner"),
   nav("nav.inbox", "Inbox", "Review questions and decisions within your authority.", "#inbox", "global", "projectOwner"),
@@ -384,6 +389,7 @@ const ui = (id: string, reason: string): Exclusion => ({ source: control(id), ki
 export const exclusions: Exclusion[] = [
   { source: order("typing"), kind: "internal", reason: "Transient presence reflects real composer activity." },
   { source: order("feast"), kind: "internal", reason: "The effects renderer acknowledges deliveries already celebrated on screen." },
+  ui("quest.releaseGoal", "Choose the release metric on the open quest. An attached goal cannot be replaced there."),
   ui("quest.retry.confirm", "Only the viewer can confirm Try again against the exact quest and task state shown in the open preview."),
   ui("quest.retry.cancel", "Cancel dismisses the active retry request on this device without restarting work."),
   ui("quest.deadline.edit", "Only the owner’s active editor holds the unsaved local time and zone."),

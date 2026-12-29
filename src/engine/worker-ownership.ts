@@ -34,7 +34,7 @@ export type WriterEvidence = {
 }
 export type RecoveryClaim = NonNullable<KeptTask["providerRecovery"]> & { failedRepair?: string }
 export const repairReceipt = (t: KeptTask) => (t.providerRecovery as RecoveryClaim | undefined)?.failedRepair
-type Report = { failedRepair?: string; stillClear?: () => boolean; state: "owned" | "clear" | "blocked"; why: string; evidence: WriterEvidence[]; stop?: "denied" | "unconfirmed"; runId?: string }
+type Report = { invalidClaim?: boolean; failedRepair?: string; stillClear?: () => boolean; state: "owned" | "clear" | "blocked"; why: string; evidence: WriterEvidence[]; stop?: "denied" | "unconfirmed"; runId?: string }
 type Candidate = WriterEvidence & { obsolete?: boolean; current?: boolean }
 type Checked = {
   item: Candidate
@@ -101,7 +101,7 @@ function stamp(p: Project, q: Kept, t: KeptTask) {
     .map(s => [s.id, s.ssh, s.proxied, s.rented?.instance, s.rented?.made, s.rented?.idle_since, s.rented?.state, s.rented?.why, s.rented?.drain, s.agent?.joined, readableWorker(s, p)]).sort()
   return JSON.stringify([p.id, p.url, p.branch, p.archived, q.n, q.at, q.wished, q.state, q.resuming, q.threads,
     q.agents?.filter(a => a.n === t.n).map(a => [a.thread, a.server, a.branch, a.role, a.started, a.ended, a.state]), q.lostTasks,
-    attemptKey(q, t), t.quest, t.n, t.state, t.workerStart, t.run, t.parked, t.sleepCopy, t.providerRecovery,
+    attemptKey(q, t), t.quest, t.n, t.state, t.workerStart, t.run, t.parked, t.sleepCopy, t.repairEvidence, t.providerRecovery,
     t.why, t.tried?.at(-1), lastFailure(q, t), q.words, q.wordsCut, q.questions, hosts,
     t.failedRepair && [t.failedRepair, t.workerRepairs, q.commit, q.behind, q.agents, q.workerStart, q.help]])
 }
@@ -196,12 +196,17 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
     const hosts = all("server").filter(s => readableWorker(s, p))
     const checked: Checked[] = []
     if (intent && !own) return blocked("The repair launch changed. Check the pending start.")
-    if (repairReceipt(t) || (t.role === "repair" && t.run?.ended && !get("server", t.run.server) &&
+    const submitted = t.role === "repair" && t.together && t.run?.ended && t.parked && !t.parked.unsentRepair &&
+      !t.parked.verifyTerminal && /^a37-[a-f0-9]{6}$/.test(t.run.server) &&
+      q.events?.some(e => e.n === t.n && e.what === "again" && e.cause === "fault")
+    if (repairReceipt(t) || submitted || ((t.failedRepair || t.repairEvidence) && t.run?.ended) ||
+        (t.role === "repair" && t.run?.ended && !get("server", t.run.server) &&
         t.parked && !t.sleepCopy && !t.parked.unsentRepair && !t.workerStart)) {
       const proof = await inspectFailedRepair(p, q, source)
       if (!same()) return blocked(changed)
-      if (proof.state === "blocked") return blocked(proof.why)
-      if (proof.state === "other" && repairReceipt(t)) return blocked("Failed repair evidence is no longer available.")
+      if (proof.state === "blocked") return { ...blocked(proof.why), invalidClaim: proof.invalidClaim }
+      if (proof.state === "other" && (submitted || repairReceipt(t) || t.failedRepair || t.repairEvidence))
+        return blocked("Missing the exact failed turn and final clean checkout receipt. Keep the refs and request a read-only ownership review.")
       if (proof.state === "verified") {
         const item = ids.get(proof.thread)
         if (!item || item.blocker || evidence.length !== 1 || item.started !== proof.started ||
@@ -220,12 +225,14 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
           return get("task", author.id) === author && same() && get("task", t.id) === t && now === q &&
             get("project", p.id) === p && !!dependency && get("quest", dependency.id) === dependency &&
             completed.every(x => get("task", x.id) === x) &&
+            all("task").filter(x => x.quest === q.id && x.state === "done").length === completed.length &&
             !get("server", proof.server) && !now.help?.mustAsk && !now.help?.pending && !now.planHold &&
             eligibleBuilder(now, t) && !now.behind?.length && !now.workerStart && !now.voiceLaunch && !now.voiceHold &&
             !now.questions?.some(x => x.state === "open") && !unheard(now, effectiveHeard(t, t.run!)).length &&
             !protectedElsewhere(p, now, t, item, author) &&
             !(all("task") as KeptTask[]).some(x => x.id !== t.id && (x.check?.thread === item.thread ||
-              x.providerRecovery?.thread === item.thread || (x.quest === q.id && (x.n === t.n ||
+              x.providerRecovery?.thread === item.thread || (claim?.token && x.providerRecovery?.token === claim.token) ||
+              (x.quest === q.id && (x.n === t.n || x.providerRecovery?.branch === item.branch ||
                 x.workerStart || (x !== author && x.run?.branch === item.branch)))))
         }
         if (q.questions?.some(x => x.state === "open") || q.help?.mustAsk || q.help?.pending)

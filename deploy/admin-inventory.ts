@@ -1,4 +1,4 @@
-/** Reviewed Q131 source assignments, independent of the joined adapters and writers.
+/** Reviewed source assignments, independent of the joined adapters and writers.
  * Each row fixes ID, risk, intent, reversal and the exact source set.
  * Changes to writable coverage require reviewing the corresponding effect case. */
 export const obligations = `
@@ -9,6 +9,7 @@ setting.god.models.leader consequential workspace undo control.models.primary.le
 control.models.allowed.leader consequential workspace undo control.models.allowed.leader
 order.quest.model.leader consequential workspace undo control.quest.model.leader order.quest.model order.quest.model:id order.quest.model:leader order.quest.model:model order.quest.model:tier
 setting.god.models.party consequential workspace undo control.models.primary.party setting.god.models.party
+order.project.partyOrder protected protected-ui manual control.models.partyOrder order.project:partyOrder
 order.project.allowed.party consequential workspace undo control.models.allowed.party order.project:allowed
 order.quest.model.party consequential workspace undo control.quest.model.party order.quest.model:party
 setting.god.models.judge consequential workspace undo control.models.primary.judge setting.god.models.judge
@@ -101,6 +102,7 @@ order.home.history protected protected-ui none order.home.history order.home.his
 order.home.save protected protected-ui manual order.home.save order.home.save:ask order.home.save:id order.home.save:ops order.home.save:strict order.home.save:why
 order.home.takeBack protected protected-ui none order.home.takeBack order.home.takeBack:ask order.home.takeBack:version
 order.home.refresh protected protected-ui none order.home.refresh order.home.refresh:ask
+setting.ichor.skills.library read inspect none setting.ichor.skills.library
 order.skills.list protected protected-ui none order.skills.list
 order.skills.gateway read inspect none order.skills.gateway
 order.skills.look protected protected-ui none order.skills.look
@@ -116,6 +118,7 @@ control.policy.authorize protected protected-ui none control.policy.authorize
 control.policy.pause protected protected-ui none control.policy.pause
 control.policy.revoke protected protected-ui none control.policy.revoke
 control.policy.undo protected protected-ui none control.policy.undo
+setting.ichor.schedules.schedules read inspect none setting.ichor.schedules.schedules
 setting.god.routines.schedules read inspect none setting.god.routines.schedules
 setting.god.routines.night consequential work manual order.project:care setting.god.routines.night
 order.schedule consequential work manual control.schedule.model control.schedule.on control.schedule.tz control.schedule.when order.schedule order.schedule:id order.schedule:model order.schedule:on order.schedule:tz order.schedule:when
@@ -180,6 +183,7 @@ control.chat.quest protected protected-ui none control.chat.quest
 order.answer protected protected-ui none order.answer
 order.say protected protected-ui none order.say
 order.older read inspect none order.older
+order.quests.older read inspect none order.quests.older
 order.search read inspect none control.search.dates control.search.filters control.search.literal control.search.remove control.search.requester control.search.reset control.search.screenshots control.search.state order.search
 control.search.decision read inspect none control.search.decision
 control.search.source read inspect none control.search.source
@@ -209,6 +213,7 @@ control.nav.leaders read inspect none control.nav.leaders
 control.nav.trophies read inspect none control.nav.trophies
 control.nav.history read inspect none control.nav.history
 control.nav.quest read inspect none control.nav.quest
+control.nav.agents read inspect none control.nav.agents
 control.nav.agent read inspect none control.nav.agent
 control.nav.god read inspect none control.nav.god
 control.nav.inbox read inspect none control.nav.inbox
@@ -284,6 +289,7 @@ control.home.save.remove protected-ui
 control.habit.create protected-ui
 control.habit.text protected-ui
 control.habit.tidyOnly protected-ui
+order.watch.servers internal
 order.look internal
 order.push.look internal
 order.words protected-ui
@@ -293,6 +299,7 @@ control.effects.offered internal
 control.effects.preview protected-ui
 control.notifications.permission protected-ui
 control.notifications.timezone internal
+order.inbox.snooze protected-ui
 control.inbox.project protected-ui
 control.teach.try.god protected-ui
 control.plan.scope protected-ui
@@ -301,6 +308,7 @@ control.changes.wrap protected-ui
 control.changes.hideGenerated protected-ui
 order.typing internal
 order.feast internal
+control.quest.releaseGoal protected-ui
 control.quest.retry.confirm protected-ui
 control.quest.retry.cancel protected-ui
 control.quest.deadline.edit protected-ui

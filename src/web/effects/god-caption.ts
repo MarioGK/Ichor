@@ -14,6 +14,7 @@ export type GodCaptionFacts = {
   confirmedLive?: boolean
   state: string
   text: string
+  occurrence?: number
   moment: string
 }
 

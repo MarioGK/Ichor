@@ -1,0 +1,13 @@
+.gq-node-hold {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+}
+
+.gq-hold-block {
+  padding: var(--space-2);
+  border: 1px solid var(--gold-border);
+  border-left: 3px solid var(--gold);
+  border-radius: var(--round);
+  background: var(--gold-soft);
+}

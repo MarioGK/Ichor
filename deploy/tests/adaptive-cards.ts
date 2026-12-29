@@ -122,19 +122,28 @@ const quest: Pick<Quest, "id" | "n" | "title" | "project"> = {
     onPick: () => {},
   }))
   assert.ok(html.includes('data-layout="comparison"'), "pros/cons options pick comparison layout")
+  assert.ok(html.includes('data-density="compact"'), "concise pros/cons expose compact density hint")
   assert.ok(html.includes("gqopt-compare-head"), "comparison includes desktop column headers")
+  assert.ok(html.includes("gqopt-compare-cells"), "comparison groups pros/cons cells for phone side-by-side layout")
   assert.ok(html.includes('data-kind="pros">Pros</span>'), "comparison includes stacked phone Pros label")
   assert.ok(html.includes('data-kind="cons">Cons</span>'), "comparison includes stacked phone Cons label")
   assert.doesNotMatch(html, /None listed/)
   assert.deepEqual([...html.matchAll(/class="gqopt-compare-items"><p>(.*?)<\/p>/g)].map(m => m[1]), [
     "<strong>Quick setup</strong>", "Less flexible", "Easy to extend", "<em>Takes longer</em>", "Familiar layout", "Leaves debt",
   ])
+  assert.deepEqual([...html.matchAll(/data-option-btn="([^"]+)"/g)].map(m => m[1]), [
+    "Fast path", "Redesign", "Keep current",
+  ], "comparison keeps canonical option order")
 }
 
 // 4. QuestionOptions interaction & disabled state guard
 {
   const picked: string[] = []
   const options: QuestionOption[] = [{ label: "One" }, { label: "Two" }]
+  const listButtons = (tree: ReturnType<typeof QuestionOptions>) => {
+    const grid = (tree!.props as { children: { props: { children: Array<{ props: { onClick: () => void; disabled: boolean } }> } } }).children
+    return grid.props.children
+  }
   const enabledTree = QuestionOptions({
     options,
     multi: false,
@@ -143,7 +152,7 @@ const quest: Pick<Quest, "id" | "n" | "title" | "project"> = {
     onPick: label => picked.push(label),
   })
   assert.ok(enabledTree, "QuestionOptions returns element tree")
-  const buttons = (enabledTree.props as { children: Array<{ props: { onClick: () => void; disabled: boolean } }> }).children
+  const buttons = listButtons(enabledTree)
   assert.equal(buttons[0]!.props.disabled, false)
   buttons[0]!.props.onClick()
   assert.deepEqual(picked, ["One"], "onPick delivers plain label once")
@@ -155,10 +164,93 @@ const quest: Pick<Quest, "id" | "n" | "title" | "project"> = {
     disabled: true,
     onPick: label => picked.push(label),
   })
-  const disabledButtons = (disabledTree!.props as { children: Array<{ props: { onClick: () => void; disabled: boolean } }> }).children
+  const disabledButtons = listButtons(disabledTree)
   assert.equal(disabledButtons[1]!.props.disabled, true)
   disabledButtons[1]!.props.onClick()
   assert.deepEqual(picked, ["One"], "disabled QuestionOptions does not invoke onPick")
+}
+
+// 4b. Content-aware density hints, reserved check slot, recommendation distinction, and ordering
+{
+  const compactList = render(createElement(QuestionOptions, {
+    options: Array.from({ length: 9 }, (_, i) => ({ label: `Choice ${i + 1}`, detail: `Short ${i + 1}` })),
+    multi: false,
+    selected: ["Choice 2"],
+    recommended: "Choice 1",
+    disabled: false,
+    onPick: () => {},
+  }))
+  assert.ok(compactList.includes('data-density="compact"'), "9 concise choices are compact")
+  assert.ok(compactList.includes('data-count="9"'), "exposes option count hint for balanced 3x3 grid")
+  assert.ok(compactList.includes('data-has-detail="true"'), "exposes detail presence hint")
+  assert.equal((compactList.match(/class="gqopt-check"/g) ?? []).length, 9, "reserves check space on every choice before selection")
+  assert.equal((compactList.match(/data-checked="true"/g) ?? []).length, 1, "only the selected choice is marked checked")
+  assert.ok(/data-option-btn="Choice 1"[^>]*data-recommended="true"/.test(compactList), "recommended choice stays unselected")
+  assert.ok(!/data-option-btn="Choice 1"[^>]*data-selected="true"/.test(compactList), "recommended choice is not marked selected")
+  assert.deepEqual([...compactList.matchAll(/data-option-btn="([^"]+)"/g)].map(m => m[1]),
+    Array.from({ length: 9 }, (_, i) => `Choice ${i + 1}`), "list preserves source order")
+
+  const verboseList = render(createElement(QuestionOptions, {
+    options: [
+      { label: "Short one", detail: "Brief detail" },
+      { label: "Detailed option", detail: "This explanation intentionally contains far more detail than fits comfortably in two narrow phone columns." },
+    ],
+    multi: false,
+    selected: [],
+    disabled: false,
+    onPick: () => {},
+  }))
+  assert.ok(verboseList.includes('data-density="wide"'), "verbose detail switches container hint to wide")
+
+  const longWordList = render(createElement(QuestionOptions, {
+    options: [
+      { label: "Standard" },
+      { label: "Supercalifragilisticexpialidocious" },
+    ],
+    multi: false,
+    selected: [],
+    disabled: false,
+    onPick: () => {},
+  }))
+  assert.ok(longWordList.includes('data-density="wide"'), "long unbreakable word switches container hint to wide")
+
+  const codeList = render(createElement(QuestionOptions, {
+    options: [
+      { label: "Plain" },
+      { label: "With code", detail: "`const x = 1`" },
+    ],
+    multi: false,
+    selected: [],
+    disabled: false,
+    onPick: () => {},
+  }))
+  assert.ok(codeList.includes('data-density="wide"') && codeList.includes('data-has-code="true"'), "code content marks wide and has-code hints")
+
+  const codeCompare = render(createElement(QuestionOptions, {
+    options: [
+      { label: "Keep", pros: "Uses `gap: 8px`", cons: "More markup" },
+      { label: "Split", pros: "Clearer", cons: "Extra wrapper" },
+    ],
+    multi: false,
+    selected: [],
+    disabled: false,
+    onPick: () => {},
+  }))
+  assert.ok(codeCompare.includes('data-layout="comparison"') && codeCompare.includes('data-density="wide"') && codeCompare.includes('data-has-code="true"'),
+    "comparison with code stays comparison layout with wide density hint")
+
+  const incompleteFallback = render(createElement(QuestionOptions, {
+    options: [
+      { label: "First", sample: "<strong>One</strong>" },
+      { label: "Second" },
+    ],
+    multi: false,
+    selected: [],
+    disabled: false,
+    onPick: () => {},
+  }))
+  assert.ok(incompleteFallback.includes('data-layout="list"'), "incomplete sample metadata still falls back to list")
+  assert.ok(!incompleteFallback.includes("gqopt-sample"), "fallback list omits partial sample box")
 }
 
 // 5. Ordinary single-part, multi-select, and multi-part QuestionCard integration
@@ -344,6 +436,10 @@ const quest: Pick<Quest, "id" | "n" | "title" | "project"> = {
     assert.match(html, /Which <strong>Inbox<\/strong> <em>style<\/em>/)
     assert.doesNotMatch(html, /adaptive-tracker|Fake choice|adaptiveBad/)
     assert.match(html, /data-layout="gallery" data-multi="true"/)
+    assert.match(html, /data-density="compact"/)
+    assert.match(html, /data-count="9"/)
+    assert.match(html, /data-has-sample="true"/)
+    assert.equal((html.match(/class="gqopt-check"/g) ?? []).length, 9, "all 9 gallery samples reserve check space")
     assert.deepEqual([...html.matchAll(/data-option-btn="([^"]+)"/g)].map(m => m[1]), f.labels)
     assert.deepEqual([...html.matchAll(/class="gqopt-sample">.*?<strong>(.*?)<\/strong>/g)].map(m => m[1]),
       ["Next decision", "Two waiting", "Queue", "Library", "Book title", "Urgent", "Today", "Waiting", "Keep on top"])

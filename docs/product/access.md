@@ -41,6 +41,10 @@ Open the workspace you want to share, then go to **Settings → People**. The gl
 
 The [workspace routes](../../src/web/routes.ts) apply the same access checks to [old bookmarks](../../deploy/tests/workspace-home.ts) and new links. Only the global owner sees [private priorities](../../deploy/tests/workspace-priorities.ts) and God follow-ups. Both views are read-only. Only the God manages the list. Ask in private chat for changes. [Older clients](../../src/orders/todo.ts) cannot write directly, and [administration](../../deploy/tests/capability-work.ts) can only inspect reminders. Each sender sees only their own [pending messages](conversation.md#what-happens-after-send) in the current workspace.
 
+On quest 170 the global owner answered “Approve this Agents dashboard” for a read-only [Agents overview](navigation.md#agents-across-workspaces) on desktop and a fifth phone tab. The four existing tabs stay in place with slightly less room each. Project Owners, Members and guests keep their existing navigation and permissions. Neither a bookmark nor a direct request to `GET /agents/overview/current` gives them access.
+
+The [server](../../src/agents/route.ts) restricts the [snapshot](../../src/agents/overview.ts) to the global owner. It excludes credentials, private transcripts and raw errors. Quest, Agents and Proof links require a matching workspace and quest, even when two workspaces share a quest number. Existing [proof permissions](delivery.md) still apply. The dashboard adds no tracking, spending or administrative controls. See the [access and isolation checks](../../deploy/tests/agents-overview.ts).
+
 Only the global owner can open [Full thread](fleet.md#reading-a-full-thread), including tool inputs and results, export its Markdown or use [Mission control and Agent tree](fleet.md#following-several-agents). Each child read rechecks the worker’s recorded delegation and the child’s parent chain in the same project. The [agent route](../../src/agents/route.ts) resolves a recorded quest run or God turn on the server. Knowing a thread ID, sharing the chat or owning the project does not grant access. Check [transcript permissions](../../deploy/tests/agents.ts).
 
 The global owner’s review and delivery recovery lists do not change who can open a quest, see its proof or approve release. [Historical records](../../deploy/tests/retired-city-storage.ts) keep their saved data. The [member view](../../src/member.ts) omits obsolete layout fields.
@@ -107,6 +111,21 @@ Tap **This answer unblocks 3 quests** to see the three quests waiting only for t
 
 Demotion or removal immediately clears that project’s impact counts and lists, even for a previously open card. Archived projects stay out of Inbox. See the [member view](../../src/member.ts) and [impact privacy checks](../../deploy/tests/inbox-impact-access.ts).
 
+### Private Inbox reminders
+
+The global owner and project Owners can snooze an open [Inbox question](recovery.md#work-needs-a-person) from a quest or God chat only while they can answer it in that active project. The reminder is private to your account and syncs across your devices. Other people’s queues stay the same.
+
+The [linked quest choices](../../src/inbox-snooze-targets.ts) include only unfinished quests you can see in the question’s workspace. Ichor checks recorded links and excludes unrelated or ambiguous matches, the question’s own quest, quests that depend on your answer and circular dependencies. The reminder uses the workspace and stable quest ID. A matching quest number in another workspace cannot trigger it.
+
+At the chosen local time or on verified delivery of the linked quest, the question returns once if it still needs your answer. **Return now** clears the reminder early. In either case the question stays unanswered, the same work stays blocked and no approval is granted. Snooze leaves answer permissions, personal settings and notification defaults unchanged.
+
+The [reminder order](../../src/orders/inbox-snooze.ts) checks current access and matches the project, question key and creation time when you set or clear a reminder. [Private storage](../../src/inbox-snooze-store.ts) rechecks current permissions and rejects changes from a stale page. Reconnecting or restarting checks eligibility again.
+
+- If you lose access to the linked quest alone, the open question returns without revealing the quest’s details. The question also returns if the quest stops, disappears or is no longer linked.
+- If you lose access to the question or another authorized person answers it, the reminder disappears and cannot bring the question back.
+
+See the [linked quest and access checks](../../deploy/tests/inbox-snooze-quest-store.ts), [authorization checks](../../deploy/tests/inbox-snooze-auth.ts), [privacy and reconnect checks](../../deploy/tests/inbox-snooze-store.ts) and [local time and expiry checks](../../deploy/tests/inbox-snooze-state.ts).
+
 ### Visibility of conversation answers
 
 For a shared question from the God, the server accepts the first valid direct reply from a project Owner or the global owner, whether sent in chat or through **Inbox**. If the God asks a Member directly, only that Member can answer. Stale replies and submissions made with revoked permissions receive no credit. If someone else answers first, your draft stays saved.
@@ -134,6 +153,14 @@ The `people.role` order takes exactly the workspace ID (`project`), an existing 
 An old Owner entry for someone who has left gives them no access. The next membership or role change drops that entry in the same write, advancing the revision once. Rejected requests and choosing the current role leave the record untouched.
 
 See [PeopleView](../../src/web/settings/tabs/people.tsx), [server orders](../../src/orders/people.ts) and [access rules](../../src/access.ts). Focused checks cover the [browser role flow](../../deploy/tests/settings-page.ts), the [initial-viewport regression](../../deploy/tests/people-first-view.ts), [invitations and membership](../../deploy/tests/people.ts), [People and release controls](../../deploy/tests/project-owner-controls.ts), [conflicting requests](../../deploy/tests/rights.ts) and [live revocation and restart](../../deploy/tests/project-owner-live.ts).
+
+## Release goal access
+
+Only the global owner can attach or view a [release goal](delivery.md#measure-whether-a-release-helped). Project Owners can still approve a release where permitted. That permission gives them no access to the measure. The [server](../../src/release-goal-route.ts) checks the signed-in account, session and quest identity. Trial sessions and archived workspaces are ineligible. The page receives aggregate times and counts. Individual histories and verification receipts stay private. No new tracking or external data is used.
+
+For each automatic read, [Ichor](../../src/release-goals.ts) checks the original requester’s current account, workspace rights and eligibility for the measure before and after reading. Signing out alone leaves those rights intact. Revocation blocks a pending read or discards one already in progress. Restoring access cannot fill in a sample saved as unavailable.
+
+Each viewer needs current access even for saved results. Losing access hides the result without deleting it. See the [revocation checks](../../deploy/tests/release-goals.ts) and [quest page checks](../../deploy/tests/release-goal-ui.ts).
 
 ## When a control is missing
 

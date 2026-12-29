@@ -67,6 +67,12 @@ export type Answer = {
   options?: unknown
   multi?: unknown
   notes?: unknown
+  coverage?: {
+    items: Array<{ key: string; note: string; quote: string; media?: string; group?: string; delivery?: string; approval?: string }>
+    complete: boolean
+    remaining?: string[]
+  }
+  /** Untrusted proposals, including optional items: string[] of coverage keys alongside notes. */
   quests?: unknown
   steer?: unknown
   answer?: unknown
@@ -337,6 +343,6 @@ export function noteMedia(p: Project, notes: Note[]): string[] {
     }
     return m.media ?? []
   })
-  const quoted = notes.flatMap(m => m.re ? replyOrigin(p, m.re).mediaIds : [])
+  const quoted = notes.flatMap(m => m.re ? replyOrigin(p, m.re, guest(m)).mediaIds : [])
   return [...new Set([...own, ...quoted])]
 }

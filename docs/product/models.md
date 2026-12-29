@@ -14,11 +14,32 @@ Open the workspace’s **Models** settings. The God handles conversation, a Lead
 
 The Angel defaults to **DeepSeek V4.1 Flash** through OpenCode Go on beta. Choose another reviewer under **Models → Angel** or override it for one quest. Changes apply to the next review. A [restart](../../src/angel-model.ts) and the **Balanced** and **Best** presets keep your saved reviewer. With **Go on with another** enabled, a model limit or overload can switch the review to an allowed Angel alternative. Reviews stay on beta and wait if it is full or lacks provider access. Verify [model selection](../../deploy/tests/flash-angel.ts), [dispatch](../../deploy/tests/flash-angel-dispatch.ts) and [review recovery](../../deploy/trials/flash-angel-recovery.ts).
 
-[OpenCode](../../deploy/tests/opencode-routes.ts) offers **DeepSeek V4.1 Flash** and **GLM 5.3 Fast** through OpenCode Go and **GLM 5.4** through Z.ai Coding Plan. The picker shows Flash once, preferring CLI Proxy when available. Existing direct and API proxy selections keep their original accounts. You can assign OpenCode Go DeepSeek V4.1 Flash directly to any workspace role or quest override when a current server lists it, while automatic limit fallback on non-DeepSeek roles still skips DeepSeek. The [Angel picker](../../deploy/tests/angel-picker.ts) shows models available on beta.
+[OpenCode](../../deploy/tests/opencode-routes.ts) offers **DeepSeek V4.1 Flash** and **GLM 5.3 Fast** through OpenCode Go and **GLM 5.4** through Z.ai Coding Plan. The picker shows Flash once, preferring CLI Proxy when available. Existing direct and API proxy selections keep their original accounts. You can assign OpenCode Go DeepSeek V4.1 Flash directly to any workspace role or quest override when a current server lists it, while automatic limit fallback from a non-DeepSeek model skips DeepSeek except for explicitly listed [Configured order alternatives](#choose-the-party-order). The [Angel picker](../../deploy/tests/angel-picker.ts) shows models available on beta.
 
 Search across providers or use favorites. The [maker logos](../../src/web/brand/provider-logo.tsx) follow the model from the picker to chat. When a model uses another provider, look for the route beside **via**. Use [Another one](../../deploy/tests/model-picker-fit.ts) beside search to type a model directly. Select a supported thinking level when available. On a phone, check the saved selection after the picker closes. A visible unavailable model may need setup. See [picker behavior](../model-picker.md).
 
 The owner can use **Teach models** globally or per workspace to express which work should use which models, try the rules and control allowed choices. The workspace selection, allowed alternatives, quest-specific choices and actual provider availability all matter. Check the model recorded on the task when diagnosing an unexpected choice.
+
+## Choose the Party order
+
+As the global owner, open the project’s **Settings → Models → Party**. Choose how Ichor assigns workers in this project. An authorized [quest Party override](capabilities.md#order.quest.model.party) takes precedence in either mode. Changing the mode affects the next assignment, including queued work, retries and repairs. Running workers finish with their current assignment and completed attempts keep their history. Other roles keep their own settings.
+
+- **Auto** is the default, including for projects with no saved mode. Ichor considers the task, eligible Teach cards and workspace choices. A focused C# request in Portuguese such as “Corrija a formatação em Relatorio.cs” can qualify for Flash. The language and `.cs` extension alone do not require a switch to Neon. Scope, sensitive paths and media still matter.
+- **Configured order** uses the exact saved Party account, model and thinking effort unless the quest overrides them. Teach cards and automatic task matching cannot redirect the worker. DeepSeek V4.1 Flash can take compatible text work even outside Auto’s routine category.
+
+### Check a selection or recover a wait
+
+Read the task’s [dispatch explanation](../../src/engine/part.ts) alongside the recorded model. Check the quest choice first, then the project mode and account. A stand-in’s reason identifies the limit or overload behind the switch. The saved primary stays in place.
+
+In **Configured order**, only a real usage limit or provider overload can trigger fallback. **Go on with another** tries eligible [Party alternatives](capabilities.md#order.project.allowed.party) in saved order, including Flash even after a non-DeepSeek primary. **Ask me** waits for your choice or recovery. **Only with a rule** requires a matching authorization to switch automatically. A Teach card cannot grant an exception. Ichor never borrows another role’s model or adds an unlisted alternative. If none can run, wait for capacity or authorize a suitable choice.
+
+An incompatible assignment waits with a reason. For example, a text-only Flash route cannot inspect a screenshot, even if a vision model is next in the list. Choose a capable authorized route for the quest or correct the project choice, then [retry](recovery.md). Check the exact account and effort on an eligible server. Permissions, sensitive-work approvals and media restrictions still apply. Select **Auto** to restore automatic matching.
+
+### Owner API
+
+Only the global owner can read or write the mode through the [API](../../src/main.ts). Replace `<identifier>` with the project ID. Use `GET /api/party-order?project=<identifier>` to read `partyOrder`. Send `POST /api/party-order?project=<identifier>` with the JSON body `{"partyOrder":"configured"}` or `{"partyOrder":"auto"}`. Read the same project again to confirm the saved value.
+
+See [Models controls](../../src/web/model-settings.tsx), [worker selection](../../src/task-routing.ts), [Flash eligibility](../../src/flash-work.ts) and [fallback](../../src/models.ts). Check [phone and desktop controls](../../deploy/tests/models-page.ts), [project API isolation](../../deploy/tests/quest-project-api.ts), [worker dispatch](../../deploy/tests/quest-task-routing.ts), [text-only limits](../../deploy/tests/flash-text-only.ts) and [capacity](../../deploy/tests/model-capacity.ts).
 
 ## Apply Saving
 
@@ -35,6 +56,12 @@ Saving skips unavailable choices and keeps a role’s settings if none fit. The 
 
 See the [preview and save controls](../../src/web/model-settings.tsx), [fallback checks](../../deploy/tests/saving-set.ts) and [touch and reload checks](../../deploy/tests/saving-page.ts).
 
+## What the model can read
+
+**Attach** accepts up to 500 MB (524288000 bytes, inclusive) per file for storage. The combined limit is 500 MB (524288000 bytes, inclusive) across up to 16 unfinished uploads per person. [Resume or cancel](media.md#resume-or-cancel-a-file) while you still have access. Unfinished uploads expire after 24 hours of inactivity. Only the owner can attach outside a workspace. The folder picker and installed share target still have a 50 MB limit per ZIP and per shared file respectively.
+
+A successful download says nothing about how much the model received. Large files above the 50 MB processing limit can remain available for download without a readable copy. Check the message for missing content and attach a smaller excerpt or split the source. Even within that limit, a document may supply only an excerpt and a ZIP only a listing. [Agent preparation](../../src/files.ts) limits ZIP unpacking to 200 files and 20 MiB total. See [extraction](../../src/readable/worker.ts), [reading checks](../../deploy/tests/readable.ts) and [file delivery checks](../../deploy/tests/files-chat.ts).
+
 ## Choose how a model receives voice
 
 Open the workspace’s **Settings → Models** and search for **Voice delivery** under **Voice messages**. Members with workspace access can change it, and each workspace keeps its own choices. Each route offers three choices: **Automatic**, **Transcript only** and **Audio without transcription**.
@@ -49,7 +76,7 @@ Choices belong to the model route including its provider, so two providers offer
 
 ### Direct audio limits
 
-An upload carries at most 10 files, each at most 50 MB. Direct audio also allows at most 8 sound attachments in one message, rejects empty files, and requires fresh successful hearing evidence for the actual model on the actual server. Evidence is stale when it is more than 30 days old, belongs to another model or server, comes from a different T3 version, or is still unknown. Maker documentation and another server’s result do not prove hearing. The route limits are:
+A message can carry up to 10 files. Direct audio allows at most 50 MB per file and at most 8 sound attachments in one message, rejects empty files, and requires fresh successful hearing evidence for the actual model on the actual server. Evidence is stale when it is more than 30 days old, belongs to another model or server, comes from a different T3 version, or is still unknown. Maker documentation and another server’s result do not prove hearing. The route limits are:
 
 - **antigravity** routes accept AAC, FLAC, MP3, MP4/M4A, OGG, WAV and WebM; at most 20 MB per file and 30 MB total audio per message.
 - **codex** routes accept `.aac`, `.flac`, `.mp3`, `.mp4`, `.m4a`, `.ogg`, `.wav` and `.webm` with an audio type; at most 50 MB total audio per message.
@@ -67,7 +94,7 @@ See [voice delivery](../../src/voice-delivery.ts), [project contract](../../src/
 
 ## Worker choices in Ichor and Bryta
 
-In Ichor’s workspace, open **Settings → Teach models** for [38 examples](../../src/worker-rules.ts). Use **Try it** to see the proposed assignments before opening a quest. It asks the Leader once and makes no edits.
+These examples describe **Auto**. In Ichor’s workspace, open **Settings → Teach models** for [38 examples](../../src/worker-rules.ts). Use **Try it** to see the proposed assignments before opening a quest. It asks the Leader once and makes no edits.
 
 | Model | When to choose it | Examples |
 | --- | --- | --- |
@@ -121,7 +148,7 @@ When one owner request has several independent edits, the [planner](../../src/en
 
 New workspaces start with **Go on with another**. A usage limit or overload sends work to the next eligible model. A [God keeps the request and a builder keeps unfinished work](../../deploy/trials/model-capacity.ts). If every option is busy, Ichor waits and retries. **Ask me** keeps the selected model until you choose another or it becomes available again. **Only with a rule** switches when a rule fits and keeps explicit owner choices.
 
-[Automatic selection](../../deploy/tests/model-capacity.ts) respects explicit alternatives and server permissions. If you leave the alternatives empty or add only different thinking levels of the same model, Ichor can use a model from another workspace role. Listing only the exact primary keeps that role on it. An Angel uses only its own choices.
+[Automatic selection](../../deploy/tests/model-capacity.ts) respects explicit alternatives and server permissions. For Party in **Auto** and other non-Angel roles, if you leave the alternatives empty or add only different thinking levels of the same model, Ichor can use a model from another workspace role. Listing only the exact primary keeps that role on it. An Angel uses only its own choices.
 
 Open **Details** in the model picker. **Hears sound** requires current evidence from every eligible server shown. Opening the list reads saved evidence. Only the owner can press **Try again** to request a fresh check, which can use provider quota. A refusal shows the reason and leaves the button available. See [hearing checks](../../src/hearing.ts) and [server evidence tests](../../deploy/tests/model-hearing.ts).
 

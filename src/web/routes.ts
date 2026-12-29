@@ -3,12 +3,13 @@ import { parse } from "regexparam"
 import type { Quest, Tavern } from "../types.ts"
 
 export type Who = "owner" | "guest" | "both"
-export type PageKind = "chat" | "servers" | "quota" | "inbox" | "skills" | "folder" | "schedules" | "settings" | "setup" | "history" | "world" | "effects"
+export type PageKind = "chat" | "servers" | "quota" | "inbox" | "agents-overview" | "skills" | "folder" | "schedules" | "settings" | "setup" | "history" | "world" | "effects"
 export type ViewKind = "chat" | "menu" | "board" | "quest" | "page"
 
 export const routes = [
   { name: "home", pattern: "", who: "both", page: "chat", view: "chat" },
   { name: "menu", pattern: "menu", who: "both", page: "chat", view: "menu" },
+  { name: "agents-overview", pattern: "menu/agents", who: "owner", page: "agents-overview", view: "page" },
   { name: "workspace-home", pattern: "w/:workspace", who: "owner", page: "chat", view: "chat" },
   { name: "workspace-chat", pattern: "w/:workspace/chat", who: "owner", page: "chat", view: "chat" },
   { name: "workspace-board", pattern: "w/:workspace/board", who: "owner", page: "chat", view: "board" },
@@ -61,7 +62,7 @@ export function folderHref(path?: string): string {
 
 export function canSee(name: RouteName, guest: boolean, member = false, scopedInbox = false): boolean {
   // The God's own folder and its skills library hold things of all Gods, and Schedules, the to-do list and what agents say and change are for the owner alone.
-  if (member && ((routeByName[name].page === "inbox" && !scopedInbox) || routeByName[name].page === "folder" || routeByName[name].page === "skills" || routeByName[name].page === "schedules" || name === "workspace-todo" || /-(agent|god)$/.test(name))) return false
+  if (member && ((routeByName[name].page === "inbox" && !scopedInbox) || routeByName[name].page === "agents-overview" || routeByName[name].page === "folder" || routeByName[name].page === "skills" || routeByName[name].page === "schedules" || name === "workspace-todo" || /-(agent|god)$/.test(name))) return false
   const who = routeByName[name].who as Who
   return who === "both" || (guest ? who === "guest" : who === "owner")
 }

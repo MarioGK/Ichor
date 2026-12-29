@@ -2,7 +2,8 @@
 import { checkout, writeCleanup } from "./repair-admission.ts"
 import { cleanRepair, type Repair, type RepairOutcome } from "./repair-cleanup.ts"
 import { questSnapshot } from "./quest-thread-snapshot.ts"
-import { fastListThreads, readQuestInventory } from "./quest-thread-inventory.ts"
+import { fastListAllRepos, readQuestInventory } from "./quest-thread-inventory.ts"
+import { isMultiRepo, repoTarget } from "./repos.ts"
 import { inspectHost, settleMember, sweepFolders } from "./cleanup-capacity.ts"
 import { settleQuestThread, withQuestThread } from "./thread-pending.ts"
 import { hasLiveDescendant, liveSnapshot, poolLimit } from "./threads.ts"
@@ -501,7 +502,7 @@ export async function sweepQuestServers(p: Project, n: number, valid: () => bool
       for (const s of aliases) {
         if (!valid()) return
         if (!online(s)) continue
-        const list = await (members.length ? readQuestInventory(s, p, "initial") : fastListThreads(s, p)).catch(() => undefined)
+        const list = await (members.length && !isMultiRepo(p) ? readQuestInventory(s, p, "initial") : fastListAllRepos(s, p)).catch(() => undefined)
         if (list && online(s)) return { s, list }
       }
     })
@@ -523,16 +524,17 @@ export async function sweepQuestServers(p: Project, n: number, valid: () => bool
       const id = proof.thread
       const worker = aliases.find(a => a.id === proof.server)
       const readyWorker = () => !!worker && repairsEnabled() && valid() && !!online(worker)
-      const inventory = worker && readyWorker() && (worker === s ? list : await readQuestInventory(worker, p, "initial"))
+      const inventory = worker && readyWorker() && (!proof.repo && worker === s ? list : await readQuestInventory(worker, p, "initial", proof.repo))
       let entered = false
+      const gitId = proof.repo ? repoTarget(p, proof.repo).id : p.id
       const outcome = worker && inventory && await withQuestThread(worker.id, id, async () => {
         if (!readyWorker() || (reserve && !(await reserve(id)))) return
         entered = true
         if (inventory.some(t => !t || typeof t.title !== "string" || !t.threadId)) return { kind: "held" } as const
         return cleanRepair(worker, p, quest, proof, inventory, snapshot, readyWorker, (path, ready) =>
-          checkout(worker, p.id, () => sweepFolders(async () => {
+          checkout(worker, gitId, () => sweepFolders(async () => {
             if (!ready()) return false
-            const result = await cleanFolders(worker, p.id, { mode: "quest", questN: n, repair: { branch: proof.branch, path } },
+            const result = await cleanFolders(worker, gitId, { mode: "quest", questN: n, repair: { branch: proof.branch, path } },
               () => { if (!ready()) throw Error("Repair evidence changed") })
             if (result.deferred) return
             return result.ok && !result.kept.length && ready()
@@ -686,7 +688,7 @@ export function recoverTerminalThreads(q: Quest, ids: Set<string>) {
     await Promise.all([...byServer].map(async ([serverId, members]) => {
       const s = get("server", serverId)
       if (!s || !valid()) return
-      const rows = await fastListThreads(s, p).catch(() => undefined)
+      const rows = await fastListAllRepos(s, p).catch(() => undefined)
       if (!rows || !valid()) {
         for (const item of members) deferred.add(`${serverId}\0${item.thread}`)
         return

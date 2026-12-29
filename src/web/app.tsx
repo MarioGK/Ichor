@@ -7,6 +7,7 @@ import type { Project, Quest, Task } from "../types.ts"
 import { addIsOpen, clearWaitingProject, isWaitingProject, openAdd, subscribeOpen } from "./add-state.ts"
 import { BackgroundLive } from "./answer-view.ts"
 import { chooseWorkspace, escapeTarget, resolveView, showsChat } from "./workspace-view.ts"
+import { settingsReturn } from "./settings/origin.ts"
 import { markChatSeen } from "./chat-seen.ts"
 import { CiteGoneBanner, CiteLayer, registerCiteHandler, type CiteTarget } from "./cite.tsx"
 import { Feast } from "./effects.tsx"
@@ -15,7 +16,7 @@ import { Gate, NoGod, NotFound, Notices, Share, Welcome } from "./game/gate.tsx"
 import { Button, TipAnnouncer, ToastStack } from "./game/kit.tsx"
 import { later, loadRest, quiet } from "./game/later.tsx"
 import { Menu, PhoneBar } from "./game/menu.tsx"
-import { usePageGlide } from "./game/pages.ts"
+import { useRouteMotion } from "./game/route-motion.ts"
 import { RejectQuestHost } from "./game/reject-quest.tsx"
 import { RetryPreviewLazyHost } from "./game/retry-preview-host.tsx"
 import { SearchHost } from "./game/search-host.tsx"
@@ -64,6 +65,7 @@ const AgentPage = later(async () => (await import("./agent.tsx")).AgentPage, "di
 const HistoryPage = later(async () => (await import("./game/history.tsx")).HistoryPage, "div")
 const Servers = later(async () => (await import("./game/servers.tsx")).Servers, "div")
 const InboxPage = later(async () => (await import("./game/inbox.tsx")).Inbox, "div")
+const AgentsOverview = later(() => import("./game/agents-overview.tsx").then(m => m.AgentsOverview), "div")
 const QuotaPage = later(async () => (await import("./game/quota.tsx")).Quota, "div")
 const SkillsPage = later(async () => (await import("./skills.tsx")).SkillsPage, "div")
 const FolderPage = later(async () => (await import("./folder.tsx")).FolderPage, "div")
@@ -107,6 +109,7 @@ type PageContext = {
   projects: readonly Project[]
   route: Route
   guest: boolean
+  owner: boolean
   project?: Project
   id?: string
   view: string
@@ -160,6 +163,7 @@ const renderAgent = ({ route, place, agentBackTo, agentBackLabel }: PageContext)
 const pageRenderers: Record<RouteName, (ctx: PageContext) => ReactNode> = {
   home: ctx => ctx.page === "world" ? <main><World /></main> : renderChatOrEmpty(ctx),
   menu: ctx => ctx.project ? <MenuOverview /> : renderChatOrEmpty(ctx),
+  "agents-overview": ctx => ctx.owner ? <main><AgentsOverview /></main> : renderChatOrEmpty(ctx),
   "workspace-home": renderChatOrEmpty,
   "workspace-chat": renderChatOrEmpty,
   "workspace-board": renderChatOrEmpty,
@@ -240,11 +244,11 @@ function NotifyHost({ route, page, view, project, chatShown = false }: { chatSho
   return null
 }
 
-function PhoneBarHost({ route, view, project, inboxActive, onOpenInbox }: {
-  route: Route; view: string; project?: Project; inboxActive: boolean; onOpenInbox?: () => void
+function PhoneBarHost({ route, view, project, inboxActive, onOpenInbox, agentsActive, onOpenAgents }: {
+  route: Route; view: string; project?: Project; inboxActive: boolean; onOpenInbox?: () => void; agentsActive?: boolean; onOpenAgents?: () => void
 }) {
   const asks = useAskCount()
-  return <PhoneBar route={route} view={view} project={project} onOpenInbox={onOpenInbox} inboxCount={asks} inboxActive={inboxActive} />
+  return <PhoneBar route={route} view={view} project={project} onOpenInbox={onOpenInbox} inboxCount={asks} inboxActive={inboxActive} onOpenAgents={onOpenAgents} agentsActive={agentsActive} />
 }
 
 function App() {
@@ -311,7 +315,21 @@ function App() {
   )
   const redirectingNoteToQuest = !!historyNoteDest && !!project && !historyNoteDest.startsWith(`w/${project.id}/history`)
 
-  usePageGlide({ page: seen ? page : "", view, id, tab: route.at === "settings" ? route.id : route.view, quest: route.quest })
+  const appRef = useRef<HTMLDivElement>(null)
+  useRouteMotion({
+    rootRef: appRef,
+    seen,
+    pending: switching || route !== viewRoute,
+    redirecting: redirectingNoteToQuest,
+    waitingNew,
+    missing,
+    route: viewRoute,
+    activeRoute,
+    page,
+    view,
+    project,
+    wide,
+  })
   // Native shares arrive at the root. Restore only a workspace this account can still open.
   useEffect(() => {
     if (!seen || route.at !== "home" || !project || where()) return
@@ -356,7 +374,8 @@ function App() {
         else if (questOpen && place && (place.kind === "agents" || place.kind === "changes" || place.kind === "proof")) {
           go(questHref(place.scope, place.questId).slice(1))
         } else {
-          const dest = escapeTarget(route, questOpen, backTo)
+          const start = route.at === "skills" || route.at === "schedules" ? settingsReturn(route.at) : undefined
+          const dest = start ?? escapeTarget(route, questOpen, backTo)
           if (dest !== undefined) go(dest)
         }
       }
@@ -373,11 +392,11 @@ function App() {
   const mainContent = waitingNew ? <main className="center"><div className="hello"><img src={mark} alt="" width={88} height={88} /><p role="status">Opening your new workspace…</p></div></main>
     : missing ? <main className="center"><NotFound kind="workspace" onSearch={openSearch} /></main>
     : redirectingNoteToQuest ? null
-    : pageRenderers[activeRoute]({ projects, route: viewRoute, guest, project, id, page, view, backTo, backLabel, backShort, place, agentBackTo, agentBackLabel, godBackTo, godBackLabel })
+    : pageRenderers[activeRoute]({ projects, route: viewRoute, guest, owner, project, id, page, view, backTo, backLabel, backShort, place, agentBackTo, agentBackLabel, godBackTo, godBackLabel })
 
   return <>
   <NoticesHost />
-  <div key={me?.id} className="app" data-page={page} data-view={view} data-pending={switching || route !== viewRoute || undefined}>
+  <div ref={appRef} key={me?.id} className="app" data-page={page} data-view={view} data-pending={switching || route !== viewRoute || undefined}>
     <Menu route={route} current={page === "chat" || page === "setup" || page === "history" ? id : undefined} />
     {mainContent}
     {showBoard && !waitingNew && <aside aria-label="Quest board">
@@ -386,7 +405,8 @@ function App() {
       </WorkspacePane>
     </aside>}
     <PhoneBarHost route={route} view={view} project={project}
-      onOpenInbox={hasInbox(me, projects) ? () => startSwitch(() => go("inbox")) : undefined} inboxActive={page === "inbox"} />
+      onOpenInbox={hasInbox(me, projects) ? () => startSwitch(() => go("inbox")) : undefined} inboxActive={page === "inbox"}
+      onOpenAgents={owner ? () => startSwitch(() => go("menu/agents")) : undefined} agentsActive={page === "agents-overview"} />
     <ChatSeenTracker projectId={project?.id} active={chatShown} />
     <BackgroundLive value={true}>
       <NotifyHost route={viewRoute} page={page} view={view} project={project} chatShown={chatShown} />

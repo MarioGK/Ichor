@@ -175,6 +175,7 @@ need(sw.includes(`const ANSWERED = [${ANSWERED.map(a => `"${a}"`).join(", ")}]`)
 const inWorker = new Function("ANSWERED", `${/function isPage[\s\S]*?\n}/.exec(sw)![0]}; return isPage`)(ANSWERED) as typeof isPage
 for (const p of ["/quota", "/quota/login", "/", "/lantern/83-x", "/media/x", "/about", "/sw.js", "/settings/models", "/eta/seen", "/ETA/seen", "/eta-2", "//eta/seen", "eta/seen"]) same(inWorker(p), isPage(p), `${p} in the service worker`)
 need(!isPage("/eta/seen") && wayBack("/eta/seen") === "/" && isPage("/eta-2"), "Sign-in cannot return to the ETA endpoint")
+need(!isPage("/release-goal/q83") && !inWorker("/release-goal/q83"), "Release goal requests must bypass the app shell")
 need(isPage("/quota") && !isPage("/quota/login"), "The page of the quota and what it asks for")
 for (const p of ["/chunk-1a.js", "/app.webmanifest", "/media/x", "/auth/login", "/live", "/open/x", "/relay/a/b", "//evil.example"]) need(!isPage(p), `${p} is no page`)
 for (const p of ["/lantern", "/folder/a/b.md", "/lantern/83-x/changes/quest/src/app.js", "/settings"]) need(isPage(p), `${p} is a page`)

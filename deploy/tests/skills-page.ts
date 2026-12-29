@@ -1,6 +1,6 @@
 /**
- * Checks for the Skills page (#skills) and Servers agent/join controls (#servers):
- * - Route table, guest/member isolation, Escape navigation
+ * Checks for the Skills page (#skills), owner Settings Skills, and Servers agent/join controls (#servers):
+ * - Route table, owner Settings tabs/status, guest/Member/project Owner isolation, Escape navigation
  * - Production bundle audit proving zero code of src/agents.ts or src/skills.ts enters the client page
  * - Static SSR rendering of every state (off, offline, loading, empty, waiting + diff, bad, foreign TerraScale/workspace,
  *   away server with last look, 36 skills cards vs table, Take into the library confirmation & refusal, .invalid never shown,
@@ -8,8 +8,11 @@
  * - Real headless Chromium check (when findChromium() finds Chromium, else skipped with a message):
  *   starts real src/main.ts with empty ICHOR_HOME, ICHOR_EMPTY=1, and NO ICHOR_DEV (real production bundle + CSP),
  *   replaces /live via CDP script injection (no extra packages), verifies interactive flows (lazy load, Accept sends shown hash,
- *   skillsRev reload, Take confirmation & refusal, Add server line + clipboard fallback + auto-joined + no localStorage + revoke),
- *   measures 360/390/1440 px in dark & light media (0 overflow, nothing covered, >=44px targets, >=16px fields), and saves shots.
+ *   changed proposal recovery, live count clearing, offline/reconnect, skillsRev reload, Take confirmation & refusal,
+ *   Add server line + clipboard fallback + auto-joined + no localStorage + revoke), the combined owner Settings journey
+ *   from a non-first workspace at 360/390 touch and 1440 desktop (primary links/status, search, exact Back/Forward, reload,
+ *   direct bookmarks, Escape, workspace Routines switching), role boundaries, measures 360/390/1440 px in dark & light
+ *   media (0 overflow, nothing covered, >=44px targets, >=16px fields), and saves shots.
  */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
@@ -26,6 +29,7 @@ import { Menu } from "../../src/web/game/menu.tsx"
 import { agentStatusText, Servers, visibleSsh } from "../../src/web/game/servers.tsx"
 import type { State } from "../../src/web/live.ts"
 import { canSee, parseRoute, resolveRouteName } from "../../src/web/routes.ts"
+import { primarySettings, tabs as settingsTabs } from "../../src/web/settings/tabs.ts"
 import { groupSkills, SKILL_STATE_WORD, SkillComparison, SkillsContent } from "../../src/web/skills.tsx"
 import { findChromium } from "../logo-shots.ts"
 import { started } from "../pace.ts"
@@ -226,7 +230,11 @@ function makeServersFixture(now = NOW): State {
     first: {},
     version: "test",
     hellos: 1,
-    project: [proj],
+    project: [
+      { ...proj, id: "harbor", name: "Harbor" },
+      { ...proj, id: "cinder", name: "Cinder" },
+      proj,
+    ],
     room: [],
     quest: [],
     task: [],
@@ -295,20 +303,43 @@ function makeServersFixture(now = NOW): State {
 {
   const live = makeServersFixture()
 
-  // 3a. Menu: owner sees Skills beside Servers with waiting badge; guest sees neither; member sees Servers only.
-  const ownerMenu = renderToStaticMarkup(createElement(Menu, { route: parseRoute("#skills"), live, tasks: [], now: NOW }))
+  // 3a. Owner Settings owns Skills and Schedules beside God's folder, searchable and primary.
+  // The old menu shortcuts are gone; menus keep Servers, Quota and Settings.
+  const skillsTab = settingsTabs.find(t => t.id === "skills")
+  const schedulesTab = settingsTabs.find(t => t.id === "schedules")
+  need(skillsTab?.place === "ichor" && skillsTab.who === "owner", "Skills must be an owner-only global Settings tab")
+  need(schedulesTab?.place === "ichor" && schedulesTab.who === "owner", "Schedules must be an owner-only global Settings tab")
+  need(primarySettings.ichor.has("folder") && primarySettings.ichor.has("skills") && primarySettings.ichor.has("schedules"),
+    "God's folder, Skills and Schedules must stand together in primary Settings")
+  need(skillsTab?.mark?.({
+    live: { ...live, state: "open", skillsWaiting: 2 },
+    role: "owner",
+  })?.label === "2 proposals waiting", "Skills Settings status must carry the waiting proposal badge label")
+  need(skillsTab?.now?.({ live: { ...live, state: "closed", skillsWaiting: 2 }, role: "owner" })?.includes("Offline"),
+    "Skills Settings status must show the offline indicator")
+  need(schedulesTab?.now?.({ live: { ...live, state: "open", project: live.project, schedule: live.schedule, routine: live.routine }, role: "owner" }) === "On Schedules",
+    "Schedules Settings status must report its resting summary")
+
+  const ownerMenu = renderToStaticMarkup(createElement(Menu, { route: parseRoute("#settings/skills"), live, tasks: [], now: NOW }))
   const iSrv = ownerMenu.indexOf(">Servers<")
-  const iSkl = ownerMenu.indexOf(">Skills<")
-  need(iSrv > 0 && iSkl > iSrv, "Owner menu must show Skills beside Servers")
-  need(ownerMenu.includes('aria-label="2 waiting"'), "Owner menu must show waiting skills count badge")
+  need(iSrv > 0, "Owner menu must keep Servers")
+  need(!ownerMenu.includes(">Skills<") && !ownerMenu.includes(">Schedules<") && !/data-nav="(?:skills|schedules)"/.test(ownerMenu),
+    "Owner menu must not show Skills or Schedules shortcuts; Settings owns them")
+  need(!ownerMenu.includes('aria-label="2 waiting"'), "Owner menu must not keep the waiting skills badge")
 
   const guestLive: State = { ...live, me: { id: "u-g", name: "Guest", email: "g@example.invalid", role: "guest", at: NOW }, project: [], server: [] }
   const guestMenu = renderToStaticMarkup(createElement(Menu, { route: parseRoute("#menu"), live: guestLive, tasks: [], now: NOW }))
-  need(!guestMenu.includes(">Skills<") && !guestMenu.includes(">Servers<"), "Guest menu must show neither Skills nor Servers")
+  need(!guestMenu.includes(">Skills<") && !guestMenu.includes(">Schedules<") && !guestMenu.includes(">Servers<"), "Guest menu must show neither owner destinations nor Servers")
 
   const memberLive: State = { ...live, me: { id: "u-m", name: "Member", email: "m@example.invalid", role: "member", at: NOW } }
   const memberMenu = renderToStaticMarkup(createElement(Menu, { route: parseRoute("#menu"), live: memberLive, tasks: [], now: NOW }))
-  need(memberMenu.includes(">Servers<") && !memberMenu.includes(">Skills<"), "Member menu must not show Skills")
+  need(memberMenu.includes(">Servers<") && !memberMenu.includes(">Skills<") && !memberMenu.includes(">Schedules<"), "Member menu must not show Skills or Schedules")
+
+  // Direct full-page bookmarks remain usable; the new Settings routes are not menu shortcuts.
+  for (const [hash, name, at] of [["#skills", "skills", "skills"], ["#schedules", "schedules", "schedules"], ["#settings/skills", "settings", "settings"], ["#settings/schedules", "settings", "settings"]] as const) {
+    const r = parseRoute(hash)
+    need(r.matched && r.name === name && r.at === at, `Bookmark ${hash} must keep its destination, got ${JSON.stringify(r)}`)
+  }
 
   // 3b. Skills states: off, offline, loading, empty.
   const offHtml = renderToStaticMarkup(createElement(SkillsContent, { view: { state: "off", servers: [], skills: [] } }))
@@ -452,7 +483,7 @@ console.log("Static SSR, route, guest, .invalid, and bundle isolation checks pas
 
 const chromeBin = findChromium()
 if (!chromeBin) {
-  console.log("Chromium not installed; skipping browser checks in deploy/tests/skills-page.ts. Safari on a real iPhone was not tried.")
+  console.log("Chromium not installed; skipping browser checks in deploy/tests/skills-page.ts including Settings navigation, role isolation and offline reconnect. Safari on a real iPhone was not tried.")
   process.exit(0)
 }
 
@@ -629,6 +660,7 @@ try {
       todo: [],
     })};
     let SKILLS_VIEW = ${JSON.stringify(richSkills)};
+    const waitingCount = () => SKILLS_VIEW.skills.filter(s => !!s.waiting).length;
     const JOINS = ${JSON.stringify(mockJoins)};
     const CODE_LINE = ${JSON.stringify(mockCodeLine)};
 
@@ -640,6 +672,12 @@ try {
       }
     };
     window.__setSkillsView = v => { SKILLS_VIEW = v; };
+    window.__dropConnection = () => {
+      const sock = activeSock;
+      if (!sock) return;
+      sock.readyState = 3;
+      if (sock.onclose) sock.onclose({ type: "close" });
+    };
 
     class MockWS {
       constructor(url) {
@@ -650,23 +688,35 @@ try {
         setTimeout(() => {
           this.readyState = 1;
           if (this.onopen) this.onopen({ type: "open" });
-          const isGuest = ROLE() === "guest";
-          const me = isGuest
-            ? { id: "u-guest", name: "Guest", email: "guest@example.invalid", role: "guest", at: Date.now() }
-            : { id: "u-owner", name: "Owner", email: "owner@example.invalid", role: "owner", at: Date.now() };
-          const docs = isGuest
+          const role = ROLE();
+          const isOwner = role === "owner";
+          const me = isOwner
+            ? { id: "u-owner", name: "Owner", email: "owner@example.invalid", role: "owner", at: Date.now() }
+            : role === "projectOwner"
+              ? { id: "u-lead", name: "Lead", email: "lead@example.invalid", role: "member", at: Date.now() }
+              : role === "member"
+                ? { id: "u-member", name: "Member", email: "member@example.invalid", role: "member", at: Date.now() }
+                : { id: "u-guest", name: "Guest", email: "guest@example.invalid", role: "guest", at: Date.now() };
+          const harbor = BASE_DOCS.project.find(p => p.id === "harbor");
+          const docs = role === "guest"
             ? { project: [], server: [], user: [me], settings: [], quest: [], task: [], leader: [], tavern: [], room: [], message: [], media: [], routine: [], habit: [], schedule: [], todo: [] }
-            : BASE_DOCS;
+            : role === "owner"
+              ? BASE_DOCS
+              : {
+                  ...BASE_DOCS,
+                  project: [{ ...(harbor ?? BASE_DOCS.project[0]), ...(role === "projectOwner" ? { projectOwner: true, owners: ["u-lead"] } : {}) }],
+                  user: [me, ...BASE_DOCS.user.filter(u => u.id !== "u-owner")],
+                };
           const hello = {
             hello: "mock-v1",
             me,
             docs,
             mark: "1",
             store: { kind: "sqlite", ok: true },
-            ...(isGuest ? {} : { home: { state: "ok", pending: 0, failed: [] }, skillsWaiting: 2 }),
+            ...(isOwner ? { home: { state: "ok", pending: 0, failed: [] }, skillsWaiting: waitingCount() } : {}),
             speech: false,
           };
-          window.__helloRole = isGuest ? "guest" : "owner";
+          window.__helloRole = role;
           if (this.onmessage) this.onmessage({ data: JSON.stringify(hello) });
         }, 10);
       }
@@ -853,21 +903,243 @@ try {
     savedShots.push(out)
   }
 
+  const waitValue = async <T = any>(expr: string, label: string, ms = 12_000): Promise<T> => {
+    const end = Date.now() + ms
+    while (Date.now() < end) {
+      try {
+        const value = await evalPage<T>(expr)
+        if (value) return value
+      } catch {}
+      await Bun.sleep(30)
+    }
+    throw new Error(`Timed out waiting for: ${label}`)
+  }
+  const q = (selector: string) => `document.querySelector(${JSON.stringify(selector)})`
+  const hit = async (selector: string, width: number, label = selector) => {
+    const point = await waitValue<{ x: number; y: number }>(`(() => {
+      const el = ${q(selector)}
+      if (!el || el.disabled || !el.getClientRects().length) return null
+      for (const a of document.getAnimations()) try { a.finish() } catch {}
+      el.scrollIntoView({ block: "center", behavior: "instant" })
+      const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2
+      if (el.contains(document.elementFromPoint(x, y))) return { x, y }
+    })()`, `${width}px reachable ${label}`)
+    if (width < 1000) {
+      await cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: point.x, y: point.y, id: 0, radiusX: 10, radiusY: 10, force: 1 }] })
+      await Bun.sleep(15)
+      await cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+    } else {
+      for (const type of ["mousePressed", "mouseReleased"]) {
+        await cdp("Input.dispatchMouseEvent", { ...point, type, button: "left", clickCount: 1 })
+      }
+    }
+  }
+  const fillField = async (selector: string, text: string, width: number) => {
+    await hit(selector, width)
+    await waitFor(`document.activeElement === ${q(selector)}`, `focus ${selector}`)
+    await evalPage(`${q(selector)}.select()`)
+    await cdp("Input.insertText", { text })
+    await waitValue(`${q(selector)}?.value === ${JSON.stringify(text)}`, `entered ${selector}`)
+  }
+  const waitPath = (path: string, label: string) => waitFor(`location.pathname === ${JSON.stringify(path)}`, label)
+
   // Sign in via real /open/<key> so session cookie is set, then run guest check first.
   await setViewport(1440, 900, false, "dark")
   await cdp("Page.navigate", { url: `${baseUrl}/open/${encodeURIComponent(key)}` })
   await waitFor(`document.querySelector(".app")`, "app shell loaded")
 
-  // 4a. Guest check: #skills and #servers render neither page nor menu links.
+  // 4a. Guest check: #skills, #schedules, #servers and Settings destinations render neither page nor menu shortcuts.
   // Change the query string so Chromium performs a full document navigation instead of a same-document hash change.
   await evalPage(`sessionStorage.setItem("__mockRole", "guest")`)
   await cdp("Page.navigate", { url: `${baseUrl}/?mockRole=guest#skills` })
   await waitFor(`window.__helloRole === "guest" && document.querySelector(".app") && document.body.innerText.includes("No God yet")`, "guest fallback on #skills")
-  need(!(await evalPage<boolean>(`Boolean(document.querySelector("[data-skills]"))`)), "Guest must never see Skills page")
-  need(!(await evalPage<boolean>(`/waiting for you/i.test(document.body.textContent || "")`)), "Guest must never see Skills content")
-  await evalPage(`location.hash = "#servers"`)
-  await Bun.sleep(100)
-  need(!(await evalPage<boolean>(`Boolean(document.querySelector("[data-servers]"))`)), "Guest must never see Servers page")
+  need(!(await evalPage<boolean>(`Boolean(document.querySelector("[data-skills], [data-servers], .sched-page, .st-side, a[href^='#settings/skills'], a[href^='#settings/schedules']"))`)), "Guest must never see Skills, Schedules, Servers or restricted Settings links")
+  need(!(await evalPage<boolean>(`/waiting for you|No proposals waiting|Schedule failed|Schedule waiting/i.test(document.body.textContent || "")`)), "Guest must never see Skills or Schedules status")
+  for (const hash of ["#servers", "#schedules", "#settings/skills", "#settings/schedules", "#settings"]) {
+    await evalPage(`location.hash = ${JSON.stringify(hash)}`)
+    await Bun.sleep(80)
+    need(!(await evalPage<boolean>(`Boolean(document.querySelector("[data-skills], [data-servers], .sched-page, .sched-create, [data-tab='skills'], [data-tab='schedules'], a[href^='#settings/skills'], a[href^='#settings/schedules']"))`)),
+      `Guest must never open ${hash}`)
+  }
+  await cdp("Page.navigate", { url: `${baseUrl}/?mockRole=guest&again=1#settings/schedules` })
+  await waitFor(`window.__helloRole === "guest" && Boolean(document.querySelector(".app"))`, "guest Settings fallback on #settings/schedules")
+  need(!(await evalPage<boolean>(`Boolean(document.querySelector("[data-skills], .sched-page, .sched-create, [data-tab='folder'], [data-tab='skills'], [data-tab='schedules'], a[href^='#settings/skills'], a[href^='#settings/schedules'], a[href^='#settings/folder']"))`)),
+    "Guest direct Settings Schedules link must stay gated")
+  need(!/Open Skills|Open Schedules|No proposals waiting|Schedule failed|Schedule waiting/i.test(await evalPage<string>("document.body.innerText")),
+    "Guest Settings must not show owner status or launchers")
+
+  async function settingsJourney(width: number) {
+    await evalPage(`sessionStorage.setItem("__mockRole", "owner")`)
+    const mobile = width < 1000
+    const height = width === 360 ? 740 : width === 390 ? 844 : 900
+    const primary = (id: string) => `.st-side a:is([href="#settings/${id}"],[href="/settings/${id}"])`
+    const tab = (id: string) => `.st-main[data-tab="${id}"]`
+    const backToList = async () => {
+      if (!mobile) return
+      await hit(".st-back", width, "Back to settings list")
+      await waitPath("/settings", `${width}px Settings list after Back`)
+      await waitFor(`!!${q(".st-groups")}`, "Settings list visible")
+    }
+    const mark = (id: string) => `${q(primary(id) + " .st-tab-mark")}`
+    const summary = (id: string) => `(${q(primary(id) + " small")}?.textContent?.trim() ?? "")`
+    const searchSettings = async (query: string, pathPrefix: string) => {
+      await fillField(".st-search input", query, width)
+      const attrSel = `.st-hits a:is([href^="#${pathPrefix}"],[href^="/${pathPrefix}"])`
+      await waitFor(`!!${q(attrSel)}`, `Settings search "${query}" shows ${pathPrefix}`)
+      await hit(attrSel, width, `Settings search result for ${query}`)
+    }
+    const reload = async () => {
+      await evalPage(`window.__beforeSkillsReload = true`)
+      await cdp("Page.reload", { ignoreCache: true })
+      await waitFor(`!window.__beforeSkillsReload && window.__helloRole === "owner"`, `${width}px reloaded page`)
+    }
+    const fresh = async (suffix: string, hash: string) => {
+      await cdp("Page.navigate", { url: `${baseUrl}/?mockRole=owner&journey=${width}&n=${suffix}#${hash}` })
+      await waitFor(`window.__helloRole === "owner" && document.querySelector(".app")`, `${width}px fresh ${hash}`)
+    }
+
+    await setViewport(width, height, mobile, "dark")
+    await fresh("start", "w/harbor/chat")
+    await waitFor(`document.querySelector(".gchat-head-title")?.textContent === "Harbor"`, `${width}px Harbor workspace chat`)
+    await waitPath("/harbor/chat", `${width}px canonical Harbor chat path`)
+    if (mobile) {
+      await hit('[data-nav="menu"]', width, "phone menu")
+      await waitFor(`!!${q('[data-nav="settings"]')}`, "phone menu Settings shortcut")
+    }
+    need(!(await evalPage<boolean>(`Boolean(document.querySelector('nav.mn-rail [data-nav="skills"], nav.mn-rail [data-nav="schedules"]'))`)),
+      `${width}px menu must not keep Skills or Schedules shortcuts`)
+    need(!(await evalPage<boolean>(`[...document.querySelectorAll(".mn-foot button")].some(b => /^(Skills|Schedules)$/.test((b.textContent || "").trim()))`)),
+      `${width}px menu footer must not show Skills or Schedules buttons`)
+    await hit('[data-nav="settings"]', width, "Settings navigation")
+    await waitPath("/settings", `${width}px Settings list`)
+    await waitFor(`!!${q(".st-groups")}`, `${width}px Settings groups`)
+    for (const id of ["folder", "skills", "schedules"]) {
+      need(await evalPage<boolean>(`${q(primary(id))}?.getClientRects().length && !${q(primary(id))}.closest(".st-more")`),
+        `${width}px ${id} must be a primary Settings destination outside More settings`)
+    }
+    need(await evalPage<boolean>(`${summary("skills")}.includes("2 waiting") && ${mark("skills")}?.textContent?.trim() === "2" &&
+      ${mark("skills")}?.getAttribute("aria-label") === "2 proposals waiting" && ${mark("skills")}?.getAttribute("data-tone") === "you"`),
+      `${width}px Settings Skills must show the waiting proposal count and badge`)
+    need(await evalPage<boolean>(`${summary("schedules")} === "On Schedules" && !${mark("schedules")}`),
+      `${width}px Settings Schedules must show its resting status without an attention mark`)
+
+    // God's folder through Settings search, preserving the launching Harbor workspace.
+    await searchSettings("local files", "settings/folder")
+    await waitPath("/settings/folder/home", `${width}px folder search target`)
+    await waitFor(`!!${q(tab("folder"))}`, `${width}px folder Settings tab`)
+    need(await evalPage<boolean>(`Boolean(document.querySelector('.st-main[data-tab="folder"] a:is([href="#folder/local/harbor"],[href="/folder/local/harbor"])'))`),
+      `${width}px folder Settings must preserve the Harbor workspace`)
+    await backToList()
+
+    // Skills through Settings search; its status must not load the heavy inventory.
+    await searchSettings("proposals", "settings/skills")
+    const skillsSearchPath = await evalPage<string>("location.pathname")
+    need(skillsSearchPath.startsWith("/settings/skills"), `${width}px Skills search path, got ${skillsSearchPath}`)
+    await waitFor(`!!${q(tab("skills"))} && ${q('.st-main[data-tab="skills"] .st-note')}?.textContent?.includes("2 proposals waiting.") && !!${q(tab("skills") + " a[href='#skills'], " + tab("skills") + " a[href='/skills']")}`,
+      `${width}px Skills Settings tab status and launcher`)
+    need((await evalPage<number>(`window.__sentOrders.filter(o => o.order === "skills.list" || o.order === "skills.gateway").length`)) === 0,
+      `${width}px Settings Skills tab must stay light until Open Skills is clicked`)
+    await backToList()
+
+    // Schedules through Settings search, then its full page and exact Settings return.
+    await searchSettings("recurring wishes", "settings/schedules")
+    const schedulesSearchPath = await evalPage<string>("location.pathname")
+    need(schedulesSearchPath.startsWith("/settings/schedules"), `${width}px Schedules search path, got ${schedulesSearchPath}`)
+    await waitFor(`!!${q(tab("schedules"))} && !!${q(tab("schedules") + " a[href='#schedules'], " + tab("schedules") + " a[href='/schedules']")}`,
+      `${width}px Schedules Settings tab launcher`)
+    await hit(`${tab("schedules")} a:is([href="#schedules"],[href="/schedules"])`, width, "Open Schedules")
+    await waitPath("/schedules", `${width}px full Schedules page`)
+    await waitFor(`!!${q(".sched-page")} && ${q(".sched-back")}?.getAttribute("aria-label") === "Back to Settings"`,
+      `${width}px Schedules Back to Settings`)
+    await hit(".sched-back", width, "Schedules Back to Settings")
+    await waitPath(schedulesSearchPath, `${width}px exact Settings return from Schedules`)
+    await waitFor(`!!${q(tab("schedules"))}`, `${width}px Schedules Settings tab restored`)
+    await backToList()
+
+    // Primary click to Skills, lazy loading, browser Back/Forward, reload and exact Back to Settings.
+    await hit(primary("skills"), width, "primary Skills Settings link")
+    await waitPath("/settings/skills", `${width}px Skills Settings tab`)
+    await waitFor(`!!${q(tab("skills"))}`, "Skills Settings tab opened")
+    need((await evalPage<number>(`window.__sentOrders.filter(o => o.order === "skills.list" || o.order === "skills.gateway").length`)) === 0,
+      `${width}px Settings tab must not request skills.list`)
+    await hit(`${tab("skills")} a:is([href="#skills"],[href="/skills"])`, width, "Open Skills")
+    await waitPath("/skills", `${width}px full Skills page`)
+    await waitFor(`!!${q("[data-skills] .sk-reader")} && window.__sentOrders.some(o => o.order === "skills.list")`, `${width}px Skills loaded lazily`)
+    await evalPage("history.back()")
+    await waitPath("/settings/skills", `${width}px browser Back to Skills Settings`)
+    await waitFor(`!!${q(tab("skills"))}`, "Skills Settings after browser Back")
+    await evalPage("history.forward()")
+    await waitPath("/skills", `${width}px browser Forward to Skills`)
+    await waitFor(`!!${q("[data-skills]")}`, "Skills page after browser Forward")
+    await waitFor(`!!${q('main [aria-label="Back to Settings"]')}`, `${width}px Skills Back to Settings button`)
+    await hit('main [aria-label="Back to Settings"]', width, "Skills Back to Settings")
+    await waitPath("/settings/skills", `${width}px exact Skills Settings return`)
+    await reload()
+    await waitFor(`!!${q(tab("skills"))}`, `${width}px Skills Settings tab after reload`)
+    await hit(`${tab("skills")} a:is([href="#skills"],[href="/skills"])`, width, "Open Skills again")
+    await waitPath("/skills", `${width}px Skills page before reload`)
+    await reload()
+    await waitFor(`!!${q("[data-skills]")} && ${q('main [aria-label="Back to Settings"]')}`, `${width}px Skills reload keeps Settings return`)
+    await hit('main [aria-label="Back to Settings"]', width, "Skills Back after reload")
+    await waitPath("/settings/skills", `${width}px Settings return after reload`)
+
+    // Escape is the keyboard twin of Back: from Skills it returns to Settings, then to the Settings list.
+    await hit(`${tab("skills")} a:is([href="#skills"],[href="/skills"])`, width, "Open Skills for Escape")
+    await waitPath("/skills", `${width}px Skills before Escape`)
+    await waitFor(`!!${q("[data-skills] .sk-reader")}`, `${width}px Skills ready for Escape`)
+    await evalPage("document.activeElement instanceof HTMLElement && document.activeElement.blur()")
+    for (const type of ["rawKeyDown", "keyUp"]) await cdp("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
+    await waitPath("/settings/skills", `${width}px Escape on Skills returns to Settings`)
+    await waitFor(`!!${q(tab("skills"))}`, `${width}px Skills Settings restored after Escape`)
+    await evalPage("document.activeElement instanceof HTMLElement && document.activeElement.blur()")
+    for (const type of ["rawKeyDown", "keyUp"]) await cdp("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
+    await waitPath("/settings", `${width}px Escape on Skills Settings tab`)
+
+    // Direct hash and canonical path bookmarks keep working without a Settings return.
+    let bookmarkN = 0
+    for (const [target, path, ready, back] of [
+      ["#skills", "/skills", "[data-skills]", "Back to the menu"],
+      ["skills", "/skills", "[data-skills]", "Back to the menu"],
+      ["#schedules", "/schedules", ".sched-page", "Back to the menu"],
+      ["schedules", "/schedules", ".sched-page", "Back to the menu"],
+      ["#settings/folder", "/settings/folder", '.st-main[data-tab="folder"]', null],
+      ["settings/skills", "/settings/skills", '.st-main[data-tab="skills"]', null],
+      ["#settings/schedules", "/settings/schedules", '.st-main[data-tab="schedules"]', null],
+    ] as const) {
+      const stamp = `${width}-${bookmarkN++}`
+      const url = target.startsWith("#")
+        ? `${baseUrl}/?mockRole=owner&bookmark=${stamp}${target}`
+        : `${baseUrl}/${target}?mockRole=owner&bookmark=${stamp}`
+      await cdp("Page.navigate", { url })
+      await waitFor(`window.__helloRole === "owner" && document.querySelector(".app")`, `${width}px bookmark ${target} shell`)
+      await waitPath(path, `${width}px bookmark ${target} -> ${path}`)
+      await waitFor(`!!${q(ready)}`, `${width}px bookmark ${target} content`)
+      if (back) {
+        await waitFor(`${q('main [aria-label="' + back + '"]')} && !document.querySelector('main [aria-label="Back to Settings"]')`,
+          `${width}px bookmark ${target} ${back}`)
+        await hit(`main [aria-label="${back}"]`, width, `${target} ${back}`)
+        await waitPath("/menu", `${width}px direct bookmark Back goes to menu`)
+      }
+    }
+
+    // Workspace Routines and care reaches the same full page and returns to its exact workspace Settings.
+    for (const workspace of ["harbor", "cinder"]) {
+      await fresh(`routines-${workspace}`, `w/${workspace}/setup/routines`)
+      await waitPath(`/${workspace}/settings/routines`, `${width}px ${workspace} Routines and care`)
+      await waitFor(`!!${q('.st-main[data-tab="routines"]')} && !!${q('.st-main[data-tab="routines"] a:is([href="#schedules"],[href="/schedules"])')} &&
+        !!${q('.st-main[data-tab="routines"] a:is([href="#w/' + workspace + '/history"],[href="/' + workspace + '/history"])')}`,
+        `${width}px ${workspace} Routines and care controls`)
+      await hit('.st-main[data-tab="routines"] a:is([href="#schedules"],[href="/schedules"])', width, `${workspace} Open Schedules`)
+      await waitPath("/schedules", `${width}px ${workspace} full Schedules`)
+      await waitFor(`${q(".sched-back")}?.getAttribute("aria-label") === "Back to Settings"`, `${width}px ${workspace} Schedules Back to Settings`)
+      await hit(".sched-back", width, `${workspace} Schedules Back`)
+      await waitPath(`/${workspace}/settings/routines`, `${width}px ${workspace} Routines and care return`)
+      await waitFor(`!!${q('.st-main[data-tab="routines"]')}`, `${width}px ${workspace} Routines and care restored`)
+    }
+    console.log(`${width}px owner Settings destination journey passed: Harbor context, primary links and status, search, exact Back/Forward, reload, bookmarks, Escape and workspace Routines switching.`)
+  }
+
+  for (const width of [360, 390, 1440]) await settingsJourney(width)
 
   // 4b. Switch to owner: verify skills.list is NOT requested until #skills opens!
   await evalPage(`sessionStorage.setItem("__mockRole", "owner")`)
@@ -981,6 +1253,38 @@ try {
 
   await waitFor(`document.querySelector(".si-content h2")?.textContent === "phone-audit"`, "Move to the next review after acceptance")
 
+  // Offline keeps the loaded inventory and recoverable review; reconnect reloads skills.list.
+  const listBeforeOffline = await evalPage<number>(`window.__sentOrders.filter(o => o.order === "skills.list").length`)
+  await evalPage(`window.__dropConnection()`)
+  await waitFor(`document.querySelector(".sk-banner-offline")?.textContent?.includes("No connection to Ichor right now")`, "Skills offline banner")
+  await waitFor(`document.querySelector(".si-content button[data-kind=you]")?.disabled === true`, "Accept disabled while offline")
+  await waitFor(`!document.querySelector(".sk-banner-offline") && window.__sentOrders.filter(o => o.order === "skills.list").length > ${listBeforeOffline}`,
+    "Skills reconnect reloads the list", 12_000)
+  await waitFor(`document.querySelector(".sk-reader") && document.querySelector(".si-content h2")?.textContent === "phone-audit" && document.querySelector(".si-content button[data-kind=you]")?.disabled === false`,
+    "Phone-audit proposal ready after reconnect")
+
+  // Settings shows the live proposal count, its offline indicator on the list, and the count after reconnect.
+  await evalPage(`location.hash = "#settings"`)
+  await waitPath("/settings", "Settings list status after first acceptance")
+  await waitFor(`!!document.querySelector(".st-groups")`, "Settings list visible at phone width")
+  const settingsSkillLink = `.st-side a:is([href="#settings/skills"],[href="/settings/skills"])`
+  const settingsSkillSummary = `(${q(settingsSkillLink + " small")}?.textContent?.trim() ?? "")`
+  const settingsSkillMark = `${q(settingsSkillLink + " .st-tab-mark")}`
+  await waitFor(`${settingsSkillSummary} === "1 waiting" && ${settingsSkillMark}?.textContent?.trim() === "1" &&
+    ${settingsSkillMark}?.getAttribute("aria-label") === "1 proposal waiting"`,
+    "Settings shows one waiting proposal after first acceptance")
+  await evalPage(`window.__dropConnection()`)
+  await waitFor(`${settingsSkillSummary} === "Offline · 1 waiting" && ${settingsSkillMark}?.textContent?.trim() === "Offline" &&
+    ${settingsSkillMark}?.getAttribute("aria-label") === "Offline"`,
+    "Settings Skills offline indicator")
+  await waitFor(`${settingsSkillSummary} === "1 waiting" && ${settingsSkillMark}?.textContent?.trim() === "1" &&
+    ${settingsSkillMark}?.getAttribute("aria-label") === "1 proposal waiting"`,
+    "Settings Skills status restores after reconnect", 12_000)
+  await evalPage(`location.hash = "#skills"`)
+  await waitPath("/skills", "Back to full Skills after checking Settings status")
+  await waitFor(`document.querySelector("[data-skills] .sk-reader") && document.querySelector(".si-content h2")?.textContent === "phone-audit"`,
+    "Skills review restored after return")
+
   // Live skillsRev change makes an open Skills page request skills.list again.
   const listBeforeRev = await evalPage<number>(`window.__sentOrders.filter(o => o.order === "skills.list").length`)
   await evalPage(`window.__pushLive({ skillsRev: 2, skillsWaiting: 1 })`)
@@ -1002,6 +1306,21 @@ try {
   await evalPage(`Array.from(document.querySelectorAll(".si-content button")).find(b => b.textContent === "Keep local").click()`)
   await waitFor(`document.querySelector(".si-content h2")?.textContent === "phone-audit" && document.querySelector('[data-skill="terrascale-ts-sdk"]')`, "Keep local leaves the copy available")
   need(await evalPage<boolean>(`window.__sentOrders.filter(o => o.order === "skills.take").length === 1`), "Keep local must not change the library")
+
+  // Accept the changed proposal too: live count clears to zero in Settings with no badge.
+  await waitFor(`document.querySelector(".sk-reader") && document.querySelector(".si-content button[data-kind=you]")?.disabled === false`, "Changed proposal ready to accept")
+  await evalPage(`document.querySelector('.si-content button[data-kind="you"]').click()`)
+  await waitFor(`window.__sentOrders.some(o => o.order === "skills.accept" && o.name === "phone-audit")`, "skills.accept sent for changed proposal")
+  const changedOrder = await evalPage<any>(`window.__sentOrders.find(o => o.order === "skills.accept" && o.name === "phone-audit")`)
+  need(changedOrder.hash === HASH_WAITING_CHANGED, `Changed accept must send the exact shown hash ${HASH_WAITING_CHANGED}, got ${changedOrder.hash}`)
+  await evalPage(`location.hash = "#settings"`)
+  await waitPath("/settings", "Settings list after accepting every proposal")
+  await waitFor(`${settingsSkillSummary} === "No proposals waiting" && !${settingsSkillMark} &&
+    !document.querySelector('nav.mn-rail [data-nav="skills"]')`,
+    "Skills Settings live proposal count clears after acceptance")
+  await evalPage(`location.hash = "#skills"`)
+  await waitPath("/skills", "Return to Skills before Escape")
+  await waitFor(`!!document.querySelector("[data-skills]")`, "Skills loaded before Escape")
 
   // Escape leaves #skills.
   await setViewport(1440, 900, false, "dark")
@@ -1094,10 +1413,78 @@ try {
   await evalPage(`document.querySelector(".sv-joins-fold > summary").click()`)
   await waitFor(`window.__sentOrders.some(o => o.order === "agent.list") && document.body.innerText.includes("gamma-box")`, "Who joined loaded agent.list")
 
-  // Zero CSP violations or page errors throughout.
-  const errs = await evalPage<{ page: string[]; csp: string[] }>(`({ page: window.__pageErrors, csp: window.__cspErrors })`)
-  need(errs.page.length === 0, `Uncaught page errors: ${errs.page.join("; ")}`)
-  need(errs.csp.length === 0, `CSP violations: ${errs.csp.join("; ")}`)
+  // Zero CSP violations or page errors throughout the owner Skills & Servers flow.
+  const checkErrors = async (label: string) => {
+    const errs = await evalPage<{ page: string[]; csp: string[] }>(`({ page: window.__pageErrors, csp: window.__cspErrors })`)
+    need(errs.page.length === 0, `${label}: uncaught page errors: ${errs.page.join("; ")}`)
+    need(errs.csp.length === 0, `${label}: CSP violations: ${errs.csp.join("; ")}`)
+  }
+  await checkErrors("owner Skills & Servers")
+
+  // Role isolation: true guest, workspace Member and project Owner keep workspace controls but never Settings owner destinations.
+  async function isolatedRole(role: "guest" | "member" | "projectOwner", width: number) {
+    const mobile = width < 1000
+    const height = width === 360 ? 740 : width === 390 ? 844 : 900
+    await setViewport(width, height, mobile, "dark")
+    await evalPage(`sessionStorage.setItem("__mockRole", ${JSON.stringify(role)})`)
+    const open = async (suffix: string, hash: string) => {
+      await cdp("Page.navigate", { url: `${baseUrl}/?mockRole=${role}&iso=${role}-${width}-${suffix}#${hash}` })
+      await waitFor(`window.__helloRole === ${JSON.stringify(role)} && document.querySelector(".app")`, `${width}px ${role} ${hash}`)
+    }
+    const restricted = `Boolean(document.querySelector('a[href^="#settings/folder"], a[href^="#settings/skills"], a[href^="#settings/schedules"], [data-tab="folder"], [data-tab="skills"], [data-tab="schedules"], [data-skills], .sk-shell, .sched-page, .sched-create, nav.mn-rail [data-nav="skills"], nav.mn-rail [data-nav="schedules"]'))`
+    if (role === "guest") {
+      for (const hash of ["settings/skills", "skills", "schedules", "settings/folder", "settings/schedules"]) {
+        await open(`g-${hash.replaceAll("/", "-")}`, hash)
+        await waitFor(`Boolean(document.querySelector(".app"))`, `${width}px guest view on ${hash}`)
+        need(!(await evalPage<boolean>(restricted)), `${width}px guest sees ${hash} owner controls`)
+        need(!/Open Skills|Open Schedules|No proposals waiting|Schedule failed|Schedule waiting|proposals waiting/i.test(await evalPage<string>("document.body.innerText")),
+          `${width}px guest sees owner status on ${hash}`)
+      }
+      await checkErrors(`${width}px guest`)
+      return
+    }
+    await open("settings", "settings")
+    await waitFor(`!!document.querySelector(".st-side")`, `${width}px ${role} Settings`)
+    need(!(await evalPage<boolean>(`Boolean(document.querySelector('a[href^="#settings/folder"], a[href^="#settings/skills"], a[href^="#settings/schedules"], nav.mn-rail [data-nav="skills"], nav.mn-rail [data-nav="schedules"]'))`)),
+      `${width}px ${role} must not see owner Settings destinations or old menu shortcuts`)
+    for (const query of ["folder", "proposals", "schedules", "nightly care"]) {
+      await fillField(".st-search input", query, width)
+      await waitFor(`!!document.querySelector(".st-hits, .st-none")`, `${width}px ${role} Settings search ${query}`)
+      need(!(await evalPage<boolean>(`Boolean(document.querySelector('.st-hits a[href^="#settings/folder"], .st-hits a[href^="#settings/skills"], .st-hits a[href^="#settings/schedules"]'))`)),
+        `${width}px ${role} must not find owner destinations by searching "${query}"`)
+    }
+    for (const hash of ["settings/folder", "settings/skills", "settings/schedules"]) {
+      await open(`s-${hash.replaceAll("/", "-")}`, hash)
+      await waitFor(`!!document.querySelector(".app")`, `${width}px ${role} direct ${hash}`)
+      need(!(await evalPage<boolean>(restricted)), `${width}px ${role} reached ${hash}`)
+      need(!/Open Skills|Open Schedules|Proposals waiting|Schedule failed|Schedule waiting/i.test(await evalPage<string>("document.body.innerText")),
+        `${width}px ${role} saw owner status on ${hash}`)
+    }
+    for (const hash of ["skills", "schedules"]) {
+      await open(`f-${hash}`, hash)
+      await waitFor(`!!document.querySelector(".gchat")`, `${width}px ${role} workspace chat on direct ${hash}`)
+      need(!(await evalPage<boolean>(restricted)), `${width}px ${role} opened ${hash} directly`)
+    }
+    await open("routines", "w/harbor/setup/routines")
+    await waitFor(`!!document.querySelector('.st-main[data-tab="routines"]')`, `${width}px ${role} workspace Routines and care`)
+    need(await evalPage<boolean>(`document.querySelector('.st-main[data-tab="routines"]')?.innerText.includes("Only the owner changes schedules and care.") &&
+      Boolean(document.querySelector('.st-main[data-tab="routines"] a:is([href="#w/harbor/history"],[href="/harbor/history"])'))`),
+      `${width}px ${role} lost permitted workspace Routines controls`)
+    need(!(await evalPage<boolean>(`Boolean(document.querySelector('.st-main[data-tab="routines"] a:is([href="#schedules"],[href="/schedules"])'))`)),
+      `${width}px ${role} got the owner Schedules launcher`)
+    need(!(await evalPage<boolean>(`Boolean(document.querySelector('.st-side a[href^="#settings/skills"], .st-side a[href^="#settings/schedules"], .st-side a[href^="#settings/folder"]'))`)),
+      `${width}px ${role} workspace Settings shows owner destinations`)
+    if (role === "projectOwner") {
+      await open("people", "w/harbor/setup/people")
+      await waitFor(`!!document.querySelector('.st-main[data-tab="people"]')`, `${width}px project Owner opens workspace People controls`)
+      need(!(await evalPage<boolean>(restricted)), `${width}px project Owner People page shows owner destinations`)
+    }
+    await checkErrors(`${width}px ${role}`)
+  }
+  for (const width of [360, 390, 1440]) {
+    for (const role of ["guest", "member", "projectOwner"] as const) await isolatedRole(role, width)
+  }
+  console.log(`Role isolation passed at 360/390/1440px: guest gated, Member and project Owner keep workspace controls without Skills or Schedules owner access.`)
 
   console.log(`All Skills & Servers browser checks passed (360/390/1440 px dark & light, 0 overflow, >=44px targets, >=16px fields, 0 CSP/page errors). Safari on a real iPhone was not tried.`)
   console.log(`Screenshots (${savedShots.length}) saved to ${shotsDir}:`)

@@ -31,17 +31,19 @@ import { claimWorker, run, takes, type Ran } from "../servers.ts"
 import { refuseProvider } from "../project-providers.ts"
 import { eligibleBuilder, queueBuilder } from "./builder-dispatch.ts"
 import { angelPlace, reviewServer } from "./angel-place.ts"
-import { all, get, save } from "../store.ts"
+import { all, get, save, taskForQuest } from "../store.ts"
 import { maybeOpenTwiceCase } from "../stuck.ts"
 import * as t3 from "../t3.ts"
 import type { Project, Quest, Run, Server, Task, Tier, Went } from "../types.ts"
 import { limitModelOf, withEffort } from "../small.ts"
 import { splitModel } from "../model-list.ts"
+import { exactPartyServer } from "../party-order-route.ts"
 import { supportsTask } from "../task-dispatch.ts"
 import { routeAngel, routeTask } from "../task-routing.ts"
 import { scoutsOnly } from "../review-only.ts"
 import { TRIES, type Kept, type KeptTask, type KeptRun, message, hash, clean, fresh } from "./kept.ts"
 import { type Event, move, stepEvent, closeWait } from "./record.ts"
+import { clearLaunchBackoff, recordLaunchCancel } from "./launch-backoff.ts"
 import { attemptKey, checking, recoverWorker, workerSlot, type Selection, type WorkerSlot } from "./worker-start.ts"
 import { stuck } from "./say.ts"
 
@@ -446,7 +448,12 @@ async function placeAgent(p: Project, tier: Tier, quest: string | undefined, x: 
     if (x.task) {
       const task = get("task", x.task.id) as KeptTask | undefined
       if (now?.project !== p.id || !task || !eligibleBuilder(now, task)) return { wait: "The task changed." }
-      return decisionFor(project, now, task)
+      const choice = decisionFor(project, now, task)
+      if (!task.merge && !("wait" in choice) && x.fields &&
+          (project.partyOrder === "configured" || p.partyOrder === "configured") &&
+          ("modelWhy" in choice ? choice.modelWhy : undefined) !== x.fields.modelWhy)
+        return { wait: "The Party selection changed. Choosing again." }
+      return choice
     }
     if (tier === "party") return { wait: "The task is missing." }
     if (tier === "judge") {
@@ -456,7 +463,8 @@ async function placeAgent(p: Project, tier: Tier, quest: string | undefined, x: 
     }
     return pickFor(project, tier, now, x.model, now ? now.instead : x.instead, x.fit, x.avoid, skip)
   }
-  const supports = x.task || tier === "judge" ? supportsTask : canRun
+  const supports = tier === "party" && p.partyOrder === "configured" ? exactPartyServer
+    : x.task || tier === "judge" ? supportsTask : canRun
   // Merge repairs use the Leader model on workers.
   if (tier !== "judge" || x.task) {
     if (!q || q.project !== p.id) return { wait: "The quest is missing." }
@@ -581,7 +589,7 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
       let launch: t3.SentMessage | undefined
       const starting = t3.start(s, p, { onLaunch: message => { launch = message }, questId: quest, repo: x.task?.repo, title: x.title, base, branch, model: runModel, message: body, sound: soundOpt,
         guard: x.reviewGuard,
-        ...(submission && { guard: submission.guard, beforeSubmit: async () => {
+        ...(submission && { guard: submission.guard, beforeLookup: submission.beforeLookup, beforeSubmit: async () => {
           await submission.beforeSubmit()
           x.onIntent?.(submission.token)
         } }) })
@@ -590,6 +598,7 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
       // A pre-existing match on the replacement branch belongs to someone else.
       if (x.task?.collisionRetry && !submission?.submitted()) return checking(s.id)
       if (submission && !submission.valid()) return checking(s.id)
+      if (slot && initial) clearLaunchBackoff(attemptKey(initial, x.task))
       const run = { ...r, ...metadata() }
       if (get("project", p.id)?.archived) {
         await halt(run)
@@ -601,7 +610,7 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
       if (x.task && get("task", x.task.id)?.quest !== quest) return { wait: "The task changed." }
       if (missing()) return changed
       if (e instanceof TranscriptUnavailable) {
-        submission?.cancel()
+        if (submission) submission.cancel(!submission.submitted())
         throw e
       }
       if (x.reviewGuard && e instanceof t3.SendCancelled) return { wait: "The review candidate changed." }
@@ -620,6 +629,15 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
           if (!submission.cancelledBeforeSend()) return checking(s.id)
           submission.cancel(true)
           x.onIntent?.()
+          if (
+            x.task &&
+            initial &&
+            fresh(initial)?.state === "working" &&
+            !get("project", p.id)?.archived &&
+            taskForQuest(initial.id, x.task.id)?.state === "waiting"
+          ) {
+            return recordLaunchCancel(attemptKey(initial, x.task), e.message)
+          }
           return { wait: e.message, cause: "room" }
         }
         if (!submission.valid()) return checking(s.id)
@@ -631,7 +649,8 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
             return { wait: "Check the existing repair checkout before using the saved branch again.", cause: "room" }
           return { wait: "The worker refused the saved repair. Check its availability before another placement.", cause: "room" }
         }
-        if (refused || e instanceof t3.BranchTaken || !submission.submitted()) submission.cancel()
+        if (!submission.submitted()) submission.cancel(true)
+        else if (refused || e instanceof t3.BranchTaken) submission.cancel()
         else if (!(e instanceof t3.SoundDeliveryUnknown)) return checking(s.id)
       }
       if (e instanceof t3.SoundDeliveryUnknown && quest) {

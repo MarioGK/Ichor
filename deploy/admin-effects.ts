@@ -1,5 +1,7 @@
 import assert from "node:assert/strict"
 import { isDeepStrictEqual } from "node:util"
+import Ajv from "ajv"
+import type { AdminRecord } from "../src/admin/journal.ts"
 import type { Writer } from "../src/admin/contracts.ts"
 import type { Entry, Context, Change } from "../src/capabilities/types.ts"
 import type { Tier } from "../src/types.ts"
@@ -18,7 +20,7 @@ function persisted(f: AdminFixture, c: Context, x: Change) {
     switch (id) {
       case "move.first": return c.me.owner ? q.first : q.projectFirst
       case "move.anyway": return q.anyway
-      case "move.model": return q.instead
+      case "move.model": return q.instead?.party // The case starts with a Party model wait.
       case "move.later": return q.laterQuest
       default: return q.state
     }
@@ -26,7 +28,10 @@ function persisted(f: AdminFixture, c: Context, x: Change) {
   switch (id) {
     case "setting.god.models.fallback": return p.fallback
     case "setting.god.models.sets": return [p.models, p.allowed]
-    case "setting.god.models.voiceDelivery": return p.voiceDelivery ?? {}
+    case "setting.god.models.voiceDelivery": {
+      assert.ok(value && typeof value === "object" && "model" in value && typeof value.model === "string")
+      return p.voiceDelivery?.[value.model]
+    }
     case "setting.god.general.name": return p.name
     case "setting.god.general.url": return p.url
     case "setting.god.general.repos": return p.repos ?? []
@@ -43,7 +48,8 @@ function persisted(f: AdminFixture, c: Context, x: Change) {
     case "order.schedule": {
       assert.ok(value && typeof value === "object" && "id" in value && typeof value.id === "string")
       const saved = f.get(id === "order.habit" ? "habit" : "schedule", value.id)
-      return saved && structuredClone([saved.on, saved.when, saved.tz, saved.model])
+      return saved && structuredClone(Object.fromEntries(
+        (["on", "when", "tz", "model"] as const).filter(k => Object.hasOwn(value, k)).map(k => [k, saved[k]])))
     }
     default:
       assert.ok(id.startsWith("setting.god.models."))
@@ -52,51 +58,58 @@ function persisted(f: AdminFixture, c: Context, x: Change) {
 }
 
 export async function exercise(f: AdminFixture, entry: Entry, writer: Writer, test: AdminCase) {
-  const changes: Array<{ before: unknown; after: unknown }> = []
-  let readbacks = 0
-  const original = writer.apply
+  const { catalogFor } = await import("../src/admin/mcp-catalog.ts")
+  const { listAdmin } = await import("../src/admin/journal.ts")
+  const { resolveAdmin } = await import("../src/admin/binding.ts")
   const device = entry.adapter.intent.kind === "device"
-  // Observe the production method, including cases invoking the executor directly.
+  type Schema = ReturnType<typeof catalogFor>[number]["change"]
+  const changes = new Map<string, { before: unknown; after: unknown; x: Change; schema: Schema }>()
+  const readbacks = new Set<Change>()
+  let storage: (() => unknown) | undefined
+  let records: AdminRecord[] = []
+  const original = writer.apply, verify = writer.verify
   writer.apply = async function(c, x, guard) {
-    if (x.id !== entry.id || device) return original.call(this, c, x, guard)
-    const before = persisted(f, c, x)
+    if (x.id !== entry.id) return original.call(this, c, x, guard)
+    const read = () => device ? storage?.() : persisted(f, c, x)
+    const before = read()
+    // Capture discovery while the target and originating session are still valid.
+    const schema = catalogFor(c).find(row => row.id === x.id)?.change
     await original.call(this, c, x, guard)
-    const after = persisted(f, c, x)
-    if (!isDeepStrictEqual(before, after)) changes.push({ before, after })
+    const after = read()
+    if (!isDeepStrictEqual(before, after)) changes.set(guard.operation, { before, after, x, schema })
   }
-  const verify = writer.verify
   writer.verify = function(before, after, x) {
     const ok = verify.call(this, before, after, x)
-    if (x.id === entry.id && ok && before.revision !== after.revision) {
-      readbacks++
-      // The device cases also assert the independent browser storage or
-      // subscription value and the number of actual saves.
-      if (device && !isDeepStrictEqual(before.value, after.value))
-        changes.push({ before: before.value, after: after.value })
-    }
+    if (x.id === entry.id && ok && before.revision !== after.revision) readbacks.add(x)
     return ok
   }
   try {
-    await test.run(f)
-    assert.ok(changes.length, "No observed mutation for " + entry.id)
-    assert.ok(readbacks, "No verified readback for " + entry.id)
-    if (!device) {
-      const { listAdmin } = await import("../src/admin/journal.ts")
-      const { resolveAdmin } = await import("../src/admin/binding.ts")
-      const records = listAdmin(resolveAdmin(f.human))
-      const verified = records.filter(r => r.items.some(item => item.id === entry.id &&
-        (item.phase === "verified" || item.phase === "reversed")))
-      assert.ok(verified.length, "Missing verified executor receipt for " + entry.id)
-      if (entry.reversibility === "undo") {
-        assert.ok(verified.some(r => r.undoOf && verified.some(original => original.operationId === r.undoOf)),
-          "Missing linked Undo for " + entry.id)
-      }
+    await test.run(f, (read, journal) => { storage = read; records = journal })
+    assert.ok(changes.size, "No observed mutation for " + entry.id)
+    if (!device) records = listAdmin(resolveAdmin(f.human))
+    const verified = records.flatMap(record => {
+      const change = changes.get(record.operationId)
+      const item = record.items.find(i => i.id === entry.id && i.result?.phase === "verified")
+      if (!item) return []
+      assert.ok(change, "No observed mutation for " + entry.id + " in " + record.operationId)
+      assert.ok(readbacks.has(change.x), "Missing readback for " + entry.id + " in " + record.operationId)
+      return [{ ...change, record, item }]
+    })
+    const forward = verified.filter(v => !v.record.undoOf)
+    assert.ok(forward.length, "Missing verified mutation and executor receipt for " + entry.id)
+    const ajv = new Ajv()
+    for (const { schema, x, after } of forward) {
+      assert.ok(schema && typeof schema === "object", "Missing change schema for " + entry.id)
+      const accepts = ajv.compile(schema)
+      assert.ok(accepts(x), entry.id + " " + ajv.errorsText(accepts.errors))
+      assert.equal(accepts({ ...x, value: { unexpected: true } }), false, entry.id)
+      if (device) assert.deepEqual(after, x.value)
     }
-    if (entry.reversibility === "undo") {
-      assert.ok(readbacks >= 2, "Missing inverse verification for " + entry.id)
-      assert.ok(changes.some((change, i) => changes.slice(i + 1).some(next =>
+    if (entry.reversibility === "undo" || forward.some(v => v.item.inverse !== undefined)) {
+      assert.ok(forward.some(change => verified.some(next =>
+        next.record.undoOf === change.record.operationId && change.item.reversedBy === next.record.operationId &&
         isDeepStrictEqual(change.after, next.before) && isDeepStrictEqual(change.before, next.after))),
-      "No observed restoration for " + entry.id)
+      "No observed linked restoration for " + entry.id)
     }
   } finally {
     writer.apply = original

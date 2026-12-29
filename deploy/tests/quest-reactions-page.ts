@@ -1,0 +1,551 @@
+/** Copy only this file to the previous checkout for --capture=before.
+ * The child imports src/main.ts and accepts production writes over private IPC.
+ * Nothing in the browser supplies documents or starts a scene. */
+import assert from "node:assert/strict"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { homedir, tmpdir } from "node:os"
+import { join } from "node:path"
+import type { Quest, Task } from "../../src/types.ts"
+import { readEffects } from "../../src/device-preferences.ts"
+import { fakeTs } from "../fake-ts.ts"
+import { freePort } from "../side.ts"
+import { started as healthy } from "../pace.ts"
+import { findChromium, withPage, type Page } from "../page-kit.ts"
+
+const project = "harbor", owner = "owner@example.invalid"
+type Write = { id: string; create?: "posted" | "planning" | "rapid"; quest?: Partial<Quest>; task?: Task; members?: string[]; feast?: number }
+type Receipt = { id: string; error?: string }
+async function writer() {
+  assert(process.send && process.env.TS_URL?.startsWith("http://127.0.0.1:") && process.env.ICHOR_EMPTY)
+  const store = await import("../../src/store.ts")
+  const { get, save, savePeople, automationPaused } = store
+  assert(automationPaused)
+  await import("../../src/main.ts")
+  const { post } = await import("../../src/engine/orders.ts")
+  const { move } = await import("../../src/engine/record.ts")
+  const { newQuestId } = await import("../../src/quest-id.ts")
+  process.on("message", async (x: Write) => {
+    let id = x.id
+    try {
+      if (x.create) {
+        const goal = "Guide the ships home"
+        id = newQuestId()
+        if (x.create === "rapid") {
+          const q = post(get("project", project)!, { title: "Check the tide", goal, hero: "Sable" }, "boss")
+          assert.equal(q.state, "planning")
+          id = q.id
+        } else if (x.create === "posted") {
+          post(get("project", project)!, { title: "Raise the sail", goal }, { id, release: "pier" })
+        } else {
+          // Creation provenance is transient. A remote database upsert would
+          // correctly be treated as history. Only the old checkout lacks this API.
+          const create = Reflect.get(store, "createQuest") as ((q: Quest) => Quest) | undefined
+          const at = Date.now()
+          const q: Quest = { id, project, n: 42, title: "Light the pier", goal, state: "planning",
+            round: 1, at, hero: "Sable", events: [{ at, what: "posted" }, { at, what: "taken", who: "Sable" }] }
+          if (create) create(q)
+          else save("quest", q)
+        }
+      } else if (x.feast !== undefined) {
+        const q = get("quest", id)!
+        assert(q.state === "delivered" && q.ended === x.feast)
+        const { orders } = await import("../../src/orders/feast.ts")
+        orders.feast({ at: x.feast }, { id: "boss", owner: true, session: "boss" })
+      } else if (x.members) savePeople(project, x.members, [])
+      else if (x.task) save("task", x.task)
+      else {
+        const q = get("quest", id)!
+        assert(q)
+        if (x.quest) assert(move(q, { ...x.quest, planHold: undefined }))
+        else save("quest", q)
+      }
+      process.send!({ id })
+    } catch (error) { process.send!({ id, error: String(error) }) }
+  })
+  process.send!({ id: "ready" })
+}
+
+const mode = process.argv.find(a => a.startsWith("--capture="))?.slice(10) ?? "check"
+assert(["before", "after", "check"].includes(mode))
+const dir = join(process.env.SHOTS || join(homedir(), "ichor/shots"), "quest-reactions", mode)
+const started = Date.now(), failures: string[] = [], records: object[] = []
+function append(step: string, row: object) {
+  records.push({ step, elapsedMs: Date.now() - started, ...row })
+  writeFileSync(join(dir, "manifest.json"), JSON.stringify({ mode, failures, records }, null, 2))
+}
+async function bounded<T>(p: Promise<T>, ms: number) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([p, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(Error("Exceeded " + ms + " ms")), ms)
+    })])
+  } finally { clearTimeout(timer) }
+}
+
+const observe = String.raw`
+  window.feed=[]; window.hellos=0; window.starts=[]; window.notices=[]
+  window.WebSocket=class extends WebSocket {
+    send(data){
+      super.send(data)
+      if(this!==window.socket || typeof data!=="string" || !data.startsWith("{") || !data.includes('"feast"'))return
+      const m=JSON.parse(data)
+      if(m.order==="feast")feed.push({receipt:m.at,at:performance.now()})
+    }
+    constructor(...args){
+      super(...args)
+      if(new URL(this.url).pathname!=="/live")return
+      window.socket=this
+      this.addEventListener("message",e=>{
+        const m=JSON.parse(e.data)
+        if("hello" in m) {
+          hellos++; window.viewer=m.me?.id
+          feed.push({hello:hellos,at:performance.now(),feast:m.me?.feast,
+            delivered:(m.docs.quest||[]).filter(q=>q.state==="delivered").map(q=>q.id)})
+        }
+        if(["quest","task","project"].includes(m.kind))
+          feed.push({kind:m.kind,id:m.doc?.id||m.id||m.gone,created:!!m.created,state:m.doc?.state||m.set?.state,ended:m.doc?.ended??m.set?.ended,gone:!!m.gone,at:performance.now()})
+      })
+    }
+  }
+  window.stats=()=>window.__ichorEffects.status()
+  window.box=e=>{
+    if(!e||e.closest("[hidden],[inert]"))return null
+    let {left:x,top:y,right:r,bottom:b}=e.getBoundingClientRect()
+    for(let p=e.parentElement;p;p=p.parentElement){
+      if(getComputedStyle(p).overflow==="visible")continue
+      const a=p.getBoundingClientRect()
+      x=Math.max(x,a.left);y=Math.max(y,a.top);r=Math.min(r,a.right);b=Math.min(b,a.bottom)
+    }
+    x=Math.max(0,Math.floor(x));y=Math.max(0,Math.floor(y))
+    r=Math.min(innerWidth,Math.ceil(r));b=Math.min(innerHeight,Math.ceil(b))
+    return r>x&&b>y?{x,y,w:r-x,h:b-y}:null
+  }
+  window.findVisible=s=>[...document.querySelectorAll(s)].find(e=>box(e))
+  window.card=id=>{
+    const s='[data-quest="'+id+'"]:is(.gb-row,.gb-win-item,.gchat-qrow,.gchat-qcard,.gq-page)'
+    return findVisible(s+'[data-reaction]')||findVisible(s)
+  }
+  window.notice=id=>findVisible('[data-effect-caption][data-quest="'+id+'"]')
+  window.overlays=()=>[...document.querySelectorAll(".quest-reaction-overlay")]
+  window.scenes=()=>[...document.querySelectorAll(".effect-scene")]
+  window.snapshot=id=>{
+    const c=card(id),n=notice(id),state=n?.querySelector("[data-effect-state]")
+    const all=findVisible('.gb-ftab[data-group="all"] .gb-ftab-n')
+    return {at:performance.now(),surface:c?.className,group:c?.dataset.group,state:c?.dataset.state,
+      ready:__ichorEffects.stageReady,focused:document.hasFocus(),hidden:document.hidden,
+      countMoving:!!all?.getAnimations({subtree:true}).length,label:state?.textContent,readable:box(state),
+      reaction:c?.dataset.reaction,noticeReaction:n?.dataset.reaction,still:(c||n)?.dataset.reactionStill,
+      counters:[...document.querySelectorAll("[data-reaction-counter-lit]")].map(e=>e.closest("[data-group]")?.dataset.group),
+      overlays:overlays().map(e=>({kind:e.dataset.reactionKind,notice:e.dataset.reactionNotice,box:box(e)})),
+      count:Number(all?.textContent),targets:{card:box(c),notice:box(n),count:box(all),
+        sigil:box(c?.querySelector(".gb-row-art,.face,.gb-art-svg")),
+        progress:box(c?.querySelector(".gb-row-bar,.gchat-thin-bar,.gq-journey"))},
+      scenes:scenes().map(e=>({quest:e.dataset.questId,name:e.dataset.name,impact:e.dataset.impact,
+        reaction:e.dataset.reaction,progress:e.dataset.progress,still:e.dataset.still,canvas:box(e.querySelector("canvas"))})),
+      animations:document.getAnimations().filter(a=>a.playState==="running").map(a=>({
+        name:a.animationName||a.id,part:a.effect?.target?.getAttribute("class")
+      })).slice(0,30),audio:stats().audio.played}
+  }
+  new MutationObserver(rows=>{
+    for(const row of rows)for(const e of row.addedNodes){
+      if(e.matches?.(".quest-reaction-overlay"))starts.push({at:performance.now(),kind:e.dataset.reactionKind})
+      if(e.matches?.(".effect-scene"))starts.push({at:performance.now(),quest:e.dataset.questId,name:e.dataset.name,impact:e.dataset.impact})
+      if(e.matches?.("[data-effect-caption]"))notices.push({at:performance.now(),quest:e.dataset.quest,state:e.querySelector("[data-effect-state]")?.textContent})
+    }
+  }).observe(document,{subtree:true,childList:true})
+  window.setting=(strength,sound=false,anyway=false)=>{
+    const newValue=JSON.stringify({strength,sound,anyway,offered:true,volume:55})
+    localStorage.setItem("effects",newValue)
+    dispatchEvent(new StorageEvent("storage",{key:"effects",newValue}))
+  }
+  window.hide=value=>{
+    Object.defineProperty(document,"hidden",{configurable:true,value})
+    document.dispatchEvent(new Event("visibilitychange"))
+  }
+  window.diff=async (images,targets)=>{
+    const pixels=await Promise.all(images.map(async data=>{
+      const i=new Image();i.src="data:image/png;base64,"+data;await i.decode()
+      const c=document.createElement("canvas");c.width=innerWidth;c.height=innerHeight
+      const ctx=c.getContext("2d");ctx.drawImage(i,0,0,c.width,c.height)
+      return ctx.getImageData(0,0,c.width,c.height).data
+    }))
+    const result={}
+    for(const [name,b] of Object.entries(targets)){
+      if(!b)continue
+      let change=0
+      for(let y=b.y;y<b.y+b.h;y++)for(let x=b.x;x<b.x+b.w;x++){
+        const i=4*(y*innerWidth+x)
+        if([0,1,2].some(k=>Math.abs(pixels[0][i+k]-pixels[1][i+k])>24))change++
+      }
+      result[name]=change
+    }
+    return result
+  }
+`
+type Frame = {
+  group?: string; countMoving: boolean; reaction?: string; noticeReaction?: string; counters: string[]; still?: string
+  at: number; label?: string; readable: object | null; count: number; audio: number
+  targets: Record<string, object | null>
+  scenes: { quest: string; name: string; impact?: string; reaction?: string; still?: string }[]
+}
+
+async function exercise(page: Page, log: { step: string }, width: number, url: string, write: (x: Write) => Promise<string>) {
+  const check = (ok: unknown, why: string) => {
+    if (!ok) failures.push(log.step + " — " + why)
+  }
+  const record = (row: object) => append(log.step, row)
+  const viewport = { width, height: width < 700 ? 844 : 940, mobile: width < 700, touch: width < 700, scale: 1 }
+  await page.setViewport(viewport)
+  await page.cdp("Page.addScriptToEvaluateOnNewDocument", { source: observe })
+  const login = (value: string) => page.cdp("Network.setCookie", { url, name: "ichor", value, httpOnly: true })
+  await login("boss")
+  const wait = (expression: string, timeout = 6500) => page.waitFor(expression, { timeout, interval: 35, label: log.step + " " + expression })
+  const quiet = () => wait("!overlays().length && !scenes().length && !stats().playing && !stats().queued && !stats().audio.active")
+  let visit = 0
+  async function open(path: string, selector: string, user = "boss") {
+    await page.goto(url + path + "?visit=" + ++visit)
+    await wait(`window.viewer==="${user}" && window.__ichorEffects && findVisible('${selector}')!==undefined`, 15000)
+    await Bun.sleep(410)
+    check(await page.eval("!starts.length && !notices.length && !stats().played.length"), "history played on load")
+  }
+  const board = () => open("/harbor/board", ".gb-ftab")
+  const frame = (id: string) => page.eval<Frame>(`snapshot("${id}")`)
+  const shot = async (phase: string) => {
+    const { data } = await page.cdp("Page.captureScreenshot", { format: "png", captureBeyondViewport: false })
+    writeFileSync(join(dir, log.step + "-" + phase + ".png"), Buffer.from(data, "base64"))
+    return data as string
+  }
+  async function send(x: Write) {
+    const offset = await page.eval<number>("feed.length")
+    const id = await write(x)
+    const key = x.task?.id ?? id
+    await wait(`feed.slice(${offset}).some(m=>m.id==="${key}")`)
+    return id
+  }
+  // Scene 5 reaches contact at 52% of its own frame clock, which can lag wall time.
+  const contact = (id: string) => wait(`scenes().some(e=>e.dataset.questId==="${id}" &&
+    e.dataset.impact==="5" && Number(e.dataset.progress)>=.49 && box(e.querySelector("canvas")))`, 4500)
+    .catch(() => check(false, "no visible delivery contact for " + id))
+  async function capture(name: string, x: Write, label: string, offscreen = false) {
+    log.step = width + "-" + name
+    const pre = await frame(x.id)
+    const before = await shot("before")
+    const id = await send(x)
+    if (name !== "delivery") await wait(`!!notice("${id}") && (overlays().length || scenes().length)`, mode === "before" ? 700 : 2300).catch(() => {})
+    const early = x.create ? await frame(id) : undefined
+    const counter = x.create ? await shot("counter") : undefined
+    if (name === "delivery") await contact(id)
+    else await Bun.sleep(x.create ? 285 : 225)
+    const hit = await frame(id)
+    const during = await shot("during")
+    if (name === "chat-return") {
+      check(await page.eval('document.activeElement===editor && editor.value==="Keep this draft" && editor.selectionStart===5 && editor.selectionEnd===9'), "lost chat draft, focus or selection")
+      await page.cdp("Input.insertText", { text: "my" })
+    }
+    await quiet()
+    const after = await shot("settled")
+    const changes = (a: string, b: string) => page.eval<Record<string, number>>(
+      `diff(${JSON.stringify([a,b])},${JSON.stringify(hit.targets)})`)
+    const changed = await changes(before, during), transient = await changes(during, after)
+    const counterPixels = counter ? (await changes(counter, after)).count : undefined
+    const end = await frame(id)
+    const trace = await page.eval(`({feed,starts,notices,played:stats().played})`)
+
+    check(hit.readable && (!label || hit.label === label), "missing readable " + label + " state, saw " + hit.label)
+    const target = offscreen ? "notice" : "card"
+    check(hit.targets[target] && (changed[target] ?? 0) > 20 && (transient[target] ?? 0) > 20, "no visible reaction on " + target)
+    check(!hit.audio, "sound before opt-in")
+    check(hit.scenes.every(s => s.quest === id), "unrelated scene")
+    if (offscreen) {
+      check(hit.noticeReaction && !hit.targets.card && await page.eval(`notice("${id}")?.textContent.includes("Harbor work 1")`), "offscreen notice identity")
+    } else {
+      const expected: Record<string, string> = { planning: "planning", assignment: "assignment", working: "status",
+        "detail-progress": "progress", "board-review": "review", "chat-return": "return", waiting: "waiting",
+        blocking: "blocking", decision: "decision" }
+      const kind = expected[name]
+      if (kind) check(hit.reaction === kind || (kind === "blocking" && hit.reaction === "blocked"), "expected " + kind + ", got " + hit.reaction)
+      check(await page.eval('starts.filter(s=>s.kind || s.impact!==undefined).length===1'), "missing or duplicate contextual artwork")
+    }
+    if (name === "delivery") check(hit.scenes.some(s=>s.impact==="5"), "confirmed delivery missing the detail scene")
+    if (x.create) {
+      check(await page.eval(`feed.filter(m=>m.id==="${id}")[0]?.state==="${x.create}"`), "wrong first socket state")
+      check(hit.reaction === "arrival", "arrival absent")
+      check(hit.group && hit.counters.includes("all") && hit.counters.includes(hit.group), "missing All or " + hit.group + " counter")
+      check(await page.eval(`feed.filter(m=>m.id==="${id}"&&m.created).length===1 && starts.filter(s=>s.kind==="arrival").length===1`), "arrival provenance or multiplicity")
+      check(end.count === pre.count + 1, "All count did not increment once")
+      check(early?.countMoving || (counterPixels ?? 0) > 2 || (transient.count ?? 0) > 2, "no visible count response")
+      check(hit.counters.every(group=>group==="all" || group===hit.group), "unrelated counter lit")
+      for (const key of ["sigil", "progress"]) {
+        check(hit.targets[key] && (transient[key] ?? 0) > 2, "no local " + key + " response")
+      }
+    }
+    record({ pre, early, hit, end, changed, transient, counterPixels, trace })
+    return id
+  }
+
+  log.step = width + "-history"
+  await board()
+  const raw = await page.eval<string | null>('localStorage.getItem("effects")')
+  const prefs = readEffects(raw)
+  assert(raw === null && prefs.strength === "strong" && !prefs.sound, "fresh Strong profile required")
+  const touch = await page.eval<number>("navigator.maxTouchPoints")
+  assert.equal(touch > 0, viewport.touch)
+  record({ strength: prefs.strength, sound: prefs.sound, touch })
+  const posted = await capture("posted", { id: "", create: "posted" }, "Queued")
+  await board()
+  await capture("planning", { id: posted, quest: { state: "planning" } }, "Planning")
+  await board()
+  await capture("assignment", { id: posted, quest: { hero: "Sable" } }, "Planning")
+  await send({ id: posted, quest: { state: "stopped" } })
+  await board()
+  const id = await capture("direct-planning", { id: "", create: "planning" }, "Planning")
+  const change = (quest: Partial<Quest>) => ({ id, quest })
+  const detail = () => open("/harbor/42", ".gq-page")
+  const chat = () => open("/harbor/chat", ".gchat .write textarea")
+  await detail()
+  await capture("working", change({ state: "working" }), "Working")
+  const task = (n: number, state: Task["state"]): Write => ({ id, task: {
+    id: "part" + n, quest: id, n, title: "Mend plank " + n, brief: "Seal the wood", after: [], state, tries: 1,
+  } })
+  await send(task(1, "running"))
+  await send(task(2, "waiting"))
+  await detail()
+  await capture("detail-progress", task(1, "done"), "Done")
+  await board()
+  await capture("board-review", change({ state: "judging" }), "Angel review")
+  await chat()
+  await page.eval('window.editor=findVisible(".gchat .write textarea"); editor.focus(); editor.select()')
+  await page.cdp("Input.insertText", { text: "Keep this draft" })
+  await page.eval("editor.setSelectionRange(5,9)")
+  await capture("chat-return", change({ state: "working" }), "Working")
+  check(await page.eval('document.activeElement===editor && editor.value==="Keep my draft" && editor.selectionStart===7 && editor.selectionEnd===7'), "typing after return")
+  await detail()
+  await capture("waiting", change({ behind: [2] }), "Waiting")
+  await detail()
+  await capture("blocking", change({ state: "stuck", behind: [], why: "Missing a plank" }), "Stuck")
+  await chat()
+  await capture("decision", change({ state: "asking" }), "Plan approval requested")
+  await detail()
+  await capture("offscreen", { id: "q1", quest: { state: "planning" } }, "Planning", true)
+
+  log.step = width + "-repeat-and-replay"
+  await detail()
+  await write({ id }) // Unchanged projections may also be suppressed on the server.
+  await Bun.sleep(350)
+  check(await page.eval("!starts.length && !notices.length"), "duplicate document played")
+  await page.eval("hide(true)")
+  await send(change({ state: "working" }))
+  await send(change({ state: "judging" }))
+  await send(change({ state: "working" }))
+  check(await page.eval("!starts.length && !notices.length"), "animation while hidden")
+  await page.eval("hide(false)")
+  await wait(`!!notice("${id}")`)
+  await send(change({ state: "judging" }))
+  await wait("notices.length>=2", 13000)
+  check(await page.eval('notices[0].state==="Working" && notices[1].state==="Angel review" && notices[1].at-notices[0].at>=3950'), "latest replay or caption clock")
+  record(await page.eval<object>("({starts,notices,feed})"))
+
+  log.step = width + "-interrupt"
+  await board()
+  await send(change({ state: "working" }))
+  await wait("starts.length>0", 3000).catch(() => check(false, "nothing to interrupt"))
+  const scrolled = await page.eval<number>('document.querySelector(".gb-panel").scrollTop=2000; document.querySelector(".gb-panel").scrollTop')
+  check(scrolled > 0, "crowded board did not scroll")
+  await page.setViewport({ ...viewport, width: width - 12 })
+  check(await page.eval(`innerWidth===${width - 12}`), "viewport did not resize")
+  await page.eval("hide(true)")
+  await Bun.sleep(150)
+  check(await page.eval('!overlays().length && !scenes().length && !document.querySelector("[data-reaction],[data-reaction-counter-lit]") && !stats().audio.active'), "scroll/resize/hide left artwork")
+  await page.setViewport(viewport)
+  await page.eval("hide(false)")
+  await quiet()
+
+  log.step = width + "-rapid-post"
+  await board()
+  await shot("before")
+  const fast = await send({ id: "", create: "rapid" })
+  await wait("starts.length>0", 3000).catch(() => check(false, "rapid post did not start"))
+  await Bun.sleep(250)
+  await shot("during")
+  await quiet()
+  check(await page.eval(`feed.filter(m=>m.id==="${fast}").map(m=>m.state).slice(0,2).join()==="posted,planning" &&
+    starts.filter(s=>s.kind==="arrival").length===1 && feed.filter(m=>m.created).length===1`), "immediate claim lost or duplicated arrival")
+  record(await page.eval<object>("({starts,notices,feed})"))
+  log.step = width + "-delivery"
+  await send({ id: fast, quest: { state: "going" } })
+  await open("/harbor/43", `.gq-page[data-quest="${fast}"][data-state="going"]`)
+  await wait("document.hasFocus() && !document.hidden", 15000)
+  if (width !== 390) await wait("__ichorEffects.stageReady", 15000) // Also exercise delivery on a cold stage at 390.
+  await capture("delivery", { id: fast, quest: { state: "delivered", ended: Date.now(), built: "Tide checked", look: "https://example.invalid/tide" } }, "Delivered")
+
+  log.step = width + "-report"
+  await detail()
+  await send({ id: "q1", quest: { state: "delivered", ended: Date.now(), report: { short: "Review", text: "Only research", suggests: [] } } })
+  await Bun.sleep(700)
+  check(await page.eval('!starts.some(s=>s.name==="live" || ["2","5","8"].includes(s.impact)) && !/\\blive\\b/i.test(notice("q1")?.innerText||"")'), "report presented as Live")
+  record(await page.eval<object>("({starts,notices,feed})"))
+
+  log.step = width + "-access"
+  await login("mem")
+  await open("/quarry/board", ".gb-root", "mem")
+  await write({ id: project, members: ["mem"] })
+  await wait(`feed.some(m=>m.id==="${id}")`)
+  await Bun.sleep(450)
+  check(await page.eval("!starts.length && !notices.length && !feed.some(m=>m.created)"), "grant celebrated history")
+  await open("/harbor/board", ".gb-ftab", "mem")
+  await send(change({ state: "judging" }))
+  await write({ id: project, members: [] })
+  await wait(`feed.some(m=>m.gone && m.id==="${id}")`)
+  await write(change({ state: "working" }))
+  await Bun.sleep(450)
+  check(await page.eval(`!card("${id}") && !notice("${id}") && !overlays().length && !scenes().length && !feed.some(m=>m.id==="${id}"&&m.state==="working")`), "revoked data remained visible")
+  record(await page.eval<object>("({starts,notices,feed})"))
+  await login("boss")
+
+  log.step = width + "-reconnect"
+  await detail()
+  if (width === 390) await wait("__ichorEffects.stageReady", 15000)
+  await shot("before")
+  await page.cdp("Network.enable")
+  await page.cdp("Network.setBlockedURLs", { urls: ["*/live?*"] })
+  await page.eval("socket.close()")
+  await wait("socket.readyState===3")
+  const ended = Date.now()
+  await write(change({ state: "delivered", ended, built: "Safe harbour", look: "https://example.invalid/harbor" }))
+  await page.cdp("Network.setBlockedURLs", { urls: [] })
+  await wait("hellos===2", 15000)
+  await contact(id)
+  const hit = await frame(id)
+  await shot("during")
+  await quiet()
+  await shot("settled")
+  const deliveries = () => page.eval<number>(`starts.filter(s=>s.quest==="${id}" && s.impact==="5").length`)
+  const first = await deliveries()
+  check(await page.eval(`feed.some(m=>m.hello===2 && m.delivered.includes("${id}"))`), "delivery missing from reconnect snapshot")
+  check(first === 1 && hit.readable && hit.label === "Delivered" && await page.eval("!feed.some(m=>m.created)"),
+    "expected one named delivery on reconnect, saw " + first)
+  await page.eval("socket.close()")
+  await wait("hellos===3", 15000)
+  await Bun.sleep(600)
+  check(await deliveries() === first && await page.eval("starts.length===1 && notices.length===1 && !stats().audio.played"),
+    "missing or repeated artwork, caption or unexpected sound across reconnects")
+  record({ hit, first, ...await page.eval<object>("({starts,notices,feed,hellos,played:stats().played})") })
+
+  // The paused server ignores feast orders. After testing both reconnects with
+  // the stale watermark, persist only the receipt the page actually sent.
+  const acknowledged = await page.eval<boolean>(`feed.some(m=>m.receipt===${ended})`)
+  check(acknowledged, "missing reconnect delivery receipt")
+  if (acknowledged) await write({ id, feast: ended })
+
+  for (const [strength, reduce, anyway, sound] of [
+    ["none", false, false, false], ["calm", false, false, false], ["wild", false, false, false],
+    ["strong", true, false, false], ["strong", true, true, true],
+  ] as const) {
+    log.step = width + "-" + strength + (anyway ? "-override" : "")
+    await page.cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: reduce ? "reduce" : "no-preference" }] })
+    await open("/harbor/41", `.gq-page[data-quest="${posted}"]`)
+    check(await page.eval(`feed[0]?.feast===${ended}`), "delivery receipt missing from fresh hello")
+    if (sound) await page.eval(`window.AudioContext=class extends AudioContext {
+      constructor(...args){super(...args);window.deviceAudio=this}
+    }`)
+    await page.eval(`setting("${strength}",${sound},${anyway})`)
+    if (sound) {
+      await page.press("ArrowLeft")
+      await wait("stats().audio.created")
+      await page.eval("void deviceAudio.resume()")
+      await wait('stats().audio.state==="running"')
+      await page.eval("__ichorEffects.resetStats()")
+    }
+    const state = strength === "none" || strength === "wild" || anyway ? "judging" : "working"
+    await send({ id: posted, quest: { state } })
+    if (strength === "none") await Bun.sleep(400)
+    else {
+      await wait(`notice("${posted}") && (overlays().length || scenes().length)`, 3000).catch(() => check(false, "enabled effect did not start"))
+      await Bun.sleep(160)
+    }
+    const hit = await frame(posted)
+    if (strength === "none") check(await page.eval("!starts.length && !notices.length"), "None rendered effects")
+    else {
+      check(hit.readable && (hit.reaction || hit.scenes.length), "missing enabled effect")
+      check((hit.still === "true" || hit.scenes.some(s => s.still === "true") || await page.eval<boolean>("stats().played.some(p=>p.still)")) === (reduce && !anyway), "reduced motion or override")
+    }
+    await quiet()
+    check(await page.eval(`(stats().audio.played>0)===${sound}`), "opt-in audio")
+    record({ hit, strength, reduce, anyway, sound, ...await page.eval<object>("({feed,starts,notices})") })
+  }
+}
+
+async function run(width: number, chromeBin: string) {
+  const log = { step: width + "-setup" }
+  const port = freePort(), url = "http://127.0.0.1:" + port
+  const home = mkdtempSync(join(tmpdir(), "ichor-reactions-"))
+  const ts = fakeTs()
+  let app: ReturnType<typeof Bun.spawn> | undefined
+  try {
+    writeFileSync(join(home, "automation-paused"), "")
+    const at = Date.now() - 3600000
+    for (const [id, email] of [["boss", owner], ["mem", "mem@example.invalid"]] as const) {
+      ts.seed("user", { id, name: id, email, role: id === "boss" ? "owner" : "guest", at, feast: at })
+      ts.seedSession({ token: id, user: id, email, via: "ts" })
+    }
+    for (const name of ["Harbor", "Quarry"]) ts.seed("project", {
+      id: name.toLowerCase(), name, url: "https://example.invalid/" + name + ".git", branch: "main",
+      live: "https://example.invalid/version", rule: "any", servers: [], push: "ask", members: name === "Quarry" ? ["mem"] : [],
+      models: { god: "a/b", leader: "a/b", party: "a/b", judge: "a/b", helper: "a/b" },
+    })
+    ts.seed("leader", { id: "Sable", project, name: "Sable", field: "pages", avatar: 3, xp: 0, level: 3, delivered: 2, memory: [], skills: [], at })
+    for (let n = 1; n <= 40; n++) {
+      ts.seed("quest", { id: "q" + n, project, n, title: "Harbor work " + n, goal: "Repair the dock", state: n <= 20 ? "paused" : "stopped", round: 1, at: at - n, ...(n > 20 && { ended: at - n }) })
+      ts.seed("message", { id: "m" + n, project, from: "god", text: "Dock report " + n, at: at + n })
+    }
+    let reply = Promise.withResolvers<Receipt>()
+    const server = app = Bun.spawn([process.execPath, import.meta.path, "--server"], {
+      cwd: join(import.meta.dir, "../.."), stdout: "ignore", stderr: "inherit",
+      env: { PATH: process.env.PATH!, HOME: process.env.HOME!, ...ts.env, ICHOR_HOME: home, T3CODE_HOME: join(home, "t3"),
+        ICHOR_HOST: "127.0.0.1", ICHOR_ORIGIN: url, ICHOR_PORT: String(port), ICHOR_OWNER: owner, ICHOR_EMPTY: "1" },
+      ipc(value) { reply.resolve(value as Receipt) },
+    })
+    await healthy(url + "/health", server.exited, { maxMs: 45000 })
+    assert.equal((await bounded(reply.promise, 8000)).id, "ready")
+    const write = async (x: Write) => {
+      reply = Promise.withResolvers<Receipt>()
+      server.send(x)
+      const r = await bounded(reply.promise, 6000)
+      assert(!r.error, r.error)
+      return r.id
+    }
+    await withPage({ chromeBin }, async page => {
+      try { await bounded(exercise(page, log, width, url, write), 175000) }
+      catch (error) {
+        const diagnostic = await bounded(page.eval<object>("({hellos,feed,starts,notices})"), 1200).catch(() => ({}))
+        append(log.step, { aborted: true, diagnostic })
+        throw Error(log.step + " — " + String(error))
+      }
+    })
+  } finally {
+    if (app) {
+      app.kill()
+      await Promise.race([app.exited, Bun.sleep(1500)])
+      if (app.exitCode === null) { app.kill(9); await app.exited }
+    }
+    await ts.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+}
+
+if (process.argv.includes("--server")) await writer()
+else {
+  const chrome = findChromium() ?? Bun.which("google-chrome") ?? Bun.which("chromium")
+  if (chrome) {
+    mkdirSync(dir, { recursive: true })
+    // Independent stores, sockets and browser profiles. Keep all widths' evidence
+    // even when a sibling fails, within the joined command's four-minute limit.
+    const results = await Promise.allSettled([360, 390, 1440].map(width => run(width, chrome)))
+    const errors = results.flatMap(r => r.status === "rejected" ? [String(r.reason)] : [])
+    append("finished", { errors })
+    console.log(join(dir, "manifest.json"), failures)
+    assert.deepEqual(errors, [])
+    if (mode !== "before") assert.deepEqual(failures, [])
+  } else if (process.argv.includes("--require-browser") || mode !== "check") throw Error("Chromium required")
+  else console.log("Skipped quest reactions browser check, Chromium unavailable")
+}

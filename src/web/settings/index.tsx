@@ -28,9 +28,13 @@ const nameOf = (w: Whose) => w.p?.name ?? "You and all Gods"
 const saysWhose = (w: Whose) => w.p ? "Only this God" : "Account, model rules and servers"
 
 function TabLink({ t, w, seen, open }: { t: Tab; w: Whose; seen: Seen; open: boolean }) {
-  const summary = t.now?.({ ...seen, ...w }) || t.what
+  const s = { ...seen, ...w }
+  const summary = t.now?.(s) || t.what
+  const mark = t.mark?.(s)
   return <li><a className="st-tab" href={`#${addressOf(w.place, spaceOf(w), t.id)}`} aria-current={open ? "page" : undefined}>
-    <ArtIcon name={t.icon} size={18} /><span><b>{t.name}</b><small>{summary}</small></span>
+    <ArtIcon name={t.icon} size={18} />
+    <span className="st-tab-body"><b>{t.name}</b><small>{summary}</small></span>
+    {mark && <span className="st-tab-mark" data-tone={mark.tone} aria-label={mark.label ?? mark.text}>{mark.text}</span>}
   </a></li>
 }
 
@@ -97,7 +101,20 @@ function useTarget(box: { current: HTMLElement | null }, key: string, target?: s
 }
 
 export function Settings({ place, p, tab, target }: Whose & { tab?: string; target?: string }) {
-  const live = useLiveSlice(s => ({ me: s.me, project: s.project, settings: s.settings, server: s.server, store: s.store, home: s.home, habit: s.habit, speech: s.speech })), wide = useWide(), role = roleOf(live)
+  const live = useLiveSlice(s => ({
+    me: s.me,
+    state: s.state,
+    project: s.project,
+    settings: s.settings,
+    server: s.server,
+    store: s.store,
+    home: s.home,
+    skillsWaiting: s.skillsWaiting,
+    schedule: s.schedule,
+    routine: s.routine,
+    habit: s.habit,
+    speech: s.speech,
+  })), wide = useWide(), role = roleOf(live)
   useKept(); usePush()
   const [query, setQuery] = useState(""), list = useRef<HTMLElement>(null), box = useRef<HTMLDivElement>(null)
   const seen: Seen = { live: live as State, role, p }, here: Whose = { place, p }

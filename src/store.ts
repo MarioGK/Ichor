@@ -8,12 +8,13 @@ import { noteRevision } from "./write-revision.ts"
 import { mkdirSync, existsSync, readFileSync } from "node:fs"
 import { createClient, type DatabaseClient, type SdkError } from "@terrascale/sdk"
 import { startSync } from "./store-sync.ts"
-import { terraStorage, waitForWrites, writeQueue } from "./write-queue.ts"
+import { freshRead, missing, terraStorage, waitForWrites, writeQueue } from "./write-queue.ts"
+import { isProofMedia } from "./proof-media.ts"
 import { loadPrivate, privateCollection, startPrivateWrites, PRIVATE_COLLECTION, privateWritesPending, takePrivateEvent } from "./private-store.ts"
 import { deletedQuests } from "./deleted-quests.ts"
 import { rememberQuestNumber } from "./quest-numbers.ts"
 import { collections, kinds } from "./schema.ts"
-import type { Change, Docs, Kind, Project, Quest } from "./types.ts"
+import type { Change, Docs, Kind, Media, Project, Quest } from "./types.ts"
 
 export const home = process.env.ICHOR_HOME ?? `${process.env.HOME}/.local/share/ichor`
 mkdirSync(home, { recursive: true, mode: 0o700 })
@@ -83,7 +84,22 @@ const newRev = () => (last = Math.max(Date.now() * 1000, last + 1))
 
 const listeners = new Set<(c: Change) => void>()
 export const listen = (f: (c: Change) => void) => (listeners.add(f), () => void listeners.delete(f))
-const tell = (c: Change) => { for (const f of listeners) try { f(c) } catch (e) { console.error("A listener failed", e) } }
+const notify = (c: Change) => { for (const f of listeners) try { f(c) } catch (e) { console.error("A listener failed", e) } }
+
+// A listener can claim a quest synchronously. Finish notifying every listener of
+// its creation before delivering nested edits to that same quest.
+const arriving = new Map<string, Change[]>()
+function tell(c: Change) {
+  if (c.kind !== "quest") return notify(c)
+  const id = "gone" in c ? c.gone : c.doc.id
+  const pending = arriving.get(id)
+  if (pending) { pending.push(c); return }
+  if ("gone" in c || !c.created) return notify(c)
+  const queue: Change[] = [c]
+  arriving.set(id, queue)
+  try { for (const change of queue) notify(change) }
+  finally { arriving.delete(id) }
+}
 
 export const get = <K extends Kind>(kind: K, id: string) => maps[kind].get(id)
 export function taskForQuest(questId: string, taskId: string) {
@@ -94,6 +110,15 @@ export const all = <K extends Kind>(kind: K) => [...maps[kind].values()] as Docs
 
 /** Saves a document. Who belongs to a God stays as it is: whoever saves an older copy of a workspace must not let somebody in again. */
 export function save<K extends Kind>(kind: K, doc: Docs[K]): Docs[K] {
+  return saveDocument(kind, doc)
+}
+
+/** Only the engine's creation path opts in. Ordinary saves can restore history. */
+export function createQuest(doc: Quest): Quest {
+  return saveDocument("quest", doc, !maps.quest.has(doc.id))
+}
+
+function saveDocument<K extends Kind>(kind: K, doc: Docs[K], created = false): Docs[K] {
   if (kind === "quest") {
     // Persist the transition and its identity in one write, even for direct saves.
     // A stale copy must neither erase a current id nor revive one after recovery.
@@ -103,7 +128,7 @@ export function save<K extends Kind>(kind: K, doc: Docs[K]): Docs[K] {
       : undefined
     if (next.outcomeId !== outcomeId) doc = { ...next, outcomeId } as Docs[K]
   }
-  return keep(kind, preserveGuardedFields(kind, doc))
+  return keep(kind, preserveGuardedFields(kind, doc), created)
 }
 
 /** Ordinary replacements keep independently edited fields, even on local-only updates. */
@@ -199,10 +224,10 @@ function replaceStored<K extends Kind>(kind: K, doc: Docs[K]) {
   if (kind === "project") noteProjectWrite(old, doc as Project, previous, documentRevision(kind, doc.id))
 }
 
-function keep<K extends Kind>(kind: K, doc: Docs[K]) {
+function keep<K extends Kind>(kind: K, doc: Docs[K], created = false) {
   if (deleted(kind, doc)) return doc
   replaceStored(kind, doc)
-  tell({ kind, doc } as Change)
+  tell({ kind, doc, ...(created && { created: true }) } as Change)
   return doc
 }
 
@@ -235,6 +260,7 @@ export function remove(kind: Kind, id: string) {
 
 function erase(kind: Kind, id: string, after?: number) {
   if (kind === "quest") rememberQuestNumber(maps.quest.get(id))
+  if (kind === "media") cancelMediaRead(id)
   if (!maps[kind].delete(id)) return
   write(kind, id, null, after)
   tell({ kind, gone: id })
@@ -287,15 +313,16 @@ function take(kind: Kind, id: string, data: Record<string, unknown>, updatedAt?:
   const key = `${kind} ${id}`, { rev, doc } = fromStorage(id, data)
   if (!Number.isSafeInteger(rev)) return
   const known = revs.get(key) ?? 0
+  const seedable = updatedAt && !(kind === "media" && isProofMedia(doc))
   if (rev <= known) {
-    if (updatedAt && rev === known && rev > 0 && !pending.has(key)) storage?.seedVersion?.(key, rev, updatedAt)
+    if (seedable && rev === known && rev > 0 && !pending.has(key)) storage?.seedVersion?.(key, rev, updatedAt)
     return
   }
   if (pending.has(key)) return pending.changed(key)
   last = Math.max(last, rev)
   revs.set(key, rev)
   tombstones.delete(key)
-  if (updatedAt) storage?.seedVersion?.(key, rev, updatedAt)
+  if (seedable) storage?.seedVersion?.(key, rev, updatedAt)
   if (deleted(kind, doc)) { write(kind, id, null); return }
   ;(maps[kind] as Map<string, unknown>).set(id, doc)
   tell({ kind, doc } as unknown as Change)
@@ -315,17 +342,97 @@ export async function confirmWrite(kind: Kind, id: string) {
   }
 }
 
+/** Follow pending public writes through local coalescing. A newer remote
+ * revision also clears a slot, but cannot certify the local handoff.
+ * Callers must recheck the attempt and rental lifecycle after awaiting. */
+export async function confirmRepairWrites(ms: number): Promise<boolean> {
+  if (!db || !pending.size) return true
+  if (!Number.isFinite(ms) || ms <= 0) return false
+  const deadline = performance.now() + ms
+  const targets = [...pending.keys()].map(key => ({ key, rev: revs.get(key)! }))
+  for (;;) {
+    let waiting = false
+    for (const { key, rev } of targets) {
+      if ((superseded.get(key) ?? 0) >= rev) return false
+      if (pending.has(key)) waiting = true
+    }
+    const remaining = deadline - performance.now()
+    if (remaining <= 0) return false
+    if (!waiting) return true
+    await Bun.sleep(Math.min(10, remaining))
+  }
+}
+
 const kindOf = new Map(kinds.map(k => [collections[k].name as string, k]))
 function forget(kind: Kind, id: string) {
   if (kind === "quest") rememberQuestNumber(maps.quest.get(id))
+  if (kind === "media") cancelMediaRead(id)
   if (!maps[kind].delete(id)) return
   revs.delete(`${kind} ${id}`)
   tell({ kind, gone: id })
 }
 
+type MediaLookup = { status: "found"; doc: Media } | { status: "missing" } | { status: "invalid" } | { status: "unavailable" }
+const mediaInFlight = new Map<string, { result: Promise<MediaLookup>; removed: boolean }>()
+
+// A verified remote deletion or local removal can precede the first cache fill.
+function cancelMediaRead(id: string) {
+  const read = mediaInFlight.get(id)
+  if (read) read.removed = true
+}
+
+function localMedia(id: string): MediaLookup | undefined {
+  const key = `media ${id}`
+  if (tombstones.has(key)) return { status: "missing" }
+  const doc = maps.media.get(id)
+  if (doc) return { status: "found", doc }
+  if (mediaInFlight.get(id)?.removed) return { status: "missing" }
+  if (pending.has(key)) return { status: "unavailable" }
+}
+
+/** Only a document-specific 404 proves absence. A failed read can be retried next tick. */
+export async function lookupMedia(id: string): Promise<MediaLookup> {
+  if (!id) return { status: "invalid" }
+  const local = localMedia(id)
+  if (local) return local
+  if (!db) return { status: "missing" }
+  const active = mediaInFlight.get(id)
+  if (active) return active.result
+  const result = (async (): Promise<MediaLookup> => {
+    let r
+    try {
+      r = await db.collection(collections.media.name).get(id, freshRead)
+    } catch {
+      return localMedia(id) ?? { status: "unavailable" }
+    }
+    const current = localMedia(id)
+    if (current) return current
+    if (!r.ok) return { status: missing(r.error) ? "missing" : "unavailable" }
+    const data = r.data?.data
+    if (r.data?.id !== id || !data || typeof data !== "object" || Array.isArray(data)
+      || (data.id !== undefined && data.id !== id)
+      || !Number.isSafeInteger(data.rev) || Number(data.rev) <= 0
+      || typeof data.name !== "string" || typeof data.type !== "string" || typeof data.by !== "string"
+      || !Number.isSafeInteger(data.size) || Number(data.size) < 0 || !Number.isFinite(data.at)
+      || (data.project != null && typeof data.project !== "string")) return { status: "invalid" }
+    take("media", id, data, r.data.updatedAt)
+    return localMedia(id) ?? { status: "invalid" }
+  })().finally(() => { mediaInFlight.delete(id) })
+  mediaInFlight.set(id, { result, removed: false })
+  return result
+}
+
+export async function ensureMedia(id: string): Promise<Media | undefined> {
+  const result = await lookupMedia(id)
+  return result.status === "found" ? result.doc : undefined
+}
+
 async function load(kind: Kind, removed: ReadonlySet<string>) {
   const unseen = new Map(maps[kind] as Map<string, Docs[Kind]>), writing = pending.keys()
-  for await (const r of db!.collection(collections[kind].name).query().limit(500).includeTotal(false).streamItems()) {
+  // Skip bulk text/plain rows (tens of thousands of proof-*.txt files) at startup; user-attached text files are fetched via loadReferencedMedia() and proof outputs on demand via ensureMedia().
+  const baseQuery = db!.collection(collections[kind].name).query()
+  const filtered = kind === "media" ? baseQuery.where({ type: { neq: "text/plain" } }) : baseQuery
+  for await (const r of filtered.limit(500).includeTotal(false).streamItems()) {
     if (!r.ok) throw new Error(`TerraScale does not give ${collections[kind].name}: ${wrong(r.error)}`)
     if (removed.has(collections[kind].name + "/" + r.data.id)) continue
     unseen.delete(r.data.id)
@@ -334,8 +441,32 @@ async function load(kind: Kind, removed: ReadonlySet<string>) {
   }
   // A newer event can have a lower clock than another writer. Compare the actual entry.
   for (const [id, doc] of unseen) {
+    if (kind === "media" && (doc as Media).type === "text/plain") continue
     const key = `${kind} ${id}`
     if (maps[kind].get(id) === doc && !writing.has(key) && !pending.has(key)) forget(kind, id)
+  }
+}
+
+/** Batch-loads any text/plain media documents directly attached to messages or quests (never proof-*.txt outputs). */
+async function loadReferencedMedia(removed: ReadonlySet<string>) {
+  const needed = new Set<string>()
+  for (const m of maps.message.values()) {
+    if (m.media) for (const id of m.media) if (!maps.media.has(id) && !removed.has("media/" + id)) needed.add(id)
+  }
+  for (const q of maps.quest.values()) {
+    if (q.media) for (const id of q.media) if (!maps.media.has(id) && !removed.has("media/" + id)) needed.add(id)
+  }
+  if (!needed.size) return
+  const ids = [...needed]
+  for (let i = 0; i < ids.length; i += 500) {
+    const chunk = ids.slice(i, i + 500)
+    const r = await db!.collection(collections.media.name).getMany(chunk)
+    if (!r.ok) throw new Error(`TerraScale does not give media: ${wrong(r.error)}`)
+    for (const item of r.data) {
+      if (!item || removed.has("media/" + item.id)) continue
+      const key = `media ${item.id}`
+      if (!pending.has(key)) take("media", item.id, item.data, item.updatedAt)
+    }
   }
 }
 
@@ -368,8 +499,12 @@ async function setup() {
 }
 
 async function snapshot(removed: ReadonlySet<string>) {
-  const results = await Promise.allSettled([...kinds.map(kind => load(kind, removed)), loadPrivate(removed)])
+  // Load private_kv before public collections so listeners fired during load() (e.g. owner_reports,
+  // deleted_quests, quest_numbers) see authoritative private rows and never enqueue colliding creates.
+  await loadPrivate(removed)
+  const results = await Promise.allSettled(kinds.map(kind => load(kind, removed)))
   for (const result of results) if (result.status === "rejected") throw result.reason
+  await loadReferencedMedia(removed)
 }
 
 /** Before anything else runs: the collections exist, and every document is here. */

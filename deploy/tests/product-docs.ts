@@ -110,8 +110,33 @@ for (const [topic, re] of [
 }
 
 const models = read("docs/product/models.md")
+requireLinks("Party order", models, [
+  "src/web/model-settings.tsx", "src/main.ts", "src/task-routing.ts", "src/flash-work.ts", "src/models.ts",
+  "deploy/tests/quest-task-routing.ts", "deploy/tests/model-capacity.ts", "deploy/tests/models-page.ts",
+])
+for (const term of [
+  "Settings → Models → Party", "**Auto**", "**Configured order**",
+  "GET /api/party-order?project=", "POST /api/party-order?project=",
+  '{"partyOrder":"auto"}', '{"partyOrder":"configured"}',
+]) need(models.includes(term), "Models and quota must explain " + term)
+
 const media = read("docs/product/media.md")
 const both = `${models}\n${media}`
+
+for (const [page, text] of [["media.md", media], ["models.md", models], ["README.md", read("README.md")]] as const) {
+  const prose = text.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replaceAll("**", "")
+  assert.match(prose, /Attach[^\n]*?up to 500 MB \(524288000 bytes, inclusive\)/,
+    page + " must give the inclusive per-file Attach limit")
+  assert.match(text, /combined limit (?:of|is) 500 MB \(524288000 bytes, inclusive\)/, page + " must give the aggregate byte limit")
+  assert.match(text, /16 unfinished uploads per person/, page + " must explain the open upload count")
+  assert.match(text, /24 hours of inactivity/, page + " must explain upload expiry")
+  assert.match(prose, /[Dd]irect audio[^.\n]*?50 MB per file/, page + " must preserve the separate direct audio ceiling")
+}
+
+for (const [page, text] of [["media.md", media], ["README.md", read("README.md")]] as const) {
+  assert.match(text, /Photos over 50 MB [^.\n]*may retain location metadata/i,
+    page + " must warn about location data above the photo preparation limit")
+}
 
 const voiceLinks = [
   "../../src/voice-delivery.ts",
@@ -243,6 +268,18 @@ requireLinks("Delivery", delivery, [
   "src/web/game/board/reviews.ts", "deploy/tests/workspace-reviews.ts", "deploy/tests/delivery-recovery.ts",
   "deploy/tests/map-retirement.ts", "deploy/tests/chat-home-coverage.ts", "deploy/tests/chat-home-page.ts",
 ])
+const guard = delivery.split(/^##+ /m).find(part => part.startsWith("Settings coverage before release\n"))
+need(guard, "Delivery must explain Settings coverage before release")
+requireLinks("Settings coverage", guard, [
+  "src/merged-checks.ts", "src/engine/land.ts", "deploy/admin-inventory.ts",
+  "deploy/tests/admin-coverage.ts", "deploy/tests/admin-coverage-plan.ts",
+  "deploy/tests/admin-writers.ts", "deploy/tests/capability-audit.ts",
+])
+assert.match(guard, /Only Ichor’s primary repository.*`bun deploy\/tests\/admin-coverage\.ts`.*before Angel review.*every joined release candidate.*unrelated changes/)
+assert.match(guard, /missing or unexpected source, schema, hint or writer fails/i)
+assert.match(guard, /registry, authorized catalog, God hints and writer contracts in both directions/)
+assert.match(guard, /Startup, independent TypeScript checks and Angel review remain required/)
+assert.match(guard, /`bun run check`.*deferred until after delivery/)
 assert.match(planning, /Gods directory.*global owner.*Grand God[\s\S]*Plan first.*God chat/)
 assert.match(access, /Only the global owner.*private priorities/)
 assert.match(recovery, /God chat.*pending clarification.*same answer form/)

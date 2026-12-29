@@ -1,5 +1,7 @@
 import assert from "node:assert/strict"
 import { existsSync } from "node:fs"
+import Ajv from "ajv"
+import { MAX_EXTRA_REPOS } from "../../src/repos.ts"
 import { adminFixture } from "../admin-fixture.ts"
 import { obligations } from "../admin-inventory.ts"
 
@@ -62,6 +64,71 @@ try {
   console.log("Registry entries", registry.length, "callable writers", covered.size)
 
   const fallback = "setting.god.models.fallback"
+  const repos = "setting.god.general.repos"
+  const docs = { id: "docs", name: "docs", url: "https://example.org/docs.git", branch: "main" }
+  const baseline = catalogFor(owner)
+  const change = baseline.find(r => r.id === repos)?.change
+  assert.ok(change)
+  assert.deepEqual(describeControl(owner, repos)?.change, change)
+  assert.deepEqual(searchControls(owner, repos)[0]?.change, change)
+  const accepts = new Ajv().compile(change)
+  for (const value of [[], [docs], [{ url: docs.url }], [{ ...docs, live: "https://example.org/health" }],
+    [{ url: "git@example.org:docs.git" }], [{ url: "ssh://example.org/docs.git" }]])
+    assert.ok(accepts({ id: repos, value }), JSON.stringify(value))
+  for (const value of [docs, [{}], [{ ...docs, extra: true }], [{ ...docs, branch: "../bad" }],
+    [{ ...docs, url: "https://user@example.org/docs.git" }], [{ ...docs, url: docs.url + "?private" }],
+    [{ ...docs, live: "http://example.org" }], [{ ...docs, live: "https://example.org/#private" }],
+    Array(MAX_EXTRA_REPOS + 1).fill(docs)])
+    assert.equal(accepts({ id: repos, value }), false, JSON.stringify(value))
+
+  const { writerHints } = await import("../../src/god/admin-catalog.ts")
+  const { openIchorMcp } = await import("../../src/admin/mcp.ts")
+  const mute = "Please mute the sounds on this phone"
+  const sound = writerHints(owner, mute)
+  assert.equal(sound.length, 4)
+  const entry = registry.find(e => e.id === fallback)!
+  const choices = entry.choices
+  const saved = await f.execute({ id: fallback, value: "ask" })
+  assert.ok(saved.undo && saved.operationId)
+  const changes = [{ id: fallback, value: "auto" }]
+  const pending = await f.preview(changes)
+  assert.ok(pending.previewId && pending.status === "confirmation", pending.reason)
+  const host = await openIchorMcp(f.binding, () => true)
+  try {
+    // Break just the forward enum. The adapter and writer remain valid and authorized.
+    entry.choices = []
+    assert.ok(entry.adapter.validate(owner, changes[0]!).ok)
+    const rows = catalogFor(owner)
+    assert.deepEqual(rows.map(r => [r.id, r.mode]), baseline.map(r => [r.id, r.id === fallback ? "read-only" : r.mode]))
+    assert.deepEqual(rows.filter(r => r.id !== fallback), baseline.filter(r => r.id !== fallback))
+    assert.ok(!rows.find(r => r.id === fallback)?.change)
+    const match = searchControls(owner, fallback)[0]
+    assert.ok(match && !("current" in match) && !("effective" in match))
+    for (const row of [match, describeControl(owner, fallback)]) {
+      assert.ok(row && row.id === fallback && row.mode === "read-only" && !row.canChange)
+      assert.ok(!row.change && row.restriction && row.link)
+    }
+    assert.deepEqual(writerHints(owner, fallback), [])
+    assert.deepEqual(writerHints(owner, mute), sound)
+    for (const name of ["ichor_preview", "ichor_execute"] as const) {
+      const reply = await host.call({ name, arguments: { changes } })
+      assert.equal(reply.result?.status, "blocked")
+    }
+    assert.equal((await f.confirm(pending.previewId)).status, "blocked")
+    assert.equal(f.read("project", f.project.id).fallback, "ask")
+    // The same value is still a legitimate, independently authorized journal inverse.
+    const undo = await f.undo(saved.operationId)
+    assert.ok(undo.status === "confirmation" && undo.previewId, undo.reason)
+    assert.equal((await f.confirm(undo.previewId)).status, "verified")
+    assert.equal(f.read("project", f.project.id).fallback, "auto")
+  } finally {
+    entry.choices = choices
+    await host.close()
+  }
+  assert.deepEqual(catalogFor(owner), baseline)
+  assert.ok(writerHints(owner, fallback)[0]?.startsWith(fallback + "|"))
+  console.log("Authorized catalog", baseline.length, "sound hints", sound.length, "isolated missing enum", fallback)
+
   for (const query of ["Stop switching models when I run out of quota", "Why did it switch?"])
     assert.equal(searchControls(owner, query)[0]?.id, fallback)
   for (const query of ["What would happen if I changed it?", "Undo that"])
@@ -114,9 +181,20 @@ try {
   assert.ok(cleared && "current" in cleared && cleared.savedAvailable && cleared.current === null)
   assert.equal(cleared.effective, "rule")
   assert.ok(cleared.choices.some(x => x.value === null && x.label === "Only with a rule"))
+  let fail = false
+  const failing = context(f.owner, { project: f.project.id, audience: "private" }, undefined, () => {
+    if (fail) throw Error("Turn unavailable")
+  })
+  fail = true
+  function denied(c: typeof owner) {
+    assert.deepEqual(catalogFor(c), [])
+    assert.deepEqual(searchControls(c, fallback), [])
+    assert.equal(describeControl(c, fallback), undefined)
+    assert.deepEqual(writerHints(c, mute), [])
+  }
+  denied(failing)
   f.sessions.del(f.owner.session)
-  assert.deepEqual(catalogFor(owner), [])
-  assert.equal(describeControl(owner, fallback), undefined)
+  denied(owner)
   console.log("Verified discovery, scoped examples, protected steps, disabled choices, missing evidence, null and revocation")
 } finally {
   f.close()

@@ -7,18 +7,19 @@ import { reviewed } from "../../quest-confirmation.ts"
 import boardCss from "./board.css" with { type: "text" }
 import heroesCss from "./heroes.css" with { type: "text" }
 import trophiesCss from "./trophies.css" with { type: "text" }
-import { memo, startTransition, useCallback, useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from "react"
+import { memo, startTransition, useCallback, useEffect, useId, useMemo, useRef, useState, useTransition, type ReactNode } from "react"
 import { isOwner } from "../../rights.ts"
 import { shownQuestions, type Usual } from "../../status.ts"
 import { dueCount } from "../../todowords.ts"
 import type { Leader, Message, Project, Quest, Routine, Server, Settings, Task, Todo, User } from "../../types.ts"
 import { liveCounts, type Counts } from "../counts.ts"
 import { feel } from "../effects/feel.ts"
-import { order, useAllTasks, useLiveSlice, useOwner, type State } from "../live.ts"
+import { loadOlderQuests, order, useAllTasks, useLiveSlice, useMoreQuests, useOwner, type State } from "../live.ts"
 import { questHref } from "../places.ts"
 import { TodoTab, wakeTodoTitle } from "../todo.tsx"
 import { go, questPath, span, Tile } from "../ui.tsx"
 import { useGlide } from "./glide.ts"
+import { useLocalViewMotion } from "./local-view-motion.ts"
 import { Leaders } from "./heroes.tsx"
 import { Button, Empty, Glyph, KeysHelp, Tabs, TipAnnouncer, useClock, useSlowClock } from "./kit.tsx"
 import { TrophyHall } from "./trophies.tsx"
@@ -224,6 +225,7 @@ export const QuestsView = memo(function QuestsView({
   const isOwnerHere = useOwner()
   const refNow = useSlowClock(overrideNow)
   const searchInputRef = useRef<HTMLInputElement | null>(null)
+  const rootRef = useRef<HTMLDivElement>(null)
   const deckRef = useRef<HTMLDivElement>(null)
   const [query, setQuery] = useState("")
   const [stateFilter, setStateFilter] = useState<StateFilter>("all")
@@ -250,11 +252,26 @@ export const QuestsView = memo(function QuestsView({
   })
   const { changedIds, partDoneIds, justLiveIds } = useQuestChangeMarks(quests, data.tasksByQuest)
   useGlide(deckRef, data.groupOf)
+  useLocalViewMotion({
+    scope: `board-filters:${project?.id ?? "all"}`,
+    key: stateFilter,
+    order: ["all", "you", "run", "wait", "done"],
+    selected: () => rootRef.current?.querySelector<HTMLElement>(`.gb-ftab[data-group="${CSS.escape(stateFilter)}"]`) ?? null,
+    content: () => deckRef.current ?? rootRef.current?.querySelector<HTMLElement>(".gb-deck, .gk-empty") ?? null,
+  })
 
   const chosenInOlderDone = !!chosen && data.olderDone.some(q => q.id === chosen)
   const [doneOpen, setDoneOpen] = useState(() => !!(initialDoneOpen || chosenInOlderDone))
   const [allDone, setAllDone] = useState(() => !!initialAllDone)
   useEffect(() => { if (chosenInOlderDone) setDoneOpen(true) }, [chosenInOlderDone, chosen])
+
+  const moreFromStore = useMoreQuests(project?.id)
+  const [loadingOlder, setLoadingOlder] = useState(false)
+  const handleLoadOlder = useCallback(() => {
+    if (loadingOlder) return
+    setLoadingOlder(true)
+    void loadOlderQuests({ project: project?.id }).finally(() => setLoadingOlder(false))
+  }, [loadingOlder, project?.id])
 
   const effectiveDoneOpen = doneOpen || stateFilter === "done" || (!!data.qNorm && data.olderDone.length > 0)
   const showAllDone = allDone || stateFilter === "done" || data.olderDone.slice(DONE_PAGE).some(q => q.id === chosen)
@@ -394,7 +411,7 @@ export const QuestsView = memo(function QuestsView({
   ]
 
   return (
-    <div className="gb-root board-quests" data-guest={guest || undefined}>
+    <div ref={rootRef} className="gb-root board-quests" data-guest={guest || undefined}>
       <BoardCommandHead
         owner={owner}
         telemetry={data.telemetry}
@@ -506,8 +523,11 @@ export const QuestsView = memo(function QuestsView({
                 effectiveDoneOpen={effectiveDoneOpen}
                 visibleOlderDone={visibleOlderDone}
                 hiddenOlderDone={hiddenOlderDone}
+                moreOnServer={moreFromStore}
+                loadingMore={loadingOlder}
                 onToggle={(next, el) => { feel(next ? "open" : "close", { el }); setDoneOpen(next) }}
                 onShowAll={() => setAllDone(true)}
+                onLoadMore={handleLoadOlder}
                 rowNode={rowNode}
               />
             </div>
@@ -544,6 +564,7 @@ export function Board({ project, view, quest, live: propLive, tasks: propTasks, 
     wrong: s.wrong,
   }))
   const allTasksStore = useAllTasks()
+  const boardPanelId = useId()
   const [, startTabTransition] = useTransition()
   const live = propLive ?? liveStore
   const allTasks = propTasks ?? allTasksStore
@@ -589,12 +610,19 @@ export function Board({ project, view, quest, live: propLive, tasks: propTasks, 
           <h2 className="gb-topbar-title">Quests</h2>
         ) : (
           <div className="gb-topbar-tabs">
-            <Tabs items={boardTabs} value={tab} onChange={id => startTabTransition(() => nav(`${base}/${id}`))} label="Board sections" />
+            <Tabs
+              items={boardTabs}
+              value={tab}
+              panelId={boardPanelId}
+              motionScope={`board-sections:${projectId ?? "all"}`}
+              onChange={id => startTabTransition(() => nav(`${base}/${id}`))}
+              label="Board sections"
+            />
           </div>
         )}
       </header>
 
-      <div className="gb-panel panel">
+      <div id={boardPanelId} className="gb-panel panel" role={!guest ? "tabpanel" : undefined} aria-label={!guest ? visibleTabs.find(t => t.id === tab)?.label : undefined}>
         {archived && (
           <div className="gb-archived archived-bar" role="status" style={{ marginBottom: 8 }}>
             <p>This workspace is archived. Nothing runs.</p>

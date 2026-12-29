@@ -1,17 +1,13 @@
 import { later } from "../../game/later.tsx"
 import { change } from "../../live.ts"
 import { Own, Section, Switch, useRole } from "../row.tsx"
+import { SCHEDULES_ITEM, SchedulesLauncher } from "../schedules-shared.tsx"
 import { items, type Tab, type ViewProps } from "../tab.ts"
 
 const Policies = later(async () => (await import("../../game/policies.tsx")).PoliciesPanel, "div")
 
 const S = items({
-  schedules: {
-    name: "Schedules",
-    what: "Routines and care live together on the Schedules page.",
-    help: "Tightening memory, learning, clearing away threads and your own recurring wishes are all set, run and taken back on Schedules.",
-    words: "habit schedule cron repeat every day recurring tidy improve nightly clean undo care",
-  },
+  schedules: SCHEDULES_ITEM,
   night: { name: "Care at night", what: "Ichor tidies the memory and improves the skills by itself.", help: "It happens at the times on Schedules when there is something to do, and uses a little of your quota. Off, it runs only when you press Run now there.", words: "tidy improve nightly automatic off quota", who: "owner" },
   policies: {
     name: "Standing policies",
@@ -28,11 +24,7 @@ function View({ p }: ViewProps) {
   return <>
     <Section>
       <Own s={S.schedules}>
-        {!owner && <p className="dim">Only the owner changes schedules and care.</p>}
-        <div className="orders">
-          {owner && <a className="button" href="#schedules">Open Schedules</a>}
-          <a className="button" href={`#w/${p.id}/history`}>See the history</a>
-        </div>
+        <SchedulesLauncher owner={owner} historyHref={`#w/${p.id}/history`} />
       </Own>
       <Switch s={S.night} value={p.care !== false} usual={true} save={care => change("project", { id: p.id, care })} />
     </Section>

@@ -1,4 +1,5 @@
 /** What effects say in words: the line for a screen reader, and the one offer of sound. Drawn by <Feast />. */
+import { guardOffer } from "./offer-gesture.ts"
 import { prefs, savePrefs, subscribePrefs } from "./prefs.ts"
 
 let offerVisible = false
@@ -36,30 +37,44 @@ export function announceQuiet(text: string) {
   }, 3200)
 }
 
-/**
- * The one offer of sound: at the first quest that goes live while one looks, or when one comes back to quests that did.
- * It comes once in a lifetime of this device, also when nobody answers it, and never while somebody writes.
- */
-export function offerSound() {
+let pending = false
+let expiry: ReturnType<typeof setTimeout> | undefined
+const busy = typeof window === "undefined" ? () => false : guardOffer(present, () => dismissOffer(false))
+
+function eligible() {
   const p = prefs()
-  if (p.offered || p.sound || offerVisible) return
-  if (document.activeElement?.matches("input:not([type=checkbox], [type=radio], [type=range]), textarea, select, [contenteditable]")) return
+  return !p.offered && !p.sound && !document.hidden &&
+    !document.activeElement?.matches("input:not([type=checkbox], [type=radio], [type=range]), textarea, select, [contenteditable]")
+}
+
+/** Coalesce delivery and replay until the current interaction finishes. */
+export function offerSound() {
+  if (pending || offerVisible || !eligible()) return
+  pending = true
+  present()
+}
+
+function present() {
+  if (!pending || busy()) return
+  pending = false
+  if (!eligible()) return
   offerVisible = true
+  expiry = setTimeout(() => dismissOffer(false), 15_000)
   savePrefs({ offered: true })
   notifyUi()
-  // It does not stay in the way: it goes with the page it came on, or after a while. The switch stays in the settings.
-  const gone = () => { clearTimeout(timer); removeEventListener("hashchange", gone); if (offerVisible) dismissOffer(false) }
-  const timer = setTimeout(gone, 15_000)
-  addEventListener("hashchange", gone)
 }
 
 export function dismissOffer(turnOn: boolean) {
+  pending = false
+  if (!offerVisible) return
   offerVisible = false
+  clearTimeout(expiry)
+  expiry = undefined
   if (turnOn) savePrefs({ sound: true })
   notifyUi()
 }
 
-// Turned on in the settings, or in another window: nothing to offer any more.
+// A choice in Settings or another tab supersedes a queued invitation.
 subscribePrefs(() => {
-  if (offerVisible && prefs().sound) dismissOffer(false)
+  if (prefs().sound || (pending && prefs().offered)) dismissOffer(false)
 })

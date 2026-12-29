@@ -4,6 +4,7 @@
  */
 import { memoryHeadroom } from "./agent-memory.ts"
 import { flushFeedLog, GONE_CAP, loadFeedLog, markFeedLogDirty, setFeedLogSource, type FeedLogState, type GoneEntry } from "./feed-log.ts"
+import { isProofMedia } from "./proof-media.ts"
 import { LEAST_DISK_GB } from "./server-role.ts"
 import { all, get, listen } from "./store.ts"
 import { kinds } from "./schema.ts"
@@ -12,15 +13,17 @@ import type { Change, Kind, Server } from "./types.ts"
 export { flushFeedLog }
 
 /** The text for one change. `old` is what was told before: with it only the fields that differ are sent. */
-export function told(kind: Kind, doc: { id: string }, old: string | undefined, now: string): string {
+export function told(kind: Kind, doc: { id: string }, old: string | undefined, now: string, created?: true): string {
+  const arrival = kind === "quest" && created
+  const full = () => `{"kind":"${kind}",${arrival ? '"created":true,' : ""}"doc":${now}}`
   // A page may not have an older message, so those always go whole.
-  if (old === undefined || kind === "message") return `{"kind":"${kind}","doc":${now}}`
+  if (old === undefined || kind === "message") return full()
   const was = JSON.parse(old) as Record<string, unknown>, is = JSON.parse(now) as Record<string, unknown>
   const set: Record<string, unknown> = {}, drop: string[] = []
   for (const k in is) if (JSON.stringify(is[k]) !== JSON.stringify(was[k])) set[k] = is[k]
   for (const k in was) if (!(k in is)) drop.push(k)
-  const text = JSON.stringify({ kind, id: doc.id, set, ...(drop.length && { drop }) })
-  return text.length < now.length ? text : `{"kind":"${kind}","doc":${now}}`
+  const text = JSON.stringify({ kind, id: doc.id, set, ...(arrival && { created: true }), ...(drop.length && { drop }) })
+  return text.length < now.length ? text : full()
 }
 
 const last = new Map<string, string>()
@@ -29,7 +32,7 @@ export const unchangedOwnerQuest = (q: { id: string }) => last.get("quest " + q.
 export function toldOwner(c: Change): string {
   if ("gone" in c) { last.delete(`${c.kind} ${c.gone}`); return JSON.stringify(c) }
   if (c.kind === "message") return JSON.stringify(c)
-  const key = `${c.kind} ${c.doc.id}`, now = JSON.stringify(c.doc), text = told(c.kind, c.doc, last.get(key), now)
+  const key = `${c.kind} ${c.doc.id}`, now = JSON.stringify(c.doc), text = told(c.kind, c.doc, last.get(key), now, c.created)
   last.set(key, now)
   return text
 }
@@ -143,6 +146,7 @@ listen(c => {
     markFeedLogDirty()
     return
   }
+  if (c.kind === "media" && isProofMedia(c.doc)) return
   if (c.kind === "server") {
     const prev = lastServer.get(id)
     const next = c.doc as Server

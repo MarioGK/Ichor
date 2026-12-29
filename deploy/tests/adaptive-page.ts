@@ -32,15 +32,31 @@ async function eventually(label: string, observed: () => unknown) {
 
 async function tap(page: PageHandle, el: string) {
   await page.waitFor(`(()=>{const e=${el};return e && !e.disabled && e.getClientRects().length})()`, el, 12000)
-  await page.eval(`(${el}).scrollIntoView({block:'center',behavior:'instant'})`)
-  await Bun.sleep(150)
-  const [x, y, mobile] = await page.eval<[number, number, boolean]>(`(()=>{
-    const e=${el}, r=e.getBoundingClientRect(), x=r.x+r.width/2, y=r.y+r.height/2
-    if(!e.contains(document.elementFromPoint(x,y))) throw Error('Covered: '+e.outerHTML.slice(0,160))
-    return [Math.round(x), Math.round(y), innerWidth<600]
+  // Chat may restore its scroll anchor during reflow. Retry positioning only, never the tap.
+  const point = () => page.eval<[number, number, boolean, boolean]>(`(()=>{
+    const e=${el}, r=e.getBoundingClientRect()
+    const x=Math.round(r.x+r.width/2), y=Math.round(r.y+r.height/2)
+    return [x,y,innerWidth<600,!e.disabled && e.contains(document.elementFromPoint(x,y))]
   })()`)
-  if (mobile) await page.touchTap!(x, y)
-  else await page.eval(`(()=>{const e=${el};e.focus({preventScroll:true});e.click()})()`)
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await page.eval(`(${el}).scrollIntoView({block:'center',behavior:'instant'})`)
+    await Bun.sleep(75)
+    const start = await point()
+    if (start[2]) {
+      // A delay alone doesn't guarantee a painted scroll on either touch engine.
+      // Poll a flag because WPE evaluates without awaiting promises.
+      await page.eval(`window.tapReady=false; requestAnimationFrame(() =>
+        requestAnimationFrame(() => { window.tapReady=true }))`)
+    }
+    await Bun.sleep(75)
+    if (start[2]) await page.waitFor("window.tapReady", "paint after mobile scroll")
+    const [x, y, mobile, clear] = await point()
+    if (!clear || !start[3] || x !== start[0] || y !== start[1]) continue
+    if (mobile) await page.touchTap!(x, y)
+    else await page.eval(`(()=>{const e=${el};e.focus({preventScroll:true});e.click()})()`)
+    return
+  }
+  throw Error("Covered or moving tap target: " + el)
 }
 
 async function fill(page: PageHandle, field: string, text: string) {
@@ -81,7 +97,7 @@ async function exercise(app: IchorApp, page: PageHandle, width: number) {
   assert.ok(await page.eval(`(()=>{
     const card=${approval}
     return !![...card.querySelectorAll("button")].find(b=>b.textContent.includes("Try again")) &&
-      !card.querySelector('textarea,[aria-pressed],.gask-choice')
+      !card.querySelector('textarea,[aria-pressed],.gask-choice,[data-question-options]')
   })()`))
   await open(chat)
   await sendChat("Good morning from the reading room")
@@ -122,6 +138,12 @@ async function exercise(app: IchorApp, page: PageHandle, width: number) {
         ? questions().some(q => q.parts[0]?.text.includes(marker))
         : messages().some(m => m.asks && m.text.includes(marker)))
       if (surface !== "chat") await open(route)
+      else if (width < 600) {
+        // Send refocuses the composer. Restore the phone tab bar before measuring
+        // choices so blur cannot move the target between touch and click in WebKit.
+        await page.eval(`document.querySelector(".gchat .write textarea")?.blur()`)
+        await page.waitFor(`!document.querySelector(".app[data-chat-focus]")`, "chat composer dismissed")
+      }
     }
     await ready()
     const target = messages().find(m => m.asks && m.text.includes(marker))
@@ -181,17 +203,30 @@ async function exercise(app: IchorApp, page: PageHandle, width: number) {
     writeFileSync(shot, await (page.screenshot ?? page.picture)!())
     let expected = f.labels.at(-1)!
     if (f.multi) {
+      // Only Plan first sends selections in displayed order. Other surfaces preserve tap order across reload.
+      const pick = `${page.engine} ${width} ${surface} last pick ${expected}`
+      if (width < 600) {
+        await page.eval(`document.addEventListener("click", event => {
+          window.lastPickHit = event.isTrusted && (${last}).contains(event.target)
+        }, {capture:true,once:true})`)
+      }
+      await tap(page, last)
+      if (width < 600) {
+        await page.waitFor("window.lastPickHit !== undefined", pick + " click after one touch")
+        assert.equal(await page.eval("window.lastPickHit"), true, pick + " trusted click on target")
+      }
+      await page.waitFor(`(${last}).getAttribute('aria-pressed')==='true'`, pick)
+      await restore()
+      assert.equal(await page.eval(`(${last}).getAttribute('aria-pressed')`), "true", "reload lost pick")
       await tap(page, first)
       await page.waitFor(`(${first}).getAttribute('aria-pressed')==='true'`, "first pick")
-      await restore()
-      assert.equal(await page.eval(`(${first}).getAttribute('aria-pressed')`), "true", "reload lost pick")
-      await tap(page, last)
-      await page.waitFor(`(${last}).getAttribute('aria-pressed')==='true'`, "last pick")
-      expected = f.labels[0] + ", " + expected
+      expected = plan ? f.labels[0] + ", " + expected : expected + ", " + f.labels[0]
       if (plan) assert.equal(planFor()?.turns.length, 1)
       else if (quest) assert.equal(questions().find(q => q.id === question?.id)?.state, "open")
       else assert.equal(answers().length, 0)
-      await tap(page, plan ? button(root, "Send 2 selected") : `(${root}).querySelector('[aria-label="Send selected answers"]')`)
+      await tap(page, plan
+        ? button(root, "Send 2 selected")
+        : `(${root}).querySelector('[data-question-actions] [aria-label="Send selected answers"], [aria-label="Send selected answers"]')`)
     } else if (f.layout === "comparison") {
       expected = "Try a quieter reading room " + i
       const field = `(${root}).querySelector('textarea')`
@@ -210,20 +245,43 @@ async function exercise(app: IchorApp, page: PageHandle, width: number) {
         // Interrupt exactly the outgoing reply. Keep the real socket reconnect,
         // hello reconciliation, outbox replay and server acknowledgement.
         await page.eval(`(()=>{
+          if (innerWidth < 600) {
+            // Resolve the live button at dispatch, even if chat replaced the
+            // node between installing the socket probe and positioning the tap.
+            document.addEventListener("click", event => {
+              const button=event.target.closest("[data-option-btn]")
+              window.choiceTapped=event.isTrusted &&
+                button?.closest(".gask")?.dataset.question===${json("god:" + target!.id)} &&
+                button.dataset.optionBtn===${json(f.labels.at(-1))}
+            }, {capture:true,once:true})
+          }
           const send=WebSocket.prototype.send
+          let dropped
           WebSocket.prototype.send=function(raw) {
-            const frame=JSON.parse(raw)
+            const frame=typeof raw==='string' && raw.startsWith('{') ? JSON.parse(raw) : {}
             if(frame.order==='say' && frame.re?.message===${json(target!.id)}) {
+              if(!dropped) {
+                dropped=this
+                window.interrupted=frame.id
+                this.close()
+                return
+              }
               WebSocket.prototype.send=send
-              window.interrupted=frame.id
-              this.close()
-              return
+              window.replayed=this!==dropped && frame.id===window.interrupted
             }
             return send.call(this,raw)
           }
         })()`)
       }
       await tap(page, last)
+      if (i === 0) {
+        if (width < 600) {
+          await page.waitFor("window.choiceTapped !== undefined", "chat click after one touch")
+          assert.equal(await page.eval("window.choiceTapped"), true, "trusted tap on the last chat choice")
+        }
+        await page.waitFor("window.interrupted", "first chat tap interrupted the outgoing reply")
+        await page.waitFor("window.replayed", "same reply replayed on a new socket")
+      }
     }
     if (plan) {
       await eventually("private continuation", () => planFor()?.turns[1]?.reply?.text === "Private continuation")

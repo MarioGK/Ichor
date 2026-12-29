@@ -5,10 +5,10 @@
  * several per row even on a phone; tapping any relic lifts it into a Sheet with what it brought,
  * proof, and "Try it". Filters stay on one quiet line; head stays <= 120px on phone.
  */
-import { memo, useMemo, useState } from "react"
+import { memo, useCallback, useMemo, useState } from "react"
 import type { Leader, Project, Quest } from "../../types.ts"
 import { feel } from "../effects/feel.ts"
-import { useLiveSlice } from "../live.ts"
+import { loadOlderQuests, useLiveSlice, useMoreQuests } from "../live.ts"
 import { useTheme } from "../plate.ts"
 import { go, safeLink } from "../ui.tsx"
 import { questGlance, passedFirstTry } from "./glance.ts"
@@ -265,6 +265,9 @@ export type TrophyHallViewProps = {
   leaders: readonly Leader[]
   guest?: boolean
   now?: number
+  moreOnServer?: number
+  loadingMore?: boolean
+  onLoadMore?: () => void
   onBack?: () => void
   questHref?: (q: Quest) => string
   leaderHref?: (l: Leader) => string
@@ -277,6 +280,9 @@ export const TrophyHallView = memo(function TrophyHallView({
   leaders,
   guest,
   now = Date.now(),
+  moreOnServer = 0,
+  loadingMore = false,
+  onLoadMore,
   onBack,
   questHref,
   leaderHref,
@@ -606,6 +612,14 @@ export const TrophyHallView = memo(function TrophyHallView({
               </Button>
             </div>
           )}
+
+          {remaining === 0 && moreOnServer > 0 && onLoadMore && (
+            <div className="gt-more">
+              <Button kind="quiet" size="sm" disabled={loadingMore} onClick={onLoadMore}>
+                {loadingMore ? "Loading older…" : `Load older relics (${moreOnServer} more)`}
+              </Button>
+            </div>
+          )}
         </>
       )}
 
@@ -707,13 +721,22 @@ export const TrophyHallView = memo(function TrophyHallView({
 /** Live-connected Trophy Hall page drop-in. */
 export function TrophyHall({ project, onBack }: { project: Project; onBack?: () => void }) {
   const { quest, leader, guest } = useLiveSlice(s => ({ quest: s.quest, leader: s.leader, guest: s.me?.role === "guest" }))
+  const moreOnServer = useMoreQuests(project.id)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const handleLoadMore = useCallback(() => {
+    if (loadingMore) return
+    setLoadingMore(true)
+    void loadOlderQuests({ project: project.id }).finally(() => setLoadingMore(false))
+  }, [loadingMore, project.id])
   return (
     <TrophyHallView
       project={project}
-     
       quests={quest}
       leaders={leader}
       guest={guest}
+      moreOnServer={moreOnServer}
+      loadingMore={loadingMore}
+      onLoadMore={handleLoadMore}
       onBack={onBack}
     />
   )

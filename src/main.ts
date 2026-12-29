@@ -20,6 +20,7 @@ import { isPage, wayBack } from "./address.ts"
 import * as agents from "./agents.ts"
 import { maintainMachineAgents } from "./agents/machine-auto.ts"
 import { agentsLoop, agentsRoute, startAgents, stopAgents } from "./agents.ts"
+import { releaseGoalRoute } from "./release-goal-route.ts"
 import { bearer, callback, caller, checkOwner, https, live, login, logout, openKey, origin, session, sorry, tooMany, type Me } from "./auth.ts"
 import { serviceWorkerSource } from "./recovery-style.ts"
 import { repairAnswerFrame, repairAnswerHeartbeat } from "./repair-presence.ts"
@@ -53,6 +54,7 @@ import { hearQuota, quotas } from "./quota-live.ts"
 import { resolveQuest } from "./quest-ref.ts"
 import { act, byHand, drainEngine, engine, haltEngine } from "./quests.ts"
 import { drainRelay, MOST as RELAY_MOST, relay } from "./relay.ts"
+import { partyOrderApi } from "./party-order-api.ts"
 import { etaSeen } from "./eta-seen.ts"
 import { readReport } from "./report-read.ts"
 import { inside, isMember, roleOf, seen } from "./member.ts"
@@ -62,13 +64,14 @@ import * as shared from "./shared.ts"
 import { hearing } from "./hear.ts"
 import { hearGods, listenToGods } from "./saying.ts"
 import { watchDeadlineAlerts } from "./deadline-alerts.ts"
+import { reconcileQuestSnoozes } from "./inbox-snooze-store.ts"
 import { agentsFit, restoreLoads, running, watchServers } from "./servers.ts"
 import { shopList } from "./shop.ts"
 import * as skills from "./skills.ts"
 import { speech } from "./speech.ts"
 import { eta, say, usual, type Usual } from "./status.ts"
 import * as voice from "./voice.ts"
-import { all, automationPaused, get, listen, manualOnly, openStore, save, settled, state } from "./store.ts"
+import { all, automationPaused, ensureMedia, get, listen, manualOnly, openStore, save, settled, state } from "./store.ts"
 import type { Change, Project, Quest, Task } from "./types.ts"
 import { view as viewMedia } from "./view.ts"
 import { Retry, no, again, text, id, msgId, one, opt, SERVER, SSH, replyTarget, citeTargets, WHAT } from "./asked.ts"
@@ -431,7 +434,7 @@ const server = Bun.serve<Socket>({
     "/media/up": uploadParts,
     "/media/up/:key": uploadParts,
     "/media/:id": readRoute(readyOnly(withSession<"id">(async ({ r, url, params }, me) => {
-      const m = shared.mayRead(me, params.id)
+      const m = await shared.mayReadAsync(me, params.id)
       // What somebody sent into the chat goes to all who share it, as it is. What Ichor made, such as the output of a proof, is cleaned first.
       if (m && !me.owner && !get("user", m.by) && !m.type.startsWith("image/")) {
         const file = m.type === "text/plain" ? await read(m.id) : undefined
@@ -449,7 +452,7 @@ const server = Bun.serve<Socket>({
     }))))) },
     "/media/:id/view": readRoute(readyOnly(withSession<"id">(async ({ r, s, params }, me) => {
       if (tooMany(`view ${me.id}`, me.owner ? 120 : 30)) return wrong(429, "That was too much at once. Wait a moment.")
-      const m = shared.mayRead(me, params.id)
+      const m = await shared.mayReadAsync(me, params.id)
       if (!m) return missing()
       s.timeout(r, 30)
       const seenFile = await viewMedia(m)
@@ -466,6 +469,10 @@ const server = Bun.serve<Socket>({
       const f = shared.maySeeLogo(me, params.project, params.id)
       return f ? serveLogo(f, r.method === "HEAD") : missing()
     }))),
+    "/release-goal/:id": {
+      GET: route(readyOnly(withOptOrigin(withSession(notStopping<"id">(({ r, params }, me) => releaseGoalRoute(r, params.id, me, () => stopping)))))),
+      POST: route(readyOnly(withOrigin(withSession(notStopping<"id">(({ r, params }, me) => releaseGoalRoute(r, params.id, me, () => stopping)))))),
+    },
     "/models": readRoute(readyOnly(withOptOrigin(withSession((_, me) => {
       const models = modelsFor(me)
       return models ? Response.json(models) : wrong(403, "Only the owner can do that.")
@@ -488,6 +495,13 @@ const server = Bun.serve<Socket>({
     "/changes": route(activeOnly(withSession(({ r, url }, me) => changesRoute(r, url, me)))),
     "/changes/*": route(activeOnly(withSession(({ r, url }, me) => changesRoute(r, url, me)))),
     "/api/state": { GET: route(apiRoute((_, p) => Response.json(stateOf(p)))) },
+    "/api/party-order": {
+      GET: route(apiRoute(({ r }, p) => partyOrderApi(r, p))),
+      ...apiPost(async ({ r }, p) => {
+        const patch = await body(r)
+        return stopping ? restarting() : partyOrderApi(r, p, patch)
+      }),
+    },
     "/api/history": { GET: route(apiRoute((_, p) => {
       const qs = all("quest"), ts = all("task")
       return Response.json(p ? { project: p, history: history(qs, ts, p.id) } : all("project").map(proj => ({ project: proj, history: history(qs, ts, proj.id) })))
@@ -510,7 +524,7 @@ const server = Bun.serve<Socket>({
       )))
     }),
     "/api/message/:ref": { GET: route(apiRoute<"ref">(({ params }) => { const m = get("message", params.ref); return m && !m.wake ? Response.json(forOwnerApi("message", m)) : missing() })) },
-    "/api/media/:ref": { GET: route(apiRoute<"ref">(({ r, url, params }) => { const m = get("media", params.ref); return m ? serve(m, r.headers.get("range"), url.searchParams.get("download") === "1") : missing() })) },
+    "/api/media/:ref": { GET: route(apiRoute<"ref">(async ({ r, url, params }) => { const m = await ensureMedia(params.ref); return m ? serve(m, r.headers.get("range"), url.searchParams.get("download") === "1") : missing() })) },
     "/api/quest/:ref": {
       GET: questRoute((_, q) => Response.json(withTasks(q))),
       POST: questRoute(async ({ r }, q) => {
@@ -535,7 +549,9 @@ const server = Bun.serve<Socket>({
         }
         // Only the owner's key gets here: work that somebody put on the main branch by hand ends its quest.
         if (x.what === "landed") { await byHand(q, text(x.commit, 64), opt(x.text, v => text(v, 600))); return Response.json(withTasks(get("quest", q.id)!)) }
-        const res = act(q, one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "")
+        const what = one(x.what, WHAT)
+        const words = opt(x.text, v => text(v, 20_000)) ?? ""
+        const res = await act(q, what, words, what === "again" && q.state === "working" ? "owner" : undefined)
         const out = withTasks(get("quest", q.id)!)
         return Response.json(res?.note ? { ...out, note: res.note } : out)
       }),
@@ -559,7 +575,7 @@ const server = Bun.serve<Socket>({
       const joined = shared.connect(me, send, () => ws.close(4001, "Sign in again."), ws.data.since, ws)
       ws.data.off = joined.off
       ws.data.mark = joined.mark
-      const user = get("user", me.id) ?? { id: me.id, name: "", email: "", at: 0 }
+      const user = joined.user ?? { id: me.id, name: "", email: "", at: 0 }
       const store = { kind: state.kind, ok: state.ok, why: me.owner ? state.why : undefined }
       const home = me.owner ? homeFolder.status() : undefined
       const skillsWaiting = me.owner ? skills.waiting() : undefined
@@ -597,9 +613,9 @@ const server = Bun.serve<Socket>({
         if (stopping) again("Ichor is restarting. Send it again in a moment.")
         if (typeof order !== "string" || !Object.hasOwn(orders, order)) no("Ichor does not know that.")
         // The session with which Ichor tries its own page can only look.
-        if (me.trying && order !== "older" && order !== "search") no("This session can only look.")
+        if (me.trying && order !== "older" && order !== "quests.older" && order !== "search") no("This session can only look.")
         if (!me.owner) allow(me, order as OrderName, rest)
-        if (automationPaused && order !== "older" && order !== "search") {
+        if (automationPaused && order !== "older" && order !== "quests.older" && order !== "search") {
           // Devices send these automatically when a page opens. Never acknowledge an unsaved change.
           if (!ack && pageSignals.has(order)) return
           no(pausedNotice)
@@ -668,11 +684,19 @@ function broadcastSkills() {
   else { skillsTimer = setTimeout(sendSkillsRev, wait); skillsTimer.unref?.() }
 }
 skills.listenSkills(broadcastSkills)
+let unhealthyTicks = 0
 setInterval(() => {
-  const now = JSON.stringify(state)
+  // Suppress single-tick (<3-6 s) self-healing resets in the UI; report recovery immediately.
+  if (!state.ok) {
+    unhealthyTicks++
+  } else {
+    unhealthyTicks = 0
+  }
+  const shown = state.ok || unhealthyTicks >= 2 ? state : { kind: state.kind, ok: true }
+  const now = JSON.stringify(shown)
   if (now !== told) {
     told = now
-    for (const socket of shared.sockets()) socket.send(JSON.stringify({ store: { kind: state.kind, ok: state.ok, why: socket.me.owner ? state.why : undefined } }))
+    for (const socket of shared.sockets()) socket.send(JSON.stringify({ store: { kind: shown.kind, ok: shown.ok, why: socket.me.owner ? ("why" in shown ? shown.why : undefined) : undefined } }))
   }
   broadcastHome()
 }, 3_000)
@@ -705,6 +729,7 @@ try {
 if (!automationPaused) restoreLoads()
 agents.onStart()
 checkOwner()
+reconcileQuestSnoozes()
 reconcileWatches()
 if (!automationPaused) {
   if (!process.env.ICHOR_EMPTY) defaultAngelModels()

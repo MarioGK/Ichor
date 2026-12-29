@@ -8,6 +8,7 @@ import { eligibility, type Lifecycle } from "./thread-eligibility.ts"
 import { checkSavedThread } from "./thread-safety.ts"
 import { runWorktreeCleanup } from "./cleanup.ts"
 import { fastProjectThreads } from "./thread-inventory-fast.ts"
+import { isMultiRepo, projectRepos, repoTarget, type WorkspaceRepo } from "./repos.ts"
 import type { Kept, KeptTask } from "./quests.ts"
 import { hide } from "./secret.ts"
 import { run, type Ran } from "./servers.ts"
@@ -833,7 +834,7 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
       ({ ok: false, gone: false, why: "thread details unavailable" }))
     const listLimit = 30_000
     let listTimedOut = false
-    const readList = async (p: Project) => {
+    const readList = async (p: Project, repo?: WorkspaceRepo) => {
       const validate = (rows: t3.Listed[]) => {
         const ids = new Set<string>()
         let projectId: string | undefined
@@ -845,7 +846,7 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
         }
         return rows
       }
-      const fast = await fastProjectThreads(s, p, 5_000).catch(() => undefined)
+      const fast = await fastProjectThreads(s, p, 5_000, repo).catch(() => undefined)
       if (fast) {
         const checked = validate(fast)
         if (checked) return checked
@@ -854,7 +855,7 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
       let timer: ReturnType<typeof setTimeout> | undefined
       try {
         const rows = await Promise.race([
-          t3.listThreads(s, p, listLimit, "cleanup").catch(() => undefined),
+          t3.listThreads(s, p, listLimit, "cleanup", repo).catch(() => undefined),
           new Promise<undefined>(resolve => {
             timer = setTimeout(() => {
               listTimedOut = true
@@ -917,12 +918,15 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
     const probeDeadline = Date.now() + 10_000
     // --- Part A: Ichor's own threads & worktrees across non-archived workspaces ---
     for (const p of activeProjects) {
+      const repoTargets: (WorkspaceRepo | undefined)[] = isMultiRepo(p) ? projectRepos(p) : [undefined]
+      for (const repo of repoTargets) {
+      const targetId = repo ? repoTarget(p, repo).id : p.id
       checkActive()
       if (listTimedOut || !available()) break
-      const list = await readList(p)
+      const list = await readList(p, repo)
       checkActive()
       if (!list) {
-        failedLines.push(`Could not list threads for ${p.name} on ${s.id}`)
+        failedLines.push(`Could not list threads for ${repo && !repo.primary ? `${p.name} (${repo.name})` : p.name} on ${s.id}`)
         if (!serverAnswered && Date.now() >= probeDeadline) break
         continue
       }
@@ -1003,7 +1007,7 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
           }
           let failure: string | undefined
           for (const commit of new Set(reuse?.commits ?? [proof?.commit])) {
-            const saved = await checkSavedThread(s, p.id, branch, worktreePath, commit)
+            const saved = await checkSavedThread(s, targetId, branch, worktreePath, commit)
               .catch(() => ({ ok: false as const, why: "could not verify saved work" }))
             if (!saved.ok) { failure = saved.why; break }
           }
@@ -1011,7 +1015,7 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
         }
 
         // A child, a new turn or a launch reservation can appear during the Git check.
-        const freshList = await readList(p)
+        const freshList = await readList(p, repo)
         checkActive()
         const matches = freshList?.filter(x => x.threadId === id)
         if (!freshList || matches?.length !== 1) {
@@ -1092,7 +1096,7 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
       // an unrelated title can hold a branch matching the worktree script's prefix.
       const sweep = async () => {
         if (listTimedOut || r.state !== "running" || unsure || !available()) return
-        const rows = await readList(p)
+        const rows = await readList(p, repo)
         if (!rows || rows.length < list.length || rows.some(t => t.projectId !== pidInList)) return
         const present = new Set(rows.map(t => t.threadId))
         if (list.some(t => !present.has(t.threadId))) return
@@ -1103,7 +1107,7 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
             now, minAgeMs: MIN_AGE_MS, minUpdatedMs: MIN_AGE_MS, checkSnoozed: true,
           }).ok || snap.claims.get(t.threadId)?.project !== p.id || snap.blocked.has(t.threadId) ||
           snap.activeRunIds.has(t.threadId) || snap.godPresentIds.has(t.threadId) || keep.has(t.threadId)
-        const folderKey = (snap: StoreThreads, keep: Set<string>) => key("folders", p.id, [
+        const folderKey = (snap: StoreThreads, keep: Set<string>) => key("folders", targetId, [
           p.url, p.branch, rows, targets(snap).map(q => [
             q.id, q.n, q.state, q.ended, q.cleanup?.at, q.cleanup?.left.filter(item => hostServers.has(item.server)),
           ]),
@@ -1114,7 +1118,7 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
         if (finished(initial)) return "finished" as const
         // An update can cut the connection after the worker has removed a
         // checkout. A reservation alone never proves removal or permits replay.
-        const intent = (token: string) => key("folder-intent", p.id, token)
+        const intent = (token: string) => key("folder-intent", targetId, token)
         if (finished(intent(initial))) {
           failedLines.push(`Folder cleanup on ${s.id} for ${p.name} was not confirmed. Left for the next pass.`)
           return "finished" as const
@@ -1140,7 +1144,7 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
         if (finished(token) || finished(intent(token))) return
         await record(intent(token))
         checkActive()
-        const latest = await readList(p)
+        const latest = await readList(p, repo)
         checkActive()
         const project = get("project", p.id)
         const snap = liveSnapshot()
@@ -1172,7 +1176,7 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
             throw new Error("Folder protections changed before cleanup")
           }
         }
-        const wt = await runWorktreeCleanup(s, p.id, endedQuests.length
+        const wt = await runWorktreeCleanup(s, targetId, endedQuests.length
           ? { mode: "batch", quests: endedQuests.map(q => q.n), unsettled: [...branches] }
           : { mode: "other", keep: [...branches] }, recheck)
         return { wt, latest, token, folderKey, keep, snap }
@@ -1209,6 +1213,8 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
       }
       // Capture our own confirmed pruning, never a concurrent worker's new targets.
       await record(unchanged && pruned ? result.folderKey(liveSnapshot(), result.keep) : token)
+      }
+      if (listTimedOut || !available()) break
     }
 
     // --- Part B: The owner's threads (strictly read-only SQLite, never touching any worktree, never logging titles) ---

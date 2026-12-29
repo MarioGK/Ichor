@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
 import { cleanRepair, digest, receiptSeal, rentalIdentity, type FailedRepair } from "../failed-repair-backup.ts"
+import { repairAttempt } from "../repair-evidence.ts"
 import { gitRead } from "../git.ts"
 import { sameGitObjectFormat } from "../git-object-format.ts"
 import { parkedRef } from "../park.ts"
@@ -10,9 +11,9 @@ import { resolveWaitDependency } from "../wait-chain.ts"
 import { branchOf, clean, hash, tasksOf, type Kept, type KeptTask } from "./kept.ts"
 import { verifiedRepairTurns } from "./repair-turns.ts"
 
-type Inspection = { state: "other" } | { state: "blocked"; why: string } |
+type Inspection = { state: "other" } | { state: "blocked"; why: string; invalidClaim?: boolean } |
   { state: "verified"; server: string; thread: string; branch: string; started: number; runId: string; saved: string; fingerprint: string }
-const blocked = (why: string): Inspection => ({ state: "blocked", why: why + " Keep the refs and request a read-only ownership review." })
+const blocked = (why: string) => ({ state: "blocked" as const, why })
 
 function original(q: Kept, t: KeptTask, r: Run) {
   const peers = (tasksOf(q) as KeptTask[]).filter(x => x.id !== t.id && (x.run?.thread === r.thread || x.run?.branch === r.branch))
@@ -76,7 +77,8 @@ function identity(p: Project, q: Kept, t: KeptTask, r: Run, owner: KeptTask, tur
 
 // Called only on the parsed done:false path, before settlement. Retain no text,
 // checkout path, URL or rental credentials in the task.
-export async function captureFailedRepair(p: Project, q: Kept, t: KeptTask, r: Run, text: string, why: string) {
+export async function captureFailedRepair(p: Project, q: Kept, t: KeptTask, r: Run, text: string, why: string,
+  pin?: (field: "writer" | "copy", hash: string) => Promise<KeptTask | undefined>, updatedAt?: string) {
   const s = get("server", r.server), owner = original(q, t, r)
   if (t.state !== "running" || !t.run || t.run.ended || t.run.thread !== r.thread || t.run.started !== r.started ||
       t.run.branch !== r.branch || t.run.model !== r.model || t.run.server !== r.server || t.run.seen !== r.seen ||
@@ -101,6 +103,7 @@ export async function captureFailedRepair(p: Project, q: Kept, t: KeptTask, r: R
   const d = await writerDetails(s, r.thread), th = d?.thread, last = d?.messages?.at(-1)
   const runId = th?.latestRunId ?? last?.runId
   if (!th || th.status !== "completed" || th.runCount !== count || th.activeRunId !== null ||
+      (pin && th.updatedAt !== updatedAt) ||
       typeof runId !== "string" || !runId.endsWith(`:ordinal:${count}`) ||
       (turns && (runId !== turnId(r, count) || th.latestRunId !== runId || d?.messages?.length !== 1)) ||
       !last || last.runId !== runId || last.role !== "assistant" || last.text !== text ||
@@ -112,11 +115,23 @@ export async function captureFailedRepair(p: Project, q: Kept, t: KeptTask, r: R
         .some(x => x != null && (!Array.isArray(x) || x.length)) ||
       !(Date.parse(th.updatedAt) >= r.started && Date.parse(th.updatedAt) <= r.ended)) return
   if (!current()) return
+  if (pin) {
+    const saved = await pin("writer", digest([th, d?.latestRun, d?.messages]))
+    if (!saved) return
+    t = saved
+    if (!current()) return
+  }
   const copy = await cleanRepair(s, p, r, author, owner.run.ended, runId, turns)
   if (!current() || !copy || copy.checkout !== createHash("sha256").update(th.worktreePath).digest("hex")) return
   if (turns) {
     // cleanRepair independently reads the terminal answer for the checkout
     // probe. Refuse a changed writer view on either side of that read.
+    if (pin) {
+      const saved = await pin("copy", digest(copy))
+      if (!saved) return
+      t = saved
+      if (!current()) return
+    }
     const after = await writerDetails(s, r.thread)
     if (!current() || !after || digest([after.thread, after.latestRun, after.messages]) !==
         digest([th, d?.latestRun, d?.messages])) return
@@ -154,8 +169,39 @@ while read -r tip; do
 done <<< "$WORK"
 echo @verified`
 
+// Check the persisted claim before recovery can supply defaults or replace its phase.
+export function matchingRepairClaim(t: KeptTask) {
+  const c = t.providerRecovery as (KeptTask["providerRecovery"] & { failedRepair?: string }) | undefined
+  const r = t.run, f = t.failedRepair
+  if (!c) return true
+  if (!r || !f || typeof c.token !== "string" || !c.token.trim() || c.stop !== undefined ||
+      c.thread !== r.thread || c.started !== r.started || c.server !== r.server || c.branch !== r.branch ||
+      c.providerWhy !== undefined || c.providerRetryAt !== undefined || c.rolling !== undefined ||
+      typeof c.why !== "string" || (c.retryAt !== undefined && !Number.isSafeInteger(c.retryAt))) return false
+  if (c.attempts === 0) return (c.phase === "checking" || c.phase === "blocked") &&
+    c.saved === undefined && c.runId === undefined && c.failedRepair === undefined
+  return Number.isSafeInteger(c.attempts) && c.attempts >= 1 && c.attempts <= 3 &&
+    (c.phase === "checking" || (c.phase === "waiting" && !c.why) ||
+      (c.phase === "blocked" && !!c.why && !!c.retryAt)) &&
+    c.saved === f.saved && c.runId === f.runId && typeof c.failedRepair === "string" && /^[a-f0-9]{64}$/.test(c.failedRepair)
+}
+
 export async function inspectFailedRepair(p: Project, q: Kept, t: KeptTask): Promise<Inspection> {
+  const records = inspectRepairRecords(p, q, t)
+  const result = typeof records === "function" ? await records() : records
+  return result.state === "blocked" ? { ...result, why: result.why + " Keep the refs and request a read-only ownership review." } : result
+}
+
+// Wait projection may inspect stored evidence synchronously. Only the full
+// inspection runs the remote read and can return verified clearance.
+export function inspectRepairRecords(p: Project, q: Kept, t: KeptTask): Inspection | (() => Promise<Inspection>) {
   const r = t.run, f = t.failedRepair, park = t.parked
+  const evidence = t.repairEvidence
+  if (evidence && r?.ended && t.role === "repair") {
+    if (evidence.attempt !== repairAttempt(t, r) || (f && (evidence.rental !== f.rental || evidence.seal !== f.seal)))
+      return blocked("The repair evidence belongs to a different attempt or rental.")
+    if (evidence.reason) return blocked(evidence.reason)
+  }
   if (!f && (t.role !== "repair" || !t.together || !r || park?.unsentRepair || !park || t.workerStart ||
       (!r.seenCount && !q.events?.some(e => e.what === "again" && e.n === t.n && e.cause === "fault")) ||
       !/^a37-[a-f0-9]{6}$/.test(r.server) || get("server", r.server))) return { state: "other" }
@@ -204,28 +250,33 @@ export async function inspectFailedRepair(p: Project, q: Kept, t: KeptTask): Pro
   if (!sameGitObjectFormat(f.saved, owner.commit, q.commit)) return blocked("The saved repair revision is incomplete.")
   const completed = () => tasksOf(q).filter(x => x.state === "done" && x.commit).map(x => [x.id, x.commit!] as const)
   const work = completed()
+  if ((turns || evidence) && (!evidence || evidence.stage !== "removal" || evidence.verified !== true ||
+      typeof evidence.cycle !== "string" || !evidence.cycle.trim() || evidence.confirmed !== f.removed ||
+      !Number.isSafeInteger(evidence.reads) || evidence.reads < 1 || evidence.reads > 3))
+    return blocked("The final checkout and rental removal lack matching confirmation.")
   if (work.some(([, tip]) => !sameGitObjectFormat(tip, q.commit))) return blocked("A completed task has an incomplete revision.")
   const fingerprint = digest([f, r, park, owner.id, owner.proved, a, activity, resumed, dep.id, resume.delivery, work])
   const claim = t.providerRecovery as (KeptTask["providerRecovery"] & { failedRepair?: string }) | undefined
-  const claimed = claim && !!claim.token && claim.failedRepair === fingerprint && claim.saved === f.saved &&
-    claim.runId === f.runId && Number.isInteger(claim.attempts) && claim.attempts >= 1 && claim.attempts <= 3 &&
-    ["waiting", "checking"].includes(claim.phase)
-  if (claim && (claim.stop || claim.thread !== r.thread || claim.started !== r.started || claim.server !== r.server ||
-      claim.branch !== r.branch || (!claimed && (claim.attempts !== 0 || claim.saved || claim.runId || claim.failedRepair ||
-      !["blocked", "checking"].includes(claim.phase))))) return blocked("A different worker recovery owns this attempt.")
+  const claimed = !!claim?.attempts
+  if (!matchingRepairClaim(t) || (claimed && claim?.failedRepair !== fingerprint))
+    return { ...blocked("A different worker recovery owns this attempt."), invalidClaim: true }
+  if (claim?.retryAt && claim.retryAt > Date.now()) return blocked("The repair recovery is still in backoff.")
   const pickup = claimed ? `${branchOf(q)}-${t.n}-${hash(`${q.starts ?? 0} ${r.thread}`).slice(0, 5)}-parked` : ""
   const stored = get("task", t.id) as KeptTask | undefined
   if (stored !== t && !(claimed && stored?.workerStart?.phase === "submit" &&
       stored.workerStart.branch + "-parked" === pickup && stored.workerStart.base === "origin/" + pickup &&
       digest({ ...stored, workerStart: undefined }) === digest(t))) return blocked("Repair task changed before inspection.")
-  const result = await gitRead(p, read, { URL: p.url, B: branchOf(q), OLD: r.branch, N: String(t.n),
-    WORK: work.map(([, tip]) => tip).join("\n"), PICKUP: pickup, PARKED: parkedRef(r), BASE: q.commit!, AUTHOR: owner.commit!, SAVED: f.saved }, { noFetch: true }).catch(() => undefined)
-  if (!result?.ready || !result.ok || result.lost || result.out.trim() !== "@verified")
-    return blocked(result?.out.trim() === "@refs" ? "A repair, parked or joined remote ref is missing or changed." :
-      "Cannot verify the saved repair contains the joined branch and completed builder work.")
-  if (get("project", p.id) !== p || get("quest", q.id) !== q || get("task", t.id) !== stored ||
-      digest(completed()) !== digest(work) || get("quest", dep.id) !== dep || get("server", r.server) || original(q, t, r) !== owner ||
-      competing(q, t, r) || all("server").some(s => s.rented && rentalIdentity(s) === f.rental))
-    return blocked("Repair evidence changed during inspection.")
-  return { state: "verified", server: r.server, thread: r.thread, branch: r.branch, started: r.started, runId: f.runId, saved: f.saved, fingerprint }
+  const branch = r.branch
+  return async (): Promise<Inspection> => {
+    const result = await gitRead(p, read, { URL: p.url, B: branchOf(q), OLD: branch, N: String(t.n),
+      WORK: work.map(([, tip]) => tip).join("\n"), PICKUP: pickup, PARKED: parkedRef(r), BASE: q.commit!, AUTHOR: owner.commit!, SAVED: f.saved }, { noFetch: true }).catch(() => undefined)
+    if (!result?.ready || !result.ok || result.lost || result.out.trim() !== "@verified")
+      return blocked(result?.out.trim() === "@refs" ? "A repair, parked or joined remote ref is missing or changed." :
+        "Cannot verify the saved repair contains the joined branch and completed builder work.")
+    if (get("project", p.id) !== p || get("quest", q.id) !== q || get("task", t.id) !== stored ||
+        digest(completed()) !== digest(work) || get("quest", dep.id) !== dep || get("server", r.server) || original(q, t, r) !== owner ||
+        competing(q, t, r) || all("server").some(s => s.rented && rentalIdentity(s) === f.rental))
+      return blocked("Repair evidence changed during inspection.")
+    return { state: "verified", server: r.server, thread: r.thread, branch, started: r.started, runId: f.runId, saved: f.saved, fingerprint }
+  }
 }

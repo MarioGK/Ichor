@@ -584,6 +584,7 @@ export function GodCaptionView({ projectId, workspace }: { projectId: string; wo
             data-effect-caption=""
             data-quest={!isLevel && active.questId ? active.questId : undefined}
             data-moment={active.moment}
+            data-occurrence={active.occurrence}
             data-god-caption={mode}
             data-god-header={mode === "folded" || crowded ? "" : undefined}
             data-crowded={crowded ? "" : undefined}

@@ -35,6 +35,7 @@ function reference() {
     "The [tab registry](../../src/web/settings/tabs.ts) supplies the minimum audience and default order. Individual controls can be more restricted. Some tabs only appear when relevant.",
     "Under You → Your account, [God chat quest updates](capabilities.md#setting.ichor.you.godCaptionStyle) uses `god.captionStyle` to save [your choice](navigation.md#quest-updates) only for the signed-in account.",
     "In Routines and care, only the global owner can open [Standing policies](capabilities.md#control.policy.inspect). See [review, stop and undo](automation.md#standing-policies) for [Party replacement](capabilities.md#setting.god.models.party) and [Ask me fallback](capabilities.md#setting.god.models.fallback).",
+    "In Models, the global owner can set the [Party order](models.md#choose-the-party-order) for each project. This [protected control](capabilities.md#order.project.partyOrder) sets worker selection separately from the workspace fallback policy.",
     table(["Scope", "Tab", "Minimum audience", "Purpose"], tabs.map(t => [
       t.place === "god" ? "Workspace" : "Ichor", t.name + " " + code(t.id), t.who, t.what,
     ])),

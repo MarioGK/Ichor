@@ -6,7 +6,7 @@
   overscroll-behavior: contain;
   overflow-wrap: anywhere;
   padding: max(var(--space-2), env(safe-area-inset-top)) max(var(--space-3), env(safe-area-inset-right))
-    calc(var(--space-6) + env(safe-area-inset-bottom) + var(--ib-keyboard, 0px)) max(var(--space-3), env(safe-area-inset-left));
+    0 max(var(--space-3), env(safe-area-inset-left));
   scroll-padding-block: calc(var(--tap) + var(--space-4)) calc(var(--tap) + env(safe-area-inset-bottom));
 }
 
@@ -16,7 +16,14 @@
   gap: var(--space-2);
 }
 
-.ib-body { max-width: 1080px; margin: auto; container: inbox / inline-size; }
+/* Keep the same end clearance inside the content so sticky question
+   actions meet the scroll edge, including above the phone navigation. */
+.ib-body {
+  max-width: 1080px;
+  margin: auto;
+  container: inbox / inline-size;
+  padding-bottom: calc(var(--space-6) + env(safe-area-inset-bottom) + var(--ib-keyboard, 0px));
+}
 .ib-list { align-items: start; }
 .ib-item { min-width: 0; }
 .ib-item:only-child, .ib-item[data-focused] { grid-column: 1 / -1; width: min(100%, 740px); }
@@ -208,4 +215,12 @@
 }
 .ib-impact-link:hover .ib-impact-title {
   text-decoration-color: var(--gold);
+}
+
+.ib-snoozed, .ib-more { grid-column: 1 / -1; }
+.ib-snoozed {
+  margin: var(--space-2) 0 0;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--seam-2);
+  font: 700 var(--size-4)/1.25 var(--font-head);
 }
