@@ -27,6 +27,17 @@ const snapshot = { at, servers: [], rows: [
   { ...row, id: "c", role: "leader", model: "codex/gpt-6.3-astra:medium", server: "delta" },
   { ...row, id: "d", role: "check", state: "failed" as const, ended: at, reason: "Usage limit" },
 ] }
+// A wider window must reveal something. Ignore future timestamps and runs outside the 7d window.
+const day = 86_400_000
+for (const [age, earlier] of [
+  [day, false], [day + 1, true], [7 * day, true], [7 * day + 1, false], [-1, false],
+] as const) {
+  const history = { at, servers: [], rows: [{ ...row, state: "completed" as const, ended: at - age }] }
+  const result = summarizeOverview(history, DEFAULT_FILTERS, at)
+  assert.equal(result.earlierInWeek, earlier, "Earlier run in 7d at age " + age)
+  assert.equal(summarizeOverview(history, { ...DEFAULT_FILTERS, window: "7d" }, at).earlierInWeek, false)
+}
+console.log("PASS wider activity window excludes expired runs, future timestamps and runs already visible")
 const { rows } = summarizeOverview(snapshot, DEFAULT_FILTERS, at)
 const byId = (id: string) => rows.find(r => r.id === id)!
 const matches = (q: string) => searchActivity(rows, q, index).map(r => r.id)

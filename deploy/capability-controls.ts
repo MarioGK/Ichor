@@ -961,8 +961,8 @@ export const reviewed: Record<string, readonly string[]> = {
   "web/game/agents-overview-activity.tsx": [
     "Activity/Button.onClick:disabled={!current} onClick={() => goToPage(current - 1)}",
     "Activity/Button.onClick:disabled={current + 1 === pages} onClick={() => goToPage(current + 1)}",
-    "Activity/Button.onClick:onClick={resetFilters}",
-    "Activity/Empty.action:action={<Button onClick={resetFilters}> < / Button >}",
+    "Activity/Button.onClick:onClick={showWeek}",
+    "Activity/Empty.action:action={<Button onClick={showWeek}> < / Button >}",
     "Activity/section.tabIndex:tabIndex={-1}",
     "Activity/select.onChange:onChange={e => goToPage(Number(e.target.value))} value={current}",
     "ActivityRow/Button.onClick:onClick={() => setOpen(!open)}",

@@ -95,11 +95,11 @@ const ActivityRow = memo(function ActivityRow({ row, index }: { row: OverviewRow
 })
 
 /** Only the current page mounts portraits, clocks and disclosures, even on a full snapshot. */
-export const Activity = memo(function Activity({ rows, index, empty, resetFilters }: {
+export const Activity = memo(function Activity({ rows, index, empty, showWeek }: {
   rows: OverviewRowView[]
   index: WorkIndex
   empty: boolean
-  resetFilters: () => void
+  showWeek?: () => void
 }) {
   const [page, setPage] = useState(0)
   const start = useRef<HTMLElement>(null)
@@ -116,8 +116,10 @@ export const Activity = memo(function Activity({ rows, index, empty, resetFilter
       {empty ? (
         <Empty title="No agent activity yet" text="Runs and waits will appear here when work starts." tone="calm" />
       ) : rows.length === 0 ? (
-        <Empty title="No matching runs" text="Try a wider time window or clear the filters." tone="calm"
-          action={<Button size="sm" onClick={resetFilters}>Reset filters</Button>} />
+        showWeek ? (
+          <Empty title="No runs in the last 24 hours" text="See runs from the past seven days." tone="calm"
+            action={<Button size="sm" onClick={showWeek}>Show 7 days</Button>} />
+        ) : <Empty title="No matching runs" text="Try another search or time window." tone="calm" />
       ) : (
         <>
           <p className="gk-sr" role="status">Activity {offset + 1} to {Math.min(rows.length, offset + PAGE_SIZE)} of {rows.length}</p>

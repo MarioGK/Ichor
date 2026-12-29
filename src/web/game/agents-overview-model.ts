@@ -134,6 +134,7 @@ export type OverviewCoverage = {
 
 export type OverviewSummary = {
   viewState: "empty" | "filtered-empty" | "ready"
+  earlierInWeek: boolean
   window: { id: OverviewWindow; label: string; start: number; end: number; bucketMs: number }
   counts: StatusCounts
   totalRows: number
@@ -436,11 +437,17 @@ export function summarizeOverview(
   let elapsedMissing = 0
 
   const scopedRows: OverviewRowView[] = []
+  let earlierInWeek = false
 
   for (const row of allRows) {
     if (!matchesFacets(row)) continue
     const placement = inWindowOrActive(row)
-    if (placement === "outside") continue
+    if (placement === "outside") {
+      if (isFiniteNum(row.ended) && row.ended < windowStart && row.ended >= now - WINDOW_CONFIG["7d"].ms) {
+        earlierInWeek = true
+      }
+      continue
+    }
     if (placement === "unbucketed") {
       unbucketedOutcomes += 1
     }
@@ -566,6 +573,7 @@ export function summarizeOverview(
 
   return {
     viewState,
+    earlierInWeek,
     window: { id: filters.window, label: winCfg.label, start: windowStart, end: windowEnd, bucketMs: winCfg.bucketMs },
     counts,
     totalRows,

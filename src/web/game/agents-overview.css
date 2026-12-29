@@ -314,6 +314,9 @@
   .ao-status-card:hover:not([aria-pressed="true"]), .ao-dist-btn:hover { background: var(--plate-2) }
   .ao-run-item a:hover, .ao-run-item a:hover strong, .ao-data > summary:hover { color: var(--blood-bright) }
 }
+@media (max-width: 349px) {
+  .ao-status-grid .ao-status-card { flex-basis: 25% }
+}
 @media (min-width: 680px) {
   .ao-page { --ao-gutter: var(--space-4) }
   .ao-head { gap: var(--space-2) }

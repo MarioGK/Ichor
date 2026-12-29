@@ -421,6 +421,7 @@ export function AgentsOverview({
   const updateFilter = useCallback(<K extends keyof OverviewFilters>(key: K, value: OverviewFilters[K]) => {
     setFilters(prev => ({ ...prev, [key]: value }))
   }, [])
+  const showWeek = useCallback(() => updateFilter("window", "7d"), [updateFilter])
   const resetFilters = useCallback(() => {
     setFilters(DEFAULT_FILTERS)
     setQuery("")
@@ -569,7 +570,8 @@ export function AgentsOverview({
                         onOpen={() => { setShowStats(!showStats); setShowFilters(false); top() }}
                         onToggle={(key, value) => { updateFilter(key, value); setShowStats(false); top() }} />
                       <Activity key={JSON.stringify([filters, query])} rows={rows} index={index}
-                        empty={summary.viewState === "empty"} resetFilters={resetFilters} />
+                        empty={summary.viewState === "empty"}
+                        showWeek={!applied.length && summary.earlierInWeek ? showWeek : undefined} />
                     </div>
                   </>
                 )}

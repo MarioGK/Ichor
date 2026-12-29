@@ -234,10 +234,11 @@ async function checkActivity(page: Page) {
     await activate(filter)
     const result = await page.eval(`(() => {
       const scroll = ${scroll}.getBoundingClientRect()
-      const action = ${query(".ao-activity button")}.getBoundingClientRect()
-      return { visible: action.bottom <= scroll.bottom, query: ${query(input)}.value }
+      const empty = ${query(".ao-activity .gk-empty")}.getBoundingClientRect()
+      const resets = [...document.querySelectorAll(".ao-page button")].filter(b => b.innerText === "Reset filters").length
+      return { visible: empty.bottom <= scroll.bottom, query: ${query(input)}.value, resets }
     })()`)
-    assert.deepEqual(result, { visible: true, query: pasted }, "A pasted search must leave the result in view")
+    assert.deepEqual(result, { visible: true, query: pasted, resets: 1 }, "Show one reset and keep the result in view")
     await capture(page, width, "pasted")
     await activate(reset)
     await activate(toggle)
@@ -299,6 +300,12 @@ async function checkActivity(page: Page) {
       if(window.fixtureError) return new Response("", {status:window.fixtureError})
       if(window.fixtureEmpty) return Response.json({at:Date.now(),rows:[],servers:[]})
       const result = await window.realFetch(...args)
+      if(window.fixtureHistory) {
+        const data = await result.json()
+        const row = data.rows.find(r => r.state === "completed")
+        const ended = Date.now() - window.fixtureHistory * 86_400_000
+        return Response.json({...data,rows:[{...row, started: ended - 5000, ended}]})
+      }
       if(window.fixtureLong) {
         const data = await result.json()
         const row = data.rows.find(r => r.quest === "board" && r.task === 1)
@@ -340,7 +347,22 @@ async function checkActivity(page: Page) {
   await activate(refresh)
   await waitText(".ao-page", "No agent activity yet")
   await capture(page, 390, "empty")
-  await page.eval("window.fixtureEmpty = false; window.fixtureLong = true")
+  await activate(reset)
+  await page.eval("window.fixtureEmpty = false; window.fixtureHistory = 2")
+  await activate(refresh)
+  await waitText(".ao-activity button", "Show 7 days")
+  await capture(page, 390, "older")
+  await activate(".ao-activity button")
+  assert.equal(await count(), 1)
+  await waitText(".ao-applied", "7d")
+  await activate(reset)
+  await page.eval("window.fixtureHistory = 8")
+  await activate(refresh)
+  await waitText(".ao-activity", "No matching runs")
+  assert(!await page.eval(`!!${query(".ao-activity button")}`), "Do not offer an empty 7d window")
+  console.log("PASS one reset for no matches, 7d reveals older runs, no action when history has expired")
+  await activate(status("failed"))
+  await page.eval("window.fixtureHistory = 0; window.fixtureLong = true")
   await activate(refresh)
   await visible(reset)
   await activate(reset)
