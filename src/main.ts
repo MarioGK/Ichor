@@ -72,7 +72,7 @@ import * as skills from "./skills.ts"
 import { speech } from "./speech.ts"
 import { eta, say, usual, type Usual } from "./status.ts"
 import * as voice from "./voice.ts"
-import { all, automationPaused, ensureMedia, get, listen, manualOnly, openStore, save, settled, state } from "./store.ts"
+import { all, automationPaused, ensureMedia, get, listen, manualOnly, openStore, save, settled, state, storageDiagnostics } from "./store.ts"
 import type { Change, Project, Quest, Task } from "./types.ts"
 import { view as viewMedia } from "./view.ts"
 import { Retry, no, again, text, id, msgId, one, opt, SERVER, SSH, replyTarget, citeTargets, WHAT } from "./asked.ts"
@@ -496,6 +496,7 @@ const server = Bun.serve<Socket>({
     "/changes": route(activeOnly(withSession(({ r, url }, me) => changesRoute(r, url, me)))),
     "/changes/*": route(activeOnly(withSession(({ r, url }, me) => changesRoute(r, url, me)))),
     "/api/state": { GET: route(apiRoute((_, p) => Response.json(stateOf(p)))) },
+    "/api/storage": { GET: route(withBearer(() => Response.json(storageDiagnostics(), { headers: { "cache-control": "no-store" } }))) },
     "/api/party-order": {
       GET: route(apiRoute(({ r }, p) => partyOrderApi(r, p))),
       ...apiPost(async ({ r }, p) => {
@@ -715,6 +716,8 @@ async function stop() {
   push.stop()
   stopAgents()
   await settled(4_000)
+  const writes = storageDiagnostics()
+  if (writes.public.pending || writes.private.pending) console.error("TerraScale shutdown with unconfirmed writes", writes)
   flushFeedLog()
   process.exit(0)
 }

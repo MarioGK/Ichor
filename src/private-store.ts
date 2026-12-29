@@ -6,7 +6,7 @@
 import { noteRevision } from "./write-revision.ts"
 import { defineCollection, field, type CollectionChangeEvent, type SdkError } from "@terrascale/sdk"
 import type { Verify } from "./store-sync.ts"
-import { confirmed, freshRead, terraStorage, waitForWrites, writeQueue } from "./write-queue.ts"
+import { confirmed, terraStorage, waitForWrites, writeQueue } from "./write-queue.ts"
 import { db, storageFailure } from "./store.ts"
 
 export const PRIVATE_COLLECTION = "private_kv"
@@ -44,7 +44,7 @@ const revs = new Map<string, number>()
 
 let last = 0
 const newRev = () => (last = Math.max(Date.now() * 1000, last + 1))
-let creating = 0
+const creating = new Set<{ since: number }>()
 const wrong = (e: SdkError) => `${e.code}: ${e.message}`
 
 function tableMap(ns: string): Map<string, Record<string, unknown>> {
@@ -75,6 +75,16 @@ function enqueue(ns: string, id: string, value: Record<string, unknown> | null) 
     key: docId, collection: PRIVATE_COLLECTION, id: docId, rev,
     json: value === null ? null : JSON.stringify({ ns, k: id, v: value, rev }),
     newer: (data, updatedAt) => take(docId, data, updatedAt),
+    // A lazy row can exist without being known here. It is a receipt, so the stored one stays.
+    ...(value !== null && LAZY_PRIVATE_NS.has(ns) && { first(data: Record<string, unknown>, updatedAt?: string) {
+      const v = data.v
+      if (data.ns !== ns || data.k !== id || !v || typeof v !== "object" || Array.isArray(v)
+        || !Number.isSafeInteger(data.rev) || Number(data.rev) <= 0) return
+      return () => {
+        revs.delete(docId)
+        take(docId, data, updatedAt)
+      }
+    } }),
   }, base)
 }
 
@@ -128,7 +138,8 @@ export async function createPrivateOnce<T extends Record<string, unknown>>(ns: s
     return structuredClone(candidate)
   }
 
-  creating++
+  const operation = { since: Date.now() }
+  creating.add(operation)
   try {
     // A queued put is still speculative, and a queued delete must finish before reuse.
     const deadline = Date.now() + 5_000
@@ -138,21 +149,21 @@ export async function createPrivateOnce<T extends Record<string, unknown>>(ns: s
     }
     const previous = revs.get(docId)
     const row = { ns, k: id, v: candidate, rev: newRev() }
-    // Same explicit-ID Create and duplicate status as the SDK's jobs queue.
-    const result = await db.transaction(tx => { tx.create(PRIVATE_COLLECTION, row, { id: docId }) }, { returnDocuments: false })
+    // One conditional Create. Never let the SDK resend a claim without a fresh read.
+    const result = await db.transaction(tx => { tx.create(PRIVATE_COLLECTION, row, { id: docId }) },
+      { returnDocuments: false, maxAttempts: 1, timeoutMs: 3_000 })
     let winner: Record<string, unknown> = row
     let winnerAt: string | undefined
     if (!result.ok || !confirmed(result.data, [{ collection: PRIVATE_COLLECTION, id: docId }], "Create")) {
-      if (!result.ok && result.error.status !== 409 && !result.error.outcomeUnknown) throw new Error(wrong(result.error))
-      const stored = await db.collection(PRIVATE_COLLECTION).get(docId, freshRead)
-      if (!stored.ok) throw new Error(wrong(stored.error))
-      if (stored.data.id !== docId) throw new Error("Unexpected private document")
-      winner = stored.data.data
-      winnerAt = stored.data.updatedAt
+      if (!result.ok && result.error.status !== 409 && !result.error.outcomeUnknown) throw new Error("Private write refused")
+      const stored = await getStorage()!.read({ key: docId, collection: PRIVATE_COLLECTION, id: docId, rev: 0, json: null })
+      if ("error" in stored || !stored.value) throw new Error("Private write could not be confirmed")
+      winner = stored.value.data
+      winnerAt = stored.value.updatedAt
     }
     const v = winner.v
     if (winner.ns !== ns || winner.k !== id || !v || typeof v !== "object" || Array.isArray(v)
-      || typeof winner.rev !== "number" || !(winner.rev > 0)) throw new Error("Invalid private document")
+      || !Number.isSafeInteger(winner.rev) || Number(winner.rev) <= 0) throw new Error("Invalid private document")
     // A remote winner can predate a local tombstone. Respect mutations made during the request.
     if (revs.get(docId) === previous && !pending.has(docId)) {
       revs.delete(docId)
@@ -160,7 +171,7 @@ export async function createPrivateOnce<T extends Record<string, unknown>>(ns: s
     }
     return structuredClone(v) as T
   } finally {
-    creating--
+    creating.delete(operation)
   }
 }
 
@@ -229,9 +240,9 @@ export async function ensurePrivate<T extends Record<string, unknown>>(ns: strin
   if (!db) return undefined
   const docId = docIdOf(ns, id)
   if (pending.has(docId)) return tableMap(ns).get(id) as T | undefined
-  const r = await db.collection(PRIVATE_COLLECTION).get(docId, freshRead)
-  if (!r.ok || r.data.id !== docId || !r.data.data) return tableMap(ns).get(id) as T | undefined
-  take(docId, r.data.data, r.data.updatedAt)
+  // The queue's own read, which tries once more on a fresh socket after a reset.
+  const r = await getStorage()!.read({ key: docId, collection: PRIVATE_COLLECTION, id: docId, rev: 0, json: null })
+  if ("value" in r && r.value) take(docId, r.value.data, r.value.updatedAt)
   return tableMap(ns).get(id) as T | undefined
 }
 
@@ -255,7 +266,15 @@ export function startPrivateWrites() {
   if (s) pending.start(s)
 }
 
-export const privateWritesPending = () => pending.size > 0 || creating > 0
+/** Counts and causes for the log and health. Holds no namespace, key or value. */
+export function privateWriteDiagnostics() {
+  const stats = pending.diagnostics()
+  const now = Date.now()
+  for (const op of creating) stats.oldestMs = Math.max(stats.oldestMs, now - op.since)
+  return { ...stats, pending: stats.pending + creating.size, creating: creating.size }
+}
+
+export const privateWritesPending = () => pending.size > 0 || creating.size > 0
 
 /** Waits until all pending private writes have been flushed to TerraScale. */
 export async function settledPrivate(ms = 5_000) {

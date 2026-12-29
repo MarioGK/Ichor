@@ -10,11 +10,17 @@ export type Write = Readonly<{
   rev: number
   json: string | null
   newer?: (data: Record<string, unknown>, updatedAt?: string) => void
+  /** For records where the first one wins. Returns how to keep the stored one, or nothing when it is not that record. */
+  first?: (data: Record<string, unknown>, updatedAt?: string) => (() => void) | undefined
 }>
 type Slot = {
   current: Write
   base?: number
-  uncertain?: Write
+  // Every snapshot that may have reached the server, newest last. A late
+  // commit can be older than the last attempt, and is still our own.
+  sent: Write[]
+  since: number
+  cause?: string
   busy: boolean
   failures: number
   due: number
@@ -36,6 +42,7 @@ const writeRequest = { timeoutMs: 10_000, maxAttempts: 1 }
 export const freshRead = { ...readRequest, cache: "no-store", headers: {} } as const
 const freshReadClose = { ...readRequest, cache: "no-store", headers: { connection: "close" } } as const
 export const missing = (e: SdkError) => e.status === 404 && (e.code === "not_found" || e.code === "document_not_found")
+const MAX_SENT = 32
 const unknown: Failure = { kind: "network", status: null, outcomeUnknown: true }
 const conflict: Failure = { kind: "http", status: 412 }
 
@@ -49,6 +56,19 @@ export function confirmed(reply: TransactionResponse & { committed?: boolean; op
     const item = reply.results[i]
     return item?.op === op && item.collection === row.collection && item.id === row.id && !item.missing
   })
+}
+/** Only counts, an age and bounded labels. Never a key, a collection, an id or a message. */
+export type WriteDiagnostics = {
+  pending: number
+  /** Requests of fresh work under way, at most two. */
+  writing: number
+  /** Requests of recovering work under way, at most two. */
+  recovering: number
+  /** Unconfirmed writes that wait for their next try. */
+  waiting: number
+  oldestMs: number
+  /** Why writes are unconfirmed. "conflict": other data is stored, and is never replaced. */
+  causes: Record<string, number>
 }
 // Retain only a bounded label. SDK messages, codes and causes can contain request data.
 function failureClass(error: Failure) {
@@ -132,8 +152,11 @@ export function terraStorage(db: DatabaseClient): Storage {
 // explicit nulls (including ssh) are part of the value.
 function matches(row: Write, value: Remote) {
   if (!value || !row.json) return !value && row.json === null
-  if (value.data.rev !== row.rev) return false
-  const expected = JSON.parse(row.json), actual = { ...value.data }
+  return value.data.rev === row.rev && sameContent(row, value)
+}
+function sameContent(row: Write, value: Remote) {
+  if (!value || !row.json) return false
+  const expected = JSON.parse(row.json), actual: Record<string, unknown> = { ...value.data, rev: row.rev }
   for (const k in actual) if (actual[k] === null && !Object.hasOwn(expected, k)) delete actual[k]
   return isDeepStrictEqual(actual, expected)
 }
@@ -162,7 +185,7 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
       slot.after = after
     } else {
       const due = time.now() + 15
-      slots.set(row.key, { current: row, base, busy: false, failures: 0, due, after })
+      slots.set(row.key, { current: row, base, sent: [], since: time.now(), busy: false, failures: 0, due, after })
       if (due >= armed) return
     }
     schedule()
@@ -222,13 +245,20 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
 
   function acknowledged(slot: Slot, row: Write) {
     slot.base = row.json === null ? undefined : row.rev
-    slot.uncertain = undefined
+    // An earlier delete cannot explain a row that goes missing after this.
+    slot.sent = slot.sent.filter(s => s.json !== null)
     if (slot.changed) defer(slot, unknown)
     else if (slot.current === row) slots.delete(row.key)
-    else slot.due = time.now()
+    else {
+      // This save is durable. The edit that waits behind it is new work, not a failure.
+      slot.failures = 0
+      slot.split = slot.verifyAt = slot.cause = undefined
+      slot.since = slot.due = time.now()
+    }
   }
   function defer(slot: Slot, error: Failure) {
     firstFailure ??= failureClass(error)
+    slot.cause = error === conflict ? "conflict" : failureClass(error)
     slot.split = undefined
     slot.failures++
     const transient = error.outcomeUnknown || error.retryable || error.kind !== "http" || (error.status ?? 0) >= 500
@@ -282,13 +312,22 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
         row.newer(remote.data, remote.updatedAt)
         return
       }
-      // Only the known base or our own unacknowledged predecessor can
-      // authorize replacement. Missing after an update can be a remote delete.
-      const predecessor = slot.uncertain && matches(slot.uncertain, remote)
+      if (remote && slot.base === undefined && !slot.sent.some(s => matches(s, remote))) {
+        const keep = row.first?.(remote.data, remote.updatedAt)
+        if (keep) {
+          slots.delete(row.key)
+          keep()
+          return
+        }
+      }
+      // Only the known base, our own unacknowledged predecessor or the very
+      // same content can authorize replacement. Missing after an update can
+      // be a remote delete.
+      const predecessor = slot.sent.some(s => matches(s, remote)) || sameContent(row, remote)
       if (!predecessor && (remote ? slot.base === undefined || remote.data.rev !== slot.base : slot.base !== undefined)) {
         return defer(slot, conflict)
       }
-      if (predecessor) slot.base = remote ? slot.uncertain!.rev : undefined
+      if (predecessor) slot.base = remote ? Number(remote.data.rev) : undefined
       if (remote && !remote.updatedAt) return defer(slot, unknown)
       guard = remote?.updatedAt ?? null
     }
@@ -298,6 +337,17 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
       batch.forEach((s, i) => acknowledged(s, rows[i]!))
       return
     }
+    // A conflict can be the replay of a request that did commit. Matching
+    // compares revision and content, so remembering it never claims other data.
+    if (error.outcomeUnknown || error.kind !== "http" || (error.status ?? 0) >= 500 || error.status === 409 || error.status === 412) {
+      const refused = error.status === 409 || error.status === 412
+      batch.forEach((s, i) => {
+        // A refused delete did not happen. The row may since be gone by another hand.
+        if (refused && !error.outcomeUnknown && rows[i]!.json === null) return
+        if (s.sent.at(-1) !== rows[i]) s.sent.push(rows[i]!)
+        if (s.sent.length > MAX_SENT) s.sent.shift()
+      })
+    }
     // Only subdivide a definite document rejection, never an outage or an
     // ambiguous commit. Acknowledged deletes and puts have separate requests.
     if (batch.length > 1 && !error.outcomeUnknown && !error.retryable && !error.retryAfterSeconds &&
@@ -306,7 +356,10 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
       const left = Symbol(), right = Symbol()
       batch.forEach((s, i) => {
         if (s.changed) defer(s, unknown)
-        else s.split = i < batch.length / 2 ? left : right
+        else {
+          s.cause = failureClass(error)
+          s.split = i < batch.length / 2 ? left : right
+        }
       })
       return
     }
@@ -314,7 +367,6 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
     // lanes. Large batches and rate limits keep the ordinary backoff.
     const probe = batch.length <= 2 && error.outcomeUnknown && !error.retryAfterSeconds && failureClass(error) === "network_reset"
     batch.forEach((s, i) => {
-      if (error.outcomeUnknown || error.kind !== "http" || (error.status ?? 0) >= 500) s.uncertain = rows[i]
       defer(s, error)
       if (probe && s.failures === 1 && s.current === rows[i]) s.verifyAt = time.now() + 30
     })
@@ -331,6 +383,7 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
       slot.changed = true
       if (!slot.busy && !slot.failures) {
         slot.failures = 1
+        slot.cause = "changed"
         slot.split = undefined
         schedule()
       }
@@ -338,6 +391,18 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
     has: (key: string) => slots.has(key),
     keys: () => new Set(slots.keys()),
     get size() { return slots.size },
+    diagnostics(): WriteDiagnostics {
+      const causes: Record<string, number> = {}
+      let waiting = 0, oldestMs = 0
+      for (const slot of slots.values()) {
+        oldestMs = Math.max(oldestMs, time.now() - slot.since)
+        if (!slot.failures && !slot.split) continue
+        if (!slot.busy) waiting++
+        const cause = slot.cause ?? "unknown"
+        causes[cause] = (causes[cause] ?? 0) + 1
+      }
+      return { pending: slots.size, writing: fresh, recovering, waiting, oldestMs, causes }
+    },
   }
 }
 

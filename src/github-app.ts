@@ -6,7 +6,8 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
 import { godsOf } from "./access.ts"
 import { https, origin, session, sha, sorry, token, tooMany, type Me } from "./auth.ts"
 import { appToken, ask, forgetAll, hookSecret, keepApp, known, nameOf, NoToken, repoOf, web, workspacesOf, type Installation, type Lack } from "./github.ts"
-import { ensurePrivate, privateTable } from "./private-store.ts"
+import { claimDelivery, githubEvent } from "./github-delivery.ts"
+import { privateTable } from "./private-store.ts"
 import { isMultiRepo, projectRepos, type WorkspaceRepo } from "./repos.ts"
 import { all, secret } from "./store.ts"
 import type { Project } from "./types.ts"
@@ -18,9 +19,8 @@ const blocked = https || (origin && process.env.ICHOR_TEST) ? undefined : "GitHu
 /** GitHub sends no event larger than this. */
 const HOOK_MOST = 25 * 1024 * 1024
 
-// Private store: which way back is awaited, and which events were taken. Both survive a restart.
+// Keep the way back from GitHub across a restart.
 const statesTable = privateTable<{ hash: string; until: number }>("github_states")
-const eventsTable = privateTable<{ id: string; at: number }>("github_events")
 
 // --- What the page shows ---
 
@@ -232,24 +232,23 @@ async function hook(r: Request, ip: string) {
   const body = Buffer.from(await r.arrayBuffer())
   if (body.length > HOOK_MOST) return new Response("Too much.", { status: 413 })
   if (!timingSafeEqual(createHmac("sha256", key).update(body).digest(), Buffer.from(sign, "hex"))) return no()
-  const now = Date.now()
-  eventsTable.delWhere(e => e.at < now - 7 * 24 * HOUR)
-  if (eventsTable.has(id) || await ensurePrivate("github_events", id)) return took(200)
-  eventsTable.set(id, { id, at: now })
-  let x: any
+  const event = githubEvent(r.headers.get("x-github-event") ?? "", body,
+    r.headers.get("content-type")?.toLowerCase().startsWith("application/x-www-form-urlencoded") ?? false)
+  if (!event) return new Response("That cannot be read.", { status: 400 })
   try {
-    const text = body.toString()
-    x = JSON.parse(r.headers.get("content-type")?.startsWith("application/x-www-form-urlencoded") ? new URLSearchParams(text).get("payload") ?? "" : text)
-  } catch { return new Response("That cannot be read.", { status: 400 }) }
-  const what = r.headers.get("x-github-event") ?? ""
-  if (what.startsWith("installation")) forgetAll()
-  if (what === "push" && !x?.deleted && typeof x?.repository?.full_name === "string" && typeof x.ref === "string" && /^[0-9a-f]{40,64}$/.test(x.after)) {
-    const pushedRepo = x.repository.full_name.toLowerCase()
-    const subject = String(x.head_commit?.message ?? "").split("\n")[0]!.slice(0, 200)
-    for (const project of workspacesOf(x.repository.full_name)) {
+    if (!await claimDelivery(id)) return took(200)
+  } catch {
+    return new Response("Delivery could not be confirmed.", { status: 503, headers: { "retry-after": "5" } })
+  }
+  if (event.kind === "installation") forgetAll()
+  if (event.kind === "push") {
+    const { repo, ref, commit, subject } = event.push
+    const pushedRepo = repo.toLowerCase()
+    for (const project of workspacesOf(repo)) {
       for (const r of projectRepos(project)) {
-        if (repoOf(r.url) !== pushedRepo || x.ref !== `refs/heads/${r.branch}`) continue
-        for (const f of listeners) try { f({ project, commit: x.after, subject, ...(r.primary ? {} : { repo: r.id }) }) } catch (e) { console.error("GitHub:", e instanceof Error ? e.message : e) }
+        if (repoOf(r.url) !== pushedRepo || ref !== `refs/heads/${r.branch}`) continue
+        for (const f of listeners) try { f({ project, commit, subject, ...(r.primary ? {} : { repo: r.id }) }) }
+        catch { console.error("GitHub: a push listener failed.") }
       }
     }
   }
