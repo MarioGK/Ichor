@@ -27,6 +27,7 @@ import * as net from "./rent-net.ts"
 import { bootstrap, imageOf, imageTick, PLAIN, readTools, template, testScript } from "./rent-image.ts"
 import { differentSize, oldImage, otherSize, rentalRecovery } from "./rent-recovery.ts"
 import { reach } from "./rent-reach.ts"
+import { retireHold, type Retire } from "./rental-retire.ts"
 import { hourly, MORE, type Size } from "./rent-sizes.ts"
 import type { RentLimit } from "./rent-words.ts"
 import { forgetWaiting, hasReservation, running, takes, waitingModels, wanting } from "./servers.ts"
@@ -898,7 +899,8 @@ async function absent(k: a37.KeyId, instance: string) {
 }
 
 async function leave(s: Machine) {
-  const safe = () => !inUse(s.id) && !running(s.id).length && !hasOpenQuestions(s.id) && !protectedDisk(s.id)
+  const safe = () => !inUse(s.id) && !running(s.id).length && !hasOpenQuestions(s.id) && !protectedDisk(s.id) &&
+    !(s.rented.retire && retireHold(s))
   if (!sameRental(s) || !safe() || s.rented.why) return
   if (s.rented.state === "awake") await net.leave(s.rented.instance, s.rented.net?.ip)
   if (!sameRental(s) || !safe()) return
@@ -908,12 +910,55 @@ async function leave(s: Machine) {
   relay.revoke(s.rented.instance)
   const persisted = !s.rented.sleepCycle || await confirmRepairWrites(15_000)
   if (!sameRental(leaving) || !safe() || !persisted) return
-  const confirmed = await a37.remove(s.rented.key, s.rented.instance)
+  const outcome = await a37.removal(s.rented.key, s.rented.instance, s.rented.retire ? 1 : undefined), confirmed = outcome === "deleted"
   if (!sameRental(leaving) || !safe()) return
-  const gone = confirmed || await absent(s.rented.key, s.rented.instance)
+  // A list can be partial. For a machine that the operator named, it only counts beside a 404 for that very machine.
+  const gone = confirmed || ((!s.rented.retire || outcome === "missing") && await absent(s.rented.key, s.rented.instance))
   if (!sameRental(leaving) || !safe()) return
   if (confirmed && leaving.rented.sleepCycle) await recordRepairRemoval(leaving)
   if (gone && sameRental(leaving) && safe()) remove("server", s.id)
+}
+
+/** Ends exactly one sleeping machine for the operator, through the same `leave` as the automatic cleanup. It wakes and orders
+ * nothing. A failure never reaches `fail`: that would hold back wakes for the other machines of the workspace. */
+export async function retireRental({ id, instance, made }: Retire) {
+  const exact = () => {
+    const s = machines().find(m => m.id === id)
+    if (!s || s.rented.instance !== instance || s.rented.made !== made || s.rented.project === TRIAL)
+      throw new Error("That is not the machine you checked. Look at its id, instance and made again. Nothing was ended.")
+    // Only an order that was given here before can be repeated on a machine that is leaving.
+    if (s.on || (s.rented.state !== "asleep" && !(s.rented.state === "leaving" && s.rented.retire))) throw new Error("This machine is not asleep. Nothing was ended.")
+    if (lane(s.rented.project).busy) throw new Error("Another machine of this workspace is changing. Try again in a moment.")
+    if (inUse(id) || running(id).length || (s.rented.state === "asleep" && called(s))) throw new Error("Work still needs this machine. Nothing was ended.")
+    if (hasOpenQuestions(id)) throw new Error("A question on this machine is still open. Nothing was ended.")
+    const hold = retireHold(s)
+    if (hold) throw new Error(`This machine is kept. ${hold} Nothing was ended.`)
+    return s
+  }
+  const checked = exact(), again = checked.rented.state === "leaving"
+  // Without the lane, so that a slow provider holds nobody up. Everything is checked again afterwards.
+  const found = (await readList(checked.rented.key)).find(i => i.id === instance), m = found?.metadata
+  if (found ? m?.ichor !== NAME || m.project !== checked.rented.project || (m.server !== id && id !== `a37-${instance.slice(0, 6)}`) ||
+      (found.status !== "sleeping" && found.status !== "stopped") : !again)
+    throw new Error("Agent 37 does not show this machine asleep. Nothing was ended.")
+  if (!found) {
+    // Reconcile a lost reply with a read only. Never send DELETE against an incomplete inventory.
+    if (!await a37.missingInstance(checked.rented.key, instance) || !sameRental(checked))
+      throw new Error("Agent 37 did not confirm this machine is gone. Its record is kept.")
+    if (exact().rented.state !== "leaving") throw new Error("This machine changed. Nothing was ended.")
+    remove("server", id)
+    return
+  }
+  if (!sameRental(checked)) throw new Error("This machine changed. Check it again. Nothing was ended.")
+  const l = lane(exact().rented.project)
+  change(id, {}, { retire: true })
+  l.steps++
+  const work = leave(get("server", id) as Machine)
+  const busy: Promise<void> = work.catch(() => {}).finally(() => { if (l.busy === busy) l.busy = undefined; l.steps++ })
+  l.busy = busy
+  let problem = ""
+  try { await work } catch (e) { problem = ` ${why(e)}` }
+  if (get("server", id)?.rented?.instance === instance) throw new Error(`Agent 37 did not confirm that this machine is gone, so Ichor keeps its record. Send the same order again.${problem}`)
 }
 
 /**
@@ -1205,9 +1250,9 @@ function laneTick(l: Lane, { p, upcomingWork, request }: Shortage, now: number, 
     }
   }
   // With its work saved an outdated one is ended at once, unless somebody still has a thread or open question there.
-  // A protected leaving record must not block another idle machine in the same workspace.
+  // A protected leaving record must not block another idle machine in the same workspace. One that the operator named waits for the operator.
   const canLeave = (s: Machine) => !s.rented.why && !running(s.id).length && !inUse(s.id) && !hasOpenQuestions(s.id) && !protectedDisk(s.id)
-  const old = list.find(s => s.rented.state === "leaving" ? canLeave(s) : (s.rented.state === "asleep" && canLeave(s)
+  const old = list.find(s => s.rented.state === "leaving" ? !s.rented.retire && canLeave(s) : (s.rented.state === "asleep" && canLeave(s)
     && (now - (s.rented.idle_since ?? now) > r.delete_days * 86_400_000 || outdated(s) || (otherSize(s) && !s.rented.recovered))))
   if (old && ready) return step(l, () => leave(old))
 

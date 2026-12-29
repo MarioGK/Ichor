@@ -30,7 +30,9 @@ export function answer(kind: MoveFeel, el: Element | null | undefined): boolean 
   const duration = kind === "count" ? 190 : kind === "arm" ? 140 : 110
   const frames = kind === "arm"
     ? [{ translate: "0px" }, { translate: -3 * amount + "px" }, { translate: amount + "px" }, { translate: "0px" }]
-    : [{ scale: 1 }, { scale: 1 + (kind === "count" ? .13 : -.025) * amount, offset: .35 }, { scale: 1 }]
+    : kind === "count" ? [{ scale: 1 }, { scale: 1 + .13 * amount, offset: .35 }, { scale: 1 }]
+    // Keep the whole tap target reachable on every frame, even at the smallest 44px size.
+    : [{ opacity: 1 }, { opacity: 1 - .15 * amount, offset: .35 }, { opacity: 1 }]
   trackMotion(el, el.animate(frames, { duration, easing: power < 1 ? "ease-out" : "steps(7, end)" }), duration)
   return true
 }

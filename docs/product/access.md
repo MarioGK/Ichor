@@ -6,6 +6,8 @@ The [control index](capabilities.md) lists possible audiences. A listed control 
 
 [Administration receipts](../../src/admin/journal.ts) are private to the account and workspace that made the change. History checks current permission for every affected control. Shared conversations and other accounts cannot retrieve these receipts. See the [privacy checks](../../deploy/tests/admin-recovery.ts).
 
+If [private controls](../../src/web/private-admin.ts) fail to load, the page clears their contents, tries once more and listens for a reconnect. It [reopens the view](../../deploy/tests/private-admin.ts) only while the same account and workspace are still selected. An action that failed to load is never sent automatically.
+
 ## Who can change a control
 
 [Q134](https://ichor.mariogk.com/ichor/134) uses the [December 27 option C approval](recovery.md#option-c) for a shared way to apply and verify changes. It grants no new privileges. Existing direct God actions, including schedules and to-dos, keep their own permissions.

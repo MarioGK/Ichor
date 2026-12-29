@@ -68,6 +68,19 @@ try {
         for (const id of ["plain","other"]) fx.feel("press", {el:by(id)})
         return ["plain","other"].map(id => by(id).getAnimations().length)
       })()`), [1, 1])
+      // Seek to the deepest frame so a fast machine cannot miss a shrinking target.
+      assert.deepEqual(await page.eval(`(() => {
+        const b = by("plain")
+        b.style.cssText = "width:44px;height:44px;box-sizing:border-box"
+        fx.feel("press", {el:b})
+        const a = b.getAnimations()[0]
+        a.pause()
+        a.currentTime = a.effect.getTiming().duration * .4
+        const { width, height } = b.getBoundingClientRect()
+        const visible = Number(getComputedStyle(b).opacity) < 1
+        a.cancel()
+        return { width, height, visible }
+      })()`), { width: 44, height: 44, visible: true }, "a press stays visible without shrinking its target")
       await page.eval(`(() => {
         const check = (ok, why) => { if (!ok) throw Error(why) }
         const before = JSON.stringify(fx.met().moves)

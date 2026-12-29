@@ -144,6 +144,8 @@ A [new quest notice](../../src/web/effects/caption-queue.ts) leaves the [quest r
 
 Under Settings → **Look and sound**, choose **Strength of effects** on this device. **None** turns off effect captions and animations while quest states and decisions remain available. **Calm** gives gentle emphasis. **Strong** uses the demo’s Arcade intensity for frequent updates and larger impacts for milestones. **Wild** gives the full treatment, including brief pauses on impact. **Previous** is only a demo comparison.
 
+[Press feedback](../../src/web/effects/answer.ts) dims the button briefly. The [full touch target](../../deploy/tests/control-motion.ts) stays in place throughout the effect.
+
 [Sounds](../../src/web/effects/sound.ts) are independent of visual strength and off by default. The first delivery brings a [one-time sound invitation](../../src/web/effects/say.ts) on this device. The [delivery animation](../../src/web/effects/stage.ts) [keeps playing](../../deploy/tests/quest-reaction-routing.ts) when the invitation appears. On any page, a [tap, mouse click or keypress already in progress](../../deploy/tests/sound-offer-gesture.ts) stays with the control where it began. To enable sound, choose **Sound on** in a separate action. **Not now** leaves sound off. You can always change **Sounds** and **Loudness** under Settings → **Look and sound** on this device.
 
 With reduced motion, ongoing labels and enabled captions stay readable without movement. Choose **Show effects anyway** to override that [device preference](../../src/web/effects/prefs.ts) in Ichor or **Follow my device again** to restore it.

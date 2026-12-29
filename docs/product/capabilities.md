@@ -2609,6 +2609,9 @@ Internal steps serve Ichor itself. Protected steps stay in their original interf
 <a id="excluded-order.rent.end"></a>
 **`order.rent.end`** (protected-ui) — Ending all machines may destroy disks after backup.
 
+<a id="excluded-order.rent.retire"></a>
+**`order.rent.retire`** (protected-ui) — Ending one named machine destroys its disk. Only the operator can name it.
+
 <a id="excluded-order.server.gone"></a>
 **`order.server.gone`** (protected-ui) — Removal revokes access and can retire a rented machine.
 

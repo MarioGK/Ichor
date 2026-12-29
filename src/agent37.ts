@@ -98,15 +98,23 @@ export async function sleep(k: KeyId, id: string) {
     return false
   }
 }
-export async function remove(k: KeyId, id: string) {
+/** "missing" is a 404 for exactly this machine. Every other reply that is no completed deletion is "unsure". */
+export async function removal(k: KeyId, id: string, attempts = PATIENT): Promise<"deleted" | "missing" | "unsure"> {
   try {
-    const reply = await call<Instance | typeof deleted>(k, "DELETE", `/instances/${encodeURIComponent(id)}`, undefined, {}, PATIENT)
-    return reply === deleted || (reply?.id === id && reply.status === "deleted")
+    const reply = await call<Instance | typeof deleted>(k, "DELETE", `/instances/${encodeURIComponent(id)}`, undefined, {}, attempts)
+    return reply === deleted || (reply?.id === id && reply.status === "deleted") ? "deleted" : "unsure"
   } catch (e) {
     if (!(e instanceof Refused && e.status === 404)) throw e
-    return false // Already absent is sufficient for cleanup only.
+    return "missing" // Already absent is sufficient for cleanup only.
   }
 }
+/** A shortened fleet list is not enough to confirm an interrupted removal. A read can never wake the worker. */
+export async function missingInstance(k: KeyId, id: string) {
+  try { await call<Instance>(k, "GET", `/instances/${encodeURIComponent(id)}`, undefined, {}, 1, 10_000) }
+  catch (e) { return e instanceof Refused && e.status === 404 && e.code === "not_found" }
+  return false
+}
+export const remove = async (k: KeyId, id: string) => await removal(k, id) === "deleted"
 
 export type Build = { id: string; status: "created" | "building" | "ingesting" | "succeeded" | "failed"; error?: { code: string; message: string } | null; template?: { name: string; revision: number } | null }
 /** Builds an image there from a packed folder with a Dockerfile, and gives the id of the build. It costs nothing. */
@@ -128,7 +136,11 @@ async function command(id: KeyId, instance: string, text: string, ms: number, us
   const k = keyOf(id)
   if (!k) throw new Error(lost(id))
   const body = JSON.stringify({ command: text, name: crypto.randomUUID(), ...(user && { user }) })
-  return retry(5, () => once<{ exit_code: number; stdout: string; stderr: string }>(`${SANDBOX}/instances/${encodeURIComponent(instance)}/exec`, { method: "POST", headers: { "x-agent37-key": k, "content-type": "application/json" }, body }, ms, k), recheck)
+  const reply = await retry(5, () => once<{ exit_code: number; stdout: string; stderr: string }>(`${SANDBOX}/instances/${encodeURIComponent(instance)}/exec`, { method: "POST", headers: { "x-agent37-key": k, "content-type": "application/json" }, body }, ms, k), recheck)
+  // Validate after transport retries. An ambiguous acknowledgement cannot safely rerun a command.
+  if (!Number.isSafeInteger(reply?.exit_code) || typeof reply?.stdout !== "string" || typeof reply?.stderr !== "string")
+    throw new Error("Agent 37 returned an incomplete command result.")
+  return reply
 }
 
 /** Agent 37 cuts what a command says above 512 KB. More than this is left in a file there and fetched in parts. */

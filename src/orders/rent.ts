@@ -1,8 +1,17 @@
 /** Orders of the page: rent. */
+import * as v from "valibot"
 import type { Orders } from "../orders.ts"
-import { controlRental, endAll, go, stopAll } from "../elastic.ts"
+import { controlRental, endAll, go, retireRental, stopAll } from "../elastic.ts"
 import { dropRentKey, setRent, setRentKey, setRentOf } from "../rent-orders.ts"
-import { id, no, parse, vMatch, vOne } from "../asked.ts"
+import { id, no, parse, SERVER, vInt, vMatch, vOne } from "../asked.ts"
+
+const WHICH = "Name exactly one machine by its id, instance and made. Nothing was ended."
+/** All three or nothing. Unknown fields are refused, so a misspelled one never changes the request. */
+const vRetire = v.strictObject({
+  id: vMatch(SERVER, WHICH),
+  instance: vMatch(/^[\w.:-]{1,200}$/, WHICH),
+  made: vInt(1, Number.MAX_SAFE_INTEGER, WHICH),
+}, WHICH)
 
 export const orders = {
   rent: setRent,
@@ -23,5 +32,14 @@ export const orders = {
   "rent.stop": async () => { await stopAll() },
   "rent.go": () => { go() },
   // Saving the work of each takes a while, so nobody is kept waiting for the answer.
-  "rent.end": () => { void endAll().catch(e => console.error("Agent 37:", e instanceof Error ? e.message : "ending failed")) },
+  // It is for all of them, so it takes no field: a request that names something meant one machine.
+  "rent.end": x => {
+    if (Object.keys(x).length) no("This order ends every machine and takes no fields. Nothing was ended.")
+    void endAll().catch(e => console.error("Agent 37:", e instanceof Error ? e.message : "ending failed"))
+  },
+  // Its own name, not a field of rent.end: an Ichor without it refuses the order instead of ending every machine.
+  "rent.retire": async (x, me) => {
+    if (!me?.owner || me.trying) no("Only the operator can end a machine.")
+    await retireRental(parse(vRetire, x, WHICH))
+  },
 } satisfies Orders

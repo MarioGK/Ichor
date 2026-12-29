@@ -62,7 +62,7 @@ export const MOMENT_FACTS: Record<MomentName, MomentFact> = {
 }
 
 export const MOVE_FACTS: Record<MoveFeel, { label: string; tells: string }> = {
-  press: { label: "Press", tells: "A button gives way when pressed" },
+  press: { label: "Press", tells: "A button dims briefly when pressed" },
   switch: { label: "Switch", tells: "The underline slides to the new page, tab or filter" },
   open: { label: "Open", tells: "A panel, menu or choice opens" },
   close: { label: "Close", tells: "A panel, menu or choice closes" },

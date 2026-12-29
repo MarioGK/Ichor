@@ -151,6 +151,7 @@ The [Plan first review acknowledgement](capabilities.md#order.brainstorm.reviewe
 | `rent.key` | owner |  |  |
 | `rent.key.gone` | owner |  |  |
 | `rent.of` | owner |  |  |
+| `rent.retire` | owner |  |  |
 | `rent.sleep` | owner |  |  |
 | `rent.stop` | owner |  |  |
 | `rent.wake` | owner |  |  |

@@ -1,5 +1,6 @@
 /** The documents of the server, live. */
 import { createStore } from "zustand"
+import { privateAdmin } from "./private-admin.ts"
 import type { WatchView } from "../quest-watch.ts"
 import { activeAnswer } from "./answer-session.ts"
 import { answerView } from "./answer-view.ts"
@@ -820,13 +821,5 @@ export function confirmQuestRetryChange(
 }
 
 // Keep the private sheet and its receipt adapter out of the initial page.
-export const subscribeAdmin: import("./game/admin-model.ts").AdminSubscribe = (listener, scope) => {
-  let gone = false, off: (() => void) | undefined
-  void import("./admin-channel.ts").then(channel => {
-    if (!gone) off = channel.subscribeAdmin(listener, scope)
-  })
-  return () => { gone = true; off?.() }
-}
-export const sendAdmin: import("./game/admin-model.ts").AdminSend = async action =>
-  (await import("./admin-channel.ts")).sendAdmin(action)
+export const { subscribeAdmin, sendAdmin } = privateAdmin(() => import("./admin-channel.ts"), onHello)
 export { subscribeAdminProgress, type AdminProgress } from "./admin-progress.ts"

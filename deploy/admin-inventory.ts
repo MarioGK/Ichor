@@ -278,6 +278,7 @@ control.server.gods protected-ui
 order.rent.wake protected-ui
 order.rent.go protected-ui
 order.rent.end protected-ui
+order.rent.retire protected-ui
 order.server.gone protected-ui
 order.people.unadd:project internal
 order.people.remove:project internal
