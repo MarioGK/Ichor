@@ -894,7 +894,8 @@ async function rest(id: string, how: "idle" | "force", patience = 120_000) {
   }
   if (!sameRental(sleeping)) return
   relay.revoke(s.rented.instance)
-  if (copies.length) recordCopies(s, copies)
+  // An accepted sleep request alone cannot release a retained checkout.
+  if (confirmed && copies.length) recordCopies(s, copies)
   if (confirmed && sleeping.rented.sleepCycle && !inUse(id)) await recordRepairSleep(sleeping)
 }
 

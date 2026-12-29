@@ -125,4 +125,43 @@ try {
         ((stop === "held" || stop === "lost") && active.wait?.key !== "workshop:candidate")) failed.push(stop)
   }
   assert.deepEqual(failed, [], "a matching lock restarted the scheduler or lost its owner")
+
+  // Q108 moved away from Husk while the original compiler could still be
+  // active. A lock on a former owned server can defer, but never prove, work.
+  const { sift } = await import("../../src/engine/together.ts")
+  const { sharedChecks } = await import("../../src/shared-checks.ts")
+  const digest = sharedChecks(p, [what], [main])![0]!.digest
+  const prior = { ...own, id: "husk", load: { ...own.load!, at: now } }
+  for (const mode of ["active", "wrong key", "stale", "changed", "not allowed", "owner", "receipt"]) {
+    const events = [{ what: "step", step: "test", server: prior.id, at: now - (mode === "stale" ? 3_600_000 : 60_000) }]
+    const ready = save("quest", { ...q, events, trying: { server: prior.id, commits: "1 " + commit, join } } as Kept) as Kept
+    const project = save("project", mode === "not allowed" ? { ...p, rule: "only", servers: [own.id] } : p)
+    const active = save("server", { ...own, load: { ...own.load!, at: now } })
+    save("server", prior)
+    const trace: string[] = []
+    byAgent.run = async (on, _script, vars) => {
+      if (vars.COMMIT) return { ok: true, out: `@commit-sha ${commit}\n@commit-tree ${tree}\n@base-sha ${main} ${main}\n@base-tree ${main} ${main}\n@prep-ok\n`, err: "" }
+      trace.push(on.id + "/" + (vars.READ_PROOF ? vars.READ_RELEASE : "launch"))
+      if (!vars.READ_PROOF) return { ok: true, out: "@busy\n", err: "@busy-reason job" }
+      if (mode === "changed") save("server", { ...prior, ssh: "changed.invalid" })
+      if (mode === "owner") save("quest", { ...read(), wait: { key: "owner:deployment", owner: true, cause: "owner", n: 1, at: now } })
+      if (mode === "receipt") {
+        const text = `Bryta start ${digest}\n== build exit 0, 1s\n  success\nBryta checks ${digest}: 0\n`
+        const out = `@receipt ${vars.READ_PROOF}.e0 ${Math.floor(now / 1000)}.000\n@cached 1\n@prov 3\n@commit ${commit}\n@tree ${tree}\n@code 0\n@late 0\n@ms 500\n@size ${text.length}\n@all ${Buffer.from(text).toString("base64")}\n@proof-done\n`
+        return { ok: true, out, err: "" }
+      }
+      return { ok: true, out: "@running " + vars.READ_PROOF + (mode === "wrong key" ? "0" : "") + "\n", err: "" }
+    }
+    await sift(project, active, [ready])
+    console.log("Prior owned worker", mode, trace, read().wait?.key)
+    assert.equal(read().provedCommit, undefined)
+    const expected = mode === "not allowed" || mode === "stale" ? [] : ["husk/lock"]
+    if (mode !== "active" && mode !== "owner") expected.push("own/launch")
+    assert.deepEqual(trace, expected)
+    if (mode === "active") {
+      assert.equal(read().trying?.server, prior.id)
+      assert.equal(read().wait?.key, "workshop:candidate")
+    }
+    if (mode === "owner") assert.equal(read().wait?.owner, true)
+  }
 } finally { Date.now = clock; rmSync(home, { recursive: true, force: true }) }

@@ -36,14 +36,23 @@ export function interruptedBuild(q: Kept, j: Joined, on?: Server) {
 }
 
 /** A detached check can still own a lock after the scheduler changes workers.
- * Only consider recent rentals from this uninterrupted submission. */
+ * Check recent workers from this uninterrupted submission. Owned workers
+ * can report active locks without displacing the four rental probes. */
 export function earlierBuilds(q: Kept, j: Joined, lookup: (id: string) => Server | undefined) {
   const earlier: { on: Server; started: number }[] = []
+  let owned = 0, rentals = 0
   for (const [id, started] of interruptedStarts(q, j, "latest") ?? []) {
     const on = lookup(id)
-    if (!on?.on || !on.rented || on.rented.project !== q.project || !attempt(on, started, q.project)) continue
+    if (!on?.on || !attempt(on, started, q.project)) continue
+    if (on.rented) {
+      if (on.rented.project !== q.project || rentals >= 4) continue
+      rentals++
+    } else {
+      if (owned >= 2) continue
+      owned++
+    }
     earlier.push({ on, started })
-    if (earlier.length === 4) break
+    if (owned === 2 && rentals === 4) break
   }
   return earlier
 }

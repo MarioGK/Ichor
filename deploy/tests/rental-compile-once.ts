@@ -8,7 +8,7 @@ import { dirname, join } from "node:path"
 import type { Kept } from "../../src/engine/kept.ts"
 import type { Project, Server } from "../../src/types.ts"
 
-const parts = ["finished", "restarted", "late"]
+const parts = ["finished", "restarted", "late", "handoff"]
 const only = process.argv.find(a => a.startsWith("--part="))?.slice(7)
 if (!only) {
   const codes = await Promise.all(parts.map(n => Bun.spawn([process.execPath, import.meta.path, `--part=${n}`], { stdout: "inherit", stderr: "inherit" }).exited))
@@ -66,6 +66,7 @@ echo "PASS $name: 12 checks passed."`)
   let stop = "", place = ""
   const launched: string[] = []
   byAgent.run = async (on, script, vars) => {
+    if (stop === "main" && vars.CHECKOUT === base && vars.ROLE === "now") return { ok: true, out: "@busy\n", err: "" }
     if (stop === "before" && vars.ROLE === "before") return { ok: true, out: "@busy\n", err: "" }
     if (vars.URL === url) vars.URL = bare
     // Only the clock is shortened. The timeout, its receipt and its file name are the worker's own.
@@ -86,7 +87,8 @@ echo "PASS $name: 12 checks passed."`)
     const tip = commit(id)
     git("push", "-q", "origin", id)
     save("task", { id: "task-" + id, quest: id, n: 1, title: id, brief: id, state: "done", role: "repair", after: [], tries: 1, base, commit: tip,
-      prove: [...(before ? [{ run: core, before: true, files: ["src/another"] }] : []), { run: build }] })
+      prove: [...(before ? [{ run: core, before: true, files: ["src/another"] }] : []), { run: build },
+        ...(n === 109 ? [{ run: core.replace("--sale-cancellation core", "--app loja") }] : [])] })
     place = id
     launched.length = 0
     writeFileSync(calls, "")
@@ -174,5 +176,54 @@ echo "PASS $name: 12 checks passed."`)
     const read = now.proofs?.[0]?.state === "none" && now.proofs[0].now?.late === true
     if (read !== (mode === "read back")) wrong.push(`${mode}: the saved result was ${read ? "used" : "not used"}`)
   }
+  if (only === "handoff") {
+    const { read } = await import("../../src/media.ts")
+    const { tasksOf } = await import("../../src/engine/kept.ts")
+    // Q109 reported seven errors. The old preview retained three short
+    // prefixes followed by just the last two complete source diagnostics.
+    const many = Array.from({ length: 7 }, (_, i) =>
+      `src/A.cs(${i + 1},25): error ${i < 3 ? "CS0411" : "CA1859"}: ${"long diagnostic ".repeat(27)}[src/App.csproj]`)
+    const repeated = `${many.join("\n")}\nBuild FAILED.\n${many.join("\n")}\n    0 Warning(s)\n    7 Error(s)\n`
+    for (const c of [
+      { n: 108, label: "Q108, same rented worker, old side unavailable", retry: "before", output: broken(error) },
+      { n: 109, label: "Q109, seven errors during main wait", retry: "main", output: repeated },
+      { n: 114, label: "Q114, single compiler and two diagnostics", retry: "before", output:
+        `${many.slice(0, 2).join("\n")}\nBuild FAILED.\n${many.slice(0, 2).join("\n")}\n    0 Warning(s)\n    2 Error(s)\n` },
+    ]) {
+      measured(own, { freeGb: 3 })
+      const on = measured(rental)
+      const q = quest(c.n, { "src/broken": c.output })
+      stop = c.retry
+      await sift(p, on, [q])
+      const blocked = structuredClone(fresh(q))
+      assert.equal(blocked.state, "judging")
+      assert.equal(blocked.provedCommit, undefined)
+      const receipt = blocked.sharedProgress?.find(pr => pr.index === 0)
+      const body = receipt?.run.out ? await read(receipt.run.out) : undefined
+      const log = body && new TextDecoder().decode(body.bytes)
+      console.log(c.label, "before restart", launched, "failure retained", !!receipt?.failure, "wait", blocked.wait?.key)
+      if (!receipt?.failure) wrong.push(c.label + ": failed candidate dropped during hold")
+      if (c.n === 109 && !many.every(line => log?.includes(line))) wrong.push(c.label + ": incomplete diagnostic list")
+      // Simulate a controller reload with no worker cache. A completed
+      // comparison is allowed to survive on its own original receipt.
+      save("quest", JSON.parse(JSON.stringify(blocked)))
+      place += "-next"
+      stop = ""
+      const before = launched.length
+      const began = performance.now()
+      await sift(p, measured(rental), [fresh(q)])
+      const now = fresh(q)
+      const countNow = count(`now BUILD ${q.commit}`)
+      const repairs = tasksOf(now).filter(t => t.role === "repair" && t.state === "waiting")
+      console.log(JSON.stringify({ quest: c.n, afterRestart: launched.slice(before), candidateBuilds: countNow,
+        state: now.state, repairs: repairs.length, ms: Math.round(performance.now() - began) }))
+      assert.equal(repairs.length, 1)
+      if (countNow !== 1) wrong.push(c.label + ": compiled " + countNow + " times")
+      red(c.label, now)
+      assert.equal(launched.filter(l => l === "before").length, 1)
+      assert.equal(launched.filter(l => l === "rental/main").length, 1)
+    }
+  }
+
   assert.deepEqual(wrong, [])
 } finally { rmSync(home, { recursive: true, force: true }) }

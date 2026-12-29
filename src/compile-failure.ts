@@ -59,6 +59,26 @@ source_diagnostics() {
     [ -f "$wt/$path" ] && [ ! -L "$wt/$path" ] &&
       git -C "$wt" --literal-pathspecs ls-files --error-unmatch -- "$path" >/dev/null 2>&1 || return 1
   done <<<"$errors"
+  # The shared command keeps only three short previews and a tail. Preserve
+  # every complete tracked diagnostic before the summary without removing a
+  # single original line. This does not change the command or execution key.
+  LC_ALL=C sort -u <<<"$errors" > "$hf" || return 1
+  awk -v total="$total" '
+    NR == FNR { error[++n] = "  " $0; next }
+    /^== / { build = /^== build exit 1, / }
+    build && /^[[:space:]]+(Build failed with )?[0-9]+ [Ee]rror\\(s\\)/ {
+      if (++summaries != 1 || n != total) exit 1
+      for (i = 1; i <= n; i++) if (!(error[i] in seen)) print error[i]
+    }
+    build { seen[$0] = 1 }
+    { print }
+    END { if (summaries != 1) exit 1 }
+  ' "$hf" "$out" > "$tf" || return 1
+  local length
+  length=$(wc -c <"$tf") || return 1
+  [ "$length" -le 8000 ] || return 1
+  mv "$tf" "$out" || return 1
+  sz=$length
 }
 source_pattern='${SOURCE.source}'
 observed=

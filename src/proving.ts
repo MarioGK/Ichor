@@ -1308,11 +1308,14 @@ async function executeRun(
       const until = started + (spec.limitSec + 300) * 1000
       const valid = () => guard.current() && Date.now() >= started && Date.now() < until && assignedBuild(p, on)
       if ((!release && on.id === server.id) || !valid()) return
+      // A former owned worker can still own this command's lock. A lock
+      // probe cannot grant proof, even if the worker returns a receipt.
+      const lockOnly = !release && !on.rented
       const receipt = await run(on, readBuildReceipt, {
         READ_PROOF: spec.key, ROLE: spec.role, SAME_ATTEMPT: "0", LOCK_LIFETIME: String(spec.limitSec + 300),
-        ...(release?.source && { READ_RELEASE: release.source.id ?? "lock" }),
+        ...(lockOnly ? { READ_RELEASE: "lock" } : release?.source && { READ_RELEASE: release.source.id ?? "lock" }),
       }, "", Math.max(1, Math.min(25_000, until - Date.now())), () => { if (!valid()) throw new Error(WAIT_SHOP) }).catch(() => undefined)
-      if (receipt?.ok && !receipt.lost) return { on, receipt, valid }
+      if (receipt?.ok && !receipt.lost) return { on, receipt, valid, lockOnly }
     }))
     if (!guard.current()) return { wait: WAIT_SHOP, cause: "room" }
     for (const reply of replies) {
@@ -1321,7 +1324,7 @@ async function executeRun(
       return busyProof(reply.on.id, "@busy-reason candidate")
     }
     for (const reply of replies) {
-      if (!reply?.valid() || (release && !release.source?.id) || !buildReceiptMatches(reply.receipt.out, spec)) continue
+      if (!reply?.valid() || reply.lockOnly || (release && !release.source?.id) || !buildReceiptMatches(reply.receipt.out, spec)) continue
       const result = await parseAnswer(reply.on, p, spec, reply.receipt)
       if (!guard.current()) return { wait: WAIT_SHOP, cause: "room" }
       if (release && "run" in result && result.run.last !== (spec.role === "before"

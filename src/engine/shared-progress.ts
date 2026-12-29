@@ -88,7 +88,18 @@ export async function sharedProgress(units: SharedRun[], j: Candidate, logOf: (r
   }
   const sourceFailure = origin && {
     certain,
-    record: (run: ProofRun, log: string) => { observed.set(run, log) },
+    record: (run: ProofRun, log: string) => {
+      observed.set(run, log)
+      // A rental normally publishes a failed run only after the other side
+      // finishes. Keep a verified compiler failure before that side can wait
+      // or the controller can restart. This never publishes a verdict.
+      const unit = units[0], codes = unit && complete(unit, run, j)
+      const failure = unit && codes && compileFailure(unit, run, codes, log, origin(run.server))
+      if (!failure || kept.get(0)?.run.out === run.out) return
+      kept.set(0, { index: 0, run, failure })
+      prior = undefined
+      save()
+    },
     previous: () => prior?.(),
   }
   return { proofs, onUpdate, sourceFailure }
