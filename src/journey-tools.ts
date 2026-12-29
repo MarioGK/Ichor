@@ -24,11 +24,15 @@ export const journeyTools = `if [ "\${ICHOR_JOURNEY:-}" = 1 ]; then
       return
     done
   }
-  journey_browsers="\${PLAYWRIGHT_BROWSERS_PATH:-/opt/browsers}"
+  # elastic.ts may have repaired a read-only image in the worker's cache. HOME is
+  # still the real one here. The proof's PLAYWRIGHT_BROWSERS_PATH may only be in keep.
+  journey_chromium=()
+  for cache in "\${PLAYWRIGHT_BROWSERS_PATH:-/opt/browsers}" "$HOME/.cache/ms-playwright"; do
+    journey_chromium+=("$cache"/chromium_headless_shell-*/chrome*/*headless?shell "$cache"/chromium-*/chrome-linux*/chrome)
+  done
   journey_tool BRYTA_CHROMIUM Bryta__Aspire__Chromium chromium \\
     /usr/bin/google-chrome-stable /usr/bin/google-chrome \\
-    "$journey_browsers"/chromium_headless_shell-*/chrome*/*headless?shell \\
-    "$journey_browsers"/chromium-*/chrome-linux*/chrome \\
+    "\${journey_chromium[@]}" \\
     /nix/store/*-chromium-[0-9]*/bin/chromium
   journey_tool BRYTA_XVFB Bryta__Aspire__Xvfb Xvfb /nix/store/*-xvfb-[0-9]*/bin/Xvfb
 fi`
