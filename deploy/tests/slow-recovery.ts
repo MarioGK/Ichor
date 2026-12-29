@@ -184,6 +184,7 @@ if (process.env.ICHOR_SLOW_PHASE === "before") {
     for (const id of ["stop", "check"]) decide(id, repair)
     // The worker answers the look, and nothing afterwards.
     const answers = byAgent.run
+    assert.ok(answers, "the fake worker must be installed before simulating a timeout")
     const shows: Record<string, number> = { "thread-stop": 0, "thread-check": 0 }
     byAgent.run = async (s, script, env, ...rest) => {
       const id = env.ID!

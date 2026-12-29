@@ -4,6 +4,7 @@
  */
 import assert from "node:assert/strict"
 import { spyOn } from "bun:test"
+import type { Kept } from "../../src/engine/kept.ts"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -30,6 +31,8 @@ try {
   const { writeQuest } = await import("../../src/engine/record.ts")
   const { BALANCED } = await import("../../src/model-sets.ts")
   const { save, remove, all, get } = store
+  const saveKept = (quest: Kept): Kept => save("quest", quest)
+  const readKept = (id: string): Kept | undefined => get("quest", id)
 
   shopMod.began.from = Date.now() - 120_000
 
@@ -137,7 +140,7 @@ try {
     {
       const p = setupOneShop()
       const now = Date.now()
-      const q1 = save("quest", { id: "q1", n: 1, project: p.id, title: "Q1", goal: "g1", state: "pushing", round: 1, at: now - 10_000, commit: COMMIT_A, passed: COMMIT_A })
+      const q1 = saveKept({ id: "q1", n: 1, project: p.id, title: "Q1", goal: "g1", state: "pushing", round: 1, at: now - 10_000, commit: COMMIT_A, passed: COMMIT_A })
       save("task", { id: "t1", quest: "q1", n: 1, title: "T1", brief: "b", role: "builder", after: [], state: "done", tries: 1, prove: [{ run: "echo 1" }] })
       save("quest", { id: "q2", n: 2, project: p.id, title: "Q2", goal: "g2", state: "judging", round: 1, at: now - 5_000, commit: COMMIT_B })
       save("task", { id: "t2", quest: "q2", n: 1, title: "T2", brief: "b", role: "builder", after: [], state: "done", tries: 1, prove: [{ run: "echo 2" }] })
@@ -156,7 +159,7 @@ try {
       })
       try {
         await withTickLoop(async () => {
-          const landing = landMod.testLanding(p, [q1 as any], joined, () => true).then(res => { q1ReleasedAt = Date.now(); return res })
+          const landing = landMod.testLanding(p, [q1], joined, () => true).then(res => { q1ReleasedAt = Date.now(); return res })
           await Bun.sleep(5)
           together.testTick(p)
           assert.equal(await landing, false)
@@ -188,7 +191,7 @@ try {
         await expectQuiet(() => quests.rerunQuestIfBusy("q-unbegun"), "rerunQuestIfBusy must stay quiet when idle")
         await Bun.sleep(20)
         assert.equal(gitCalls, 0, "rerunQuestIfBusy must not run an idle quest")
-        assert.equal(get("quest", "q-unbegun")?.began, undefined, "rerunQuestIfBusy must not admit an unbegun quest")
+        assert.equal(readKept("q-unbegun")?.began, undefined, "rerunQuestIfBusy must not admit an unbegun quest")
       } finally {
         gitSpy.mockRestore()
       }
@@ -220,7 +223,7 @@ try {
           quests.wakeQuest("q1")
           for (let j = 0; j < 200 && !releaseBusy; j++) await Bun.sleep(5)
           assert.ok(releaseBusy, "judging did not enter git")
-          writeQuest(get("quest", "q1") as any, { commit: COMMIT_A, provedCommit: COMMIT_A })
+          writeQuest(readKept("q1")!, { commit: COMMIT_A, provedCommit: COMMIT_A })
           quests.rerunQuestIfBusy("q1")
           await Bun.sleep(60)
           releaseBusy()
@@ -239,7 +242,7 @@ try {
     {
       const p = setupOneShop()
       const now = Date.now()
-      save("quest", { id: "q1", n: 1, project: p.id, title: "Q1", goal: "g1", state: "pushing", round: 1, at: now - 10_000, commit: COMMIT_A, passed: COMMIT_A })
+      saveKept({ id: "q1", n: 1, project: p.id, title: "Q1", goal: "g1", state: "pushing", round: 1, at: now - 10_000, commit: COMMIT_A, passed: COMMIT_A })
       let q1EndedAt = 0
       let q2LandStartedAt = 0
       let q2Calls = 0
@@ -260,8 +263,8 @@ try {
         await withTickLoop(async () => {
           landMod.landTick(p)
           await Bun.sleep(20)
-          const q2 = save("quest", { id: "q2", n: 2, project: p.id, title: "Q2", goal: "g2", state: "judging", round: 1, at: now - 5_000, commit: COMMIT_B, passed: COMMIT_B })
-          writeQuest(q2 as any, { state: "pushing" })
+          const q2 = saveKept({ id: "q2", n: 2, project: p.id, title: "Q2", goal: "g2", state: "judging", round: 1, at: now - 5_000, commit: COMMIT_B, passed: COMMIT_B })
+          writeQuest(q2, { state: "pushing" })
           save("quest", { ...get("quest", "q1")!, state: "paused", before: "pushing" })
           await Bun.sleep(40)
           for (const end = Date.now() + 2_000; Date.now() < end && !q2LandStartedAt;) await Bun.sleep(5)
@@ -278,7 +281,7 @@ try {
     {
       const p = setupOneShop()
       const now = Date.now()
-      save("quest", { id: "q1", n: 1, project: p.id, title: "Q1", goal: "g1", state: "pushing", round: 1, at: now - 10_000, commit: COMMIT_A, passed: COMMIT_A })
+      saveKept({ id: "q1", n: 1, project: p.id, title: "Q1", goal: "g1", state: "pushing", round: 1, at: now - 10_000, commit: COMMIT_A, passed: COMMIT_A })
       const gitSpy = spyOn(gitMod, "git").mockImplementation(async () => {
         await Bun.sleep(40)
         throw new Error("simulated land failure")
@@ -286,7 +289,7 @@ try {
       try {
         landMod.landTick(p)
         await Bun.sleep(10)
-        save("quest", { id: "q2", n: 2, project: p.id, title: "Q2", goal: "g2", state: "pushing", round: 1, at: now - 5_000, commit: COMMIT_B, passed: COMMIT_B })
+        saveKept({ id: "q2", n: 2, project: p.id, title: "Q2", goal: "g2", state: "pushing", round: 1, at: now - 5_000, commit: COMMIT_B, passed: COMMIT_B })
         landMod.landTick(p) // arms landRerun while Q1 is busy
         await expectQuiet(() => {}, "failed land(p) must not trigger immediate rerun loop")
       } finally {
