@@ -1,7 +1,7 @@
 /** Step 3: finished quests are joined, compiled and tested once, and each fault goes to whom it belongs. */
 import { available, checkpoints, currentGroup, discoverGroup, prepareEvidence, replaceCompiler, requirements, stillWaiting, type Prepared, type Refresh } from "./review-checkpoint.ts"
 import { releaseDate } from "./release-order.ts"
-import { keepProgress } from "./proof-progress.ts"
+import { keepProgress, keepReleaseProgress, releaseEvidence } from "./proof-progress.ts"
 import { proofBatches } from "./proof-batches.ts"
 import { proveAcross } from "./proof-workers.ts"
 import { usable } from "../startup-memory.ts"
@@ -239,6 +239,7 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
       const progress = all_.get(id)!.map(pr => {
         const index = where[plan.runIds.indexOf(pr.id)]
         if (typeof index !== "number" || revised.has(id) || pr.what.run === freshRun) return pr
+        if (native?.timed(pr.what)) return freshChecks.has(index) ? pr : keepReleaseProgress(pr, current.proofs, j, bases[index], native)
         return keepProgress(pr, current.proofs?.find(old => old.id === pr.id), j, bases[index])
       })
       save("quest", { ...current, proofs: progress } as Kept)
@@ -247,21 +248,32 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
   const fullMinutes = angelProofMinutes(group, landing)
   const retry = !landing && group.length === 1 ? group[0]?.mainProofRetry : undefined
   const freshRun = retry?.commit === j.head ? retry.run : undefined
-  show()
   const freshChecks = new Set(plans.flatMap(({ id, where }) => revised.has(id) ? where.filter((i): i is number => typeof i === "number") : []))
   if (native) {
     for (const w of wants) if (w.run && native.timed(w)) fullMinutes.add(w.run)
-    if (!quests.every(q => native.valid(q.proofs, j))) {
+    const ready = await releaseEvidence(p.id, native, quests, j)
+    if (typeof ready !== "boolean") return ready
+    if (!ready) {
       for (const [i, what] of wants.entries()) if (native.key(what)) freshChecks.add(i)
     }
   }
+  show()
   const request = { resumed: quests, freshChecks, freshRun, quest: group[0]!.id, ...(repo && { repo }), commit: j.head,
     wants, bases, first, previous: quests.flatMap(q => q.proofs ?? []), ...(on && { on }),
     ...(!native && (!on || (!merged && group.every(q => q.small))) && { light: true }),
     most: TEST_MOST.seconds, fullMinutes, ...(j.main && { main: j.main, news }), onUpdate: show }
   // Before the Angel only what was asked for runs. Landing has its own release check.
   const sharing = landing ? undefined : sharedChecks(repo ?? p, wants, bases)
-  const planned = () => sharing ? proveShared(p, request, sharing, j, landWaits.size > 0 && !freeForTest(p))
+  const firstQuest = group[0]!
+  const checkpoint = sharing && !repo ? {
+    previous: fresh(firstQuest)?.sharedProgress,
+    save: (receipts?: Kept["sharedProgress"]) => {
+      const q = fresh(firstQuest)
+      if (!q || !group.every(live) || (!q.sharedProgress && !receipts?.length)) return
+      save("quest", { ...q, sharedProgress: receipts?.length ? receipts : undefined } as Kept)
+    },
+  } : undefined
+  const planned = () => sharing ? proveShared(p, request, sharing, j, landWaits.size > 0 && !freeForTest(p), checkpoint)
     : proveAcross(p, request, landWaits.size > 0 && !freeForTest(p))
   // Both paths use isolated checkouts of this exact commit and the same
   // bounded command queue. Keep the workshop until both have settled.

@@ -85,6 +85,8 @@ export type Kept = Quest & {
   resetBranch?: boolean
   /** Joined commit for which quest.proofs already passed, avoiding repeated joins and proof runs. */
   provedCommit?: string
+  /** Raw shared check receipts while the rest of this candidate waits. */
+  sharedProgress?: import("./shared-progress.ts").SharedProgress
   reviewCheckpoint?: import("./review-checkpoint.ts").ReviewCheckpoint
   /** One fresh comparison per candidate after a missing remote main ref. */
   mainProofRetry?: { commit: string; run: string }
