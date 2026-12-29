@@ -7,7 +7,7 @@
       "dependencies": {
         "@modelcontextprotocol/sdk": "1.32.3",
         "@pierre/diffs": "1.7.3",
-        "@terrascale/sdk": "./vendor/terrascale-sdk-847dd9fb29210f93.tgz",
+        "@terrascale/sdk": "./vendor/terrascale-sdk-2a7f396f8e03f8df.tgz",
         "ajv": "8.21.0",
         "fast-xml-parser": "^5.12.2",
         "fflate": "^0.8.4",
@@ -90,7 +90,7 @@
 
     "@shikijs/vscode-textmate": ["@shikijs/vscode-textmate@10.1.0", "", {}, "sha512-cVBuhDQjBZaNMTwBquYfPydrUP+E3hE6oYGasx8h6ZrODIM7/r+gxLDXdd66oszbrggZHEntdE6j+5gYIVyMWQ=="],
 
-    "@terrascale/sdk": ["@terrascale/sdk@./vendor/terrascale-sdk-847dd9fb29210f93.tgz", { "peerDependencies": { "react": ">=18" }, "optionalPeers": ["react"] }, "sha512-9UMcvTgceQG1AmGX0M5EYyH+0zy7kwrTQYD87zKJhAa6qooLI3eWPL7Y/Rai/LqRDMaxvPp2QKvEY0PZNYhxLQ=="],
+    "@terrascale/sdk": ["terrascale@./vendor/terrascale-sdk-2a7f396f8e03f8df.tgz", { "peerDependencies": { "react": ">=18" }, "optionalPeers": ["react"] }, "sha512-eiRzGpNKGp5xiMrzxL8JU00m1l3QIpgAwPMJo2GnCQu1eIFkEtrjrTIzTsaRASQO2ZJXOQqjwrGUNwy3JAS9yA=="],
 
     "@tokenizer/inflate": ["@tokenizer/inflate@0.6.1", "", { "dependencies": { "debug": "^4.4.3", "strtok3": "^10.8.0", "token-types": "^6.2.0" } }, "sha512-EuqSyHdOXN61cc5/rsW6uUn1TJZJGZr56jlkUbsLwVJ6uHgvwQyFkYfOCf+zzPFAYjftPk1WeJnEhpLVvzbm1A=="],
 
