@@ -434,6 +434,8 @@ export function useTouchHold({
   const openedAt = useRef(0)
   const lastTouchEndAt = useRef(0)
   const openedScrollTop = useRef(0)
+  const openedItem = useRef<HTMLElement | null>(null)
+  const openedItemTop = useRef(0)
   const awaitingRelease = useRef(false)
   const heldQuote = useRef(false)
   const suppressGestureClickUntil = useRef(0)
@@ -456,6 +458,8 @@ export function useTouchHold({
 
     type Pending = {
       key: string
+      item: HTMLElement
+      itemTop: number
       x: number
       y: number
       source: "touch" | "pointer"
@@ -482,12 +486,14 @@ export function useTouchHold({
       if (isExcludedTarget(target)) return
       const item = (target as Element).closest<HTMLElement>(".gchat-item[data-item], .item[data-item]")
       const key = item?.dataset.item
-      if (!key) return
+      if (!item || !key) return
       cancelPending()
       const isPicture = isPictureTarget(target)
       const isQuote = isReplyQuoteTarget(target)
       const entry: Pending = {
         key,
+        item,
+        itemTop: item.getBoundingClientRect().top,
         x,
         y,
         source,
@@ -498,6 +504,8 @@ export function useTouchHold({
           entry.triggered = true
           openedAt.current = Date.now()
           openedScrollTop.current = scroll.scrollTop
+          openedItem.current = entry.item
+          openedItemTop.current = entry.item.getBoundingClientRect().top
           awaitingRelease.current = true
           heldQuote.current = isQuote
           setHeldKey(entry.key)
@@ -587,12 +595,23 @@ export function useTouchHold({
     }
 
     const onScroll = () => {
-      cancelPending()
+      if (pending) {
+        // Ignore anchored prepends (e.g. deferred opening rows) that keep the pressed item still on screen.
+        const moved = !pending.item.isConnected || Math.abs(pending.item.getBoundingClientRect().top - pending.itemTop) > MOVE_PX
+        if (moved) cancelPending()
+      }
       if (awaitingRelease.current || Date.now() - openedAt.current < 250) {
         openedScrollTop.current = scroll.scrollTop
+        if (openedItem.current?.isConnected) openedItemTop.current = openedItem.current.getBoundingClientRect().top
         return
       }
-      setHeldKey(prev => (prev && Math.abs(scroll.scrollTop - openedScrollTop.current) > 2 ? undefined : prev))
+      setHeldKey(prev => {
+        if (!prev) return prev
+        const moved = openedItem.current?.isConnected
+          ? Math.abs(openedItem.current.getBoundingClientRect().top - openedItemTop.current) > 2
+          : Math.abs(scroll.scrollTop - openedScrollTop.current) > 2
+        return moved ? undefined : prev
+      })
     }
 
     stream.addEventListener("touchstart", onTouchStart, { passive: true })

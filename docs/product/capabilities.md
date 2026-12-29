@@ -2044,7 +2044,7 @@ Rank this project in your private Inbox across devices.
 
 - **Where** `#` · personal · member
 - **Choices** No fixed list
-- **Effect** Open your latest unanswered plan in All Gods. If the shortcut is missing, check Saved plans. Opening a plan never starts quests.
+- **Effect** Open your unfinished plans from All Gods, the Gods menu or a participating chat. Saved plans also shows started work. Only Start launches quests.
 - **Risk** read · **Reversibility** none · **Policy eligible** no
 - **Sources** `order.brainstorm:resume`, `control.plan.resume`
 

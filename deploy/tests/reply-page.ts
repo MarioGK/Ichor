@@ -473,6 +473,7 @@ try {
   await ownerPage.waitFor(`document.querySelector(".mn-scroll .mn-row")`, "owner app ready")
   await ownerPage.eval(`location.hash = "#w/lantern/chat"`)
   await ownerPage.waitFor(`document.querySelectorAll(".gchat-item[data-item]").length >= 6`, "lantern stream rendered")
+  await ownerPage.waitFor(`!document.querySelector(".app > main")?.getAnimations({ subtree: true }).some(a => a.id === "ichor-view-content")`, "lantern slide settled")
   await installClipboardSpy(ownerPage)
 
   // --- A. Desktop 1440px: 0 buttons at rest, hover on every item kind (own, god, state line, quest card) without shift/overlap/clip ---
@@ -799,6 +800,7 @@ try {
       await ownerPage.setViewport({ width, height: 800, mobile: true, theme })
       await ownerPage.eval(`location.hash = "#w/lantern/chat"`)
       await ownerPage.waitFor(`document.querySelector('.gchat-item[data-msg="m-god-1"]')`, `lantern phone ${width}px`)
+      await ownerPage.waitFor(`!document.querySelector(".app > main")?.getAnimations({ subtree: true }).some(a => a.id === "ichor-view-content")`, `lantern phone slide settled ${width}px`)
       await Bun.sleep(80)
 
       // No sideways scrolling
@@ -1145,6 +1147,7 @@ try {
     await ownerPage.setViewport({ width: 390, height: 800, mobile: true, theme: "dark" })
     await ownerPage.eval(`location.hash = "#w/deep/chat"`)
     await ownerPage.waitFor(`document.querySelector('.gchat-item[data-msg="m-deep-reply-loaded"] .reply-quote-btn')`, "phone 390px Deep Archive")
+    await ownerPage.waitFor(`!document.querySelector(".app > main")?.getAnimations({ subtree: true }).some(a => a.id === "ichor-view-content") && document.querySelectorAll('.gchat-item[data-item]').length > 24`, "phone 390px Deep Archive settled")
     await Bun.sleep(80)
     await ownerPage.eval(`document.querySelector('.gchat-item[data-msg="m-deep-reply-loaded"] .reply-quote-btn').scrollIntoView({ block: "center" })`)
     await Bun.sleep(100)

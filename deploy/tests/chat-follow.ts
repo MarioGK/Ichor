@@ -388,8 +388,9 @@ async function runUnreadWidth(browser: ChromiumBrowser | WebKitBrowser, width: n
   try {
     console.log(page.engine, width, "checkUnreadVisible")
     const height = width === 360 ? 640 : width === 390 ? 844 : 900
-    const mobile = width < 600
-    await page.setViewport(width, height, "dark", false, mobile)
+    // The unread check combines mouse and touch at every width. Changing
+    // WebKit's fixed-layout mode mid-gesture can collapse 100dvh to zero.
+    await page.setViewport(width, height, "dark", false, true)
     await page.navigate(feed.url)
     await page.waitFor(readyFor("m318"), "long chat with two unread entries and composer", 60_000)
     assert.equal(await page.eval("innerWidth"), width)

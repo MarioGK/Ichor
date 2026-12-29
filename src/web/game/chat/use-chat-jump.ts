@@ -426,8 +426,8 @@ export function useChatJump(opts: {
           }
           return
         }
-        if (attempt === 0) {
-          requestAnimationFrame(() => tryHighlight(1))
+        if (attempt < 4) {
+          requestAnimationFrame(() => tryHighlight(attempt + 1))
         } else {
           req.resolve("gone")
         }

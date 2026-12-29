@@ -36,8 +36,8 @@
   gap: var(--space-2);
   min-height: 54px;
   padding: calc(var(--space-1) + env(safe-area-inset-top)) var(--space-2) var(--space-1);
-  background: var(--plate-2);
-  border-bottom: 1px solid var(--seam-2);
+  background: var(--plate);
+  border-bottom: 1px solid var(--seam);
   position: relative;
   z-index: 4;
   min-width: 0;
@@ -96,16 +96,17 @@
   border-radius: var(--round);
   border: 0;
   background: transparent;
-  color: var(--silver);
-  font: 600 var(--size-2)/1 var(--font-body);
+  color: var(--text-2);
+  font: 550 var(--size-2)/1 var(--font-body);
   cursor: pointer;
   white-space: nowrap;
   flex: none;
-  transition: transform var(--move-fast);
+  transition: color var(--move-fast), background var(--move-fast), transform var(--move-fast);
 }
 
 .gchat-icon-btn:hover {
   color: var(--text);
+  background: var(--plate-2);
 }
 
 :root:not([data-effects="none"]) .gchat-icon-btn:active {
@@ -194,7 +195,7 @@
 .gchat-head-title {
   font-family: var(--pixel, var(--font-head));
   font-size: var(--size-4);
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: normal;
   line-height: 1.2;
   overflow: hidden;
@@ -263,7 +264,7 @@
   min-height: var(--tap);
   padding: 2px var(--space-2);
   border: 0;
-  border-left: 1px solid var(--seam-2);
+  border-left: 1px solid var(--seam);
   background: transparent;
   color: var(--text);
   font-size: var(--size-1);
@@ -271,11 +272,11 @@
   font-variant-numeric: tabular-nums;
   cursor: pointer;
   white-space: nowrap;
-  transition: transform var(--move-fast);
+  transition: background var(--move-fast), transform var(--move-fast);
 }
 
 .gchat-hud-chip:hover {
-  background: var(--raise);
+  background: var(--plate-2);
 }
 
 .gchat-hud-chip:focus-visible {
@@ -285,14 +286,14 @@
 
 .gchat-hud-chip-k {
   font-size: var(--size-1);
-  font-weight: 700;
-  letter-spacing: 0.05em;
+  font-weight: 550;
+  letter-spacing: 0.03em;
   text-transform: uppercase;
   color: var(--dim);
 }
 
 .gchat-hud-chip-v {
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .gchat-hud-chip[data-mono="true"] .gchat-hud-chip-v {
@@ -619,7 +620,7 @@
   width: 100%;
   min-height: 100%;
   margin: 0 auto;
-  padding: var(--space-3) var(--space-4) var(--space-3);
+  padding: var(--space-4) var(--space-4) var(--space-4);
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
@@ -628,18 +629,26 @@
 .gchat-item {
   display: flex;
   flex-direction: column;
-  margin-top: var(--space-2);
+  margin-top: var(--space-3);
   min-width: 0;
   /* Not content-visibility: drawing rows while one scrolls was much slower than having them ready (156 rows, 4x slower CPU). */
   contain: layout style;
 }
 
 .gchat-item-msg {
-  margin-top: var(--space-2);
+  margin-top: var(--space-4);
 }
 
 .gchat-item-follows {
   margin-top: var(--space-1);
+}
+
+.gchat-day + .gchat-item {
+  margin-top: var(--space-2);
+}
+
+.gchat-stream > .gchat-item:first-child {
+  margin-top: 0;
 }
 
 .gchat-item[data-flash="true"] {
@@ -659,14 +668,14 @@
 .gchat-day {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  margin: var(--space-2) 0 var(--space-1);
+  gap: var(--space-3);
+  margin: var(--space-4) 0 var(--space-2);
   font-family: var(--pixel, var(--font-head));
   align-self: stretch;
   color: var(--dim);
   font-size: var(--size-1);
-  font-weight: 700;
-  letter-spacing: 0.08em;
+  font-weight: 500;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   font-variant-numeric: tabular-nums;
 }
@@ -683,24 +692,25 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  padding: 1px var(--space-2);
+  padding: 0 var(--space-1);
   white-space: nowrap;
 }
 
 .gchat-day-diamond {
-  width: 5px;
-  height: 5px;
-  background: var(--silver);
+  width: 4px;
+  height: 4px;
+  background: var(--seam-2);
   transform: rotate(45deg);
   flex: none;
 }
 
 /* ==========================================================================
-   6. MESSAGE — Conversational plates, smart wish fold, gold asks, outcome signs
+   6. MESSAGE — Open OLED God prose, right-aligned neutral charcoal user rows,
+      warm gold strictly for owner actions, zero redundant box chrome
    ========================================================================== */
 
 .gchat-msg {
-  width: min(100%, 740px);
+  width: min(100%, 720px);
   min-width: 0;
   align-self: flex-start;
   display: grid;
@@ -708,36 +718,62 @@
   gap: var(--space-1);
   padding: var(--space-2) var(--space-3);
   background: var(--plate);
-  border-bottom: 1px solid var(--seam);
-  border-left: 3px solid var(--seam-2);
+  border: 0;
+  border-radius: var(--round);
   overflow-wrap: anywhere;
+}
+
+.gchat-msg[data-from="god"]:not([data-notice]):not([data-needs-answer="true"]) {
+  background: transparent;
+  padding: var(--space-1) 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.gchat-msg[data-from="them"] {
+  width: fit-content;
+  max-width: min(88%, 560px);
+  background: var(--plate);
 }
 
 .gchat-msg[data-from="me"] {
   align-self: flex-end;
-  background: var(--mine);
-  border-left: 0;
-  border-right: 3px solid var(--mine-seam);
+  width: fit-content;
+  max-width: min(88%, 560px);
+  padding: var(--space-2) var(--space-3);
+  background: var(--plate-2);
+  border: 0;
+  border-radius: var(--round);
 }
 
-.gchat-msg[data-from="god"] {
-  border-left-color: var(--live);
+.gchat-msg[data-from="me"]:has(.md-table-wrap, .md-chart) {
+  width: 100%;
+  max-width: min(100%, 620px);
 }
 
 .gchat-msg[data-needs-answer="true"] {
+  padding: var(--space-2) var(--space-3);
   background: var(--gold-soft);
-  border-left-color: var(--gold);
+  border-left: 2px solid var(--gold);
+  border-radius: var(--round);
 }
 
-/* Give the question the whole message width without a second gold frame. */
+/* Give the question the whole message width without a second gold frame or overhanging corner lock. */
 .gchat-msg:has(.gask) {
-  padding: var(--space-1) var(--space-2);
-  background: var(--plate);
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
 }
 
 .gchat-msg .gask.gk-plate[data-tone] {
-  padding: var(--space-2);
+  padding: var(--space-3);
   border: 0;
+  border-left: 2px solid var(--gold);
+}
+
+.gchat-msg .gask.gk-plate[data-tone] > .gk-plate-tick {
+  display: none;
 }
 
 .gchat-msg-author {
@@ -749,10 +785,9 @@
 }
 
 .gchat-msg-author b {
-  font: 700 var(--size-2)/1.2 var(--pixel, var(--font-head));
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--text);
+  font: 600 var(--size-2)/1.25 var(--font-body);
+  letter-spacing: 0.01em;
+  color: var(--text-2);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -840,7 +875,8 @@
 .gchat-msg-text {
   min-width: 0;
   max-width: 100%;
-  font: var(--size-3)/1.48 var(--font-body);
+  font: 400 var(--size-3)/1.54 var(--font-body);
+  color: var(--text);
 }
 
 .gchat-msg:not([data-needs-answer]) .gchat-ask-label { color: var(--dim) }
@@ -861,8 +897,8 @@
   align-items: center;
   gap: var(--space-1);
   font-size: var(--size-1);
-  font-weight: 800;
-  letter-spacing: 0.06em;
+  font-weight: 650;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--gold);
 }
@@ -874,7 +910,7 @@
   border: 1px solid var(--gold);
   background: var(--gold);
   color: var(--gold-ink);
-  font: 700 var(--size-2)/1 var(--font-body);
+  font: 650 var(--size-2)/1 var(--font-body);
   cursor: pointer;
 }
 
@@ -886,8 +922,8 @@
 /* Folded long message preview */
 .gchat-fold-preview {
   margin: 0;
-  font-size: var(--size-4);
-  line-height: 1.44;
+  font-size: var(--size-3);
+  line-height: 1.54;
   color: var(--text);
   overflow-wrap: anywhere;
 }
@@ -897,14 +933,15 @@
   align-items: center;
   gap: var(--space-1);
   min-height: var(--tap);
-  margin: 0;
+  margin: calc(-1 * var(--space-1)) 0 calc(-1 * var(--space-1)) calc(-1 * var(--space-2));
   padding: 0 var(--space-2);
   border: 0;
   background: transparent;
-  color: var(--silver);
-  font: 600 var(--size-2)/1 var(--font-body);
+  color: var(--dim);
+  font: 500 var(--size-2)/1 var(--font-body);
   border-radius: var(--round);
   cursor: pointer;
+  transition: color var(--move-fast);
 }
 
 .gchat-fold-btn:hover {
@@ -948,20 +985,28 @@
   align-items: center;
   gap: var(--space-1);
   min-height: 20px;
-  padding: 0 var(--space-1);
+  padding: 0 var(--space-2);
   border-radius: var(--round);
-  border: 1px solid var(--seam);
-  background: var(--plate);
+  border: 1px solid transparent;
+  background: transparent;
   color: var(--dim);
   font-size: var(--size-1);
-  font-weight: 600;
+  font-weight: 500;
   line-height: 1.2;
   text-decoration: none;
   font-variant-numeric: tabular-nums;
+  transition: color var(--move-fast), background var(--move-fast), border-color var(--move-fast);
+}
+
+a.gchat-sign {
+  background: var(--plate);
+  border-color: var(--seam);
+  color: var(--text-2);
 }
 
 a.gchat-sign:hover {
-  border-color: var(--silver);
+  background: var(--raise);
+  border-color: var(--seam-2);
   color: var(--text);
 }
 
@@ -974,8 +1019,8 @@ a.gchat-sign:hover {
 }
 
 .gchat-sign[data-tone="run"] {
-  border-color: var(--blood-border);
-  background: var(--blood-soft);
+  border-color: transparent;
+  background: transparent;
   color: var(--blood-bright);
 }
 
@@ -998,8 +1043,8 @@ a.gchat-sign:hover {
 }
 
 .gchat-sign[data-tone="wait"] {
-  border-color: var(--seam-2);
-  background: var(--plate-2);
+  border-color: transparent;
+  background: transparent;
   color: var(--dim);
 }
 
@@ -1037,8 +1082,8 @@ a.gchat-sign:hover {
   gap: var(--space-2);
   padding: var(--space-1) var(--space-2);
   border-radius: var(--round);
-  border: 1px solid var(--seam);
-  border-left: 2px solid var(--silver);
+  border: 0;
+  border-left: 2px solid var(--seam-2);
   background: var(--plate);
   font-size: var(--size-2);
   color: var(--dim);
@@ -1054,7 +1099,6 @@ a.gchat-sign:hover {
 
 .gchat-sline[data-kind="asking"],
 .gchat-sline[data-kind="push"] {
-  border-color: var(--gold-border);
   border-left-color: var(--gold);
   background: var(--gold-soft);
 }
@@ -1065,7 +1109,6 @@ a.gchat-sign:hover {
 }
 
 .gchat-sline[data-kind="stuck"] {
-  border-color: var(--bad-border);
   border-left-color: var(--bad);
   background: var(--bad-soft);
 }
@@ -1075,7 +1118,6 @@ a.gchat-sign:hover {
 }
 
 .gchat-sline[data-kind="done"] {
-  border-color: var(--done-border);
   border-left-color: var(--done);
   background: var(--done-soft);
 }
@@ -1128,7 +1170,7 @@ a.gchat-sline-text {
 /* --- Tier 1 & Tier 2: Lean living rows (ZERO clip-path, ZERO box-shadow) --- */
 
 .gchat-qrow {
-  width: min(100%, 740px);
+  width: min(100%, 720px);
   max-width: 100%;
   align-self: flex-start;
   border-radius: var(--round);
@@ -1141,21 +1183,21 @@ a.gchat-sline-text {
 }
 
 .gchat-qrow[data-tier="live"] {
-  border-color: var(--done-border);
+  border-color: var(--seam);
   border-left: 2px solid var(--done);
 }
 
 .gchat-qrow[data-tier="run"] {
-  border-color: var(--blood-border);
+  border-color: var(--seam);
   border-left: 2px solid var(--blood-bright);
 }
 
 .gchat-qrow[data-tier="wait"] {
-  border-left: 2px solid var(--dim);
+  border-left: 2px solid var(--seam-2);
 }
 
 .gchat-qrow[data-first="true"] {
-  border-color: var(--silver);
+  border-color: var(--seam-2);
   border-left: 2px solid var(--silver-bright);
 }
 
@@ -1228,8 +1270,8 @@ a .gchat-qtitle-text {
 
 .gchat-qrow-title {
   font-size: var(--size-3);
-  font-weight: 640;
-  line-height: 1.24;
+  font-weight: 560;
+  line-height: 1.28;
   color: var(--text);
   overflow-wrap: anywhere;
 }
@@ -1400,15 +1442,15 @@ a .gchat-qtitle-text {
 
 .gchat-qcard-title {
   font-size: var(--size-4);
-  font-weight: 680;
-  line-height: 1.28;
+  font-weight: 600;
+  line-height: 1.3;
   color: var(--text);
   overflow-wrap: anywhere;
 }
 
 .gchat-qcard-you {
   font-size: var(--size-2);
-  font-weight: 620;
+  font-weight: 560;
   line-height: 1.36;
   color: var(--gold);
   overflow-wrap: anywhere;
@@ -1617,7 +1659,7 @@ a .gchat-qtitle-text {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
-  margin-top: var(--space-2);
+  margin-top: var(--space-3);
   max-width: min(100%, 700px);
 }
 
@@ -1625,10 +1667,10 @@ a .gchat-qtitle-text {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--round);
-  border-left: 2px solid var(--blood);
-  background: var(--plate);
+  padding: var(--space-1) 0;
+  border-radius: 0;
+  border-left: 0;
+  background: transparent;
   min-width: 0;
 }
 
@@ -1765,7 +1807,20 @@ a .gchat-qtitle-text {
   }
 
   .gchat-stream {
-    padding: var(--space-2) var(--space-2) var(--space-3);
+    padding: var(--space-3) var(--space-3) var(--space-3);
+  }
+
+  .gchat-item-msg {
+    margin-top: var(--space-3);
+  }
+
+  .gchat-item-follows {
+    margin-top: var(--space-1);
+  }
+
+  .gchat-msg[data-from="me"],
+  .gchat-msg[data-from="them"] {
+    max-width: min(90%, 560px);
   }
 
   /* Metadata is a grid item, then two nested wrapping flex rows. Let
@@ -1833,7 +1888,7 @@ a .gchat-qtitle-text {
 
 @media (min-width: 821px) {
   .gchat-head {
-    padding: var(--space-2) var(--space-3);
+    padding: var(--space-2) var(--space-4);
     gap: var(--space-2);
   }
 
@@ -1969,16 +2024,112 @@ a .gchat-qtitle-text {
   .first-wishes { padding-left: 0; }
 }
 
-/* Match the stream gutter and keep the attach, voice and send controls stable. */
+/* Match the stream gutter (16px desktop, 12px phone) and keep attach, voice and send controls calm and stable. */
 .gchat .say {
-  width: min(888px, calc(100% - var(--space-4)));
-  margin-bottom: var(--space-2);
+  width: min(888px, calc(100% - var(--space-6)));
+  margin-bottom: var(--space-3);
+}
+
+@media (max-width: 820px) {
+  .gchat .say {
+    width: calc(100% - var(--space-5));
+    margin-bottom: var(--space-2);
+  }
 }
 
 .gchat .write {
   padding-block: var(--space-half);
+  padding-inline: var(--space-1);
   background: var(--plate-2);
-  border: 1px solid var(--seam-2);
+  border: 1px solid var(--seam);
+  border-radius: var(--round);
 }
 
-.gchat .write:focus-within { border-color: var(--blood-bright); }
+.gchat .write:focus-within {
+  border-color: var(--blood-border);
+}
+
+.gchat .write textarea::placeholder {
+  color: var(--dim);
+}
+
+.gchat .write [data-plan-open] {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-2);
+  font-weight: 500;
+  padding-inline: var(--space-2);
+}
+
+.gchat .write [data-plan-open]:hover:not(:disabled) {
+  background: var(--raise);
+  border-color: transparent;
+  color: var(--text);
+}
+
+@media (max-width: 480px) {
+  .gchat .write [data-plan-open] .plan-wide {
+    display: none;
+  }
+}
+
+.gchat .write button.send:enabled {
+  color: var(--blood-bright);
+}
+
+/* Scoped conversation clarity overrides for reply quotes, composer reply bar, and bottom scroll controls. */
+.gchat .composer-reply {
+  background: var(--plate);
+  border: 0;
+  border-left: 2px solid var(--blood-border);
+}
+
+.gchat .composer-reply::before {
+  display: none;
+}
+
+.gchat .reply-quote-pill {
+  background: var(--plate);
+  border: 0;
+  border-left: 2px solid var(--seam-2);
+}
+
+.gchat .reply-quote-pill::before {
+  display: none;
+}
+
+.gchat .gchat-msg[data-from="god"] .reply-quote {
+  margin-left: 0;
+  max-width: 100%;
+}
+
+.gchat > .scroller:has(> .fresh-controls):not(:has(> .hold-bar)) > .fresh-controls {
+  background: var(--ground);
+  border-top: 1px solid var(--seam);
+}
+
+.gchat .fresh,
+.gchat .fresh-count,
+.gchat .fresh-retry {
+  background: var(--plate-2);
+  border: 1px solid var(--seam);
+  box-shadow: none;
+}
+
+.gchat .fresh:hover:not(:disabled),
+.gchat .fresh-count:hover:not(:disabled),
+.gchat .fresh-retry:hover:not(:disabled) {
+  background: var(--raise);
+  border-color: var(--seam-2);
+}
+
+.gchat .fresh-count {
+  color: var(--blood-bright);
+  border-color: var(--blood-border);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .gchat .gchat-item[data-item].gchat-item-me > .gchat-msg {
+    max-width: min(100%, 560px);
+  }
+}

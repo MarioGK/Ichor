@@ -358,10 +358,8 @@ export async function checkUnreadVisible(
     runCheck("arrivals count", () => assert.equal(afterArrivals.countText, "4 new"))
 
     const altGesture: Gesture = gesture === "touch" ? "click" : "touch"
-    if (altGesture === "touch") await page.setViewport(width, afterArrivals.innerHeight, "dark", false, true)
     await activateButton(page, ".gchat .fresh-controls .fresh-count", altGesture)
     await page.waitFor(`!${COUNT_BTN}`, "updated unread shortcut dismissed")
-    if (altGesture === "touch") await page.setViewport(width, afterArrivals.innerHeight, "dark", false, false)
     const afterAlt = await snapshot(page, "m318")
     logMeasure(page.engine, altGesture, "multiple-long-arrivals-after", afterAlt)
     runCheck("alt gesture layout", () => assertLayoutClean(afterAlt, "alt-gesture-after", page.engine))

@@ -10,7 +10,7 @@ export function InboxPriority({ projects, priorities, connected }: Props) {
   const [open, setOpen] = useState(false)
   const { choose, pending, errors } = useInboxPrioritySave(priorities, connected)
   return <>
-    <Button size="sm" className="ib-priority" aria-haspopup="dialog" aria-expanded={open}
+    <Button kind="quiet" size="sm" className="ib-priority" aria-haspopup="dialog" aria-expanded={open}
       onClick={e => {
         // Touch browsers may leave focus on the previous control. The sheet restores this trigger.
         e.currentTarget.focus({ preventScroll: true })

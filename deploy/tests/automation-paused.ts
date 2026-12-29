@@ -53,7 +53,14 @@ try {
       const timer = setTimeout(() => reject(new Error("No pause notice")), 5000)
       ws.onmessage = event => {
         const m = JSON.parse(String(event.data))
-        if (m.hello) ws.send(JSON.stringify({ order: "look", project: "sample", at: Date.now(), ack: "look" }))
+        if (m.hello) {
+          if (m.readOnlySession !== true) return reject(new Error("No read-only session hint for plan shortcuts"))
+          ws.send(JSON.stringify({ order: "brainstorm", action: "resume", include: "unfinished", ticket: "plans", ack: "plans" }))
+        }
+        if (m.ack === "plans") {
+          if (!/paused/.test(m.wrong)) return reject(new Error("Planning orders must stay unavailable while paused"))
+          ws.send(JSON.stringify({ order: "look", project: "sample", at: Date.now(), ack: "look" }))
+        }
         if (m.ack === "look") {
           if (!/paused/.test(m.wrong)) return reject(new Error("A read receipt could be saved while paused"))
           ws.send(JSON.stringify({ order: "say", project: "sample", text: "Please start work", ack: "test" }))

@@ -29,8 +29,9 @@ export function canPlanIn(me: User | undefined, p: Project) {
     (me.role === "owner" || (me.role === "member" && !!p.members?.includes(me.id)))
 }
 
-export function planScope({ me, project, state, hellos }: Pick<State, "me" | "project" | "state" | "hellos">): Scope | undefined {
-  if (state !== "open" || !me) return
+export function planScope({ me, project, state, hellos, readOnlySession }: Pick<State,
+  "me" | "project" | "state" | "hellos" | "readOnlySession">): Scope | undefined {
+  if (state !== "open" || readOnlySession || !me) return
   const owner = me.role === "owner"
   const active = project.filter(p => canPlanIn(me, p))
   if (!active.length) return
@@ -108,7 +109,8 @@ function subscribe(notify: () => void) {
   listeners.add(notify)
   if (listeners.size === 1) {
     stop = useLiveStore.subscribe((s, prev) => {
-      if (s.me !== prev.me || s.state !== prev.state || s.hellos !== prev.hellos || s.project !== prev.project) load()
+      if (s.me !== prev.me || s.state !== prev.state || s.hellos !== prev.hellos
+          || s.readOnlySession !== prev.readOnlySession || s.project !== prev.project) load()
     })
     window.addEventListener("pagehide", hidePage)
     window.addEventListener("pageshow", showPage)

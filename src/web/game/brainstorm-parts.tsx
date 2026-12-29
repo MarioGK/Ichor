@@ -295,7 +295,8 @@ function HistoricalReview({ reply, turnIndex, ordinal, projects, label }: {
   const briefs = reply.briefs ?? []
   const count = briefs.length
   return <details className="brain-history-review" data-plan-history-review={turnIndex}>
-    <summary>
+    <summary className="fold-sum">
+      <Icon name="down" size={14} />
       <span>
         <strong>Review {ordinal}</strong>
         <small>{count} {count === 1 ? "quest" : "quests"}</small>

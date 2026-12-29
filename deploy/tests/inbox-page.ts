@@ -49,6 +49,10 @@ for (const words of [
   clock(question.at) + " · 12 min", "The God of River asks", "#w/river/chat/delivery",
   "When should we deliver?", "The school closes early on Friday.", clock(message.at) + " · 1 min",
 ]) assert.ok(full.includes(words), words)
+// Simplified header avoids repeating the count badge or visible description beside All projects (N).
+assert.doesNotMatch(full, /class="ib-total"/)
+assert.match(full, /<h1[^>]*>Inbox <span class="gk-sr" aria-live="polite">2<\/span><\/h1>/)
+assert.match(full, /class="ib-description gk-sr"/)
 const buttons = [...full.matchAll(/<button\b[^>]*>([\s\S]*?)<\/button>/g)].map(m => m[1]!)
 for (const choice of [...question.parts[0]!.choices, ...message.answers!]) {
   assert.ok(buttons.some(b => b.includes(choice)), choice)
@@ -104,6 +108,10 @@ const ranked: Props["live"] = { ...unranked, me: { ...me, inboxPriority: {
 const original = mixed.map(n => n.key)
 const normalOrder = ["choose", "delivery", "help-request", "high", "top", "unassigned"]
 assert.deepEqual(entries(draw({ live: unranked, needs: mixed })), normalOrder)
+const helpHtml = draw({ live: unranked, needs: [help] })
+assert.match(helpHtml, /class="[^"]*ib-help-card[^"]*"/)
+assert.match(helpHtml, /class="ib-dtitle-row"[\s\S]*?<a class="gask-quest" href="#w\/third\/quest\/help">Open quest<\/a>/)
+assert.doesNotMatch(helpHtml, /<a class="gk-btn"[^>]*>Open quest<\/a>/)
 assert.deepEqual(entries(draw({ live: { ...unranked, me: { ...me, inboxPriority: {} } }, needs: mixed })), normalOrder)
 assert.deepEqual(entries(draw({ live: ranked, needs: mixed })),
   ["delivery", "help-request", "top", "choose", "high", "unassigned"])

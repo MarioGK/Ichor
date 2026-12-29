@@ -101,6 +101,16 @@ async function idleSamples(page: Page) {
 try {
   await withPage({ chromeBin, viewport: viewport(390) }, async page => {
     console.log("Browser", (await page.cdp("Browser.getVersion")).product)
+    await page.cdp("Page.addScriptToEvaluateOnNewDocument", { source: `
+      window.planRequests = 0
+      const sendFrame = WebSocket.prototype.send
+      WebSocket.prototype.send = function(frame) {
+        if (typeof frame === "string" && frame.startsWith("{") && JSON.parse(frame).order === "brainstorm") {
+          window.planRequests++
+        }
+        return sendFrame.call(this, frame)
+      }
+    ` })
     await app.signIn(page)
     await page.goto(app.url + "/menu/agents", 60_000)
     await page.waitFor(`!!${query(".ao-run-item")}`, { timeout: 30_000 })
@@ -118,7 +128,12 @@ try {
         assert.equal(layout.animations, 0, "No permanent motion")
       }
     }
-    if (!before) await checkActivity(page)
+    if (!before) {
+      assert.deepEqual(await page.eval(`({ requests: window.planRequests, retry: document.body.innerText.includes("Retry loading plans") })`),
+        { requests: 0, retry: false }, "Paused sessions must not send private plan requests or offer a pointless retry")
+      console.log("PASS paused session, no plan request or retry")
+      await checkActivity(page)
+    }
   })
 } finally { await app.close() }
 

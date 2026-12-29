@@ -754,6 +754,10 @@
     max-height: min(184px, calc(var(--vv-height, 100dvh) * 0.28));
   }
 
+  .cite-tray:has(.cite-note-input) {
+    min-height: calc(var(--tap) + var(--space-2));
+  }
+
   .cite-chip-jump,
   .cite-chip-body,
   .cite-card-main,

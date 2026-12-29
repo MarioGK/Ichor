@@ -568,7 +568,9 @@ try {
         await page.eval(`document.querySelector('.gchat-item[data-msg="m-deep-cite-long"] .cite-more').click()`)
         await page.waitFor(`document.querySelector('.gchat-item[data-msg="m-deep-cite-long"] .cite-card-passage')?.hasAttribute("data-full")`, "Show all expanded cite card")
 
-        // Let chat finish following the expanded card before leaving the end to read older messages.
+        // Row 295 is outside the 24 most recent entries. Wait for its cards
+        // before checking that the expanded conversation has settled at the end.
+        await page.waitFor(`document.querySelectorAll('.gchat-item[data-msg="m-deep-cite-gone"] .cite-card-main').length === 2`, "older citation row mounted")
         await page.waitFor(`(() => {
           const chat = document.querySelector(".chat")
           return chat.scrollHeight - chat.clientHeight - chat.scrollTop <= 2

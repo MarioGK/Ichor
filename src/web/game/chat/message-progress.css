@@ -12,7 +12,6 @@
   overflow-x: hidden;
   overscroll-behavior: contain;
   padding: var(--space-1) 0;
-  border-bottom: 1px solid var(--seam);
 }
 
 .gchat-mp-head {
@@ -21,16 +20,15 @@
   justify-content: space-between;
   gap: var(--space-2);
   min-width: 0;
-  padding: 0 var(--space-1);
+  padding: 0;
   font-size: var(--size-1);
   color: var(--dim);
 }
 
 .gchat-mp-title {
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--text-2);
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--dim);
 }
 
 .gchat-mp-count {
@@ -62,29 +60,27 @@
   max-width: 100%;
   padding: var(--space-1) var(--space-2);
   background: var(--plate);
-  border: 1px solid var(--seam);
-  border-left: 3px solid var(--seam-2);
+  border: 0;
+  border-left: 2px solid var(--seam-2);
   border-radius: var(--round);
 }
 
 .gchat-mp-row[data-stage="sending"],
 .gchat-mp-row[data-stage="processing"] {
-  border-left-color: var(--live);
+  border-left-color: var(--blood-bright);
 }
 
 .gchat-mp-row[data-stage="waiting"] {
-  border-left-color: var(--wait);
+  border-left-color: var(--seam-2);
 }
 
 .gchat-mp-row[data-stage="clarification"] {
   background: var(--gold-soft);
-  border-color: var(--gold-border);
   border-left-color: var(--ask);
 }
 
 .gchat-mp-row[data-stage="failed"] {
   background: var(--bad-soft);
-  border-color: var(--bad-border);
   border-left-color: var(--bad);
 }
 
@@ -112,8 +108,8 @@
   flex: 1;
   min-width: 0;
   font-size: var(--size-2);
-  font-weight: 600;
-  color: var(--text);
+  font-weight: 500;
+  color: var(--text-2);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

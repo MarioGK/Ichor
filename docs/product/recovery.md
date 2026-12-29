@@ -78,6 +78,8 @@ The global owner’s **Inbox** collects open questions and decisions across work
 
 Use **Project** at the top of the [Inbox](../../src/web/game/inbox.tsx) to choose **All projects** or one project. Each [project total](../../src/web/game/inbox-project-picker.tsx) counts both questions and decisions, even when you filter by kind. When both kinds are waiting in your selection, use **All**, **Questions** or **Decisions**. With just one kind, the cards appear without tabs. A project with **(0)** stays selectable. If work waits elsewhere, choose **All projects** to see it. When the whole queue is empty, you’ll see **Nothing waits for you.**
 
+While you type, the project totals and navigation badges keep updating. Your answer stays in place with its text and selection intact. On a decision or stuck quest, look beside the title for **Open quest**. Eligible questions group **This answer unblocks** and **Snooze** below the answer. See the [card layout](../../deploy/tests/inbox-page.ts) and [live project and draft checks](../../deploy/tests/inbox-projects-page.ts).
+
 On a phone, the [Inbox header](../../src/web/game/inbox.css) scrolls away while you type an answer. The field and **Send answer** stay reachable above the keyboard. See the [touch checks](../../deploy/tests/inbox-touch.ts).
 
 This browser remembers the project separately for each person. If you lose access to the selected project, it disappears and Inbox returns to **All projects** if you still have Inbox access. Return to a question after switching projects, changing tabs or reloading to recover your [unsent reply](../../deploy/tests/inbox-touch.ts). The phone bar and desktop menu count everything waiting for you across projects. Filtering leaves chat unread counts alone.

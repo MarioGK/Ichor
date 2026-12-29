@@ -132,6 +132,8 @@ try {
           try {
             window.__cfEvents.push({
               tag: this.tagName,
+              id: options?.id,
+              group: this.dataset.group,
               shape: this.parentElement?.dataset.shape,
               phase: this.parentElement?.dataset.controlMotion,
               cls: typeof this.className === "string" ? this.className : "",
@@ -188,7 +190,7 @@ try {
         }
       }
 
-      // --- 2. Accessible [aria-pressed] toggle (board filter button) ---
+      // --- 2. A board filter commits a local selection. The generic toggle must stay silent. ---
       await page.eval(`window.__cfEvents = []`)
       // A selector for any unpressed filter would switch targets as soon as React commits.
       const running = `document.querySelector('.gb-ftab[data-group="run"]')`
@@ -210,12 +212,15 @@ try {
       frames.push(await captureFrame(page, `${vp.name}-toggle-on`))
       const toggleSnap = await readAnimSnap(page)
       await waitSettled(page)
-      const phases = await page.eval<string[]>(`window.__cfEvents.filter(e => e.shape === "toggle").map(e => e.phase)`)
-      checks[`${vp.name}.toggle`] = { ...toggleSnap, phases }
+      const togglePhases = () => page.eval<string[]>(`window.__cfEvents.filter(e => e.shape === "toggle").map(e => e.phase)`)
+      const selections = await page.eval<[string, string][]>(`window.__cfEvents.filter(e => e.id === "ichor-view-selection").map(e => [e.group, e.state])`)
+      const phases = await togglePhases()
+      checks[`${vp.name}.toggle`] = { ...toggleSnap, selections, phases }
       if (STRICT) {
         const eventCount = await page.eval<number>(`window.__cfEvents.length`)
         assert.ok(eventCount <= 6, `${vp.name}: excessive duplicate animations on toggle (${eventCount})`)
-        assert.deepEqual(phases, ["on"], `${vp.name}: one committed Running response`)
+        assert.deepEqual(selections, [["run", "true"]], `${vp.name}: one committed Running selection`)
+        assert.deepEqual(phases, [], `${vp.name}: duplicate toggle on the Running filter`)
       }
       await page.eval(`${all}.click()`)
       await page.waitFor(`${all}?.ariaPressed === "true" && ${running}?.ariaPressed === "false"`, { label: "All restored" })
@@ -269,6 +274,7 @@ try {
       const sound = `document.querySelector('.fx-sound input[role="switch"]')`
       await page.waitFor(`Boolean(${sound})`, { timeout: 3000, label: `effects settings mounted at ${vp.name}` })
       await waitSettled(page)
+      await page.eval(`window.__cfEvents = []`)
       await page.eval(`${sound}.click()`)
       await page.waitFor(`${sound}.checked === true`, { timeout: 2000, label: "settings switch committed" })
       frames.push(await captureFrame(page, `${vp.name}-switch-result`))
@@ -276,6 +282,23 @@ try {
       await page.eval(`${sound}.click()`)
       await page.waitFor(`${sound}.checked === false`, { label: "sound restored" })
       await waitSettled(page)
+
+      const switched = await togglePhases()
+      checks[`${vp.name}.switchPhases`] = switched
+      if (STRICT) assert.deepEqual(switched, [], `${vp.name}: the sound preview has its own feedback`)
+
+      // A real setting outside the preview receives the shared toggle animation.
+      const strength = (name: string) => `[...document.querySelectorAll(".strength-group button")].find(b => b.textContent === "${name}")`
+      for (const name of ["Calm", "Strong"]) {
+        const option = strength(name)
+        await page.eval(`${option}.scrollIntoView({ block: "center", behavior: "instant" })`)
+        await page.eval(`${option}.click()`)
+        await page.waitFor(`${option}.ariaPressed === "true"`, { label: `${name} selected` })
+        await waitSettled(page)
+      }
+      const strengthPhases = await togglePhases()
+      checks[`${vp.name}.strengthPhases`] = strengthPhases
+      if (STRICT) assert.deepEqual(strengthPhases, ["on", "on"], `${vp.name}: one response per committed strength change`)
 
       // Preview sample clicks inside .fx-lists must NOT fire control-state toggle/disclosure motion.
       const hasSample = await page.eval<boolean>(`Boolean(document.querySelector(".fx-row"))`)
@@ -318,24 +341,23 @@ try {
     // --- 9. Truthful Keeper & Toast result semantics check ---
     await page.setViewport({ width: 1440, height: 900, mobile: false })
     await page.goto(live.url + "/#w/Lantern")
-    await page.waitFor(`Boolean(document.querySelector("textarea, input"))`, { timeout: 3000, label: "chat mounted for draft/focus check" })
+    await page.waitFor(`!!document.querySelector(".gchat .say textarea:enabled")`, { timeout: 3000, label: "chat mounted for draft/focus check" })
 
     // Verify typing in chat draft keeps focus, value, and scroll intact across unrelated live update.
     await page.eval(`(() => {
-      const ta = document.querySelector("textarea")
-      if (!ta) return
+      const ta = document.querySelector(".gchat .say textarea")
       ta.focus()
-      ta.value = "Draft kept during update"
-      ta.dispatchEvent(new Event("input", { bubbles: true }))
+      ta.setRangeText("Draft kept during update", 0, ta.value.length, "end")
+      ta.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText" }))
     })()`)
     live.change("quest", "q1", { title: "Updated quest title while typing" })
     await Bun.sleep(150)
     const draftState = await page.eval<{ value: string; focused: boolean }>(`(() => {
-      const ta = document.querySelector("textarea")
+      const ta = document.querySelector(".gchat .say textarea")
       return { value: ta?.value ?? "", focused: document.activeElement === ta }
     })()`)
     checks.draftPreserved = draftState
-    if (STRICT && draftState.value !== "") {
+    if (STRICT) {
       assert.equal(draftState.value, "Draft kept during update", "draft text must be preserved across live updates")
       assert.equal(draftState.focused, true, "composer focus must be preserved across live updates")
     }

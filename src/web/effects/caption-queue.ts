@@ -202,8 +202,13 @@ export function mountCaptions(host: HTMLElement) {
     ".help-answer, :is(.gq-page, .ib-page) :is(button, summary, select, a)"
   // Temporary update labels can move an existing answer field when they appear or expire.
   const layoutChanges = obstacles + ", .effect-offer, .gb-row-state-note, .gchat-item, .gb-row, .gb-win-item"
+  const docked = () => host.matches(".gq-page[data-quest] ~ .effect-captions")
   const position = () => {
     if (!host.childElementCount || host.firstElementChild?.matches(".effect-live-status")) return
+    if (docked()) {
+      host.style.width = ""
+      return
+    }
     const left = viewport?.offsetLeft ?? 0, top = viewport?.offsetTop ?? 0
     const width = viewport?.width ?? innerWidth
     let bottom = top + (viewport?.height ?? innerHeight)

@@ -891,7 +891,7 @@ function memberCiteContext(me: Me, s: Seen, project: string) {
   const outputs = new Map<string, Promise<string | undefined>>(), tasks = new Map<string, Task[]>()
   let leaders: Leader[] | undefined, users: User[] | undefined
   const readOutput = async (id: string): Promise<string | undefined> => {
-    const m = mayRead(me, id)
+    const m = await mayReadAsync(me, id)
     if (!m || m.project !== project || m.type !== "text/plain") return undefined
     const file = await readMedia(m.id).catch(() => undefined)
     if (!file) return undefined

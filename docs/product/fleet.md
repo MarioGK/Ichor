@@ -107,7 +107,11 @@ Verify [project isolation and long conversations](../../deploy/tests/full-thread
 
 Open [Agents](navigation.md#agents-across-workspaces) as the global owner. **Activity** shows the workspace, quest, task, role, actual model and provider, and assigned server where recorded. The [snapshot](../../src/agents/overview.ts) draws on existing quest runs and history, explicit waits, permitted God turns and server heartbeats. Only active workspaces are included. The snapshot holds up to 2,000 activity rows, with running and waiting work first. **Partial coverage** means a limit left some records out. Read the totals as counts of the available records only.
 
-Choose **1h**, **6h**, **24h** (default) or **7d**. Narrow the results by workspace, model or server. Select a workload bar to focus on a server, model or role. Choose a status card or **Status** to narrow **Activity** while keeping the comparison totals visible. If nothing matches, widen the window or choose **Reset filters**.
+The [activity list](../../src/web/game/agents-overview-activity.tsx) starts with running work, waits and failed runs. Each entry shows the assignment, workspace, elapsed time and any known blocker or failure reason. Choose the model line for its full ID, provider, server and recorded times. After 24 entries, use **Next**, **Previous** or the page selector.
+
+Use **Filters** to search by quest, task, agent, workspace, model or server. Choose **1h**, **6h**, **24h** (default) or **7d**, then narrow by workspace, model or server. Choose a status total or **Status** to filter activity. Choose the same total again or **All** for every status. Search and status leave comparison totals visible. **Reset filters** restores the default view.
+
+On a phone, open **24h stats**. The label follows your time window. On a wide screen, read **Run summary** beside activity. Choose **View data** for exact counts by UTC interval. Choose a workload bar to filter by server, model or role. Expand **Server heartbeats**, **Verified usage** or **Coverage** for details. See the [statistics](../../src/web/game/agents-overview-analytics.tsx), [search and scope checks](../../deploy/tests/agents-overview-work.ts) and [phone and desktop checks](../../deploy/tests/agents-overview-page.ts).
 
 - **Running** means a run is underway. **Waiting** means work is explicitly on hold. Both stay visible even if they began before the window. Waits contribute to workload but are excluded from run counts and elapsed summaries.
 - **Elapsed** measures wall time from the recorded start to the end, or to now for active work. Missing times stay unavailable. Average and longest use only measurable runs.
@@ -119,6 +123,8 @@ Choose **1h**, **6h**, **24h** (default) or **7d**. Narrow the results by worksp
 **Verified usage** currently has no per-run records. Account quota, transcript size and message counts cannot tell you how much a run used. Only verified values with the same label and unit can be added together. A recorded zero counts as zero. Missing measurements stay unavailable.
 
 While offline, treat any visible activity as the last known snapshot. Reconnecting refreshes the page data with your filters in place. Choose **Retry** or **Try again** if the update fails.
+
+The dashboard waits for your session before loading activity. It groups live changes and pauses automatic refreshes in hidden tabs. Use **Refresh** to check for new activity immediately. See the [refresh checks](../../deploy/tests/agents-navigation.ts).
 
 See the [dashboard](../../src/web/game/agents-overview.tsx), [calculations](../../src/web/game/agents-overview-model.ts), [known totals and filter checks](../../deploy/tests/agents-dashboard.ts) and [isolated server checks](../../deploy/tests/agents-overview.ts).
 

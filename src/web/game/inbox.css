@@ -25,7 +25,12 @@
   padding-bottom: calc(var(--space-6) + env(safe-area-inset-bottom) + var(--ib-keyboard, 0px));
 }
 .ib-list { align-items: start; }
-.ib-item { min-width: 0; }
+.ib-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1);
+  min-width: 0;
+}
 .ib-item:only-child, .ib-item[data-focused] { grid-column: 1 / -1; width: min(100%, 740px); }
 @container inbox (min-width: 780px) {
   .ib-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
@@ -41,14 +46,16 @@
   flex-wrap: wrap;
   gap: var(--space-1) var(--space-2);
   min-height: var(--tap);
+  padding-block: var(--space-1);
   border-bottom: 1px solid var(--seam-2);
 }
 .ib-head h1 {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1);
   font: 700 var(--size-5)/1.2 var(--pixel, var(--font-head));
   margin: 0;
+  flex: none;
 }
 .ib-project {
   flex: 0 1 220px;
@@ -75,15 +82,8 @@
 }
 .ib-project option { background: var(--plate); color: var(--text); }
 .ib-head span, .ib-page .gask-since { font-variant-numeric: tabular-nums; }
-.ib-page:has(.ib-item) .ib-total {
-  color: var(--gold);
-  font: 700 var(--size-3)/1.35 var(--mono);
-  background: var(--gold-soft);
-  border: 1px solid var(--gold-border);
-  padding-inline: var(--space-1);
-}
+.ib-head .ib-priority { margin-inline-start: auto; flex: none; }
 .ib-head p, .ib-body > p { color: var(--text-2); margin: 0; font-size: var(--size-2); }
-.ib-head .ib-description { margin-inline-start: auto; color: var(--dim); }
 .ib-filters.gk-tabs { border: 0; }
 .ib-filters .gk-tab { gap: var(--space-1); }
 .ib-filters .gk-tab[aria-selected="true"] .gk-tab-count {
@@ -91,11 +91,22 @@
   background: var(--gold-soft);
 }
 @container inbox (max-width: 760px) {
-  .ib-filters + .ib-description { display: none; }
-  .ib-filters.gk-tabs { flex: 1 1 auto; }
-  .ib-filters .gk-tab { flex: 1 0 auto; padding-inline: var(--space-1); }
+  .ib-head {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-1) var(--space-2);
+  }
+  .ib-head h1 { font-size: var(--size-4); }
+  .ib-project { width: 100%; flex: none; }
+  .ib-head:not(:has(.ib-priority)) .ib-project { grid-column: 2 / -1; }
+  .ib-head .ib-priority { grid-column: 3; grid-row: 1; margin-inline-start: 0; }
+  .ib-filters.gk-tabs { grid-column: 1 / -1; grid-row: 2; width: 100%; }
+  .ib-filters .gk-tab { flex: 1 1 0; padding-inline: var(--space-1); }
 }
-@container inbox (max-width: 390px) {
+@container inbox (max-width: 400px) {
+  .ib-head { gap: var(--space-1); }
+  .ib-head .ib-priority { padding-inline: var(--space-1); }
   .ib-filters .gk-tab { font-size: var(--size-1); }
   .ib-filters .gk-tab-count { padding-inline: var(--space-half); }
 }
@@ -122,6 +133,14 @@
 .ib-plan-details ul { margin: var(--space-1) 0 0; padding-left: var(--space-4); color: var(--text-2); }
 
 .ib-dhead { display: grid; gap: var(--space-1); min-width: 0; }
+.ib-dhead .ib-dtitle-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(40%);
+  gap: var(--space-2);
+  min-width: 0;
+  align-items: center;
+}
+.ib-dtitle-row .gask-quest { align-content: center; }
 .ib-dmeta {
   display: flex;
   flex-wrap: wrap;
@@ -129,11 +148,43 @@
   justify-content: space-between;
   gap: var(--space-1) var(--space-3);
   min-width: 0;
+  font-size: var(--size-2);
+  color: var(--gold);
 }
-.ib-dmeta { font-size: var(--size-2); color: var(--gold); }
 .ib-dtitle { font: 700 var(--size-4)/1.25 var(--font-head); margin: 0; color: var(--text); min-width: 0; }
 .ib-dbody { margin: 0; color: var(--text-2); line-height: 1.45; white-space: pre-wrap; }
 .ib-dactions { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+
+.ib-help-card .help-answer {
+  padding: 0;
+  background: transparent;
+  border-left: 0;
+}
+
+.ib-item-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+}
+.ib-item-foot > .ib-impact {
+  flex: 1 1 220px;
+  margin-top: 0;
+}
+.ib-item-foot > .ib-snooze {
+  flex: 0 1 auto;
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+.ib-item-foot > .ib-snooze:has(.ib-snooze-panel, .ib-snooze-error),
+.ib-item-foot > .ib-snooze-saved {
+  flex: 1 0 100%;
+}
+.ib-item-foot > .ib-impact:has(.ib-impact-panel:not([hidden])) {
+  flex: 1 0 100%;
+}
 
 /* During a disconnection the active card announces it below the editor.
    Repeating it above the list and on earlier cards would move the field. */

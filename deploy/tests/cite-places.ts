@@ -487,10 +487,16 @@ try {
 
         await clickVisible(page, ".gq-col-battle .gq-fold-head", "open verification for proof output")
         // 1c. Keyboard Q on Proof output in src/web/proof.tsx -> count becomes 3!
-        // The original wishes have no output. Open the command under Task checks.
-        await clickVisible(page, '[data-target="proof"] .proof-task-checks-head', "open task checks")
+        // A row can open by itself while the page settles, and a click would close it again. So it is only clicked while it is closed.
         await page.waitFor(`(() => {
-          const row = document.querySelector('[data-target="proof"] .proof-task-checks .proof-row');
+          const checks = document.querySelector('[data-target="proof"] details.proof-task-checks');
+          if (checks && !checks.open) {
+            checks.scrollIntoView({ block: "center" });
+            checks.querySelector(".proof-task-checks-head")?.click();
+            return false;
+          }
+          const scope = checks ?? document.querySelector('[data-target="proof"]');
+          const row = [...(scope?.querySelectorAll(".proof-summary") ?? [])].find(e => e.getClientRects().length > 0)?.closest("details");
           if (!row) return false;
           if (!row.open) { row.scrollIntoView({ block: "center" }); row.querySelector(".proof-summary").click(); return false; }
           return true;

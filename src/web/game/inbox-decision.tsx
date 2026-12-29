@@ -6,7 +6,6 @@ import { hide, looksSecret } from "../../secret.ts"
 import { releaseMove } from "../../notice.ts"
 import type { Project, Quest, Task } from "../../types.ts"
 import { makeActionId } from "../action-id.ts"
-import { change, useTasks, type Answer } from "../live.ts"
 import { Icon, questPath } from "../ui.tsx"
 import { injectStyleOnce } from "../style-once.ts"
 import { RejectQuest } from "./reject-quest.tsx"
@@ -18,6 +17,8 @@ import css from "./inbox-decision.css" with { type: "text" }
 
 injectStyleOnce("inbox-decision", css)
 
+export type DecisionAnswer = { ok: true } | { ok: false; why: string; offline?: boolean }
+
 export type InboxDecisionProps = {
   need: Need
   draftKey: string
@@ -28,6 +29,7 @@ export type InboxDecisionProps = {
   connected: boolean
   error?: string
   act: (questId: string, what: string, text?: string) => boolean
+  say?: (questId: string, text: string, clientId: string) => Promise<DecisionAnswer> | boolean
 }
 
 function questHrefOf(need: Need, quest?: Quest): string {
@@ -61,7 +63,7 @@ function InlineNote({ draftKey, label, placeholder, submitLabel, connected, erro
   submitLabel: string
   connected: boolean
   error?: string
-  onSend: (text: string, clientId: string) => Promise<Answer> | boolean
+  onSend: (text: string, clientId: string) => Promise<DecisionAnswer> | boolean
   onClose: () => void
 }) {
   const [text, setText] = useState(() => getQuestionDraft(draftKey))
@@ -158,11 +160,10 @@ function holdKindLabel(kind: TaskRecoveryHoldKind): string {
   return "Repeated launch checks"
 }
 
-export function InboxDecision({ need, draftKey, quest, project, tasks, since, connected, error, act }: InboxDecisionProps) {
+export function InboxDecision({ need, draftKey, quest, project, tasks, since, connected, error, act, say }: InboxDecisionProps) {
   const [writing, setWriting] = useState(false)
   const [busyId, setBusyId] = useState<string | undefined>()
-  const liveQuestTasks = useTasks(quest?.id ?? "")
-  const questTasks = tasks ?? liveQuestTasks
+  const questTasks = tasks ?? []
   const workspace = project?.name ?? "Ichor"
   const href = questHrefOf(need, quest)
   const title = quest ? `#${quest.n} · ${quest.title}` : need.title
@@ -173,7 +174,7 @@ export function InboxDecision({ need, draftKey, quest, project, tasks, since, co
   }, [connected, error, quest?.state, quest?.id])
 
   const sendSay = (questId: string, text: string, clientId: string) =>
-    change("quest", { id: questId, what: "say", text, clientId })
+    say ? say(questId, text, clientId) : act(questId, "say", text)
 
   const runMove = (id: string, what: string, text?: string) => {
     if (!quest || !connected) return

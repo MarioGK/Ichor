@@ -3,18 +3,20 @@
 .gchat-msg[data-notice] {
   min-width: 0;
   max-width: 100%;
-  border-left-width: 3px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--round);
+  border-left-width: 2px;
   border-left-style: solid;
 }
 
 .gchat-msg[data-notice="message"] {
   background: var(--plate);
-  border-left-color: var(--silver);
+  border-left-color: var(--seam-2);
 }
 
 .gchat-msg[data-notice="progress"] {
-  background: var(--blood-soft);
-  border-left-color: var(--live);
+  background: var(--plate);
+  border-left-color: var(--blood-bright);
 }
 
 .gchat-msg[data-notice="warning"] {
@@ -36,11 +38,11 @@
   width: 100%;
   min-width: 0;
   padding-bottom: var(--space-1);
-  border-bottom: 1px solid var(--seam-2);
+  border-bottom: 1px solid var(--seam);
 }
 
 .gchat-msg[data-notice="progress"] .gchat-notice-head {
-  border-bottom-color: var(--blood-border);
+  border-bottom-color: var(--seam);
 }
 
 .gchat-msg[data-notice="warning"] .gchat-notice-head {
@@ -57,8 +59,8 @@
   gap: var(--space-1);
   min-width: 0;
   font-size: var(--size-1);
-  font-weight: 800;
-  letter-spacing: 0.06em;
+  font-weight: 650;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
   line-height: 1.25;
   color: var(--text-2);

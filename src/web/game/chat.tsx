@@ -213,7 +213,7 @@ export const Message = memo(function Message({
     key: choiceKey,
     value: initialExpanded(),
   }))
-  const expanded = expandedState.key === choiceKey ? expandedState.value : initialExpanded()
+  const expanded = focused || (expandedState.key === choiceKey ? expandedState.value : initialExpanded())
   if (expandedState.key !== choiceKey) {
     setExpandedState({ key: choiceKey, value: expanded })
   }

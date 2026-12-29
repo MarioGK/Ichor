@@ -149,6 +149,8 @@ When you open chat or return to it, you normally see the latest message. On phon
 
 The conversation fits above the phone keyboard, follows the visible viewport when Safari pans it, keeps the composer above the safe area and follows a growing multiline draft. Dismissing the keyboard restores the full chat without losing the draft, focus or selection. While you edit an answer, chat keeps the line you’re editing visible above the keyboard and preserves your draft, focus and selection.
 
+When you [cite a passage](../../src/web/cite.css) on a phone, the comment field stays visible alongside pending messages and the composer. You can hold a message or reply quote while older rows load. Citations from plain-text proof output use the same [workspace access checks](../../src/shared.ts) when the file loads on demand. See the [citation checks](../../deploy/tests/cite.ts), [phone and desktop checks](../../deploy/tests/cite-page.ts), [proof output checks](../../deploy/tests/cite-places.ts) and [reply checks](../../deploy/tests/reply-page.ts).
+
 Scroll up to read earlier messages or jump to a quote, search result, notification or question. Chat keeps your place as older history loads, new messages arrive and replies stream or change. If the connection drops and returns, you stay where you were reading. These updates preserve your draft and keep focus and selection in the answer you’re editing.
 
 Tap **To the end** or scroll back to the bottom to resume following live replies. Sending a message from this chat also takes you to the end and resumes following.

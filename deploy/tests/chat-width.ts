@@ -110,7 +110,11 @@ function measure(width: number, keyboard: boolean, word: string, sign: string, h
         widths[selector] = size(el)
       }
     }
-    if (local || small || r.left < 0 || r.right > width || r.left < left - 0.02 || r.right > right + 0.02) {
+    // WebKit rounds each table column to a 1/64px layout unit. A final cell can
+    // differ from its row by a few units while ending on the same device pixel.
+    const roundedCell = el.matches("th:last-child, td:last-child") && r.right - right < 0.125
+      && Math.round(r.right * devicePixelRatio) === Math.round(right * devicePixelRatio)
+    if (local || small || r.left < 0 || r.right > width || r.left < left - 0.02 || (r.right > right + 0.02 && !roundedCell)) {
       faults.push(el.tagName + "." + el.getAttribute("class") + " " + size(el) + " bounds " + bounds(el)
         + " parent " + parent.getAttribute("class") + " content " + left + "," + right)
     }

@@ -130,7 +130,7 @@ export async function coldCitations(browser: HeadlessBrowser, app: IchorApp) {
       if (action === "link") {
         await page.eval('location.hash = "#w/deep/chat"')
         const link = '.gchat-item[data-msg="m-deep-cite-folded"] .cite-card-main'
-        await page.waitFor(`document.querySelector('${link}')`, "existing sent citation")
+        await page.waitFor(`document.querySelector('${link}') && document.querySelectorAll('.gchat-item[data-item]').length > 24 && document.querySelector('[data-msg="m-deep-cite-long"] .cite-more') && !document.querySelector(".app > main")?.getAnimations({ subtree: true }).some(a => a.id === "ichor-view-content")`, "existing sent citation")
         await tapCiteControl(page, link)
         const lit = await seen(page, `(() => {
           const range = [...(CSS.highlights.get("ichor-cite") || [])][0];

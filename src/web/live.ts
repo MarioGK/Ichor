@@ -38,6 +38,8 @@ export type State = All & {
   state: "opening" | "open" | "closed" | "locked" | "nogod"
   /** A first `hello` came, so there is something to show even without a connection. */
   seen: boolean
+  /** A paused server or a preview session refuses planning orders. */
+  readOnlySession?: true
   outage?: Outage
   wrong: string
   note: string
@@ -111,7 +113,7 @@ export type AgentReply = { agentCode?: AgentCode; agents?: AgentJoinEntry[] }
 /** Only the fields that changed. */
 type Part = { kind: Kind; created?: true; id: string; set: Record<string, unknown>; drop?: string[] }
 /** With `more` only what this page missed, else everything. */
-type Hello = { hello: string; more?: true; gone?: { kind: Kind; id: string }[]; mark?: string; me?: User; docs: Partial<All>; moreQuests?: Record<string, number>; etaModels?: Record<string, WireEtaModel>; store?: Store; home?: HomeStatus; skillsWaiting?: number; speech?: boolean }
+type Hello = { hello: string; readOnlySession?: true; more?: true; gone?: { kind: Kind; id: string }[]; mark?: string; me?: User; docs: Partial<All>; moreQuests?: Record<string, number>; etaModels?: Record<string, WireEtaModel>; store?: Store; home?: HomeStatus; skillsWaiting?: number; speech?: boolean }
 type OlderQuestsPayload = { project?: string; id?: string; quests: Quest[]; tasks: Task[]; tavern: Tavern[]; media: Media[]; remainingByProject: Record<string, number> }
 type Incoming = { brainstorm: { ticket: string; output: string } } | { skillDraft: { ticket: string; output: string } } | { projectTrash: { ticket: string; output: string } } | { rentConsole: { ticket: string; output: string } } | { retryPreview: { ticket: string; output: string } } | Hello | Change | FolderReply | SkillsReply | AgentReply | { got: string } | { ack: string; watch?: WatchView; wrong?: string; again?: boolean; output?: string } | { wrong: string; id?: string; ask?: string; again?: boolean } | { here: Here & { project: string } } | { older: Message[]; media?: Media[]; ask?: string } | { olderQuests: OlderQuestsPayload } | { etaModel: { project: string; model: WireEtaModel } } | { found: Found } | { store: Store } | { role: User["role"] } | { saying: Piece } | { quota: OwnerLine } | { left: MemberQuota } | { own: OwnUse } | { mark: string } | Part
 
@@ -460,7 +462,7 @@ function take(m: Incoming, ready?: () => void) {
       }
     }
     set({
-      state: "open", outage: undefined, seen: true, me: liveMe, store: m.store, home: m.home, skillsWaiting, speech: !!m.speech,
+      state: "open", outage: undefined, seen: true, readOnlySession: m.readOnlySession, me: liveMe, store: m.store, home: m.home, skillsWaiting, speech: !!m.speech,
       ...(!m.more && { first: {}, moreQuests: m.moreQuests ?? {}, historyStart: historyStart(maps.message.values()) }),
       here: {}, hellos: (pending.hellos ?? cur.hellos) + 1,
     })
@@ -662,7 +664,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof W
         questFrontier.clear()
         setServerEtaModels(undefined)
         rebuildAllTaskQuests = leaderMapDirty = projectMapDirty = true
-        set({ seen: false, me: undefined, here: {}, home: undefined, first: {}, moreQuests: {}, historyStart: {}, wrong: "", note: "", skillsWaiting: undefined, store: undefined })
+        set({ seen: false, readOnlySession: undefined, me: undefined, here: {}, home: undefined, first: {}, moreQuests: {}, historyStart: {}, wrong: "", note: "", skillsWaiting: undefined, store: undefined })
         useLiveStore.setState({ marks: new Map(), ownUse: undefined })
       }
       set({ state, outage })

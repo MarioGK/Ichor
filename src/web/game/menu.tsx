@@ -27,6 +27,12 @@ function useHalfMinute(override?: number): number {
   return useSlowClock(override)
 }
 
+// From this width on, `/menu` shows All Gods beside the rail. On a phone it is only the menu itself.
+const besideRail = typeof matchMedia === "function" ? matchMedia("(min-width: 760px)") : undefined
+const useBesideRail = () => useSyncExternalStore(
+  f => { besideRail?.addEventListener("change", f); return () => besideRail?.removeEventListener("change", f) },
+  () => !!besideRail?.matches, () => true)
+
 export const snippet = (m: State["message"][number], live: Pick<State, "quest" | "project">) => menuPlainSnippet(m.text, {
   brackets: m.from === "god",
   questTitle: n => live.quest.find(q => q.project === m.project && q.n === n)?.title,
@@ -126,7 +132,8 @@ function MenuView({
   const awayServers = live.server.filter(s => s.on && s.load && !s.load.online && !s.rented).length
   const awakeServers = live.server.filter(s => s.on && s.load?.online).length
 
-  const isWorldPage = (route.at === "home" && !current) || (route.name === "menu" && orderedProjects.length > 1)
+  const beside = useBesideRail()
+  const isWorldPage = route.matched && !current && (route.at === "home" || (route.name === "menu" && beside))
 
   return (
     <nav className="rail mn-rail" aria-label="Ichor">

@@ -6,7 +6,7 @@ import { isOwner } from "../../rights.ts"
 import type { Quest, Task } from "../../types.ts"
 import { activeAnswer, subscribeAnswer } from "../answer-session.ts"
 import { canAnswerQuest, hasInbox, questionVersion } from "../decisions.ts"
-import { liveSnapshot, onLive, order, useAllTasks, useLiveSlice, useLiveStore, type State } from "../live.ts"
+import { change, liveSnapshot, onLive, order, useAllTasks, useLiveSlice, useLiveStore, type Answer, type State } from "../live.ts"
 import { liveNeeds } from "../notify.tsx"
 import { useOutbox, type OutboxItem } from "../outbox.ts"
 import { clock, Icon, questPath, span } from "../ui.tsx"
@@ -90,6 +90,7 @@ type Props = {
   answer: (quest: string, question: string, text: string) => boolean
   reply: typeof replyToGod
   act?: (quest: string, what: string, text?: string) => boolean
+  say?: (quest: string, text: string, clientId: string) => Promise<Answer> | boolean
 }
 
 export function Inbox({ focus }: { focus?: string }) {
@@ -137,7 +138,8 @@ export function Inbox({ focus }: { focus?: string }) {
     act={(id, what, text) => {
       const q = impactState.quest.find(item => item.id === id)
       return !!q && order("quest", { id, what, text, ...reviewed(q, impactState.project.find(p => p.id === q.project)) })
-    }} />
+    }}
+    say={(id, text, clientId) => change("quest", { id, what: "say", text, clientId })} />
 }
 
 export function InboxView(props: Props) {
@@ -196,7 +198,7 @@ function OwnerInbox(props: Props & {
   const [link, setLink] = useState<{ focus?: string; handled: boolean; showAll: boolean }>({
     handled: false, showAll: false,
   })
-  const { live, preference, chooseProject, focus: routeFocus, now, outbox, queue, reply, act } = props
+  const { live, preference, chooseProject, focus: routeFocus, now, outbox, queue, reply, act, say } = props
   const session = useSyncExternalStore(subscribeAnswer, activeAnswer, () => undefined)
   const guarded = !!session && !!page.current?.contains(session.root)
   const priorities = live.me?.inboxPriority
@@ -369,17 +371,22 @@ function OwnerInbox(props: Props & {
     // HelpAnswer validates against live state. Keep its original generation
     // mounted so a replacement can disable Send without losing the draft.
     const help = helpQuest(n, source)
-    if (help && isOwner(live.me) && quest?.project === help.project) return <Plate as="article" tone="you" cut="md" pad="sm" className="ib-decision">
+    if (help && isOwner(live.me) && quest?.project === help.project) return <Plate as="article" tone="you" cut="md" pad="sm" className="ib-decision ib-help-card">
       <div className="ib-dhead">
-        <div className="ib-dmeta"><span>{project?.name ?? "Ichor"}</span><span>{since}</span></div>
-        <h3 className="ib-dtitle" tabIndex={-1}>#{quest.n} · {quest.title}</h3>
+        <div className="ib-dmeta">
+          <strong>{project?.name ?? "Ichor"}</strong>
+          <span className="gask-since">{since}</span>
+        </div>
+        <div className="ib-dtitle-row">
+          <h3 className="ib-dtitle" tabIndex={-1}>#{quest.n} · {quest.title}</h3>
+          <a className="gask-quest" href={"#" + questPath(quest)}>Open quest</a>
+        </div>
       </div>
       <HelpAnswer quest={help} />
-      <a className="gk-btn" data-kind="quiet" href={"#" + questPath(quest)}>Open quest</a>
     </Plate>
     return <InboxDecision need={n} draftKey={questionDraftKey(draftKey(n), live.me?.id)} quest={quest} project={project}
       tasks={quest && props.tasks ? props.tasks.filter(t => t.quest === quest.id) : undefined}
-      since={since} connected={connected} error={live.wrong} act={runAct} />
+      since={since} connected={connected} error={live.wrong} act={runAct} say={say} />
   }
 
   function canSnooze(n: Need) {
@@ -420,14 +427,17 @@ function OwnerInbox(props: Props & {
     const targets = allowSnooze && currentNeed
       ? questSnoozeTargets(currentNeed, queue.accessibleQuests, live.message)
       : undefined
+    const showImpact = !!content && isQuestion(n) && impact.length > 0
     return <div key={identity(n)} className="ib-item" tabIndex={-1}
       onClickCapture={() => { active.current = entry(n) }}
       data-entry={entry(n)} data-quest={n.quest} data-focused={entry(n) === focus || n.key === focus || undefined}
       data-decision={!isQuestion(n) || undefined}>
       {content}
-      {content && isQuestion(n) && <InboxImpact quests={impact} />}
-      {allowSnooze && <InboxSnoozeControl need={n} person={live.me?.id}
-        records={records} connected={connected} now={currentTime} targets={targets} />}
+      {(showImpact || allowSnooze) && <div className="ib-item-foot">
+        {content && isQuestion(n) && <InboxImpact quests={impact} />}
+        {allowSnooze && <InboxSnoozeControl need={n} person={live.me?.id}
+          records={records} connected={connected} now={currentTime} targets={targets} />}
+      </div>}
     </div>
   })
   if (later.length) rows.splice(first.length, 0, <h2 key="ib-snoozed" className="ib-snoozed">Snoozed</h2>)
@@ -445,7 +455,7 @@ function OwnerInbox(props: Props & {
     <style>{css}</style>
     <div className="ib-body">
       <header className="ib-head">
-        <h1 tabIndex={-1}>Inbox <span className={mixed ? "gk-sr" : "ib-total"} aria-live="polite">{needs.length}</span></h1>
+        <h1 tabIndex={-1}>Inbox <span className="gk-sr" aria-live="polite">{needs.length}</span></h1>
         <InboxProjectPicker options={queue.options} value={project} onChange={id => {
           chooseProject(id)
           setLink({ focus: routeFocus, handled: true, showAll: false })
@@ -453,15 +463,15 @@ function OwnerInbox(props: Props & {
           setLaterLimit(PAGE)
           if (page.current) page.current.scrollTop = 0
         }} />
-        {isOwner(live.me) && <InboxPriority projects={(props.priorityProjects ?? live.project).filter(p => !p.archived)}
-          priorities={priorities ?? {}} connected={connected} />}
         {mixed && <Tabs className="ib-filters" label="Filter inbox" items={tabs} value={selected}
           panelId={panelId} motionScope="inbox-filter"
           onChange={id => {
             setFilter(id)
             if (page.current) page.current.scrollTop = 0
           }} />}
-        {!!needs.length && <p className="ib-description">{mixed
+        {isOwner(live.me) && <InboxPriority projects={(props.priorityProjects ?? live.project).filter(p => !p.archived)}
+          priorities={priorities ?? {}} connected={connected} />}
+        {!!needs.length && <p className="ib-description gk-sr">{mixed
           ? project ? "Questions and decisions" : isOwner(live.me) ? "Across all workspaces" : "Projects you own"
           : questions ? "Every question that waits for your answer." : "Decisions waiting for review"}</p>}
       </header>

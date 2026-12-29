@@ -596,7 +596,8 @@ const server = Bun.serve<Socket>({
       const store = storeStatus.read(me.owner)
       const home = me.owner ? homeFolder.status() : undefined
       const skillsWaiting = me.owner ? skills.waiting() : undefined
-      ws.send(JSON.stringify({ hello: version, me: { ...user, role: roleOf(me) }, ...joined.start, mark: joined.mark(), store, ...(home && { home }), ...(skillsWaiting !== undefined && { skillsWaiting }), speech: speech() }), true)
+      const readOnlySession = automationPaused || me.trying
+      ws.send(JSON.stringify({ hello: version, ...(readOnlySession && { readOnlySession }), me: { ...user, role: roleOf(me) }, ...joined.start, mark: joined.mark(), store, ...(home && { home }), ...(skillsWaiting !== undefined && { skillsWaiting }), speech: speech() }), true)
       joined.greet()
       if (automationPaused) return
       const admin = ws.data.admin = openAdmin(ws, me, () => ready && !stopping && ws.readyState === 1)

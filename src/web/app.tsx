@@ -6,7 +6,7 @@ import { isOwner } from "../rights.ts"
 import type { Project, Quest, Task } from "../types.ts"
 import { addIsOpen, clearWaitingProject, isWaitingProject, openAdd, subscribeOpen } from "./add-state.ts"
 import { BackgroundLive } from "./answer-view.ts"
-import { chooseWorkspace, escapeTarget, resolveView, showsChat } from "./workspace-view.ts"
+import { chooseWorkspace, escapeTarget, resolveView, settingsPage, showsChat } from "./workspace-view.ts"
 import { settingsReturn } from "./settings/origin.ts"
 import { markChatSeen } from "./chat-seen.ts"
 import { CiteGoneBanner, CiteLayer, registerCiteHandler, type CiteTarget } from "./cite.tsx"
@@ -312,9 +312,9 @@ function App() {
   const missing = seen && route.at === "w" && !!route.id && !project && !guest
   const scopedInbox = hasInbox(me, projects)
   const world = projects.filter(p => !p.archived).length > 1
-  const { id, activeRoute, page, questOpen, agentOpen, godOpen: godRouteOpen, view, showBoard, backTo, backLabel, backShort } = resolveView({
+  const { id, activeRoute, gone, page, questOpen, agentOpen, godOpen: godRouteOpen, view, showBoard, backTo, backLabel, backShort } = resolveView({
     route: viewRoute, seen, guest, member, scopedInbox, project, lastViews,
-    world,
+    world, moving: !!oldLink(viewRoute.raw ?? "", projects),
   })
   // Track previous route for Back navigation on quest, agent, and God-turn pages.
   const prevRawRef = useRef<string | undefined>(undefined)
@@ -406,7 +406,7 @@ function App() {
     pending: switching || route !== viewRoute,
     redirecting: redirectingNoteToQuest,
     waitingNew,
-    missing,
+    missing: missing || gone,
     route: viewRoute,
     activeRoute,
     page,
@@ -461,7 +461,7 @@ function App() {
         } else if (questOpen && route.id && route.quest && (route.target === "chat" || route.target?.startsWith("chat/"))) {
           go(questHref({ at: "w", id: route.id }, route.quest).slice(1))
         } else {
-          const start = route.at === "skills" || route.at === "schedules" ? settingsReturn(route.at) : undefined
+          const full = settingsPage(route), start = full && settingsReturn(full)
           const dest = start ?? escapeTarget(route, questOpen, effectiveBackTo)
           if (dest !== undefined) go(dest)
         }
@@ -478,13 +478,14 @@ function App() {
 
   const mainContent = waitingNew ? <main className="center"><div className="hello"><img src={mark} alt="" width={88} height={88} /><p role="status">Opening your new workspace…</p></div></main>
     : missing ? <main className="center"><NotFound kind="workspace" onSearch={openSearch} /></main>
+    : gone ? <main className="center"><NotFound onSearch={openSearch} /></main>
     : redirectingNoteToQuest ? null
     : pageRenderers[activeRoute]({ projects, route: viewRoute, guest, owner, project, id, page, view, backTo: effectiveBackTo, backLabel: effectiveBackLabel, backShort: effectiveBackShort, place, agentBackTo, agentBackLabel, agentsBackTo, agentsBackLabel, godBackTo, godBackLabel })
 
   return <>
   <NoticesHost />
   <div ref={appRef} key={me?.id} className="app" data-page={page} data-view={view} data-pending={switching || route !== viewRoute || undefined}>
-    <Menu route={route} current={page === "chat" || page === "setup" || page === "history" ? id : undefined} />
+    <Menu route={route} current={activeRoute === "menu" ? undefined : page === "chat" || page === "setup" || page === "history" ? id : undefined} />
     {mainContent}
     {showBoard && !waitingNew && <aside aria-label="Quest board">
       <WorkspacePane key={project?.id} visible={view === "board"}>

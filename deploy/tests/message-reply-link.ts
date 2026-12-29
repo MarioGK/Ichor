@@ -9,7 +9,7 @@ process.env.ICHOR_TEST = "1"
 delete process.env.TS_KEY
 delete process.env.TS_KEY_FILE
 try {
-  const { all, get, save } = await import("../../src/store.ts")
+  const { all, get, save, savePeople } = await import("../../src/store.ts")
   const { apply, wish } = await import("../../src/god.ts")
   const { applyStep } = await import("../../src/god/apply.ts")
   const { member } = await import("../../src/member.ts")
@@ -77,13 +77,14 @@ try {
 
   const guest = save("user", { id: "ana", role: "guest", name: "Ana", email: "ana@example.invalid", at: 1 })
   const other = save("user", { ...guest, id: "ben", name: "Ben", email: "ben@example.invalid" })
-  const a = wish(p, { by: guest.id, text: "Which format?" })
-  const b = wish(p, { by: other.id, text: "Which size?" })
-  const step = applyStep(p, [a, b], { notes: [answer(a)], read: ["formats.md"], reply: "Looking." }, run, true)
+  const shared = savePeople(p.id, [guest.id, other.id], [])!
+  const a = wish(shared, { by: guest.id, text: "Which format?" })
+  const b = wish(shared, { by: other.id, text: "Which size?" })
+  const step = applyStep(shared, [a, b], { notes: [answer(a)], read: ["formats.md"], reply: "Looking." }, run, true)
   assert.equal(step.follow?.kind, "read-refused")
   assert.equal(current(a).note, "open")
   assert.ok(!all("message").some(m => m.text === "Looking."))
-  applyStep(p, step.nextNotes, {
+  applyStep(shared, step.nextNotes, {
     notes: [answer(a), answer(b)], reply: "CSV or PDF?", asks: true, answers: ["CSV", "PDF"],
   }, { ...run, turn: step.turn }, true)
   const clarification = linked(a)
@@ -92,8 +93,8 @@ try {
   assert.deepEqual(clarification.answers, ["CSV", "PDF"])
   assert.equal(current(b).became?.replyId, undefined)
 
-  const refused = wish(p, { by: guest.id, text: "Save the format." })
-  apply(p, [refused], { notes: [answer(refused)], reply: "Saved.", save: [{}] }, run)
+  const refused = wish(shared, { by: guest.id, text: "Save the format." })
+  apply(shared, [refused], { notes: [answer(refused)], reply: "Saved.", save: [{}] }, run)
   assert.equal(current(refused).became?.replyId, undefined)
   assert.ok(!all("message").some(m => m.text === "Saved."))
 

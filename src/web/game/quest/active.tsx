@@ -1,4 +1,5 @@
 /** The active quest keeps one decision, editor and history across all screen sizes. */
+import { keepQuestEditorVisible } from "./answer-viewport.ts"
 import type { ReactNode, RefObject } from "react"
 import { sortsThroughGod } from "../../../additions.ts"
 import { secretQuestion } from "../../../ask-risk.ts"
@@ -237,7 +238,7 @@ export function QuestActiveView({
     <main ref={mainRef} className="gq-page" data-quest={q.id} data-state={q.state} data-tab={activeTab}
       data-needs={(canAct && status.needs) || undefined} data-first={isFirst || undefined} data-moved-up={isMovedUp || undefined} data-guest={guest || undefined}>
       {header}
-      <div className="gq-scroll">
+      <div ref={keepQuestEditorVisible} className="gq-scroll">
         <div id={panelId} role={guest ? undefined : "tabpanel"} aria-labelledby={guest ? undefined : activeTabId} className="gq-shell">
           {locked && !guest && (
             <Plate tone="wait" cut="sm" className="gq-archived" role="status">

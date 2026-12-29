@@ -106,7 +106,6 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
   gap: var(--space-1) var(--space-2);
   min-height: 44px;
   padding: var(--space-2) var(--space-3);
@@ -116,9 +115,7 @@
   font-weight: 600;
   color: var(--text);
 }
-.proof-task-checks-head::-webkit-details-marker {
-  display: none;
-}
+.proof-task-checks-head .proof-count { margin-inline-start: auto }
 .proof-task-checks-body {
   display: grid;
   gap: var(--space-2);

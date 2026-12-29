@@ -1,4 +1,5 @@
 /** Shared quest navigation and the Agents, Changes and Proof panels. */
+import { keepQuestEditorVisible } from "./answer-viewport.ts"
 import type { KeyboardEvent, ReactNode, RefObject } from "react"
 import type { AgentRun, Leader, Project, Quest, Task } from "../../../types.ts"
 import { AgentList } from "../../agent.tsx"
@@ -230,7 +231,7 @@ export function QuestNonQuestTab({
       data-tab={activeTab}
     >
       {header}
-      <div className="gq-scroll">
+      <div ref={keepQuestEditorVisible} className="gq-scroll">
         <div
           id={panelId}
           role="tabpanel"

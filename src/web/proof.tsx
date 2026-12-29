@@ -416,7 +416,8 @@ export const ProofList = memo(function ProofList({
         </ol>
         {rows.length > 0 && (
           <details className="proof-task-checks" open={!!citeRevealSeq || undefined}>
-            <summary className="proof-task-checks-head">
+            <summary className="proof-task-checks-head fold-sum">
+              <Icon name="down" size={14} />
               <span>Task checks</span>
               <span className="proof-count" data-proof={taskAllProven ? "proven" : "not"}>
                 {taskCounts.proven} of {taskCounts.all} proven

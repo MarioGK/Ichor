@@ -4,6 +4,7 @@
  * screen-reader behavior stay standard and never trigger quest actions.
  */
 import { useState } from "react"
+import { Icon } from "../../icons.tsx"
 import { firstSentenceOf } from "./helpers.ts"
 
 export type PlanDisclosureProps = {
@@ -54,7 +55,8 @@ export function PlanDisclosure({ summary, planCite }: PlanDisclosureProps) {
         open={open}
         onToggle={e => setOpen(e.currentTarget.open)}
       >
-        <summary className="gchat-plan-summary">
+        <summary className="gchat-plan-summary fold-sum">
+          <Icon name="down" size={14} />
           {open ? "Show less" : "Show full plan"}
         </summary>
         <p className="gchat-plan-full" {...planCite}>{full}</p>

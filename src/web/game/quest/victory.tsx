@@ -1,4 +1,5 @@
 /** Live Victory Mode layout for a delivered quest. */
+import { keepQuestEditorVisible } from "./answer-viewport.ts"
 import { useEffect, useState, type ReactNode, type RefObject } from "react"
 import type { QuestEta, QuestStep, Status } from "../../../status.ts"
 import type { Project, Quest, Task, User } from "../../../types.ts"
@@ -157,7 +158,7 @@ export function QuestVictoryView({
       data-guest={guest || undefined}
     >
       {header}
-      <div className="gq-scroll">
+      <div ref={keepQuestEditorVisible} className="gq-scroll">
         <div id={panelId} role={guest ? undefined : "tabpanel"} aria-labelledby={guest ? undefined : activeTabId} className="gq-shell gq-victory-shell">
           {locked && !guest && (
             <Plate tone="wait" cut="sm" className="gq-archived" role="status">
