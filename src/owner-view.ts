@@ -17,7 +17,7 @@ import type { Kept, KeptTask } from "./engine/kept.ts"
 
 export { scrubEngineText } from "./engine-text.ts"
 
-const INTERNAL_PROVENANCE_KEYS = ["posting", "inferredSender", "conversationAnswer", "ownerAction", "answerActions", "answerAttribution", "repeat", "answerRevision", "correction", "repeatEligible", "repeatDispatchRevision", "routineLaunch", "review", "reviewed", "sharedProgress", "releaseBuilds"] as const
+const INTERNAL_PROVENANCE_KEYS = ["posting", "inferredSender", "conversationAnswer", "ownerAction", "answerActions", "answerAttribution", "repeat", "answerRevision", "correction", "repeatEligible", "repeatDispatchRevision", "routineLaunch", "review", "reviewed", "sharedProgress", "releaseBuilds", "mainRefresh"] as const
 
 /** Strips internal owner-action and repeat metadata from a question or message. */
 export function stripInternalProvenance<T extends object>(item: T): T {

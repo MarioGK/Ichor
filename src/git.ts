@@ -153,10 +153,12 @@ function pickOwnServer(key: string, filter?: (s: Server) => boolean): { server: 
 /**
  * Git on an own server that answers, one command at a time for each project. Ichor itself holds no code.
  * Only what is pushed counts, so each step may be repeated on another server. `ready` is false when it never got to the step.
+ * `may` is asked when its turn in the queue has come: a pause meanwhile stops it.
  */
-export function git(p: Project, script: string, env: Record<string, string> = {}, disposable = false, repo?: string | WorkspaceRepo): Promise<Git> {
+export function git(p: Project, script: string, env: Record<string, string> = {}, disposable = false, repo?: string | WorkspaceRepo, may?: () => boolean): Promise<Git> {
   const t = repoTarget(p, repo)
   const next = (queues.get(t.id) ?? Promise.resolve()).then(async (): Promise<Git> => {
+    if (may && !may()) return { ok: false, ready: false, out: "", err: "It is no longer wanted." }
     const picked = pickOwnServer(t.id, s => allowed(p, s))
     if ("err" in picked) return { ok: false, ready: false, out: "", err: picked.err }
     const s = picked.server

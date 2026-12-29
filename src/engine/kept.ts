@@ -92,6 +92,8 @@ export type Kept = Quest & {
   reviewCheckpoint?: import("./review-checkpoint.ts").ReviewCheckpoint
   /** One fresh comparison per candidate after a missing remote main ref. */
   mainProofRetry?: { commit: string; run: string }
+  /** Tips whose checks failed exactly as the old main did, and the join with newer main that was made for each. */
+  mainRefresh?: import("./inherited-failure.ts").MainRefresh[]
   /** Newer main was merged into this branch before the last join. */
   joinedMain?: boolean
   /** Which checks of finished parts a smaller cut left required. */

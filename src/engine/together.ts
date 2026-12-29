@@ -2,6 +2,7 @@
 import { isDeepStrictEqual } from "node:util"
 import { available, checkpoints, currentGroup, discoverGroup, prepareEvidence, replaceCompiler, requirements, stillWaiting, type Prepared, type Refresh } from "./review-checkpoint.ts"
 import { soloConflict } from "./solo-conflict.ts"
+import { joinMainAfterInherited } from "./inherited-failure.ts"
 import { releaseDate } from "./release-order.ts"
 import { releaseHandoff } from "./release-handoff.ts"
 import { keepProgress, keepReleaseProgress, releaseEvidence } from "./proof-progress.ts"
@@ -548,6 +549,7 @@ export async function sift(p: Project, on: Server, group: Kept[], quick = false)
     }
     return
   }
+  if (lead && !cars.length && same(lead) && await joinMainAfterInherited(p, fresh(lead)!, proofs.get(lead.id)!, () => same(lead) && current())) return
   if (inside.length === 1) { if (same(inside[0]!)) await testFailed(p, fresh(inside[0]!)!, proofs.get(inside[0]!.id)!, false, j.newer, current); return }
   const [likely, others] = halves(inside, await suspectsOf(proofs, inside, j.files))
   if (!current()) return
