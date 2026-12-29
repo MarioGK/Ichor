@@ -20,11 +20,12 @@ case ${1:-} in
         healthy 18410 _ichor/version && echo "The Blood version is live again." ;;
     boot)
         # After a start of the Mac HomeLab starts every container that wants it, so both versions. For ten minutes only one may stay.
+        # Right after a start the service or the address can still be missing, so a failed try is not the end.
         for _ in $(seq 120); do
             [ -e "$root/is-live" ] || exit 0
             list=" $(container ls 2>/dev/null | awk '{printf "%s ", $1}')"
-            for c in $old noe-builder noe-brain noe-bots noe-accounts; do case "$list" in *" $c "*) container stop -t 10 "$c" ;; esac; done
-            case "$list" in *" ichor-app "*) ;; *) container start ichor-app ;; esac
+            for c in $old noe-builder noe-brain noe-bots noe-accounts; do case "$list" in *" $c "*) container stop -t 10 "$c" || true ;; esac; done
+            case "$list" in *" ichor-app "*) ;; *) container start ichor-app || true ;; esac
             sleep 5
         done ;;
     *) echo "switch.sh new|back|boot" >&2; exit 2 ;;

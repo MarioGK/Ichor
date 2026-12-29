@@ -2,6 +2,14 @@
 # Starts as root: the door for Ichor (SSH), the way to the models, and T3 Code as the user `god`. Each one starts again when it ends.
 set -u
 umask 077
+# The network of Apple's `container` passes joined packets on unsplit, and Cloudflare resets a connection that sends more than 1400 bytes
+# at once. So Linux splits them itself. And 8 MB read for each small piece of a file emptied the memory for files again and again.
+# Only these lines may change the network card: everything after them runs without that right.
+if [ "${1:-}" != tuned ]; then
+    ethtool -K eth0 tso off || echo "Packets may be too large: tso stays on." >&2
+    for q in /sys/block/vd*/queue/read_ahead_kb; do echo 256 > "$q"; done
+    exec setpriv --bounding-set -net_admin --inh-caps -net_admin "$0" tuned
+fi
 . /etc/profile.d/ichor-gods.sh
 chmod 700 /root
 mkdir -p /data/ssh /data/home/.ichor /data/home/.claude /data/home/.codex /data/home/.config/opencode /run/sshd
