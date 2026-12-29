@@ -17,7 +17,7 @@ import { isMultiRepoQuest, primaryRepo, questTouchedRepos, scopedFile, taskRepo,
 import type { Wait } from "../models.ts"
 import { checksAll, collectQuestProofs, lightServers, mergeQuestProofs, OLD_MAIN, planProveAll, proofText, proveKey } from "../proving.ts"
 import { required } from "../proof-scope.ts"
-import { type Shop, began, hot, shopOpen, shopServers, shopSpare, shopWait, takeShop, waits as shopWaits } from "../shop.ts"
+import { type Shop, began, freeForTest, hot, landWaits, shopServers, shopWait, takeShop, waits as shopWaits } from "../shop.ts"
 import { takes } from "../servers.ts"
 import { WAIT_SHOP } from "../status.ts"
 import { all, get, save } from "../store.ts"
@@ -130,8 +130,7 @@ export function shareOut(q: Kept, items: { text: string; n?: number; repo?: stri
 // --- Tested once, together ---
 
 export const testing = new Set<string>()
-/** A landing waits for a workshop, so no new test takes the next one. */
-export const landWaits = new Map<string, number>()
+export { landWaits }
 
 function proofParts(p: Project, group: Kept[], repo?: WorkspaceRepo) {
   const parts = group.flatMap(q => [q, ...riding(q)]).flatMap(tasksOf)
@@ -257,7 +256,7 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
     wants, bases, first, previous: quests.flatMap(q => q.proofs ?? []), ...(on && { on }),
     ...(!native && (!on || (!merged && group.every(q => q.small))) && { light: true }),
     most: TEST_MOST.seconds, fullMinutes, ...(j.main && { main: j.main, news }), onUpdate: show }
-  const planned = () => proveAcross(p, request, landWaits.size > 0)
+  const planned = () => proveAcross(p, request, landWaits.size > 0 && !freeForTest(p))
   // Both paths use isolated checkouts of this exact commit and the same
   // bounded command queue. Keep the workshop until both have settled.
   const worker = on && (get("server", on.id) ?? on)
@@ -283,7 +282,7 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
       }
       const again = await proveAcross(p, { ...request, wants: indices.map(k => wants[k]!), bases: indices.map(k => bases[k]),
         first: [], news: indices.flatMap((k, i) => news.includes(k) ? [i] : []), freshChecks: new Set(indices.keys()),
-        onUpdate: proofs => show(replace(proofs)) }, landWaits.size > 0)
+        onUpdate: proofs => show(replace(proofs)) }, landWaits.size > 0 && !freeForTest(p))
       if ("wait" in again && !again.executionTimeout) return again
       const final = "wait" in again ? latest : replace(again.proofs)
       const incomplete = missingReleaseChecks(batch, j, native, final, "wait" in again)
@@ -600,7 +599,6 @@ function schedule(p: Project, prepared?: Prepared) {
   // A quest waiting for its original worker must not stall other workshops.
   const holding = new Set<string>()
   const started = new Set<string>()
-  const blocked = landWaits.size && !shopSpare(p)
   const early = now - began.from < began.ms
   let restartWait = false
   const multiReady = ready.filter(q => isMultiRepoQuest(p, tasksOf(q), q))
@@ -626,12 +624,12 @@ function schedule(p: Project, prepared?: Prepared) {
       && overdueAngelProof(group, now) && now - (lead.wait?.at ?? now) < 120_000
       && (early || shopServers(p).some(s => !s.rented))
     const batch = refreshes.get(lead.id)
-    if (batch && batch.work !== prepared?.work && !blocked && shopServers(p).some(shopOpen)) {
+    if (batch && batch.work !== prepared?.work && freeForTest(p)) {
       if (!prepared && !batch.riders.some(o => testing.has(o.id))) prepareRefresh(batch)
       for (const q of group) holding.add(q.id)
       continue
     }
-    const shop = blocked ? undefined : takeShop(p, `Test of ${numbers(group.map(q => q.n))}`, preferOwned ? "own" : undefined, preferOwned ? undefined : previous)
+    const shop = takeShop(p, `Test of ${numbers(group.map(q => q.n))}`, preferOwned ? "own" : undefined, preferOwned ? undefined : previous)
     if (shop) {
       for (const q of group) started.add(q.id)
       startBatch(p, group, shop, batch, prepared)
@@ -640,18 +638,14 @@ function schedule(p: Project, prepared?: Prepared) {
     if (preferOwned) {
       holding.add(lead.id)
       wait(lead, { wait: WAIT_SHOP, cause: "room" })
-    } else if (!blocked && !early) {
+    } else if (!early) {
       // With no restart preference left, the same workshops serve every quest.
       break
-    } else if (!blocked && early && previous && all("server").some(s => s.id === previous && s.on && takes(p, s) && (!s.rented || s.rented.state === "awake"))) {
+    } else if (previous && all("server").some(s => s.id === previous && s.on && takes(p, s) && (!s.rented || s.rented.state === "awake"))) {
       restartWait = true
     }
   }
-  const reason: Wait = blocked
-    ? { wait: "A release check goes live first.", cause: "room" }
-    : restartWait
-      ? { wait: WAIT_SHOP, cause: "room" }
-      : shopWait(p)
+  const reason: Wait = restartWait ? { wait: WAIT_SHOP, cause: "room" } : shopWait(p)
   for (const q of ready) if (!started.has(q.id) && !holding.has(q.id)) {
     shopWaits(p, `Test of quest ${q.n}`)
     if (!refreshes.has(q.id) || !q.wait) wait(q, reason)

@@ -7,7 +7,8 @@ import { tested } from "./rent-use.ts"
 
 import { LEAST_DISK_GB, shopFits, takes } from "./servers.ts"
 import { usable } from "./startup-memory.ts"
-import { WAIT_SHOP } from "./status.ts"
+import { WAIT_RELEASE_SHOP, WAIT_SHOP } from "./status/shared.ts"
+import { matchWorkshops } from "./workshop-reservations.ts"
 import { all, get } from "./store.ts"
 import type { Project, Server, WaitCause } from "./types.ts"
 
@@ -89,6 +90,38 @@ const order = (s: Server) => s.rented ? 1 : hot(s) ? 2 : 0
 export const shopServers = (p: Project) => may(p).filter(shopFits).sort((a, b) => order(a) - order(b) || (a.rented && b.rented ? at(b.id).length - at(a.id).length || idle(a) - idle(b) : idle(b) - idle(a)))
 /** Whether a rented machine could take one more job now. */
 export const shopOpen = (s: Server) => open(s) && shopFits(s)
+/** The first time a release asked. A failed retry keeps its place. */
+export const landWaits = new Map<string, number>()
+const joining = new Set<string>()
+const none = new Map<string, string>()
+
+/** Cover the interval from scheduling the Git join until it requests a
+ * workshop. An early return or failed join gives the place back. */
+export function expectRelease(id: string) {
+  if (!landWaits.has(id)) landWaits.set(id, Date.now())
+  joining.add(id)
+  return () => {
+    if (joining.delete(id)) landWaits.delete(id)
+  }
+}
+
+/** Recompute after every change in availability. A busy or ineligible
+ * machine cannot reserve an unrelated project's free workshop. */
+function reserved(): ReadonlyMap<string, string> {
+  if (!landWaits.size) return none
+  const candidates = new Map<string, string[]>()
+  for (const [id] of [...landWaits].sort((a, b) => a[1] - b[1])) {
+    const p = get("project", id)
+    if (p && !p.archived) candidates.set(id, shopServers(p).filter(open).map(s => s.id))
+  }
+  return matchWorkshops(candidates)
+}
+
+export function freeForTest(p: Project) {
+  const held = reserved()
+  return shopServers(p).some(s => !held.has(s.id) && open(s))
+}
+
 /** The fullest rented machine that still has room. An Angel goes there too: alone on an empty one it would keep that awake for almost nothing. */
 export const shopFullest = (p: Project) => shopServers(p).find(s => s.rented && shopOpen(s))
 /** Whether a rented machine is awake with cores left: then it gets what is useful anyway. */
@@ -101,21 +134,38 @@ export const began = { from: Date.now(), ms: 40_000 }
  * `where` restricts the search to owned or rented workshops.
  */
 export function takeShop(p: Project, what: string, where?: "own" | "rented", again?: string, yields?: () => void): Shop | undefined {
+  return acquire(p, what, false, where, again, yields)
+}
+
+export function takeReleaseShop(p: Project, what: string): Shop | undefined {
+  const current = get("project", p.id)
+  if (!current || current.archived) return
+  if (!landWaits.has(p.id)) landWaits.set(p.id, Date.now())
+  const shop = acquire(current, what, true)
+  joining.delete(p.id)
+  if (shop) landWaits.delete(p.id)
+  return shop
+}
+
+function acquire(p: Project, what: string, release: boolean, where?: "own" | "rented", again?: string, yields?: () => void): Shop | undefined {
   const own = where === "own"
-  const free = shopServers(p).filter(s => open(s) && !(own && s.rented) && !(where === "rented" && !s.rented))
+  const held = reserved()
+  const options = shopServers(p).filter(s =>
+    (!held.has(s.id) || (release && held.get(s.id) === p.id)) && !(own && s.rented) && !(where === "rented" && !s.rented))
+  const free = options.filter(open)
   // After a restart of Ichor its commands still run on the server where they began. There they are waited for, elsewhere they would begin again.
   // What fills a rented machine then is this very test, so it is never too full for it.
   const early = Date.now() - began.from < began.ms
-  const before = free.find(s => s.id === again) ?? (early && again ? shopServers(p).find(s => s.id === again && s.rented && !s.rented.drain) : undefined)
+  const before = free.find(s => s.id === again) ?? (early && again ? options.find(s => s.id === again && s.rented && !s.rented.drain) : undefined)
   // In the first seconds the servers are not measured yet, and the first one that was took every test: each release moved them all, and those
   // of four quests began anew eleven times within an hour (25 December 2026).
   if (again && !before && early && all("server").some(s => s.id === again && s.on && takes(p, s) && (!s.rented || s.rented.state === "awake"))) { questAsked = Date.now(); return }
-  const server = before ?? free[0]
+  const server = release ? free.find(s => held.get(s.id) === p.id) : before ?? free[0]
   if (!server) {
     if (!yields) {
       if (!where) questAsked = Date.now()
       // One that nobody waits for makes room. Its place is free a moment later.
-      const soft = shopServers(p).flatMap(s => at(s.id)).find(j => j.yields && !(own && get("server", j.server)?.rented))
+      const soft = options.flatMap(s => at(s.id)).find(j => j.yields)
       if (soft) { const end = soft.yields!; soft.yields = undefined; end() }
     }
     // A rented machine would not help here.
@@ -135,9 +185,10 @@ export function takeShop(p: Project, what: string, where?: "own" | "rented", aga
 
 /** Find a free own workshop without holding it during a runtime probe. */
 export function ownShopCandidate(p: Project, skip?: ReadonlySet<string>) {
-  const server = shopServers(p).find(s => !s.rented && !skip?.has(s.id) && open(s))
+  const held = reserved()
+  const server = shopServers(p).find(s => !s.rented && !skip?.has(s.id) && !held.has(s.id) && open(s))
   if (!server) {
-    const soft = shopServers(p).flatMap(s => at(s.id)).find(j => j.yields && !skip?.has(j.server) && !get("server", j.server)?.rented)
+    const soft = shopServers(p).flatMap(s => at(s.id)).find(j => j.yields && !skip?.has(j.server) && !held.has(j.server) && !get("server", j.server)?.rented)
     if (soft) { const end = soft.yields!; soft.yields = undefined; end() }
   }
   return server
@@ -146,7 +197,7 @@ export function ownShopCandidate(p: Project, skip?: ReadonlySet<string>) {
 /** After a probe, reserve only the server that passed it. */
 export function takeOwnShop(p: Project, what: string, skip?: ReadonlySet<string>, checked?: string): Shop | undefined {
   const server = checked === undefined ? ownShopCandidate(p, skip)
-    : shopServers(p).find(s => s.id === checked && !s.rented && !skip?.has(s.id) && open(s))
+    : shopServers(p).find(s => s.id === checked && !s.rented && !skip?.has(s.id) && open(s) && !reserved().has(s.id))
   if (!server) return
   asked.get(p.id)?.delete(what)
   const job: Job = { server: server.id, project: p.id, what, since: Date.now() }
@@ -174,13 +225,19 @@ export function takeAgain(p: Project): Shop | undefined {
   return { server, leave: () => { if (!left) { left = true; agains.set(server.id, n(server) - 1) } } }
 }
 
-/** Whether a workshop could be taken right now. */
-export const shopFree = (p: Project) => may(p).some(s => open(s) && shopFits(s))
+/** A release already in line only retries its join when it owns a free place. */
+export const shopFree = (p: Project) => landWaits.has(p.id)
+  ? [...reserved().values()].includes(p.id) : freeForTest(p)
 
 /** Why no workshop is free. */
 export function shopWait(p: Project): { wait: string; cause: WaitCause; owner?: boolean } {
   const on = may(p)
   const now = Date.now()
+  if (landWaits.size) {
+    const held = reserved()
+    const free = on.filter(shopOpen)
+    if (free.length && free.every(s => held.has(s.id))) return { wait: WAIT_RELEASE_SHOP, cause: "room" }
+  }
   if (on.some(s => at(s.id).length)) return { wait: WAIT_SHOP, cause: "room" }
   const active = on.filter(s => !s.rented?.drain)
   if (!active.length && on.length) return { wait: "Waiting for a free workshop server.", cause: "room" }

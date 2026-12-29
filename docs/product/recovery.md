@@ -450,6 +450,8 @@ Before choosing **Try again**, check the cause in the review history, confirm th
 
 ### Provider waits and orphaned attempts
 
+When a release has the only available workshop, the quest says **A release check goes live first.** When all its workshops are busy, it shows a workshop wait. Ichor [corrects earlier rental notices](../../src/waits.ts) without resetting the wait time or repeating a reminder. A quest that needs a sleeping worker still shows the rental restriction. See the [saved wait checks](../../deploy/tests/workshop-waits.ts).
+
 The [worker feed](../../src/hear.ts) and [direct thread lookup](../../src/t3.ts) read sanitized evidence from the [active provider turn](../../src/provider-signal.py). A queued follow-up can have the highest run ordinal and supply the last message while an earlier run is still active. Check `thread.activeRunId` against the active run in the projection. Keep queued requests, questions and approvals protected.
 
 The [wait details](../../src/engine/provider-wait.ts) show the sanitized failure class, delay, provider retry limit and UTC retry time when available. For example, the Helium observation on a37-f57684 had `usage_limit`, a 30-minute delay and `maxAttempts: null`, meaning no provider retry limit. Missing or malformed limits stay unspecified. The provider retry time is separate from Ichor’s next ownership check.

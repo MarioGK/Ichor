@@ -21,7 +21,7 @@ import { delivered, rested } from "../leaders.ts"
 import * as liveTry from "../live-try.ts"
 import { trying } from "../tryout.ts"
 import { collectQuestProofs, endProof, prove, readAfterAttempt, timing as provingTiming } from "../proving.ts"
-import { questsWait, shopFree, shopSpare, shopWait, takeShop } from "../shop.ts"
+import { expectRelease, questsWait, shopFree, shopSpare, shopWait, takeReleaseShop, takeShop } from "../shop.ts"
 import { all, confirmWrite, get, manualOnly, save } from "../store.ts"
 import { clearQuestHelp } from "../stuck.ts"
 import * as t3 from "../t3.ts"
@@ -165,8 +165,8 @@ async function landMultiRepoQuest(p: Project, q: Kept) {
       const repoTasks = tasks.filter(t => (t.repo ?? touched[0]!.id) === item.repo.id || (item.repo.primary && !t.repo))
       const planned = collectQuestProofs(repoTasks, cur.proofs, cur.scope).runWants.length > 0
       if (ichor || needsNativeRelease(item.repo) || item.joined.starts || planned) {
-        const shop = takeShop(p, `Going live: Q${q.n} (${item.repo.name})`)
-        if (!shop) { landWaits.set(p.id, Date.now()); wait(fresh(q), shopWait(p)); return }
+        const shop = takeReleaseShop(p, `Going live: Q${q.n} (${item.repo.name})`)
+        if (!shop) { wait(fresh(q), shopWait(p)); return }
         landWaits.delete(p.id)
         try {
           move(cur, { why: undefined }, ...closeWait(cur), { what: "step", step: "test", server: shop.server.id })
@@ -373,9 +373,8 @@ export async function testLanding(p: Project, group: Kept[], j: Joined, same: (q
   const native = needsNativeRelease(p)
   if (ichor || native || j.starts || extra || planned) {
     // That it starts takes seconds, so it waits for no workshop.
-    const shop = !ichor && !native && j.starts && !(merged && (extra || planned)) ? { server: undefined, leave: () => {} } : takeShop(p, `Going live: ${numbers(nums)}`)
+    const shop = !ichor && !native && j.starts && !(merged && (extra || planned)) ? { server: undefined, leave: () => {} } : takeReleaseShop(p, `Going live: ${numbers(nums)}`)
     if (!shop) {
-      landWaits.set(p.id, Date.now())
       for (const q of group) if (same(q)) wait(fresh(q), shopWait(p))
       return false
     }
@@ -526,10 +525,14 @@ export function landTick(p: Project) {
     return
   }
   const ahead = p.live ? (all("quest") as Kept[]).find(q => q.project === p.id && q.state === "going" && Date.now() - (q.pushed ?? 0) < liveTry.tryTiming.checkMs) : undefined
-  if (ahead) { for (const q of some) wait(q, { wait: `Quest ${ahead.n} goes live first. Then it is this one's turn.`, cause: "quest" }); return }
+  if (ahead) { landWaits.delete(p.id); for (const q of some) wait(q, { wait: `Quest ${ahead.n} goes live first. Then it is this one's turn.`, cause: "quest" }); return }
   for (const q of some) if (!q.commit) move(q, { state: "judging", judge: undefined })
-  if (landWaits.has(p.id) && !shopFree(p)) return
-  once(`land ${p.id}`, () => land(p, true), () => { landWaits.delete(p.id) })
+  if (!some.some(q => q.commit && !q.reviewOnly)) return void landWaits.delete(p.id)
+  const key = `land ${p.id}`
+  if (busy.has(key) || (landWaits.has(p.id) && !shopFree(p))) return
+  const finish = expectRelease(p.id)
+  once(key, () => land(p, true).finally(finish), () => { landWaits.delete(p.id) })
+  if (!busy.has(key)) finish()
 }
 
 /**

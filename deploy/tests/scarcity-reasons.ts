@@ -84,7 +84,7 @@ try {
       id: "t-land-blocked", quest: qBlocked.id, n: 1, title: "t", brief: "b", role: "builder",
       done_means: "d", after: [], state: "done", tries: 1, prove: [{ run: "bun test" }],
     } as KeptTask)
-    landWaits.set("other", now)
+    landWaits.set(makeProject("other", "only", ["own-free"]).id, now)
     began.from = now - 60_000
     testTick(p)
     landWaits.clear()
