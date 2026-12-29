@@ -48,6 +48,8 @@ const instrument = (firstRow: string) => `
   window.returns = []
   window.lights = 0
   window.mounted = []
+  window.transfers = []
+  const transferred = new Set()
   window.captions = []
   window.announcements = []
   const eligible = () => !document.hidden && document.hasFocus()
@@ -70,6 +72,15 @@ const instrument = (firstRow: string) => `
       if (!(node instanceof Element) || !node.matches(".effect-scene, #effect, .quest-reaction-overlay")) continue
       const at = performance.now()
       mountedAt.set(node, at)
+      // Scrolling to the next row may move the current effect to its own
+      // notice. Record that handoff separately from new replay launches.
+      const previous = starts.at(-1)
+      if (node.dataset.reactionNotice && previous && !previous.notice &&
+          previous.id === node.dataset.name + "/" + node.dataset.questId &&
+          mounted.at(-1)?.isConnected === false) {
+        transferred.add(node)
+        continue
+      }
       const index = mounted.length
       setTimeout(() => { mountTurnMs[index] = performance.now() - at }, 0)
     }
@@ -86,11 +97,16 @@ const instrument = (firstRow: string) => `
       const insideNotice = !!bounds && frame.width > 0 && frame.height > 0 &&
         frame.left >= bounds.left - 1 && frame.top >= bounds.top - 1 &&
         frame.right <= bounds.right + 1 && frame.bottom <= bounds.bottom + 1
-      starts.push({ id: box.dataset.name + "/" + box.dataset.questId, name: box.dataset.name || "",
+      const draw = { id: box.dataset.name + "/" + box.dataset.questId, name: box.dataset.name || "",
         questId: box.dataset.questId || "", at, mountedAt: mountedAt.get(box),
         eligible: eligible(), still: !!box.dataset.still, notice, insideNotice,
         words: reaction ? document.querySelector('[data-reaction-still][data-quest="' + box.dataset.questId + '"]')?.innerText
-          : box.querySelector('[role=status]')?.textContent })
+          : box.querySelector('[role=status]')?.textContent }
+      if (transferred.has(canvas)) {
+        transfers.push(draw)
+        return
+      }
+      starts.push(draw)
       // Time each uninterrupted interval against an independent browser timer.
       if ([1, 4, 5].includes(starts.length)) {
         const index = starts.length - 1, from = performance.now()
@@ -130,8 +146,11 @@ const instrument = (firstRow: string) => `
       }
       for (const node of r.addedNodes) {
         if (node.className === "back-lights") lights++
-        if (node.matches?.(".quest-reaction-overlay")) mounted.push(node)
-        if (node.id === "effect" || node.className === "effect-scene") mounted.push(node.querySelector("canvas"))
+        // Impact canvases mount on the document, then move inside the host
+        // during their first frame. Count the canvas once, even if detached.
+        if (r.target === document.documentElement && node.matches?.(".impact-overlay,.quest-reaction-overlay") &&
+            !transferred.has(node)) mounted.push(node)
+        if (node.matches?.("#effect,.effect-scene") && !node.dataset.impact) mounted.push(node.querySelector("canvas"))
         // God chat reuses its visible card. Only the shared log announces its full text.
         if (node instanceof HTMLElement && node.matches(".effect-captions > .effect-live-status")) {
           announcements.push({ text: node.textContent.trim(), at: performance.now(), source: "chat-log" })
@@ -398,6 +417,7 @@ async function run(page: Page, width: number, chat: boolean) {
     // Compare the first two notices even when stale results push delivery far down the queue.
     if (!capture) await page.waitFor("captions.length >= 2", { timeout: 15000, label: label + " first two replay captions" })
     const starts = await page.eval<Start[]>("starts")
+    const transfers = await page.eval<Start[]>("transfers")
     const captions = await page.eval<CaptionLog[]>("captions")
     const announcements = await page.eval<AnnouncementLog[]>("announcements")
     const editorAfter = await readEditor()
@@ -417,7 +437,7 @@ async function run(page: Page, width: number, chat: boolean) {
       labels: captions.map(c => ({ questId: c.questId, label: c.label })),
       announcements: announcements.map(a => a.text),
       counts: { starts: starts.length, captions: captions.length, announcements: announcements.length },
-      starts, mountTurnMs, mountGapsMs: mountGaps.map(Math.round), controlGapsMs: controlGaps.map(Math.round),
+      starts, transfers, mountTurnMs, mountGapsMs: mountGaps.map(Math.round), controlGapsMs: controlGaps.map(Math.round),
       distinctGapsMs: drawGaps.map(Math.round),
       editorBefore, editorAfter,
       historyBeforeQ1, historyAfterQ1,
@@ -446,6 +466,14 @@ async function run(page: Page, width: number, chat: boolean) {
         assert.equal(announcements.filter(a => a.text === text).length, 1, label + " duplicate announcement " + text)
       }
       assert.ok(starts.every(s => s.eligible && !s.still && !s.notice))
+      // A handoff must stay inside the original named caption. No second
+      // quest result, duplicate handoff or unpainted mount is allowed.
+      assert.equal(await page.eval("transferred.size"), transfers.length)
+      assert.equal(new Set(transfers.map(t => t.id)).size, transfers.length)
+      for (const t of transfers) {
+        assert.ok(t.eligible && t.insideNotice && !t.still && t.notice)
+        assert.ok(captions.some(c => c.questId === t.questId && c.moment === t.name))
+      }
       assert.equal(await page.eval("lights"), 0, "return lights duplicated a scene")
       // History and open decision identities preserved
       assert.equal(historyAfterQ1, historyBeforeQ1 + q1States.length, `${label} history lost events`)
@@ -503,7 +531,7 @@ async function run(page: Page, width: number, chat: boolean) {
     await page.waitFor(`document.querySelector(".effect-live-status")?.textContent.includes("stuck")`)
     await page.eval(notify)
     await Bun.sleep(850)
-    check(await page.eval(`mounted.length === ${beforeStill + 1} && mounted.every(c => !c.isConnected && !c.width && !c.height)`), `${label} stale canvas mounted`)
+    check(await page.eval(`mounted.length === ${beforeStill + 1} && [...mounted,...transferred].every(c => !c.isConnected && !c.width && !c.height)`), `${label} stale canvas mounted`)
     check(await page.eval(`starts.length === ${beforeStill + 1} && lights === 0 && ${idle} && __ichorEffects.status().audio.played === 0`), `${label} audio or scene ran with strength none`)
 
     if (!chat && !capture) {
