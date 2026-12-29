@@ -222,26 +222,36 @@ if (phase === "recover") {
   assert.ok(read().collisionRetry, "Exact collision did not queue, last worker observation " + lastGate)
   await Promise.all([confirmWrite("task", task.id), confirmWrite("quest", q.id)])
 } else if (phase === "launch") {
+  // Independent invalidations must each reach the guard. Repeated cancellation
+  // backoff is exercised separately in recovery-retry.ts.
+  const { clearLaunchBackoff } = await import("../../src/engine/launch-backoff.ts")
+  const held = async () => {
+    const key = attemptKey(q, read())
+    await step()
+    assert.equal(read().workerStart, undefined)
+    assert.equal(readFileSync(sends, "utf8"), "")
+    clearLaunchBackoff(key)
+  }
   save("quest", { ...q, threads: [thread] } as Kept)
-  await step()
+  await held()
   save("quest", q)
   change = { updatedAt: "2026-12-26T06:04:00Z" }
-  await step()
+  await held()
   change = {}
   answer = "changed historical proof"
-  await step()
+  await held()
   answer = "old proof"
   save("server", { ...s, ssh: "changed.invalid" })
-  await step()
+  await held()
   save("server", s)
   lateClaim = true
-  await step()
+  await held()
   assert.equal(lateClaim, false, "A claim must be checked again after persistence")
   assert.equal(read().workerStart, undefined)
   save("quest", q)
   for (const ref of [branch, target]) {
     git("push", "-q", url, "HEAD:refs/heads/" + ref)
-    await step()
+    await held()
     git("push", "-q", url, ":refs/heads/" + ref)
   }
   assert.equal(readFileSync(sends, "utf8"), "")

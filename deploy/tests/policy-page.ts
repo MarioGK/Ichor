@@ -254,8 +254,14 @@ async function exercise(page: PageHandle, url: string, width: number) {
   await page.clearCookies()
   await page.setCookie("ichor", "mem", url)
   await page.navigate(url + "/?member=1" + hash)
-  await wait("window.__phoneURL?.includes('?member=1') && document.querySelector('[data-setting=schedules]')", "member signed in")
-  assert(!await page.eval<boolean>(`!!document.querySelector('[data-policy-panel]') || document.body.innerText.includes("${saved.id.slice(0, 8)}")`))
+  // The whole Routines tab is owner-only. A member must reach their workspace
+  // Settings list with the same notice as an unknown setting, without owner links.
+  await wait(`window.__phoneURL?.includes('?member=1') &&
+    document.querySelector('.st-side .st-group[data-open] a[href$="/harbor/setup/general"]') &&
+    document.querySelector('.st-page .st-none[role=status] h2')?.textContent === "That setting is not here"`, "member Settings fallback")
+  assert(!await page.eval<boolean>(`!!document.querySelector('[data-policy-panel], [data-tab=routines], [data-setting=policies], [data-setting=schedules], a[href*="/harbor/setup/routines"], a[href="#schedules"], a[href="/schedules"]') ||
+    document.body.innerText.includes("${saved.id.slice(0, 8)}") || document.body.innerText.includes("${askView.id.slice(0, 8)}")`))
+  await shot("member", ".st-none")
   const denied = await inspect(page, "mem")
   assert(!denied.ok)
   assert.deepEqual(denied.views, [])

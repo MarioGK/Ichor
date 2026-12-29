@@ -248,7 +248,7 @@ const T = "orchestration_v2_projection_"
 function seedProjection() {
   mkdirSync(t3 + "/userdata", { recursive: true })
   mkdirSync(t3 + "/worktrees/demo", { recursive: true })
-  // The independent Python inventory asks the worker CLI for omitted rows directly.
+  // The independent worker inventory asks the worker CLI for omitted rows directly.
   const bin = t3 + "/runtime/versions/fixture"
   mkdirSync(bin, { recursive: true })
   writeFileSync(t3 + "/userdata/server-runtime.json", JSON.stringify({ serverVersion: "fixture" }))
@@ -370,9 +370,9 @@ byAgent.run = async (server, script, env, input) => {
       mutateProjection(activeChild)
     }
     const author = server.id === "delta"
-    const result = Bun.spawnSync(["bash", "-c", script.replaceAll("$HOME/ichor/", "$ICHOR_HOME/ichor/")],
+    const result = Bun.spawnSync(["bash", "-c", script],
       { cwd: author ? deltaRoot : root, env: { ...gitEnv, ...env, PATH: t3 + "/runtime/versions/fixture:" + process.env.PATH,
-        ICHOR_HOME: author ? deltaHome : home,
+        ICHOR_RT: process.execPath, HOME: author ? deltaHome : home, ICHOR_HOME: author ? deltaHome : home,
         T3CODE_HOME: author ? deltaT3 : t3 } })
     if (allowLaunch && result.exitCode === 0 && (author ? result.stdout.toString().trim() === "@contained"
       : result.stdout.toString().includes("@history "))) {
