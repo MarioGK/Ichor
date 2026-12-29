@@ -6,7 +6,7 @@ import { hasInbox, inboxNeeds } from "../decisions.ts"
  * Round 2 discipline:
  * - Entries stay calmly on the dark ground (no gold plates on rows).
  * - Gold is ONLY the small waiting count badge.
- * - Footer: Servers, Quota, Settings.
+ * - Footer: Servers, Quota, Agents (owner only), Settings.
  * - The owner has Inbox in the fourth phone slot and Agents in the fifth. Model rules,
  *   Skills, Schedules and God’s folder live in Settings, not as menu shortcuts.
  *   Servers, Quota, Settings, and Search live in the menu without duplicating the bottom bar.
@@ -155,10 +155,6 @@ function MenuView({
         <Icon name="inbox" size={18} /><span>Inbox</span>
         {inboxCount > 0 && <span className="mn-badge mn-foot-badge" data-tone="you" aria-label={needsLabel(inboxCount)}>{inboxCount}</span>}
       </button>}
-      {owner && <button type="button" className="mn-foot-btn mn-agents" data-nav="menu/agents" aria-label="Agents" aria-current={route.name === "agents-overview" ? "page" : undefined}
-        onClick={() => { feel("switch"); nav("menu/agents") }}>
-        <Icon name="cpu" size={18} /><span>Agents</span>
-      </button>}
 
       <div className="mn-scroll" {...listProps}>
         {!guest && orderedProjects.length > 1 && (
@@ -285,7 +281,7 @@ function MenuView({
         )}
       </div>
 
-      {/* FOOTER: Servers -> Quota -> Settings */}
+      {/* FOOTER: Servers -> Quota -> Agents (owner) -> Settings */}
       <footer className="mn-foot">
         {!guest && (
           <button
@@ -328,6 +324,22 @@ function MenuView({
           >
             <Icon name="cost" size={17} />
             <span>Quota</span>
+          </button>
+        )}
+
+        {owner && (
+          <button
+            type="button"
+            className="mn-foot-btn mn-agents" data-nav="menu/agents"
+            aria-label="Agents"
+            aria-current={route.name === "agents-overview" ? "page" : undefined}
+            onClick={() => {
+              feel("switch")
+              nav("menu/agents")
+            }}
+          >
+            <Icon name="cpu" size={17} />
+            <span>Agents</span>
           </button>
         )}
 
