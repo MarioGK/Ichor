@@ -13,6 +13,7 @@ export type SharedCheckpoint = {
   previous?: SharedProgress
   save: (receipts?: SharedProgress) => void
   origin?: (server: string) => Origin | undefined
+  storedOrigin?: (server: string) => Origin | undefined
 }
 
 type Candidate = { head: string; tree: string; main: string }
@@ -27,8 +28,10 @@ function complete(unit: SharedRun, run: ProofRun, j: Candidate) {
 export async function sharedProgress(units: SharedRun[], j: Candidate, logOf: (run: ProofRun) => Promise<string | undefined>,
     checkpoint: SharedCheckpoint | undefined, fresh: boolean) {
   const kept = new Map<number, SharedProgress[number]>()
+  const preserved = new Map<number, SharedProgress[number]>()
   const proofs: Proof[] = []
   const origin = fresh ? undefined : checkpoint?.origin
+  const storedOrigin = fresh ? undefined : checkpoint?.storedOrigin
   const observed = new WeakMap<ProofRun, string>()
   // A failed candidate is available only to this exact invocation, after
   // checkout. Never put it in the collection of reusable passing runs.
@@ -46,8 +49,18 @@ export async function sharedProgress(units: SharedRun[], j: Candidate, logOf: (r
     if (log === undefined) return evidenceWait
     if (unit.role === "now" && run.code !== 0) {
       const valid = () => failure && compileFailure(unit, run, codes, log, origin?.(run.server)) === failure ? run : undefined
-      if (!valid()) continue
-      prior = valid
+      if (valid()) {
+        prior = valid
+        kept.set(index, entry)
+        continue
+      }
+      // Keep a still-valid failure from another worker tier or rental across a
+      // temporary bounce or lock handoff, without exposing it for reuse here.
+      const other = storedOrigin?.(run.server)
+      if (other && compileFailure(unit, run, codes, log, other) === failure) {
+        preserved.set(index, entry)
+      }
+      continue
     } else {
       if (!log.includes(`\nBryta start ${unit.digest}\n`) || !log.trimEnd().endsWith("\n" + run.last) ||
           readSections(log, codes).size !== codes.size) continue
@@ -55,16 +68,17 @@ export async function sharedProgress(units: SharedRun[], j: Candidate, logOf: (r
     }
     kept.set(index, entry)
   }
-  const save = () => checkpoint?.save([...kept.values()])
-  if (kept.size !== previous.length) save()
+  const save = () => checkpoint?.save([...kept.values(), ...preserved.values()])
+  if (kept.size + preserved.size !== previous.length) save()
   const onUpdate = (batch: Proof[]) => {
     if (!checkpoint) return
     let changed = false
     for (const [index, unit] of units.entries()) {
       const run = batch[index]?.[unit.role]
       if (!run || run.out === kept.get(index)?.run.out) continue
-      if (kept.get(index)?.failure) {
+      if (kept.get(index)?.failure || preserved.has(index)) {
         kept.delete(index)
+        preserved.delete(index)
         prior = undefined
         changed = true
       }
@@ -97,6 +111,7 @@ export async function sharedProgress(units: SharedRun[], j: Candidate, logOf: (r
       const failure = unit && codes && compileFailure(unit, run, codes, log, origin(run.server))
       if (!failure || kept.get(0)?.run.out === run.out) return
       kept.set(0, { index: 0, run, failure })
+      preserved.delete(0)
       prior = undefined
       save()
     },
