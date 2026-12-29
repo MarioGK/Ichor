@@ -33,13 +33,26 @@ async function check(page: PageHandle, width: number, height: number) {
     return result
   }
   const issues = () => page.eval<string[]>(`(${writingIssues.toString()})()`)
+  await page.waitFor(`!!document.querySelector(".write .voice-btn") && !!document.querySelector('.write [aria-label="Record voice message"]')`, "both voice controls")
+  async function promptFits() {
+    const prompt = await page.eval(`(() => {
+      const field = document.querySelector(".write textarea"), style = getComputedStyle(field)
+      const ctx = document.createElement("canvas").getContext("2d")
+      ctx.font = style.fontSize + " " + style.fontFamily
+      const space = field.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+      return [field.placeholder, ctx.measureText(field.placeholder).width <= space, field.scrollHeight]
+    })()`)
+    assert.deepEqual(prompt, ["Message", true, 44], width + "px one-line prompt with both voice controls")
+  }
+  await promptFits()
   const first = await type("One line")
   assert.equal(first.size, 44)
   assert.deepEqual(await issues(), [])
   await page.eval('document.activeElement.style.padding = "7px 6px"')
   const planted = await issues()
   assert.equal(planted.length, 1)
-  assert.match(planted[0]!, /^Write line center 18\.6px, field center 22\.0px$/)
+  const center = await page.eval<number>('7 + parseFloat(getComputedStyle(document.activeElement).lineHeight) / 2')
+  assert.equal(planted[0], `Write line center ${center.toFixed(1)}px, field center 22.0px`)
   await page.eval('document.activeElement.style.removeProperty("padding")')
   const two = await type("First\nSecond")
   assert.ok(two.size > first.size && two.size < height * .34)
@@ -51,6 +64,7 @@ async function check(page: PageHandle, width: number, height: number) {
   assert.equal(last.size, 44)
   assert.deepEqual(await issues(), [])
   await type("")
+  await promptFits()
   console.log(`${width}px touch, ${first.font}px text, heights ${first.size} → ${two.size} → ${wrapped.size} → ${last.size}px. Planted: ${planted[0]}`)
 }
 
@@ -59,6 +73,10 @@ try {
   const ichorHome = join(tmp, "ichor"), homeDir = join(tmp, "home")
   mkdirSync(homeDir)
   const seeded = seedPhoneDb(ichorHome, "much")
+  // Enable both voice controls without sending a recording or contacting a speech service.
+  Object.assign(seeded.ts.env, { SPEECH: JSON.stringify({ url: "http://127.0.0.1:9" }) })
+  const project = seeded.ts.get("project", seeded.placeholders.workspace)!
+  seeded.ts.seed("project", { ...project, voiceDelivery: { "atelier/quill": "audio" } })
   const server = await startIchor({ ichorHome, homeDir, seeded })
   try {
     const browser = await ChromiumBrowser.launch(chrome, tmp)
@@ -69,6 +87,7 @@ try {
       await page.navigate(`${server.url}/#w/${seeded.placeholders.workspace}/chat`)
       await check(page, 360, 640)
       await check(page, 390, 664)
+      await check(page, 320, 640)
       await page.close()
     } finally { await browser.close() }
   } finally { await server.stop() }

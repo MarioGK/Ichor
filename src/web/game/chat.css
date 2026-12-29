@@ -2027,6 +2027,7 @@ a .gchat-qtitle-text {
 /* Match the stream gutter (16px desktop, 12px phone) and keep attach, voice and send controls calm and stable. */
 .gchat .say {
   width: min(888px, calc(100% - var(--space-6)));
+  container: chat-input / inline-size;
   margin-bottom: var(--space-3);
 }
 
@@ -2071,6 +2072,26 @@ a .gchat-qtitle-text {
   .gchat .write [data-plan-open] .plan-wide {
     display: none;
   }
+}
+
+/* The folder picker and the two voice controls vary by pointer, workspace and model. */
+@container chat-input (max-width: 420px) {
+  .gchat .say .write { gap: var(--space-half) }
+  .gchat .say .write .voice-btn { margin-right: 0 }
+  .gchat .say .write textarea { padding-inline: var(--space-1) }
+  .gchat .write [data-plan-open] { min-width: var(--tap); padding-inline: var(--space-1) }
+  .gchat .write [data-plan-open] .plan-wide { display: none }
+}
+
+/* Keep the prompt and a scrollbar's worth of room after clearing a long draft.
+   Each extra 44px control and its gap takes another 46px. */
+@container chat-input (max-width: 377px) {
+  .gchat .write:has(> button:nth-of-type(6)) { flex-wrap: wrap; justify-content: space-between }
+  .gchat .write:has(> button:nth-of-type(6)) textarea { order: -1; flex-basis: 100% }
+}
+@container chat-input (max-width: 331px) {
+  .gchat .write:has(> button:nth-of-type(5)) { flex-wrap: wrap; justify-content: space-between }
+  .gchat .write:has(> button:nth-of-type(5)) textarea { order: -1; flex-basis: 100% }
 }
 
 .gchat .write button.send:enabled {
