@@ -35,8 +35,9 @@ try {
   const script = "keep=()\n" + fixture + '\nprintf "%s\\n" "${keep[@]}"'
   const env = { ICHOR_JOURNEY: "1", PLAYWRIGHT_BROWSERS_PATH: home, PATH: home }
   assert.equal(run(script, env), "BRYTA_CHROMIUM=" + installed)
-  for (const edit of [{ BRYTA_CHROMIUM: "/pinned" }, { Bryta__Aspire__Chromium: "/other" },
-    { ICHOR_JOURNEY: "0" }, { PLAYWRIGHT_BROWSERS_PATH: "/absent" }]) assert.equal(run(script, { ...env, ...edit }), "")
+  const overrides: Record<string, string>[] = [{ BRYTA_CHROMIUM: "/pinned" }, { Bryta__Aspire__Chromium: "/other" },
+    { ICHOR_JOURNEY: "0" }, { PLAYWRIGHT_BROWSERS_PATH: "/absent" }]
+  for (const edit of overrides) assert.equal(run(script, { ...env, ...edit }), "")
   writeFileSync(join(home, "chromium"), "", { mode: 0o755 })
   assert.equal(run(script, env), "")
   console.log("Found the installed browser in a path with spaces. Preserved configured tools, checkout scope and other projects.")
