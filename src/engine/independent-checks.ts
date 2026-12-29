@@ -22,7 +22,8 @@ export function independentChecks(p: Project, x: Request, shared: Set<number>, a
     const place = (proofs: Proof[]) => {
       for (const [k, i] of indexes.entries()) if (proofs[k]) all[i] = proofs[k]
     }
-    const result = await proveAcross(p, { ...x, guard: undefined,
+    // A separate command shares the quest's lifetime, never the main build's receipt.
+    const result = await proveAcross(p, { ...x, guard: x.guard && { current: x.guard.current },
       wants: indexes.map(i => x.wants[i]!), ids: indexes.map(i => x.ids?.[i] ?? `P${i + 1}`),
       bases: indexes.map(i => x.bases?.[i]), first: pick(x.first), news: pick(x.news),
       freshChecks: new Set(pick(x.freshChecks)),

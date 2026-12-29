@@ -32,7 +32,7 @@ try {
   }
   const stale: string[] = []
   const transfers = ["replaced", "draining", "blocked", "moved", "disabled", "removed", "reconnect", "settings-off", "retired", "recreated"]
-  for (const [i, mode] of ["persistent", "transient", "stale", "reserved", "teardown", "resume", "already-running", "restricted", "paused", "changed", ...transfers].entries()) {
+  for (const [i, mode] of ["persistent", "transient", "stale", "reserved", "teardown", "resume", "already-running", "restricted", "paused", "changed", "direct-paused", "direct-changed", "additional-paused", "additional-changed", ...transfers].entries()) {
     const n = 111 + i, id = "q" + n
     const commit = n.toString(16).padStart(40, "0"), tree = (n + 20).toString(16).padStart(40, "0")
     const prior = "a".repeat(40)
@@ -45,8 +45,10 @@ try {
     const join = `@main ${base}\n@head ${commit} ${tree}\n@in ${n}`
     const q = save("quest", { id, n, project: p.id, title: "Quest", goal: "", state: "judging", commit, round: 1, at: now,
       ...(mode === "resume" && { trying: { server: runOn.id, commits: n + " " + commit, join }, proofs: [{ id: "P1", what, state: "runs" }] }) } as Kept)
+    const custom = { run: "dotnet build Independent", minutes: 8 }
+    const wants = mode.startsWith("direct-") ? [custom] : mode.startsWith("additional-") ? [what, custom] : [what]
     save("task", { id: "t" + n, quest: id, n: 1, title: "Check", brief: "", role: "builder", state: "done",
-      tries: 1, after: [], commit, base, prove: [what] })
+      tries: 1, after: [], commit, base, prove: wants })
     const read = () => get("quest", id) as Kept
     const parked = () => (queued.get(runOn.id) ?? 0) > 0
     const starts: string[] = []
@@ -57,6 +59,7 @@ try {
       if (vars.COMMIT) return { ok: true, out: `@commit-sha ${vars.COMMIT}\n@commit-tree ${tree}\n@base-sha ${base} ${base}\n@base-tree ${base} ${base}\n@prep-ok\n`, err: "" }
       const digest = /Bryta start ([a-f0-9]+)/.exec(vars.CMD ?? "")?.[1]
       if (vars.CMD === "dotnet build Closing") { teardown = true; await gate.promise }
+      if (vars.CMD === custom.run) starts.push("independent")
       if (digest) {
         if (mode === "reconnect") {
           save("server", { ...runOn, on: false })
@@ -106,12 +109,12 @@ try {
       remove("quest", id)
       continue
     }
-    if (mode === "paused" || mode === "changed") {
-      save("quest", { ...read(), ...(mode === "paused" ? { state: "paused" } : { commit: prior }) } as Kept)
+    if (mode.endsWith("paused") || mode.endsWith("changed")) {
+      save("quest", { ...read(), ...(mode.endsWith("paused") ? { state: "paused" } : { commit: prior }) } as Kept)
       await signal(3_000, 6)
       await until(() => !testing.size)
       console.log(mode, starts, read().state)
-      assert.deepEqual(starts, [], "a superseded build left the queue and began")
+      if (starts.length) stale.push(mode)
       assert.equal(read().provedCommit, undefined)
       assert.equal(queued.size + shopJobs().length, 0)
       remove("task", "t" + n)

@@ -265,7 +265,8 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
     }
   }
   show()
-  const request = { resumed: quests, comparisons: native?.comparisons, freshChecks, freshRun, quest: group[0]!.id, ...(repo && { repo }), commit: j.head,
+  const current = () => group.every(live)
+  const request = { guard: { current }, resumed: quests, comparisons: native?.comparisons, freshChecks, freshRun, quest: group[0]!.id, ...(repo && { repo }), commit: j.head,
     wants, bases, first, previous: quests.flatMap(q => q.proofs ?? []), ...(on && { on }),
     ...(!native && (!on || (!merged && group.every(q => q.small))) && { light: true }),
     most: TEST_MOST.seconds, fullMinutes, ...(j.main && { main: j.main, news }), onUpdate: show }
@@ -286,7 +287,7 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
     !firstQuest.turn?.with?.length && !firstQuest.proofs?.some(pr => pr.state === "runs") && !revised.size && !retry
     ? () => spareCompiler(p) : undefined
   const attempt = sharing && !repo && group.length === 1 ? interruptedBuild(firstQuest, j, on) : undefined
-  const guard = { current: () => group.every(live), alternate, attempt }
+  const guard = { current, alternate, attempt }
   const planned = () => sharing ? proveShared(p, { ...request, guard }, sharing, j, landWaits.size > 0 && !freeForTest(p), checkpoint)
     : proveAcross(p, request, landWaits.size > 0 && !freeForTest(p), release)
   // Both paths use isolated checkouts of this exact commit and the same
