@@ -32,9 +32,15 @@ Opening or editing the copy sends nothing. Tap **Brainstorm** when ready, then [
 
 The [God](../../src/god/brainstorm-turn.ts) challenges the idea by default. Tap a suggestion, keep your original approach or write your own answer. You have the final say. Ask for more evidence or change direction at any point before Start. A decision can settle several doubts. At review, open **Revisit choices** and tap an alternative to draft a comparison request. Edit it or send it with **Reply**.
 
-Read the question and its trade-off first. Ask for 3–9 alternatives in your own words, including seven or eight. The [planner question](../../src/web/game/brainstorm-parts.tsx) uses a compact list, a gallery for previews or a comparison for trade-offs. Markdown and safe HTML can explain each option. The available panel, number of choices and length of each example determine how many fit across. Short examples can share a row and short pros and cons sit side by side when they fit. Long labels wrap and detailed examples can stack.
+In **Plan first** and **Grand God**, the [planning prompt](../../src/god/brainstorm-turn.ts) asks all independent, unresolved questions together by default. There’s no three-question limit. A question that depends on an answer waits. For example, choose a delivery format alongside the title, audience and sections. Page size only matters if you choose print. Settled decisions stand unless you revise them or new evidence changes the decision.
 
-**Recommended** is a suggestion. A check marks your selection without moving the label. Tap a plain answer label to send a single choice immediately. When several are allowed, the selected count appears in the button. For example, tap **Send 2 selected** once for two choices. The button stays in reach on tall questions and returns to the question while you type or when space is tight. Send your written alternative with **Reply** or clear the text before sending selections. After reconnecting, check the saved turns in your private draft before replying again.
+**Several questions together.** In the [group of questions](../../src/web/game/plan-question-group.tsx), tapping a choice edits only that answer. Pick one or several as allowed, write or dictate in that question’s field, or add a note to your choices. A suggestion belongs to its question. You can edit or clear it without changing the others. Review every answer, correct any selection or wording, then tap **Reply** once. The [answer formatter](../../src/web/game/plan-answers.ts) pairs each numbered question with its selected labels and written text in order. Your answers and any attachments travel in one private reply.
+
+Read each question and its trade-off first. Ask for 3–9 alternatives in your own words, including seven or eight. The [planner question](../../src/web/game/brainstorm-parts.tsx) uses a compact list, a gallery for previews or a comparison for trade-offs. Markdown and safe HTML can explain each option. The available panel, number of choices and length of each example determine how many fit across. Short examples can share a row and short pros and cons sit side by side when they fit. Long labels wrap and detailed examples can stack.
+
+**Recommended** is a suggestion. A check marks your selection without moving the label.
+
+**One question on its own.** This includes older saved plans. Tap a plain answer label to send a single choice immediately. When several are allowed, the selected count appears in the button. For example, tap **Send 2 selected** once for two choices. The button stays in reach on tall questions and returns to the question while you type or when space is tight. Send your written alternative with **Reply** or clear the text before sending selections. After reconnecting, check the saved turns in your private draft before replying again.
 
 See [choice rendering](../../src/web/game/question-options.tsx), [responsive styles](../../src/web/game/question-options.css), [action positioning](../../src/web/game/question-actions.ts), [planner reply handling](../../src/web/game/brainstorm.tsx), [layout checks](../../deploy/tests/adaptive-layout.ts) and [reply delivery](../../deploy/tests/adaptive-page.ts).
 
@@ -58,11 +64,13 @@ Type or dictate a reply where speech is enabled. The global owner can add [priva
 
 ## What a private turn keeps
 
-The owner approved asking independent questions together. [Quest 191](https://ichor.mariogk.com/ichor/191) lets a private turn retain several decisions in order. The God still asks one question at a time by default. **Send 2 selected** answers one question. Showing several questions together and sending their answers in one reply belong to [Quest 192](https://ichor.mariogk.com/ichor/192).
+[Quest 191](https://ichor.mariogk.com/ichor/191) added storage for several decisions in one turn. [Quest 192](https://ichor.mariogk.com/ichor/192) applies the owner-approved default to private planning. Ordinary God chat, Inbox and quest questions keep their existing controls.
 
 In both local and Grand plans, each [decision](../../src/plan-questions.ts) keeps its own choices, selection rules, option details, trade-off and any permitted recommendation or written suggestion. The explanation and sources belong to the turn. The [God’s reply checks](../../src/god/brainstorm-turn.ts) assess each suggestion against its question and the shared context. Only the global owner can receive suggested wording. If the wording is unsafe, you can still write your answer. A safe suggestion on another question can remain. Ichor withholds recommendations for missing facts, private values, approvals, spending, deletion, release, credentials, security and access.
 
 Only the author with access to every selected workspace can [resume the plan](../../src/planning.ts). Private resume summaries carry the first question and, for grouped turns, a count. The full set stays in the draft. Reopening loads the full saved turn. Older single questions still reopen. If a reply exceeds the size limits, reopen the saved plan and shorten the reply. When the God needs a shorter history, it keeps the questions in order with the corresponding replies and asks for reconfirmation if earlier decisions were omitted.
+
+If you lose the connection, reopen the plan on the same device, browser and account. Check **Conversation** for the saved reply before trying again. Unsent answers belong to that plan and question set. If another tab advanced the plan, review the latest turn before answering. Old edits cannot answer a replacement question automatically. Look in the conversation for earlier questions and answers, and use **Revisit choices** at review to reconsider a decision.
 
 ## Compare reviews before Start
 
@@ -110,9 +118,33 @@ Open the saved plan again to see the delivery count, current status and short re
 - [Launch and recovery](../../deploy/tests/plan-launch.ts) interrupt storage, restart and verify that dependencies survive matching quest numbers, stops, splits and deletion attempts.
 - In the [planning page fixture](../../deploy/tests/planning-page.ts), open a first review, skip a revision, then revise one requirement, remove another, add work and change a check. Compare against the first review at 360, 390 and 1440 px. Check the full plan, skipped review and unchanged case. Try Start from an older tab and verify [stale rejection](../../deploy/tests/planning.ts), then refresh with an unsent reply and attachment and check that both survive.
 
-### Quest 191 independent Flash Angel checklist
+### Quest 192 isolated four-question exercise
 
-Record both commit IDs, commands, exit codes and redacted text output. Verify the exact joined revision independently. Leave grouped interface, keyboard, screenshot and submission proof to Quest 192.
+Use a disposable local fixture with synthetic accounts, two test workspaces, a scripted planner and no live integrations. Start a fresh **Plan first** draft and repeat in **Grand God** with both workspaces. Use the global owner for written suggestions. Repeat local planning as a Member to check suggestion and file permissions.
+
+1. Enter “Plan a fictional garden guide. Decide format, audience, sections and title. Ask about paper size only for print.” Supply these four independent questions in one turn. Check that each suggestion appears only beside its own question and that the turn shares one explanation and its sources.
+
+   | Question | Choices or written suggestion | Final answer |
+   | --- | --- | --- |
+   | Which format? | Web (recommended), Print | Change Web to Print |
+   | Who will read it? | Beginners (recommended), Experts | Beginners with the note “First season” |
+   | Which sections? | Soil (recommended), Water, Tools, multiple allowed | Pick Water then Soil, add and remove Tools |
+   | What title? | Suggested wording “Garden basics” | Edit to “My first garden” |
+
+2. Leave one answer empty and check that no partial reply reaches the receiver. Finish editing, dictate into one field and attach a synthetic file as owner. Reload and reconnect before sending. Verify the edits and file survive for the author alone. Switch accounts and try the private link as a peer. Restore the author and check all four answers again.
+3. Tap **Reply** once and interrupt the connection after acceptance. Reopen and check the receiver and saved history for exactly one accepted author turn. Match each question number and full question to the final labels in displayed order, exact text and the shared attachment. Require only the dependent paper-size question next. Check the four decisions remain in history and none is asked again.
+4. In separate fixture runs, replace a turn in another tab and attempt a stale submission. Require zero accepted stale answers. Pair an ordinary choice with a spending approval and verify no recommendation or suggested consent for the approval. Reopen a legacy single question and check immediate single-choice delivery. Check chat, Inbox, to-dos and quests for zero new entries. A typed “start” and a stale **Start** must launch nothing. Only in the isolated fixture, press **Start** on a current valid review and verify one launch even after retry.
+
+### Quest 192 independent release checks
+
+- Compare the [production prompt and examples](../../deploy/tests/plan-group-prompt.ts) on Quest 191 (`4a73cf02b17004a2def8892c58a43c98ea043441d8a517d8b53da973b1a0ed80`, overlay only the prompt test in a disposable copy) and the joined revision. Show the old single-question instruction and the new default across phases. Run `bun deploy/tests/plan-group-prompt.ts`, [answer checks](../../deploy/tests/plan-answers.ts) with `bun deploy/tests/plan-answers.ts` and the [browser exercise](../../deploy/tests/plan-group-page.ts) with `bun deploy/tests/plan-group-page.ts`.
+- Ichor integrates once, reconciles generated tables with `bun deploy/product-docs.ts --write` and runs compilation, startup, `bun run phone` and `bun deploy/tests/product-docs.ts` on the joined work. Record actual revisions, commands, exit codes, redacted output, receiver IDs and counts, and capture paths on the quest. Mark skipped engines, simulated keyboards and missing physical device or iPhone Safari coverage explicitly.
+- A separate image-capable reviewer must inspect the actual Chromium and WebKit captures at 360 and 390 px with touch and the keyboard open, and at 1440 px desktop, plus `$HOME/ichor/shots/phone-sheet.png`. Record written findings on wrapping, clipping, visible focus, reachable **Reply**, 44 px targets and 16 px fields.
+- An independent DeepSeek Flash-only Angel must reproduce the complete exercise on the joined revision, verify the before and after evidence, DOM measurements, exact receiver records, privacy, recovery and Start boundary, and review the written visual findings. Record the independent verdict before release.
+
+### Quest 191 independent Flash Angel checklist (historical)
+
+Record both commit IDs, commands, exit codes and redacted text output. Verify the exact joined revision independently. Quest 191 covered the stored contract. The Quest 192 checks above cover grouped editing and submission.
 
 1. Run the same [four-question fixture](../../deploy/tests/plan-questions.ts) on the original and joined revisions. Require rejection of the valid group on the original and acceptance in order on the joined revision. Match single, multiple and written answers to their questions through shortened history and a dependent follow-up. Check each suggestion separately, including a safe suggestion alongside a protected question with no recommendation.
 2. [Save and reopen](../../deploy/tests/plan-question-resume.ts) a member’s local plan and the global owner’s Grand plan. Check both private previews, every decision and its evidence, interrupted retry and recovery after an oversized reply. Deny a peer and an author who lost access. Verify no shared writes and reopen an older single question.
