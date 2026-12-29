@@ -1,8 +1,4 @@
-/* ==========================================================================
-   ICHOR — Schedules (Embedded inline in Settings > Schedules & standalone #schedules)
-   T3 Code Scheduled Tasks layout & progressive disclosure in Ichor's dark War Table tokens.
-   Zero light-mode rules; all colors, type sizes, spacing and motion use tokens.css.
-   ========================================================================== */
+/* Schedules share the same spacing and controls in Settings and at #schedules. */
 
 .st-main[data-tab="schedules"] .st-grid {
   columns: auto;

@@ -2,8 +2,6 @@
  * Schedules: one owner-only surface (embedded inline in Settings > Schedules and reachable via #schedules)
  * for Ichor's three built-in schedules (Tighten the memory, Learn, Clear away threads),
  * open care suggestions, own-server quiet thread controls, and all owner routines grouped by workspace.
- * Layout, progressive disclosure, natural schedule choices, and starter templates mirror T3 Code's
- * Scheduled Tasks settings surface inside Ichor's forged dark War Table UI.
  */
 import { Button, Tabs, Tag } from "./game/kit.tsx"
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react"
