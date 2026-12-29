@@ -46,6 +46,8 @@ For a [standing policy](automation.md#standing-policies), open **History** and c
 
 See the [private journal](../../src/admin/journal.ts) and [restart checks](../../deploy/tests/admin-recovery.ts).
 
+When the connection drops, Ichor [checks the session and gateway](../../src/web/connection.ts) even if a replacement socket opens without sending any workspace data. On a slow link, a fresh snapshot within 1.5 seconds cancels the extra request. Approvals wait for fresh data. See the [reconnect](../../deploy/tests/live-recovery.ts) and [slow-link checks](../../deploy/tests/shaky-3g.ts).
+
 ## Interrupted planning
 
 Open [Saved plans](planning.md) in the planner. **Try again** retries a saved reply. **Retry Start** finishes the original set with the same quest IDs. If a prerequisite stops after launch, resume that quest to let its dependents proceed.

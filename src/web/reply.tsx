@@ -128,7 +128,7 @@ export function copyTextForQuest(
   const statusSentence = line(say(q, ctx.tasks, {
     guest: ctx.guest,
     ask: ctx.project ? ctx.project.push === "ask" : undefined,
-    live: !!ctx.project?.live,
+    live: ctx.project?.live,
     archived: !!ctx.project?.archived,
     title: ctx.titleOf,
     now: ctx.now,

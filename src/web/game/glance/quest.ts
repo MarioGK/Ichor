@@ -116,18 +116,19 @@ export function questGlanceInternal(
   const ask = project?.push === "ask"
   const archived = !!project?.archived
   const looks = !!q.report || lookOnly(qTasks)
-  let { state, tone } = buildStateLabel(q, qTasks, an, { live, archived, guest })
+  let { state, tone } = buildStateLabel(q, qTasks, an, { live: project?.live, archived, guest })
   if (looks && q.state === "delivered") state = "Answered"
   if (looks && state === "Being built") state = "Looking"
   const doing = buildDoing(q, qTasks, an, leader, { live, archived, guest })
-  const left: Line[] = !looks ? buildLeft(q, qTasks, { ask, live, archived, guest })
-    : q.state === "delivered" || q.state === "stopped" ? [] : [{ key: "step-build", text: "Look for the answer", state: "now" }]
-  const done = buildDone(q, qTasks, an)
+  // Collapsed rows only read progress and active workers. Build the details
+  // once on first use, using this projection's immutable inputs.
+  let left: Line[] | undefined
+  let done: Line[] | undefined
+  let stats: QuestGlance["stats"] | undefined
   const you = buildYou(q, { live, archived, guest, modelNames, questByN, tasks: qTasks })
   const why = buildWhy(q, an, bucketNow, { guest, archived, questByN, tasksByQuest, model, slots })
   const eta = !guest && !archived && !looks && model ? estimateEta(q, qTasks, model, bucketNow, slots) : undefined
   const progress = buildProgress(q, qTasks)
-  const stats = buildQuestStats(q, qTasks, an, doing, { project, guest })
 
   const value: QuestGlance = {
     ...(q.plan?.sigil && { sigil: q.plan.sigil }),
@@ -139,12 +140,18 @@ export function questGlanceInternal(
     state,
     ...(eta && { eta }),
     now: doing,
-    left,
-    done,
+    get left() {
+      if (!left) {
+        left = !looks ? buildLeft(q, qTasks, { ask, live, archived, guest })
+          : closed ? [] : [{ key: "step-build", text: "Look for the answer", state: "now" }]
+      }
+      return left
+    },
+    get done() { return done ??= buildDone(q, qTasks, an) },
     ...(you && { you }),
     ...(why && { why }),
     progress,
-    stats,
+    get stats() { return stats ??= buildQuestStats(q, qTasks, an, doing, { project, guest }) },
   }
 
   questCache.set(q, { project, guest, modelNames, tasks: qTasks, leader, behindKey, etaModel: model, slots, bucket, value })

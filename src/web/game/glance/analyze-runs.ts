@@ -89,19 +89,19 @@ export function isSortedEvents(ev: readonly Happened[]): boolean {
 const whoCode = (who: RunWho) => who === "leader" ? 1 : who === "task" ? 2 : who === "check" ? 3 : 4
 export const runKeyOf = (who: RunWho, n?: number) => whoCode(who) * 100_000 + (n ?? 0)
 
+function fromDoc(d: DocRun): FastRun {
+  const entry: FastRun = { who: d.who, server: d.run.server, started: d.run.started }
+  if (d.n !== undefined) entry.n = d.n
+  if (d.run.model) entry.model = d.run.model
+  if (d.run.ended !== undefined) entry.ended = d.run.ended
+  return entry
+}
+
 export function reconcileDocRuns(runs: FastRun[], docRuns: DocRun[], end: number): void {
   if (!docRuns.length) return
   if (!runs.length) {
     for (let i = 0; i < docRuns.length; i++) {
-      const d = docRuns[i]!
-      runs.push({
-        who: d.who,
-        ...(d.n !== undefined && { n: d.n }),
-        server: d.run.server,
-        ...(d.run.model && { model: d.run.model }),
-        started: d.run.started,
-        ...(d.run.ended !== undefined && { ended: d.run.ended }),
-      })
+      runs.push(fromDoc(docRuns[i]!))
     }
     return
   }
@@ -153,14 +153,7 @@ export function reconcileDocRuns(runs: FastRun[], docRuns: DocRun[], end: number
       }
     }
     if (!matched) {
-      const entry: FastRun = {
-        who: d.who,
-        ...(d.n !== undefined && { n: d.n }),
-        server: d.run.server,
-        ...(d.run.model && { model: d.run.model }),
-        started: d.run.started,
-        ...(d.run.ended !== undefined && { ended: d.run.ended }),
-      }
+      const entry = fromDoc(d)
       runs.push(entry)
       if (byKey) {
         const k = runKeyOf(d.who, d.n)

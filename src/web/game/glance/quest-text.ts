@@ -5,6 +5,7 @@ import { isRecoveryReviewWait, isTechnicalHold, recoveryTaskNumber, technicalHol
 import { inferStuckCause, lookingLine, needsYou, shownQuestions } from "../../../status.ts"
 import type { Quest, QuestState, StuckCause, Task } from "../../../types.ts"
 import type { Tone } from "../types.ts"
+import { deliveryLabel } from "../delivery.ts"
 import type { QuestAnalysis } from "./analyze-runs.ts"
 import { MAX_LINE, type PlanWithGets, type QuestWithCampaign } from "./shared.ts"
 import {
@@ -320,10 +321,10 @@ export function buildStateLabel(
   q: Quest,
   qTasks: readonly Task[],
   an: QuestAnalysis,
-  opts: { live?: boolean; archived?: boolean; guest?: boolean },
+  opts: { live?: string; archived?: boolean; guest?: boolean },
 ): { state: string; tone: Tone } {
   if (opts.archived) {
-    if (q.state === "delivered") return { state: opts.live ? "Live" : "Delivered", tone: "done" }
+    if (q.state === "delivered") return { state: deliveryLabel(q, opts.live), tone: "done" }
     if (q.state === "stopped") return { state: q.joined !== undefined ? "Joined" : q.undo ? "Taken back" : "Stopped", tone: "calm" }
     return { state: "Archived", tone: "calm" }
   }
@@ -387,7 +388,7 @@ export function buildStateLabel(
     case "going":
       return { state: "Going live", tone: "run" }
     case "delivered":
-      return { state: "Live", tone: "done" }
+      return { state: deliveryLabel(q, opts.live), tone: "done" }
     case "stopped":
       return { state: q.joined !== undefined ? "Joined" : q.undo ? "Taken back" : "Stopped", tone: "calm" }
     case "stuck":

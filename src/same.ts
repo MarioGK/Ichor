@@ -12,6 +12,7 @@ import { nextCampaign } from "./additions.ts"
 import { overAt } from "./clock.ts"
 import { buildsOnNumbers } from "./first.ts"
 import { whole } from "./quest-text.ts"
+import { deliveryLabel, deliveryOutcome } from "./live-proof.ts"
 import { canCopyQuest, publicQuest, safeQuestTitle } from "./member.ts"
 import { DOUBLE, doubleOf, nearest } from "./near.ts"
 import { PartyInputError } from "./party-input.ts"
@@ -78,7 +79,8 @@ export function nearLines(p: Project, notes: readonly { text: string; by?: strin
     const whose = member && (!q.by || get("user", q.by)?.role === "owner") && at === "open" ? " Wished by the owner: when a member wants the opposite, change nothing and ask the owner (asks:true)." : ""
     const est = u && eta(q, tasks, u, { now, live: !!p.live, archived: !!p.archived })
     const when = est?.known ? ` ${est.text}.` : ""
-    return `${q.n}. ${viewQ.title} [${SAYS[at]}] wants: ${short(wants, at === "open" ? 420 : 260)}${doing}${when}${whose}`
+    const label = at === "live" ? deliveryLabel(viewQ, p.live).toUpperCase() : SAYS[at]
+    return `${q.n}. ${viewQ.title} [${label}] wants: ${short(wants, at === "open" ? 420 : 260)}${doing}${when}${whose}`
   })
 }
 
@@ -94,7 +96,7 @@ export function naming(p: Project, x: { title: string; goal: string; words?: str
   if (/\bquests? #?\d+|#\d+/i.test(`${x.title}\n${x.goal}`)) return x.goal
   const there = inPlace(p), over = there.filter(q => q.state === "delivered" || q.state === "stopped")
   const old = there.find(q => q.n === said) ?? doubleOf(x, over, DOUBLE)?.q ?? nearest(`${x.title} ${(x.words ?? []).join(" ").slice(0, 400)}`, over, 1).find(n => n.title > 0.9)?.q
-  return old ? `${x.goal}\n\nNear: quest ${old.n}${canCopyQuest(old) ? ` ("${old.title}")` : ""}, which ${old.state === "delivered" ? "is live" : old.state === "stopped" ? "was stopped" : "is open"}.` : x.goal
+  return old ? `${x.goal}\n\nNear: quest ${old.n}${canCopyQuest(old) ? ` ("${old.title}")` : ""}, which ${old.state === "delivered" ? deliveryOutcome(old, p.live) : old.state === "stopped" ? "was stopped" : "is open"}.` : x.goal
 }
 
 // --- Improving ---
@@ -130,7 +132,7 @@ export function improve(q: Quest, x: { decision?: import("./quest-decision.ts").
         && buildsOnNumbers(other).includes(now.n))
       if (prior.length === 1) return prior[0]!
     }
-    const how = at === "late" ? "is nearly live" : at === "live" ? "is live" : "was stopped"
+    const how = at === "late" ? "is nearly live" : at === "live" ? deliveryOutcome(now, p.live) : "was stopped"
     const copy = canCopyQuest(now)
     const title = copy ? (at === "late" ? `${now.title}: the next step` : now.title) : "Follow-up quest"
     const reference = copy ? `quest ${now.n} ("${now.title}")` : `quest ${now.n}`

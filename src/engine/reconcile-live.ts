@@ -55,7 +55,7 @@ git merge-base --is-ancestor "$live" "origin/$MAIN" || exit 0
 for c in $COMMITS; do
   if git merge-base --is-ancestor "$c" "$live"; then echo "@live $c"; fi
 done`, { RUN: running, COMMITS: commits.join(" ") })
-  if (!checked.ready || !checked.ok) return
+  if (!checked.ready || !checked.ok || checked.lost) return
   const current = get("project", p.id)
   if (!current || current.archived || current.live !== p.live || current.branch !== p.branch || current.url !== p.url) return
   const found = new Set(checked.out.split("\n"))
@@ -97,7 +97,7 @@ while read -r old; do
   if git merge-base --is-ancestor "$old" "$RELEASE"; then echo "@included $old"; fi
 done <<< "$PREVIOUS"`, { RELEASE: release, PREVIOUS: commits.join("\n") })
   const project = currentTarget(p)
-  if (!result.ready || !result.ok || !project) return
+  if (!result.ready || !result.ok || result.lost || !project) return
   const included = new Set(result.out.split("\n"))
   const recovered: Kept[] = []
   for (const old of pending) {

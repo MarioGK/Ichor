@@ -60,7 +60,7 @@ export function cutWord(text: string, max: number): string {
 export function statusOpts(q: Quest, p = get("project", q.project)): SayOpts {
   return {
     ask: p?.push === "ask",
-    live: !!p?.live,
+    live: p?.live,
     archived: !!p?.archived,
     title: n => {
       const other = all("quest").find(o => o.project === q.project && o.n === n)

@@ -25,6 +25,7 @@ export function copyWorkerSource(srcDir: string, root: string) {
   symlinkSync(REPO_NODE_MODULES, join(treeDir, "node_modules"))
   for (const file of [
     "deploy/rent/Dockerfile",
+    ...(existsSync(join(dirname(srcDir), "deploy/rent/bootstrap.sh")) ? ["deploy/rent/bootstrap.sh"] : []),
     ".claude/skills/ichor-parallel-plan/SKILL.md",
     ".claude/skills/ichor-repair/SKILL.md",
   ]) {

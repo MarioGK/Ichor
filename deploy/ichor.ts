@@ -35,7 +35,7 @@ export function statusOf(q: QuestWithSay, tasks: Task[] = [], proj?: Project, pe
   const title = (n: number) => peers.find(o => o.project === q.project && o.n === n)?.title
   return say(q, tasks, {
     ask: proj?.push === "ask",
-    live: !!proj?.live,
+    live: proj?.live,
     archived: !!proj?.archived,
     title,
   })

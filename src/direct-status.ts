@@ -11,7 +11,7 @@ export function directStatus(p: Project, m: Message): Message | undefined {
   const mine = all("quest").filter(q => q.project === p.id)
   const tasks = Map.groupBy(all("task"), t => t.quest)
   const rows = mine.filter(q => match[1] ? q.n === Number(match[1]) : !["delivered", "stopped"].includes(q.state))
-    .map(q => ({ q, s: say(q, tasks.get(q.id) ?? [], { ask: p.push === "ask", live: !!p.live }) }))
+    .map(q => ({ q, s: say(q, tasks.get(q.id) ?? [], { ask: p.push === "ask", live: p.live }) }))
   const group = /running/i.test(m.text) ? "run" : /waiting/i.test(m.text) ? "wait" : /needs me/i.test(m.text) ? "you" : undefined
   const order = { you: 0, run: 1, wait: 2, done: 3 }
   const selected = rows.filter(r => !group || r.s.group === group).sort((a, b) => order[a.s.group] - order[b.s.group] || b.q.n - a.q.n)

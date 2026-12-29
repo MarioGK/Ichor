@@ -169,7 +169,7 @@ export const QuestCardView = memo(function QuestCardView({
     () => say(q, tasks, {
       guest: !owner,
       ask: project ? project.push === "ask" : undefined,
-      live: !!project?.live,
+      live: project?.live,
       archived: !!locked,
       title: titleOf,
       now,

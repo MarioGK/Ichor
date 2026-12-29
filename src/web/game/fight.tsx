@@ -26,6 +26,7 @@ import { Button, Glyph, Plate, Tag, Tip, useClock, useThemeMode } from "./kit.ts
 import { pickQuestSigil } from "./kit/sigil-quest-pack.ts"
 import { QuestDetails, QuestFindings } from "./quest-summary.tsx"
 import { liveTryTarget, type TryTarget } from "./try.ts"
+import { confirmedDelivery } from "./delivery.ts"
 import type { SigilTone } from "./sigil/icons.ts"
 import {
   questSigil,
@@ -692,6 +693,7 @@ export const VictoryHero = memo(function VictoryHero({
   onMark,
 }: VictoryHeroProps) {
   const theme = useThemeMode()
+  const live = confirmedDelivery(q, project?.live)
   const sigilTone: SigilTone = theme === "light" ? "light" : "dark"
   const tryTarget = useMemo(() => liveTryTarget(q, project), [q.look, project?.live])
   const rounds = useMemo(() => extractJudgeRounds(q), [q])
@@ -717,14 +719,14 @@ export const VictoryHero = memo(function VictoryHero({
       tone="run"
       cut="lg"
       className="jf-victory-hero"
-      aria-label="Quest live"
-      data-live="true"
+      aria-label={live ? "Quest live" : "Quest delivered"}
+      data-live={live || undefined}
       data-target="built"
       data-flash={flashed === "result" || flashed === "built" || undefined}
     >
       <div className="jf-v-top">
         <div className="jf-v-beacon" data-way="" data-goal="">
-          <QuestSigilArt q={q} size={88} forceState="live" className="face" />
+          <QuestSigilArt q={q} size={88} forceState={live ? "live" : "planned"} className="face" />
         </div>
 
         <div className="jf-v-copy">

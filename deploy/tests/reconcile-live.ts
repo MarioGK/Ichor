@@ -124,7 +124,27 @@ try {
   await going(app, next, check)
   assert.equal(get("quest", "23")?.state, "stuck", "healthy release without ancestry proof")
   assert.equal(get("quest", "31")?.state, "stuck")
+  // A disconnected worker can leave a plausible marker in partial output.
+  // Neither recovery path may consume it or clear an earlier page warning.
+  const { reconcileLive } = await import("../../src/engine/reconcile-live.ts")
+  const orphan = save("quest", { ...first, id: "orphan", n: 35, events: [], broke: undefined })
+  let lostReads = 0
+  await reconcileLive(app, async () => {
+    lostReads++
+    return { ready: true, ok: true, lost: true, err: "", out: "@live " + shared }
+  })
   included = true
+  await going(app, save("quest", { ...next, id: "disconnected", n: 4 }), async (...args) => {
+    const answer = await check(...args)
+    if (!args[2]?.RELEASE) return answer
+    lostReads++
+    return { ...answer, lost: true }
+  })
+  assert.equal(lostReads, 2)
+  assert.deepEqual(["orphan", "23", "31"].map(id => get("quest", id)?.state), ["stuck", "stuck", "stuck"])
+  assert.deepEqual(get("quest", orphan.id), orphan)
+  assert.deepEqual(get("quest", first.id), first)
+  console.log("Lost Git results preserved the pending retry and both earlier page warnings.")
   await going(app, save("quest", { ...next, id: "confirmed", n: 3 }), check)
   for (const id of ["23", "31"]) {
     const done = get("quest", id)!

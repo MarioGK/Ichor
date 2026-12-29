@@ -36,8 +36,8 @@ for (const t of tasks) {
 }
 for (const q of quests) {
   const qTasks = (tasksByQuest.get(q.id) ?? []).slice().sort((a, b) => a.n - b.n)
-  expectedById.set(q.id, say(q, qTasks, { ask: project.push === "ask", live: !!project.live, title: titleOf }))
-  expectedGuestById.set(q.id, say(q, [], { guest: true, ask: project.push === "ask", live: !!project.live }))
+  expectedById.set(q.id, say(q, qTasks, { ask: project.push === "ask", live: project.live, title: titleOf }))
+  expectedGuestById.set(q.id, say(q, [], { guest: true, ask: project.push === "ask", live: project.live }))
 }
 
 // 2. Pure formatState() without a server: order (you -> run -> wait), exact header start without (why),
@@ -327,7 +327,8 @@ for (const q of quests) {
         }
       } else if (q.state === "delivered") {
         need(pushed?.owner && pushed.owner.kind === "live", `Missing opt-in live payload for delivered quest ${q.id}`)
-        need(pushed!.owner!.title.startsWith(`${project.name}: '`) && pushed!.owner!.title.endsWith("' is live"), `Live title format wrong for ${q.id}: ${pushed!.owner!.title}`)
+        const outcome = q.report ? "was answered" : q.liveProof ? "is live" : "was delivered"
+        need(pushed!.owner!.title.startsWith(`${project.name}: '`) && pushed!.owner!.title.endsWith("' " + outcome), `Delivery title format wrong for ${q.id}: ${pushed!.owner!.title}`)
         const wantBuilt = (q.built?.trim() ? q.built : expected.now).replace(/\s+/g, " ").trim()
         need(pushed!.owner!.body.length <= 300 && wantBuilt.startsWith(pushed!.owner!.body.replace(/…$/, "")), `Live body mismatch for ${q.id}: ${pushed!.owner!.body}`)
       } else {

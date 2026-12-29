@@ -116,7 +116,7 @@ export function questToGlance(
     modelNames: opts.modelNames,
     guest: !opts.owner,
     ask: opts.project ? opts.project.push === "ask" : undefined,
-    live: !!opts.project?.live,
+    live: opts.project?.live,
     archived: !!opts.locked,
     title: opts.titleOf,
     now: opts.now,
@@ -145,7 +145,17 @@ export function questToGlance(
   const tone = toneFor(q, status, opts.owner)
   const etaVal = opts.owner && status.group === "run" ? rawGlance.eta : undefined
   const glance: QuestGlance = {
-    ...rawGlance,
+    // A spread would build the full history and stats for every collapsed card.
+    id: rawGlance.id,
+    n: rawGlance.n,
+    title: rawGlance.title,
+    ...(rawGlance.sigil && { sigil: rawGlance.sigil }),
+    ...(rawGlance.you && { you: rawGlance.you }),
+    ...(rawGlance.why && { why: rawGlance.why }),
+    progress: rawGlance.progress,
+    get left() { return rawGlance.left },
+    get done() { return rawGlance.done },
+    get stats() { return rawGlance.stats },
     gets: angelWords(rawGlance.gets),
     state: angelWords(rawGlance.state),
     now: rawGlance.now.map(w => ({ ...w, who: angelWords(w.who), does: angelWords(w.does) })),

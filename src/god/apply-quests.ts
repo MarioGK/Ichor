@@ -9,6 +9,7 @@ import { overAt } from "../clock.ts"
 import { applyAnswers, applyOwnerDecision, applySettledCorrection, isOwnerDecision, isOwnerNote, isOwnerTurn, OWNER_ONLY, parseAnswers, refusal } from "../decide.ts"
 import { canMarkFirst, directDeps, isOpenDep } from "../first.ts"
 import { alike } from "../leaders.ts"
+import { deliveryLabel, deliveryOutcome } from "../live-proof.ts"
 import { canCopyQuest, ownerOnlyMessage, publicQuest } from "../member.ts"
 import { act, buildsOnNumbers, clean, list, post, tellChat } from "../quests.ts"
 import { moves } from "../rights.ts"
@@ -37,7 +38,7 @@ export type FirstResult = { ok: boolean; text: string; quest?: number }
 
 function cannotFirstReason(p: Project, q: Quest): string {
   if (q.state === "pushing" || q.state === "going") return `Quest ${q.n} cannot be put first because it is already going live.`
-  if (q.state === "delivered") return `Quest ${q.n} cannot be put first because it is already ${p.live ? "live" : "delivered"}.`
+  if (q.state === "delivered") return `Quest ${q.n} cannot be put first because it is already ${deliveryLabel(q, p.live).toLowerCase()}.`
   if (q.state === "stopped") return `Quest ${q.n} cannot be put first because it was stopped.`
   return `Quest ${q.n} cannot be put first right now.`
 }
@@ -69,7 +70,7 @@ function firstStatusSentence(p: Project, q: Quest): string {
   const s = say(view, qTasks, {
     guest: false,
     ask: p.push === "ask",
-    live: !!p.live,
+    live: p.live,
     archived: !!p.archived,
     title: n => byN.get(n),
   })
@@ -839,7 +840,7 @@ export function applyQuestsAndSteers(x: {
         }
       }
       if (s.do === "add" && steerText && askable && (over(q) || refinementStage(q) !== "open")) {
-        ask.push(over(q) ? `Quest ${n} went ${q.state === "delivered" ? "live" : "off"} while you were deciding: say so when it has this, else make a new quest that names quest ${n}.` : `Quest ${n} takes no more (${refinementStage(q) === "late" ? "nearly live" : q.state}): make a new quest that says it builds on quest ${n}, and tell why.`)
+        ask.push(over(q) ? `Quest ${n} ${q.state === "delivered" ? deliveryOutcome(q, p.live) : "was stopped"}. Say so when it has this, else make a new quest that names quest ${n}.` : `Quest ${n} takes no more (${refinementStage(q) === "late" ? "nearly live" : q.state}): make a new quest that says it builds on quest ${n}, and tell why.`)
         from.length = 0
         continue
       }
@@ -932,7 +933,7 @@ export function applyQuestsAndSteers(x: {
       doneNote(s.m, "same", q)
       alsoFor(q, s.m.by, s.m.id)
     } else if (askable) {
-      ask.push(!q ? `There is no quest ${s.quest}. Say which one has it, or make a new quest.` : q.state === "stopped" ? `Quest ${q.n} was stopped, so nobody does it. Make a new quest that names quest ${q.n}.` : `Quest ${q.n} went live while you were deciding. Say that it is live, or make a new quest when it lacks something.`)
+      ask.push(!q ? `There is no quest ${s.quest}. Say which one has it, or make a new quest.` : q.state === "stopped" ? `Quest ${q.n} was stopped, so nobody does it. Make a new quest that names quest ${q.n}.` : `Quest ${q.n} ${deliveryOutcome(q, p.live)}. Say so, or make a new quest when it lacks something.`)
     } else if (!closed.has(s.m.id)) {
       if (rawCoverage !== undefined) {
         disposition([...available.values()].filter(e => e.source === s.m && e.result.state === "pending").map(e => e.result),

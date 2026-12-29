@@ -148,6 +148,17 @@ const REPO = join(import.meta.dir, "../..")
     first.close()
     await Bun.sleep(60)
     assert.equal(probeCalls, 0, "first transient disconnect must defer diagnose() HTTP probe")
+    await Bun.sleep(550)
+    const second = sockets[1]!
+    second.readyState = 1
+    second.onopen?.()
+    second.onmessage?.({ data: JSON.stringify({ hello: "v2" }) })
+    await Bun.sleep(1_050)
+    assert.equal(probeCalls, 0, "a fresh snapshot must cancel the deferred HTTP probe")
+    second.close()
+    await Bun.sleep(1_650)
+    assert.equal(probeCalls, 1, "a silent reconnect cannot defer the outage check until another disconnect")
+    sockets[2]!.onmessage?.({ data: JSON.stringify({ hello: "v3" }) })
   } finally {
     for (const s of sockets) s.readyState = 3
     for (const [k, v] of Object.entries(prev)) {

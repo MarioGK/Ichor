@@ -2,6 +2,7 @@
  * Guest status handlers, main say() entry, single-line and grouped wait formatters.
  */
 import { needsYou } from "../needs.ts"
+import { confirmedDelivery } from "../live-proof.ts"
 import { can } from "../rights.ts"
 import { caseLookingLine } from "../slow-words.ts"
 import type { Quest, QuestState, Task } from "../types.ts"
@@ -122,8 +123,8 @@ const guestHandlers: Record<QuestState, GuestFn> = {
     needs: false,
     group: "run",
   }),
-  delivered: (_q, opts) => ({
-    now: opts.live ? "This quest is live." : "The changes are in the repository.",
+  delivered: (q, opts) => ({
+    now: confirmedDelivery(q, opts.live) ? "This quest is live." : "The changes are in the repository.",
     next: "Nothing more to do.",
     you: "You have nothing to do.",
     needs: false,

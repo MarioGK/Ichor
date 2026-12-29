@@ -4,6 +4,7 @@ import { https, live, origin, session, sha, tooMany, type Me } from "./auth.ts"
 import { plain } from "./blocks.ts"
 import { citePreview } from "./cite.ts"
 import { wish } from "./god.ts"
+import { deliveryOutcome } from "./live-proof.ts"
 import { inInbox, openNeeds, type Need, type NeedAnswer, type NeedKind } from "./needs.ts"
 import { quietPair, quietRevision, repeatedKeys } from "./admin-device-protocol.ts"
 import { privateRevision, privateTable } from "./private-store.ts"
@@ -61,7 +62,7 @@ export type DeviceView = {
   closesToday: number
 }
 export type ToldRow = { key: string; told: number; reminded: number; tag: string }
-export type LiveItem = { id: string; project: string; title: string; body: string; url: string; icon?: string }
+export type LiveItem = { id: string; project: string; title: string; body: string; url: string; icon?: string; verified?: boolean }
 export type Decision = {
   send?: {
     payload: AlertPayload
@@ -564,13 +565,14 @@ export function decide(input: {
     })
   }
 
+  const finished = dueLives.every(item => item.verified) ? `${dueLives.length} things went live` : `${dueLives.length} quests finished`
   if (sendNeeds.length === 0 && dueLives.length >= 2) {
     const sp = singleProjectOf(dueLives.map(l => l.project))
     const icon = sp ? iconOf?.(sp) : undefined
     return finish({
       send: {
         payload: {
-          title: `${dueLives.length} things went live`,
+          title: finished,
           body: bundleBody(dueLives.map(l => l.title)),
           tag: `live-${dueLives[dueLives.length - 1]!.id}`,
           url: sp ? `/#w/${sp}/board` : "/#menu",
@@ -587,7 +589,7 @@ export function decide(input: {
   }
 
   // Combined morning summary: both needs and live quests.
-  const liveLine = dueLives.length === 1 ? dueLives[0]!.title : `${dueLives.length} things went live`
+  const liveLine = dueLives.length === 1 ? dueLives[0]!.title : finished
   const title = sendNeeds.length === 1 ? sendNeeds[0]!.title : `${sendNeeds.length} things need you`
   const body = sendNeeds.length === 1
     ? `${sendNeeds[0]!.body}\n${liveLine}`.slice(0, 300)
@@ -681,17 +683,18 @@ export function buildLiveItem(raw: Quest, me?: Me): LiveItem | undefined {
   if (!p || p.archived) return
   const ws = oneLine(p.name) || "Ichor"
   const qt = oneLine(q.title) || "this work"
-  const title = framedTitle(`${ws}: '`, qt, "' is live")
+  const outcome = deliveryOutcome(q, p.live)
+  const title = framedTitle(`${ws}: '`, qt, "' " + outcome)
   const tasks = all("task").filter(t => t.quest === q.id).flatMap(t => me ? view(me, "task", t) ?? [] : t)
   const peers = all("quest").filter(o => o.project === q.project)
-  const s = say(q, tasks, { ask: p.push === "ask", live: !!p.live, title: n => {
+  const s = say(q, tasks, { ask: p.push === "ask", live: p.live, title: n => {
     const peer = peers.find(o => o.n === n)
     return me && peer ? view(me, "quest", peer)?.title : peer?.title
   } })
   const body = clipWord(q.built?.trim() || s.now, 300)
   const url = `/#w/${q.project}/quest/${q.id}`
   const icon = projectIcon(p)
-  return { id: q.id, project: q.project, title, body, url, ...(icon && { icon }) }
+  return { id: q.id, project: q.project, title, body, url, verified: outcome === "is live", ...(icon && { icon }) }
 }
 
 // --- Visibility: no notification while the page is open and visible on that device ---

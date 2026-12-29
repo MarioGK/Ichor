@@ -3,6 +3,7 @@ import type { QuestDecision } from "../quest-decision.ts"
 import { releaseAttempts, releaseGroup } from "./release-order.ts"
 import { failBackoffMs } from "../waits.ts"
 import { recordEtaReceipt } from "../eta-release.ts"
+import { liveProof } from "../live-proof.ts"
 import { bodyRef } from "../report-preview.ts"
 import type { After } from "../after.ts"
 import { acceptAfter, completeAfter, currentAfter, interruptedAfter } from "./after-result.ts"
@@ -62,10 +63,13 @@ export function deliver(p: Project, q: Quest, verified?: "live" | "repository", 
   const proofs = !p.live && now.proofs?.some(pr => pr.what.page && pr.state === "none" && !pr.why)
     ? now.proofs.map(pr => pr.what.page && pr.state === "none" && !pr.why ? { ...pr, why: "The workspace has no live address." } : pr)
     : undefined
-  const done = writeQuest(now, { built, ...(report && { report }), ...(proofs && { proofs }), state: "delivered", before: undefined, behind: undefined, behindStuck: undefined, behindOwner: undefined, behindStopped: undefined, ended: Date.now(), why: undefined, closed: false, cleaned: false },
+  const ended = Date.now()
+  const verifiedPush = now.commit === q.commit && now.state === "going" && !!p.live === (verified === "live")
+  const proof = !report && verifiedPush && verified === "live" && p.live ? liveProof(now.commit, ended, p.live) : undefined
+  const done = writeQuest(now, { built, ...(report && { report }), ...(proofs && { proofs }), state: "delivered", before: undefined, behind: undefined, behindStuck: undefined, behindOwner: undefined, behindStopped: undefined, ended, liveProof: proof, why: undefined, closed: false, cleaned: false },
     ...(decision ? [{ what: "decision" as const, decision }] : []), { what: "delivered" })
   const kind = report ? "report" : verified
-  if (kind && (report || (now.commit === q.commit && now.state === "going" && !!p.live === (kind === "live"))))
+  if (kind && (report || verifiedPush))
     void recordEtaReceipt(done, kind).catch(e => console.error("ETA receipt:", e))
   closeQuestions(done, "The quest is delivered.")
   const pic = (done.shots?.find(s => s.by === "judge" && s.pair !== "before") ?? done.shots?.find(s => s.by === "judge") ?? done.shots?.find(s => s.by === "builder"))?.id

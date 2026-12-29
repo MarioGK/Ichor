@@ -283,6 +283,7 @@ function questOf(q: Quest): Quest {
     // Asking and answering events repeat private question text.
     ...(events && { events: deep(events.filter(e => e.what !== "asks" && e.what !== "answered" && (e.what !== "decision" || e.decision))) }),
     ...pick(q, "commit"),
+    ...(q.liveProof && { liveProof: pick(q.liveProof, "commit", "at", "target") }),
     // Of a quest that is taken back, only that it is out. What was found and asked is the owner's.
     ...((q.undo?.state === "taken" || q.undo?.state === "bringing") && { undo: pick(q.undo, "state", "at", "seen", "bad") }),
     ...(q.help && { help: helpOf(q.help) }),

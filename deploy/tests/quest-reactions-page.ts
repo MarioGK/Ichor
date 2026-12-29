@@ -8,11 +8,13 @@ import { join } from "node:path"
 import type { Quest, Task } from "../../src/types.ts"
 import { readEffects } from "../../src/device-preferences.ts"
 import { fakeTs } from "../fake-ts.ts"
+import { liveProof } from "../../src/live-proof.ts"
 import { freePort } from "../side.ts"
 import { started as healthy } from "../pace.ts"
 import { findChromium, withPage, type Page } from "../page-kit.ts"
 
 const project = "harbor", owner = "owner@example.invalid"
+const verified = (ended: number) => ({ ended, commit: "a".repeat(40), liveProof: liveProof("a".repeat(40), ended, "https://example.invalid/version") })
 type Write = { id: string; create?: "posted" | "planning" | "rapid"; quest?: Partial<Quest>; task?: Task; members?: string[]; feast?: number }
 type Receipt = { id: string; error?: string }
 async function writer() {
@@ -395,14 +397,14 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
   await page.eval('window.editor=findVisible(".gchat .write textarea"); editor.focus(); editor.select()')
   await page.cdp("Input.insertText", { text: "Keep this draft" })
   await page.eval("editor.setSelectionRange(5,9)")
-  await capture("chat-return", change({ state: "working" }), "Working")
+  await capture("chat-return", change({ state: "working" }), "Sable is fixing #42")
   check(await page.eval('document.activeElement===editor && editor.value==="Keep my draft" && editor.selectionStart===7 && editor.selectionEnd===7'), "typing after return")
   await detail()
   await capture("waiting", change({ behind: [2] }), "Waiting")
   await detail()
   await capture("blocking", change({ state: "stuck", behind: [], why: "Missing a plank" }), "Stuck")
   await chat()
-  await capture("decision", change({ state: "asking" }), "Plan approval requested")
+  await capture("decision", change({ state: "asking" }), "Approve plan for #42")
   await detail()
   await capture("offscreen", { id: "q1", quest: { state: "planning" } }, "Planning", true)
 
@@ -454,7 +456,13 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
   await send({ id: fast, quest: { state: "going" } })
   await open("/harbor/43", `.gq-page[data-quest="${fast}"][data-state="going"]`)
   if (width !== 390) await wait("__ichorEffects.stageReady", 15000) // Also exercise delivery on a cold stage at 390.
-  await capture("delivery", { id: fast, quest: { state: "delivered", ended: Date.now(), built: "Tide checked", look: "https://example.invalid/tide" } }, "Delivered")
+  const earlier = Date.now()
+  await capture("delivery", { id: fast, quest: { state: "delivered", ...verified(earlier), built: "Tide checked", look: "https://example.invalid/tide" } }, "Delivered")
+
+  // This paused server ignores automatic receipts. Persist the one the page
+  // sent for this finish, so the next scenario can check its own reconnect.
+  await wait(`feed.some(m=>m.receipt===${earlier})`)
+  await write({ id: fast, feast: earlier })
 
   log.step = width + "-report"
   await detail()
@@ -490,7 +498,7 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
   await page.eval("socket.close()")
   await wait("socket.readyState===3")
   const ended = Date.now()
-  await write(change({ state: "delivered", ended, built: "Safe harbour", look: "https://example.invalid/harbor" }))
+  await write(change({ state: "delivered", ...verified(ended), built: "Safe harbour", look: "https://example.invalid/harbor" }))
   await page.cdp("Network.setBlockedURLs", { urls: [] })
   await wait("hellos===2", 15000)
   await contact(id)

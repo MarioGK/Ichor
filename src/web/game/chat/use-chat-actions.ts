@@ -190,7 +190,7 @@ export function useChatActions(opts: {
       const fallback = q ? line(say(q, tasksByQuest.get(q.id) ?? [], {
         guest,
         ask: p ? p.push === "ask" : undefined,
-        live: !!p?.live,
+        live: p?.live,
         archived: !!p?.archived,
         title: titleOfByProject.get(q.project),
       })) : ""

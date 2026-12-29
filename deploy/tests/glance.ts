@@ -829,6 +829,27 @@ if (realDir) {
   }
 }
 
+// A collapsed card should not format a completed task's full result.
+// Open the history twice, then replace the task as a live update would.
+{
+  const q = { ...byKey.working_tasks! }
+  let reads = 0
+  const parts = tasks.filter(t => t.quest === q.id).map(t => t.state === "done"
+    ? { ...t, get result() { reads++; return "The light is on." } }
+    : t)
+  const row = questGlance(q, { tasks: parts, project, now: NOW })
+  eq(reads, 0, "a collapsed row skips its completed task results")
+  const done = row.done
+  const first = reads
+  need(first > 0 && done[0]?.text === "The light is on.", "history shows the result when opened")
+  need(row.done === done && reads === first, "reopening the same history reuses its lines")
+  need(row.left === row.left && row.stats === row.stats, "the details reuse their arrays")
+  const changed = parts.map(t => t.state === "done" ? { ...t, result: "The light is off." } : t)
+  const next = questGlance(q, { tasks: changed, project, now: NOW })
+  eq(next.done[0]?.text, "The light is off.", "updated history uses the new task")
+  eq(row.done[0]?.text, "The light is on.", "the previous projection keeps its own result")
+}
+
 // 6. Performance & referential identity: 60 quests with 600 tasks in < 5 ms.
 {
   const makeBench = (tag: string) => {

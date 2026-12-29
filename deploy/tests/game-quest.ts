@@ -256,7 +256,7 @@ for (const q of quests) {
   need(!/\bP\d+m\s+B\d+/.test(html), `${tag}: must not show P5m B4h58m letter soup`)
 
   // Action inventory
-  const st = say(q, qTasks, { ask: true, live: true, title: titleOf, now: NOW })
+  const st = say(q, qTasks, { ask: true, live: project.live, title: titleOf, now: NOW })
   const gl = questGlance(q, { tasks, project, quests, leaders, now: NOW })
   if (gl.you?.moves.length) {
     for (const mv of gl.you.moves) {

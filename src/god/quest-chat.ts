@@ -19,7 +19,7 @@ export function requireChatQuest(project: string, id: string, by: string | undef
 export function questContext(p: Project, m: Message) {
   const q = requireChatQuest(p.id, m.questChat!, m.by)
   const tasks = all("task").filter(t => t.quest === q.id).sort((a, b) => a.n - b.n)
-  const status = line(say(q, tasks, { ask: p.push === "ask", live: !!p.live, archived: false }))
+  const status = line(say(q, tasks, { ask: p.push === "ask", live: p.live, archived: false }))
   return [
     `Selected quest ${q.n}: ${q.title.slice(0, 300)}`,
     `Goal: ${q.goal.slice(0, 4000)}`,

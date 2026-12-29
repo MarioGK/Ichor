@@ -975,6 +975,8 @@ export type Quest = {
   /** Number of the marked quest that this quest moved up for. */
   firstFor?: number
   pushed?: number
+  /** Written with the finish only after the release and live page were verified. */
+  liveProof?: { commit: string; at: number; target: number }
   /** What was tried before the new plan. */
   replanned?: string
   /** Failed tasks of the first plan kept in full for the God if the second plan fails too. */

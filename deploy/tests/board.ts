@@ -55,8 +55,8 @@ const noopTell = () => true
 for (const q of quests) {
   const qTasks = tasks.filter(t => t.quest === q.id)
   const hero = q.hero ? leaderById.get(q.hero) : undefined
-  const ownerStatus = say(q, qTasks, { ask: true, live: true, title: titleOf, now: NOW })
-  const guestStatus = say(q, qTasks, { guest: true, ask: true, live: true, title: titleOf, now: NOW })
+  const ownerStatus = say(q, qTasks, { ask: true, live: project.live, title: titleOf, now: NOW })
+  const guestStatus = say(q, qTasks, { guest: true, ask: true, live: project.live, title: titleOf, now: NOW })
 
   for (const full of [true, false]) {
     const tag = `${q.id}[owner,${full ? "full" : "small"}]`
@@ -192,7 +192,7 @@ for (const q of quests) {
   const askNoUsual = renderCard("asking", { usualMap: {} })
   need(askNoUsual.includes("Too early to say"), "card must show 'Too early to say' when usual() is empty")
   need(!askNoUsual.includes("usually "), "card must not show usual text when usual() is empty")
-  need(!askNoUsual.includes("%"), "card must never invent percentages")
+  need(!askNoUsual.replace(/src="data:image\/svg\+xml[^"]*"/g, "").includes("%"), "card must never invent percentages")
 
   // push?: Go live (with live), Update repository (without live), proof count above What the Judge saw, Change something, Stop
   const pushLive = renderCard("push_ask")
@@ -443,7 +443,7 @@ for (const [key, leader, suffix] of [
 {
   const qAsk = byKey.asking!
   const askTasks = tasks.filter(t => t.quest === qAsk.id)
-  const expectedLine = line(say(qAsk, askTasks, { ask: true, live: true, title: titleOf, now: NOW }))
+  const expectedLine = line(say(qAsk, askTasks, { ask: true, live: project.live, title: titleOf, now: NOW }))
   const mLatest: Message = {
     id: "asking-1",
     project: project.id,

@@ -551,7 +551,7 @@ try {
     store.save("message", { id: "m-g-round", project: p1.id, from: "you", by: "guest1", text: "Round.", note: "done", at: clock + 300_000 })
     await push.flushOnce(clock + 301_000, recordSend); sent.length = 0
 
-    // Their own wish waits, is stuck, and is live. What it says of another God stays unnamed.
+    // Their own wish waits, is stuck, and is delivered. What it says of another God stays unnamed.
     const day = clock + 400_000
     store.save("project", { ...p1, id: "p-quarry", name: "Quarry", url: "https://example.invalid/granite.git", members: [] })
     const mine = store.save("quest", { id: "q-mine", n: 42, project: p1.id, title: "Paint it like Quarry", goal: "g", state: "asking", by: "guest1", round: 1, at: day, plan: { summary: "Red, as in Quarry.", tests: [], risks: [], assumed: [] }, events: [{ at: day, what: "planned" }] })
@@ -565,7 +565,7 @@ try {
     need(stuck?.title.endsWith("is stuck. Try again?") && stuck.actions?.[0]?.title === "Try again", `Their quest is stuck: ${JSON.stringify(stuck)}`)
     store.save("quest", { ...mine, state: "delivered", built: "Red like Quarry.", ended: day + 400_000 })
     const [isLive] = (await toMember(day + 400_000)).filter(p => !p.close)
-    need(isLive?.kind === "live" && isLive.title.endsWith("is live") && isLive.badge === 0, `Their quest is live: ${JSON.stringify(isLive)}`)
+    need(isLive?.kind === "live" && isLive.title.endsWith("was delivered") && isLive.badge === 0, `Their quest was delivered: ${JSON.stringify(isLive)}`)
     need(!/quarry|granite/i.test(JSON.stringify([plan, stuck, isLive])), `A notification names another God: ${JSON.stringify([plan, stuck, isLive])}`)
 
     // Somebody answers their message, without calling them by name. An answer to somebody else is not theirs.

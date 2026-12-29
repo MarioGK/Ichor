@@ -204,7 +204,7 @@ export function useBoardData(input: UseBoardDataInput) {
       const st = say(effQ, tasksByQuest.get(q.id) ?? [], {
         guest: !!guest,
         ask: p ? p.push === "ask" : undefined,
-        live: !!p?.live,
+        live: p?.live,
         archived: !!p?.archived,
         title: tMap ? n => tMap.get(n) : undefined,
         now: overrideNow,

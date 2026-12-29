@@ -242,7 +242,7 @@ export function QuestPageView({
       modelNames, tasks: glanceTasks, project: effectiveProject, quests: allQuests, leaders, servers, now: clockNow, guest: !!guest,
     })
     const status = say(effectiveQ, tasks, {
-      modelNames, guest: !!guest, ask: project ? project.push === "ask" : undefined, live: !!project?.live, archived: !!locked, title: titleOf, now: clockNow,
+      modelNames, guest: !!guest, ask: project ? project.push === "ask" : undefined, live: project?.live, archived: !!locked, title: titleOf, now: clockNow,
     })
     return { glance, status, stepList: steps(effectiveQ, tasks, clockNow) }
   }, [effectiveQ, tasks, allTasks, allQuests, leaders, servers, project, locked, guest, titleOf, clockNow, providedGlance, modelNames])

@@ -297,7 +297,7 @@ try {
     need(!!store.get("quest", q3.id)!.first, "guest must never clear or move owner's existing mark")
     const replies = godRepliesFor(alpha.id, guestNote.id)
     eq(replies.length, 1, "guest gets one plain refusal message")
-    need(/only the owner/i.test(replies[0]!.text), `guest refusal must say only the owner can choose this: ${replies[0]!.text}`)
+    need(/only an owner/i.test(replies[0]!.text), `guest refusal must say only an Owner can choose this: ${replies[0]!.text}`)
     need(!replies[0]!.text.includes("now first"), `guest refusal must not repeat false claim: ${replies[0]!.text}`)
 
     // Non-owner asks for a new quest with "first":true -> quest is created, mark is NOT set, owner's mark stays, member is told.
@@ -323,7 +323,7 @@ try {
   // 8. Quest already going live (and delivered / stopped) cannot be put first and keeps existing mark.
   for (const [idx, st, expectRe] of [
     [1, "going", /already going live/i],
-    [2, "delivered", /already live/i],
+    [2, "delivered", /already delivered/i],
     [3, "stopped", /stopped/i],
   ] as const) {
     const qEnded = store.save("quest", {

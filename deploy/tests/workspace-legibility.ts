@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import { mkdirSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
+import { liveProof } from "../../src/live-proof.ts"
 import { fakeLive, god, leader, part, quest } from "../fake-live.ts"
 import { findChromium, withPage, type Page } from "../page-kit.ts"
 
@@ -19,15 +20,16 @@ const issues: string[] = []
 async function exercise(page: Page, width: number) {
   const phone = width < 760
   const now = Date.now()
+  const address = "https://example.invalid/version", commit = "a".repeat(40)
   const live = await fakeLive({
     user: [{ id: "me", name: "Olive", email: "o@example.invalid", role: "owner", at: 1, feast: now }],
-    project: [god("lantern", { live: "https://example.invalid/version" })],
+    project: [god("lantern", { live: address })],
     leader: [leader("Ash", "lantern")],
     quest: [
       quest(1, "lantern", "working", { title: "Repair the pier lights", hero: "Ash" }),
       quest(2, "lantern", "asking", { title: "Move the ferry stop", hero: "Ash",
         plan: { summary: "Mark the new stop on the map.", tests: [], risks: [], assumed: [] } }),
-      quest(3, "lantern", "delivered", { title: "Show boarding times", ended: now }),
+      quest(3, "lantern", "delivered", { title: "Show boarding times", ended: now, commit, liveProof: liveProof(commit, now, address) }),
       quest(4, "lantern", "delivered", { title: "Check the tide", ended: now,
         report: { short: "High tide at noon.", text: "High tide at noon.", suggests: [] } }),
     ],
@@ -113,12 +115,16 @@ async function exercise(page: Page, width: number) {
       { timeout: 4500, interval: 70 }).catch(() => false)
     check(cleared, "task mark survived unrelated update")
     live.change("project", "lantern", { live: undefined })
-    live.change("quest", "q1", { state: "delivered", ended: Date.now() })
+    live.change("quest", "q1", { state: "delivered", commit, ended: Date.now() })
     await wait('q(".gb-win-item[data-quest=q1]")')
     check(await page.eval<boolean>('!q(".gb-win-item[data-quest=q1][data-just-live]") && q(".gb-win-item[data-quest=q1] .gb-win-top").textContent.includes("Delivered")'), "repository delivery animated as Live")
     await page.eval('q(\'.mn-phonebar [data-nav="w/lantern/chat"]\').click()')
     await wait('q(".gchat-qrow[data-quest=q1] .gchat-qrow-end")')
     check(await page.eval<boolean>('q(".gchat-qrow[data-quest=q1] .gchat-qrow-end").textContent.includes("Delivered")'), "repository delivery labeled Live in chat")
+    live.change("project", "lantern", { live: address })
+    await wait('q(".gchat-qrow[data-quest=q3] .gchat-live-mark")')
+    check(await page.eval<boolean>('!q(".gchat-qrow[data-quest=q1] .gchat-live-mark")'), "adding a URL promoted an earlier repository push")
+    await shot("chat")
   } finally { live.close() }
 }
 await withPage({ chromeBin }, async page => {

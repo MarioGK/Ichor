@@ -97,7 +97,7 @@ export function importantQuests(
     )
     const status = say(q, qTasks, {
       ask: project.push === "ask",
-      live: !!project.live,
+      live: project.live,
       archived: !!project.archived,
       guest: false,
       title: n => titleByN.get(n),

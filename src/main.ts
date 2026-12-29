@@ -151,7 +151,7 @@ const withTasks = (q: Quest) => {
   const allTasks = all("task"), tasks = allTasks.filter(t => t.quest === q.id).sort((a, b) => a.n - b.n)
   const proj = get("project", q.project), peers = all("quest").filter(o => o.project === q.project)
   const u = usual(peers, allTasks, q.project, { live: !!proj?.live, freeSlots: proj && agentsFit(proj) }), est = eta(q, tasks, u, { live: !!proj?.live, archived: !!proj?.archived })
-  return { ...forOwnerApi("quest", q), tasks, say: say(q, tasks, { ask: proj?.push === "ask", live: !!proj?.live, archived: !!proj?.archived, title: n => peers.find(o => o.n === n)?.title }), ...(est && { eta: est }) }
+  return { ...forOwnerApi("quest", q), tasks, say: say(q, tasks, { ask: proj?.push === "ask", live: proj?.live, archived: !!proj?.archived, title: n => peers.find(o => o.n === n)?.title }), ...(est && { eta: est }) }
 }
 /** Whether a document belongs to a workspace. */
 function about(c: Extract<Change, { doc: unknown }>, project: string) {
@@ -177,7 +177,7 @@ const stateOf = (p?: Project) => {
   const quests = rawQuests.map(q => {
     const proj = projById.get(q.project) ?? get("project", q.project), titles = titlesByProj.get(q.project), qTasks = tasksByQuest.get(q.id) ?? []
     const est = eta(q, qTasks, usualByProj.get(q.project), { live: !!proj?.live, archived: !!proj?.archived })
-    return { ...forOwnerApi("quest", q), say: say(q, qTasks, { ask: proj?.push === "ask", live: !!proj?.live, archived: !!proj?.archived, title: n => titles?.get(n) }), ...(est && { eta: est }) }
+    return { ...forOwnerApi("quest", q), say: say(q, qTasks, { ask: proj?.push === "ask", live: proj?.live, archived: !!proj?.archived, title: n => titles?.get(n) }), ...(est && { eta: est }) }
   })
   return { version: liveNow(), projects, quests, servers: all("server").map(s => ({ ...s, working: running(s.id).length })), shops: shopList() }
 }

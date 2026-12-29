@@ -295,7 +295,7 @@ export function replyOrigin(p: Project, re: ReplyRef, memberVisible = false) {
       const qp = project(origQuest.project) ?? p
       const st = statusLine(say(memberVisible ? publicQuest(origQuest) : origQuest, tasks, {
         ask: qp.push === "ask",
-        live: !!qp.live,
+        live: qp.live,
         archived: !!qp.archived,
         title: n => byN.get(n),
       }))

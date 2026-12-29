@@ -112,7 +112,7 @@ function questEntries(p: Project, scope: ReturnType<typeof todoScope>) {
       const tasks = tasksByQuest.get(q.id) ?? []
       const status = statusLine(say(publicOnly ? publicQuest(q) : q, tasks, {
         ask: p.push === "ask",
-        live: !!p.live,
+        live: p.live,
         archived: !!p.archived,
         title: n => byN.get(n),
       }))

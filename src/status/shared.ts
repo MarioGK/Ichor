@@ -63,7 +63,8 @@ export type SayOpts = {
   modelNames?: ModelNames
   guest?: boolean
   ask?: boolean
-  live?: boolean
+  /** A boolean is enough for plans. Only a matching address can verify a finish. */
+  live?: boolean | string
   archived?: boolean
   title?: (n: number) => string | undefined
   now?: number

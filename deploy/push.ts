@@ -343,7 +343,7 @@ try {
   await push.flushOnce(clock + push.WAIT_MS, mockSend)
   need(sent.length === 0, "Quest that settled before 2 minutes should send nothing.")
 
-  // 5c. Delivered quest: OFF by default for the owner, and never told to a member who did not wish for it; ON sends "Alpha: 'Shared widget' is live".
+  // 5c. Delivery notices respect opt-in and membership, and never turn a push alone into a deployment.
   const q3 = store.save("quest", { id: "q3", n: 3, project: oldProject.id, title: "Shared widget", goal: "g", state: "working", round: 1, at: clock })
   store.save("quest", { ...q3, state: "delivered", built: "Built the shared widget." })
   await push.flushOnce(clock + 5_000, mockSend)
@@ -357,7 +357,7 @@ try {
     sent.length === 1
     && sent[0]!.endpoint === epOwner1
     && sent[0]!.payload.kind === "live"
-    && sent[0]!.payload.title === "Alpha: 'Dark mode' is live"
+    && sent[0]!.payload.title === "Alpha: 'Dark mode' was delivered"
     && sent[0]!.payload.body === "Added dark theme."
     && sent[0]!.payload.tag === "live-q3b"
     && sent[0]!.urgency === "normal",
@@ -607,7 +607,7 @@ try {
   }
   const qDelivNoBuilt = store.save("quest", { ...madeUp.byKey.delivered!, id: "q-deliv-nobuilt", n: 91, built: undefined })
   const liveNoBuilt = push.buildLiveItem(qDelivNoBuilt)
-  const expectedNoBuilt = status.say(qDelivNoBuilt, [], { ask: madeUp.project.push === "ask", live: !!madeUp.project.live })
+  const expectedNoBuilt = status.say(qDelivNoBuilt, [], { ask: madeUp.project.push === "ask", live: madeUp.project.live })
   need(liveNoBuilt && liveNoBuilt.body === expectedNoBuilt.now, `Live without built should fall back to say().now: ${liveNoBuilt?.body}`)
 
   push.stop()
