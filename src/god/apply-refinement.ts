@@ -6,7 +6,7 @@ import { ownerOnlyMessage } from "../member.ts"
 import { refinementStage, tryImprove } from "../same.ts"
 import { all, get } from "../store.ts"
 import type { Project, Quest, RunTurn } from "../types.ts"
-import { explicitRefs, refinement } from "./refinement.ts"
+import { explicitRefs, refinement, startsWork } from "./refinement.ts"
 import { guest, noteMedia, otherGodNote, type Note } from "./shared.ts"
 
 // Compare whole requirements, never fuzzy titles or a substring of a negated instruction.
@@ -40,8 +40,12 @@ function pictureResize(m: Note) {
     (image.kind ?? kindOf({ name: image.name, type: image.type, head: new Uint8Array() }).kind) === "picture"
 }
 
+/** Whether the God joined this note with an earlier one of the same person that names the work itself. */
+export const followsWork = (m: Note, joined: readonly Note[]) =>
+  joined.some(o => o.id !== m.id && o.at <= m.at && o.by === m.by && !o.re && !o.about && startsWork(o.text))
+
 // A model proposal supplies the note ID only. Re-read the source and target even on a continued turn.
-export function applyRefinement(p: Project, note: Note, turn: RunTurn, words: (m: Note) => string, newQuestOnly: boolean): Resolution | undefined {
+export function applyRefinement(p: Project, note: Note, turn: RunTurn, words: (m: Note) => string, newQuestOnly: boolean, afterSibling = false): Resolution | undefined {
   const m = get("message", note.id)
   const project = get("project", p.id)
   if (!project || project.archived || !m || m.project !== p.id || m.from !== "you") return { kind: "skip" }
@@ -68,6 +72,8 @@ export function applyRefinement(p: Project, note: Note, turn: RunTurn, words: (m
   }
   if (m.note !== "open") return { kind: "skip" }
   if (request.kind === "ask" && !context.size && newQuestOnly && pictureResize(m)) return
+  // “Change the button colour”, then “Make it red”: “it” is the message just before, not a quest to look for.
+  if (request.kind === "ask" && !context.size && afterSibling && !m.re && !m.about && !m.quest && !m.cites?.length && !explicitRefs(m.text).length) return
   if (request.kind === "ask" || context.size > 1) return { kind: "ask" }
   const quests = all("quest").filter(q => q.project === p.id)
   const targets = quests.filter(q => q.n === request.n)

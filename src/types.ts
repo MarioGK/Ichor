@@ -915,7 +915,7 @@ export type Quest = {
   wordsCut?: number
   /** How many of the first `words` are the wish of the whole campaign and not of this quest alone. */
   whole?: number
-  /** Fast lane for one clear riskless change in one or two places. */
+  /** Fast lane for one clear riskless result in one area, with the test and guide it needs. */
   small?: boolean
   /** Timestamp of the first message this quest was made from. */
   wished?: number

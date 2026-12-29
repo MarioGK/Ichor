@@ -18,7 +18,7 @@ import { openWait, say } from "../status.ts"
 import { all, get, newId } from "../store.ts"
 import { handOffQuestWishes, stageQuestWish } from "../todos.ts"
 import type { Held, Message, Project, Quest, Run, RunTurn } from "../types.ts"
-import { applyRefinement } from "./apply-refinement.ts"
+import { applyRefinement, followsWork } from "./apply-refinement.ts"
 import {
   aboutQuestOf,
   guest,
@@ -300,7 +300,9 @@ export function applyQuestsAndSteers(x: {
     const newQuestOnly = !!m.re?.message && notePool.length === 1 && !actions.length && wanted.length === 1 && proposals.has(m.id)
       && entries.every(s => s.kind === "quest" && !(s.quest > 0)) && wanted[0]?.first !== true && !priorityTurn
       && !explicitRefs(clean(wanted[0]?.title, 120) + " " + clean(wanted[0]?.goal, 6_000)).length
-    const result = applyRefinement(p, m, turn, questWords, newQuestOnly)
+    const afterSibling = !actions.length && !priorityTurn && entries.every(s => s.kind === "quest" && !(s.quest > 0))
+      && wanted.some(w => sources(w).includes(m) && followsWork(m, sources(w)) && !explicitRefs(clean(w?.title, 120) + " " + clean(w?.goal, 6_000)).length)
+    const result = applyRefinement(p, m, turn, questWords, newQuestOnly, afterSibling)
     if (!result) continue
     resolved.add(m.id)
     if (result.kind === "skip") {

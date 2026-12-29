@@ -310,7 +310,7 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
         if (smallRawDiff === undefined) return wait(cur, gitWait(g.err || "Could not read changed files."))
       }
       const entries = parseNameStatusZ(smallRawDiff)
-      const bad = forbiddenSmall(entries)
+      const bad = forbiddenSmall(entries, ichor)
       if (bad) return void leaveLane(cur, bad, lastTryBranch(cur))
       const checked = move(cur, { smallChecked: cur.commit, files: entries.map(e => normalizePath(e.path)) })
       if (!checked) return

@@ -6,6 +6,7 @@ import { canRun } from "./catalog.ts"
 import { allowedFor, LIMIT, limitHit, limitSaid, pick, spent, type Wait } from "./models.ts"
 import { modelGuide } from "./prompts.ts"
 import { settings } from "./rent-money.ts"
+import { SMALL_RULE } from "./small.ts"
 import { hide } from "./secret.ts"
 import { allowed, place, room, run as onServer } from "./servers.ts"
 import { all, get, newId, save } from "./store.ts"
@@ -25,7 +26,7 @@ export function tryAsk(p: Project, wish: string): string {
   return `You are the Leader of a quest in this workspace, and this is only a trial: open no file, use no tool, change nothing.
 Split this made-up wish into 1 to ${MOST_PARTS} parts. Set "role" to "scout" for read-only research or "builder" for edits and test code. "what" has at most ${MOST_WHAT} characters and is in the language of the wish. Give each part a title, a scoped brief including required tool outputs, done_means and exact file paths for edits.
 
-Simulate the God's decision for the whole wish. Set "small" to true only for one clear safe edit in one or two places. A small quest has one part. Ichor selects the model.
+Simulate the God's decision for the whole wish. ${SMALL_RULE} A small quest has one part. Ichor selects the model.
 
 The wish:
 ${wish}

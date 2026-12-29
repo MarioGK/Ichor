@@ -4,9 +4,17 @@
  * and small-quest main-chain verification. No store, no git, no servers.
  */
 
+import type { Prove } from "./types.ts"
+
 export type ChangedFile = { status: string; path: string }
 
 export const SMALL_MAX_FILES = 8
+
+/** What fits the fast lane, in the same words for the God, the builder and the Angel. Files are counted by forbiddenSmall, never by a model. */
+export const SMALL_SCOPE = "one clear result in one area that is quickly built and checked. The test, guide and styles it needs belong to it, and keeping other behavior, access and the phone layout as they are does not make it bigger"
+
+/** For the God. Being wrong is safe: the builder, the changed files and the Angel can each still send a quest to a Leader. */
+export const SMALL_RULE = `Set "small" on every quest. true: ${SMALL_SCOPE}, such as moving, restyling or rewording something, or a known small fix. false: changing sign-in, access, keys, money, saved data, deletion, release or engine work; several independent results; a redesign; a new feature; or a fault whose cause is unknown.`
 
 /**
  * Exact src/ paths that never go the fast lane: the engine, who may enter and see,
@@ -346,6 +354,31 @@ export function isDeployTestException(normPath: string): boolean {
   return (lower.startsWith("deploy/tests/") && lower.length > "deploy/tests/".length) || DEPLOY_TEST_FILES.has(lower)
 }
 
+/**
+ * In Ichor's own repository only the page is open to the fast lane. The rest of src/ runs the engine, keeps data or
+ * decides who may do what, so a new server file is closed from its first day and nobody has to add it to a list.
+ */
+export function ichorPathReason(rawPath: string): string | undefined {
+  const norm = normalizePath(rawPath), lower = norm.toLowerCase()
+  if (!lower.startsWith("src/")) return undefined
+  if (!lower.startsWith("src/web/")) return `Touches Ichor outside its page (${norm}).`
+  const word = pathWords(norm).find(w => w === "admin" || w === "policy" || w === "policies")
+  return word && `Touches forbidden area "${word}" (${norm}).`
+}
+
+const VISIBLE = /\.(?:css|scss|sass|less|styl|[jt]sx|vue|svelte|astro|html?|svg)$/i
+const NOT_SHOWN = /(?:^|\/)(?:tests?|__tests__|specs?|e2e|fixtures?|trials?|docs?)\/|\.(?:test|spec|stories)\.[^/]+$/i
+
+/** True when a changed file draws a page. Tests and guides draw nothing. */
+export const changesPage = (files: readonly ChangedFile[]): boolean =>
+  files.some(f => VISIBLE.test(f.path) && !NOT_SHOWN.test(normalizePath(f.path)))
+
+/** Asked of the independent Angel for every visible small change. It stays unproven until the Angel saves a picture. */
+export const SMALL_PICTURE: Prove = {
+  picture: "The changed place as it is now, seen by the Angel at 360, 390 and 1440 px, with nothing cut off, covered or scrolling sideways.",
+  why: "The change shows on a page, so somebody other than its builder looks at it.",
+}
+
 /** Returns a plain reason if a single path is forbidden in the fast lane, else undefined. */
 export function forbiddenPathReason(rawPath: string): string | undefined {
   const norm = normalizePath(rawPath)
@@ -406,14 +439,14 @@ export function forbiddenPathReason(rawPath: string): string | undefined {
  * Pure check of the complete changed-file list of a fast-lane commit.
  * Checks deletions and forbidden paths across every file (never truncated), then the 8-file cap.
  */
-export function forbiddenSmall(files: readonly ChangedFile[]): string | undefined {
+export function forbiddenSmall(files: readonly ChangedFile[], ichor = false): string | undefined {
   for (const f of files) {
     if (f.status.trim().toUpperCase().startsWith("D")) {
       return `Deletes a file (${normalizePath(f.path)}).`
     }
   }
   for (const f of files) {
-    const why = forbiddenPathReason(f.path)
+    const why = forbiddenPathReason(f.path) ?? (ichor ? ichorPathReason(f.path) : undefined)
     if (why) return why
   }
   if (files.length > SMALL_MAX_FILES) {

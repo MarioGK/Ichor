@@ -47,6 +47,7 @@ import { failedRepairWait, reviewWait } from "./failed-repair-wait.ts"
 import { recheckProtectedRepair } from "./repair-recheck.ts"
 import { captureOutcome } from "./repair-capture.ts"
 import { partRefs } from "./part-refs.ts"
+import { readSmallResult } from "./small-result.ts"
 import { activeLaunchBackoff, clearLaunchBackoff } from "./launch-backoff.ts"
 import { isRecoveryReviewWait } from "../recovery-hold.ts"
 import { attemptKey, recoverWorker, workerSlot, type Selection } from "./worker-start.ts"
@@ -599,6 +600,17 @@ async function step(questId: string, id: string) {
   const { commit, base, qhead } = res
   if (!commit && now.role !== "tester" && !fixes.length) return again(`The branch ${r.branch ?? ""} was not pushed.`, "fault")
   const shots = readShots(a.shots)
+  if (commit && fresh(q)?.small) {
+    const small = await readSmallResult(p, commit).catch(e => { console.warn("Small change not read early:", message(e)); return undefined })
+    const quest = fresh(q)
+    if (!current() || !quest) return
+    if (small && "leave" in small && quest.small) {
+      void settle(done)
+      return void leaveLane(quest, small.leave, r.branch)
+    }
+    // A repair belongs to the same change, which already asks for its picture.
+    if (small && "prove" in small && now.role !== "repair") agentProve.push(...small.prove.filter(w => !agentProve.some(e => e.picture)))
+  }
   const wants = mergeProve(now.prove, agentProve)
   if (!commit) {
     if (!wants.length || !qhead) {

@@ -199,6 +199,13 @@ function requirementText(raw: string): string {
   return s
 }
 
+/** True when a message by itself asks for work on something it names, so that “it” in the next one can mean that. */
+export function startsWork(text: string): boolean {
+  const clause = withoutRequestPrefix(text.replace(/\s+/g, " ").trim())
+  return !!clause && !unrelatedReply(text) && !questionOrStatus(clause) && !controlRequest(clause)
+    && !explicitRefs(text).length && !implicitQuestReference(clause) && refinementFrame(clause)
+}
+
 export function refinement(text: string, context: readonly number[]): { kind: "new" } | { kind: "ask" } | { kind: "target"; n: number; requirement: string } {
   const raw = text.replace(/\s+/g, " ").trim().replace(NO_CREATION, "").replace(/^[,;.!?]\s*/, "").trim()
   if (!raw) return { kind: "new" }

@@ -105,6 +105,17 @@ try {
     need(asked[0].of === 1 && JSON.stringify(asked[0].proof) === ids, "Show only supplied IDs on the wish")
   }
 
+  // One scope for whoever decides, builds and checks. Nobody counts files or places by hand.
+  const { SMALL_RULE, SMALL_SCOPE } = await import("../../src/small.ts")
+  const { tryAsk } = await import("../../src/teach-try.ts")
+  const quick = [prompts.look(p, q, { files: "", model: "opencode/cliproxy/opencode-go/deepseek-v4.1-flash" }), prompts.look(p, q, { files: "", model: "claudeAgent/claude-opus-5-6:high" })]
+  for (const one of [text, prompts.GOD_RULES, ...quick, tryAsk({ ...p, models: {} } as Project, "Move a button")]) {
+    need(one.includes(SMALL_SCOPE), `The same scope must be in every prompt:\n${one}`)
+    need(!/two places|1-2 places/.test(one), `No prompt may count places:\n${one}`)
+  }
+  need(prompts.GOD_RULES.includes(SMALL_RULE) && SMALL_RULE.startsWith('Set "small" on every quest.'), "The God must decide it for every quest")
+  need(text.includes("Update the guide that describes what you change"), "The guide belongs to the change")
+
   need(prompts.GOD.length <= 400, `prompts.GOD exceeds 400 characters: ${prompts.GOD.length}`)
   need(prompts.GOD_RULES.includes("Only requested work becomes quests"), "Current God threads must get the scope rule")
   need(prompts.ABILITIES.cut.includes("To split one wish, first"), "Use the campaign read only when splitting one wish")

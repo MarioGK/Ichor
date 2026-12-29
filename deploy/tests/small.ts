@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import {
   allFromSmall,
   extractBlock,
+  changesPage,
   forbiddenSmall,
   ICHOR_ENGINE_PATHS,
   limitModelOf,
@@ -52,6 +53,20 @@ try {
     need(!pathWords("src/web/keyboard.tsx").includes("key"), "keyboard must not split into key")
     need(pathWords("src/apiKeyHelper.ts").includes("key"), "apiKeyHelper must split out key")
     need(pathWords("src/signInForm.tsx").includes("signin"), "signInForm must match signin")
+  }
+
+  // 1b. The files that quest 190 changed fit the lane. In Ichor every server file is closed, also one that nobody listed.
+  {
+    const files = (paths: string[]) => paths.map(path => ({ status: "M", path }))
+    const q190 = ["src/web/game/menu.tsx", "src/web/game/menu.css", "deploy/tests/world.ts", "docs/product/navigation.md"]
+    eq(forbiddenSmall(files(q190), true), undefined, "a page change with its test and guide fits the lane")
+    for (const path of ["src/god/apply.ts", "src/decide.ts", "src/ask-run.ts", "src/policies/execute.ts", "src/admin/execute.ts", "src/thread-safety.ts", "src/made-tomorrow.ts", "SRC/Decide.ts", "./src/decide.ts", "src/web/admin-socket.ts", "src/web/policy-channel.ts"]) {
+      need(forbiddenSmall(files([...q190, path]), true)?.includes("Touches"), `In Ichor ${path} must leave the lane`)
+    }
+    eq(forbiddenSmall(files(["src/label.ts"])), undefined, "another project keeps its own src/ in the lane")
+    for (const [path, page] of [["src/web/a.css", true], ["app/Card.vue", true], ["src/a.tsx", true], ["src/a.ts", false], ["README.md", false], ["deploy/tests/page.tsx", false], ["src/card.test.tsx", false], ["docs/a.html", false]] as const) {
+      eq(changesPage(files([path])), page, `${path} ${page ? "shows" : "does not show"} on a page`)
+    }
   }
 
   // 2. Deleted files are always refused
@@ -329,6 +344,22 @@ try {
     need(qSmall && qSmall.small === true, `Expected small:true quest, got ${JSON.stringify(qSmall)}`)
     eq(qSmall.wished, 1_700_000_100_000, "wished must be the smallest at of its notes")
     need(!qSmall.hero, "Small quest must not claim a Leader")
+
+    // "it" means the message just before only when the God joined the two and the first one names the work.
+    const pair = (first: string, second: string, x: { by?: string; apart?: boolean } = {}) => {
+      const at = 1_700_000_200_100 + store.all("message").length * 10
+      const a = store.save("message", { id: `m-p-${at}`, project: p.id, from: "you", text: first, at, note: "open", missed: 0 })
+      const b = store.save("message", { id: `m-p-${at + 1}`, project: p.id, from: "you", by: x.by, text: second, at: at + 1, note: "open", missed: 0 })
+      const title = `Pair ${at}`, ids = [a, b].map(m => m.id.slice(-6))
+      god.apply(p, [a, b], { reply: "On it.", asks: false, notes: ids.map(id => ({ id, became: "quest" })),
+        quests: [{ title, goal: "Do it", small: true, notes: x.apart ? [ids[1]] : ids }] }, { ...fakeRun, started: at })
+      return store.all("quest").find(q => q.title === title)
+    }
+    need(pair("Add a banner to the start page", "Make it blue")?.small, "A follow-up joined with its request is one small quest")
+    need(!pair("Add a banner to the start page", "Make it blue", { apart: true }), "A follow-up that was not joined still asks which quest")
+    need(!pair("Thanks", "Make it blue"), "A thank-you names no work, so it still asks")
+    need(!pair("Update quest 4 with a banner", "Make it blue"), "A message about a numbered quest names no new work")
+    need(!pair("Add a banner to the start page", "Make it blue", { by: "someone" }), "Another person's message is not what it means")
 
     // When a Leader is named alongside small:true, small must NOT be set.
     const n3 = store.save("message", { id: "m-s-000003", project: p.id, from: "you", text: "Give this to Ada", at: 1_700_000_300_000, note: "open", missed: 0 })

@@ -26,6 +26,7 @@ import { PROMISE_RULE, PROMISE_SHAPE } from "./promise-verdict.ts"
 import { flashReview, FLASH_REVIEW_MINUTES, FLASH_REVIEW_SHAPE } from "./angel-review.ts"
 import { isFlash } from "./model-sets.ts"
 import { openBlockers } from "./angel-blockers.ts"
+import { SMALL_RULE, SMALL_SCOPE } from "./small.ts"
 
 export { FOLDER_LIMIT, type FolderInput, formatFolder } from "./prompt-folder.ts"
 
@@ -63,6 +64,7 @@ export const GOD_RULES = `${GOD}
 \`\`\`
 ${HUMAN_INPUT_RULE}
 Only requested work becomes quests. ${OUTCOME_RULE} Include limits and how to verify.
+${SMALL_RULE}
 ${choiceInstructions("answers")} When asked to offer alternatives for selection, set "asks":true and wait for their choice instead of opening a quest first.
 For a requested document preview, put a complete html or markdown fenced block in reply. HTML is static and offline.
 To show a rendered mockup or image in chat, add "images":[{"html":"<div>…</div>","what":"caption","width":640,"height":360}] or {"file":"/abs/path.png","what":"caption"}. For visual option cards, add "render":"<div>…</div>" (rendered to a dark PNG preview) or "image":"/abs/path.png" on each matching option in "options".
@@ -72,7 +74,7 @@ For reversible choices, add "Recommended: <exact choice label>" on its own line.
 export const ABILITIES: Record<AbilityKey, string> = {
   steer: `- steer: "steer":[{"quest":N,"do":"add|pause|resume|stop|first","text":"what changes, falls away"}]; add=same topic, new topic->quests[];filters=add;first=front`,
   leader: `- leader: "leader":"Name" if named`,
-  small: `- small: "small":true only for 1 clear safe edit in 1-2 places.`,
+  small: `- small: "small":true for 1 safe result in 1 area, its test/guide included.`,
   tell: `- tell: "tell":[{"god":"Name","text":""}] answer`,
   routines: `- routines:"routines":[{"when":"English","text":""}] repeats;"schedule":[{"name":"memory|learn|threads"}+"when":"English","on":true,"run":true] answer; owner's threads:Schedules page`,
   remember: `- remember: "remember":["lasting fact"] answer`,
@@ -642,10 +644,10 @@ ${q.goal}
 ${part("Words:", bullets(q.words))}${part("Questions already answered:", answeredQuestions(q))}${part("Earlier tasks:", x.before.join("\n"))}${part("Known (verify; today wins):", x.known)}${part("Files:", x.files)}${part("Unfinished work:", parked)}${part("Previous try failed:", t.why && !t.brief.includes(t.why) ? t.why : undefined)}
 Read AGENTS.md and the relevant files. Reuse existing components. Keep existing actions and access. Make the smallest requested change and read the diff. Commit and use git push -u origin HEAD:${x.branch} only.
 Only write, within two minutes: no app, browser or screenshots (shots:[]), tool search, full suite or old/new comparison. Ichor runs proof and the Angel checks the page. Choose from ${checks}. Run the focused command at most once if it takes under 20 seconds.
-In "proof", give one short, repeatable command proving this change with its expected exit and time limit in minutes. Reuse a focused check or add one small test if needed. Ichor runs it in a fresh checkout with dependencies installed and no running server.
+In "proof", give one short, repeatable command proving this change with its expected exit and time limit in minutes. Reuse a focused check or add one small test if needed. Update the guide that describes what you change. Ichor runs it in a fresh checkout with dependencies installed and no running server.
 Use before:true, list only copied test files in "files", and make the command fail on old code and pass on new. When comparison does not apply, use before:false and files:[].
 No deletions, over 8 files, package.json, lock files, .env*, CI, container or infrastructure edits. Forbidden areas: sign-in, access, keys, saved data, money (rent, wallet, billing), data deletion or release. Tests in deploy/tests/ and deploy/{trial,shots,smoke,push,made-up}.ts are allowed within that scope. In Ichor also avoid src/orders/ and src/web/settings/, engine, agents, servers and proof code, including github-app.ts, access.ts, rights.ts, allow.ts, member.ts and rent-*.ts. Ichor checks the files you really changed.
-Stop and answer done:false, small:false with the reason in summary for any risky edit, forbidden area or change spanning more than two places.
+Stop and answer done:false, small:false with the reason in summary for any risky edit, forbidden area or change that is more than this: ${SMALL_SCOPE}. Do the same as soon as you see that it cannot be ready within five minutes.
 ${ASK_RULE}
 
 ${json(shape)}`
@@ -659,7 +661,7 @@ export const look = (p: Project, q: Quest, x: { model?: string; files: string; p
   if (isFlash(x.model ?? p.models?.judge)) return `You are the Angel, doing a quick look at small quest ${q.n} in "${p.name}". Review only. Edit, commit and push nothing. Take at most three minutes.
 Quest: ${q.title}
 ${part("Wishes:", wishes)}${part("Answered questions:", answeredQuestions(q))}${part("Ichor proof (do not rerun):", x.proofs)}${part("Files:", x.files)}${part("Recheck the prior blockers:", flashBlockers(q))}${part("Review scope:", x.scope)}
-Use git diff origin/${p.branch}...HEAD. Answer "small":false only if the diff falls outside the fast lane's clear riskless scope.
+Use git diff origin/${p.branch}...HEAD. Answer "small":false only if the diff is risky or more than this: ${SMALL_SCOPE}.
 ${flashReview(wishes, x.proofs)}
 ${FLASH_RULE}
 
@@ -673,7 +675,7 @@ ${json(FLASH_REVIEW_SHAPE.replace('{"passed":true', '{"passed":true,"small":true
 Quest: ${q.title}
 ${part("Wishes (each counts):", wishes)}${part("Questions already answered:", answeredQuestions(q))}${part("Proof Ichor ran (do not run again):", x.proofs)}${part("Earlier findings:", earlier)}${part("Review scope:", x.scope)}${part("Files:", x.files)}
 Check ONLY this change (\`git diff origin/${p.branch}...HEAD\`), the wish and any added words, ${checks}, and, if visible, one picture of the changed place at 390 px and one at 1440 px in $HOME/ichor/shots/ (never commit), in "shots". Look at nothing else: the background check finds the rest after it is live, and taking a small change back takes a minute. Never run the whole \`bun run phone\` or any whole check: that takes minutes and runs after it is live. No long trial, no wider review: you have three minutes, then say what you have seen.
-If this is not one clear riskless change in one or two places, set "small":false and explain why in "findings" or "evidence".
+If this is risky or more than ${SMALL_SCOPE}, set "small":false and explain why in "findings" or "evidence".
 Pass only if no "must", all wishes met, checks pass, ready live.
 Give one "asked" item per wish. In each item's "proof" array, put the IDs from "Proof Ichor ran" that prove that wish. Use ["P1"] only if P1 proves it. Use [] when no evidence applies, including when no proof was supplied. Never invent IDs or cite unrelated checks. When "there": false, set "was" and "plain", and "live": true when it can only be seen once this is live (real use, real days): that is no reason to fail.
 "findings": "must" only for what is unsafe, broken, fails a check, or missing from what was asked; else "later". "plain": <=90 chars, user's language, no file/function names.

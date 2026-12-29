@@ -178,6 +178,7 @@ When you refine an open quest, by number or by replying to it, the change belong
 | “Add a page for Q3 results” or “Build a dashboard similar to Q42” | Handle the new request normally. The number identifies results or an example. |
 | “Open a repair quest for the quota bug affecting Q43 and Q62” | The [request check](../../src/god/refinement.ts) treats the numbers as examples for one repair. You do not need to choose one quest to edit. See the [routing checks](../../deploy/tests/refinement.ts). |
 | “Make this button larger” without a reply | Handle the button request without asking which quest you mean. |
+| “Change the button colour”, then “Make it red” | Treat both as one request when the God joins them. Ask which quest you mean if the earlier message names no work. |
 | Reply “Make this one bigger” to your own single picture | The [request check](../../src/god/apply-refinement.ts) can use the picture directly. [Reply checks](../../deploy/tests/reply.ts) keep clarification for competing attachments. |
 | Reply to quest 42 with “also cover Safari” or “update it to cover Safari” | Apply the addition to quest 42, not a new quest. |
 | While the Angel reviews Q42, say “Update Q42 to also cover Safari” or reply “Also cover Safari” | Follow the same Q42 link. The builders get the new requirement, then a fresh Angel review checks the result. See the [review routing checks](../../deploy/tests/god-refinement.ts). |
