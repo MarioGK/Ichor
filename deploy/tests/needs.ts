@@ -196,7 +196,7 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   const openNote: Message = { id: "n-open", project: pLive.id, from: "you", by: ownerUser.id, text: "Hello", at: NOW - 20_000, note: "open" }
   for (const [prefix, entry] of Object.entries(RULE.notice)) {
     need(entry.why.trim().length > 0, `RULE.notice.${prefix} missing why`)
-    eq(entry.yes, prefix === "backs-ask" || prefix === "waits", `RULE.notice.${prefix} can need the owner`)
+    eq(entry.yes, prefix === "backs-ask" || prefix === "waits" || prefix === "reply", `RULE.notice.${prefix} can need the owner`)
     const msg: Message = {
       id: `${prefix}-sample-1`,
       project: pLive.id,
@@ -208,6 +208,8 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
     }
     const got = openNeeds({ quests: [], messages: [openNote, msg], projects, users })
     eq(got.length > 0, entry.yes, `openNeeds notice prefix "${prefix}"`)
+    const update = { ...msg, asks: false }
+    eq(openNeeds({ quests: [], messages: [openNote, update], projects, users }).length, 0, `A non-question ${prefix} update must stay out of the Inbox`)
     if (prefix === "waits") {
       // Without asks:true, waits- does NOT need the owner (e.g. server busy/away).
       const busyWait: Message = { id: "waits-busy-1", project: pLive.id, from: "god", text: "All servers are full.", at: NOW - 4_000 }
@@ -705,7 +707,7 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   need(GOD.length < 1_200, `GOD prompt too long: ${GOD.length}`)
   need(GOD.includes('"asks":false'), "GOD prompt must include '\"asks\":false'")
   need(GOD.includes('"answers":'), "GOD prompt must include answers field")
-  need(/asks\s*=\s*blocked only/i.test(GOD), "GOD must reserve asks for blocked work")
+  need(/asks\s*=\s*blocked or choices/i.test(GOD), "GOD must limit asks to blockers and choice requests")
   need(/standalone choices,\s*never yes\/no/i.test(GOD), "GOD must name complete choices and exclude yes/no")
 
   // Store-backed checks for servers.place(), god.apply() answers, and godStep waits(about)
@@ -743,20 +745,21 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   eq(storeNeeds.length, 1, "openNeeds should surface god waits-about as 1 unread need")
   eq(storeNeeds[0]!.kind, "unread", "god waits-about kind must be unread")
 
-  // god.apply() saves answers (<=30 chars) ONLY when asks === true
+  // In-chat choices may be longer than push buttons. Never clip or silently change a choice.
   const run = { server: "s1", thread: "t1", link: "", model: "a/b", started: Date.now() }
   const nAsk = wish(p, { text: "Change logo", by: ownerUser.id })
   apply(p, [nAsk], {
     reply: "Which logo should we use?",
     asks: true,
-    answers: ["  Lantern icon  ", "Owl icon with a very very long label over thirty characters", "Third option"],
+    answers: ["  Lantern icon  ", "Owl icon with a very very long label over thirty characters", "x".repeat(101), "Third option"],
     notes: [{ id: nAsk.id.slice(-6), became: "answer" }],
   }, run)
   const mAskSaved = all("message").find(m => m.id === `reply-${nAsk.id}-${run.started}`)
   need(mAskSaved && mAskSaved.asks === true, "apply asks:true not saved")
-  eq(mAskSaved!.answers?.length, 2, "apply keeps both short answers")
+  eq(mAskSaved!.answers?.length, 3, "apply keeps valid chat answers")
   eq(mAskSaved!.answers![0], "Lantern icon", "apply answer 1 trimmed")
-  eq(mAskSaved!.answers![1], "Third option", "apply must skip an overlong choice without clipping it")
+  eq(mAskSaved!.answers![1], "Owl icon with a very very long label over thirty characters", "preserve the full chat label")
+  eq(mAskSaved!.answers![2], "Third option", "apply must skip an overlong choice without clipping it")
 
   // Variation selectors do not change the visible bare answer. Check the saved reply,
   // including a bare answer that follows two otherwise usable choices.
