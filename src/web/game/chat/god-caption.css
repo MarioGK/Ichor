@@ -78,6 +78,11 @@
   min-height: calc(var(--tap) + var(--space-1) + 2px);
 }
 
+/* The scrolling toggle has its own max-height, independent of the panel minimum. */
+[data-god-caption="details"]:not([data-god-header]) > :is(.god-cap-toggle, .god-cap-dismiss) {
+  min-height: calc(var(--tap) + var(--space-1));
+}
+
 /* Option E side flag: flush right below header with icon, number and ×. */
 .god-cap-slot > [data-effect-caption][data-god-caption="flag"] {
   width: auto;

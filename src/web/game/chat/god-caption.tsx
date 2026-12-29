@@ -317,7 +317,8 @@ export function GodCaptionView({ projectId, workspace }: { projectId: string; wo
       ) ?? [], el => el.getBoundingClientRect())
         .filter(r => r.width && r.height && r.right > cardLeft && r.left < right && r.bottom > top && r.top < bottomLimit)
         .sort((a, b) => a.top - b.top)
-      const minimum = active.expanded || isFlag ? 46 : 72
+      // Floating details need a 48px row plus both borders at the .94 entrance scale.
+      const minimum = active.expanded ? 50 : isFlag ? 46 : 72
       const gapBelow = GUTTER_PX
       for (const r of boxes) {
         if (r.top >= Math.ceil(top) + minimum + gapBelow) {
