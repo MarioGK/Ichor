@@ -50,7 +50,7 @@ try {
   mkdirSync(join(work, "node_modules/.bin"), { recursive: true })
   for (const dep of ["@types", "bun-types", "typescript"])
     symlinkSync(join(root, "node_modules", dep), join(work, "node_modules", dep))
-  for (const name of ["deploy/ship.ts", "deploy/ship-check.ts", "tsconfig.json"]) {
+  for (const name of ["deploy/ship.ts", "deploy/ship-check.ts", "deploy/release-readiness.ts", "tsconfig.json"]) {
     if (existsSync(join(root, name))) copyFileSync(join(root, name), join(work, name))
   }
   write(".gitignore", "node_modules/\n.cache/\n")

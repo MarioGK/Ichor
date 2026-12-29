@@ -4,6 +4,7 @@
  * The address is in ICHOR_URL, the key in ICHOR_KEY or ~/.config/ichor-app/key.
  */
 import { existsSync, readFileSync } from "node:fs"
+import { waitForRelease } from "./release-readiness.ts"
 import { printWithEtas, type PrintedEta } from "./eta-cli.ts"
 import { tell, type History } from "../src/history.ts"
 import { eta, say, shownQuestions, stateWord, taskSay, whoLabel, usual, type QuestEta, type Status, type StatusGroup, type Usual } from "../src/status.ts"
@@ -380,10 +381,10 @@ async function main(argv: string[]) {
   } else if (what === "live") {
     const want = rest[0] ?? ""
     if (!/^[0-9a-f]{7,64}$/.test(want)) fail("ichor live COMMIT", 2)
-    for (const end = Date.now() + 240_000; Date.now() < end; await Bun.sleep(1_000)) {
-      const v = await fetch(`${url}/health`).then(r => r.json() as Promise<{ version: string }>).catch(() => undefined)
-      // Several versions may go live together. Then a newer one runs that has this one in it.
-      if (v?.version.startsWith(want) || (v && within(want, v.version))) { console.log(`${want.slice(0, 9)} is live`); process.exit(0) }
+    // Several versions can go live together. A newer one must contain this commit.
+    if (await waitForRelease(url, v => v.startsWith(want) || within(want, v), 240_000)) {
+      console.log(`${want.slice(0, 9)} is live`)
+      return
     }
     fail(`${want.slice(0, 9)} is not live after four minutes. Look at: ssh beta /usr/local/bin/container logs ichor-app`)
   } else {

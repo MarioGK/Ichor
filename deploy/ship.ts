@@ -1,6 +1,7 @@
 /** bun run ship "what changed": checks, commits, pushes to main, and waits until it is live. */
 import { $ } from "bun"
 import { resolve } from "node:path"
+import { waitForRelease } from "./release-readiness.ts"
 import { checkedCommit } from "./ship-check.ts"
 
 process.chdir(resolve(import.meta.dir, ".."))
@@ -19,11 +20,12 @@ if (included.exitCode === 1) await $`git rebase -q origin/main`
 else if (included.exitCode !== 0) throw new Error("Could not verify main ancestry")
 const commit = await checkedCommit()
 await $`git push -q origin ${commit}:refs/heads/main`
-const pushed = Date.now(), live = process.env.ICHOR_URL ?? "https://ichor.mariogk.com"
+const live = process.env.ICHOR_URL ?? "https://ichor.mariogk.com"
 console.log(`Pushed after ${((Date.now() - began) / 1000).toFixed(1)} s`)
-if (live) for (;;) {
-  const v = await fetch(`${live}/health`).then(r => r.json() as Promise<{ version: string }>).catch(() => undefined)
-  if (v?.version === commit) { console.log(`Live after ${((Date.now() - began) / 1000).toFixed(1)} s`); break }
-  if (Date.now() - pushed > 90_000) { console.error("Not live after 90 s. Look at: ssh beta container logs ichor-app"); process.exit(1) }
-  await Bun.sleep(300)
+if (live) {
+  if (!await waitForRelease(live, version => version === commit, 90_000)) {
+    console.error("Not live after 90 s. Look at: ssh beta container logs ichor-app")
+    process.exit(1)
+  }
+  console.log(`Live after ${((Date.now() - began) / 1000).toFixed(1)} s`)
 }
