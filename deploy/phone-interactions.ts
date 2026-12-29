@@ -194,9 +194,6 @@ export async function interactions(opts: Options, route: string, audit: Audit) {
     } finally {
       await input(page, write, original)
       await page.eval("document.activeElement.blur()")
-      // Blurring restores the 100dvh shell. Wait for WebKit to restore
-      // its layout before hit-testing the workspace menu in the header.
-      await page.syncLayoutViewport?.()
       await settle(page)
     }
   }
@@ -281,8 +278,15 @@ export async function interactions(opts: Options, route: string, audit: Audit) {
 
   try {
     if (route === "workspace-chat") {
+      // WPE can retain a zero 100dvh after removing the simulated keyboard.
+      // Exercise the menu at native size before typing. The route matrix
+      // opens a fresh document after the keyboard checks on WebKit.
+      if (page.engine === "webkit") {
+        await page.syncLayoutViewport?.()
+        await fresh()
+      }
       await writing()
-      await fresh()
+      if (page.engine !== "webkit") await fresh()
     }
     if (route === "folder-file") await folder()
     if (route === "quota") await quota()
