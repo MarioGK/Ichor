@@ -3,6 +3,9 @@
 # the one of the live version, or the one of the image when that one does not hold.
 set -u
 umask 077
+# The network of Apple's `container` passes joined packets on unsplit, and Cloudflare resets a connection that sends more than 1400 bytes at once.
+# So Linux splits them itself. Only this script may change the network: Ichor starts without that right.
+ethtool -K eth0 tso off || echo "Packets may be too large: tso stays on." >&2
 # SSH looks in the home folder that the system knows, not in $HOME.
 mkdir -p /home/bun/.ssh /data/home /data/releases /dev/shm/ichor
 cp /secrets/* /dev/shm/ichor/
@@ -20,7 +23,7 @@ while :; do
     follow=/data/releases/current/deploy/follow.ts
     if [ ! -f "$follow" ] || [ "$short" -ge 2 ]; then follow=/app/follow.ts; short=0; fi
     began=$SECONDS
-    setpriv --reuid=bun --regid=bun --init-groups bun "$follow" &
+    setpriv --reuid=bun --regid=bun --init-groups --bounding-set=-net_admin bun "$follow" &
     pid=$!
     wait "$pid"
     if [ $((SECONDS - began)) -lt 10 ]; then short=$((short + 1)); else short=0; fi
