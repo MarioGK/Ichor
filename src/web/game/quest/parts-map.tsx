@@ -338,7 +338,7 @@ export const PartsMap = memo(function PartsMap({
                       <span className="gq-node-title">{ts.title}</span>
                       {!guest && !q.may && t.recoveryHold && (
                         <span className="gq-node-hold">
-                          <Tag tone="you" size="sm" shape="bolt">
+                          <Tag tone={t.recoveryHold.technical ? "wait" : "you"} size="sm" shape="bolt">
                             Hold {t.recoveryHold.attempts}/{t.recoveryHold.maxAttempts}
                           </Tag>
                         </span>
@@ -428,14 +428,14 @@ export const PartsMap = memo(function PartsMap({
             {!guest && <TaskRule t={selectedTask} project={project} />}
             {!guest && !q.may && selectedTask.recoveryHold && (() => {
               const hold = selectedTask.recoveryHold
-              const kindLabel = hold.kind === "siblingMerge" ? "Saved sibling work"
+              const kindLabel = hold.technical ? "Failed repair" : hold.kind === "siblingMerge" ? "Saved sibling work"
                 : hold.kind === "parked" ? "Parked repair"
                   : hold.kind === "provider" ? "Model provider issue"
                     : "Repeated launch checks"
               return (
-                <div className="gq-part-block gq-hold-block">
+                <div className="gq-part-block gq-hold-block" data-technical={hold.technical || undefined}>
                   <span className="gq-kicker">
-                    <Tag tone="you" size="sm" shape="bolt">Recovery hold</Tag>
+                    <Tag tone={hold.technical ? "wait" : "you"} size="sm" shape="bolt">{hold.technical ? "Technical hold" : "Recovery hold"}</Tag>
                   </span>
                   <p className="gq-part-result">{hide(hold.reason)}</p>
                   <dl className="gq-facts">

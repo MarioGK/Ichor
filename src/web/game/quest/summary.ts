@@ -1,5 +1,5 @@
 import { clip, failedProof, hasEvidence, provenCount, provenRows } from "../../../proven.ts"
-import { isRecoveryReviewWait, recoveryTaskNumber } from "../../../recovery-hold.ts"
+import { isRecoveryReviewWait, isTechnicalHold, recoveryTaskNumber } from "../../../recovery-hold.ts"
 import { hide } from "../../../secret.ts"
 import { inferStuckCause, lookOnly, say, shownQuestions, type Status } from "../../../status.ts"
 import type { Quest, Task } from "../../../types.ts"
@@ -161,7 +161,7 @@ export function questSummary({ q, tasks, glance, status, guest, connected }: Inp
       }
       if (s.needs || q.wait?.owner || view?.you) {
         next = restricted ? "Waiting for the owner." : (s.needs && read(s.you)) || "Review the decision."
-      } else next = "Work continues when the wait ends."
+      } else next = isTechnicalHold(q.why) ? "You have nothing to do." : "Work continues when the wait ends."
     } else if (task?.state === "stuck" || repair || checks.bad) {
       blocker = task?.state === "stuck" ? read(task.why) || "A task is stuck." : repair || "A check failed."
       next = retry ? "Finish the repair and repeat the checks." : "Review the issue and repeat the checks."

@@ -1,4 +1,5 @@
 /** Pure quest timeline builder and passage matcher shared by the server and the quest page (no store or React imports). */
+import { isTechnicalHold } from "./recovery-hold.ts"
 import { visibleMarkdown } from "./cite.ts"
 import { overAt } from "./clock.ts"
 import type { QuestDecision } from "./quest-decision.ts"
@@ -254,6 +255,7 @@ export function buildTimeline(
             : e.cause === "quest" ? "Waiting for another quest"
             : e.cause === "owner" ? "Waiting for an owner"
             : e.cause === "limit" ? "Waiting for a model limit"
+            : e.cause === "git" && isTechnicalHold(e.why) ? "Repair on hold"
             : e.cause === "git" ? "Waiting for the project storage"
             : "Waiting"
           // The heading already describes the owner wait without assuming who is reading.

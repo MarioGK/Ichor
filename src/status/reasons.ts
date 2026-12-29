@@ -1,6 +1,7 @@
 /**
  * Plain-language retry, stuck, task, and timeline event reasons.
  */
+import { isTechnicalHold, recoveryTaskNumber, technicalHoldLine } from "../recovery-hold.ts"
 import { inferCause, type Cause } from "../history.ts"
 import type { Happened, MergeFrom, Quest, Role, StuckCause, Task, WaitCause } from "../types.ts"
 import {
@@ -216,8 +217,10 @@ export function taskSay(t: Task, q: Quest, tasks: Task[] = []): TaskSay {
                   ? "Stuck"
                   : "Waiting"
   const result = oneLine(t.result ?? "") ? clip(t.result!, MAX_SENTENCE) : firstSentence(t.summary, MAX_SENTENCE)
-  const againText = taskAgainReason(t, q)
-  const waitsText = taskWaitsReason(t, q, tasks)
+  // Nothing is being tried again and no server or storage is missing: this very repair is on hold.
+  const technical = t.state === "waiting" && q.state === "working" && isTechnicalHold(q.why) && recoveryTaskNumber(q.why) === t.n
+  const againText = technical ? undefined : taskAgainReason(t, q)
+  const waitsText = technical ? "On hold with its saved work kept." : taskWaitsReason(t, q, tasks)
 
   return {
     title,
@@ -261,6 +264,7 @@ export function eventReason(e: Happened, tasks: Task[] = []): string | undefined
   }
   if (e.what === "waits") {
     if (e.cause === "room" && plainRoom(e.why)) return e.why
+    if (e.cause === "git" && isTechnicalHold(e.why)) return technicalHoldLine(e.why)
     return isWaitCause(e.cause) ? eventWaitReasons[e.cause] : "Waiting before continuing."
   }
   return undefined

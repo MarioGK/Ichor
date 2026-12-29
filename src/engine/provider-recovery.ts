@@ -17,6 +17,7 @@ import { over, sending } from "./threads.ts"
 import { taskWaits, updateQuestWait, wait } from "./waits.ts"
 import { pickupHold } from "./parked-pickup.ts"
 import { matchingRepairClaim } from "./failed-repair.ts"
+import { protectedWait, reviewWait } from "./failed-repair-wait.ts"
 import { blockedWait } from "./provider-wait.ts"
 import { reconcileWriter, repairReceipt, type RecoveryClaim } from "./worker-ownership.ts"
 
@@ -95,12 +96,12 @@ export async function recoverProvider(p: Project, q: Kept, t: KeptTask, why: str
   if (repair && old && !matchingRepairClaim(t)) {
     const reason = old.stop ? "The previous worker stop was denied or unconfirmed. Keep its repair protected."
       : t.repairEvidence?.reason || "The saved worker claim does not match this failed repair."
-    return void wait(q, { wait: reason + " Keep the refs and request a read-only ownership review.", cause: "owner", owner: true }, t.id)
+    return void wait(q, protectedWait(q, t, reason + " Keep the refs and request a read-only ownership review."), t.id)
   }
   if (old && (old.thread !== r.thread || old.started !== r.started ||
       (old.server && old.server !== r.server) || (old.branch && old.branch !== r.branch))) return
   const hold = repair && pickupHold(q, t)
-  if (hold) return void wait(q, hold, t.id)
+  if (hold) return void wait(q, hold.owner ? protectedWait(q, t, hold.wait) : hold, t.id)
   const stalled = !queued && signal?.kind === "stalled" && signal.at >= r.started && signal.runCount > (r.seenCount ?? 0)
   const deadline = old?.retryAt ?? (!queued && old?.phase === "waiting" ? old.providerRetryAt : undefined)
   if (old && deadline && deadline > Date.now() && !(old.rolling && stalled)) return void wait(q, old.why, t.id)
@@ -137,7 +138,7 @@ export async function recoverProvider(p: Project, q: Kept, t: KeptTask, why: str
       if (previousStop && old?.phase === "blocked") reason = old.why
       else if (claim.stop || claim.providerWhy) reason = blockedWait(claim, reason)
       store(task, { ...claim, phase: "blocked", why: reason, retryAt: Date.now() + backoff(attempts) })
-      wait(q, isRecoveryReviewWait(reason) ? { wait: reason, cause: "owner", owner: true } : reason, t.id)
+      wait(q, isRecoveryReviewWait(reason) ? reviewWait(q, t, reason) : reason, t.id)
     }
     const refresh = async () => {
       if (!owns()) throw new Error("Worker recovery changed.")
@@ -145,7 +146,7 @@ export async function recoverProvider(p: Project, q: Kept, t: KeptTask, why: str
     if (!await confirm() || !owns()) return
     let report = await reconcileWriter(p, fresh(q)!, task, "inspect", refresh, quota)
     if (!owns()) return
-    if (report.invalidClaim) return void wait(q, { wait: report.why, cause: "owner", owner: true }, t.id)
+    if (report.invalidClaim) return void wait(q, protectedWait(q, t, report.why), t.id)
     if (report.stop) {
       claim.stop = report.stop
       return block(report.why)

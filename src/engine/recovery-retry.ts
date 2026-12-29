@@ -5,7 +5,7 @@ import { gitRead } from "../git.ts"
 import { sameGitObjectFormat } from "../git-object-format.ts"
 import { parkedRef } from "../park.ts"
 import type { QuestDecision } from "../quest-decision.ts"
-import { isRecoveryReviewWait, type TaskRecoveryHold } from "../recovery-hold.ts"
+import { isRecoveryReviewWait, markTechnical, type TaskRecoveryHold } from "../recovery-hold.ts"
 import { confirmWrite, get, save, taskForQuest } from "../store.ts"
 import { sending } from "../thread-sending.ts"
 import type { Project } from "../types.ts"
@@ -27,6 +27,10 @@ const recovering = new Set<string>()
 
 /** Owner-facing recovery hold summary when a waiting task is blocked for owner review. */
 export function taskRecoveryHold(q: Kept, t: KeptTask): TaskRecoveryHold | undefined {
+  return markTechnical(storedHold(q, t), q.why, t.n)
+}
+
+function storedHold(q: Kept, t: KeptTask): TaskRecoveryHold | undefined {
   if (t.state !== "waiting" || t.workerStart) return undefined
 
   const hold = pickupHold(q, t)

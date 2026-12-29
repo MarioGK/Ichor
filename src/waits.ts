@@ -6,6 +6,7 @@ import type { Kept, KeptTask } from "./engine/kept.ts"
 import { updateQuestWait } from "./engine/waits.ts"
 import { WORKER_QUEUE, workerChecking } from "./status/shared.ts"
 import type { Wait } from "./models.ts"
+import { isTechnicalHold, TECHNICAL_WAIT_KEY } from "./recovery-hold.ts"
 import { allowed } from "./servers.ts"
 import {
   cleanupGiveUpLine,
@@ -211,6 +212,7 @@ export function classifyWait(
   }
 
   if (w.cause === "limit") return { key: "limit", cause: "limit", owner: false }
+  if (w.cause === "git" && isTechnicalHold(w.wait)) return { key: TECHNICAL_WAIT_KEY, cause: "git", owner: false }
   if (w.cause === "git") return { key: "git", cause: "git", owner: false, group: "git" }
 
   if (w.cause === "room") {
@@ -569,7 +571,8 @@ export function waitsTick(now = Date.now()) {
   }
 
   for (const q of singles) {
-    if (!q.wait || q.wait.told) continue
+    // A protected repair is a record in the quest, not a message to anybody.
+    if (!q.wait || q.wait.told || q.wait.key === TECHNICAL_WAIT_KEY) continue
     if (!q.wait.owner && now - q.wait.at < waitTiming.delayMs) continue
     const p = get("project", q.project)
     if (!p || p.archived) continue

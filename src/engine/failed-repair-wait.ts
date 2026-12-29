@@ -1,6 +1,6 @@
 import { rentalIdentity } from "../failed-repair-backup.ts"
 import type { Wait } from "../models.ts"
-import { REPAIR_READ, REPAIR_RETIREMENT } from "../recovery-hold.ts"
+import { isTechnicalHold, protectedRepair, REPAIR_READ, REPAIR_RETIREMENT } from "../recovery-hold.ts"
 import { get } from "../store.ts"
 import type { Project } from "../types.ts"
 import { inspectRepairRecords } from "./failed-repair.ts"
@@ -21,6 +21,17 @@ const evidenceReasons = new Set([
   "Removal of the original sleeping rental is unconfirmed.",
 ])
 
+/** Waits for machine evidence, so it is never the owner's to answer. */
+export const protectedWait = (q: Kept, t: KeptTask, reason: string): Wait => ({
+  cause: "git", wait: protectedRepair(reason) ? reason : `Q${q.n} task ${t.n} repair protected. ${reason}`,
+})
+
+/** A stopped recovery: missing evidence stays technical, everything else is for the owner to review. */
+export const reviewWait = (q: Kept, t: KeptTask, reason: string): Wait =>
+  isTechnicalHold(reason) ? protectedWait(q, t, reason) : { wait: reason, cause: "owner", owner: true }
+
+export const REFS_CHANGED = "A repair, parked or joined remote ref is missing or changed."
+
 export function failedRepairWait(p: Project, q: Kept, t: KeptTask, held?: Wait): Wait | undefined {
   const r = t.run, f = t.failedRepair, e = t.repairEvidence
   if (t.state !== "waiting" || t.workerStart || !r?.ended || !t.parked || t.role !== "repair" ||
@@ -29,9 +40,7 @@ export function failedRepairWait(p: Project, q: Kept, t: KeptTask, held?: Wait):
         !q.events?.some(x => x.n === t.n && (x.what === "begun" || x.what === "again"))))) return
   if (q.questions?.some(x => x.state === "open") || q.help?.mustAsk || q.help?.pending)
     return { wait: "Resolve the pending question or approval before resuming this repair." }
-  const review = (reason: string): Wait => ({
-    cause: "owner", owner: true, wait: `Q${q.n} task ${t.n} repair protected. ${reason}`,
-  })
+  const review = (reason: string) => protectedWait(q, t, reason)
   if (held?.owner) return review(held.wait)
   if (held) return held
   const rec = t.providerRecovery
@@ -41,8 +50,7 @@ export function failedRepairWait(p: Project, q: Kept, t: KeptTask, held?: Wait):
   // A reserved pickup may be in provider backoff. The provider moves
   // blocked claims back to checking before revalidating their fingerprint.
   if (rec?.phase === "blocked" && rec.token && f && !e?.reason) {
-    if (rec.why.startsWith("A repair, parked or joined remote ref is missing or changed."))
-      return review("A repair, parked or joined remote ref is missing or changed.")
+    if (rec.why.startsWith(REFS_CHANGED)) return review(REFS_CHANGED)
     if ((rec.retryAt ?? 0) > Date.now()) return { wait: REPAIR_READ, cause: "git" }
     if (rec.saved && rec.saved === f.saved && rec.runId === f.runId) return
   }

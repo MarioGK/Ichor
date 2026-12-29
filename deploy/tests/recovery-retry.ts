@@ -868,7 +868,9 @@ try {
     const beforePoll = get("task", q310Task11.id) as KeptTask
     await taskStep(q310.id, q310Task11.id)
     assert.equal(get("task", q310Task11.id), beforePoll, "expired retryAt on owner-held providerRecovery must not rewrite task")
-    assert.equal(taskWaits.get(q310Task11.id)?.owner, true)
+    const technical310 = taskWaits.get(q310Task11.id)
+    assert.ok(/task 11 repair protected\. Missing the exact failed turn/.test(technical310?.wait ?? ""), "missing machine evidence stays recorded")
+    assert.ok(!technical310!.owner && technical310!.cause !== "owner", "missing machine evidence never asks the owner")
 
     // (2) Negative Git check: completed peer Task 4 commit is NOT yet on origin/ichor/q310 -> clean failure, zero mutation.
     const negRetired = await recoverHeldTasks(p, q310, { by: ownerMe.id })

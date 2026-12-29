@@ -27,6 +27,7 @@ await withRepairFixture(async ({ read, quest, step, retire, resume, save, get, i
   const charged = (count: number): KeptTask => restore({ ...reset, workerRepairs: { key, count } })
   function check(t: KeptTask, stopped: boolean) {
     assert.equal(!!pickupHold(q, t)?.owner, stopped)
+    save("quest", q) // the hold is projected beside the quest that it was recorded with
     const projected = forOwner("task", t).recoveryHold
     assert.deepEqual(projected, taskRecoveryHold(q, t))
     assert.equal(!!projected, stopped)

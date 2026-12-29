@@ -1,7 +1,7 @@
 /**
  * Owner-facing quest status handlers per quest state.
  */
-import { REPAIR_READ, REPAIR_RETIREMENT } from "../recovery-hold.ts"
+import { isTechnicalHold, REPAIR_READ, REPAIR_RETIREMENT, technicalHoldLine } from "../recovery-hold.ts"
 import { releaseMove } from "../notice.ts"
 import { inferCause } from "../history.ts"
 import type { Quest, QuestState, Task } from "../types.ts"
@@ -202,7 +202,8 @@ export const ownerHandlers: Record<QuestState, OwnerFn> = {
       const w = openWait(q)
       if (w.open) {
         const unbegun = done === 0 && !qTasks.some(t => t.tries > 0 || !!t.run)
-        const now = (w.cause === "git" && (q.why === REPAIR_READ || q.why === REPAIR_RETIREMENT) ? q.why : undefined)
+        const now = (w.cause === "git" && isTechnicalHold(q.why) ? technicalHoldLine(q.why) : undefined)
+          ?? (w.cause === "git" && (q.why === REPAIR_READ || q.why === REPAIR_RETIREMENT) ? q.why : undefined)
           ?? (w.cause === "quest"
             ? waitingFor(q)
             : w.cause === "room" && unbegun

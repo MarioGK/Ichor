@@ -11,3 +11,8 @@
   border-radius: var(--round);
   background: var(--gold-soft);
 }
+
+.gq-hold-block[data-technical] {
+  border-color: var(--seam);
+  background: none;
+}

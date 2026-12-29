@@ -1,7 +1,7 @@
 /** What a quest waits for, and how it says so. */
 import type { Wait } from "../models.ts"
 import { WORKER_QUEUE, workerChecking } from "../status/shared.ts"
-import { isRecoveryReviewWait } from "../recovery-hold.ts"
+import { isRecoveryReviewWait, isTechnicalHold } from "../recovery-hold.ts"
 import { openWait } from "../status.ts"
 import { get } from "../store.ts"
 import { stepIsHeld } from "../stuck.ts"
@@ -12,7 +12,7 @@ import { type Event, writeQuest, move, times } from "./record.ts"
 import { short, about } from "./say.ts"
 import { attemptKey, checking } from "./worker-start.ts"
 import { activeLaunchBackoff } from "./launch-backoff.ts"
-import { failedRepairWait } from "./failed-repair-wait.ts"
+import { failedRepairWait, reviewWait } from "./failed-repair-wait.ts"
 import { pickupHold } from "./parked-pickup.ts"
 import { previousWorkerWait, queuedWait } from "./worker-terminal.ts"
 import { decisionFor, isDispatching } from "./threads.ts"
@@ -47,10 +47,15 @@ export function currentWait(p: Project, q: Kept): Wait | undefined {
   if (q.state !== "working") return
   const tasks = tasksOf(q) as KeptTask[]
   const done = (n: number) => tasks.find(t => t.n === n)?.state === "done"
+  // Missing evidence for one repair must not hide a decision another task needs.
+  let technical: Wait | undefined
+  const held = new Set<string>()
+  const hold = (t: KeptTask, w: Wait) => { technical ??= w; held.add(t.id) }
   for (const t of tasks) {
     if (t.state === "waiting" && t.parked && !t.workerStart && t.after.every(done) && !stepIsHeld(q, "task", t.n)) {
       const repair = failedRepairWait(p, q, t, pickupHold(q, t))
-      if (repair) return repair
+      if (repair && !isTechnicalHold(repair.wait)) return repair
+      if (repair) { hold(t, repair); continue }
     }
     const recovery = t.providerRecovery
     if (t.state === "running" && recovery?.why && recovery.thread === t.run?.thread) {
@@ -60,8 +65,12 @@ export function currentWait(p: Project, q: Kept): Wait | undefined {
     }
     if (t.state === "waiting" && !t.workerStart && recovery?.why &&
         (recovery.phase !== "waiting" || (recovery.retryAt ?? 0) > Date.now())) {
-      if (recovery.phase === "blocked" && (recovery.attempts >= 3 || isRecoveryReviewWait(recovery.why)))
-        return { wait: recovery.why, cause: "owner", owner: true }
+      if (recovery.phase === "blocked" && (recovery.attempts >= 3 || isRecoveryReviewWait(recovery.why))) {
+        const review = reviewWait(q, t, recovery.why)
+        if (review.owner) return review
+        hold(t, review)
+        continue
+      }
       return { wait: recovery.why, cause: "room" }
     }
   }
@@ -69,6 +78,7 @@ export function currentWait(p: Project, q: Kept): Wait | undefined {
   let model: Wait | undefined, other: Wait | undefined
   for (const t of tasks) {
     if (t.state === "done" || t.state === "stuck") { taskWaits.delete(t.id); continue }
+    if (held.has(t.id)) continue
     const w = taskWaits.get(t.id)
     if (t.state === "waiting") {
       if (!t.after.every(done) || stepIsHeld(q, "task", t.n)) continue
@@ -81,10 +91,10 @@ export function currentWait(p: Project, q: Kept): Wait | undefined {
         if (!isDispatching(attemptKey(q, t))) pending ??= launchCheck(t.workerStart.server)
         continue
       }
-      const held = pickupHold(q, t)
-      if (held) {
-        if (held.owner || held.cause === "owner") owner ??= held
-        else other ??= held
+      const pickup = pickupHold(q, t)
+      if (pickup) {
+        if (pickup.owner || pickup.cause === "owner") owner ??= pickup
+        else other ??= pickup
         continue
       }
       const cancelWait = activeLaunchBackoff(attemptKey(q, t))
@@ -109,7 +119,7 @@ export function currentWait(p: Project, q: Kept): Wait | undefined {
     if (w.owner || w.cause === "owner") owner ??= w
     else other ??= w
   }
-  return owner ?? pending ?? queued ?? model ?? other
+  return owner ?? technical ?? pending ?? queued ?? model ?? other
 }
 
 export function wait(q: Quest | undefined, w: Wait | string, taskId?: string) {

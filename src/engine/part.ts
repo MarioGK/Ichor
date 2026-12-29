@@ -43,7 +43,8 @@ import { currentRepair } from "./unsent-repair.ts"
 import { detachBorrowedRun } from "./borrowed-run.ts"
 import { rightCommands } from "./working.ts"
 import { takeMain, joinPart } from "./part-join.ts"
-import { failedRepairWait } from "./failed-repair-wait.ts"
+import { failedRepairWait, reviewWait } from "./failed-repair-wait.ts"
+import { recheckProtectedRepair } from "./repair-recheck.ts"
 import { captureOutcome } from "./repair-capture.ts"
 import { partRefs } from "./part-refs.ts"
 import { activeLaunchBackoff, clearLaunchBackoff } from "./launch-backoff.ts"
@@ -337,14 +338,14 @@ async function step(questId: string, id: string) {
         !currentRepair(p, q, t)) return wait(q, previousWorkerWait, id)
     const held = pickupHold(q, t)
     const repairWait = failedRepairWait(p, q, t, held)
-    if (repairWait) return wait(q, repairWait, id)
+    if (repairWait && !await recheckProtectedRepair(p, q, t)) return wait(q, repairWait, id)
     if (held) return wait(q, held, id)
     const cancelWait = activeLaunchBackoff(attemptKey(q, t))
     if (cancelWait) return wait(q, cancelWait, id)
     if (t.providerRecovery) {
       const rec = t.providerRecovery
       const isOwner = rec.phase === "blocked" && (rec.attempts >= 3 || isRecoveryReviewWait(rec.why))
-      if (isOwner) return wait(q, { wait: rec.why, cause: "owner", owner: true }, id)
+      if (isOwner) return wait(q, reviewWait(q, t, rec.why), id)
       if (rec.retryAt && rec.retryAt > Date.now()) return wait(q, rec.why, id)
     }
     if (t.parked && !pickupAllowed(q, t)) return

@@ -1,5 +1,5 @@
 /** Plain-language Quest summary rendered outside closed folds on active and finished quest pages. */
-import { isRecoveryReviewWait } from "../../../recovery-hold.ts"
+import { isRecoveryReviewWait, isTechnicalHold } from "../../../recovery-hold.ts"
 import type { Status } from "../../../status.ts"
 import type { Quest, Task } from "../../../types.ts"
 import type { QuestGlance } from "../types.ts"
@@ -46,7 +46,7 @@ export function QuestSummary({
   variant = "hud",
 }: QuestSummaryProps) {
   const s = questSummary({ q, tasks, glance, status, guest, connected })
-  const recoveryHold = !guest && q.may === undefined && (isRecoveryReviewWait(q.why) || isRecoveryReviewWait(status?.now))
+  const recoveryHold = !guest && q.may === undefined && !isTechnicalHold(q.why) && (isRecoveryReviewWait(q.why) || isRecoveryReviewWait(status?.now))
   const seen = new Set((shown ?? []).map(normProse).filter(Boolean))
 
   const rawRows: { field: SummaryField; label: string; value: string; tone?: string; dedupe?: boolean }[] = [

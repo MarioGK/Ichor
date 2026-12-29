@@ -11,7 +11,7 @@ import { unsentCorrectionForThread } from "./answer-delivery.ts"
 import { openQuestionForThread, unsentAnswerForThread } from "./ask.ts"
 import { all, get } from "./store.ts"
 import { sending } from "./thread-sending.ts"
-import { isRecoveryReviewWait, type TaskRecoveryHold } from "./recovery-hold.ts"
+import { isRecoveryReviewWait, isTechnicalHold, markTechnical, recoveryTaskNumber, type TaskRecoveryHold } from "./recovery-hold.ts"
 import { activeLaunchBackoff, isLaunchEscalated, LAUNCH_CANCEL_LIMIT, launchBackoffState } from "./engine/launch-backoff.ts"
 import type { Kept, KeptTask } from "./engine/kept.ts"
 
@@ -127,6 +127,23 @@ function hasBlockingWork(q: Kept, t: KeptTask): boolean {
 
 /** Leaf projection matching taskRecoveryHold() without pulling engine cycles into owner-view.ts. */
 function projectTaskRecoveryHold(q: Kept, t: KeptTask): TaskRecoveryHold | undefined {
+  const hold = storedRecoveryHold(q, t)
+  // The quest names one protected repair. Its reason belongs in that task's details.
+  const reason = isTechnicalHold(q.why) && recoveryTaskNumber(q.why) === t.n ? q.why : undefined
+  if (hold) return markTechnical(hold, q.why, t.n)
+  if (!reason || t.state !== "waiting" || !t.parked || t.workerStart || t.role !== "repair") return undefined
+  return {
+    kind: "parked",
+    attempts: taskWorkerRepairs(q, t) + (t.providerRecovery?.attempts ?? 0),
+    maxAttempts: 3,
+    ...(t.parked.branch && { branch: t.parked.branch }),
+    hasReceipt: !!t.failedRepair,
+    reason,
+    technical: true,
+  }
+}
+
+function storedRecoveryHold(q: Kept, t: KeptTask): TaskRecoveryHold | undefined {
   if (t.state !== "waiting" || t.workerStart || hasBlockingWork(q, t)) return undefined
   if (t.parked) {
     const repairs = t.workerRepairs

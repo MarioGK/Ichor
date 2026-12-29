@@ -1,7 +1,7 @@
 // --- Quest text builders (plain human words, <= 90 chars per line) ---
 import { estimateEta, type EtaModel } from "../../../eta.ts"
 import { inferCause } from "../../../history.ts"
-import { isRecoveryReviewWait, recoveryTaskNumber } from "../../../recovery-hold.ts"
+import { isRecoveryReviewWait, isTechnicalHold, recoveryTaskNumber, technicalHoldLine } from "../../../recovery-hold.ts"
 import { inferStuckCause, lookingLine, needsYou, shownQuestions } from "../../../status.ts"
 import type { Quest, QuestState, StuckCause, Task } from "../../../types.ts"
 import type { Tone } from "../types.ts"
@@ -250,6 +250,7 @@ export function buildWhy(
       case "limit":
         return `${lead} a model limit to reset.`
       case "git":
+        if (isTechnicalHold(q.why)) return technicalHoldLine(q.why)
         return `${lead} project storage; starts once it is free.`
       case "owner":
         if (isRecoveryReviewWait(q.why)) {
