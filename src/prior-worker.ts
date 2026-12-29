@@ -1,11 +1,13 @@
 /** Confirm that every same-title thread is accounted for or predates this wish. */
 import { all, get } from "./store.ts"
 import { settledHistory } from "./engine/settled-history.ts"
-import type { KeptTask } from "./engine/kept.ts"
+import { lookupReceipt } from "./engine/legacy-start.ts"
+import { sameGitObjectFormat } from "./git-object-format.ts"
+import type { Kept, KeptTask } from "./engine/kept.ts"
 import type { Listed, ThreadShown } from "./t3.ts"
 import type { Project, Quest } from "./types.ts"
 
-type Identity = { title: string; branch: string; questId?: string; key?: string }
+type Identity = { title: string; branch: string; questId?: string; key?: string; phase?: string; token?: string }
 
 function questFor(p: Project, x: Identity) {
   // New starts carry the quest ID directly. Durable attempts carry it in attemptKey.
@@ -30,9 +32,46 @@ function earlierBranch(n: number, wanted: string, prior?: string | null) {
 
 const empty = (x: unknown) => x === 0 || (Array.isArray(x) && x.length === 0)
 
+/** A failed provider turn can share the title of an unsent replacement.
+ * This exception can clear only an empty lookup. It never adopts a failed
+ * writer, releases a submission, or grants permission to use the saved files.
+ * Pickup will verify the worker, checkout and saved revision all over again. */
+function failedPreflight(q: Kept, x: Identity, row: Listed, details: ThreadShown, server?: string) {
+  const d = details.thread, id = row.threadId
+  if (!server || x.phase !== "lookup" || !x.key || !x.token || q.state !== "working" || q.resuming || q.wait?.owner ||
+      row.parentThreadId || d.parentThreadId || row.settled || row.activeRunId != null || d.status !== "failed" ||
+      q.threads?.filter(thread => thread === id).length !== 1 ||
+      d.queuedMessageCount || d.pendingMessageCount || d.queuedMessages?.length || d.pendingMessages?.length) return false
+  const owners = (all("task") as KeptTask[]).filter(t => t.run?.thread === id || t.parked?.thread === id ||
+    t.providerRecovery?.thread === id || t.check?.thread === id || t.workerStart?.branch === x.branch && t.quest === q.id)
+  const t = owners[0], r = t?.run, claim = t?.providerRecovery, intent = t?.workerStart
+  if (owners.length !== 1 || !t || t.quest !== q.id || t.state !== "waiting" || !t.tries || t.collisionRetry ||
+      !intent || intent.phase !== "lookup" || intent.key !== x.key || intent.token !== x.token || intent.server !== server ||
+      intent.title !== x.title || intent.branch !== x.branch || intent.base !== "origin/" + x.branch + "-parked" ||
+      !intent.origin || intent.lookupReceipt !== lookupReceipt(intent) || !x.branch.startsWith("ichor/q" + q.n + "-" + t.n + "-") ||
+      !r?.ended || r.started > r.ended || r.thread !== id || r.server !== server || r.branch !== d.branch ||
+      r.toolAsking || r.asked?.state === "sending" || r.turn || t.parked?.thread !== id || t.parked.branch !== d.branch ||
+      (t.parked.from && t.parked.from !== server) || t.parked.unsentRepair ||
+      !claim?.token || claim.phase !== "waiting" || claim.stop || claim.why || claim.thread !== id || claim.started !== r.started ||
+      claim.server !== server || claim.branch !== r.branch || !claim.saved || !sameGitObjectFormat(claim.saved) ||
+      /^0+$/.test(claim.saved) || (t.parked.snapshot && claim.saved !== t.parked.snapshot)) return false
+  const prior = q.agents?.filter(a => a.thread === id || a.branch === d.branch)
+  const agent = prior?.[0]
+  if (prior?.length !== 1 || !agent || agent.thread !== id || agent.n !== t.n || agent.role !== (t.role ?? "builder") ||
+      agent.state !== "done" || agent.server !== server || agent.branch !== r.branch || agent.started !== r.started ||
+      agent.ended !== r.ended || agent.model !== r.model || agent.repo !== r.repo) return false
+  const count = (r.seenCount ?? 0) + 1, run = claim.runId
+  return !!run && Number.isSafeInteger(count) && count > 0 && d.runCount === count &&
+    run === "run:thread:" + encodeURIComponent(id) + ":ordinal:" + count && d.latestRunId === run &&
+    ("latestRunId" in row && row.latestRunId === run) && row.updatedAt === d.updatedAt &&
+    r.started <= Date.parse(d.updatedAt) && Date.parse(d.updatedAt) <= r.ended &&
+    details.messages?.at(-1)?.runId === run && (!details.latestRun ||
+      (details.latestRun.runId === run && details.latestRun.status === "failed"))
+}
+
 /** An incomplete or running candidate still needs normal reconciliation. */
 export async function onlyEarlierWorkers(p: Project, x: Identity, list: Listed[],
-  inspect: (id: string) => Promise<ThreadShown | undefined>) {
+  inspect: (id: string) => Promise<ThreadShown | undefined>, server?: string) {
   const rows = list.filter(row => row?.title === x.title)
   if (!rows.length || rows.length > 16) return false
   const q = questFor(p, x), project = rows[0]?.projectId
@@ -41,14 +80,19 @@ export async function onlyEarlierWorkers(p: Project, x: Identity, list: Listed[]
         typeof row.title !== "string" || !row.status || typeof row.status !== "string" || typeof row.settled !== "boolean") ||
       new Set(list.map(row => row.threadId)).size !== list.length) return false
   for (const row of rows) {
-    if (row.status !== "completed" || row.waitingForInput !== false ||
+    const failed = row.status === "failed" && x.phase === "lookup"
+    if ((!failed && row.status !== "completed") || row.waitingForInput !== false ||
         row.blockedOnThreadWait !== false || !empty(row.pendingBackgroundTasks)) return false
     const details = await inspect(row.threadId), t = details?.thread
     if (!t || t.title !== x.title || t.threadId !== row.threadId || t.projectId !== project || t.settled !== row.settled ||
-        t.status !== "completed" || !("activeRunId" in t) || t.activeRunId !== null || t.pendingRequestCount !== 0 ||
+        t.status !== row.status || !("activeRunId" in t) || t.activeRunId !== null || t.pendingRequestCount !== 0 ||
         t.waitingForInput || t.blockedOnThreadWait || (t.pendingBackgroundTasks != null && !empty(t.pendingBackgroundTasks)) ||
         t.pendingApprovalCount || t.pendingApprovalRequestIds?.length || t.pendingQuestionRequestIds?.length || t.pendingRequests?.length ||
         ("branch" in row && row.branch !== t.branch) || !earlierBranch(q.n, x.branch, t.branch)) return false
+    if (failed) {
+      if (!failedPreflight(q, x, row, details, server)) return false
+      continue
+    }
     if (!row.settled) {
       if (!q.threads.includes(row.threadId)) return false
       continue

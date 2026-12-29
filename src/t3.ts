@@ -540,26 +540,31 @@ async function readWorker(s: Server, p: Project, x: WorkerIdentity, deadline: nu
     candidates.push(row)
   }
   if (!candidates.length) return null
-  let match: ShownThread | undefined
+  let match: ShownThread | undefined, failedSibling = false
   for (const row of candidates) {
     if (deadline - Date.now() < 500 || !awake()) return
-    const d = await show(s, row.threadId, !routine && row.settled ? 1 : 0, left(), true)
+    const failedLookup = !routine && x.phase === "lookup" && row.status === "failed"
+    const d = await show(s, row.threadId, failedLookup || (!routine && row.settled) ? 1 : 0, left(), failedLookup ? "writer" : true)
     if (!("thread" in d) || Date.now() >= deadline) return
     const t = d.thread
     if (!valid(t.status) || t.status === "preparing" || t.readOnly || (t.settled !== undefined && typeof t.settled !== "boolean") ||
         !valid(t.branch) || t.threadId !== row.threadId || t.title !== x.title || t.projectId !== row.projectId ||
         ("branch" in row && row.branch !== t.branch)) return
+    if (failedLookup && t.branch === x.branch) return
     if (t.branch !== x.branch) {
       if (routine || !endedWorker(row) || !endedWorker(t)) return
       // Quest launches also need proof that this sibling belongs to an earlier attempt.
       if ((x.questId !== undefined || x.key !== undefined) &&
-          !await onlyEarlierWorkers(p, x, [row], async () => d)) return
+          !await onlyEarlierWorkers(p, x, [row], async () => d, s.id)) return
+      if (failedLookup) failedSibling = true
       continue
     }
     if (match || (!routine && (row.settled || t.settled || retired.has(`${s.id} ${row.threadId}`)))) return
     match = { ...t, link: t.link || row.link || "" }
   }
   if (!match) return null
+  // A preflight cannot have sent a replacement. A second, matching row needs inspection.
+  if (failedSibling) return
   if (!match.threadId || typeof match.link !== "string" || !awake() || deadline - Date.now() < 500) return
   const id = match.threadId
   const cfg = await threads.configure(s, id, undefined, left())

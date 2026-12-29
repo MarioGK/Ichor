@@ -408,8 +408,10 @@ async function step(questId: string, id: string) {
     const addedWords = isRepair ? unheard(q, { heard: cur.wordsAt }) : undefined
     // Interrupted threads remain visible. Give this verified retry a stable
     // identity so the ordinary same-title ambiguity rules still apply.
-    const title = t3.titles.party(q, cur.providerRecovery?.attempts
-      ? { ...cur, title: `Retry ${cur.providerRecovery.attempts} · ${cur.title}` } : cur)
+    const recovery = cur.providerRecovery
+    const retry = recovery?.attempts ? `Retry ${recovery.attempts}`
+      : recovery?.saved && cur.tries ? `Resume ${cur.tries}` : undefined
+    const title = t3.titles.party(q, retry ? { ...cur, title: `${retry} · ${cur.title}` } : cur)
     const r = await agent(p, cur.merge ? "leader" : "party", q.id, { onIntent: id => { token = id }, title, base, branch, had, fields, media: q.media, task: cur, model: choice.model, n: cur.n, noteText: (q.words ?? []).join("\n"), forceWords: !!cur.soundFailed,
       ...(cur.parked && { prepare: pickup }),
       ...(cur.role === "scout" && { extra: s => bringHistory(s, q) }),
