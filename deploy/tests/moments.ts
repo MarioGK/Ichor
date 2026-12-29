@@ -163,15 +163,33 @@ try {
     await showRow("q5")
     live.change("quest", "q5", { state: "judging", findings: [f(1, false)] })
     await plays(page, "healed", "q5")
-    // A tap is answered to the eye, on what was tapped.
-    await page.eval(`window.__answers = []; new MutationObserver(l => { for (const n of l.flatMap(m => [...m.addedNodes])) if (n.className === "tap-answer") window.__answers.push([n.dataset.kind, n.getBoundingClientRect().left, n.getBoundingClientRect().top]) }).observe(document.documentElement, { childList: true })`)
-    const at = await page.eval<[number, number, number, number]>(`(() => { const b = document.querySelector('.gb-ftab[data-group="run"]'); b.scrollIntoView({ block: "center" }); const r = b.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2, r.x, r.y] })()`)
-    await page.tap([at[0], at[1]])
-    await page.waitFor(`window.__answers.length`, { label: "an answer to the tap", timeout: 3000 })
-    const [kind, x, y] = (await page.eval<[string, number, number][]>(`window.__answers`))[0]!
-    need(kind === "switch" && Math.abs(x - at[2]) < 2 && Math.abs(y - at[3]) < 2, `The answer is "${kind}" at ${x}, ${y} and not on the filter at ${at[2]}, ${at[3]}.`)
-    await page.waitFor(`!document.querySelector(".tap-answer")`, { label: "the end of the answer", timeout: 2000 })
-    await page.tap([at[0], at[1]])
+    // Board filters paint the switch stripe on the selected button itself.
+    // Keep the actual animation even if it finishes between browser polls.
+    const at = await page.eval<[number, number]>(`(() => {
+      const button = document.querySelector('.gb-ftab[data-group="run"]')
+      button.scrollIntoView({ block: "center", inline: "center", behavior: "instant" })
+      const before = button.getBoundingClientRect()
+      const animate = button.animate.bind(button)
+      button.animate = (frames, options) => {
+        const animation = animate(frames, options)
+        if (animation.id === "ichor-view-selection") {
+          delete button.animate
+          const r = animation.effect.target.getBoundingClientRect()
+          window.__answer = { animation, dx: r.left - before.left, dy: r.top - before.top }
+        }
+        return animation
+      }
+      return [before.x + before.width / 2, before.y + before.height / 2]
+    })()`)
+    await page.tap(at)
+    await page.waitFor(`window.__answer?.animation.effect.target.matches('.gb-ftab[data-group="run"][aria-pressed="true"]')`,
+      { label: "selection on the tapped Running filter", timeout: 3000 })
+    need(await page.eval(`Math.abs(__answer.dx) < 2 && Math.abs(__answer.dy) < 2 &&
+      __answer.animation.effect.getKeyframes().length > 1 &&
+      __answer.animation.effect.getKeyframes().every(frame => frame.backgroundImage?.includes("linear-gradient"))`),
+      "The switch stripe did not appear on the tapped filter.")
+    await page.waitFor(`__answer.animation.playState === "finished"`, { label: "the end of the answer", timeout: 2000 })
+    await page.tap(at)
     await Bun.sleep(400)
 
     // The card moves to another group, and the effect goes with it to its end. The numbers count, and the card is seen moving.
