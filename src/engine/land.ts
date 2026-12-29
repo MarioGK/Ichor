@@ -12,7 +12,8 @@ import { cleanQuest, due } from "../cleanup.ts"
 import { git } from "../git.ts"
 import { needsIchorTypecheck, validIchorTypecheck } from "../ichor-typecheck.ts"
 import { validAdminCoverage } from "../merged-checks.ts"
-import { taskRepo } from "../repos.ts"
+import { needsNativeRelease, noReleaseResult } from "../release-checks.ts"
+import { projectReposDigest, taskRepo } from "../repos.ts"
 import { recordPlan } from "../home.ts"
 import { delivered, rested } from "../leaders.ts"
 import * as liveTry from "../live-try.ts"
@@ -28,7 +29,7 @@ import { trainsOf } from "../undo-train.ts"
 import type { Project, Proof, Quest, Run } from "../types.ts"
 import { reportRequesters } from "./requesters.ts"
 import { reviewDecision, reviewProblem, scoutsOnly } from "../review-only.ts"
-import { TOGETHER_MOST, testing, landWaits, joinAll, proveAll, testFailed, suspectsOf } from "./together.ts"
+import { TOGETHER_MOST, testing, landWaits, joinAll, proveAll, requiredRelease, testFailed, suspectsOf } from "./together.ts"
 import { RELEASE, type Kept, type KeptTask, message, clean, tasksOf, branchOf, fresh } from "./kept.ts"
 import { builtFrom, reportOf, deliveryMessage, about, stuck, numbers } from "./say.ts"
 import { writeQuest, move, stepEvent, closeWait, times } from "./record.ts"
@@ -100,13 +101,15 @@ export function landed(p: Project, group: Kept[], commit?: string, base?: string
  * tested before: the one the Angel saw when nothing else reached main since, else the new one that they make together with main.
  */
 async function landMultiRepoQuest(p: Project, q: Kept) {
-  const same = (x: Kept) => {
-    const now = fresh(x), project = get("project", p.id)
-    return !!project && !project.archived && project.branch === p.branch && project.url === p.url && project.live === p.live &&
-      now?.state === "pushing" && now.reviewTask === x.reviewTask && !now.reviewOnly && now.commit === x.commit
-  }
   const tasks = tasksOf(q)
   const touched = questTouchedRepos(p, tasks, q)
+  const tips = new Map(touched.map(r => [r.id, repoStateOf(q, r).commit]))
+  const same = (x: Kept) => {
+    const now = fresh(x), project = get("project", p.id)
+    return !!project && !project.archived && projectReposDigest(project) === projectReposDigest(p) &&
+      now?.state === "pushing" && now.reviewTask === x.reviewTask && !now.reviewOnly && now.commit === x.commit &&
+      now.passed === q.passed && touched.every(r => repoStateOf(now, r).commit === tips.get(r.id))
+  }
   stepEvent(q, "send")
   const plans: { repo: typeof touched[number]; joined: Joined; pushed: boolean }[] = []
   for (const r of touched) {
@@ -125,6 +128,7 @@ async function landMultiRepoQuest(p: Project, q: Kept) {
       const base = st.landing?.base ?? j.main
       const tip = st.landing?.tip ?? st.commit ?? head
       const nextRepos = withRepoState(cur.repos, r, { commit: head, base, tip, landing: { tip, head, base, pushed: true } })
+      tips.set(r.id, head)
       save("quest", { ...cur, repos: nextRepos } as Kept)
       plans.push({ repo: r, joined: j, pushed: true })
       continue
@@ -137,6 +141,12 @@ async function landMultiRepoQuest(p: Project, q: Kept) {
   // Verify every unpushed repository BEFORE pushing any of them.
   const primaryCoverage = (cur: Kept, joined: Joined) => validAdminCoverage(cur.proofs, joined,
     collectQuestProofs(tasks.filter(t => taskRepo(p, t).primary), cur.proofs, cur.scope).runWants)
+  const covered = (cur: Kept, { repo, joined }: typeof unpushed[number]) => {
+    const proofs = cur.proofs?.filter(pr => pr.repo ? pr.repo === repo.id : repo.primary)
+    const native = requiredRelease(p, [cur], repo)
+    return !noReleaseResult(proofs, joined) && (!native || native.valid(proofs, joined)) &&
+      (!repo.primary || !needsIchorTypecheck(p) || primaryCoverage(cur, joined))
+  }
   const collected: { repo: typeof touched[number]; proofs: Proof[] }[] = []
   let nextRepos = { ...(fresh(q)?.repos ?? {}) }
   for (const item of unpushed) {
@@ -145,11 +155,11 @@ async function landMultiRepoQuest(p: Project, q: Kept) {
     const st = repoStateOf(cur, item.repo)
     const ichor = item.repo.primary && needsIchorTypecheck(p)
     const alreadyChecked = st.tested?.tree === item.joined.tree && st.tested.commit === item.joined.head &&
-      st.tested.base === item.joined.main && (!ichor || primaryCoverage(cur, item.joined))
+      st.tested.base === item.joined.main && covered(cur, item)
     if (!alreadyChecked) {
       const repoTasks = tasks.filter(t => (t.repo ?? touched[0]!.id) === item.repo.id || (item.repo.primary && !t.repo))
       const planned = collectQuestProofs(repoTasks, cur.proofs, cur.scope).runWants.length > 0
-      if (ichor || item.joined.starts || planned) {
+      if (ichor || needsNativeRelease(item.repo) || item.joined.starts || planned) {
         const shop = takeShop(p, `Going live: Q${q.n} (${item.repo.name})`)
         if (!shop) { landWaits.set(p.id, Date.now()); wait(fresh(q), shopWait(p)); return }
         landWaits.delete(p.id)
@@ -178,17 +188,19 @@ async function landMultiRepoQuest(p: Project, q: Kept) {
   const beforePush = fresh(q)
   if (!beforePush || !same(q)) return
   // Retain evidence from unchanged repositories when only part of the release needed a new check.
-  if (collected.length && needsIchorTypecheck(p)) for (const repo of touched) {
+  if (collected.length) for (const repo of touched) {
     if (collected.some(item => item.repo.id === repo.id)) continue
     const proofs = beforePush.proofs?.filter(pr => pr.repo ? pr.repo === repo.id : repo.primary)
     if (proofs?.length) collected.push({ repo, proofs })
   }
   save("quest", { ...beforePush, repos: nextRepos, ...(collected.length ? { proofs: combineRepoProofs(collected) } : {}) } as Kept)
+  const checked = fresh(q)
+  if (!checked || !same(q) || !unpushed.every(item => covered(checked, item))) return
   // Push each unpushed repository in deterministic order, recording durable pushed state after each.
   for (const item of unpushed) {
     const cur = fresh(q)
     if (!cur || !same(q)) return
-    if (item.repo.primary && needsIchorTypecheck(p) && !primaryCoverage(cur, item.joined)) return
+    if (!covered(cur, item)) return
     const r = await git(p, `base=$(git rev-parse "origin/$MAIN")
 if [ "$base" != "$BASE" ]; then echo @moved; exit 0; fi
 git cat-file -e "$COMMIT^{commit}" 2>/dev/null || git fetch -q origin "$COMMIT"
@@ -204,6 +216,7 @@ echo @refused; exit 9`, { COMMIT: item.joined.head, BASE: item.joined.main }, fa
         commit: item.joined.head, base: item.joined.main, tip,
         landing: { tip, head: item.joined.head, base: item.joined.main, pushed: true },
       })
+      tips.set(item.repo.id, item.joined.head)
       save("quest", { ...after, repos: updated } as Kept)
       markMainMoved(p, after, undefined, item.repo.id)
       continue
@@ -257,6 +270,7 @@ export async function land(p: Project, scheduled = false) {
 
 async function landGroup(p: Project, group: Kept[]) {
   const ichor = needsIchorTypecheck(p)
+  const native = needsNativeRelease(p)
   // A different passenger or a replacement tip invalidates the candidate, even when the count is unchanged.
   const train = (q: Kept) => JSON.stringify(riding(q).map(o => [o.id, o.commit, o.passed, o.tip]))
   const trains = new Map(group.map(q => [q.id, train(q)]))
@@ -264,7 +278,7 @@ async function landGroup(p: Project, group: Kept[]) {
     const now = fresh(q), project = get("project", p.id)
     return !!project && !project.archived && project.branch === p.branch && project.url === p.url && project.live === p.live &&
       now?.state === "pushing" && now.reviewTask === q.reviewTask && !now.reviewOnly && now.commit === q.commit && now.tip === q.tip && now.passed === q.passed && now.base === q.base &&
-      (!ichor || train(now) === trains.get(q.id))
+      (!(ichor || native) || train(now) === trains.get(q.id))
   }
   async function reconcile(members: Kept[], joined?: Joined, released?: number[]) {
     const ranges = new Map<string, { commit: string; base?: string; members: { q: Kept; tip: string }[] }>()
@@ -303,11 +317,13 @@ async function landGroup(p: Project, group: Kept[]) {
   const inside = group.filter(q => j.in.includes(q.n))
   if (!inside.length || !inside.every(same)) return
   const checked = (q: Kept) => q.tested?.tree === j.tree && q.tested.commit === j.head && q.tested.base === j.main &&
+    !noReleaseResult(q.proofs, j) && (!native || (q.tested.with.length === inside.length &&
+      inside.every(o => q.tested!.with.includes(o.n)) && requiredRelease(p, inside)?.valid(q.proofs, j))) &&
     (!ichor || (validIchorTypecheck(q.proofs, j.head, j.tree) && validAdminCoverage(q.proofs, j,
       collectQuestProofs(tasksOf(q), q.proofs, q.scope).runWants)))
   if (!inside.every(checked) && !(await testLanding(p, inside, j, same))) return
   // Somebody stopped or paused one of them meanwhile: the others go without it, the next time.
-  if (!inside.every(same) || (ichor && !inside.every(q => checked(fresh(q)!)))) return
+  if (!inside.every(same) || !inside.every(q => checked(fresh(q)!))) return
   for (const q of inside) {
     const cur = fresh(q)
     if (cur && (cur.wait || cur.why)) move(cur, { why: undefined }, ...closeWait(cur))
@@ -349,9 +365,10 @@ export async function testLanding(p: Project, group: Kept[], j: Joined, same: (q
   const extra = merged && (j.checks?.length || p.after?.run)
   const planned = group.some(q => collectQuestProofs(tasksOf(q), q.proofs, q.scope).runWants.length)
   const ichor = needsIchorTypecheck(p)
-  if (ichor || j.starts || extra || planned) {
+  const native = needsNativeRelease(p)
+  if (ichor || native || j.starts || extra || planned) {
     // That it starts takes seconds, so it waits for no workshop.
-    const shop = !ichor && j.starts && !(merged && (extra || planned)) ? { server: undefined, leave: () => {} } : takeShop(p, `Going live: ${numbers(nums)}`)
+    const shop = !ichor && !native && j.starts && !(merged && (extra || planned)) ? { server: undefined, leave: () => {} } : takeShop(p, `Going live: ${numbers(nums)}`)
     if (!shop) {
       landWaits.set(p.id, Date.now())
       for (const q of group) if (same(q)) wait(fresh(q), shopWait(p))
