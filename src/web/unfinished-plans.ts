@@ -54,7 +54,12 @@ function visible(rows: PlanSummary[], scope: Scope): PlanSummary[] {
     const title = (typeof d.title === "string" && d.title.trim()) || question
     if (!title || !status || !Object.hasOwn(planStatus, status) ||
         (status === "question" && !question)) continue
-    plans.push({ id: d.id, projects: d.projects, updated: d.updated, title, status, ...(status === "question" && { question }) })
+    const { questionCount } = d
+    plans.push({
+      id: d.id, projects: d.projects, updated: d.updated, title, status,
+      ...(status === "question" && { question }),
+      ...(status === "question" && questionCount !== undefined && Number.isSafeInteger(questionCount) && questionCount > 1 && { questionCount }),
+    })
     seen.add(d.id)
   }
   return plans
