@@ -1,3 +1,5 @@
+import { unassignedItem } from "../pending-link.ts"
+export { unassignedItem }
 import { adminCandidate } from "./admin-discovery.ts"
 import { localReference } from "../conversation-target.ts"
 import { citePreview } from "../cite.ts"
@@ -120,6 +122,7 @@ export const privateNote = (m: Note) => !!m.ownerOnly || ownerOnlyMessage(m)
 export const privateTurn = (notes: readonly Note[]) => notes.some(privateNote)
 export const missedId = (m: Note) => (m.retrySeq ?? 0) > 0 ? `missed-${m.id}-${m.retrySeq}` : `missed-${m.id}`
 export const missedLine = (m: Note, why: string, tries?: number) => {
+  if (unassignedItem(m)) return "The request is saved. I couldn’t verify a quest for it yet. I’ll check for a matching saved change automatically."
   const label = privateNote(m) ? "your private message" : `"${oneLine(m.text || citePreview(m.cites)).slice(0, 200)}"`
   const head = tries ? `I could not deal with this message in ${tries} tries` : "I could not deal with this message"
   return `${head} (${oneLine(why).slice(0, 200)}): ${label}. It stays open on my board. Use Try again or say it again in other words.`
@@ -221,7 +224,7 @@ export function nextFreshNote(p: Project, open: Note[]): Note | undefined {
   const claimed = new Set(Object.values(p.turns ?? {}).flatMap(t => t.notes))
   const pickups: (Todo & { note: Note })[] = []
   for (const m of open) {
-    if ((m.missed ?? 0) >= MISSES || claimed.has(m.id)) continue
+    if ((m.missed ?? 0) >= MISSES || claimed.has(m.id) || (m.state === "failed" && m.coverage)) continue
     if (m.todo) {
       const t = get("todo", m.todo.id)
       if (!t || t.project !== p.id || t.state !== "open" || t.due?.note !== m.id || t.due.why !== m.todo.why) continue

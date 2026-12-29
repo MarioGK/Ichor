@@ -3,6 +3,7 @@
  * and live Working indicator for the God chat.
  */
 import { memo, useState, type ReactNode } from "react"
+import { awaitingLink } from "../../../pending-link.ts"
 import { badge, line, say } from "../../../status.ts"
 import type { Message as MessageDoc, Project, Quest, Run, SavedFile, Task, Todo } from "../../../types.ts"
 import { citeAttr } from "../../cite.tsx"
@@ -73,6 +74,14 @@ export function MessageOutcome({
   mine?: boolean
   hideAnswered?: boolean
 }) {
+  if (awaitingLink(m)) {
+    return (
+      <span className="gchat-signs">
+        <span className="gchat-sign">Saved · Waiting for a quest link</span>
+        <FailedNoteRetry m={m} projects={projects} guest={guest} reading={reading} mine={mine} />
+      </span>
+    )
+  }
   if (m.state === "failed") {
     return (
       <span className="gchat-signs">

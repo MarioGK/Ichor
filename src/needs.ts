@@ -5,6 +5,7 @@
 import { secretQuestion } from "./ask-risk.ts"
 import { parseBlocks, plain } from "./blocks.ts"
 import { citePreview } from "./cite.ts"
+import { awaitingLink } from "./pending-link.ts"
 import { questionVersion } from "./question-version.ts"
 import { isRecoveryReviewWait, recoveryTaskNumber } from "./recovery-hold.ts"
 import { godChoices } from "./quick-answer.ts"
@@ -443,6 +444,8 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
       if (m.notice && (m.from !== "god" || m.ownerOnly !== true || m.notice.kind !== "request"
         || m.asks !== true || m.to || m.about || m.other)) continue
 
+      // The God read a complete wish. Linking it to saved work is a technical task.
+      if (awaitingLink(m)) continue
       // Unread failed person note
       if (isPerson(m) && m.note === "open" && m.state === "failed") {
         if (x.member && m.by !== x.member) continue

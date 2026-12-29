@@ -15,7 +15,7 @@ export type OutcomeResult = {
   state: "created" | "reused" | "pending" | "refused"
   questId?: string
   reason?: string
-  addition?: true
+  addition?: NonNullable<TurnDone["steers"]>[number]
 }
 
 export type Evidence = {
@@ -51,24 +51,23 @@ export function authorizedOutcomeSource(workspace: Project | undefined, m: Note)
   return saved?.project === workspace.id && saved.by === m.by && saved.text === m.text && saved.retrySeq === m.retrySeq ? saved : undefined
 }
 
-// Turn guards can be copied to every open note. Only the exact source of a
-// saved addition can claim its receipt, never a matching key or similar words.
-export function acceptedAddition(m: Note, done = m.done, evidence?: Evidence) {
-  const steers = done?.steers?.filter(s => s.notes.includes(m.id))
-  const steer = steers?.[0]
-  if (!steer || steers?.length !== 1 || steer.do !== "add" || steer.notes.length !== 1
-    || !steer.questId || steer.resultId !== steer.questId || steer.text !== m.text
-    || done?.quests?.some(q => q.notes.includes(m.id)) || done?.answers?.some(a => a.note === m.id)) return
+// A direct request must still belong to the same current Owner.
+function directSource(m: Note) {
   const workspace = get("project", m.project)
   const saved: Note | undefined = authorizedOutcomeSource(workspace, m)
-  if (!workspace || !saved || saved.note !== "open" || !saved.by || !get("user", saved.by)
+  if (!workspace || !saved || !saved.by || !get("user", saved.by)
     || !(isOwnerNote(saved) || projectOwnerAuthor(workspace.id, [saved]))
-    || saved.inferredSender || saved.questChat || saved.about || saved.quest || saved.became
+    || saved.inferredSender || saved.questChat || saved.about
     || saved.re || saved.projectAnswerTo || saved.conversationAnswer || saved.cites?.length || saved.media?.length
     || saved.soundFailed || saved.soundUnknown || saved.transcriptFailedAtRetry !== undefined
     || ownerOnlyMessage(saved) || saved.text.includes("(hidden)") || hide(saved.text) !== saved.text
     || saved.at < (workspace.fresh?.at(-1)?.at ?? 0)) return
+  return saved
+}
 
+export function pendingOutcome(m: Note, evidence?: Evidence) {
+  const saved = directSource(m)
+  if (!saved || saved.note !== "open" || saved.quest || saved.became) return
   const ledger = saved.coverage, row = ledger?.items[0]
   if (!ledger || !row || ledger.items.length !== 1 || ledger.remaining.length || ledger.unlisted?.length
     || row.state !== "pending" || row.questId !== undefined
@@ -79,9 +78,20 @@ export function acceptedAddition(m: Note, done = m.done, evidence?: Evidence) {
     { items: [{ key: row.key, quote: row.quote, note: m.id }] }).available.get(row.key)
   if (!source || source.source.id !== m.id || source.quote !== row.quote || source.result.key !== row.key
     || source.result.state !== "pending" || source.result.reason !== "No quest proposed") return
+  return row
+}
 
+// Turn guards can be copied to every open note. Only the exact source of a
+// saved addition can claim its receipt, never a matching key or similar words.
+export function persistedAddition(m: Note, done = m.done) {
+  const steers = done?.steers?.filter(s => s.notes.includes(m.id))
+  const steer = steers?.[0]
+  if (!steer || steers?.length !== 1 || steer.do !== "add" || steer.notes.length !== 1
+    || !steer.questId || steer.resultId !== steer.questId || steer.text !== m.text
+    || done?.quests?.some(q => q.notes.includes(m.id)) || done?.answers?.some(a => a.note === m.id)) return
+  const saved = directSource(m)
   const q = get("quest", steer.questId)
-  if (!q || q.project !== workspace.id || q.n !== steer.quest || q.by !== saved.by || q.state === "stopped"
+  if (!saved || !q || q.project !== saved.project || q.n !== steer.quest || q.by !== saved.by || q.state === "stopped"
     || q.joined || !q.words?.includes(saved.text) || explicitRefs(saved.text).some(r => r.numbers.some(n => n !== q.n))) return
   const changes = q.better?.filter(b => b.notes?.includes(m.id))
   const change = changes?.[0]
@@ -93,6 +103,11 @@ export function acceptedAddition(m: Note, done = m.done, evidence?: Evidence) {
   return q
 }
 
+export function acceptedAddition(m: Note, done = m.done, evidence?: Evidence) {
+  const q = persistedAddition(m, done)
+  return q && pendingOutcome(m, evidence) ? q : undefined
+}
+
 export function linkAddition(m: Note, done: TurnDone, available: Map<string, Evidence>) {
   const items = [...available.values()].filter(e => e.source === m)
   if (items.length !== 1) return
@@ -100,7 +115,7 @@ export function linkAddition(m: Note, done: TurnDone, available: Map<string, Evi
   const q = acceptedAddition(m, done, item)
   if (!q) return
   disposition([item.result], "reused", undefined, q.id)
-  item.result.addition = true
+  item.result.addition = done.steers!.find(s => s.notes.includes(m.id))
 }
 
 // A single outcome cannot route to two different edits. A retry can also

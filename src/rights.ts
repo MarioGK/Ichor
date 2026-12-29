@@ -23,7 +23,7 @@ export const ORDERS = {
   "god.captionStyle": all,
   "inbox.priority": owner,
   "inbox.snooze": projectOwner("project", "project", "key", "at", "trigger"),
-  "note.retry": projectOwner("project", "project", "id", "retrySeq"),
+  "note.retry": projectOwner("project", "project", "id", "retrySeq", "sameAs"),
   // The daily work.
   "quest.retryPreview": member("quest", "id", "what", "ticket"),
   "quest.watch": member("quest", "id", "watching"),

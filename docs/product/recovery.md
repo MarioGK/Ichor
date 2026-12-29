@@ -213,6 +213,10 @@ If a push or deployment fails, the global owner can choose **Recover delivery** 
 
 Open **Developer details** (Details) and check the failure and release history in **Timeline**. Confirm whether the commit reached the branch or went live before choosing **Try again**. Opening either link leaves attempts, history, drafts and pending approvals intact. A [release approval](delivery.md#release) still requires its own decision. See the [navigation and access checks](../../deploy/tests/board-delivery-recovery-page.ts).
 
+## Missing quest links
+
+A pending link needs no new answer. Ichor checks later saved changes automatically. When a clarification uses different words, the original author with current Owner access or the global operator can also confirm a match through the [signed retry order](../../src/orders/note-retry.ts). The optional `sameAs` confirmation binds both complete texts, the quest ID and number, the later message, the pending item key and two exact passages the messages share. The order rejects stale attempts, revoked access, ambiguous evidence, private or mixed requests, paused work and unresolved owner decisions. It never replays the edit, approves a release or treats a link as proof of delivery. See the [checks](../../deploy/tests/pending-note.ts).
+
 ## Routine repair decisions
 
 The owner explicitly delegates only routine, clear technical recovery decisions to Ichor. Clear, corroborated transport failures (ECONNRESET, ETIMEDOUT, EAI_AGAIN, ENETUNREACH, ECONNREFUSED, an unavailable server or lost agent) whose exact question asks to retry, continue or fix the same step are handled as a **system repair**; ambiguous questions and protected approvals still reach the owner immediately. A system repair is a continuation of the asking thread, not an owner answer: Ichor never fabricates an owner answer, sets owner attribution or creates an owner receipt, and sends a labelled "System repair instruction from Ichor. No owner answer or approval was given." only after rechecking the current work.

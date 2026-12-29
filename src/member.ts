@@ -9,6 +9,7 @@ import { formerly } from "./address.ts"
 import { canCopyQuest, clearPrivacyCache, copiedTitles, knownNote, memberBrief, memberCite, memberText, ownerOnlyMessage, safeQuestTitle } from "./member-privacy.ts"
 import { questAttribution } from "./quest-attribution.ts"
 import { normalizeOptions } from "./question-options.ts"
+import { awaitingLink } from "./pending-link.ts"
 import { godChoices } from "./quick-answer.ts"
 import { moves } from "./rights.ts"
 import { hide } from "./secret.ts"
@@ -439,6 +440,7 @@ function messageOf(s: Seen, m: Message): Message {
   const answers = (offered.answers ?? []).filter(a => m.answers?.includes(a) && safe(a) === a)
   const options = visibleOptions(offered.options, answers, a => safe(scrubEngineText(a)), m.project)
   return {
+    ...(m.by === s.me.id && awaitingLink(m) && { awaitingLink: true }),
     ...(answers.length && { answers, ...(offered.multi && { multi: true }), ...(options && { options }) }),
     ...deep(pick(m, "id", "project", "from", "by", "text", "media", "at", "note", "became", "missed", "state", "quest", "asks", "to", "about", "habit", "wishes")),
     ...(m.re && { re: deep({

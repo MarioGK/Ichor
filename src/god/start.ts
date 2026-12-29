@@ -131,7 +131,7 @@ function nextCarried(p: Kept): { lane: string; turn: RunTurn; notes: Note[]; all
     if (allNotes.some(m => m.questChat && (allNotes.length !== 1 || !chatQuest(p.id, m.questChat, m.by)))) continue
     const open = allNotes.filter(m => m.note === "open")
     if ((turn.missed ?? 0) >= MISSES && !open.some(m => m.retrySeq && !m.state && !m.missed)) continue
-    if (open.length > 0 && !open.some(m => (m.missed ?? 0) < MISSES)) continue
+    if (open.length > 0 && !open.some(m => (m.missed ?? 0) < MISSES && !(m.state === "failed" && m.coverage))) continue
     return { lane, turn, notes: open.length ? open : allNotes, allNotes, allClosed: open.length === 0 }
   }
   return undefined
@@ -147,8 +147,8 @@ async function buildCarry(
 ): Promise<TurnCarry | undefined> {
   const recovery = allNotes.flatMap(m => {
     if (!m.coverage || m.note !== "open") return []
-    const items = m.coverage.items.map(i => [i.key, i.state, i.quote])
-    return [`Resume only unresolved outcomes for ${m.id}. Preserve keys, skip created/reused items, check omitted source material. No other actions. Data: ${JSON.stringify({ items, remaining: m.coverage.remaining })}`]
+    const items = m.coverage.items.map(i => [i.key, i.state, i.quote, i.reason])
+    return [`Resume only unresolved outcomes for ${m.id}. Preserve keys and quotes, skip created/reused items, check omitted source material. Include the matching items in quests[] for genuinely new work. For an existing change keep the original item in coverage. Never duplicate the work, repeat an edit, ask the user to retry or claim success from similar wording. No other actions. Data: ${JSON.stringify({ items, remaining: m.coverage.remaining })}`]
   })
   if (carriedTurn) {
     const doneText = formatTurnDone(carriedTurn.done)

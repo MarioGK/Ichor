@@ -39,6 +39,7 @@ import {
   replyOrigin,
   runKey,
   slimRun,
+  unassignedItem,
   type Kept,
   type Note,
 } from "./shared.ts"
@@ -328,7 +329,14 @@ export function miss(p: Project, notes: Note[], why: string) {
     if (now?.note !== "open" || now.project !== p.id || (now.wake && !isWakeActive(now))) continue
     const missed = (now.missed ?? 0) + 1
     if (!now.wake && missed >= MISSES && now.about && fallbackAbout(p, now)) continue
-    save("message", { ...now, missed, state: missed >= MISSES ? "failed" : undefined })
+    const prior = unassignedItem(m), pending = unassignedItem(now)
+    const repeated = missed >= 2 && !!prior && prior.key === pending?.key && prior.quote === pending.quote
+      && why === "Some requested outcomes remain unresolved"
+    save("message", { ...now, missed, state: repeated || missed >= MISSES ? "failed" : undefined })
+    if (repeated) {
+      console.info("God outcome pending", { project: p.id, note: now.id, retrySeq: now.retrySeq ?? 0, missed, reason: "no-proposal" })
+      continue
+    }
     if (now.wake) {
       if (missed >= MISSES) fallbackAsk(now.wake.quest, now.wake.n)
       continue

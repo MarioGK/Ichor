@@ -131,7 +131,7 @@ The [Plan first review acknowledgement](capabilities.md#order.brainstorm.reviewe
 | `model.hear` | owner |  |  |
 | `model.star` | owner |  |  |
 | `news` | all |  |  |
-| `note.retry` | projectOwner | project | `project`, `id`, `retrySeq` |
+| `note.retry` | projectOwner | project | `project`, `id`, `retrySeq`, `sameAs` |
 | `older` | all |  |  |
 | `people.add` | projectOwner | project | `project`, `email`, `role`, `peopleRev` |
 | `people.inviteOwner` | owner |  |  |

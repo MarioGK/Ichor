@@ -166,6 +166,24 @@ A unique number works alone as `1` or `Q1`. For an exact internal ID such as `qu
 
 The [CLI](../../deploy/ichor.ts) resolves the selector through `GET /api/state`. Every selected read and write uses `GET` or `POST /api/quest/<encoded-ref>?project=<encoded-workspace-ID>`, including each watch poll and both requests for an answer. See the [API](../../src/main.ts) and [two-workspace CLI check](../../deploy/tests/quest-project-cli.ts).
 
+## Verify a pending God message
+
+The entry records the workspace, source message, retry generation and attempt count, without the text. Verify the signed-in actor, the unresolved request and the later saved change. For differently worded requests, an authorized operator may use the existing signed `/live` connection after checking that the requests have the same purpose. The optional link is accepted only on a failed note outside an active read. Use the exact source and later message records to construct the order.
+
+```ts
+{
+  order: "note.retry", ack: "confirm-link",
+  project: project.id, id: first.id, retrySeq: first.retrySeq ?? 0,
+  sameAs: {
+    quest: quest.id, n: quest.n, note: later.id,
+    key: first.coverage.items[0].key, request: first.text, change: later.text,
+    subject: "delivery schedule", outcome: "at 7 PM"
+  }
+}
+```
+
+Both selected passages must occur once, in order, as whole passages in each message. Verify the resulting link on the original message and confirm the existing review, quest and tasks are unchanged. A stale confirmation fails closed. Never edit stored records or invent a review receipt.
+
 ## Audit recovered worker starts (read-only)
 
 Use this procedure to record before-and-after evidence when Ichor adopts or retries a worker launch, without changing the quest. Choose the exact workspace ID from `bun deploy/ichor.ts state` or `GET /api/state`; do not rely on a bare quest number when workspaces may share numbers. The only Ichor calls here are reads: `state`, `quest --project` and `history --json`. The worker calls are the read-only `thread list --project` and `thread show` commands used by [the worker probe](../../src/t3.ts). Do not restart Ichor, call `watch` as an action, clear `workerStart` or `workerRepairs`, settle threads, delete branches or worktrees, switch providers, or issue `again`, `resume`, `pause`, `model`, `go`, `push`, `answer`, `landed`, `thread start`, `thread send`, `thread settle`, `thread unsettle` or a mutating `thread configure`. Normal Ichor ticks alone adopt an exact launch or perform a safe retry.

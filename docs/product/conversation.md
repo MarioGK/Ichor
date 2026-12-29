@@ -101,6 +101,8 @@ If you own the workspace and send one change to your own quest, a **Reused** lin
 
 See [addition checks](../../src/god/outcome-coverage.ts), [receipt recovery](../../src/god/coverage-recovery.ts) and [replay and access tests](../../deploy/tests/god-steer-coverage.ts).
 
+When the God returns the same single request twice without a quest proposal, Ichor stops repeating the model call. The request stays saved. If the same current Owner repeats the exact request and Ichor verifies a single matching change saved on a quest, the earlier message links to that quest automatically. An in-progress Angel review continues. A similar subject or a model’s claim alone cannot close the request. See [source and edit checks](../../src/god/outcome-coverage.ts), [automatic recovery](../../src/god/confirm-outcome.ts) and the [retry replay](../../deploy/tests/pending-note.ts). The original stays visible in chat and on the board while Ichor checks the link. It creates no Inbox decision or alert. Requests with missing details still need a reply.
+
 ### Asking for choices
 
 For ordinary God and quest questions, the global owner can use an answer the agent recommends even when the answer is written. In a [direct reply](../../src/web/game/reply-suggestion.ts), tap **Use suggestion** or press **Ctrl/Command+Shift+Period** in the message field. Ichor appends the recommendation and selects just the new words. Type to replace them or tap **Clear suggestion** to return to your earlier draft. Your attachments and reply target stay in place. Only **Send** sends the edited reply. No suggestions are offered for credentials, private values, permissions, approvals, spending, deletion or release decisions.
