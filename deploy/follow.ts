@@ -64,8 +64,8 @@ async function look() {
   } catch { return undefined }
 }
 const health = async () => (await look())?.version
-/** How long a version that has agreed to leave may take to save its last writes. Storage that is away also keeps the next one from starting. */
-const leaveMs = Number(process.env.ICHOR_FOLLOW_LEAVE_MS ?? 300_000), askMs = 3_000
+/** Recheck a slow handoff. A timer alone cannot establish that writes have reached storage. */
+const leaveMs = Math.max(100, Number(process.env.ICHOR_FOLLOW_LEAVE_MS) || 300_000), askMs = 3_000
 let canAsk = false, hear: ((answer: LeaveAnswer) => void) | undefined, saidAt = 0
 function start(commit: string) {
   runs = from = commit
@@ -93,7 +93,7 @@ function ask(old: Bun.Subprocess) {
   const until = Date.now() + askMs
   return new Promise<LeaveAnswer | undefined>(done => {
     // Retain one listener, even if a conflict holds this process for hours.
-    const receive = (answer: LeaveAnswer) => { if (answer.until === until) finish(answer) }
+    const receive = (answer: LeaveAnswer) => { if (answer.until === until && Date.now() < until) finish(answer) }
     const finish = (answer?: LeaveAnswer) => {
       clearTimeout(timer)
       if (hear === receive) hear = undefined
@@ -116,7 +116,29 @@ async function leaves(next: string) {
     const answer = await ask(old)
     if (answer?.leaving === true) {
       // It stays our child until it has ended, so that a stop of the container still reaches it.
-      await Promise.race([old.exited, Bun.sleep(leaveMs)])
+      let missed = 0, wake: (() => void) | undefined
+      void old.exited.then(() => wake?.())
+      while (!ending && app === old && old.exitCode === null && !old.signalCode) {
+        const wait = missed ? healthMs : leaveMs
+        const ended = await new Promise<boolean>(resolve => {
+          const timer = setTimeout(() => resolve(false), wait)
+          wake = () => { clearTimeout(timer); resolve(true) }
+        })
+        wake = undefined
+        if (ended || ending || app !== old) break
+        const check = await ask(old)
+        if (!check) {
+          if (++missed < 3) continue
+          say(`${runs.slice(0, 9)} stopped answering during shutdown. Restarting Ichor.`)
+          break
+        }
+        if (check.pending === 0) break
+        missed = 0
+        if (Date.now() - saidAt >= 60_000) {
+          saidAt = Date.now()
+          say(`${next} waits for ${runs.slice(0, 9)}: ${check.pending} unsaved writes, oldest ${Math.round(check.oldestMs / 1000)} s.`)
+        }
+      }
       return !ending
     }
     if (answer) why = `${answer.pending} unsaved ${answer.pending === 1 ? "write" : "writes"}, oldest ${Math.round(answer.oldestMs / 1000)} s`

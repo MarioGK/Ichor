@@ -178,8 +178,12 @@ async function connect(s: Server) {
 
 const connecting = new Set<string>()
 /** Keeps one connection to each own server. */
-export async function hearing(): Promise<never> {
-  for (;;) {
+export async function hearing(signal?: AbortSignal): Promise<void> {
+  signal?.addEventListener("abort", () => {
+    for (const line of lines.values()) line.end()
+    lines.clear()
+  }, { once: true })
+  while (!signal?.aborted) {
     for (const [id, l] of lines) {
       const s = get("server", id)
       if (s?.on && Date.now() - l.last < SILENT_MS * (l.open ? 1 : 2)) continue
@@ -192,7 +196,7 @@ export async function hearing(): Promise<never> {
       tries.set(s.id, n + 1)
       void connect(s).catch(e => console.error(`Hearing ${s.id}:`, e)).then(async () => {
         const now = get("server", s.id)
-        if (now?.on && !now.quiet) say(s.id, "The connection ended. It is made again.")
+        if (!signal?.aborted && now?.on && !now.quiet) say(s.id, "The connection ended. It is made again.")
         await Bun.sleep(AGAIN_MS[Math.min(n, AGAIN_MS.length - 1)]!)
       }).finally(() => connecting.delete(s.id))
     }

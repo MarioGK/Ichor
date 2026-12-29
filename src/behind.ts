@@ -39,8 +39,8 @@ export function sweep(now = Date.now()) {
   }
 }
 
-export async function behind(): Promise<never> {
-  for (;;) {
+export async function behind(signal?: AbortSignal): Promise<void> {
+  while (!signal?.aborted) {
     try { sweep() } catch (e) { console.error("Left behind:", e) }
     await Bun.sleep(SWEEP_MS)
   }

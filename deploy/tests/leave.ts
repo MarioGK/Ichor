@@ -1,6 +1,6 @@
 /** The real server and queues against loopback storage: Ichor refuses to leave with unsaved writes, and saves the last ones when it has agreed. */
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { LeaveAnswer } from "../../src/leave.ts"
@@ -41,6 +41,8 @@ if (process.argv[2] === "--serve") {
     } catch (e) { await close(); throw e }
     return {
       child, health, until,
+      read: (path: string, method = "GET", authorized = true) => fetch(origin + path, { method, signal: AbortSignal.timeout(2_000),
+        headers: authorized ? { authorization: `Bearer ${readFileSync(join(home, "key"), "utf8").trim()}` } : {} }),
       down(x: boolean) { down = x },
       write: (store: Store) => child.send({ write: store }),
       send: (leave: number) => child.send({ leave }),
@@ -72,7 +74,24 @@ if (process.argv[2] === "--serve") {
       try {
         s.down(true); s.write("public"); s.write("private")
         assert.equal((await s.ask()).leaving, true)
-        await Bun.sleep(12_000)
+        await Bun.sleep(300)
+        const info = await s.read("/api/storage")
+        assert.equal(info.status, 200, "A failed final write must not close operator diagnostics")
+        const queues = await info.json() as Record<Store, { pending: number }>
+        assert.equal(queues.public.pending, 1)
+        assert.equal(queues.private.pending, 1)
+        const followup = await s.ask()
+        assert.equal(followup.leaving, true, "An accepted handoff cannot return to service on a repeat question")
+        assert.equal(followup.pending, 2)
+        assert.equal((await s.read("/api/storage", "GET", false)).status, 401)
+        assert.equal((await s.read("/api/state")).status, 200)
+        assert.equal((await s.read("/health")).status, 503, "Do not advertise a draining process as ready")
+        for (const [path, method] of [["/api/order", "POST"], ["/auth/login", "GET"], ["/live", "GET"], ["/relay/model", "POST"]] as const) {
+          const refused = await s.read(path, method)
+          assert.equal(refused.status, 503, path)
+          assert.equal(refused.headers.get("retry-after"), "2", path)
+        }
+        await Bun.sleep(11_800)
         assert.equal(s.child.exitCode, null, "It ended with unsaved writes"); assert.deepEqual(s.stored(), { public: "old", private: "old" })
         s.down(false)
         assert.equal(await s.child.exited, 0); assert.deepEqual(s.stored(), { public: "new", private: "new" })

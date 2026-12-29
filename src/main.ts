@@ -31,7 +31,7 @@ import { care } from "./care.ts"
 import { behind } from "./behind.ts"
 import { refreshModels, watchCatalog } from "./catalog.ts"
 import { changesRoute } from "./changes.ts"
-import { defaults, elastic } from "./elastic.ts"
+import { defaults, runElastic } from "./elastic.ts"
 import { handleFilm } from "./film.ts"
 import { wish } from "./god.ts"
 import * as githubApp from "./github-app.ts"
@@ -95,6 +95,7 @@ const DEFAULT_HOME = "git@github.com:MarioGK/ichor-home.git"
 const pausedNotice = "Ichor is paused. You can look at existing work, but new changes cannot be saved."
 const pageSignals = new Set(["look", "push.look", "typing", "news", "feast", "watch.servers"])
 let ready = false, stopping = false
+const background = new AbortController()
 
 // --- The page, and the headers of every answer ---
 
@@ -228,7 +229,7 @@ const notFound = () => new Response("Nothing here.", { status: 404 })
 const slow = () => new Response("Too many tries. Wait a minute.", { status: 429, headers: { "retry-after": "60" } })
 const toPage = (cookie?: string) => new Response(null, { status: 303, headers: { location: "/", ...(cookie && { "set-cookie": cookie }) } })
 const starting = () => new Response("Ichor is starting.", { status: 503 })
-const restarting = () => wrong(503, "Ichor is restarting.")
+const restarting = () => Response.json({ wrong: "Ichor is restarting." }, { status: 503, headers: { "retry-after": "2", "cache-control": "no-store" } })
 
 function ownerSocketTarget(order: OwnerActionKind, rest: Record<string, unknown>): OwnerTarget {
   if (order === "answer") {
@@ -292,11 +293,16 @@ function fail(e: unknown): Response {
 const route = <K extends string = never>(fn: Handler<K>) => async (r: ParamReq<K>, s: Listener<Socket>): Promise<Response | undefined> => {
   try {
     const reads = r.method === "GET" || r.method === "HEAD"
+    const url = new URL(r.url)
+    // Even a GET can change a login, start a worker or open a socket. Only
+    // existing bearer-protected snapshots and readiness may serve a drain.
+    if (stopping && !(reads && (url.pathname === "/health" || url.pathname === "/api/storage" ||
+      url.pathname === "/api/state" || /^\/api\/quest\/[^/]+$/.test(url.pathname)))) return guard(restarting())
     // The session with which Ichor tries its own page can only look, whatever is asked for.
     if (!reads && session(r)?.trying) return guard(wrong(403, "This session can only look."))
-    if (automationPaused && !reads && new URL(r.url).pathname !== "/auth/logout") return guard(wrong(503, pausedNotice))
+    if (automationPaused && !reads && url.pathname !== "/auth/logout") return guard(wrong(503, pausedNotice))
     const peer = s.requestIP(r)?.address ?? ""
-    const answer = await fn({ r, url: new URL(r.url), s, peer, ip: caller(r, peer), reads, params: (r.params ?? {}) as Record<K, string> })
+    const answer = await fn({ r, url, s, peer, ip: caller(r, peer), reads, params: (r.params ?? {}) as Record<K, string> })
     return answer && guard(await compressResponse(r, answer))
   } catch (e) { return guard(fail(e)) }
 }
@@ -500,8 +506,8 @@ const server = Bun.serve<Socket>({
     "/eta/seen": { POST: route(readyOnly(withOrigin(withOwner(notStopping(({ r }) => etaSeen(r, "page")))))) },
     "/report": { POST: route(readyOnly(({ r }) => readReport(r, ours(r)))) },
     // Rented machines, with tokens of their own and no session.
-    "/relay": route(activeOnly(({ r, url, ip, s }) => stopping ? new Response("Ichor is restarting.", { status: 503, headers: { "retry-after": "2" } }) : relay(r, url, ip, () => s.timeout(r, 0)))),
-    "/relay/*": route(activeOnly(({ r, url, ip, s }) => stopping ? new Response("Ichor is restarting.", { status: 503, headers: { "retry-after": "2" } }) : relay(r, url, ip, () => s.timeout(r, 0)))),
+    "/relay": route(activeOnly(({ r, url, ip, s }) => relay(r, url, ip, () => s.timeout(r, 0)))),
+    "/relay/*": route(activeOnly(({ r, url, ip, s }) => relay(r, url, ip, () => s.timeout(r, 0)))),
     "/agent/*": route(activeOnly(({ r, url, peer, ip, s }) => agents.route(r, url, peer, ip, data => s.upgrade(r, { data }), stopping))),
     "/agents": { GET: route(readyOnly(withSession(({ r, url }, me) => agentsRoute(r, url, me)))) },
     "/agents/*": { GET: route(readyOnly(withSession(({ r, url }, me) => agentsRoute(r, url, me)))) },
@@ -718,16 +724,18 @@ async function stop(asked = false) {
   if (!patient) setTimeout(() => process.exit(0), 10_500).unref?.()
   if (stopping) return
   stopping = true
+  background.abort()
   haltEngine()
   if (skillsTimer) clearTimeout(skillsTimer)
-  // Stop accepting new connections without forcibly resetting active /relay/ streams or in-flight God/quest steps.
-  void server.stop(false).catch(() => {})
-  await Promise.all([stopPolicies(), drainEngine(5_000), drainRelay(5_000), drainSchedules(5_000)])
+  // Keep diagnostics reachable until storage acknowledges the final write.
+  // Admitted streams get a bounded chance to finish without another model call.
+  await Promise.all([stopPolicies(), drainEngine(5_000), drainRelay(asked ? 15_000 : 5_000), drainSchedules(5_000)])
   agents.stop()
   push.stop()
   stopAgents()
   await settled(4_000)
-  while (patient && writesPending()) await Bun.sleep(20)
+  while (patient && writesPending()) await Bun.sleep(100)
+  void server.stop(false).catch(() => {})
   const writes = storageDiagnostics()
   if (writes.public.pending || writes.private.pending) console.error("TerraScale shutdown with unconfirmed writes", writes)
   flushFeedLog()
@@ -785,14 +793,20 @@ if (automationPaused) {
   watchDeadlineAlerts(() => stopping)
   listenToGods()
   hearMain()
-  if (!process.env.ICHOR_EMPTY) void homeKeeper().catch((e: unknown) => { console.error(e); process.exit(1) })
+  if (!process.env.ICHOR_EMPTY) void homeKeeper(background.signal).catch((e: unknown) => { console.error(e); if (!stopping) process.exit(1) })
   voice.start(() => stopping)
   // Tests hear a made-up T3 Code, without an engine that would work with it.
-  if (process.env.ICHOR_EMPTY && process.env.ICHOR_HEAR) void hearing()
+  if (process.env.ICHOR_EMPTY && process.env.ICHOR_HEAR) void hearing(background.signal)
   if (!process.env.ICHOR_EMPTY) {
     care()
     // Without one of these Ichor stands still, so its end is the end of the process, and the service starts it again.
-    const automaticJobs = manualOnly ? [] : [habits, schedules, policyLoop]
-    for (const loop of [watchServers, () => maintainMachineAgents(() => stopping), hearing, quotas, engine, behind, elastic, logos, watchCatalog, agentsLoop, () => skills.skillsLoop(), ...automaticJobs]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
+    const { signal } = background
+    const automaticJobs = manualOnly ? [] : [() => habits(signal), schedules, policyLoop]
+    const jobs = [
+      () => watchServers(signal), () => maintainMachineAgents(() => stopping), () => hearing(signal),
+      () => quotas(signal), engine, () => behind(signal), () => runElastic({ signal }), () => logos({ signal }),
+      () => watchCatalog(signal), agentsLoop, () => skills.skillsLoop(signal), ...automaticJobs,
+    ]
+    for (const loop of jobs) void loop().catch((e: unknown) => { console.error(e); if (!stopping) process.exit(1) })
   }
 }

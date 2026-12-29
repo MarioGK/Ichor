@@ -34,12 +34,13 @@ export function hearQuota(me: Me, send: (text: string) => void) {
 
 let soon = false, wake = () => {}
 const changed = () => new Promise<void>(done => { wake = done })
-export async function quotas(): Promise<never> {
+export async function quotas(signal?: AbortSignal): Promise<void> {
+  signal?.addEventListener("abort", () => wake(), { once: true })
   live.changed = () => { wake(); all() }
   quotaSource.read = quotaNow
   onSpent(() => { soon = true; wake() })
   let last = 0
-  for (;;) {
+  while (!signal?.aborted) {
     const now = Date.now(), v = quotaNow()
     last = Math.max(last, v.tried ?? 0, v.at ?? 0)
     // Only the owner login route can make a disabled reader usable. Its first
@@ -48,6 +49,7 @@ export async function quotas(): Promise<never> {
     const wait = soon ? Math.max(last + APART_MS - now, 0) : last + (pages.size || running().length ? EVERY_MS : IDLE_MS) - now
     if (wait <= 0) {
       if (soon) await Bun.sleep(SOON_MS)
+      if (signal?.aborted) return
       soon = false
       last = Date.now()
       await readQuota().catch(e => console.error("The quota could not be read:", e instanceof Error ? e.message : e))

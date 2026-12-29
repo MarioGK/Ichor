@@ -559,14 +559,14 @@ export function refreshModels(opts: { requireMeasured?: boolean } = {}): Promise
 }
 
 /** Background loop: refreshes soon after startup, then every 30 minutes. */
-export async function watchCatalog(): Promise<never> {
+export async function watchCatalog(signal?: AbortSignal): Promise<void> {
   // Wait briefly for watchServers to complete its first measurement pass.
-  for (const end = Date.now() + INITIAL_WAIT_MS; Date.now() < end;) {
+  for (const end = Date.now() + INITIAL_WAIT_MS; !signal?.aborted && Date.now() < end;) {
     const active = all("server").filter(s => s.on && (!s.rented || s.rented.state === "awake"))
     if (active.length && active.every(s => !!s.load)) break
     await Bun.sleep(500)
   }
-  for (;;) {
+  while (!signal?.aborted) {
     await refreshModels({ requireMeasured: true }).catch(e => console.error("Refreshing models:", e))
     await Bun.sleep(CATALOG_FRESH_MS)
   }

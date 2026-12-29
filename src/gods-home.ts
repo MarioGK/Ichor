@@ -119,8 +119,8 @@ export async function prepare(s: Server) {
   }
 }
 
-export async function homeKeeper(): Promise<never> {
-  for (;;) {
+export async function homeKeeper(signal?: AbortSignal): Promise<void> {
+  while (!signal?.aborted) {
     await Promise.all(all("server").filter(s => s.on && forGods(s) && answers(s)).map(s =>
       prepare(get("server", s.id) ?? s).catch(e => console.error(`The home of the Gods ${s.id}:`, e instanceof Error ? e.message : e))))
     await Bun.sleep(has.size ? homeTiming.lookMs : 3_000)

@@ -8,7 +8,7 @@ for (const key of ["TS_KEY", "TS_KEY_FILE", "AGENT37_KEY", "AGENT37_KEY_FILE"]) 
 process.env.ICHOR_HOME = home
 try {
   const { get, save, show } = await import("../../src/store.ts")
-  const { agentsFitOn, byAgent, room, shopFits, watchServers } = await import("../../src/servers.ts")
+  const { agentsFitOn, byAgent, room, shopFits, watchServers, heardLoad } = await import("../../src/servers.ts")
   const { readableWorker } = await import("../../src/engine/worker-terminal.ts")
   const { wanted } = await import("../../src/agent37.ts")
   const p = save("project", { id: "p", name: "Recovery", url: "https://example.invalid/p.git", branch: "main",
@@ -38,7 +38,8 @@ try {
     return { ok: script.includes("@load"), out: "@load 1 4 0 10 1 20\n@mem 4194304 8388608\n@disk 16777216\n@t3 " +
       (s.id === "offline" ? "000" : "200"), err: "" }
   }
-  void watchServers()
+  const controller = new AbortController()
+  void watchServers(controller.signal)
   await Bun.sleep(20)
   assert.equal(readableWorker(read("drain"), p), true, "the connected draining worker stayed invisible after restart")
   assert.equal(read("drain").on, false)
@@ -50,6 +51,14 @@ try {
   assert.deepEqual(probes.sort(), ["drain", "offline", "missing", ...Object.keys(changes)].sort())
   for (const id of Object.keys(changes)) assert.equal(read(id).load, undefined, id)
   assert.equal(wanted.size, 0)
+  controller.abort()
+  // A connected agent can still send a final measurement while model streams drain.
+  const { privateTable } = await import("../../src/private-store.ts")
+  const cache = privateTable("server_loads")
+  show("server", { id: "late", ssh: null, on: true })
+  heardLoad("late", { sampledAt: Date.now(), average: 0, cores: 4, ticks: [1, 1, 1, 1], free: 4194304, total: 8388608, disk: 16777216, t3: true })
+  assert.equal(cache.get("late"), undefined, "Shutdown must not queue another server_loads write")
+  console.log("No cached telemetry after the drain began.")
   console.log("Connected draining worker readable after restart, 0 slots, 0 wakes. Changed identities and unavailable agents stayed protected.")
 } finally {
   rmSync(home, { recursive: true, force: true })

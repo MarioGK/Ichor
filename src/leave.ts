@@ -21,13 +21,18 @@ export function hearLeave(writes: () => Writes, leave: () => void) {
   const followed = process.env.ICHOR_FOLLOWED
   delete process.env.ICHOR_FOLLOWED
   if (!followed || !process.send) return
+  let accepted = false
   process.on("message", (question: LeaveQuestion) => {
     const until = question?.leave
-    if (typeof until !== "number" || Date.now() > until) return
-    const now = writes(), leaving = canLeave(now)
+    if (!Number.isSafeInteger(until) || Date.now() >= until) return
+    // Once draining, a repeat question is just a liveness and storage check.
+    const now = writes(), leaving = accepted || canLeave(now)
     process.send!({ until, leaving, pending: now.public.pending + now.private.pending,
       oldestMs: Math.max(now.public.oldestMs, now.private.oldestMs) } satisfies LeaveAnswer)
-    if (leaving) leave()
+    if (leaving && !accepted) {
+      accepted = true
+      leave()
+    }
   })
   process.send({ canLeave: true })
 }

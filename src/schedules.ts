@@ -561,9 +561,9 @@ function nextSleepMs(now = Date.now()): number {
 }
 
 /** Background loop started alongside the other loops in main.ts. */
-export async function schedules(): Promise<never> {
+export async function schedules(): Promise<void> {
   ensureDefaults()
-  for (;;) {
+  while (!schedulesStopping) {
     // Running records guard overlapping ticks while unrelated jobs are still awaiting their agents.
     void look().catch(e => console.error("Schedules:", e))
     await Bun.sleep(nextSleepMs())

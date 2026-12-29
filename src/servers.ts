@@ -208,8 +208,9 @@ async function measure(s: Server): Promise<Load | undefined> {
 const restored = new WeakSet<Load>()
 const loadCache = privateTable<{ load: Load }>("server_loads")
 const loadCachedAt = new Map<string, number>()
+let telemetry: AbortSignal | undefined
 function keepLoad(id: string, load: Load) {
-  if (!load.online) return
+  if (telemetry?.aborted || !load.online) return
   const before = get("server", id)?.load
   if (pressured(load) !== pressured(before)) {
     console.info("Worker proof pressure", id, pressured(load) ? "waiting" : "clear",
@@ -277,14 +278,16 @@ function canMeasure(s: Server) {
     !!s.agent?.connected && !s.agent.revoked && !!s.agent.joined
 }
 
-export async function watchServers(): Promise<never> {
-  for (;;) {
+export async function watchServers(signal?: AbortSignal): Promise<void> {
+  telemetry = signal
+  while (!signal?.aborted) {
     for (const s of all("server")) {
       // A rented machine that sleeps must not be woken by looking at it.
       if (!canMeasure(s) || measuring.has(s.id) || (byItself.hears(s.id) && fresh(s))) continue
       measuring.add(s.id)
       const startedAt = Date.now()
       void measure(s).then(load => {
+        if (signal?.aborted) return
         const now = get("server", s.id)
         if (!load || !now || !canMeasure(now) || now.on !== s.on || now.ssh !== s.ssh ||
             now.rented?.instance !== s.rented?.instance) return

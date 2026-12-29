@@ -153,8 +153,8 @@ const cases: Record<string, () => Promise<void>> = {
       assert.equal(await w.look(), undefined, "Ichor was left behind")
     } finally { await w.close() }
   },
-  async "storage that fails after Ichor agreed: it saves first, within a limit, and a stop is still short"() {
-    for (const how of ["saved", "stopped", "too long"] as const) {
+  async "storage that fails after Ichor agreed: unsaved writes survive the deadline, and a stop is still short"() {
+    for (const how of ["saved", "stopped", "too long"] as const) { // Each case starts a fresh follower.
       const w = await world("asked", how === "too long" ? { ICHOR_FOLLOW_LEAVE_MS: "4000" } : {})
       try {
         // Young and healthy when asked. The fixture then cannot save it, as when storage goes away in that moment.
@@ -165,8 +165,14 @@ const cases: Record<string, () => Promise<void>> = {
         // It has agreed and keeps its port in this fixture, so that the test can bring storage back.
         assert.equal((await w.look())?.version, second); assert.deepEqual(lost(w), [])
         if (how === "too long") {
-          await w.answers(third, "The wait after agreeing has no end.")
-          assert.equal(lost(w).length, 1, "Only after the limit does the ordinary stop apply")
+          await w.set({ failing: true, privately: 2, oldestMs: 5_000 })
+          await Bun.sleep(3_000)
+          assert.equal((await w.look())?.version, second, "A timer replaced a responsive child with unsaved data")
+          assert.deepEqual(lost(w), [])
+          assert.match(w.said(), /3 unsaved writes/, "The follower must see the latest public and private counts")
+          await w.set({ pending: 0, privately: 0 })
+          await w.answers(third, "A resumed save must complete the release automatically.")
+          assert.deepEqual(lost(w), [])
         } else if (how === "stopped") {
           const began = Date.now(); w.p.kill("SIGTERM"); await w.p.exited
           assert(Date.now() - began < 13_000); assert.equal(await w.look(), undefined)
@@ -177,6 +183,19 @@ const cases: Record<string, () => Promise<void>> = {
         }
       } finally { await w.close() }
     }
+  },
+  async "a child that stops answering after acceptance cannot block its own repair"() {
+    const w = await world("asked", { ICHOR_FOLLOW_LEAVE_MS: "600", ICHOR_FOLLOW_HEALTH_MS: "400" })
+    try {
+      // The old process answers HTTP but loses its IPC listener immediately after accepting.
+      writeFileSync(join(w.repo, "src/main.ts"), tiny("asked").replace("() => stop(true)", '() => process.removeAllListeners("message")'))
+      const second = await w.commit()
+      await w.answers(second, "The faulty version did not start.")
+      const third = await w.release()
+      await w.answers(third, "A child that stops replying after acceptance blocked its repair.")
+      assert.match(w.said(), /stopped answering during shutdown/)
+      assert.deepEqual(lost(w), [])
+    } finally { await w.close() }
   },
   async "a new follower takes over only when the writes of the new version are saved"() {
     // Every version starts with a write that storage refuses.

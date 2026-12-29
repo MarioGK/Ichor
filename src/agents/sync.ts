@@ -427,9 +427,9 @@ export function stopAgents() {
   clearLiveCache()
 }
 
-export async function agentsLoop(): Promise<never> {
+export async function agentsLoop(): Promise<void> {
   runningLoop = true
-  for (;;) {
+  while (runningLoop) {
     agentsTick()
     await Bun.sleep(agentsTiming.tickMs)
   }

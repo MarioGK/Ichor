@@ -171,8 +171,8 @@ export function habitsDue(now = Date.now()): Message[] {
 }
 
 /** Background loop started alongside the other loops in main.ts. */
-export async function habits() {
-  for (;;) {
+export async function habits(signal?: AbortSignal): Promise<void> {
+  while (!signal?.aborted) {
     try { habitsDue() } catch (e) { console.error("Habits:", e) }
     await Bun.sleep(LOOP_MS)
   }
