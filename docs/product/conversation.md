@@ -155,6 +155,8 @@ When you [cite a passage](../../src/web/cite.css) on a phone, the comment field 
 
 Scroll up to read earlier messages or jump to a quote, search result, notification or question. Chat keeps your place as older history loads, new messages arrive and replies stream or change. If the connection drops and returns, you stay where you were reading. These updates preserve your draft and keep focus and selection in the answer you’re editing.
 
+If the answer bar changes height just after you scroll, [chat keeps the same line in view](../../src/web/game/chat/scroll.tsx). [The browser check](../../deploy/tests/game-chat.ts) also verifies that **Home** still reaches the start.
+
 Tap **To the end** or scroll back to the bottom to resume following live replies. Sending a message from this chat also takes you to the end and resumes following.
 
 When you have unread messages, the [unread count](../../src/web/game/chat/scroll.tsx) reserves [its own strip below the messages](../../src/web/reply.css) in God chat whenever the controls are shown, so it never covers message text or the composer and leaves no empty space when hidden. Tap or click the count, or Tab to it and press Enter or Space. Ichor loads earlier history as needed, takes you to the first unseen entry, and dismisses the count visually once those unread entries are in view. If loading fails, choose **Retry unread** when the connection returns. Your draft, selection, focus, reading anchor and reply target stay in place.

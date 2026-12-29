@@ -166,7 +166,11 @@ export function Scroll({
   const placedHeight = useRef(0)
   const gestureUntil = useRef(0)
   const placement = useRef(0)
-  const markGesture = () => { gestureUntil.current = performance.now() + 1000 }
+  const nextGesture = useRef(false)
+  const markGesture = () => {
+    nextGesture.current = true
+    gestureUntil.current = performance.now() + 1000
+  }
   const [away, setAway] = useState(false)
 
   const editing = useCallback(() => {
@@ -176,11 +180,11 @@ export function Scroll({
 
   const guarded = useSyncExternalStore(subscribeAnswer, editing, () => false)
 
-  const remember = useCallback((b: HTMLElement, el?: HTMLElement) => {
+  const remember = useCallback((b: HTMLElement, el?: HTMLElement, top = b.scrollTop) => {
     if (!el) {
       const rows = inner.current?.querySelectorAll<HTMLElement>(":scope > .gchat-item")
       if (rows && rows.length) {
-        const targetTop = b.scrollTop + 4
+        const targetTop = top + 4
         let lo = 0, hi = rows.length - 1, found = -1
         while (lo <= hi) {
           const mid = (lo + hi) >> 1
@@ -198,7 +202,7 @@ export function Scroll({
     const attr = el?.dataset.msg ? "data-msg" : el?.dataset.item ? "data-item" : "data-stream"
     const key = el?.getAttribute(attr)
     const selector = key ? `[${attr}="${CSS.escape(key)}"]` : undefined
-    anchor.current = el ? { el, offset: relTop(b, el) - b.scrollTop, selector } : null
+    anchor.current = el ? { el, offset: relTop(b, el) - top, selector } : null
     anchorDirty.current = false
   }, [inner])
 
@@ -211,7 +215,10 @@ export function Scroll({
     if (rememberRaf.current !== undefined) return
     rememberRaf.current = requestAnimationFrame(() => {
       rememberRaf.current = undefined
-      if (anchorDirty.current && !following.current && !pending.current && box.current === b) remember(b)
+      // WebKit can temporarily report zero when the answer or Needs bar
+      // resizes between the scroll event and this frame.
+      if (anchorDirty.current && !following.current && !pending.current && box.current === b)
+        remember(b, undefined, placedTop.current)
     })
   }, [box, remember])
   // Match the actual clamped position instead of guessing a frame deadline.
@@ -229,7 +236,7 @@ export function Scroll({
       setAway(b.scrollHeight - b.clientHeight - b.scrollTop > 2)
       return
     }
-    if (!following.current && anchorDirty.current) remember(b)
+    if (!following.current && anchorDirty.current) remember(b, undefined, placedTop.current)
     const a = anchor.current
     if (following.current) {
       b.scrollTop = b.scrollHeight
@@ -332,14 +339,18 @@ export function Scroll({
           const b = e.currentTarget
           if (placedTop.current === b.scrollTop || pending.current || editing()) return
           const deliberate = performance.now() < gestureUntil.current
-          // A browser clamp or scroll anchor from a layout change is not the reader scrolling away.
-          if (!deliberate && (placedHeight.current !== b.clientHeight || height.current !== b.scrollHeight)) {
+          // A recent wheel or touch may still be coasting as a bar resizes.
+          // Preserve the last reading position through a layout clamp, while
+          // respecting a new gesture (including Home) that really goes to zero.
+          const clamp = !nextGesture.current && b.scrollTop === 0 && (placedTop.current ?? 0) > 0
+          nextGesture.current = false
+          if ((!deliberate || clamp) && (placedHeight.current !== b.clientHeight || height.current !== b.scrollHeight)) {
             layout()
             return
           }
           const atEnd = b.scrollHeight - b.clientHeight - b.scrollTop <= 2
           placement.current++
-          if (deliberate) markGesture()
+          if (deliberate) gestureUntil.current = performance.now() + 1000
           if (atEnd && deliberate) resume()
           else {
             following.current = atEnd && !focusSeq

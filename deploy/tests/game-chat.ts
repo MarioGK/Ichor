@@ -1648,13 +1648,22 @@ createRoot(document.getElementById("app")!).render(<Harness />)
       const target = document.querySelector('[data-msg="m-god-long-b"]');
       const sRect = scroller.getBoundingClientRect();
       const tRect = target.getBoundingClientRect();
+      scroller.dispatchEvent(${mobile} ? new Event("touchmove", { bubbles: true }) :
+        new WheelEvent("wheel", { bubbles: true, deltaY: -scroller.scrollHeight }));
       scroller.scrollTop = Math.max(0, scroller.scrollTop + (tRect.top - sRect.top) - 40);
       scroller.dispatchEvent(new Event("scroll"));
-      const afterRect = target.getBoundingClientRect();
-      return {
+      const before = {
         away: scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > 80,
-        top: afterRect.top - sRect.top,
+        top: target.getBoundingClientRect().top - sRect.top,
       };
+      // WebKit can temporarily reset to zero when a bar resizes between
+      // the scroll event and the frame that reads the visible row.
+      const prior = scroller.style.maxHeight;
+      scroller.style.maxHeight = (scroller.clientHeight - 48) + "px";
+      scroller.scrollTop = 0;
+      scroller.dispatchEvent(new Event("scroll"));
+      scroller.style.maxHeight = prior;
+      return before;
     })()`)
     await Bun.sleep(100)
     await p.eval(`window.__appendNotice("m-god-new-away", "progress", ${JSON.stringify(awayText)}, "q-expand-ask")`)
@@ -1669,9 +1678,21 @@ createRoot(document.getElementById("app")!).render(<Harness />)
       };
     })()`)
     need(anchorAfter.expanded === "true", `[${label}] away reply must open expanded`)
-    if (anchorBefore.away) {
-      need(Math.abs(anchorAfter.top - anchorBefore.top) <= 4, `[${label}] reading anchor shifted: before=${anchorBefore.top} after=${anchorAfter.top}`)
-    }
+    need(anchorBefore.away, `[${label}] reading check must start away from the bottom`)
+    need(Math.abs(anchorAfter.top - anchorBefore.top) <= 4, `[${label}] reading anchor shifted: before=${anchorBefore.top} after=${anchorAfter.top}`)
+
+    const home = await p.eval<number>(`(() => {
+      const scroller = document.querySelector(".chat");
+      const prior = scroller.style.maxHeight;
+      scroller.style.maxHeight = (scroller.clientHeight - 48) + "px";
+      scroller.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
+      scroller.scrollTop = 0;
+      scroller.dispatchEvent(new Event("scroll"));
+      scroller.style.maxHeight = prior;
+      return scroller.scrollTop;
+    })()`)
+    need(home === 0, `[${label}] Home must still reach the start during a resize`)
+    console.log(`[${label}] reader before=${anchorBefore.top} after=${anchorAfter.top} Home=${home}`)
 
     await p.eval(`(() => {
       const scroller = document.querySelector(".chat");
