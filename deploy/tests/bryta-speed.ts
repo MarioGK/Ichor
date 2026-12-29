@@ -72,6 +72,17 @@ try {
   assert.equal(taken.filter(s => s.server.id === "delta").length, 1, "16-core delta should stay at 1 workshop")
   for (const s of taken) s.leave()
 
+  // Loaded 56-core host (load1=36): each young owned build reserves 8 cores, so at most 2 start at once (36+16>=47.6).
+  save("server", { ...husk, load: { ...husk.load!, load1: 36, at: now } })
+  const loadedTaken = []
+  for (let i = 0; i < 4; i++) {
+    const shop = takeShop(bryta, `Loaded ${i + 1}`)
+    if (shop) loadedTaken.push(shop)
+  }
+  assert.equal(loadedTaken.filter(s => s.server.id === "husk").length, 2, "loaded 56-core husk must reserve 8 cores per young workshop")
+  for (const s of loadedTaken) s.leave()
+  save("server", { ...husk, load: { ...husk.load!, load1: 10, at: now } })
+
   // 4. Candidate poll backoff prevents thrashing husk and lets healthy pushing siblings run.
   const hotWait: Kept = {
     id: "q114", project: bryta.id, n: 114, state: "pushing", title: "Compiling", goal: "g", at: now - 60_000, round: 1,

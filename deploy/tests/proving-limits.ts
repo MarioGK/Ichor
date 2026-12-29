@@ -44,7 +44,10 @@ try {
   assert.equal(roomForMore(r4c8, 4), false, "4 active on 4c rented VM must not oversubscribe past cores")
   assert.equal(roomForMore(owned, 3), false, "owned server never uses rented roomForMore")
   assert.equal(roomForMore({ ...r4c8, load: makeLoad(4, 8, 3.5, 5) }, 3), false, "high load blocks roomForMore")
+  const r4c16 = save("server", { id: "r-4c16", ssh: null, on: true, rented: { project: p.id, instance: "i6", made: 1, state: "awake" }, load: makeLoad(4, 16, 0.5, 2.6) })
   assert.equal(roomForMore({ ...r4c8, load: makeLoad(4, 8, 0.5, 2.0) }, 3), false, "low free memory blocks roomForMore")
+  assert.equal(roomForMore(r4c16, 1), false, "16GB rental at 2.6GB free is below its 3.2GB host reserve")
+  assert.equal(roomForMore({ ...r4c16, load: makeLoad(4, 16, 0.5, 3.5) }, 1), true, "16GB rental above its 3.2GB host reserve allows extra command")
 
   // 3. Serialize independent TypeScript compiler runs on rented <= 12 GB VMs (even with beside = true).
   const commit = "a".repeat(40), tree = "b".repeat(40)

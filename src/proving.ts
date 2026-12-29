@@ -27,6 +27,7 @@ import { orderProofs } from "./proof-order.ts"
 import { worker } from "./server-role.ts"
 import { hide } from "./secret.ts"
 import { pressured, PRESSURE_WAIT } from "./proof-pressure.ts"
+import { AGENT_GB, memoryHeadroom } from "./agent-memory.ts"
 import { COMPILER_GB, compilerFits } from "./compiler-capacity.ts"
 import { buildBudget, buildScope, busyProof, plannedBuild, startupLock, type Build, type ComparisonBuild } from "./proof-build.ts"
 import { rentOf } from "./rent-money.ts"
@@ -147,7 +148,7 @@ export function buildSlots(s: Server) {
 /** Whether a rented machine can run one command more than its base slots, without oversubscribing past cores or running short of memory. */
 export function roomForMore(s: Server | undefined, active: number): boolean {
   const l = s?.load
-  return !!s?.rented && !!l?.online && !pressured(l) && active < l.cores && l.load1 < l.cores * 0.75 && l.freeGb > 2.5
+  return !!s?.rented && !!l?.online && !pressured(l) && active < l.cores && l.load1 < l.cores * 0.75 && l.freeGb > 2.5 && memoryHeadroom(l) > 0
 }
 /** One more every two seconds, so that the next look already sees what the last one costs. */
 let looking: ReturnType<typeof setInterval> | undefined

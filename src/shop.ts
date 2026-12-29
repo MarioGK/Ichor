@@ -30,8 +30,8 @@ export const shopBusy = (id: string) => at(id).length > (away.get(id) ?? 0)
 /** A server above this part of its cores is busy: then a rented machine goes first. */
 export const BUSY = 0.85
 export const hot = (s: Server) => (s.load?.load1 ?? 0) >= (s.load?.cores ?? 1) * BUSY
-/** What has just begun is not in the numbers yet. */
-const NEW_MS = 45_000, NEW_CORES = 2
+/** What has just begun is not in the numbers yet. High-core owned builds reserve up to 8 cores each; rentals stay at 2. */
+const NEW_MS = 45_000, NEW_CORES = 2, OWN_NEW_CORES = 8
 /** An own server does one job at a time. A rented one is paid by the hour, so it takes jobs until its cores are busy. */
 /** How many commands wait for a place on each server. `proving.ts` counts them. */
 export const queued = new Map<string, number>()
@@ -51,7 +51,7 @@ const open = (s: Server) => {
     if (active >= cap || (queued.get(s.id) ?? 0) > 0) return false
     const cores = s.load?.cores ?? 1, load1 = s.load?.load1 ?? 0, freeGb = s.load?.freeGb ?? 0
     const young = here.filter(j => Date.now() - j.since < NEW_MS).length
-    return freeGb >= 12 && load1 + young * NEW_CORES < cores * BUSY
+    return freeGb >= 12 && load1 + young * OWN_NEW_CORES < cores * BUSY
   }
   // Commands stand in line there already. Another server, or a new machine, begins at once.
   if (s.rented.drain || (queued.get(s.id) ?? 0) > 0) return false

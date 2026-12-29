@@ -33,7 +33,9 @@ set -eu
 [ -z "\${FAIL_SCOPE:-}" ] || exit 1
 [ "$1 $2 $3 $4" = "--user --scope -q --expand-environment=no" ]
 shift 4
-if [ "$1" = -p ]; then export ACTUAL="$2"; shift 2; fi
+props=()
+while [ "$#" -gt 0 ] && [ "$1" = -p ]; do props+=("$2"); shift 2; done
+export ACTUAL="\${props[*]-none}"
 exec "$@"`, { mode: 0o755 })
   const env = { PATH: dir + ":" + process.env.PATH!, shop: dir, ICHOR_BRYTA_STARTUP: "1" }
   const shell = (script: string, more: Record<string, string> = {}) => {
@@ -44,12 +46,12 @@ exec "$@"`, { mode: 0o755 })
   const report = buildScope + `
 "\${scope[@]}" bash -c 'p=table:hash; printf "%s %s %s %s %s" "\${ACTUAL:-none}" "\${DOTNET_PROCESSOR_COUNT:-0}" "\${BRYTA_CPUS:-0}" "\${MSBUILDDISABLENODEREUSE:-0}" "\${p#*:}"'`
   const hot = { ICHOR_BUILD_CPUS: "5" }
-  assert.equal(shell(report), "none 0 0 0 hash")
-  assert.equal(shell(report, hot), "CPUQuota=500% 5 5 1 hash")
-  assert.equal(shell(report, { ...hot, BRYTA_CPUS: "2" }), "CPUQuota=200% 2 2 1 hash")
-  assert.equal(shell(report, { ...hot, DOTNET_PROCESSOR_COUNT: "3" }), "CPUQuota=300% 3 3 1 hash")
+  assert.equal(shell(report), "CPUWeight=100 0 0 0 hash")
+  assert.equal(shell(report, hot), "CPUWeight=100 CPUQuota=500% 5 5 1 hash")
+  assert.equal(shell(report, { ...hot, BRYTA_CPUS: "2" }), "CPUWeight=100 CPUQuota=200% 2 2 1 hash")
+  assert.equal(shell(report, { ...hot, DOTNET_PROCESSOR_COUNT: "3" }), "CPUWeight=100 CPUQuota=300% 3 3 1 hash")
   assert.equal(shell(report, { ...hot, FAIL_SCOPE: "1" }), "none 5 5 1 hash")
-  assert.equal(shell(report, { ICHOR_BUILD_CPUS: "5;exit 9" }), "none 0 0 0 hash")
+  assert.equal(shell(report, { ICHOR_BUILD_CPUS: "5;exit 9" }), "CPUWeight=100 0 0 0 hash")
   const attempt = startupLock + "\necho started"
   const held = 'exec 8>"$shop/bryta-startup.lock"; flock -n 8\n'
   // An earlier checkout closes its lock while the new one is waiting.

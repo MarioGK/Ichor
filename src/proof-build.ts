@@ -57,7 +57,7 @@ fi`
 /** A separate process group can include the compiler, MSBuild and its
  * children. Constrain the group as well as the runtime's own parallelism.
  * An operator's lower limit survives, including on workers without systemd. */
-export const buildScope = `scope=(systemd-run --user --scope -q --expand-environment=no)
+export const buildScope = `scope=(systemd-run --user --scope -q --expand-environment=no -p CPUWeight=100)
 if [[ "\${ICHOR_BUILD_CPUS:-}" =~ ^[1-8]$ ]]; then
   count="$ICHOR_BUILD_CPUS"
   for cap in "\${DOTNET_PROCESSOR_COUNT:-}" "\${BRYTA_CPUS:-}"; do
