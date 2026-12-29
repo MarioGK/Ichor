@@ -46,6 +46,17 @@ Put your line into a shared list where it belongs by its meaning, not at the end
 - Keep functions focused so two quests rarely edit the same lines.
 - One line, one thing. A list of many fields or names in one line is changed by everybody.
 
+### Map ownership before splitting work
+
+`deploy/ownership.ts` is a read-only map for choosing file owners before editing. Run it from the repository root:
+
+- `bun deploy/ownership.ts features` lists the actual entry families and their shared registration files: orders in `src/orders/` with `src/rights.ts`, settings tabs in `src/web/settings/tabs/` with `src/web/settings/tabs.ts`, engine steps in `src/engine/` with `src/quests.ts`, page parts in `src/web/game/` with `src/web/routes.ts`, and the auto-found files in `deploy/tests/` and `deploy/trials/`.
+- `bun deploy/ownership.ts hotspots` ranks the files in `src/` that entry files import directly, by how many entry families and entry files depend on each. Shared files such as `src/store.ts`, `src/status.ts` and `src/rights.ts` need one owner, not one per feature.
+- `bun deploy/ownership.ts changes --base main` compares every local branch and existing worktree with `main` without switching branches, creating worktrees, pruning missing ones or writing files. It lists changed files per line of work and every file changed by two or more lines of work.
+- `bun deploy/ownership.ts` prints all three sections. Add `--json` for scripts, `--root PATH` for another checkout or temporary fixture, `--limit N` for shorter lists, or `--help` for usage. Worktree labels use the branch or detached commit, never a machine path or thread ID.
+
+Use the output before dividing a feature: give each entry family, owned file and overlap hotspot a single editor. If one shared file appears in several lines of work, choose one owner or make a new boundary file before both edit it. Keep `ENTRY_FAMILIES` in `deploy/ownership.ts` matched to real Ichor paths. `deploy/tests/ownership.ts` proves the real entry map and hotspots, and checks multiple branches and worktrees, spaces in file names, a missing worktree, an unknown base and read-only behavior on temporary repositories.
+
 ## Moving code
 
 Moving by hand throws back every open quest. So each move is a script in `deploy/moves/`:
