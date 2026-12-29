@@ -241,8 +241,8 @@ try {
     await page.waitFor(`document.querySelector('[data-quest="q20"][data-reaction="delivery"]') &&
       ${notice}?.querySelector("[data-god-caption-toggle]") && document.querySelector('canvas[data-reaction-kind="delivery"][data-quest-id=q20][data-name=delivered]')?.width`,
       { label: "repository delivery reaction and caption on Quest 20" })
-    same(await page.eval(`${notice}.querySelector("[data-effect-state]").textContent`), "Delivered", "Delivery in chat")
-    need(await page.eval(`${notice}.querySelector("[data-god-caption-toggle]").ariaLabel.includes("Quest 20") && !document.querySelector("[data-impact]")`),
+    same(await page.eval(`${notice}.querySelector("[data-effect-state]").textContent`), "#20 delivered", "Delivery in chat")
+    need(await page.eval(`${notice}.querySelector("[data-god-caption-toggle]").ariaLabel.includes("#20 delivered") && !document.querySelector("[data-impact], .effect-words")`),
       "Repository delivery must name Quest 20 without a Live scene.")
     if (process.env.SHOTS) { await Bun.sleep(500); await page.shot(`${process.env.SHOTS}/chat.png`) }
   })

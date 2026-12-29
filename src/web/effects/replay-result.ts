@@ -30,6 +30,9 @@ export function replayResult(m: MomentDetail, q: Quest | undefined, missed: bool
   if ((missed || m.delivery) && destinationMoment(m)) {
     const current = currentDestination(q, m.stateLabel)
     if (transitionLabel(m) !== current.stateLabel || (m.delivery && current.name !== "delivered")) {
+      // A delayed picture whose caption already entered chat is not a missed
+      // transition. The newer live or reconnect event owns its own words.
+      if (m.captionQueued) return
       // Only the unread delivery path can authorize a bloom.
       if (current.name === "delivered") return
       return { ...at, ...current, reaction: destinationReaction(current.stateLabel), captionOnly: true, silent: true }

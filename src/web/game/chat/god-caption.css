@@ -1,8 +1,23 @@
-/* Dismissible quest update for workspace God chat only: Fold into header (default)
- * or Side flag. Positioned outside layout flow directly below .gchat-head so header,
- * composer, scroll anchor, and navigation geometry never shift. */
+/* Dismissible quest update for workspace God chat only: Fold into header (A, default)
+ * or Side flag (E). Positioned outside layout flow directly below .gchat-head so header,
+ * composer, scroll anchor, focus, draft, selection, and navigation stay put. */
 
 .god-cap-slot {
+  --cap-enter: 420ms;
+  --cap-details-enter: 280ms;
+  --cap-hop: 550ms;
+  --cap-hop-delay: 90ms;
+  --cap-spark: 420ms;
+  --cap-spark-delay: 340ms;
+  --cap-spark-delay-2: 380ms;
+  --cap-text: 360ms;
+  --cap-text-delay: 70ms;
+  --cap-fold: 340ms;
+  --cap-flag: 440ms;
+  --cap-exit: 190ms;
+  --cap-ease: cubic-bezier(.2, .85, .22, 1);
+  --cap-fold-ease: cubic-bezier(.62, .01, .45, 1);
+
   position: fixed;
   z-index: 25;
   top: var(--god-cap-top, 0px);
@@ -31,26 +46,55 @@
   max-height: var(--god-cap-max-h, 50vh);
   margin: 0;
   padding: 0;
-  border: 1px solid var(--seam-2);
+  border: 1px solid var(--accent-border);
   border-inline-start: 3px solid var(--accent);
-  border-radius: var(--round);
-  background: var(--plate-2);
-  box-shadow: 0 4px 16px var(--shadow);
+  border-radius: 3px;
+  background: var(--accent-soft);
+  box-shadow: 0 6px 16px var(--shadow);
   color: var(--text);
   font: 560 var(--size-3)/1.35 var(--font-body);
   overflow: hidden;
   box-sizing: border-box;
-  transform-origin: top right;
-  transition: transform var(--move), opacity var(--move);
+  transform-origin: 30% 0;
+  transition: transform var(--cap-exit), opacity var(--cap-exit);
+  touch-action: pan-y;
 }
 
-.god-cap-slot > [data-effect-caption][data-god-caption="card"],
+/* Option A card: ~72px high floating card with 9px gutters below header. */
+.god-cap-slot > [data-effect-caption][data-god-caption="card"] {
+  width: min(100%, 28rem);
+  min-height: 72px;
+}
+
+/* Expanded details card: dark neutral panel with readable scrollable text. */
 .god-cap-slot > [data-effect-caption][data-god-caption="details"] {
   width: min(100%, 28rem);
+  min-height: 46px;
+  background: var(--plate-2);
 }
 
-/* Share the existing identity space. The tile still opens workspace details.
- * Keep the model and the remaining header actions in their original order. */
+/* Keep floating details tall enough for 44px targets through the 0.94 entry scale. */
+.god-cap-slot > [data-effect-caption][data-god-caption="details"]:not([data-god-header]) {
+  min-height: calc(var(--tap) + var(--space-1) + 2px);
+}
+
+/* The scrolling toggle has its own max-height, independent of the panel minimum. */
+[data-god-caption="details"]:not([data-god-header]) > :is(.god-cap-toggle, .god-cap-dismiss) {
+  min-height: calc(var(--tap) + var(--space-1));
+}
+
+/* Option E side flag: flush right below header with icon, number and ×. */
+.god-cap-slot > [data-effect-caption][data-god-caption="flag"] {
+  width: auto;
+  min-height: 46px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+  transform-origin: right center;
+}
+
+/* Share the existing identity space when folded into the header. */
 .gchat-head-actions:has([data-god-header]) { display: contents }
 .gchat-head:has([data-god-header]) .gchat-back { order: -3 }
 .gchat-head:has([data-god-header]) .gchat-head-id {
@@ -77,14 +121,44 @@
   max-width: 24rem;
   height: var(--tap);
   border: 0;
+  border-radius: 0;
   background: transparent;
   box-shadow: none;
   transform-origin: top left;
   transition: none;
+  touch-action: manipulation;
+}
+/* A fresh arrival with no safe gap occupies the existing header targets.
+ * Move the ink inside them so neither button slides over adjacent controls. */
+.god-cap-slot > [data-effect-caption][data-god-header][data-crowded] {
+  min-height: var(--tap);
+  max-height: var(--tap);
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 var(--accent), inset 0 -2px var(--accent);
+}
+.god-cap-slot > [data-crowded][data-god-caption="folded"] .god-cap-toggle {
+  padding-inline-start: var(--space-2);
+}
+[data-crowded][data-god-caption="folded"] .god-cap-workspace {
+  color: var(--text-2);
+  font: 500 var(--size-1)/1.1 var(--font-body);
+}
+.god-cap-slot > [data-effect-caption][data-crowded][data-god-caption="folded"] :is(.god-cap-num, [data-effect-state]) {
+  font-size: var(--size-2);
+  color: var(--text);
+}
+.god-cap-slot > [data-crowded][data-god-caption="folded"]:not([data-still], [data-exiting]) .god-cap-body {
+  animation: god-cap-header-in var(--cap-enter) var(--cap-ease) both;
+}
+@keyframes god-cap-header-in {
+  from { transform: translateY(85%); opacity: .35 }
+  62% { transform: translateY(-2px); opacity: 1 }
+  to { transform: none }
 }
 [data-god-header][data-god-caption="details"] .god-cap-toggle {
   height: var(--tap);
-  padding: 0;
+  max-height: var(--tap);
+  padding: 0 0 0 var(--space-2);
 }
 [data-god-header][data-god-caption="details"] .god-cap-meta [data-effect-state] {
   white-space: normal;
@@ -99,6 +173,7 @@
   text-overflow: ellipsis;
 }
 
+/* Status tones matching the approved preview palette via design tokens. */
 .god-cap-slot > [data-effect-caption][data-tone="bad"],
 .god-cap-slot > [data-effect-caption]:is([data-moment="back"], [data-moment="stuck"], [data-moment="wound"]) {
   --accent: var(--bad-bright);
@@ -126,52 +201,176 @@
   --accent-border: var(--calm-border);
 }
 
-.god-cap-slot > [data-god-caption="card"]:not([data-still]) {
-  animation: god-cap-settle var(--move) both;
+/* Entrance animations matched to Husk preview options A and E. */
+.god-cap-slot > [data-god-caption="card"]:not([data-still], [data-exiting]) {
+  animation: god-cap-land var(--cap-enter) var(--cap-ease) both;
 }
 
-.god-cap-slot > [data-god-caption="flag"]:not([data-still]) {
-  animation: god-cap-flag-in var(--move) both;
+.god-cap-slot > [data-god-caption="details"]:not([data-still], [data-exiting], [data-crowded]) {
+  animation: god-cap-land var(--cap-details-enter) var(--cap-ease) both;
 }
 
-.god-cap-slot > [data-effect-caption][data-god-caption="folded"]:not([data-still], [data-crowded]) {
-  animation: god-cap-fold var(--move) both;
+.god-cap-slot > [data-god-caption="card"]:not([data-still], [data-exiting]) .god-cap-portrait {
+  animation: god-cap-hop var(--cap-hop) var(--cap-hop-delay) steps(7, end) both;
 }
 
-.god-cap-slot > [data-effect-caption][data-god-caption="flag"] {
-  width: auto;
-  touch-action: pan-y;
+.god-cap-slot > [data-god-caption="card"]:not([data-still], [data-exiting]) .god-cap-portrait::before,
+.god-cap-slot > [data-god-caption="card"]:not([data-still], [data-exiting]) .god-cap-portrait::after {
+  content: "";
+  position: absolute;
+  width: 4px;
+  height: 4px;
+  background: var(--accent);
+  left: 5px;
+  bottom: 5px;
+  pointer-events: none;
+  animation: god-cap-spark var(--cap-spark) var(--cap-spark-delay) steps(6, end) both;
 }
 
-.god-cap-slot > [data-effect-caption][data-god-caption="flag"][data-swiping="true"] {
+.god-cap-slot > [data-god-caption="card"]:not([data-still], [data-exiting]) .god-cap-portrait::after {
+  left: auto;
+  right: 2px;
+  --dir: 10px;
+  animation-delay: var(--cap-spark-delay-2);
+}
+
+.god-cap-slot > [data-god-caption="card"]:not([data-still], [data-exiting]) .god-cap-body {
+  animation: god-cap-arrive var(--cap-text) var(--cap-text-delay) var(--cap-ease) both;
+}
+
+/* Slide the status behind the fixed dismiss target. Clip at the pane edge,
+ * including on desktop where the chat ends before the viewport does. */
+.god-cap-slot:has(> [data-god-caption="flag"]) {
+  clip-path: inset(-16px 0 -16px -16px);
+}
+.god-cap-slot > [data-god-caption="flag"]:not([data-still], [data-exiting]) .god-cap-body {
+  animation: god-cap-flag-in var(--cap-flag) var(--cap-ease) both;
+}
+
+.god-cap-slot > [data-effect-caption][data-god-caption="folded"]:not([data-still], [data-crowded], [data-exiting]) {
+  animation: god-cap-fold var(--cap-fold) var(--cap-fold-ease) both;
+}
+
+/* Smooth exit animations on dismiss, Escape or right-swipe. */
+.god-cap-slot > [data-effect-caption][data-exiting] {
+  pointer-events: none;
+}
+
+.god-cap-slot > [data-effect-caption][data-god-caption="card"][data-exiting]:not([data-still]),
+.god-cap-slot > [data-effect-caption][data-god-caption="details"][data-exiting]:not([data-still]) {
+  animation: god-cap-card-out var(--cap-exit) ease-in forwards;
+}
+
+.god-cap-slot > [data-effect-caption][data-god-caption="flag"][data-exiting]:not([data-still]) {
+  animation: god-cap-flag-out var(--cap-exit) ease-in forwards;
+}
+
+.god-cap-slot > [data-effect-caption][data-god-caption="folded"][data-exiting]:not([data-still]) {
+  animation: god-cap-fold-out var(--cap-exit) ease-in forwards;
+}
+
+.god-cap-slot > [data-effect-caption][data-swiping="true"] {
   transition: none !important;
+  animation: none !important;
 }
 
-@keyframes god-cap-settle {
+@keyframes god-cap-land {
+  0% {
+    opacity: 0;
+    transform: translateY(-24px) scale(0.94);
+  }
+  62% {
+    opacity: 1;
+    transform: translateY(2px) scale(1.01);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes god-cap-hop {
+  0% { transform: translateY(6px); }
+  30% { transform: translateY(-5px); }
+  55% { transform: translateY(1px); }
+  80% { transform: translateY(-1px); }
+  100% { transform: none; }
+}
+
+@keyframes god-cap-spark {
+  0% {
+    opacity: 0;
+    transform: translate(0, 0);
+  }
+  20% { opacity: 1; }
+  100% {
+    opacity: 0;
+    transform: translate(var(--dir, -9px), -16px);
+  }
+}
+
+@keyframes god-cap-arrive {
   from {
     opacity: 0;
-    transform: translateY(-4px);
+    transform: translateX(-8px);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: none;
   }
 }
 
 @keyframes god-cap-flag-in {
-  from {
-    opacity: 0;
-    transform: translateX(24px);
-  }
-  to {
+  0% {
     opacity: 1;
-    transform: translateX(0);
+    transform: translateX(calc((100% + var(--tap)) * 1.05));
+  }
+  65% {
+    opacity: 1;
+    transform: translateX(calc((100% + var(--tap)) * -.05));
+  }
+  100% {
+    opacity: 1;
+    transform: none;
   }
 }
 
 @keyframes god-cap-fold {
   from { transform: var(--god-cap-from, none); }
   to { transform: none; }
+}
+
+@keyframes god-cap-card-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-16px) scale(0.96);
+  }
+}
+
+@keyframes god-cap-flag-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateX(115%);
+  }
+}
+
+@keyframes god-cap-fold-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -187,10 +386,10 @@
   appearance: none;
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-3);
   min-width: var(--tap);
   min-height: var(--tap);
-  padding: var(--space-1) var(--space-2);
+  padding: var(--space-2) 0 var(--space-2) var(--space-3);
   border: 0;
   background: transparent;
   color: var(--text);
@@ -219,7 +418,10 @@
 }
 
 .god-cap-portrait {
+  position: relative;
   flex: none;
+  width: 46px;
+  height: 46px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -235,19 +437,19 @@
 .god-cap-meta {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: var(--space-1);
   min-width: 0;
 }
 
-[data-god-caption="folded"] .god-cap-meta,
-[data-god-caption="flag"] .god-cap-meta {
-  flex-wrap: nowrap;
-  gap: var(--space-1);
-}
-
 [data-god-caption="folded"] .god-cap-meta {
   gap: var(--space-half);
+  color: var(--accent);
+  font: 700 var(--size-1)/1.1 var(--font-body);
+}
+
+[data-god-caption="flag"] .god-cap-meta {
+  gap: var(--space-2);
 }
 
 .god-cap-state-icon {
@@ -267,37 +469,70 @@
 }
 
 .god-cap-slot > [data-effect-caption][data-god-caption="flag"] .god-cap-toggle {
-  gap: var(--space-1);
-  padding: 0 var(--space-2);
+  padding: 0;
+  overflow: visible;
+  background: transparent;
+}
+[data-god-caption="flag"] .god-cap-body {
+  align-self: stretch;
+  align-content: center;
+  padding: 0 var(--space-2) 0 var(--space-3);
+  border-block: 1px solid var(--accent-border);
+  border-inline-start: 3px solid var(--accent);
+  border-radius: 3px 0 0 3px;
+  box-shadow: 8px 0 var(--accent-soft);
+  background: var(--accent-soft);
 }
 
+/* Natural headline styling — no generic pill prefix box. */
 .god-cap-slot > [data-effect-caption] [data-effect-state] {
-  display: inline-block;
+  display: block;
+  min-width: 0;
   margin-inline-end: 0;
-  max-width: 100%;
-  padding: var(--space-hair) var(--space-2);
-  border: 1px solid var(--accent-border);
-  border-radius: var(--round);
-  background: var(--accent-soft);
-  color: var(--accent);
-  font: 700 var(--size-2)/1.25 var(--font-head);
-  letter-spacing: 0.02em;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font: 700 var(--size-4)/1.25 var(--font-head);
+  letter-spacing: -0.015em;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-/* Remove badge overhead in the narrow folded header so short states stay legible. */
+.god-cap-slot > [data-effect-caption][data-god-caption="details"] [data-effect-state] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--accent);
+}
+
+/* Keep the complete system-font line inside the status overflow clip.
+ * At 12px this leaves 18px beside the 19.2px workspace line in a 44px tap. */
 .god-cap-slot > [data-effect-caption][data-god-caption="folded"] [data-effect-state] {
+  display: inline-block;
+  /* The header switches to icon + number on overflow. Let glyphs use the
+   * space inside the button instead of clipping them to the short line box. */
+  overflow: visible;
   padding: 0;
   border: 0;
   border-radius: 0;
   background: transparent;
+  color: var(--accent);
+  font: 700 var(--size-1)/1.5 var(--font-body);
+  letter-spacing: 0;
+}
+
+.god-cap-sep {
+  flex: none;
+  color: var(--accent);
+  font: 700 var(--size-1)/1.5 var(--font-body);
 }
 
 /* When full folded text still cannot fit, show the state icon + quest number
  * while keeping the full state wording accessible to screen readers. */
-.god-cap-slot > [data-effect-caption][data-god-caption="folded"][data-compact] [data-effect-state] {
+.god-cap-slot > [data-effect-caption][data-god-caption="folded"][data-compact] [data-effect-state],
+.god-cap-slot > [data-effect-caption][data-god-caption="folded"][data-compact] .god-cap-sep {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -312,14 +547,22 @@
 .god-cap-num {
   flex: none;
   font: 700 var(--size-2)/1.25 var(--mono);
-  color: var(--text);
+  color: var(--accent);
   font-variant-numeric: tabular-nums;
+}
+
+[data-god-caption="folded"] .god-cap-num {
+  font: 700 var(--size-1)/1.5 var(--font-body);
+}
+
+[data-god-caption="flag"] .god-cap-num {
+  font: 750 var(--size-3)/1.2 var(--font-body);
 }
 
 .god-cap-title {
   min-width: 0;
-  font: 600 var(--size-2)/1.3 var(--font-body);
-  color: var(--text);
+  font: 400 var(--size-2)/1.3 var(--font-body);
+  color: var(--text-2);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -328,12 +571,13 @@
 [data-god-caption="details"] .god-cap-title {
   white-space: normal;
   overflow-wrap: anywhere;
-  font-size: var(--size-3);
+  font: 600 var(--size-2)/1.35 var(--font-body);
+  color: var(--text);
 }
 
 .god-cap-text {
   min-width: 0;
-  font: 400 var(--size-2)/1.4 var(--font-body);
+  font: 400 var(--size-2)/1.45 var(--font-body);
   color: var(--text-2);
   white-space: normal;
   overflow-wrap: anywhere;
@@ -349,21 +593,40 @@
   min-height: var(--tap);
   padding: 0;
   border: 0;
-  border-inline-start: 1px solid var(--seam);
+  border-inline-start: 1px solid transparent;
   background: transparent;
   color: var(--silver);
   cursor: pointer;
   flex: none;
   box-sizing: border-box;
+}
+
+.god-cap-dismiss > * {
   transition: transform var(--move-fast);
 }
 
+/* Keep native card and details dismiss buttons >= 44px through the 0.94 entry scale. */
+.god-cap-slot > [data-effect-caption]:is([data-god-caption="card"], [data-god-caption="details"]):not([data-god-header]) .god-cap-dismiss {
+  min-width: calc(var(--tap) + var(--space-1));
+}
+
+[data-god-caption="flag"] .god-cap-dismiss {
+  position: relative;
+  z-index: 1;
+  width: var(--tap);
+  background: var(--accent-soft);
+  border-block: 1px solid var(--accent-border);
+  border-inline-start-color: var(--accent-border);
+}
+
+[data-god-caption="flag"] .god-cap-dismiss:hover,
+[data-god-caption="flag"] .god-cap-toggle:hover .god-cap-body,
 .god-cap-dismiss:hover {
   background: var(--raise);
   color: var(--text);
 }
 
-.god-cap-dismiss:active {
+.god-cap-dismiss:active > * {
   transform: scale(0.95);
 }
 
@@ -372,12 +635,15 @@
   outline-offset: -2px;
 }
 
-/* Thin countdown bar synchronized strictly to elapsedMs (transform only). */
+/* Thin 2px draining line synchronized strictly to elapsedMs (transform only). */
 .god-cap-countdown-track {
-  grid-column: 1 / -1;
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
   height: 2px;
   width: 100%;
-  background: var(--seam);
+  background: transparent;
   overflow: hidden;
   pointer-events: none;
 }

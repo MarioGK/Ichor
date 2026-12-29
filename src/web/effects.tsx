@@ -6,7 +6,7 @@ import { feel, feelStats, resetFeelStats, vibrate, vibrateMoment } from "./effec
 import { met, metMoment } from "./effects/met.ts"
 import { prefs, reducedMotion, savePrefs, subscribePrefs } from "./effects/prefs.ts"
 import { soundEligible, audioState, noteUserGesture, playMomentSound, playMoveSound, playPreviewSound, renderOfflineMoveSound, renderOfflineSound, resetAudioCounters } from "./effects/sound-lazy.ts"
-import { captionMoment, mountCaptions, queueGodCaption } from "./effects/caption-queue.ts"
+import { captionMoment, chatSceneAllowed, mountCaptions, queueGodCaption } from "./effects/caption-queue.ts"
 import { captureChatDeparture } from "./effects/impact-departure.ts"
 import { parseRoute } from "./routes.ts"
 import { where } from "./where.ts"
@@ -113,7 +113,7 @@ const replay = createReplay(m => {
     const discarded = replayDelivery(m)
     pendingDeliveries = pendingDeliveries.filter(item => item !== discarded)
   }
-  return result
+  return result && { ...result, missed }
 })
 
 function remember(m: MomentDetail, missed = !foreground()) {
@@ -183,6 +183,8 @@ export function triggerMoment(m: MomentDetail) {
 
 type PendingDelivery = {
   lookupUntil?: number
+  leaderId?: string
+  leaderName?: string
   impact?: MomentDetail["impact"]
   offRoute?: boolean
   staged?: boolean
@@ -207,6 +209,7 @@ function queueDelivery(d: PendingDelivery, missed = !foreground()) {
   d.staged = false
   d.replaying = d.silent = d.past = true
   remember({ name: "delivered", reaction: "delivery", delivery: true, questId: d.id, questIds: [d.id],
+    leaderId: d.leaderId, leaderName: d.leaderName,
     impact: d.impact, project: d.project, questN: d.n, questTitle: d.title, ended: d.ended, report: d.report,
     ...(d.stateLabel ? { stateLabel: d.stateLabel } : {}), count: 1 }, missed)
 }
@@ -307,6 +310,8 @@ function flushDeliveries() {
     reaction: "delivery",
     questId: primary.id,
     impact: list.length === 1 ? primary.impact : undefined,
+    leaderId: primary.leaderId,
+    leaderName: primary.leaderName,
     project: primary.project,
     questIds: list.map(d => d.id),
     silent: list.some(d => d.silent),
@@ -328,7 +333,7 @@ function flushDeliveries() {
   if (reducedMotion() && !detail.reaction) {
     presented(detail.questIds!)
     for (const _ of list) metMoment("delivered", "off")
-    if (!captionMoment(detail)) announceQuiet(wordsFor(detail))
+    if (!captionMoment(detail) && chatSceneAllowed(detail)) announceQuiet(wordsFor(detail))
     return
   }
   triggerMoment(detail)
@@ -394,7 +399,8 @@ onMoment((m: MomentDetail) => {
     if (bloomedIds.has(id)) return
     if (typeof m.ended === "number" && m.ended <= cutoff) return
     if (!foreground() && !away) pauseEffects()
-    const d = addPending({ id, impact: m.impact, project: m.project, n: m.questN, title: m.questTitle, ended: m.ended, report: !!m.report,
+    const d = addPending({ id, leaderId: m.leaderId, leaderName: m.leaderName, impact: m.impact,
+      project: m.project, n: m.questN, title: m.questTitle, ended: m.ended, report: !!m.report,
       ...(m.stateLabel ? { stateLabel: m.stateLabel } : {}) })
     if (d && (!foreground() || replay.pending())) {
       queueDelivery(d)

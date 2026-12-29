@@ -1,16 +1,24 @@
 import type { CaptionPhase } from "./caption-clock.ts"
+import type { MomentDetail } from "./types.ts"
 
-export type GodCaption = CaptionPhase & {
+export type GodCaptionFacts = {
   project: string
-  questId: string
+  questId?: string
   questN?: number
   title: string
   leaderId?: string
+  leaderName?: string
+  level?: number
+  decision?: MomentDetail["decision"]
+  report?: boolean
+  confirmedLive?: boolean
   state: string
   text: string
   occurrence?: number
   moment: string
 }
+
+export type GodCaption = CaptionPhase & GodCaptionFacts
 
 type Listener = (value: GodCaption | null) => void
 type Controls = {

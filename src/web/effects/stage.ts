@@ -1,6 +1,6 @@
 /** Loaded with the first moment, see effects.tsx. Stage lifecycle, queue scheduler, card-render retry, masking, reduced motion, and strict cleanup. */
 import { authorizedReaction, cancelReactions, keepArrival, keepMilestone, paintReaction, playingReaction, reactionCard, reactOnNotice, supersede } from "./reaction-route.ts"
-import { captionMoment } from "./caption-queue.ts"
+import { captionMoment, chatSceneAllowed, queueGodCaption } from "./caption-queue.ts"
 import { readGlide } from "../game/glide.ts"
 import { boardImpact } from "./impact-board.ts"
 import { localImpact } from "./impact-local.ts"
@@ -111,7 +111,7 @@ class Stage implements StageView {
     this.light = false
     this.stands = reduced
     this.power = POWER[prefs().strength]
-    this.showWords = reduced || MOMENT_INFO[detail.name].alwaysStatus
+    this.showWords = !detail.captionQueued && (reduced || MOMENT_INFO[detail.name].alwaysStatus)
 
     this.box = document.createElement("div")
     this.box.className = "effect-scene"
@@ -755,7 +755,7 @@ function launch(detail: MomentDetail, place: Place | null, replay = false): bool
 
   if (!visual) {
     // Strength "none": no picture, no canvas, sound still plays if on, and status words still announce if required.
-    if (reduced || MOMENT_INFO[detail.name].alwaysStatus) {
+    if (!detail.captionQueued && (reduced || MOMENT_INFO[detail.name].alwaysStatus)) {
       announceQuiet(wordsFor(detail))
     }
     recordStart(detail, reduced, p.sound)
@@ -866,10 +866,17 @@ function compact(d: MomentDetail, replay: boolean, target?: HTMLElement) {
 
 function present(d: MomentDetail, replay: boolean, last = replay): boolean {
   const local = d.reaction && !d.sample
-  if (local && !authorizedReaction(d)) {
+  if (!chatSceneAllowed(d) || (local && !authorizedReaction(d))) {
     if (!replay) finishCurrent(d)
     return true
   }
+  // Replay and scenes queued before chat mounted can miss the early handoff.
+  // Mark the individual occurrences too, so a lookup retry cannot enqueue them again.
+  const events = originals.get(d) ?? [d]
+  for (const event of events) {
+    if (!event.captionQueued && queueGodCaption(event).captionQueued) event.captionQueued = true
+  }
+  if (events.some(event => event.captionQueued)) d.captionQueued = true
   if (!POWER[prefs().strength]) {
     if (!d.captionOnly) return launch(d, null, replay)
     if (!replay) finishCurrent(d)
@@ -1079,6 +1086,7 @@ function presentInbox(detail: MomentDetail) {
 }
 
 function presentCaptionOnly(detail: MomentDetail) {
+  if (detail.captionQueued || !chatSceneAllowed(detail)) return true
   if (detail.project) {
     const route = parseRoute(where())
     if (route.at === "w" && route.id !== detail.project) return true

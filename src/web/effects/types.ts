@@ -80,6 +80,8 @@ export type MomentDetail = {
   sample?: HTMLElement
   /** This moment has already sounded or missed its chance to play. */
   silent?: boolean
+  /** A foreground arrival buffered behind replay is silent but still deserves its own caption. */
+  missed?: boolean
   /** True when this is a real delivery (eligible for the one-time sound offer and feast update). */
   delivery?: boolean
   /** Foreground deliveries earn a receipt only once the stage starts. */

@@ -67,6 +67,7 @@ for (const width of [360, 390, 1440]) {
         features: [{ name: "prefers-reduced-motion", value: reduce ? "reduce" : "no-preference" }],
       })
       await motion(false)
+      await page.cdp("Page.bringToFront")
       await page.cdp("Page.addScriptToEvaluateOnNewDocument", { source: `
         window.received = []
         window.WebSocket = class extends WebSocket {
@@ -142,8 +143,10 @@ for (const width of [360, 390, 1440]) {
             cap.querySelector("[data-god-caption-dismiss]").click()
             return false
           }
-          return cap.dataset.quest === "q${n}" && cap.querySelector("[data-effect-state]").textContent === "Delivered"
+          const state = cap.dataset.godCaption === "folded" ? "Delivered" : "#${n} delivered"
+          return cap.dataset.quest === "q${n}" && cap.querySelector("[data-effect-state]").textContent === state
         })()`, { label: "named delivery caption for q" + n })
+        assert.equal(await page.eval('document.querySelectorAll(".effect-words").length'), 0)
         await page.eval('document.querySelector("[data-god-caption-dismiss]").click()')
       }
       await page.waitFor(idle)
