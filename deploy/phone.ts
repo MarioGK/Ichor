@@ -1368,10 +1368,10 @@ export class WebKitBrowser {
         // WPE can acknowledge a height-only change while retaining the old
         // visual viewport. Recompute it at the requested height in a fluid
         // layout, then restore mobile emulation before auditing any controls.
-        // With the folder editor focused, force reflow on both keyboard
-        // transitions. The 100dvh shell can lag even after innerHeight changes.
+        // While editing, force reflow on both keyboard transitions. WPE
+        // can resize innerHeight while retaining the old root clientHeight.
         if (previous?.width === width && previous.height !== height &&
-            await evalFn(`document.activeElement?.matches(".folder-editor textarea") ||
+            await evalFn(`document.activeElement?.matches(".folder-editor textarea, .gchat textarea") ||
               (!!document.querySelector(".sr-panel") && Math.round(visualViewport.height) !== ${height})`)) {
           const dimensions = (w: number) => `innerWidth === ${w} && innerHeight === ${height} &&
             Math.round(visualViewport.width) === ${w} && Math.round(visualViewport.height) === ${height}`
