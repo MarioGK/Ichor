@@ -181,4 +181,45 @@ try {
   console.log("Standalone native check after replacement", launches)
   if (launches.length || queued.has(rental.id)) stale.push("standalone")
   assert.deepEqual(stale, [], "a queued build used a stale workshop or held it until timeout")
+
+  // An invalid queued entry must leave even if it is behind another compiler
+  // and an unrelated active check still owns the worker's only slot.
+  const on = save("server", { ...rental, id: "full", rented: undefined, load: { ...rental.load!, freeGb: 6 } })
+  const release = Promise.withResolvers<void>(), order: string[] = []
+  timing.slots = 1
+  timing.shopWaitMs = 10_000
+  let current = true
+  byAgent.run = async (_server, _script, env) => {
+    if (env.COMMIT) return { ok: true, out: `@commit-sha ${env.COMMIT}\n@commit-tree ${base}\n@prep-ok\n`, err: "" }
+    order.push(env.CHECKOUT![0]!)
+    await release.promise
+    return { ok: true, err: "", out: `@commit ${env.CHECKOUT}\n@tree ${base}\n@code 0\n@late 0\n@ms 80\n@size 0\n@all \n@proof-done\n` }
+  }
+  const other = save("project", { ...p, id: "other" })
+  const check = (label: string) => prove(label === "e" ? other : p, { on, commit: label.repeat(40), noRetry: true,
+    wants: [{ run: "dotnet build " + label }], guard: label === "c" ? { current: () => current } : undefined })
+  const first = check("a")
+  await until(() => order.length === 1)
+  const second = check("b")
+  await until(() => queued.get(on.id) === 1)
+  const canceled = check("c")
+  await until(() => queued.get(on.id) === 2)
+  const third = check("d")
+  await until(() => queued.get(on.id) === 3)
+  const archived = check("e")
+  await until(() => queued.get(on.id) === 4)
+  const start = performance.now()
+  current = false
+  save("project", { ...other, archived: now })
+  const invalid = Promise.all([canceled, archived])
+  const early = await Promise.race([invalid, Bun.sleep(3_500)])
+  const depth = queued.get(on.id)
+  console.log("Full worker, canceled middle and archived last", Math.round(performance.now() - start), "ms", depth, "waiting", order)
+  release.resolve()
+  const kept = await Promise.all([first, second, third])
+  assert((await invalid).every(r => "wait" in r))
+  assert(kept.every(r => "proofs" in r && r.proofs[0]?.state === "ok"))
+  assert.deepEqual(order, ["a", "b", "d"])
+  assert.equal(queued.size, 0)
+  assert(early && depth === 2, "stale check held until the unrelated compiler finished")
 } finally { Date.now = clock; rmSync(home, { recursive: true, force: true }) }

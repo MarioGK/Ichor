@@ -146,9 +146,13 @@ let looking: ReturnType<typeof setInterval> | undefined
 function lookForRoom() {
   looking ??= setInterval(() => {
     for (const [id, slot] of serverSlots) {
+      if (!slot.queue.length) continue
+      slot.queue.dropStale()
+      syncQueue(id, slot)
+      if (!slot.queue.length) continue
       const s = get("server", id)
       if (slot.active < perServer(id)) drainServerSlot(id, slot)
-      else if (slot.queue.length && !(slot.compiling.size > 0 && isSmallRented(s)) && roomForMore(s, slot.active)) startQueued(id, slot)
+      else if (!(slot.compiling.size > 0 && isSmallRented(s)) && roomForMore(s, slot.active)) startQueued(id, slot)
     }
   }, 2_000)
 }
@@ -227,15 +231,17 @@ async function withServerSlot(id: string, fn: (hold?: CompilerHold) => Promise<R
   } else {
     const admitted = await new Promise<boolean>(resolve => {
       let timeout: ReturnType<typeof setTimeout> | undefined
-      const cancel = slot.queue.push(reservation => {
+      const finish = (admitted: boolean, reservation?: BuildAdmission) => {
         if (timeout) clearTimeout(timeout)
         hold = reservation
-        resolve(true)
-      }, reserve)
+        resolve(admitted)
+      }
+      const cancel = slot.queue.push(reservation => finish(true, reservation), reserve,
+        wait && { current: wait.current, cancel: () => finish(false) })
       if (reserve) timeout = setTimeout(() => {
         if (!cancel()) return
         drainServerSlot(id, slot)
-        resolve(false)
+        finish(false)
       }, timing.shopWaitMs)
       drainServerSlot(id, slot)
       if (slot.queue.length) lookForRoom()
