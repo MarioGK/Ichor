@@ -1,14 +1,11 @@
-/** The worker shell applies its .NET budget without expanding a proof command.
- * A previous Ichor process may still hold the startup script's fixed port. */
+/** The worker shell applies its .NET budget without expanding a proof command
+ * and defers a duplicate compile of the same candidate revision across restarts. */
 import assert from "node:assert/strict"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { buildBudget, buildScope, plannedBuild, startupLock } from "../../src/proof-build.ts"
 
-const host = ".agents/skills/bryta-debugging/scripts/host-startup.sh"
-assert.equal(plannedBuild(host), "bryta-startup")
-assert.equal(plannedBuild("dotnet build && " + host), "bryta-startup")
 for (const command of ["dotnet build", "env CI=1 dotnet run", "bash -c 'dotnet test'", "/usr/bin/dotnet publish"]) {
   assert.equal(plannedBuild(command), "dotnet")
 }
@@ -37,35 +34,29 @@ props=()
 while [ "$#" -gt 0 ] && [ "$1" = -p ]; do props+=("$2"); shift 2; done
 export ACTUAL="\${props[*]-none}"
 exec "$@"`, { mode: 0o755 })
-  const env = { PATH: dir + ":" + process.env.PATH!, shop: dir, ICHOR_BRYTA_STARTUP: "1" }
+  const env = { PATH: dir + ":" + process.env.PATH!, shop: dir }
   const shell = (script: string, more: Record<string, string> = {}) => {
     const result = Bun.spawnSync(["bash", "-c", "set -eu\n" + script], { env: { ...env, ...more } })
     assert.equal(result.exitCode, 0, result.stderr.toString())
     return result.stdout.toString().trim()
   }
   const report = buildScope + `
-"\${scope[@]}" bash -c 'p=table:hash; printf "%s %s %s %s %s" "\${ACTUAL:-none}" "\${DOTNET_PROCESSOR_COUNT:-0}" "\${BRYTA_CPUS:-0}" "\${MSBUILDDISABLENODEREUSE:-0}" "\${p#*:}"'`
+"\${scope[@]}" bash -c 'p=table:hash; printf "%s %s %s %s" "\${ACTUAL:-none}" "\${DOTNET_PROCESSOR_COUNT:-0}" "\${MSBUILDDISABLENODEREUSE:-0}" "\${p#*:}"'`
   const hot = { ICHOR_BUILD_CPUS: "5" }
-  assert.equal(shell(report), "CPUWeight=100 0 0 0 hash")
-  assert.equal(shell(report, hot), "CPUWeight=100 CPUQuota=500% 5 5 1 hash")
-  assert.equal(shell(report, { ...hot, BRYTA_CPUS: "2" }), "CPUWeight=100 CPUQuota=200% 2 2 1 hash")
-  assert.equal(shell(report, { ...hot, DOTNET_PROCESSOR_COUNT: "3" }), "CPUWeight=100 CPUQuota=300% 3 3 1 hash")
-  assert.equal(shell(report, { ...hot, FAIL_SCOPE: "1" }), "none 5 5 1 hash")
-  assert.equal(shell(report, { ICHOR_BUILD_CPUS: "5;exit 9" }), "CPUWeight=100 0 0 0 hash")
+  assert.equal(shell(report), "CPUWeight=100 0 0 hash")
+  assert.equal(shell(report, hot), "CPUWeight=100 CPUQuota=500% 5 1 hash")
+  assert.equal(shell(report, { ...hot, DOTNET_PROCESSOR_COUNT: "3" }), "CPUWeight=100 CPUQuota=300% 3 1 hash")
+  assert.equal(shell(report, { ...hot, FAIL_SCOPE: "1" }), "none 5 1 hash")
+  assert.equal(shell(report, { ICHOR_BUILD_CPUS: "5;exit 9" }), "CPUWeight=100 0 0 hash")
   const attempt = startupLock + "\necho started"
-  const held = 'exec 8>"$shop/bryta-startup.lock"; flock -n 8\n'
-  // An earlier checkout closes its lock while the new one is waiting.
-  const handoff = held + '(sleep 0.3; flock -u 8) &\n'
-  assert.equal(shell(handoff + attempt), "started")
-  assert.equal(shell(held + attempt), "@busy")
-  assert.equal(shell(held + attempt, { ICHOR_BRYTA_STARTUP: "" }), "started")
-  assert.equal(shell(attempt), "started")
-  // The previous controller is gone, but its worker still has the file open.
-  const candidate = { root: dir, ICHOR_DOTNET_CANDIDATE: "a".repeat(64), ICHOR_BRYTA_STARTUP: "" }
+  // The previous controller is gone, but its worker still holds the candidate lock.
+  const candidate = { root: dir, ICHOR_DOTNET_CANDIDATE: "a".repeat(64) }
   const prior = 'mkdir -p "$root/done"; exec 8>"$root/done/dotnet-' + candidate.ICHOR_DOTNET_CANDIDATE + '.lock"; flock -n 8\n'
+  const handoff = prior + '(sleep 0.3; flock -u 8) &\n'
+  assert.equal(shell(handoff + attempt, candidate), "started")
   assert.equal(shell(prior + attempt, candidate), "@busy")
   assert.equal(shell(prior + attempt, { ...candidate, ICHOR_DOTNET_CANDIDATE: "b".repeat(64) }), "started")
   assert.equal(shell(attempt, candidate), "started")
   console.log("A surviving .NET checkout deferred its own candidate, allowed another revision and released the lock.")
-  console.log("Verified build detection, explicit CPU ceilings, literal shell arguments, fallback, fixed-port lock and release.")
+  console.log("Verified build detection, explicit CPU ceilings, literal shell arguments, fallback and candidate lock handoff.")
 } finally { rmSync(dir, { recursive: true, force: true }) }

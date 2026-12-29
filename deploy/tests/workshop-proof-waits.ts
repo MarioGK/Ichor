@@ -26,7 +26,7 @@ try {
     rent_state: { at, day_usd: 0, month_usd: 0, halted: true, why: "private billing note" } })
   const reasons = [
     ["pressure", PRESSURE_WAIT], ["pressure", PRESSURE_WAIT], ["output", evidenceWait.wait],
-    ...["startup", "candidate", "preempted", "job"].map(key => [key, busyProof("husk", "@busy-reason " + key).wait] as const),
+    ...["candidate", "preempted", "job"].map(key => [key, busyProof("husk", "@busy-reason " + key).wait] as const),
     ["job", "Server husk still ends its last job."],
   ] as const
   const items = reasons.map(([reason, why], i) => {

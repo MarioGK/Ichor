@@ -27,7 +27,7 @@ export function retryBuild(p: Project, q: Quest, previous: string, label: string
       start?.what !== "step" || start.step !== "test" || start.server !== previous || start.at < began.from) return
   if (!q.proofs?.some(pr => {
     const build = pr.state === "runs" && pr.what.run && plannedBuild(pr.what.run)
-    return build === "dotnet" || build === "bryta-startup"
+    return build === "dotnet"
   })) return
   for (const s of shopServers(p)) {
     const shop = spareWorkshop(p, s, label, true)

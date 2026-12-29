@@ -29,8 +29,8 @@ try {
     heardLoad("husk", raw)
   }
   const head = "a".repeat(40), tree = "b".repeat(40)
-  const build = "dotnet build Bryta.slnx -c Release"
-  const host = "bash .agents/skills/bryta-debugging/scripts/host-startup.sh"
+  const build = "dotnet build App.slnx -c Release"
+  const host = "dotnet test tests/App.Tests -c Release"
   const cheap = "git diff --check"
   let running = 0, peak = 0, cheapStarts = 0, builds = 0
   let gate = Promise.withResolvers<void>()

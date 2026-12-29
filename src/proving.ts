@@ -1,7 +1,7 @@
 /** Runs task and quest proofs on an own server in a fresh checkout, hides secrets, and keeps the real output. */
 import { createHash } from "node:crypto"
 import { cleanBuild } from "./compile-failure.ts"
-import { usesWarmDotnet, warmDotnetAcquire, warmDotnetCheckout } from "./bryta-build-cache.ts"
+import { usesWarmDotnet, warmDotnetAcquire, warmDotnetCheckout } from "./dotnet-build-cache.ts"
 import { workerMilliseconds } from "./worker-clock.ts"
 import type { NativeDispatch } from "./build-receipt.ts"
 import { buildReceiptMatches, followBuildReceipt, readBuildReceipt, sameWorker, type BuildAttempt } from "./build-receipt.ts"
@@ -10,7 +10,7 @@ import { agentWorkshop } from "./agent-workshop.ts"
 import { agentFailure, agentFinish, agentProof, agentSetup, agentWait, providerWait } from "./agent-proof.ts"
 import { sameGitObjectFormat } from "./git-object-format.ts"
 import { keep, read } from "./media.ts"
-import { journeyTools, usesJourney } from "./journey-tools.ts"
+import { browserTools } from "./browser-tools.ts"
 import { checksAll, parseTrialFilter, proveKey, readScenarioName, resolveBeforeFiles, type TrialCandidate } from "./proof-comparison.ts"
 import {
   canReuseCachedRun,
@@ -180,7 +180,6 @@ function reserveCompiler(id: string, slot: ServerSlot, build: Build, candidate?:
   if (headroom === undefined) return
   const started = Date.now(), { load } = server
   const active = Array.from(slot.compiling)
-  if (build === "bryta-startup" && active.some(h => h.build === build)) return
   if (candidate && active.some(h => h.candidate === candidate)) return
   const independent = build === "independent" && active.every(h => h.build === "independent")
   const budget = buildBudget(load, !!server.rented, independent)
@@ -884,7 +883,7 @@ set_if() { [ -n "\${!1:-}" ] || [ ! -e "$2" ] || keep+=("$1=$2"); }
 set_if MISE_DATA_DIR "$real/.local/share/mise"; set_if MISE_CONFIG_DIR "$real/.config/mise"; set_if MISE_CACHE_DIR "$real/.cache/mise"; set_if MISE_STATE_DIR "$real/.local/state/mise"
 set_if PLAYWRIGHT_BROWSERS_PATH "$real/.cache/ms-playwright"; set_if BUN_INSTALL_CACHE_DIR "$real/.bun/install/cache"; set_if npm_config_cache "$real/.npm"
 set_if NUGET_PACKAGES "$real/.nuget/packages"; set_if CARGO_HOME "$real/.cargo"; set_if RUSTUP_HOME "$real/.rustup"; set_if GOMODCACHE "$real/go/pkg/mod"
-${agent ? agentSetup : 'set_if GIT_CONFIG_GLOBAL "$real/.gitconfig"\n' + journeyTools}
+${agent ? agentSetup : 'set_if GIT_CONFIG_GLOBAL "$real/.gitconfig"\n' + browserTools}
 if [ -n "\${AFTER_CHECK:-}" ]; then
   [ "$head_sha" = "$CHECKOUT" ] && [ "$head_tree" = "$EXPECTED_TREE" ] || exit 1
   [ ! -e "$root/after/$PROOF_OF.cancel" ] || exit 1
@@ -1267,15 +1266,12 @@ async function executeRun(
   const build = spec.coverage ? "independent" : checkHead || !(server.load || get("server", server.id)) ? undefined
     : spec.comparisonBuild ?? plannedBuild(spec.cmd)
   const target = repoTarget(p, repo)
-  const candidate = build === "dotnet" || build === "bryta-startup"
+  const candidate = build === "dotnet"
     ? sha256(JSON.stringify([target.id, spec.checkout])) : undefined
   // A controller restart can lose the answer while the worker completes
   // and caches the run. Reading it needs no compiler, even under pressure.
   const request = spec.guard
   const release = candidate ? request?.dispatch?.(spec) : undefined
-  // Only the exact generated release scripts acquire the shared port at
-  // each host start. Unknown commands still hold it for the whole run.
-  const stagedStartup = !!release && build === "bryta-startup"
   const guard = candidate && (request || server.rented || get("project", p.id)) ? { ...request,
     current: () => (release ? release.active() : !request || request.current()) && assignedBuild(p, server),
   } : request
@@ -1337,8 +1333,6 @@ async function executeRun(
       if (!reply?.valid() || reply.lockOnly || (release && !release.source?.id) || !buildReceiptMatches(reply.receipt.out, spec)) continue
       const result = await parseAnswer(reply.on, p, spec, reply.receipt)
       if (!guard.current()) return { wait: WAIT_SHOP, cause: "room" }
-      if (release && "run" in result && result.run.last !== (spec.role === "before"
-          ? "Every check fails on the old code." : `Verified Bryta ${spec.checkout} on ${spec.comparisonMain}`)) continue
       if (reply.valid() && "run" in result && !result.failure && result.run.out &&
           (spec.role === "before" || result.run.code === 0) && canReuseCachedRun(result.run,
             { role: spec.role, tree: spec.tree, files: spec.fileManifest, expectedExit: spec.expectedExit })) return result
@@ -1359,12 +1353,10 @@ async function executeRun(
       MAIN_BRANCH: target.branch,
       ...(hold?.candidate && { ICHOR_BUILD_CPUS: String(hold.cpus), ICHOR_DOTNET_CANDIDATE: hold.candidate }),
       ...(candidate && spec.role === "now" && !spec.files.length && !spec.coverage && !spec.afterAttempt && usesWarmDotnet(spec.cmd) && { ICHOR_WARM_DOTNET: "1" }),
-      ...(build === "bryta-startup" && { ICHOR_BRYTA_STARTUP: stagedStartup ? "step" : "1" }),
       ...(spec.coverage && { COVERAGE: spec.coverage, EXPECTED_TREE: spec.tree, FILES: "", NODE_OPTIONS: "--max-old-space-size=4096" }),
       CHECKOUT: spec.checkout,
       NEW_COMMIT: spec.newCommit,
       CMD: proofShell(spec.cmd),
-      ...(usesJourney(target, spec.cmd) && { ICHOR_JOURNEY: "1" }),
       KEY: spec.key,
       LIMIT: String(spec.limitSec),
       EXPECT: String(spec.expectedExit ?? 0),
@@ -1385,7 +1377,7 @@ async function executeRun(
     if (spec.afterAttempt && (!r.ok || ("lost" in r && r.lost) || afterTree(r.out, spec.key, spec.checkout) !== spec.tree))
       return { wait: "Waiting for the worker's post-release result.", cause: "room" }
     return parseAnswer(server, p, spec, r)
-  }, job === "light", stagedStartup ? "dotnet" : build, candidate, guard)
+  }, job === "light", build, candidate, guard)
 }
 
 async function parseAnswer(server: Server, p: Project, spec: RunSpec, r: Awaited<ReturnType<typeof run>>): Promise<RunResult> {

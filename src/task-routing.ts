@@ -34,7 +34,6 @@ export function routeTask(p: Project, t: Partial<Task> & Preference, q: Partial<
 
   const eligible = (model: string) => all("server").some(s => s.on && s.load?.online !== false && takes(p, s)
     && (!s.rented || (s.rented.state === "awake" && !s.rented.drain)) && supportsTask(s, model))
-  const prefer = /^(ichor|bryta)$/i.test(p.name.trim()) || /^(ichor|bryta)$/i.test(p.id)
   const id = t.rule?.id
   const named = !q.small && t.role !== "repair" && id && id !== "everyday" ? rules.find(r => r.id === id) : undefined
   const allowed = allow(p, "party", named?.model)
@@ -50,11 +49,12 @@ export function routeTask(p: Project, t: Partial<Task> & Preference, q: Partial<
   const instead = q.instead?.party ?? t.limitAlternative
   const adaptive = !q.small && !own && !id && !instead && p.fallback === "auto"
   const choice = adaptive ? automaticParty(p, task, routine, pool) : undefined
-  const proxy = !adaptive && prefer && !own && !id && !savedFlash && routine(FLASH_ANGEL) ? allow(p, "party", FLASH_ANGEL) : undefined
+  const proxy = !adaptive && !own && !id && !savedFlash && routine(FLASH_ANGEL) ? allow(p, "party", FLASH_ANGEL) : undefined
   const selected = own || everyday || planned || choice?.model || (proxy && eligible(proxy) ? proxy : undefined)
   let wanted = selected || p.models.party
   const routineFlash = isFlash(wanted) && routine(wanted)
-  if (prefer && !selected && savedFlash && !small && !routineFlash) {
+  const guardFlash = (p.teach?.length ?? 0) > 0 || allowedFor(p, "party").some(m => !deepSeek(m))
+  if (guardFlash && !selected && savedFlash && !small && !routineFlash) {
     const suitable = allowedFor(p, "party").find(m => !deepSeek(m) && eligible(m))
     if (!suitable) return { wait: "Choose an available Party model that supports this task.", owner: true, cause: "owner" }
     wanted = suitable

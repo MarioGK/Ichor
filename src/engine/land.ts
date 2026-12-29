@@ -15,7 +15,7 @@ import { cleanQuest, due } from "../cleanup.ts"
 import { git } from "../git.ts"
 import { needsIchorTypecheck, validIchorTypecheck } from "../ichor-typecheck.ts"
 import { validAdminCoverage } from "../merged-checks.ts"
-import { needsNativeRelease, noReleaseResult } from "../release-checks.ts"
+import { plannedBuild } from "../proof-build.ts"
 import { projectReposDigest, taskRepo } from "../repos.ts"
 import { recordPlan } from "../home.ts"
 import { delivered, rested } from "../leaders.ts"
@@ -33,7 +33,14 @@ import type { Project, Proof, Quest, Run } from "../types.ts"
 import { reportRequesters } from "./requesters.ts"
 import { reviewDecision, reviewProblem, scoutsOnly } from "../review-only.ts"
 import { wakeEngine } from "../hear.ts"
-import { TOGETHER_MOST, testing, landWaits, joinAll, proveAll, requiredRelease, testFailed, suspectsOf, wakeShopWaiters } from "./together.ts"
+import { TOGETHER_MOST, testing, landWaits, joinAll, proveAll, testFailed, suspectsOf, wakeShopWaiters } from "./together.ts"
+
+const hasCompiledBuild = (ready: readonly Kept[]) => ready.some(q =>
+  collectQuestProofs(tasksOf(q), q.proofs, q.scope).runWants.some(w => w.run && plannedBuild(w.run) === "dotnet"))
+const releaseLimit = (ready: readonly Kept[]) => hasCompiledBuild(ready) ? Math.min(TOGETHER_MOST, 3) : TOGETHER_MOST
+const hasIncompleteProof = (proofs: readonly Proof[] | undefined, j: Joined) =>
+  !!proofs?.some(pr => pr.what.run && (pr.state === "bad" || pr.state === "runs" || pr.now?.late ||
+    (pr.state === "ok" && pr.now && (pr.now.commit !== j.head || pr.now.tree !== j.tree))))
 import { RELEASE, type Kept, type KeptTask, message, clean, tasksOf, branchOf, fresh } from "./kept.ts"
 import { builtFrom, reportOf, deliveryMessage, about, stuck, numbers } from "./say.ts"
 import { writeQuest, move, stepEvent, closeWait, times } from "./record.ts"
@@ -150,8 +157,7 @@ async function landMultiRepoQuest(p: Project, q: Kept) {
     collectQuestProofs(tasks.filter(t => taskRepo(p, t).primary), cur.proofs, cur.scope).runWants)
   const covered = (cur: Kept, { repo, joined }: typeof unpushed[number]) => {
     const proofs = cur.proofs?.filter(pr => pr.repo ? pr.repo === repo.id : repo.primary)
-    const native = requiredRelease(p, [cur], repo)
-    return !noReleaseResult(proofs, joined) && (!native || native.valid(proofs, joined)) &&
+    return !hasIncompleteProof(proofs, joined) &&
       (!repo.primary || !needsIchorTypecheck(p) || primaryCoverage(cur, joined))
   }
   const collected: { repo: typeof touched[number]; proofs: Proof[] }[] = []
@@ -166,7 +172,7 @@ async function landMultiRepoQuest(p: Project, q: Kept) {
     if (!alreadyChecked) {
       const repoTasks = tasks.filter(t => (t.repo ?? touched[0]!.id) === item.repo.id || (item.repo.primary && !t.repo))
       const planned = collectQuestProofs(repoTasks, cur.proofs, cur.scope).runWants.length > 0
-      if (ichor || needsNativeRelease(item.repo) || item.joined.starts || planned) {
+      if (ichor || item.joined.starts || planned) {
         const shop = takeReleaseShop(p, `Going live: Q${q.n} (${item.repo.name})`)
         if (!shop) { wait(fresh(q), shopWait(p)); return }
         landWaits.delete(p.id)
@@ -245,8 +251,7 @@ export async function land(p: Project, scheduled = false): Promise<boolean> {
   const ready = (all("quest") as Kept[]).filter(q => q.project === p.id && q.state === "pushing" && !q.reviewOnly && !!q.commit)
   if (!ready.length) { landWaits.delete(p.id); return true }
   const multi = (q: Kept) => isMultiRepoQuest(p, tasksOf(q), q)
-  const limit = needsNativeRelease(p) ? Math.min(TOGETHER_MOST, 3) : TOGETHER_MOST
-  const group = releaseGroup(ready, multi, limit)
+  const group = releaseGroup(ready, multi, releaseLimit(ready))
   if (!group.length) { landWaits.delete(p.id); return true }
   const turns = releaseAttempts(ready, group)
   for (const [i, q] of group.entries()) move(q, { releaseTurn: turns[i] })
@@ -281,7 +286,6 @@ export async function land(p: Project, scheduled = false): Promise<boolean> {
 
 async function landGroup(p: Project, group: Kept[]) {
   const ichor = needsIchorTypecheck(p)
-  const native = needsNativeRelease(p)
   // A different passenger or a replacement tip invalidates the candidate, even when the count is unchanged.
   const train = (q: Kept) => JSON.stringify(riding(q).map(o => [o.id, o.commit, o.passed, o.tip]))
   const trains = new Map(group.map(q => [q.id, train(q)]))
@@ -290,7 +294,7 @@ async function landGroup(p: Project, group: Kept[]) {
     return !!project && !project.archived && project.branch === p.branch && project.url === p.url && project.live === p.live &&
       now?.state === "pushing" && (!now.wait?.owner || (!!q.wait?.owner && now.wait.n === q.wait.n && now.wait.key === q.wait.key)) &&
       now.reviewTask === q.reviewTask && !now.reviewOnly && now.commit === q.commit && now.tip === q.tip && now.passed === q.passed && now.base === q.base &&
-      (!(ichor || native) || train(now) === trains.get(q.id))
+      (!ichor || train(now) === trains.get(q.id))
   }
   async function reconcile(members: Kept[], joined?: Joined, released?: number[]) {
     const ranges = new Map<string, { commit: string; base?: string; members: { q: Kept; tip: string }[] }>()
@@ -329,8 +333,7 @@ async function landGroup(p: Project, group: Kept[]) {
   const inside = group.filter(q => j.in.includes(q.n))
   if (!inside.length || !inside.every(same)) return
   const checked = (q: Kept) => q.tested?.tree === j.tree && q.tested.commit === j.head && q.tested.base === j.main &&
-    !noReleaseResult(q.proofs, j) && (!native || (q.tested.with.length === inside.length &&
-      inside.every(o => q.tested!.with.includes(o.n)) && requiredRelease(p, inside)?.valid(q.proofs, j))) &&
+    !hasIncompleteProof(q.proofs, j) &&
     (!ichor || (validIchorTypecheck(q.proofs, j.head, j.tree) && validAdminCoverage(q.proofs, j,
       collectQuestProofs(tasksOf(q), q.proofs, q.scope).runWants)))
   if (!inside.every(checked) && !(await testLanding(p, inside, j, same))) return
@@ -377,10 +380,9 @@ export async function testLanding(p: Project, group: Kept[], j: Joined, same: (q
   const extra = merged && (j.checks?.length || p.after?.run)
   const planned = group.some(q => collectQuestProofs(tasksOf(q), q.proofs, q.scope).runWants.length)
   const ichor = needsIchorTypecheck(p)
-  const native = needsNativeRelease(p)
-  if (ichor || native || j.starts || extra || planned) {
+  if (ichor || j.starts || extra || planned) {
     // That it starts takes seconds, so it waits for no workshop.
-    const shop = !ichor && !native && j.starts && !(merged && (extra || planned)) ? { server: undefined, leave: () => {} } : takeReleaseShop(p, `Going live: ${numbers(nums)}`)
+    const shop = !ichor && j.starts && !(merged && (extra || planned)) ? { server: undefined, leave: () => {} } : takeReleaseShop(p, `Going live: ${numbers(nums)}`)
     if (!shop) {
       // The Git probe alone must not spend the first workshop turn or
       // freeze a singleton while compatible approvals arrive. Preserve
@@ -557,8 +559,7 @@ export function landTick(p: Project) {
   for (const q of some) if (!q.commit) move(q, { state: "judging", judge: undefined })
   const ready = some.filter(q => q.commit && !q.reviewOnly)
   if (!ready.length) return void landWaits.delete(p.id)
-  const limit = needsNativeRelease(p) ? Math.min(TOGETHER_MOST, 3) : TOGETHER_MOST
-  if (!releaseGroup(ready, q => isMultiRepoQuest(p, tasksOf(q), q), limit).length) return void landWaits.delete(p.id)
+  if (!releaseGroup(ready, q => isMultiRepoQuest(p, tasksOf(q), q), releaseLimit(ready)).length) return void landWaits.delete(p.id)
   const key = `land ${p.id}`
   if (busy.has(key)) {
     const seen = activeLandIds.get(p.id)

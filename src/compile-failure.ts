@@ -1,10 +1,5 @@
-/** A failed compilation may finish an interrupted candidate. It never proves a
- * check passed. Keep only a complete set of diagnostics against tracked source. */
-import { createHash } from "node:crypto"
+/** Extracts complete C#/MSBuild/Razor compiler diagnostics from proof output and guards clean checkouts. */
 import { classifyBeforeOutputFailure } from "./proof-evidence.ts"
-import { readSections } from "./shared-check-log.ts"
-import type { SharedRun } from "./shared-checks.ts"
-import type { ProofRun } from "./types.ts"
 
 const SOURCE = /^([^():]+\.(cs|cshtml|razor))\([1-9][0-9]*,[1-9][0-9]*(,[1-9][0-9]*,[1-9][0-9]*)?\): error (CS|RZ|CA|IDE)[0-9]+: .+/
 const INFRA = /warning (MSB|NU)|error (MSB|NU|NETSDK|CS(0006|0016|0041|0042|1504|1566|2001|2012|2021|7069))|fatal|killed|unhandled exception|timed out|out of memory|no space left|cannot allocate|command not found|permission denied|exited with code/i
@@ -25,9 +20,6 @@ export function sourceDiagnostics(text: string) {
     } else if (/\berror\s*[:A-Z]|:\s*error\b/i.test(line)) return
   }
   if (!counted) return
-  // The retained log can repeat a 200-character preview before the full
-  // diagnostic. Count just that exact prefix once. The worker checks the
-  // distinct full lines independently before returning its observation.
   if (seen.size > counted) for (const preview of seen) {
     if (preview.length === 200 && [...seen].some(line => line.length > 200 && line.startsWith(preview))) seen.delete(preview)
   }
@@ -39,12 +31,11 @@ export function sourceErrors(text: string) {
 }
 
 // Only the fresh transport reply can carry this observation. Never add it to
-// the command, its key, or a worker cache. Inspect the full unabridged build
-// log too. Its short retained excerpt may omit an infrastructure failure.
+// the command, its key, or a worker cache.
 export const cleanBuild = `clean_checkout() {
   local changed
   local -a scope=(--)
-  [ "\${warm_slot:-0}" = "1" ] && scope=(-- . ':(exclude)artifacts')
+  [ "\${warm_slot:-0}" = "1" ] && scope=(-- . ':(exclude)artifacts/obj' ':(exclude)artifacts/bin' ':(exclude)obj' ':(exclude)bin' ':(exclude)**/obj' ':(exclude)**/bin')
   [ "$(git -C "$wt" rev-parse HEAD)" = "$CHECKOUT" ] &&
     [ "$(git -C "$wt" rev-parse 'HEAD^{tree}')" = "$EXPECTED_TREE" ] &&
     changed=$(git -C "$wt" status --porcelain --untracked-files=normal "$@" "\${scope[@]}") && [ -z "$changed" ]
@@ -65,9 +56,6 @@ source_diagnostics() {
     [ -f "$wt/$path" ] && [ ! -L "$wt/$path" ] &&
       git -C "$wt" --literal-pathspecs ls-files --error-unmatch -- "$path" >/dev/null 2>&1 || return 1
   done <<<"$errors"
-  # The shared command keeps only three short previews and a tail. Preserve
-  # every complete tracked diagnostic before the summary without removing a
-  # single original line. This does not change the command or execution key.
   LC_ALL=C sort -u <<<"$errors" > "$hf" || return 1
   awk -v total="$total" '
     NR == FNR { error[++n] = "  " $0; next }
@@ -89,37 +77,3 @@ source_diagnostics() {
 source_pattern='${SOURCE.source}'
 observed=
 if clean_checkout --ignored; then observed=1; fi`
-
-export type Origin = {
-  quest: string
-  round: number
-  started: number
-  ssh: string | null
-  rental?: { instance: string; made: number; image: string }
-}
-
-/** Bind the worker observation to the exact document and original dispatch.
- * A partial write, duplicate entry, missing origin or changed log fails closed. */
-export function compileFailure(unit: SharedRun, run: ProofRun, codes: ReadonlyMap<string, number>, log: string, origin?: Origin) {
-  if (!origin || unit.role !== "now" || run.code !== 1 || run.cache !== "fresh" || run.reused !== false ||
-      run.cacheFrom !== undefined || run.from !== undefined || run.files || run.error || run.late || !run.out || !run.key || !run.server ||
-      !Number.isSafeInteger(origin.started) || origin.started <= 0 || !Number.isSafeInteger(run.at) ||
-      !Number.isSafeInteger(run.ms) || run.ms < 0 || run.at - run.ms < origin.started || run.at > Date.now()) return
-  const prefix = `\nexit 1 · ${(run.ms / 1000).toFixed(1)}s · ${run.server} · ${run.commit.slice(0, 8)}\n\nBryta start ${unit.digest}\n`
-  const start = log.indexOf("\n")
-  if (start < 0 || !log.startsWith(prefix, start) || !log.trimEnd().endsWith("\n" + run.last)) return
-  const body = log.slice(start + prefix.length).trimEnd().slice(0, -run.last.length)
-  const sections = readSections(body, codes), build = sections.get("build")
-  if (codes.get("build") !== 1 || !build?.note?.startsWith("failure ") || sections.size !== codes.size) return
-  const headings = body.split("\n").filter(line => line && !line.startsWith("  "))
-  if (headings.length !== codes.size) return
-  for (const [i, [name, code]] of [...codes].entries()) {
-    const section = sections.get(name)
-    if (!section || headings[i] !== section.text.split("\n")[0]) return
-    if (name === "review" && code === 0) continue
-    if (name !== "build" && (code !== 1 || section.text.split("\n").slice(1).join("\n").trim() !== "Not run: the build failed.")) return
-  }
-  if (!sourceErrors(build.text.split("\n").slice(1).join("\n"))) return
-  return createHash("sha256").update(JSON.stringify([origin, run.key, run.commit, run.tree, run.comparisonMain,
-    run.at, run.ms, run.server, run.out, log])).digest("hex")
-}

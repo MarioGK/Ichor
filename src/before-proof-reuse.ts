@@ -1,4 +1,4 @@
-/** Reuses already-verified pre-Angel `before: true` comparison failures during Bryta landing so the old code is not cold-built twice. */
+/** Reuses already-verified pre-Angel `before: true` comparison failures during landing across any language or workspace so old code is not rebuilt twice. */
 import { isInconclusiveRun } from "./proof-evidence.ts"
 import { proveKey } from "./proof-scope.ts"
 import type { Proof, Prove } from "./types.ts"

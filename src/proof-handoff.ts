@@ -20,7 +20,7 @@ export function proofHandoff(q: Saved, s: Server | undefined, now: number, began
   if (start?.what !== "step" || start.step !== "test" || start.server !== s.id ||
       !(r.made <= start.at && start.at <= now) || !q.proofs?.some(pr => {
         const build = pr.state === "runs" && pr.what.run && plannedBuild(pr.what.run)
-        return build === "dotnet" || build === "bryta-startup"
+        return build === "dotnet"
       })) return
   if (waiting) return last.at >= start.at && last.at <= now && now - last.at < began.ms ? "locked" : undefined
   if (busy) return "active"

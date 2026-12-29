@@ -249,9 +249,12 @@ function fetchOnce(u: URL, addrs: Addr[], deadline: number, opts: { maxBytes: nu
         }
         chunks.push(buf)
       })
-      // Only these two headers participate in the readiness contract. No cookies
-      // or arbitrary response headers leave the transport.
-      const commit = res.headers["x-bryta-commit"], node = res.headers["x-bryta-node"]
+      // Accept standard x-commit/x-node or a matching x-<app>-commit/x-<app>-node pair.
+      // No cookies or arbitrary response headers leave the transport.
+      const commitKey = Object.keys(res.headers).find(h => h === "x-commit" || /^x-[a-z0-9-]+-commit$/.test(h))
+      const nodeKey = commitKey ? commitKey.replace(/-commit$/, "-node") : Object.keys(res.headers).find(h => h === "x-node" || /^x-[a-z0-9-]+-node$/.test(h))
+      const commit = commitKey ? res.headers[commitKey] : undefined
+      const node = nodeKey ? res.headers[nodeKey] : undefined
       const readiness = opts.version && (commit !== undefined || node !== undefined)
         ? { commit: typeof commit === "string" ? commit : "", node: typeof node === "string" ? node : "" } : undefined
       res.on("end", () => finish({ status, type, body: Buffer.concat(chunks, total).toString("utf8"), ...(readiness && { readiness }) }))
@@ -310,7 +313,7 @@ export async function running(url: string, read = guardedGet): Promise<Going> {
     if ("why" in r) return r
     if (r.status < 200 || r.status >= 300) return { why: `The address answered with HTTP ${r.status}.` }
     if (!i && !r.readiness) return parseCommit(r.body)
-    // Bryta identifies its version in readiness headers. Require two healthy
+    // Replicated services can identify their version in readiness headers. Require two healthy
     // replicas twice on the exact configured endpoint, within one probe budget.
     const ready = r.readiness
     if (new URL(target).pathname !== "/health/ready" || r.url !== target || r.status !== 200 ||

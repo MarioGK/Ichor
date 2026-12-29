@@ -1,11 +1,11 @@
-/** Warm per-worker incremental build slots for .NET checkouts. Pure shell snippets; no store or I/O. */
+/** Warm per-worker incremental build slots for .NET checkouts across any workspace. Pure shell snippets; no store or I/O. */
 
-/** True only when the command runs a .NET build that writes artifacts/obj and artifacts/bin. Standalone --no-build checks stay in clean throwaway worktrees so binaries or sidecar files never leak across runs. */
+/** True only when the command runs a .NET build that writes compiled outputs. Standalone --no-build checks stay in clean throwaway worktrees so binaries or sidecar files never leak across runs. */
 export function usesWarmDotnet(cmd: string): boolean {
-  return /\b(?:dotnet\s+build|bryta_build)\b/.test(cmd)
+  return /\bdotnet\s+build\b/i.test(cmd)
 }
 
-/** Acquires an exclusive warm checkout slot under $root/warm when ICHOR_WARM_DOTNET=1, keeping gitignored artifacts/obj and artifacts/bin across clean detached checkouts. Falls back to normal throwaway worktree if all slots are busy. */
+/** Acquires an exclusive warm checkout slot under $root/warm when ICHOR_WARM_DOTNET=1, keeping compiled obj/bin directories across clean detached checkouts. Falls back to normal throwaway worktree if all slots are busy. */
 export const warmDotnetAcquire = `warm_slot=0
 warm_sig_file=
 if [ "\${ICHOR_WARM_DOTNET:-}" = "1" ]; then
@@ -23,7 +23,7 @@ if [ "\${ICHOR_WARM_DOTNET:-}" = "1" ]; then
   done
 fi`
 
-/** Cleanly checks out $CHECKOUT inside a warm slot, resetting tracked/untracked source files and wiping obj/bin only when build definitions changed or a fresh rebuild was requested. */
+/** Cleanly checks out $CHECKOUT inside a warm .NET slot, resetting all tracked/untracked source and temp files while keeping obj/bin only when .NET build definitions did not change. */
 export const warmDotnetCheckout = `warm_checkout() {
   if [ ! -d "$wt/.git" ]; then
     rm -rf -- "$wt"
@@ -37,13 +37,13 @@ export const warmDotnetCheckout = `warm_checkout() {
   fi
   git -C "$wt" checkout -q --detach --force "$CHECKOUT"
   git -C "$wt" reset -q --hard "$CHECKOUT"
-  git -C "$wt" clean -q -fdx -e artifacts/
-  rm -rf -- "$wt/artifacts/host-startup" "$wt/artifacts/proof" 2>/dev/null || true
+  git -C "$wt" clean -q -fdx -e 'artifacts/obj/' -e 'artifacts/bin/' -e 'obj/' -e 'bin/' -e '**/obj/' -e '**/bin/'
   local sig prev
-  sig=$(git -C "$wt" ls-tree -r "$CHECKOUT" -- '*.props' '*.targets' global.json '*.csproj' '*.slnx' '*packages.lock.json' 2>/dev/null | sha256sum | cut -d' ' -f1)
+  sig=$({ git -C "$wt" ls-tree -r "$CHECKOUT" 2>/dev/null | grep -E '(\\.(props|targets|csproj|fsproj|vbproj|sln|slnx)|(^|/)global\\.json|packages\\.lock\\.json)$' || true; } | sha256sum | cut -d' ' -f1)
   prev=$(cat "$warm_sig_file" 2>/dev/null || true)
   if [ "$sig" != "$prev" ]; then
     rm -rf -- "$wt/artifacts/obj" "$wt/artifacts/bin" 2>/dev/null || true
+    find "$wt" -maxdepth 6 -type d \\( -name obj -o -name bin \\) -not -path "$wt/.git/*" -exec rm -rf -- {} + 2>/dev/null || true
   fi
   printf '%s' "$sig" > "$warm_sig_file" 2>/dev/null || true
 }`

@@ -23,14 +23,12 @@ try {
   const load = { at: Date.now(), online: true, cores: 56, load1: 51, freeGb: 12, totalGb: 31, diskGb: 200 }
   const on = save("server", { id: "husk", ssh: null, on: true, load })
   const report = (values: Partial<typeof load>) => show("server", { ...on, load: { ...load, at: Date.now(), ...values } })
-  const command = ".agents/skills/bryta-build/scripts/limited.sh dotnet run --project tests"
-  const host = "bash .agents/skills/bryta-debugging/scripts/host-startup.sh"
+  const command = "dotnet run --project tests"
   const other = "bun x tsc --noEmit"
   const cheap = "git diff --check"
   const gate = () => Promise.withResolvers<void>()
   let release = gate(), cheapDone = gate(), started = gate()
   const starts: string[] = [], cpu: number[] = []
-  const locks: string[] = []
   let active = 0, peak = 0, boosted = false, quota = false, fail = ""
   byAgent.run = async (_s, script, env) => {
     if (env.COMMIT) return { ok: true, err: "", out: [
@@ -43,7 +41,6 @@ try {
     if (heavy) {
       boosted ||= script.includes("CPUWeight=5000")
       quota ||= script.includes("CPUQuota=")
-      if (env.ICHOR_BRYTA_STARTUP) locks.push(env.CMD!)
       if (name !== "tsc") cpu.push(Number(env.ICHOR_BUILD_CPUS ?? 0))
       peak = Math.max(peak, ++active)
       started.resolve()
@@ -101,21 +98,6 @@ try {
   release.resolve()
   assert.ok("proofs" in await idle)
   console.log("Spare capacity kept all three compiles in parallel", { peak, cpu })
-  reset()
-  assert.deepEqual(locks, [])
-  const sharedPort = prove(project, {
-    on: report({ load1: 0, freeGb: 28 }), commit: head, base, noRetry: true,
-    wants: [{ run: host, before: true }, { run: cheap }],
-  })
-  await cheapDone.promise
-  assert.deepEqual(starts, ["now", "cheap"])
-  assert.equal(queued.get(on.id), 1)
-  release.resolve()
-  const checked = await sharedPort
-  assert.ok("proofs" in checked && checked.proofs.every(p => p.state === "ok"))
-  assert.deepEqual(locks, [host, host])
-  assert.equal(peak, 1)
-  console.log("An idle worker ran both sides of the startup test in order", starts)
   reset()
   const low = run(report({ load1: 0, freeGb: 7.2 }))
   await cheapDone.promise

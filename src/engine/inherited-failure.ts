@@ -6,12 +6,10 @@ import { git } from "../git.ts"
 import { sameGitObjectFormat } from "../git-object-format.ts"
 import { pendingRefinement } from "../god/pending-refinement.ts"
 import { isInconclusiveRun } from "../proof-evidence.ts"
-import { needsNativeRelease } from "../release-checks.ts"
 import { isMultiRepoQuest, projectReposDigest } from "../repos.ts"
 import { confirmWrite, get } from "../store.ts"
 import type { Project, Proof, ProofRun } from "../types.ts"
-import { compileConflict, conflictProbe } from "./compile-conflict.ts"
-import { branchOf, clean, fresh, parseFiles, tasksOf, type Kept, type KeptTask } from "./kept.ts"
+import { branchOf, clean, fresh, parseFiles, tasksOf, type Kept } from "./kept.ts"
 import { proofLogs } from "./proof-progress.ts"
 import { closeWait, writeQuest } from "./record.ts"
 import { repair } from "./repair.ts"
@@ -138,31 +136,14 @@ export async function joinMainAfterInherited(p: Project, q: Kept, proofs: Proof[
     if (kept.length >= MAIN_REFRESHES) return false
     const same = await inherited(p, commit, proofs)
     if (!open()) return true
-    if (!same && !needsNativeRelease(p)) return false
-    // A previous repair of another version may have finished. Never reassign an active merge,
-    // the same unresolved conflict, or a second conflict after this option has already been used.
-    const available = () => {
-      const now = fresh(q)!
-      return now.merges === q.merges && !kept.some(r => !r.joined) && !(tasksOf(now) as KeptTask[]).some(t =>
-        t.merge && (t.state !== "done" || !t.commit || t.commit === commit || t.base === commit))
-    }
-    if (!same && (tasksOf(q) as KeptTask[]).some(t => t.merge && t.state !== "done")) return true
-    const conflict = !same && available() ? await compileConflict(p, commit, proofs) : undefined
-    const currentProbe = () => open() && (!conflict || available())
-    if (!currentProbe()) return true
-    const found = same ?? conflict
-    if (!found) return false
+    if (!same) return false
     const at = Date.now()
-    const args = { B, COMMIT: commit, BEFORE: found.before }
-    const probe = same
-      ? await git(p, PROBE, { ...args, PAIRS: same.pairs, DATE: dateOf(at) }, false, undefined, currentProbe)
-      : await git(p, CHECK + conflictProbe, { ...args, ...conflict!.env }, false, undefined, currentProbe)
-    if (!currentProbe()) return true
+    const probe = await git(p, PROBE, { B, COMMIT: commit, BEFORE: same.before, PAIRS: same.pairs, DATE: dateOf(at) }, false, undefined, open)
+    if (!open()) return true
     const join = /^@join ([0-9a-f]+) ([0-9a-f]+)$/m.exec(probe.out), clash = /^@conflict ([0-9a-f]+)$/m.exec(probe.out)
-    if (conflict && (!clash || join || !parseFiles(probe.out).includes(conflict.env.OLD_SOURCE))) return false
     const main = join?.[1] ?? clash?.[1]
     if (!probe.ready || !probe.ok || !sameGitObjectFormat(commit, main, join?.[2] ?? main)) return false
-    mine = { commit, main: main!, ...(join && { joined: join[2]! }), at, failed: found.bad.map(pr => ({ id: pr.id, now: pr.now!.out, before: pr.before?.out })) }
+    mine = { commit, main: main!, ...(join && { joined: join[2]! }), at, failed: same.bad.map(pr => ({ id: pr.id, now: pr.now!.out, before: pr.before?.out })) }
     // Counted before the branch moves, so that a restart can neither join without end nor mistake another push for this one.
     kept = [...kept, mine]
     const now = writeQuest(fresh(q)!, { proofs, mainRefresh: kept })
@@ -185,7 +166,7 @@ export async function joinMainAfterInherited(p: Project, q: Kept, proofs: Proof[
   if (!push.ready || !push.ok || !/^@joined$/m.test(push.out)) return false
   const now = fresh(q)!
   writeQuest(now, {
-    commit: mine.joined, provedCommit: undefined, tested: undefined, trying: undefined, reviewCheckpoint: undefined, sharedProgress: undefined,
+    commit: mine.joined, provedCommit: undefined, tested: undefined, trying: undefined, reviewCheckpoint: undefined,
     joinedMain: true, why: undefined, ...(now.moved?.at === q.moved?.at && { moved: undefined }),
   }, ...closeWait(now), { what: "step", step: "join", why: "The build already failed the same way before this quest. The newest main was joined and every check runs again." })
   return true

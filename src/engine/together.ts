@@ -5,8 +5,13 @@ import { soloConflict } from "./solo-conflict.ts"
 import { joinMainAfterInherited } from "./inherited-failure.ts"
 import { releaseDate, overdueWorkshop } from "./release-order.ts"
 import { candidateCooling } from "./candidate-backoff.ts"
+<<<<<<< HEAD
 import { releaseHandoff } from "./release-handoff.ts"
 import { keepProgress, keepReleaseProgress, proofLogs, releaseEvidence } from "./proof-progress.ts"
+=======
+import { keepProgress, proofLogs } from "./proof-progress.ts"
+import { proofBatches } from "./proof-batches.ts"
+>>>>>>> d455c0e0d (Remove Bryta-specific code from Ichor and generalize to .NET and platform-wide improvements)
 import { proofHandoff } from "../proof-handoff.ts"
 import { earlierBuilds, interruptedBuild, interruptedStarts } from "./build-attempt.ts"
 import { retryBuild, spareCompiler } from "./build-workers.ts"
@@ -14,9 +19,6 @@ import { proveAcross, type ReleaseWorkshop } from "./proof-workers.ts"
 import { usable } from "../startup-memory.ts"
 import { angelProofMinutes, overdueAngelProof } from "../angel-proof-minutes.ts"
 import { joinedChecks, validAdminCoverage } from "../merged-checks.ts"
-import { missingReleaseChecks, nativeRelease, needsNativeRelease } from "../release-checks.ts"
-import { sharedChecks } from "../shared-checks.ts"
-import { proveShared } from "./shared-checks.ts"
 import { ICHOR_TSC_ID, needsIchorTypecheck, runIchorTypecheck, sameGitObjectFormat, validIchorTypecheck } from "../ichor-typecheck.ts"
 import { isLeftover } from "../leftovers.ts"
 import { comparisonMain } from "./comparison-main.ts"
@@ -197,17 +199,6 @@ export async function ownVersion(p: Project, q: Kept, repo?: WorkspaceRepo): Pro
   return j
 }
 
-/** Resolve the same requirements when planning a release and when validating its receipt immediately before push. */
-export function requiredRelease(p: Project, group: Kept[], repo?: WorkspaceRepo) {
-  if (!needsNativeRelease(repo ?? p)) return
-  const requested = group.flatMap(q => [q, ...riding(q)]).flatMap(q => {
-    const current = fresh(q) ?? q
-    const tasks = tasksOf(current).filter(t => !repo || taskRepo(p, t).id === repo.id)
-    return collectQuestProofs(tasks, current.proofs, current.scope).runWants
-  })
-  return nativeRelease(repo ?? p, requested)
-}
-
 /** Compiles and tests exactly this version, with the proofs of every quest in it. What two quests prove alike runs once. */
 export async function proveAll(p: Project, on: Server | undefined, group: Kept[], j: Joined, live: (q: Kept) => boolean, landing = false, repo?: WorkspaceRepo, release?: ReleaseWorkshop): Promise<Wait | Map<string, Proof[]>> {
   const typecheck = (!repo || repo.primary) && needsIchorTypecheck(p)
@@ -229,13 +220,11 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
     return { id: q.id, tasks, proofs, scope: now.scope,
       comparisonMain: compare && (!repo || repo.primary) ? await comparisonMain(p, now, tasks, j) : undefined }
   }))
-  const native = landing ? requiredRelease(p, group, repo) : undefined
   const checks = joinedChecks(p, !repo || repo.primary, j, !!merged, landing, revised.size ? [] : quests.flatMap(q => q.proofs ?? []))
-  const combined = checks.merged
   const batch = planProveAll(quests, {
     forks: j.forks, included: j.included, main: j.main, starts: j.starts, older: j.older, landing,
-    mandatory: native ?? checks.mandatory,
-    merged: native && combined ? { ...combined, plan: (plan, prior) => native.plan(combined.plan(plan), prior) } : combined,
+    mandatory: checks.mandatory,
+    merged: checks.merged,
   })
   const { plans, wants, bases, first, news } = batch
   const byId = new Map(group.map(q => [q.id, q]))
@@ -247,9 +236,7 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
     })
     return [id, mergeQuestProofs(plan, results, had)] as const
   }))
-  let latest: Proof[] = []
   const show = (proofs?: Proof[]) => {
-    if (proofs) latest = proofs
     if (repo) return
     const all_ = share(proofs)
     for (const { id, plan, where } of plans) {
@@ -259,7 +246,6 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
       const progress = all_.get(id)!.map(pr => {
         const index = where[plan.runIds.indexOf(pr.id)]
         if (typeof index !== "number" || revised.has(id) || pr.what.run === freshRun) return pr
-        if (native?.timed(pr.what)) return freshChecks.has(index) ? pr : keepReleaseProgress(pr, current.proofs, j, bases[index], native)
         return keepProgress(pr, current.proofs?.find(old => old.id === pr.id), j, bases[index])
       })
       if (retained) progress.push(retained)
@@ -272,14 +258,6 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
   const retry = !landing && group.length === 1 ? group[0]?.mainProofRetry : undefined
   const freshRun = retry?.commit === j.head ? retry.run : undefined
   const freshChecks = new Set(plans.flatMap(({ id, where }) => revised.has(id) ? where.filter((i): i is number => typeof i === "number") : []))
-  if (native) {
-    for (const w of wants) if (w.run && native.timed(w)) fullMinutes.add(w.run)
-    const ready = await releaseEvidence(p.id, native, quests, j)
-    if (typeof ready !== "boolean") return ready
-    if (!ready) {
-      for (const [i, what] of wants.entries()) if (native.key(what)) freshChecks.add(i)
-    }
-  }
   // A missing sibling check still runs. Only a verified solo compiler receipt
   // on this owned workshop can serve the exact release a second time.
   const prior = group[0]!
@@ -289,48 +267,11 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
   const retained = signed?.now && signed.now.server === on?.id && await proofLogs(p.id)(signed.now) ? signed : undefined
   show()
   const current = () => group.every(live)
-  const dispatch = native && !repo ? releaseHandoff(p, group, j, native, current) : undefined
   const firstQuest = group[0]!
-  const staleAlternate = !landing && !repo && on && group.length === 1 && !firstQuest.trying &&
+  const solo = !landing && !repo && group.length === 1
+  const staleAlternate = solo && on && !firstQuest.trying &&
     !firstQuest.turn?.with?.length && !firstQuest.proofs?.some(pr => pr.state === "runs") && !revised.size && !retry
     ? () => spareCompiler(p) : undefined
-  const request = { guard: { current, dispatch, staleAlternate }, resumed: quests, comparisons: native?.comparisons, freshChecks, freshRun, quest: group[0]!.id, ...(repo && { repo }), commit: j.head,
-    wants, bases, first, previous: quests.flatMap(q => q.proofs ?? []), ...(on && { on }),
-    ...(!native && (!on || (!merged && group.every(q => q.small))) && { light: true }),
-    most: TEST_MOST.seconds, fullMinutes, ...(j.main && { main: j.main, news }), onUpdate: show }
-  // Before the Angel only what was asked for runs. Landing has its own release check.
-  const sharing = landing ? undefined : sharedChecks(repo ?? p, wants, bases)
-  const solo = sharing && !repo && group.length === 1
-  const validOrigin = (server: string, target?: Server) => {
-    const q = fresh(firstQuest), s = get("server", server), project = get("project", p.id)
-    if (!current() || !q || !project || project.archived || !s?.on || !takes(project, s)) return
-    // A rental answers only for itself, and only while it is still the same machine.
-    if (target && (target.rented ? server !== target.id || s.rented?.instance !== target.rented.instance : s.rented)) return
-    const started = interruptedStarts(q, j)?.get(server)
-    if (!started) return
-    if (!s.rented) return { quest: q.id, round: q.round, started, ssh: s.ssh }
-    const { instance, state, made, from: image } = s.rented
-    if (!instance || state !== "awake" || !image || image === "agent37-base" ||
-        !Number.isSafeInteger(made) || made <= 0 || made > started ||
-        (target?.rented && (made !== target.rented.made || image !== target.rented.from || s.ssh !== target.ssh || s.rented.key !== target.rented.key))) return
-    return { quest: q.id, round: q.round, started, ssh: s.ssh, rental: { instance, made, image } }
-  }
-  const revision = solo && on && !on.rented && !freshRun && revised.has(firstQuest.id)
-    ? JSON.stringify([p.id, firstQuest.id, firstQuest.reviewTask, firstQuest.round, j.head, j.tree, j.main,
-      on.id, on.ssh, on.agent?.joined, on.agent?.version]) : undefined
-  const checkpoint = sharing && !repo ? {
-    origin: solo && on ? (server: string) => validOrigin(server, on) : undefined,
-    storedOrigin: solo && on ? (server: string) => validOrigin(server) : undefined,
-    revision, previous: fresh(firstQuest)?.sharedProgress,
-    save: (receipts?: Kept["sharedProgress"]) => {
-      const q = fresh(firstQuest)
-      if (!q || !group.every(live) || (!q.sharedProgress && !receipts?.length)) return
-      save("quest", { ...q, sharedProgress: receipts?.length ? receipts : undefined } as Kept)
-    },
-  } : undefined
-  // A resumed check can already be running remotely. Only its first
-  // submission may give back an unstarted command for low memory.
-  const alternate = sharing && on?.rented ? staleAlternate : undefined
   const attempt = solo ? interruptedBuild(firstQuest, j, on) : undefined
   const earlier = solo ? earlierBuilds(firstQuest, j, id => get("server", id)) : []
   const sameCheckout = () => {
@@ -347,9 +288,11 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
     // Keep the active rental awake and ask that worker first on the next tick.
     move(now, { trying: { ...now.trying, server } }, { what: "step", step: "test", server })
   }
-  const guard = { current: sameCheckout, alternate, staleAlternate, attempt, earlier, follow }
-  const planned = () => (sharing ? proveShared(p, { ...request, guard }, sharing, j, landWaits.size > 0 && !freeForTest(p), checkpoint)
-    : proveAcross(p, request, landWaits.size > 0 && !freeForTest(p), release)).finally(wakeShopWaiters)
+  const guard = { current: sameCheckout, staleAlternate, attempt, earlier, follow }
+  const request = { guard, resumed: quests, freshChecks, freshRun, quest: group[0]!.id, ...(repo && { repo }), commit: j.head,
+    wants, bases, first, previous: quests.flatMap(q => q.proofs ?? []), ...(on && { on }),
+    ...((!on || (!merged && group.every(q => q.small))) && { light: true }),
+    most: TEST_MOST.seconds, fullMinutes, ...(j.main && { main: j.main, news }), onUpdate: show }
   // Both paths use isolated checkouts of this exact commit and the same
   // bounded command queue. Keep the workshop until both have settled.
   const worker = on && (get("server", on.id) ?? on)
@@ -358,39 +301,11 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
     && load.cores >= 4 && load.freeGb >= 8 && !hot(worker)
     && wants.some(w => w.run?.trim())
   const [result, compiler] = await Promise.allSettled([
-    planned(), retained ?? (overlap ? runIchorTypecheck(p, worker!, j.head, j.tree) : undefined),
+    proveAcross(p, request, landWaits.size > 0 && !freeForTest(p), release).finally(wakeShopWaiters),
+    retained ?? (overlap ? runIchorTypecheck(p, worker!, j.head, j.tree) : undefined),
   ])
   if (result.status === "rejected") throw result.reason
-  let res = result.value
-  // A workshop cutoff is inconclusive. Retry only the missing commands once, on this same
-  // candidate. Never convert a completed check failure into a timeout or excuse a required check.
-  if (landing && (!("wait" in res) || res.executionTimeout) && group.every(live)) {
-    const got = "wait" in res ? latest : res.proofs
-    const indices = missingReleaseChecks(batch, j, native, got, "wait" in res)
-    if (indices.length) {
-      const replace = (proofs: Proof[]) => {
-        const next = got.slice()
-        for (const [i, k] of indices.entries()) next[k] = proofs[i]!
-        return next
-      }
-      const again = await proveAcross(p, { ...request, guard: { current }, ...(release && { on: release.current.server }), wants: indices.map(k => wants[k]!), bases: indices.map(k => bases[k]),
-        first: [], news: indices.flatMap((k, i) => news.includes(k) ? [i] : []), freshChecks: new Set(indices.keys()),
-        onUpdate: proofs => show(replace(proofs)) }, landWaits.size > 0 && !freeForTest(p)).finally(wakeShopWaiters)
-      if ("wait" in again && !again.executionTimeout) return again
-      const final = "wait" in again ? latest : replace(again.proofs)
-      const incomplete = missingReleaseChecks(batch, j, native, final, "wait" in again)
-      if (incomplete.length) {
-        const reason = "The release check did not finish after two attempts. The reviewed work is safe. Check the workshop before retrying."
-        const shared = share(final)
-        for (const { id, where } of plans) if (where.some(k => typeof k === "number" && incomplete.includes(k))) {
-          const q = byId.get(id)!
-          if (live(q)) stuck(fresh(q)!, reason, "send", { tested: undefined, ...(!repo && { proofs: shared.get(id) }) })
-        }
-        return { wait: reason }
-      }
-      res = { proofs: final }
-    }
-  }
+  const res = result.value
   if ("wait" in res) return res
   const shared = share(res.proofs)
   if (typecheck) {

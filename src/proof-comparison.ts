@@ -4,6 +4,7 @@
  * scenario files from the candidate commit without copying product code, and plans proveAll batches.
  * No store, server, or filesystem imports.
  */
+import { hasVerifiedBefore } from "./before-proof-reuse.ts"
 import { proveKey, required, type ProofScope } from "./proof-scope.ts"
 import {
   cleanTrialDeployPath,
@@ -557,10 +558,9 @@ export function planProveAll<T extends Proof = never>(quests: readonly ProveAllQ
     const failed = new Set((q.proofs ?? []).filter(pr => pr.state === "bad").map(pr => pr.id))
     const where = plan.runWants.map((full, i) => {
       const { before: _b, files: _f, ...nowOnly } = full
-      const w: Prove = opts.landing && !opts.merged ? nowOnly : full
       const rawBase = plan.runBases[i]
       // Main cannot demonstrate the old behavior once it contains this task.
-      const owner = w.before && rawBase === OLD_MAIN && opts.included?.size
+      const owner = full.before && rawBase === OLD_MAIN && opts.included?.size
         ? q.tasks.find(t => t.n === plan.entries[plan.runIndexes[i]!]!.n) : undefined
       const prior = owner?.commit && opts.included?.has(owner.commit) ? owner.base : undefined
       // A pending follow-up keeps current main even if a sibling already shipped.
@@ -570,6 +570,9 @@ export function planProveAll<T extends Proof = never>(quests: readonly ProveAllQ
       const verified = owner?.commit && owner.base && opts.forks?.get(owner.commit) === owner.base
       const comparison = pending && (q.comparisonMain !== "" || verified) ? opts.main : q.comparisonMain ?? prior ?? opts.main
       const resolvedBase = rawBase === OLD_MAIN ? comparison : rawBase
+      const entryN = plan.entries[plan.runIndexes[i]!]?.n
+      const reuseBefore = !!opts.landing && full.before && (!opts.merged || hasVerifiedBefore(q.proofs, full, resolvedBase, entryN))
+      const w: Prove = reuseBefore ? nowOnly : full
       const mandatory = opts.mandatory?.key(w)
       const command = !w.before ? mandatory ?? opts.merged?.key(w) : undefined
       const hit = command && opts.merged?.covered.get(command)

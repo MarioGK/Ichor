@@ -29,8 +29,8 @@ const NO_FAILURE = /^\s*(?:PASS|ok|✓|✔)\b|^\s*[✓✔]|\b0 (?:failed|failure
 const TRIAL_TIMEOUT = /^(?:FAIL\s+.*?:\s*|error:\s*)?Timed out waiting for:/i
 
 // Use the same expression for the complete worker log and the retained excerpt.
-export const MISSING_JOURNEY_TOOL = "Required (chromium|Xvfb|nats-server|mailpit) not found|BRYTA_(CHROMIUM|XVFB|NATS_SERVER|MAILPIT): configured executable cannot run"
-const missingJourneyTool = new RegExp(MISSING_JOURNEY_TOOL, "i")
+export const MISSING_RUNTIME_TOOL = "Required (chromium|Xvfb|nats-server|mailpit) not found|configured executable cannot run"
+const missingRuntimeTool = new RegExp(MISSING_RUNTIME_TOOL, "i")
 const INFRA_LINE = /\b(?:could not be checked out|is not in the new commit|no base commit was given|invalid test file path|command not found|mise ERROR|No space left on device|Cannot allocate memory|No scenario matched|fatal:\s*(?:pathspec|bad revision|reference is not a tree|invalid reference|not a git repository)|error:\s*pathspec|git\s+(?:checkout|worktree)\s+failed)\b|^\s*(?:bash|sh|zsh):\s+.*:\s+(?:No such file or directory|not found|Permission denied)\b/i
 
 const STARTUP_IMPORT_LINE = /\b(?:Cannot find module|Cannot find package|ERR_MODULE_NOT_FOUND|ERR_PACKAGE_PATH_NOT_EXPORTED|ModuleNotFoundError|ImportError|ModuleNotFound|Module not found|Failed to resolve import|Could not resolve(?: module| import)?|Script not found|Export named\s+['"`][^'"`]+['"`]\s+not found in module|No matching export in\s+['"`][^'"`]+['"`]\s+for import|does not provide an export named|Cannot use import statement outside a module|error TS(?:2307|2305|2724):)\b|(?:^|\b)SyntaxError:\s*(?!.*JSON)(?:Export named|Import\b|Cannot use import|The requested module|Unexpected (?:token|identifier|keyword|end of input)|Expected\b)/i
@@ -46,7 +46,7 @@ export function classifyBeforeOutputFailure(output: string): string | undefined 
     const line = raw.replace(/\x1b\[[0-9;]*m/g, "").trim()
     if (TRIAL_TIMEOUT.test(line)) return hide(line).slice(0, 200)
     if (!line || NO_FAILURE.test(line)) continue
-    if (INFRA_LINE.test(line) || missingJourneyTool.test(line) || STARTUP_IMPORT_LINE.test(line)) {
+    if (INFRA_LINE.test(line) || missingRuntimeTool.test(line) || STARTUP_IMPORT_LINE.test(line)) {
       return hide(line).slice(0, 200)
     }
   }
