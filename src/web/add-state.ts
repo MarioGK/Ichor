@@ -216,7 +216,19 @@ export function closeAdd(opts: { fromPopstate?: boolean; keepHistory?: boolean; 
   restoreEl = null
   removeEventListener("popstate", onAddBack)
   isOpen = false
-  const shouldBack = pushedHistory && !opts.fromPopstate && !opts.keepHistory
+  const ownEntry = pushedHistory && !opts.fromPopstate
+  const shouldBack = ownEntry && !opts.keepHistory
+  if (ownEntry && opts.keepHistory) {
+    // A replacement navigation preserves unrelated history state. Retire
+    // only this sheet's marker, including when opening the current workspace.
+    try {
+      if (history.state?.ichorAdd) {
+        const state = { ...history.state }
+        delete state.ichorAdd
+        history.replaceState(state, "")
+      }
+    } catch {}
+  }
   pushedHistory = false
   tellOpen()
   if (shouldBack) {

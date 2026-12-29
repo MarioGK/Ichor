@@ -530,6 +530,7 @@ try {
   need(offlineKept.text === "owner/lantern-web" && offlineKept.push === "alone" && offlineKept.err.length > 5,
     `Offline Add must keep text and choices: ${JSON.stringify(offlineKept)}`)
 
+  await evalPage(`history.replaceState({ ...history.state, fixtureTag: "keep" }, "")`)
   // Restore network and Add for real!
   await cdp("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 })
   await evalPage(`document.querySelector(".add-submit").click()`)
@@ -538,7 +539,9 @@ try {
   const addedPath = await evalPage<string>(`location.pathname`)
   const addedId = (await evalPage<string>(`localStorage.getItem("last")`)).split("/")[1]!
   need(!await evalPage<string | null>(`localStorage.getItem("ichor.add.draft")`), "Draft must be cleared after successful Add")
-  need(!await evalPage<boolean>(`Boolean(history.state && history.state.ichorAdd)`), "location.replace must replace the dialog history entry so back does not reopen it")
+  need(await evalPage<boolean>(`!history.state?.ichorAdd && history.state?.fixtureTag === "keep"`),
+    "Opening a new workspace must clear the dialog marker and keep unrelated history state")
+  console.log("PASS opened the new workspace without a stale Add marker or loss of unrelated state")
 
   // Capture hello screenshots (390 & 1440, dark & light) before tapping wishes
   if (SHOTS_DIR) {
@@ -704,6 +707,7 @@ try {
   await waitFor(`document.querySelector(".add-submit")?.textContent?.trim() === "Bring it back"`, "archived repo shows Bring it back")
   await evalPage(`document.querySelector(".add-submit").click()`)
   await waitFor(`!document.querySelector(".gk-sheet[role=dialog]") && document.querySelector(".gchat-head-title, .who h1")?.textContent === "lantern-web"`, "Bring it back restored and opened workspace")
+  need(!await evalPage<boolean>(`Boolean(history.state?.ichorAdd)`), "Bring it back must clear the dialog marker")
 
   // --- 9. WITH a GitHub key: repo list, 50-row cap, filter, keyboard-only, all 4 repo kinds + screenshots ---
   setToken(GOOD_TOKEN)
