@@ -173,6 +173,22 @@ try {
   deliveries.resume()
   assert.deepEqual(launched, ["waiting", "last"])
   assert.equal(timers.size, 0)
+
+  // Layout and first paint take time even when the browser timer fires on time.
+  const times: number[] = []
+  const painted = createReplay(() => {
+    times.push(now)
+    now += 180
+    return true
+  }, () => true)
+  painted.push({ name: "back", questId: "one" })
+  painted.push({ name: "judge", questId: "two" })
+  painted.resume()
+  tick(519)
+  assert.equal(times.length, 1)
+  tick(1)
+  assert.deepEqual(times, [times[0]!, times[0]! + 700], "first paint time extended replay spacing")
+  assert.equal(timers.size, 0)
 } finally {
   Object.assign(globalThis, originals)
   if (clock) Object.defineProperty(performance, "now", clock)
