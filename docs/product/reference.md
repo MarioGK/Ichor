@@ -145,6 +145,7 @@ The [Plan first review acknowledgement](capabilities.md#order.brainstorm.reviewe
 | `quest.watch` | member | quest | `id`, `watching` |
 | `quests.older` | all |  |  |
 | `rent` | owner |  |  |
+| `rent.archive` | owner |  |  |
 | `rent.console` | owner |  |  |
 | `rent.end` | owner |  |  |
 | `rent.go` | owner |  |  |

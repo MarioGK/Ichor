@@ -66,6 +66,36 @@ async function call<T>(id: KeyId, method: string, path: string, body?: unknown, 
 /** Whether Agent 37 knows this key: one look at the wallet, which costs and changes nothing. */
 export const tryKey = (key: string) => send<Billing>(key, "GET", "/billing", undefined, {}, 1, 15_000)
 
+/** Archive orders cannot follow redirects or replay a write on a reused connection.
+ * Only a named, positive 404 can establish absence. Never surface provider bodies. */
+async function archiveCall(k: KeyId, method: "GET" | "DELETE", id?: string) {
+  const key = keyOf(k)
+  if (!key) throw new Error(lost(k))
+  const url = API + "/instances" + (id ? "/" + encodeURIComponent(id) : "")
+  const res = await fetch(url, { method, redirect: "error", keepalive: false, signal: AbortSignal.timeout(15_000),
+    headers: { authorization: "Bearer " + key, "cache-control": "no-cache" } })
+  if (method === "DELETE" && res.status === 204) return deleted
+  const body = await res.json() as Instance & { data?: Instance[]; error?: string | { code?: string } }
+  if (res.status === 200 && body && typeof body === "object" && !Array.isArray(body)) return body
+  if (method === "GET" && id && res.status === 404 && (body?.error === "not_found" ||
+      typeof body?.error === "object" && body.error?.code === "not_found")) return null
+  throw new Error("Agent 37 did not confirm this archive request.")
+}
+export async function archiveList(k: KeyId) {
+  const reply = await archiveCall(k, "GET")
+  if (!reply || reply === deleted || !Array.isArray(reply.data)) throw new Error("Missing inventory.")
+  return reply.data
+}
+export async function archiveRead(k: KeyId, id: string) {
+  const reply = await archiveCall(k, "GET", id)
+  if (reply === deleted) throw new Error("Invalid machine.")
+  return reply
+}
+export async function archiveRemove(k: KeyId, id: string) {
+  if (!id) throw new Error("Choose one machine.")
+  const reply = await archiveCall(k, "DELETE", id)
+  return reply === deleted || (reply?.id === id && reply.status === "deleted")
+}
 export const list = async (k: KeyId) => (await call<{ data: Instance[] }>(k, "GET", "/instances")).data
 export const billing = (k: KeyId, interactive = false) => call<Billing>(k, "GET", "/billing", undefined, {}, interactive ? 1 : undefined, interactive ? 15_000 : undefined)
 export const usage = (k: KeyId, from: string, to = from) => call<Usage>(k, "GET", `/usage?from=${from}&to=${to}`)

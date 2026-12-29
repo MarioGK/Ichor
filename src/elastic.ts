@@ -28,6 +28,7 @@ import * as net from "./rent-net.ts"
 import { bootstrap, imageOf, imageTick, PLAIN, readTools, template, testScript } from "./rent-image.ts"
 import { differentSize, oldImage, otherSize, rentalRecovery } from "./rent-recovery.ts"
 import { reach } from "./rent-reach.ts"
+import { archivedDisk } from "./rental-archive-receipt.ts"
 import { retireHold, type Retire } from "./rental-retire.ts"
 import { hourly, MORE, type Size } from "./rent-sizes.ts"
 import type { RentLimit } from "./rent-words.ts"
@@ -740,6 +741,7 @@ export async function controlRental(id: string, action: "wake" | "sleep", expect
         throw new Error("Recovery changed. Check the machine and its rate again.")
     }
     if (generation !== stops) throw new Error("Renting was stopped during this request. Check the machine again.")
+    if (archivedDisk(s)) throw new Error("This disk has a pending archive receipt.")
     if (l.busy) throw new Error("Another machine is changing. Try again in a moment.")
     if (!s.rented.size) throw new Error("The hourly price is unknown.")
     const p = get("project", project)
@@ -769,6 +771,7 @@ export async function controlRental(id: string, action: "wake" | "sleep", expect
 }
 
 async function startSleeping(l: Lane, s: Machine, opts: Timing, recovery?: "backup" | "parked") {
+  if (archivedDisk(s)) return
   const id = s.rented.instance, k = s.rented.key, generation = stops
   l.refused = undefined
   a37.wanted.delete(id)
@@ -905,7 +908,7 @@ async function absent(k: a37.KeyId, instance: string) {
 }
 
 async function leave(s: Machine) {
-  const safe = () => !inUse(s.id) && !running(s.id).length && !hasOpenQuestions(s.id) && !protectedDisk(s.id) &&
+  const safe = () => !archivedDisk(s) && !inUse(s.id) && !running(s.id).length && !hasOpenQuestions(s.id) && !protectedDisk(s.id) &&
     !(s.rented.retire && retireHold(s))
   if (!sameRental(s) || !safe() || s.rented.why) return
   if (s.rented.state === "awake") await net.leave(s.rented.instance, s.rented.net?.ip)
@@ -925,6 +928,22 @@ async function leave(s: Machine) {
   if (gone && sameRental(leaving) && safe()) remove("server", s.id)
 }
 
+/** An archive check owns just this workspace lane. The normal cleanup never receives a bypass. */
+export async function archiveLane<T>(s: Server, work: (check: () => void, list: () => Promise<a37.Instance[]>) => Promise<T>) {
+  if (!s.rented?.project || s.rented.project === TRIAL) throw new Error("Choose a workspace machine.")
+  const l = lane(s.rented.project), generation = stops
+  if (l.busy) throw new Error("Another machine is changing. Try again in a moment.")
+  const check = () => {
+    if (generation !== stops || l.busy !== busy || inUse(s.id) || running(s.id).length || hasOpenQuestions(s.id) ||
+        !sameRental(s as Machine)) throw new Error("The workspace, sleep or outstanding work changed.")
+  }
+  l.steps++
+  const result = Promise.resolve().then(() => work(check, async () => checkedList(await a37.archiveList(s.rented!.key))))
+  const busy: Promise<void> = result.then(() => {}, () => {})
+  l.busy = busy
+  try { return await result } finally { if (l.busy === busy) l.busy = undefined; l.steps++ }
+}
+
 /** Ends exactly one sleeping machine for the operator, through the same `leave` as the automatic cleanup. It wakes and orders
  * nothing. A failure never reaches `fail`: that would hold back wakes for the other machines of the workspace. */
 export async function retireRental({ id, instance, made }: Retire) {
@@ -937,6 +956,7 @@ export async function retireRental({ id, instance, made }: Retire) {
     if (lane(s.rented.project).busy) throw new Error("Another machine of this workspace is changing. Try again in a moment.")
     if (inUse(id) || running(id).length || (s.rented.state === "asleep" && called(s))) throw new Error("Work still needs this machine. Nothing was ended.")
     if (hasOpenQuestions(id)) throw new Error("A question on this machine is still open. Nothing was ended.")
+    if (archivedDisk(s)) throw new Error("Check the separate archive receipt.")
     const hold = retireHold(s)
     if (hold) throw new Error(`This machine is kept. ${hold} Nothing was ended.`)
     return s
@@ -975,7 +995,7 @@ function reconcile(k: a37.KeyId, list: a37.Instance[], before: Map<string, numbe
   const quiet = (id: string | undefined) => { const l = lane(id); return !l.busy && l.steps === (before.get(l.id) ?? 0) }
   for (const s of machines()) {
     const previous = requested.get(s.id)
-    if (!previous || !sameRental(previous) || !quiet(s.rented.project)) continue
+    if (!previous || !sameRental(previous) || !quiet(s.rented.project) || archivedDisk(s)) continue
     // The old key is refused, but the present one of the same workspace shows this very machine: it is the same account.
     if (s.rented.key !== k && s.rented.instance && k === keyNow(s.rented.project).id && account(s.rented.key).bad && list.some(i => i.id === s.rented.instance)) change(s.id, {}, { key: k })
     else if (s.rented.key !== k) continue
@@ -1130,7 +1150,7 @@ function shortage(l: Lane, now: number, opts: Timing, asks: ReturnType<typeof sh
 
   const queue = { writers: writers.length, tests: tests?.many ?? (forecast ? ahead : 0) }
   const wallet = account(key.id).wallet
-  const sleeping = list.filter(s => s.rented.state === "asleep" && s.rented.instance && !s.rented.why && (queue.tests || !s.ill?.[l.id]) &&
+  const sleeping = list.filter(s => s.rented.state === "asleep" && !archivedDisk(s) && s.rented.instance && !s.rented.why && (queue.tests || !s.ill?.[l.id]) &&
     !s.rented.drain && s.rented.recoveryUntil === undefined && !otherSize(s) && !inUse(s.id) && !protectedDisk(s.id))
   const eligible = sleeping.filter(s => queue.tests || writers.some(m => !m || (s.rented.modelRetryAt?.[probeKey(m)] ?? 0) <= now))
   if (sleeping.length && !eligible.length) return result
@@ -1159,7 +1179,7 @@ function shortage(l: Lane, now: number, opts: Timing, asks: ReturnType<typeof sh
 /** A recovery belongs to this exact disk. Recheck the caller after billing, just like a queued job. */
 function called(s: Machine) {
   const p = s.rented.project && get("project", s.rented.project)
-  return s.rented.state === "asleep" && !!s.rented.instance && !!p && !p.archived && takes(p, s) &&
+  return s.rented.state === "asleep" && !archivedDisk(s) && !!s.rented.instance && !!p && !p.archived && takes(p, s) &&
     (a37.wanted.has(s.rented.instance) || busyRuns(s.id).length > 0)
 }
 
@@ -1260,7 +1280,7 @@ function laneTick(l: Lane, { p, upcomingWork, request }: Shortage, now: number, 
   }
   // With its work saved an outdated one is ended at once, unless somebody still has a thread or open question there.
   // A protected leaving record must not block another idle machine in the same workspace. One that the operator named waits for the operator.
-  const canLeave = (s: Machine) => !s.rented.why && !running(s.id).length && !inUse(s.id) && !hasOpenQuestions(s.id) && !protectedDisk(s.id)
+  const canLeave = (s: Machine) => !archivedDisk(s) && !s.rented.why && !running(s.id).length && !inUse(s.id) && !hasOpenQuestions(s.id) && !protectedDisk(s.id)
   const old = list.find(s => s.rented.state === "leaving" ? !s.rented.retire && canLeave(s) : (s.rented.state === "asleep" && canLeave(s)
     && (now - (s.rented.idle_since ?? now) > r.delete_days * 86_400_000 || outdated(s) || (otherSize(s) && !s.rented.recovered))))
   if (old && ready) return step(l, () => leave(old))
@@ -1357,6 +1377,9 @@ function tick(opts: Timing) {
     shown_at = now
     for (const s of machines()) {
       const u = use.usedOf(s.id, now), lately = use.full(s.id, now, 0)
+      // A minute tick must not advance the revision of an unchanged sleeping disk.
+      if (s.rented.state === "asleep" && (archivedDisk(s) || u?.awake_ms && s.rented.used?.today === +(u.work_ms / u.awake_ms).toFixed(2) &&
+        s.rented.used.tests === u.tests && s.rented.used.usd === +u.usd.toFixed(4) && s.rented.used.now === undefined)) continue
       if (u?.awake_ms) change(s.id, {}, { used: { today: +(u.work_ms / u.awake_ms).toFixed(2), tests: u.tests, usd: +u.usd.toFixed(4), ...(lately !== undefined && s.rented.state === "awake" && { now: +lately.toFixed(2) }) } })
     }
   }
@@ -1468,6 +1491,7 @@ export function go() {
 export function forgetMachine(id: string) {
   const s = get("server", id) as Machine | undefined
   if (!s?.rented) return
+  if (archivedDisk(s)) throw new Error("Check the separate archive receipt.")
   if (keyOf(s.rented.key) && !account(s.rented.key).bad) throw new Error("This server is rented. Stop renting, and Ichor ends it itself.")
   agents.revoke(id)
   relay.revoke(s.rented.instance)

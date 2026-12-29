@@ -22,6 +22,11 @@ function provenRepair(s: Server, t: KeptTask) {
 export function retireHold(s: Server): string | undefined {
   if (s.rented?.why) return "Its last backup was not confirmed."
   if (protectedDisk(s.id)) return "It holds retained work, an unproven launch or an unfinished backup."
+  return otherRetirementHold(s)
+}
+
+/** Holds that no retained-checkout archive may override. */
+export function otherRetirementHold(s: Server): string | undefined {
   if (repairCandidates(s).some(t => !provenRepair(s, get("task", t.id) as KeptTask))) return "It holds a repair whose checkout was not proven."
   const tasks = all("task") as KeptTask[]
   if (tasks.some(t => (t.run?.server === s.id || t.parked?.from === s.id || t.workerStart?.server === s.id) &&

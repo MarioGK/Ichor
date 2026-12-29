@@ -38,6 +38,7 @@ export const ORDERS = {
   answer: projectOwner("quest", "quest", "question", "text"),
   // Servers and money.
   "agent.say": owner,
+  "rent.archive": owner,
   "server.gone": owner, "agent.code": owner, "agent.revoke": owner, "agent.list": owner, "server.quiet": owner, rent: owner, "rent.of": owner, "rent.key": owner, "rent.key.gone": owner, "rent.console": owner, "rent.sleep": owner, "rent.wake": owner, "rent.stop": owner, "rent.go": owner, "rent.end": owner, "rent.retire": owner,
   // Models: quest overrides, favourite stars and hearing checks stay owner-only.
   words: owner, "word.add": owner, word: owner, "word.gone": owner,

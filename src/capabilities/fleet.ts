@@ -34,6 +34,7 @@ export const exclusions: Exclusion[] = [
   protectedStep(control("servers.rent.recover"), "Only the owner can confirm the hourly rate to recover the original disk."),
   protectedStep(order("rent.go"), "Restarting rentals can immediately resume spending."),
   protectedStep(order("rent.end"), "Ending all machines may destroy disks after backup."),
+  protectedStep(order("rent.archive"), "Only the owner can check a private archive and retire the exact approved sleeping disk."),
   protectedStep(order("rent.retire"), "Ending one named machine destroys its disk. Only the operator can name it."),
   protectedStep(order("server.gone"), "Removal revokes access and can retire a rented machine."),
   { source: order("watch.servers"), kind: "internal", reason: "Subscription heartbeat that gates live server and container telemetry to the open Servers page." },
