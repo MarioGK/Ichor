@@ -346,6 +346,50 @@
 }
 .effect-captions:empty { padding: 0 }
 
+/* Dock updates beneath the board without covering a quest, the phone bar or
+   the sound offer. The close control stays outside the announcing log. */
+.board-caption-dismiss { display: none }
+.app[data-view="board"] > .effect-captions:has(> [data-effect-caption]) {
+  position: static;
+  grid-column: -2 / -1;
+  grid-row: 2;
+  min-width: 0;
+  padding: 0;
+}
+.app[data-view="board"] > .effect-captions > [data-effect-caption] {
+  max-width: none;
+  min-height: var(--tap);
+  max-height: max(var(--tap), 28dvh);
+  overflow-y: auto;
+  pointer-events: auto;
+  padding: var(--space-2) calc(var(--tap) + var(--space-2)) var(--space-2) var(--space-3);
+  box-shadow: none;
+  font-size: var(--size-2);
+}
+.app[data-view="board"] > .effect-captions:has(> [data-effect-caption]) + .board-caption-dismiss {
+  display: inline-flex;
+  grid-column: -2 / -1;
+  grid-row: 2;
+  z-index: 42;
+  place-self: start end;
+  align-items: center;
+  justify-content: center;
+  width: var(--tap);
+  height: var(--tap);
+  padding: 0;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+}
+.app[data-view="board"]:has(> .effect-captions > [data-effect-caption]) > .effect-offer { grid-row: 3 }
+@media (min-width: 760px) {
+  .app[data-view="board"]:has(> .effect-captions > [data-effect-caption]) > :is(.rail, main) { grid-row: 1 / 3 }
+}
+@media (max-width: 759px) {
+  .app[data-view="board"]:has(> .effect-captions > [data-effect-caption]) > .tabbar { grid-row: 3 }
+  .app[data-view="board"]:has(> .effect-captions > [data-effect-caption]) > .tabbar:has(~ .effect-offer) { grid-row: 4 }
+}
+
 /* On a quest even plain text can be the next action or a deadline. Give
    the notice its own row between the scrollport and the bottom controls. */
 .gq-page[data-quest] ~ .effect-captions:has(> [data-effect-caption]) {

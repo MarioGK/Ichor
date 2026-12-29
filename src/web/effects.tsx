@@ -1,12 +1,13 @@
 /** Quest effects entry point: connects live moments & unseen deliveries to the stage, and renders <Feast />. */
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react"
 import { Button } from "./game/kit.tsx"
+import { Icon } from "./icons.tsx"
 import type { Quest } from "../types.ts"
 import { feel, feelStats, resetFeelStats, vibrate, vibrateMoment } from "./effects/feel.ts"
 import { met, metMoment } from "./effects/met.ts"
 import { prefs, reducedMotion, savePrefs, subscribePrefs } from "./effects/prefs.ts"
 import { soundEligible, audioState, noteUserGesture, playMomentSound, playMoveSound, playPreviewSound, renderOfflineMoveSound, renderOfflineSound, resetAudioCounters } from "./effects/sound-lazy.ts"
-import { captionMoment, chatSceneAllowed, mountCaptions, queueGodCaption } from "./effects/caption-queue.ts"
+import { captionMoment, chatSceneAllowed, dismissBoardCaption, mountCaptions, queueGodCaption } from "./effects/caption-queue.ts"
 import { captureChatDeparture } from "./effects/impact-departure.ts"
 import { parseRoute } from "./routes.ts"
 import { where } from "./where.ts"
@@ -476,6 +477,7 @@ if (typeof window !== "undefined") {
 /** Placed by app.tsx: renders the status fallback when strength is "none" and the one-time sound offer. */
 export function Feast() {
   const captions = useRef<HTMLDivElement>(null)
+  const pressedCaption = useRef<Element | null>(null)
   useLayoutEffect(() => {
     const unmount = mountCaptions(captions.current!)
     return () => {
@@ -490,6 +492,21 @@ export function Feast() {
   return (
     <>
       <div ref={captions} className="effect-captions" role="log" aria-live="polite" aria-relevant="additions" />
+      <button
+        type="button"
+        className="board-caption-dismiss"
+        aria-label="Dismiss quest update"
+        onPointerDown={() => { pressedCaption.current = captions.current?.firstElementChild ?? null }}
+        onPointerCancel={() => { pressedCaption.current = null }}
+        onMouseDown={e => { if (document.activeElement?.matches("input, textarea")) e.preventDefault() }}
+        onClick={e => {
+          const current = captions.current?.firstElementChild ?? null
+          dismissBoardCaption(e.detail ? pressedCaption.current : current)
+          pressedCaption.current = null
+        }}
+      >
+        <Icon name="close" size={16} />
+      </button>
       <div className="effect-live-status" role="status" aria-live="polite" aria-atomic="true">
         {ui.status?.text ?? ""}
       </div>

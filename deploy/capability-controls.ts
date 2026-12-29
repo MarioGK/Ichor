@@ -586,6 +586,7 @@ export const reviewed: Record<string, readonly string[]> = {
   "web/effects.tsx": [
     "Feast/Button.onClick:onClick={() => { dismissOffer(false) }} type=\"button\"",
     "Feast/Button.onClick:onClick={() => { noteUserGesture(); dismissOffer(true); playPreviewSound(\"taken\") }} type=\"button\"",
+    "Feast/button.onClick,onMouseDown,onPointerCancel,onPointerDown:onClick={e => { const current = captions.current?.firstElementChild ?? null; dismissBoardCaption(e.detail ? pressedCaption.current: current); pressedCaption.current = null }} onMouseDown={e => { if (document.activeElement?.matches(\"input, textarea\")) e.preventDefault() }} onPointerCancel={() => { pressedCaption.current = null }} onPointerDown={() => { pressedCaption.current = captions.current?.firstElementChild ?? null }} type=\"button\"",
     "Feast/div.onMouseDown:onMouseDown={e => { if (document.activeElement?.matches(\"input, textarea, [contenteditable]\")) e.preventDefault() }}",
     "detail/onPresented: presented",
     "markSeen/call:order(\"feast\", { at: newestEnded })",

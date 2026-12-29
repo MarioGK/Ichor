@@ -479,6 +479,23 @@ async function runScenario(
     await Bun.sleep(900)
     await recorder.snap("board-moments-burst")
 
+    const dock = await driver.eval<{ overlap: number; width: number; height: number; reachable: boolean }>(`(() => {
+      const pane = document.querySelector(".gb-panel").getBoundingClientRect()
+      const notice = document.querySelector(".effect-captions [data-effect-caption]").getBoundingClientRect()
+      const button = document.querySelector(".board-caption-dismiss")
+      const rect = button?.getBoundingClientRect()
+      window.__firstBoardNotice = document.querySelector(".effect-captions [data-effect-caption]")
+      return {
+        overlap: Math.max(0, pane.bottom - notice.top),
+        width: rect?.width ?? 0, height: rect?.height ?? 0,
+        reachable: !!rect && button.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)),
+      }
+    })()`)
+    need(dock.overlap < 1 && dock.width >= 44 && dock.height >= 44 && dock.reachable,
+      `${tag} board update must clear the quest list and have a reachable close button: ${JSON.stringify(dock)}`)
+    await driver.tap(".board-caption-dismiss")
+    await driver.waitFor("!window.__firstBoardNotice.isConnected", `${tag} dismissed the current update`)
+
     // Visibility recovery: hide then show document
     await driver.eval(`(() => {
       Object.defineProperty(document, "hidden", { configurable: true, value: true });

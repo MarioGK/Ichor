@@ -191,6 +191,12 @@ export function captionNews(n: News) {
     highlights.set(q.id, n.at)
 }
 
+/** A press that outlives its caption must not dismiss the next update. */
+export function dismissBoardCaption(node: Element | null) {
+  if (node && node.parentElement === strip && node.matches("[data-effect-caption]") &&
+    strip?.closest('.app[data-view="board"]')) queue.retain(row => row.node !== node)
+}
+
 export function mountCaptions(host: HTMLElement) {
   strip = host
   const disconnect = godPresenter.connect(queue)
@@ -202,7 +208,7 @@ export function mountCaptions(host: HTMLElement) {
     ".help-answer, :is(.gq-page, .ib-page) :is(button, summary, select, a)"
   // Temporary update labels can move an existing answer field when they appear or expire.
   const layoutChanges = obstacles + ", .effect-offer, .gb-row-state-note, .gchat-item, .gb-row, .gb-win-item"
-  const docked = () => host.matches(".gq-page[data-quest] ~ .effect-captions")
+  const docked = () => host.matches('.gq-page[data-quest] ~ .effect-captions, .app[data-view="board"] > .effect-captions')
   const position = () => {
     if (!host.childElementCount || host.firstElementChild?.matches(".effect-live-status")) return
     if (docked()) {
