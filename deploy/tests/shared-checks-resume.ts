@@ -141,6 +141,25 @@ echo "PASS $name: 12 checks passed."`)
     return ms
   }
   if (!process.argv.includes("--benchmark")) {
+    const results = []
+    for (const n of [81, 82, 83]) {
+      const q = make(n)
+      writeFileSync(calls, "")
+      save("quest", { ...fresh(q), reviewTask: 2 } as Kept)
+      await run(q, "custom")
+      const ms = await run(q)
+      results.push([count("now BUILD"), count("before BUILD")])
+      console.log("Revised review retry", n, results.at(-1), ms, "ms")
+    }
+    assert.deepEqual(results, [[1,1],[1,1],[1,1]])
+    const changed = make(84)
+    writeFileSync(calls, "")
+    save("quest", { ...fresh(changed), reviewTask: 2 } as Kept)
+    await run(changed, "custom")
+    save("quest", { ...fresh(changed), reviewTask: 3 } as Kept)
+    await run(changed)
+    assert.deepEqual([count("now BUILD"), count("before BUILD")], [2, 2])
+    console.log("A second revision required both fresh builds.")
     const { sift } = await import("../../src/engine/together.ts")
     const { remove } = await import("../../src/store.ts")
     const { takeOwnShop } = await import("../../src/shop.ts")

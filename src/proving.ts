@@ -113,6 +113,7 @@ const GIT_AUTH = /permission denied|authentication failed|could not read usernam
 type CompilerHold = { started: number; freeGb: number; totalGb: number; build: Build; cpus: number; candidate?: string }
 type BuildAdmission = CompilerHold | "pressure" | "stale"
 type BuildGuard = {
+  revisedProofs?: readonly Proof[]
   current: () => boolean
   dispatch?: NativeDispatch
   alternate?: () => boolean
@@ -1864,6 +1865,20 @@ export async function prove(
         const recheck = !!attempt || x.freshChecks?.has(i) || x.freshRun === cmd
         const check = (spec: RunSpec) => {
           const guarded = x.guard ? { ...spec, guard: x.guard } : spec
+          // A revised review bypasses all ordinary caches. Only its own
+          // completed sibling may resume after checking this new checkout.
+          if (recheck && !attempt && x.quest && x.guard?.current() && x.guard.revisedProofs?.length) {
+            const prior = x.guard.revisedProofs.find(pr => {
+              const r = pr[spec.role]
+              return r && !target.server.rented && r.server === target.server.id && r.key === spec.key &&
+                r.requested === spec.requested && r.commit === spec.checkout &&
+                r.comparisonMain === spec.comparisonMain && (spec.role === "before" ? r.from === spec.newCommit : r.code === expectedExit) &&
+                canReuseCachedRun(r, { role: spec.role, tree: spec.tree, files: spec.fileManifest, expectedExit })
+            })
+            if (prior) return Promise.resolve<RunResult>({ run: cloneProofRun(prior[spec.role]!, {
+              reused: true, cache: "store", cacheFrom: `quest:${x.quest}:${prior.id}`,
+            }) })
+          }
           return recheck ? executeRun(target.server, p, guarded, job, true, false, x.repo)
             : runOrReuse(target.server, p, guarded, job, x.resumed, x.repo)
         }

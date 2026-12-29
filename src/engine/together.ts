@@ -308,10 +308,13 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
         (target?.rented && (made !== target.rented.made || image !== target.rented.from || s.ssh !== target.ssh || s.rented.key !== target.rented.key))) return
     return { quest: q.id, round: q.round, started, ssh: s.ssh, rental: { instance, made, image } }
   }
+  const revision = solo && on && !on.rented && !freshRun && revised.has(firstQuest.id)
+    ? JSON.stringify([p.id, firstQuest.id, firstQuest.reviewTask, firstQuest.round, j.head, j.tree, j.main,
+      on.id, on.ssh, on.agent?.joined, on.agent?.version]) : undefined
   const checkpoint = sharing && !repo ? {
     origin: solo && on ? (server: string) => validOrigin(server, on) : undefined,
     storedOrigin: solo && on ? (server: string) => validOrigin(server) : undefined,
-    previous: fresh(firstQuest)?.sharedProgress,
+    revision, previous: fresh(firstQuest)?.sharedProgress,
     save: (receipts?: Kept["sharedProgress"]) => {
       const q = fresh(firstQuest)
       if (!q || !group.every(live) || (!q.sharedProgress && !receipts?.length)) return

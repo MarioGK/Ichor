@@ -64,7 +64,8 @@ export async function proveShared(p: Project, x: Request, runs: SharedRun[], j: 
   const comparisons = new Map(olds.map(o => [o.what.run!, o.parts.some(part => part.name === "startup") ? "bryta-startup" : "dotnet"] as const))
   const [others, together] = await Promise.allSettled([
     own.check(own.rest),
-    proveAcross(p, { ...shared, resumed, comparisons, sharedBuilds, guard: guard && { ...guard, resume, failed: failedReceipt, sourceFailure },
+    proveAcross(p, { ...shared, resumed, comparisons, sharedBuilds, guard: guard && { ...guard, resume, failed: failedReceipt, sourceFailure,
+        revisedProofs: fresh && checkpoint?.revision && !freshRun ? progress.proofs : undefined },
       onUpdate: progress.onUpdate, wants, ids: undefined, bases: runs.map(r => r.base), news: wants.map((_, i) => i),
       freshChecks: new Set(fresh ? wants.keys() : []) }, releaseWaiting),
   ])

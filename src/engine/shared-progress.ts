@@ -8,8 +8,9 @@ import { readSections } from "../shared-check-log.ts"
 import { stepCodes, type SharedRun } from "../shared-checks.ts"
 import type { Proof, ProofRun } from "../types.ts"
 
-export type SharedProgress = { index: number; run: ProofRun; failure?: string }[]
+export type SharedProgress = { index: number; run: ProofRun; failure?: string; revision?: string }[]
 export type SharedCheckpoint = {
+  revision?: string
   previous?: SharedProgress
   save: (receipts?: SharedProgress) => void
   origin?: (server: string) => Origin | undefined
@@ -38,7 +39,8 @@ export async function sharedProgress(units: SharedRun[], j: Candidate, logOf: (r
   let prior: (() => ProofRun | undefined) | undefined
   const previous = checkpoint?.previous ?? []
   const unique = previous.filter(r => r.index === 0).length === 1
-  if (!fresh) for (const entry of previous) {
+  for (const entry of previous) {
+    if (fresh && (!checkpoint?.revision || entry.revision !== checkpoint.revision || entry.failure)) continue
     const { index, run, failure } = entry
     const unit = units[index]
     if (!unit) continue
@@ -89,7 +91,7 @@ export async function sharedProgress(units: SharedRun[], j: Candidate, logOf: (r
         const failure = log && compileFailure(unit, run, codes, log, origin?.(run.server))
         if (!failure) continue
         kept.set(index, { index, run, failure })
-      } else kept.set(index, { index, run })
+      } else kept.set(index, { index, run, ...(fresh && checkpoint.revision && { revision: checkpoint.revision }) })
       changed = true
     }
     if (changed) save()
