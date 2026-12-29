@@ -123,7 +123,10 @@ export async function proveShared(p: Project, x: Request, runs: SharedRun[], j: 
   // What fails in the same way on main is no fault of this quest. Main is built only when something failed.
   if (failed.length && x.main && x.main !== x.commit) {
     const retry = again(p.repos?.find(r => r.id === (typeof x.repo === "string" ? x.repo : x.repo?.id)) ?? p, now, failed.map(f => f.at))
-    const there = await proveAcross(p, { ...shared, guard: guard && { current: guard.current }, commit: x.main, base: undefined, wants: [{ ...retry.what, minutes }], ids: undefined, bases: [undefined],
+    // The comparison may still be running on the previous workshop. Follow
+    // its own exact lock without inheriting the candidate's failed receipt.
+    const comparison = guard && { current: guard.current, resume: resume && !fresh, earlier: guard.earlier, follow: guard.follow }
+    const there = await proveAcross(p, { ...shared, guard: comparison, commit: x.main, base: undefined, wants: [{ ...retry.what, minutes }], ids: undefined, bases: [undefined],
       news: [0], freshChecks: undefined, noRetry: true }, releaseWaiting)
     if ("wait" in there) return there
     const run = there.proofs[0]!.now, mainLog = await logOf(run)

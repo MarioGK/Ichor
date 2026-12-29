@@ -17,6 +17,7 @@ import type { Project, Server } from "../types.ts"
 import type { Kept, KeptTask } from "./kept.ts"
 import { settledHistory } from "./settled-history.ts"
 import { inspectFailedRepair } from "./failed-repair.ts"
+import { commandRetry } from "./background-retry.ts"
 import { eligibleBuilder } from "./builder-dispatch.ts"
 import { handedOff, savedCopy } from "./owned-handoff.ts"
 import { attemptKey, type WorkerStart } from "./worker-start.ts"
@@ -35,7 +36,7 @@ export type WriterEvidence = {
 }
 export type RecoveryClaim = NonNullable<KeptTask["providerRecovery"]> & { failedRepair?: string }
 export const repairReceipt = (t: KeptTask) => (t.providerRecovery as RecoveryClaim | undefined)?.failedRepair
-type Report = { invalidClaim?: boolean; failedRepair?: string; stillClear?: () => boolean; state: "owned" | "clear" | "blocked"; why: string; evidence: WriterEvidence[]; stop?: "denied" | "unconfirmed"; runId?: string }
+type Report = { invalidClaim?: boolean; failedRepair?: string; stillClear?: () => boolean; confirmCommand?: () => Promise<boolean>; state: "owned" | "clear" | "blocked"; why: string; evidence: WriterEvidence[]; stop?: "denied" | "unconfirmed"; runId?: string }
 type Candidate = WriterEvidence & { obsolete?: boolean; current?: boolean; archived?: NonNullable<KeptTask["handoffs"]>[number] }
 type Checked = {
   item: Candidate
@@ -297,6 +298,7 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
     const terminal = (item: Candidate) => terminalRevision(p, { ...t, sleepCopy: undefined,
       parked: { thread: item.thread, branch: item.branch, from: item.server } }, true)
     let limited: Candidate | undefined, revision: string | undefined, faultText: string | undefined
+    let command: (() => Promise<string | undefined>) | undefined
     const inventories = new Map<Server, string>()
     const relevant = (row: t3.Listed) => ids.has(row.threadId) ||
       (row.title.startsWith(prefix) && !row.title.startsWith(prefix + "[CHECK]")) ||
@@ -388,7 +390,8 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
         const count = th.runCount ?? 0
         const timeout = t.run?.ended && t.parked?.verifyTerminal && !t.providerRecovery?.attempts && id === t.run.thread
         const ordinal = id === t.run?.thread ? (t.run.seenCount ?? 0) + 1 : 1
-        const consumed = count > ordinal && consumedFault(q, t, d)
+        if (count > ordinal && id === t.run?.thread) command = commandRetry(p, q, t, s, d)
+        const consumed = count > ordinal && (consumedFault(q, t, d) || (command && id === t.run?.thread))
         const expected = timeout || consumed ? Math.max(ordinal, count) : ordinal
         item.status = th.status
         item.active = th.status === "running"
@@ -408,7 +411,7 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
         }
         item.runId = runId
         if (consumed) {
-          revision = await terminal(item)
+          revision = command ? await command() : await terminal(item)
           if (!same() || !revision) return blocked("The completed worker has not confirmed its end.")
           faultText = d.messages!.at(-1)!.text
           limited = item
@@ -428,12 +431,15 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
         }
         if (item.current && th.status === "completed" && !quota)
           return blocked("The completed result must be read before replacing this worker.")
-        const snapshot = await writerSnapshot(s, p.id, p.url, item.branch, th.worktreePath, "", item.archived?.commit ?? (!recover && !item.active))
+        const unpublished = !!command && limited === item
+        const snapshot = await writerSnapshot(s, p.id, p.url, item.branch, th.worktreePath, "",
+          item.archived?.commit ?? ((!recover || unpublished) && !item.active), unpublished)
         if (!same()) return blocked(changed)
         if (!snapshot || snapshot.changed === undefined) {
           item.blocker = "Cannot verify checkout and file versions."
           continue
         }
+        if (unpublished && snapshot.changed) return blocked("The original worker has changes that need review.")
         if (item.archived && (snapshot.changed || !snapshot.saved || snapshot.saved !== item.archived.commit)) {
           item.blocker = "The archived worker no longer matches its saved handoff."
           continue
@@ -489,7 +495,8 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
       const d = await t3.writerDetails(server, item.thread, observe), th = d?.thread
       if (!same() || !d || !th || th.projectId !== c.projectId || th.branch !== item.branch || th.worktreePath !== work || th.runCount !== c.count ||
           Date.parse(th.updatedAt) < c.updated ||
-          (faultText && limited === item && (!consumedFault(q, t, d) || d.messages?.at(-1)?.text !== faultText)) ||
+          (faultText && limited === item && (!(command ? commandRetry(p, q, t, server, d) : consumedFault(q, t, d)) ||
+            d.messages?.at(-1)?.text !== faultText)) ||
           await turn(server, d, c.count, !!claim?.stop || stalled) !== item.runId ||
           !same() || (quota && limited === item && !matchesQuota(d)) || (observe && stall(d, item.started) !== c.stall) ||
           (stopped ? th.status === "running" : th.status !== item.status)) return false
@@ -514,7 +521,8 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
     }
     async function unchangedFiles(c: Checked) {
       if (!same()) return false
-      const next = await writerSnapshot(c.server, p.id, p.url, c.item.branch, c.work, "", c.item.archived?.commit ?? !!c.item.saved)
+      const next = await writerSnapshot(c.server, p.id, p.url, c.item.branch, c.work, "",
+        c.item.archived?.commit ?? !!c.item.saved, !!command && limited === c.item)
       return same() && next?.fingerprint === c.fingerprint && (!c.item.saved || next.saved === c.item.saved)
     }
     if (recover) {
@@ -550,10 +558,22 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
       if (!await verify(c)) return blocked(changed)
       if ((!c.item.active || c.item.saved) && !await unchangedFiles(c)) return blocked("Late edits need preservation.")
     }
-    if (limited && (!same() || await terminal(limited) !== revision)) return blocked(changed)
+    if (limited && (!same() || (command ? await command() : await terminal(limited)) !== revision)) return blocked(changed)
     if (!await unchangedInventory() || !same() || evidence.some(item => protectedElsewhere(p, q, t, item))) return blocked(changed)
-    return owner?.item.active ? { state: "owned", why: "The recorded task run owns this checkout.", evidence }
-      : { state: "clear", why: "No outstanding writer among the verified attempts.", evidence }
+    if (owner?.item.active) return { state: "owned", why: "The recorded task run owns this checkout.", evidence }
+    const report: Report = { state: "clear", why: "No outstanding writer among the verified attempts.", evidence }
+    if (command && revision) {
+      const source = checked.find(c => c.item === limited), inspect = command
+      if (!source?.item.saved) return blocked(changed)
+      const { server, work, fingerprint, item } = source
+      // The durable launch reservation can take time. A late push or message
+      // must cancel that reservation even after the original copy was verified.
+      report.confirmCommand = async () => {
+        const copy = await writerSnapshot(server, p.id, p.url, item.branch, work, "", item.saved, true)
+        return copy?.changed === false && copy.saved === item.saved && copy.fingerprint === fingerprint && await inspect() === revision
+      }
+    }
+    return report
   } catch {
     return blocked("Worker verification failed or timed out.")
   } finally {

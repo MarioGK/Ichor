@@ -1,3 +1,4 @@
+import { commandHistory } from "./background-command-history.ts"
 import { ownerTurnHistory } from "./owner-turn-history.ts"
 import { repairHistoryProbe, type RepairRun } from "./repair-history-probe.ts"
 import { workerProbe, type WorkerProjection } from "./t3-projection.ts"
@@ -52,9 +53,9 @@ function verifyOwnerTurns(tools: WorkerProjection) {
 }
 export const accountedTurns = workerProbe(verifyOwnerTurns, workerEvidence, turnSnapshot, ownerTurnHistory)
 
-function verifyTerminal(tools: WorkerProjection) {
+function verifyTerminal(tools: WorkerProjection, history?: (...args: Parameters<typeof repairHistoryProbe>) => string) {
   const { env, fs, path } = tools
-  const { evidence, checkout, branch, runs, tree } = turnSnapshot(tools)
+  const { evidence, checkout, branch, runs, tree, proof } = turnSnapshot(tools, history)
   const { check, same, sha, receiptBytes, command } = evidence
   const git = (...args: string[]) => command(["git", ...args], tree, 2000).trim()
   check((!env.VERIFY_WORK || same(tree, env.VERIFY_WORK)) && fs.realpathSync(tree) !== fs.realpathSync(checkout) &&
@@ -68,7 +69,15 @@ ${fileVersionScript()}
 } | sha256sum`
   const versions = command(["bash", "-c", script], tree, 20_000).split(" ")[0]!
   check(/^[0-9a-f]{64}$/.test(versions))
-  console.log("@terminal", sha(receiptBytes([runs, versions])).slice(0, 16))
+  console.log("@terminal", sha(receiptBytes(proof ? [runs, versions, proof] : [runs, versions])).slice(0, 16))
+}
+
+export function commandTerminal(parse: typeof import("./t3.ts").answer) {
+  function verifyCommand(tools: WorkerProjection) {
+    verifyTerminal(tools, (...args) => commandHistory(answer, ...args))
+  }
+  const answer = parse
+  return workerProbe(verifyCommand, workerEvidence, turnSnapshot, fileVersionScript, verifyTerminal, commandHistory, answer)
 }
 
 // A settled builder may have lost its worktree before a repair offer was made.

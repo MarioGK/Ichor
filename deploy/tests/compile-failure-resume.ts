@@ -72,13 +72,25 @@ echo "PASS $name: 12 checks passed."`)
   }) as Project
   const independent = `test -f src/A.cs && echo independent >> ${calls}`
   let stop = "", worker = home, transport = "", owner = ""
-  byAgent.run = async (_, script, vars) => {
+  let mainKey = "", mainReads = 0
+  byAgent.run = async (on, script, vars) => {
+    if (stop === "main" && vars.ROLE === "now" && vars.CHECKOUT === base && on.id === server.id) {
+      mainKey = vars.KEY!
+      return { ok: true, out: "@busy\n", err: "" }
+    }
+    if (stop === "main" && mainKey && vars.READ_PROOF === mainKey && on.id === server.id) {
+      assert.equal(vars.ROLE, "now")
+      assert.equal(vars.SAME_ATTEMPT, "0", "Main cannot inherit the candidate's failed receipt")
+      assert.equal(vars.READ_RELEASE, "lock", "An owned worker can report a lock, never certify main")
+      mainReads++
+      return { ok: true, out: "@running " + mainKey + "\n", err: "" }
+    }
     if (owner && !stop && vars.COMMIT) {
       const q = get("quest", owner)!
       save("quest", { ...q, wait: { owner: true, cause: "owner", at: Date.now(), n: 3, key: "owner:deployment" } })
       owner = ""
     }
-    if (stop && (vars.ROLE === "before" || vars.CMD?.includes("echo independent"))) return { ok: true, out: "@busy\n", err: "" }
+    if (stop === "before" && (vars.ROLE === "before" || vars.CMD?.includes("echo independent"))) return { ok: true, out: "@busy\n", err: "" }
     if (vars.URL === url) vars.URL = bare
     const child = Bun.spawn(["bash", "-c", script], { env: { ...env, HOME: worker, ...vars }, stdout: "pipe", stderr: "pipe" })
     const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])
@@ -106,7 +118,7 @@ echo "PASS $name: 12 checks passed."`)
   const error = "src/A.cs(4,9): error CS0103: missing symbol"
   const broken = (line: string, n = 1) => `${line}\nBuild FAILED.\n${line}\n    0 Warning(s)\n    ${n} Error(s)\n`
   type Case = { name: string; now: number; output?: string; files?: Record<string, string>; hold?: (q: Kept) => void
-    on?: typeof server; transport?: string; independent?: boolean; twice?: boolean; owner?: boolean; quick?: boolean }
+    on?: typeof server; transport?: string; independent?: boolean; twice?: boolean; owner?: boolean; quick?: boolean; main?: boolean }
   const receipt = (q: Kept) => fresh(q).sharedProgress!.find(r => r.index === 0)!.run
   const edit = (change: (run: ReturnType<typeof receipt>) => void) => (q: Kept) => {
     const next = structuredClone(fresh(q)) as Kept
@@ -165,6 +177,7 @@ echo "PASS $name: 12 checks passed."`)
       "src/absolute": "", "src/broken": "restore info\n".repeat(300) + broken(error + " in method".repeat(20)),
     } },
     { name: "truncated file list", now: 2, output: broken(error + "\n" + error.replace("A.cs", "B.cs"), 1) },
+    { name: "main still running on original worker", quick: true, now: 1, on: spare, main: true },
   ]
   save("server", { id: "rental", ssh: null, on: false, load, rented: { instance: "r", state: "awake", made: 1, project: p.id } })
   const wrong: string[] = []
@@ -177,7 +190,7 @@ echo "PASS $name: 12 checks passed."`)
     worker = join(home, `first-${i}`); mkdirSync(worker)
     const files = c.files ?? { "src/core": "ok", "src/broken": c.output ?? broken(error) }
     const q = quest(p, i + 1, { ...files, "src/another": String(i) }, [{ run: suite("core"), before: true, files: ["src/another"] }, { run: build }, ...(c.independent ? [{ run: independent }] : [])])
-    stop = "before"
+    stop = c.main ? "main" : "before"
     await sift(p, server, [fresh(q)])
     assert(fresh(q).wait && fresh(q).state === "judging" && !fresh(q).provedCommit, c.name)
     assert(!fresh(q).proofs?.some(pr => pr.state === "ok"), "A kept failure became a verdict")
@@ -188,6 +201,20 @@ echo "PASS $name: 12 checks passed."`)
     worker = join(home, `second-${i}`); mkdirSync(worker)
     if (c.on) measured({ ...c.on, on: true })
     else measured(server)
+    if (c.main) {
+      assert(mainKey)
+      await sift(p, spare, [fresh(q)])
+      const held = fresh(q)
+      console.log(JSON.stringify({ case: c.name, mainReads, mainBuilds: count("now BUILD " + base), state: held.state, wait: held.wait?.key }))
+      assert.equal(count("now BUILD " + base), 0, "Main was already running on the first worker")
+      assert.equal(mainReads, 1)
+      assert.equal(held.state, "judging")
+      assert.equal(held.trying?.server, server.id)
+      assert.equal(held.wait?.key, "workshop:candidate")
+      assert.equal(held.provedCommit, undefined)
+      assert.equal(count(candidate), 1)
+      assert.equal(count("before BUILD"), 1)
+    }
     if (c.twice) {
       await sift(p, c.on ?? server, [fresh(q)])
       assert(fresh(q).wait && !fresh(q).provedCommit)
@@ -202,6 +229,7 @@ echo "PASS $name: 12 checks passed."`)
     if (c.on) save("server", c.on)
     const now = fresh(q), builds = [count(candidate), count("before BUILD")]
     console.log(JSON.stringify({ case: c.name, candidateBuilds: builds[0], oldBuilds: builds[1], resumeMs: ms, state: now.state }))
+    if (c.main) assert.equal(count("now BUILD " + base), 1, "The independent main comparison is still required")
     if (builds[0] !== c.now) wrong.push(`${c.name}: ${builds[0]} candidate builds, expected ${c.now}`)
     if (c.owner) {
       assert.equal(now.wait?.owner, true)

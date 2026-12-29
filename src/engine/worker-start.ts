@@ -164,6 +164,7 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
       if (record.phase || pending() || !guard()) throw new t3.SendCancelled("The worker assignment changed.")
     }
     async function beforeSubmit() {
+      let confirmCommand: (() => Promise<boolean>) | undefined
       if (t?.parked?.siblingMerge) {
         const now = quest()
         if (!now) throw new t3.SendCancelled("The worker assignment changed.")
@@ -175,6 +176,7 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
         // Pickup and prompt preparation can outlive a change of ownership.
         const report = await reconcileWriter(p, quest()!, t, "inspect")
         if (report.state !== "clear") throw new t3.SendCancelled(report.why)
+        confirmCommand = report.confirmCommand
         const saved = t.parked?.snapshot ?? t.providerRecovery.saved
         // A sleeping worker cannot report a live run ID. Use the same verified
         // receipt as pickup, then recheck the revision after persisting intent.
@@ -198,6 +200,8 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
         throw new t3.SendCancelled("The saved worker start was replaced before it was sent.")
       }
       confirmed = true
+      if (confirmCommand && (!owns() || !guard() || !await confirmCommand()))
+        throw new t3.SendCancelled("The completed command or its checkout changed before submission.")
       if (repair) {
         if (!owns() || !guard())
           throw new t3.SendCancelled("The verified pickup or repair assignment changed.")
