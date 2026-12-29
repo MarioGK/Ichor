@@ -23,7 +23,9 @@ try {
   try {
     const member = context(f.member, { project: f.sharedProject.id, audience: "private" }, memberSocket)
     const shared = context(f.owner, { project: f.sharedProject.id, audience: "shared" }, f.socket)
-    const detached = context(f.owner, { project: f.project.id, audience: "private" }, {})
+    const scope = { project: f.project.id, audience: "private" } as const
+    assert.throws(() => context(f.owner, scope, {}), /Control unavailable/)
+    const detached = context(f.owner, scope)
     const exact = "Set my Enter key to insert a new line"
 
     const rows = catalogFor(owner).filter(row => row.id === id)

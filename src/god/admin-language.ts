@@ -75,6 +75,7 @@ const enterChoices: Readonly<Record<string, "send" | "line">> = {
   "insert a line": "line",
   "insert new line": "line",
   "insert newline": "line",
+  "insert a newline": "line",
   "insert a new line": "line",
   "add line": "line",
   "add a line": "line",
