@@ -120,9 +120,9 @@ function reserved(): ReadonlyMap<string, string> {
   return matchWorkshops(candidates)
 }
 
-export function freeForTest(p: Project) {
+export function freeForTest(p: Project, fits?: (s: Server) => boolean) {
   const held = reserved()
-  return shopServers(p).some(s => !held.has(s.id) && open(s))
+  return shopServers(p).some(s => !held.has(s.id) && open(s) && (!fits || fits(s)))
 }
 
 /** Whether the workshops that are free cover what waits. A place held for the release of another workspace does not, and

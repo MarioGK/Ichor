@@ -33,7 +33,7 @@ export async function proveShared(p: Project, x: Request, runs: SharedRun[], j: 
   const pick = (list?: Iterable<number>) => { const has = new Set(list); return own.flatMap((i, k) => has.has(i) ? [k] : []) }
   const place = (proofs: Proof[]) => { for (const [k, i] of own.entries()) if (proofs[k]) all[i] = proofs[k] }
   const minutes = Math.max(...runs.map(r => r.what.minutes!))
-  const { fullMinutes: _full, first: _first, freshRun, ...rest } = x
+  const { fullMinutes: _full, first: _first, freshRun, guard, ...rest } = x
   // It is stopped at its own limit, counts as not proven then, and is not begun a second time.
   // Each step had its fresh try inside. Only a rented machine is asked again, where an own server can say the same.
   const shared = { ...rest, most: minutes * 60, onUpdate: undefined, ...(x.on && !x.on.rented && { noRetry: true }) }
@@ -46,10 +46,10 @@ export async function proveShared(p: Project, x: Request, runs: SharedRun[], j: 
   const sharedBuilds = !!olds.length && !progress.proofs.length && !x.previous?.some(pr => pr.state === "runs")
   const comparisons = new Map(olds.map(o => [o.what.run!, o.parts.some(part => part.name === "startup") ? "bryta-startup" : "dotnet"] as const))
   const [others, together] = await Promise.allSettled([
-    own.length ? proveAcross(p, { ...x, wants: own.map(i => x.wants[i]!), ids: own.map(i => x.ids?.[i] ?? `P${i + 1}`), bases: own.map(i => x.bases?.[i]),
+    own.length ? proveAcross(p, { ...x, guard: undefined, wants: own.map(i => x.wants[i]!), ids: own.map(i => x.ids?.[i] ?? `P${i + 1}`), bases: own.map(i => x.bases?.[i]),
       first: pick(x.first), news: pick(x.news), freshChecks: new Set(pick(x.freshChecks)),
       onUpdate: proofs => { place(proofs); x.onUpdate?.(all.slice()) } }, releaseWaiting) : { proofs: [] },
-    proveAcross(p, { ...shared, resumed, comparisons, sharedBuilds,
+    proveAcross(p, { ...shared, resumed, comparisons, sharedBuilds, guard,
       onUpdate: progress.onUpdate, wants, ids: undefined, bases: runs.map(r => r.base), news: wants.map((_, i) => i),
       freshChecks: new Set(fresh ? wants.keys() : []) }, releaseWaiting),
   ])

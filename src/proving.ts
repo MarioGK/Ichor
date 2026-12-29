@@ -103,7 +103,9 @@ const GIT_AUTH = /permission denied|authentication failed|could not read usernam
 
 // The commands running side by side on a server, bounded by perServer(id).
 type CompilerHold = { started: number; freeGb: number; totalGb: number; build: Build; cpus: number; candidate?: string }
-type BuildAdmission = CompilerHold | "pressure"
+type BuildAdmission = CompilerHold | "pressure" | "stale"
+type BuildGuard = { current: () => boolean; alternate?: () => boolean }
+type QueueWait = BuildGuard & { lowSince?: number }
 type ServerSlot = { active: number; compiling: Set<CompilerHold>; queue: ProofQueue<BuildAdmission> }
 const serverSlots = new Map<string, ServerSlot>()
 
@@ -142,11 +144,13 @@ function lookForRoom() {
 }
 
 /** No await between reading the worker, charging it and waking the caller. */
-function reserveCompiler(id: string, slot: ServerSlot, build: Build, candidate?: string): BuildAdmission | undefined {
+function reserveCompiler(id: string, slot: ServerSlot, build: Build, candidate?: string, wait?: QueueWait): BuildAdmission | undefined {
   const server = get("server", id)
   // A fresh pressure report can arrive after placement or while queued.
   // Give the workshop back so another eligible worker can take the check.
+  if (wait && !wait.current()) return "stale"
   if (pressured(server?.load)) return "pressure"
+  if (wait && slot.compiling.size) wait.lowSince = undefined
   if (!server?.load || (slot.compiling.size > 0 && isSmallRented(server))) return
   const headroom = compilerHeadroom(server)
   if (headroom === undefined) return
@@ -158,7 +162,19 @@ function reserveCompiler(id: string, slot: ServerSlot, build: Build, candidate?:
   const budget = buildBudget(load, !!server.rented, independent)
   if (active.length >= budget.concurrent) return
   const settled = active.filter(h => h.totalGb === load.totalGb && measured(id, load, h.started, started))
-  if (!compilerFits(headroom, load.freeGb, slot.compiling.size, settled.map(h => h.freeGb))) return
+  if (!compilerFits(headroom, load.freeGb, slot.compiling.size, settled.map(h => h.freeGb))) {
+    // The checkout is prepared but this command has never run. Wait
+    // through teardown and fresh measurements before returning the job.
+    if (wait?.alternate && !active.length && server.rented) {
+      wait.lowSince ??= started
+      if (measured(id, load, wait.lowSince, started) && wait.alternate()) {
+        console.info("Worker proof memory", id, "queued build returned after", Math.round((started - wait.lowSince) / 1000),
+          "s,", headroom.toFixed(1), "GiB available above reserve")
+        return "pressure"
+      }
+    }
+    return
+  }
   const hold = { started, freeGb: load.freeGb, totalGb: load.totalGb, build, cpus: budget.cpus, candidate }
   slot.compiling.add(hold)
   return hold
@@ -189,12 +205,13 @@ function drainServerSlot(id: string, slot: ServerSlot) {
   syncQueue(id, slot)
 }
 
-async function withServerSlot(id: string, fn: (hold?: CompilerHold) => Promise<RunResult>, free: boolean, build?: Build, candidate?: string): Promise<RunResult> {
+async function withServerSlot(id: string, fn: (hold?: CompilerHold) => Promise<RunResult>, free: boolean, build?: Build, candidate?: string, guard?: BuildGuard): Promise<RunResult> {
   if (free && !build) return await fn()
   const slot: ServerSlot = serverSlots.get(id) ?? { active: 0, compiling: new Set(), queue: new ProofQueue<BuildAdmission>() }
   serverSlots.set(id, slot)
   let hold: BuildAdmission | undefined
-  const reserve = build && (() => reserveCompiler(id, slot, build, candidate))
+  const wait = guard && candidate ? { ...guard } : undefined
+  const reserve = build && (() => reserveCompiler(id, slot, build, candidate, wait))
   if (!slot.queue.length && slot.active < perServer(id) && (!reserve || (hold = reserve()))) {
     slot.active++
   } else {
@@ -216,16 +233,18 @@ async function withServerSlot(id: string, fn: (hold?: CompilerHold) => Promise<R
     if (!admitted) return { wait: WAIT_SHOP, cause: "room" }
   }
   try {
+    if (hold === "stale" || (wait && !wait.current())) return { wait: WAIT_SHOP, cause: "room" }
     if (hold === "pressure") return { wait: PRESSURE_WAIT, cause: "room" }
     return await fn(hold)
   } finally {
     slot.active--
-    if (hold && hold !== "pressure") slot.compiling.delete(hold)
+    if (typeof hold === "object") slot.compiling.delete(hold)
     drainServerSlot(id, slot)
   }
 }
 
 type RunSpec = {
+  guard?: BuildGuard
   role: "now" | "before"
   key: string
   checkout: string
@@ -1211,7 +1230,7 @@ async function executeRun(
     if (spec.afterAttempt && (!r.ok || ("lost" in r && r.lost) || afterTree(r.out, spec.key, spec.checkout) !== spec.tree))
       return { wait: "Waiting for the worker's post-release result.", cause: "room" }
     return parseAnswer(server, p, spec, r)
-  }, job === "light", build, candidate)
+  }, job === "light", build, candidate, spec.guard)
 }
 
 async function parseAnswer(server: Server, p: Project, spec: RunSpec, r: Awaited<ReturnType<typeof run>>): Promise<RunResult> {
@@ -1497,7 +1516,7 @@ async function shopFor(p: Project, what: string, own = false): Promise<Shop | { 
  */
 export async function prove(
   p: Project,
-  x: { comparisons?: ReadonlyMap<string, ComparisonBuild>; afterAttempt?: AfterAttempt; resumed?: readonly Pick<Quest, "id" | "proofs">[]; freshChecks?: ReadonlySet<number>; freshRun?: string; quest?: string; repo?: string | WorkspaceRepo; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; previous?: readonly Proof[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; /** Longer than this many seconds no command holds up the quest: then it is not proven, and no fault. */ most?: number; /** Explicit limits for checks the Angel needs on a solo retry. */ fullMinutes?: ReadonlySet<string>; /** The version of the main branch. What fails there in the same way is no fault of this one. */ main?: string; /** Those of `wants` that show something new. They fail on the main branch by nature, so that excuses nothing. */ news?: number[]; /** What fails on a rented machine is tried again there, not on an own server. */ stay?: boolean; /** After delivery the first completed result counts, even if a retry would pass. */ noRetry?: boolean; onUpdate?: (proofs: Proof[]) => void },
+  x: { guard?: BuildGuard; comparisons?: ReadonlyMap<string, ComparisonBuild>; afterAttempt?: AfterAttempt; resumed?: readonly Pick<Quest, "id" | "proofs">[]; freshChecks?: ReadonlySet<number>; freshRun?: string; quest?: string; repo?: string | WorkspaceRepo; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; previous?: readonly Proof[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; /** Longer than this many seconds no command holds up the quest: then it is not proven, and no fault. */ most?: number; /** Explicit limits for checks the Angel needs on a solo retry. */ fullMinutes?: ReadonlySet<string>; /** The version of the main branch. What fails there in the same way is no fault of this one. */ main?: string; /** Those of `wants` that show something new. They fail on the main branch by nature, so that excuses nothing. */ news?: number[]; /** What fails on a rented machine is tried again there, not on an own server. */ stay?: boolean; /** After delivery the first completed result counts, even if a retry would pass. */ noRetry?: boolean; onUpdate?: (proofs: Proof[]) => void },
 ): Promise<ProofWait | { proofs: Proof[] }> {
   const wants = x.wants ?? []
   const rTarget = repoTarget(p, x.repo)
@@ -1667,7 +1686,11 @@ export async function prove(
         const target = probe && !onlyAgents ? await (agent ??= prepareAgent()) : { server }
         if ("wait" in target) return target
         const recheck = !!attempt || x.freshChecks?.has(i) || x.freshRun === cmd
-        const check = (spec: RunSpec) => recheck ? executeRun(target.server, p, spec, job, true, false, x.repo) : runOrReuse(target.server, p, spec, job, x.resumed, x.repo)
+        const check = (spec: RunSpec) => {
+          const guarded = x.guard ? { ...spec, guard: x.guard } : spec
+          return recheck ? executeRun(target.server, p, guarded, job, true, false, x.repo)
+            : runOrReuse(target.server, p, guarded, job, x.resumed, x.repo)
+        }
         const nowKey = executionKey(["now", rTarget.id, prep.commitTree], cmd, limitSeconds(w), comparisonKey(p, prep.commitSha, comparisonMain, x.repo))
         const comparisonBuild = x.comparisons?.get(cmd)
         const nowSpec: RunSpec = {

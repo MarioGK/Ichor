@@ -5,7 +5,7 @@ import { soloConflict } from "./solo-conflict.ts"
 import { releaseDate } from "./release-order.ts"
 import { keepProgress, keepReleaseProgress, releaseEvidence } from "./proof-progress.ts"
 import { proofBatches } from "./proof-batches.ts"
-import { retryBuild } from "./build-workers.ts"
+import { retryBuild, spareCompiler } from "./build-workers.ts"
 import { proveAcross, type ReleaseWorkshop } from "./proof-workers.ts"
 import { usable } from "../startup-memory.ts"
 import { angelProofMinutes, overdueAngelProof } from "../angel-proof-minutes.ts"
@@ -278,7 +278,13 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
       save("quest", { ...q, sharedProgress: receipts?.length ? receipts : undefined } as Kept)
     },
   } : undefined
-  const planned = () => sharing ? proveShared(p, request, sharing, j, landWaits.size > 0 && !freeForTest(p), checkpoint)
+  // A resumed check can already be running remotely. Only its first
+  // submission may give back an unstarted command for low memory.
+  const alternate = sharing && !repo && on?.rented && group.length === 1 && !firstQuest.trying &&
+    !firstQuest.turn?.with?.length && !firstQuest.proofs?.some(pr => pr.state === "runs") && !revised.size && !retry
+    ? () => spareCompiler(p) : undefined
+  const guard = { current: () => group.every(live), alternate }
+  const planned = () => sharing ? proveShared(p, { ...request, guard }, sharing, j, landWaits.size > 0 && !freeForTest(p), checkpoint)
     : proveAcross(p, request, landWaits.size > 0 && !freeForTest(p), release)
   // Both paths use isolated checkouts of this exact commit and the same
   // bounded command queue. Keep the workshop until both have settled.

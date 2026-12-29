@@ -1,12 +1,20 @@
 import { plannedBuild } from "../proof-build.ts"
 import { PRESSURE_WAIT } from "../proof-pressure.ts"
 import { buildSlots } from "../proving.ts"
-import { began, hot, shopOpen, shopServers, takeOwnShop } from "../shop.ts"
+import { began, freeForTest, hot, shopOpen, shopServers, takeOwnShop } from "../shop.ts"
 import { get } from "../store.ts"
 import type { Project, Quest, Server } from "../types.ts"
 
+const ready = (s: Server, build?: boolean) => !s.rented && !hot(s) && (s.load?.freeGb ?? 0) >= 4 && (!build || buildSlots(s) > 0)
+
+/** Inspection never books or preempts the alternate worker. */
+export function spareCompiler(p: Project) {
+  const project = get("project", p.id)
+  return !!project && !project.archived && freeForTest(project, s => ready(s, true))
+}
+
 export function spareWorkshop(p: Project, s: Server, label: string, build?: boolean) {
-  if (s.rented || hot(s) || !shopOpen(s) || (s.load?.freeGb ?? 0) < 4 || (build && !buildSlots(s))) return
+  if (!shopOpen(s) || !ready(s, build)) return
   return takeOwnShop(p, label, undefined, s.id)
 }
 
