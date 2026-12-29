@@ -56,12 +56,15 @@ export function createReplay(
     if (!queue.length || !detail) return
     starting = true
     try {
+      // Space launches from their actual start. Synchronous layout and the first
+      // painted frame are part of this slot, including after a late wake-up.
+      const launched = performance.now()
       if (!start(detail)) {
         if (!paused && ready()) wake(50)
         return
       }
       queue.shift()
-      next = performance.now() + GAP
+      next = launched + GAP
     } finally {
       starting = false
     }

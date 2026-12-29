@@ -41,6 +41,7 @@ try {
     servers: [],
     push: "ask",
     models,
+    members: [member.id],
   })
   const harbor: Project = store.save("project", {
     id: "proj-harbor",

@@ -97,7 +97,13 @@ async function click(page: PageHandle, selector: string, label: string) {
   await page.eval(`(() => {
     const b = ${button};
     const r = b.getBoundingClientRect();
-    if (!b.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2))) throw Error(${JSON.stringify(label + " is covered")});
+    const hit = () => b.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2));
+    if (!hit()) throw Error(${JSON.stringify(label + " is covered")});
+    // A DOM click skips WebKit's focus transfer between touchend and click.
+    if (b.closest(".folder-editor")) {
+      b.focus({ preventScroll: true });
+      if (!hit()) throw Error("Folder action moved during tap: " + b.textContent);
+    }
     b.click();
   })()`)
 }
@@ -153,11 +159,18 @@ export async function interactions(opts: Options, route: string, audit: Audit) {
           ["write-return", "Back"],
         ] as const) {
           state = name
-          // The preceding audit scrolls every control into view. Start the resize
-          // in follow mode through the same hit-tested button a reader uses.
+          // Exercise both states. WebKit keeps the jump controls on screen,
+          // Chromium returns to the end through the hit-tested button.
           const checkFollow = name === "write-multiline" && page.engine === "chromium"
+          if (name === "write-multiline") {
+            await page.eval(`(() => {
+              const chat = document.querySelector(".gchat .chat")
+              chat.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -200 }))
+              chat.scrollTop = 0
+            })()`)
+            await page.waitFor('document.querySelector(".gchat button.fresh")', "reading earlier messages")
+          }
           if (checkFollow) {
-            await page.eval(`document.querySelector(".gchat .chat").scrollTop = 0`)
             await click(page, ".gchat button.fresh", "To the end")
             await page.waitFor(`(() => {
               const chat = document.querySelector(".gchat .chat")
@@ -174,13 +187,23 @@ export async function interactions(opts: Options, route: string, audit: Audit) {
               const field = document.querySelector(".write textarea").getBoundingClientRect()
               const previous = window.__phoneLayout
               window.__phoneLayout = JSON.stringify([chat.scrollTop, chat.scrollHeight, chat.clientHeight, field])
-              return previous === window.__phoneLayout && Math.abs(field.height - ${expected}) <= 1 &&
+              return previous === window.__phoneLayout &&
                 chat.scrollHeight - chat.clientHeight - chat.scrollTop <= 2 && !document.querySelector(".gchat button.fresh")
             })()`, "stable multiline composer following chat end", 4000)
             await retained(page, write, text)
           }
-          const size = await page.eval<number>("document.activeElement.getBoundingClientRect().height")
-          if (Math.abs(size - expected) > 1) throw Error(`${name} height ${size}px, expected ${expected}px`)
+          // The composer requests its usual height. On a short screen it can
+          // scroll internally to leave a full tap target in the conversation.
+          const { size, requested, chat } = await page.eval(`(() => {
+            const field = document.activeElement
+            return { size: field.getBoundingClientRect().height, requested: parseFloat(field.style.height),
+              chat: document.querySelector(".gchat .chat").getBoundingClientRect().height }
+          })()`)
+          const constrained = size < expected && chat <= 45
+          if (chat < 43.5 || size < 43.5 || !(Math.abs(requested - expected) <= 1) ||
+              (!constrained && Math.abs(size - expected) > 1)) {
+            throw Error(`${name} height ${size}px, requested ${requested}px, expected ${expected}px, chat ${chat}px`)
+          }
           await inspect(name)
         }
       })
@@ -206,7 +229,15 @@ export async function interactions(opts: Options, route: string, audit: Audit) {
     // A preceding field audit can leave a simulated height over WPE's native viewport.
     if (page.engine === "webkit") await page.setFakeVisualViewport?.(null)
     await keyboard(() => check("folder-keyboard"))
-    if (page.setFakeVisualViewport) await keyboard(() => check("folder-visualViewport"), true)
+    if (page.setFakeVisualViewport) {
+      // A matching innerHeight alone can hide a collapsed 100dvh shell. Check
+      // layout after the visual-only resize forces WebKit to recalculate CSS.
+      await keyboard(async () => {
+        await page.waitFor(`innerHeight === ${height} && document.querySelector(".app")?.clientHeight === ${height}`,
+          "full folder layout behind the visual keyboard", 4000)
+        await check("folder-visualViewport")
+      }, true)
+    }
     await retained(page, edit, draft)
     await click(page, ".folder-editor button[type=button]", "Cancel")
     await page.waitFor('!document.querySelector(".folder-editor") && document.querySelector(".folder-card")', "folder edit cancelled")

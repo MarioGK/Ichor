@@ -30,7 +30,8 @@ function observe(c: Context, x: Change, id: Work) {
   if (p?.archived || (!p && id !== "order.schedule")) stale()
   if (id === care && p) return {
     resource: { kind: "project" as const, id: p.id },
-    value: p.care ?? null, revision: sha(JSON.stringify([p.id, p.care, p.peopleRev, documentRevision("project", p.id)])),
+    // The handoff checks document continuity separately so chat saves can advance it.
+    value: p.care ?? null, revision: sha(JSON.stringify([p.id, p.care, p.peopleRev])),
     evidence: ["Workspace care switch. Automatic runs also require enabled schedules."],
   }
   const selected = selection(x).id

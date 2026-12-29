@@ -18,21 +18,11 @@ if (process.env.ICHOR_PROOF && !existsSync(`${root}/node_modules`)) {
 
 const status = "window.__ichorEffects.status()"
 const canvas = 'document.querySelector("#effect canvas")'
-const idle = `!${canvas} && !${status}.playing && !${status}.queued`
+const reaction = (kind: string) => `[...document.querySelectorAll('canvas.quest-reaction-overlay[data-reaction-kind="${kind}"]:not([data-reaction-notice])')].at(-1)`
+const idle = `!${canvas} && !document.querySelector(".quest-reaction-overlay,.impact-overlay") && !${status}.playing && !${status}.queued`
 const hidden = (value: boolean) => `Object.defineProperty(document,"hidden",{configurable:true,value:${value}})
   document.dispatchEvent(new Event("visibilitychange"))`
 const playing = (name: string) => `${status}.playing === "${name}" && ${canvas}?.width`
-// Local effects paint on a separate canvas clipped to the current row.
-const reaction = (kind: string, id = "q1", still = false) => `(() => {
-  const target = document.querySelector('[data-quest="${id}"][data-reaction="${kind}"]${still ? "[data-reaction-still]" : ""}')
-  const c = [...document.querySelectorAll('canvas[data-reaction-kind="${kind}"]:not([data-reaction-notice])')].at(-1)
-  if (!target || !c?.style.width || !c.width || !c.height) return false
-  const r = target.getBoundingClientRect(), b = c.getBoundingClientRect()
-  if (b.right <= r.left || b.left >= r.right || b.top >= r.bottom || b.bottom <= r.top) return false
-  if (!c.getContext("2d").getImageData(0,0,c.width,c.height).data.some((v,i) => i%4 === 3 && v > 0)) return false
-  window.lastReaction = c
-  return true
-})()`
 const draft = "document.activeElement === editor && editor.value === 'keep this draft' && editor.selectionStart === 5 && editor.selectionEnd === 9"
 
 async function inspect(page: Page, container: string, masks: string) {
@@ -77,7 +67,7 @@ for (const width of [360, 390, 1440]) {
         features: [{ name: "prefers-reduced-motion", value: reduce ? "reduce" : "no-preference" }],
       })
       await motion(false)
-      await page.cdp("Emulation.setFocusEmulationEnabled", { enabled: true })
+      await page.cdp("Page.bringToFront")
       await page.cdp("Page.addScriptToEvaluateOnNewDocument", { source: `
         window.received = []
         window.WebSocket = class extends WebSocket {
@@ -98,6 +88,7 @@ for (const width of [360, 390, 1440]) {
         new MutationObserver(records => {
           for (const record of records) for (const node of record.addedNodes)
             if (node.id === "effect") starts.push(node.dataset.name)
+            else if (node.matches?.(".quest-reaction-overlay:not([data-reaction-notice])")) starts.push(node.dataset.reactionKind)
           peak = Math.max(peak,document.querySelectorAll("#effect").length)
         }).observe(document.documentElement,{childList:true})
         window.editor = document.querySelector(".gchat .write textarea")
@@ -106,55 +97,72 @@ for (const width of [360, 390, 1440]) {
       await page.keys("keep this draft")
       await page.eval("editor.setSelectionRange(5,9)")
       update("judging")
-      await page.waitFor(reaction("review"))
-      assert.ok(await page.eval(draft))
-      await page.waitFor(idle)
-      // A standalone finding still runs the masked stage. Queue the rapid
-      // return and block behind it so only the latest destination plays.
-      live.change("quest", "q1", { findings: [{ n: 1, text: "Check", weight: "must", rounds: [1], open: true }] })
-      await page.waitFor(playing("wound"))
-      update("working")
-      update("stuck")
-      await page.waitFor(`${status}.queued === 1`)
+      await page.waitFor(playing("judge"))
       await Bun.sleep(400)
       await inspect(page, ".gchat", ".gchat-head,.gchat-qrow-main,.gchat-qrow-end,.gchat button,.write,.tabbar,.mn-phonebar")
       assert.ok(await page.eval(draft))
       await page.keys("my")
       assert.ok(await page.eval("document.activeElement === editor && editor.value === 'keep my draft'"))
-      await page.waitFor(reaction("blocking"))
-      assert.equal(await page.eval('document.querySelectorAll(".effect-words").length'), 0)
+      update("working")
+      update("stuck")
+      await page.waitFor(`${status}.playing !== "judge" && !document.querySelector(".impact-overlay")`)
+      await page.waitFor(`${status}.playing === "stuck" && ${reaction("blocking")}?.style.width &&
+        !!document.querySelector('.gchat [data-quest=q1][data-state=stuck][data-reaction=blocking]')`)
+      assert.ok(await page.eval("document.activeElement === editor && editor.value === 'keep my draft'"))
       await page.eval(hidden(true))
       await page.waitFor(idle)
-      assert.deepEqual(await page.eval("starts"), ["wound"])
-      assert.deepEqual(await page.eval(`${status}.played.map(p => p.name)`), ["judge", "wound", "stuck"])
+      assert.deepEqual(await page.eval("starts"), ["judge", "blocking"])
       const ended = Date.now() - 100
       for (const n of [2, 3]) live.change("quest", "q" + n, { state: "delivered", ended: ended + n })
       await page.waitFor('received.filter(q => q.state === "delivered").length === 2')
+      await page.waitFor('[2,3].every(n=>document.querySelector(".gchat [data-quest=q"+n+"][data-state=delivered]"))')
       assert.ok(await page.eval(idle))
       await motion(true)
       await page.eval(hidden(false))
-      // Missed deliveries replay individually. Keep the last still canvas even while the first is being removed.
+      // Still frames may overlap. Check the newest canvas against its own row.
+      const delivery = reaction("delivery")
       for (const n of [2, 3]) {
-        await page.waitFor(reaction("delivery", "q" + n, true))
-        assert.equal(await page.eval('document.querySelectorAll(".effect-words").length'), 0)
-        assert.ok(await page.eval('!!document.querySelector("[data-god-caption]")'))
+        await page.waitFor(`(() => {
+          const row = document.querySelector('.gchat [data-quest=q${n}][data-state=delivered][data-reaction=delivery][data-reaction-still]')
+          const c = ${delivery}
+          if (!row || !c?.width || ${status}.played.at(-1)?.questId !== "q${n}") return false
+          const r = row.getBoundingClientRect(), b = c.getBoundingClientRect()
+          return b.top >= r.top-1 && b.bottom <= r.bottom+1 &&
+            c.getContext("2d").getImageData(0,0,c.width,c.height).data.some((v,i)=>i%4===3 && v>8)
+        })()`, { label: "still delivery on q" + n })
       }
-      const bitmap = await page.eval("lastReaction.toDataURL()")
+      const bitmap = await page.eval(`${delivery}.toDataURL()`)
       await Bun.sleep(240)
-      assert.ok(await page.eval("lastReaction.isConnected"))
-      assert.equal(await page.eval("lastReaction.toDataURL()"), bitmap)
+      assert.equal(await page.eval(`${delivery}.toDataURL()`), bitmap)
+      // Captions keep their own reading clock. Dismiss earlier updates in order.
+      for (const n of [2, 3]) {
+        await page.waitFor(`(() => {
+          const cap = document.querySelector(".god-cap")
+          if (!cap) return false
+          if (cap.dataset.moment !== "delivered") {
+            cap.querySelector("[data-god-caption-dismiss]").click()
+            return false
+          }
+          const state = cap.dataset.godCaption === "folded" ? "Delivered" : "#${n} delivered"
+          return cap.dataset.quest === "q${n}" && cap.querySelector("[data-effect-state]").textContent === state
+        })()`, { label: "named delivery caption for q" + n })
+        assert.equal(await page.eval('document.querySelectorAll(".effect-words").length'), 0)
+        await page.eval('document.querySelector("[data-god-caption-dismiss]").click()')
+      }
       await page.waitFor(idle)
       await page.eval(hidden(true))
       await page.eval(hidden(false))
       await Bun.sleep(500)
-      assert.deepEqual(await page.eval("starts"), ["wound"])
-      assert.deepEqual(await page.eval(`${status}.played.filter(p => p.name === "delivered").map(p => p.questId)`), ["q2", "q3"])
+      assert.deepEqual(await page.eval("starts"), ["judge", "blocking", "delivery", "delivery"])
       assert.ok(await page.eval("editor.value === 'keep my draft'"))
       await motion(false)
+      update("asking")
+      await page.waitFor(`${status}.playing === "asks" && ${reaction("decision")}?.style.width &&
+        !!document.querySelector('.gchat [data-quest=q1][data-state=asking][data-reaction=decision]')`)
       update("judging")
-      await page.waitFor(reaction("review"))
+      await page.waitFor(playing("judge"))
       await page.eval('location.hash = "w/Lantern/board"')
-      await page.waitFor(`${idle} && !!document.querySelector(".gb-row") && !document.querySelector(".quest-reaction-overlay")`)
+      await page.waitFor(`${idle} && !!document.querySelector(".gb-row")`)
 
       // A fixed clipping ancestor makes the same partial row and active form
       // reproducible across board layouts, without exposing a stage test API.
@@ -163,7 +171,7 @@ for (const width of [360, 390, 1440]) {
         const pane = document.createElement("section")
         pane.id = "pane"
         pane.style.cssText = "position:fixed;left:12px;right:12px;top:100px;height:180px;overflow:hidden"
-        pane.innerHTML = '<article class="gb-row" data-quest="q1" data-state="asking" style="all:unset;display:block;height:120px;margin-top:-24px"><button style="position:absolute;right:4px;top:8px;height:48px;width:86px">Answer</button></article><form style="height:80px"><textarea></textarea></form>'
+        pane.innerHTML = '<article data-news-quest="q1" style="height:120px;margin-top:-24px"><button style="position:absolute;right:4px;top:8px;height:48px;width:86px">Answer</button></article><form style="height:80px"><textarea></textarea></form>'
         document.body.append(pane)
         window.editor = pane.querySelector("textarea")
         editor.focus()
@@ -174,22 +182,21 @@ for (const width of [360, 390, 1440]) {
       `)
       await page.keys("keep this draft")
       await page.eval("editor.setSelectionRange(5,9)")
-      update("asking")
-      await page.waitFor(reaction("decision"))
-      await page.waitFor(idle)
-      live.change("quest", "q1", { findings: [] })
-      await page.waitFor(playing("healed"))
-      await page.eval('document.querySelector("#pane article").dataset.state = "delivered"')
+      // Findings still use the generic stage on a clipped news row. A plan
+      // decision now belongs to its quest card, exercised above.
+      live.change("quest", "q1", { findings: [{ n: 1, weight: "must", rounds: [2], open: true, text: "Check the draft" }] })
+      await page.waitFor(playing("wound"))
       live.change("leader", "Ash", { level: 4 })
       live.change("quest", "q1", { state: "delivered", ended: Date.now() })
       await page.waitFor(`${status}.queued === 2`)
-      await Bun.sleep(460)
+      await Bun.sleep(240)
       await inspect(page, "#pane", "#pane button,#pane form")
       assert.ok(await page.eval(draft))
-      await page.waitFor(reaction("delivery"))
-      await page.waitFor('!!document.querySelector("#effect[data-name=level] canvas")')
-      assert.deepEqual(await page.eval("starts"), ["healed", "level"])
-      assert.deepEqual(await page.eval(`${status}.played.slice(-4).map(p => p.name)`), ["asks", "healed", "delivered", "level"])
+      // No visible quest card here. The delivery gets a notice before the
+      // level starts, without a second generic blast on the news row.
+      await page.waitFor(playing("level"))
+      assert.deepEqual(await page.eval(`${status}.played.slice(-3).map(p=>p.name)`), ["wound", "delivered", "level"])
+      assert.deepEqual(await page.eval("starts"), ["wound", "level"])
       assert.equal(await page.eval("peak"), 1)
       await page.eval(`editor.form.style.cssText = "position:absolute;inset:0"`)
       await page.waitFor(`(() => {

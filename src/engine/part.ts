@@ -141,7 +141,8 @@ export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string,
           : t.together && !t.tries
           ? prompts.mend(p, q, t, { questBranch: branchOf(q), branch: r.branch ?? branch, byAngel: !t.tested, added: addedWords?.length ? addedWords : undefined, files: media })
           : prompts.redo(t.why ?? "The check did not pass.", r.branch ?? branch, addedWords?.length ? addedWords : undefined, media, byIchor)
-        const payload = await voiceTurn(r, curQ.project, addedWords.length ? addedMedia(curQ, previous) : undefined, formatRedo, !!t.soundFailed)
+        const payload = await voiceTurn(r, curQ.project, addedWords.length ? addedMedia(curQ, previous) : undefined,
+          formatRedo, { forceWords: !!t.soundFailed, party: !t.merge })
         return taskForQuest(q.id, t.id) ? payload : ""
       }, keepSendBack(q.id, t.id, r.thread, () => had, saved => { sent = saved }, configured ? chosenFields(t) : undefined), {
         source: { questId: q.id, taskId: t.id, kind: "repair" },

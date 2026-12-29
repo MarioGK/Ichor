@@ -19,6 +19,7 @@ import { applyGodTodos, pendingWish, releaseWishes, clearHeardTodoNews, emitTodo
 import type { FollowUp, Message, Project, Quest, Run, RunTurn, ScheduleId, TodoLine, When } from "../types.ts"
 import { checkWhen, readWhen, sayWhen } from "../when.ts"
 import { applyQuestChat } from "./apply-quest-chat.ts"
+import { attachOptionImages, type GodVisuals } from "./visuals.ts"
 import { applyQuestsAndSteers, pickupAnswer } from "./apply-quests.ts"
 import { consumeDeletion } from "./delete-quest.ts"
 import { automaticNotice, noticeId } from "./notices.ts"
@@ -232,6 +233,7 @@ export function applyStep(
   run: Run,
   followCapable: boolean,
   now = todoClock.now(),
+  visuals?: GodVisuals,
 ): { left: Note[]; turn: RunTurn; follow?: FollowUp; nextNotes: Note[]; newlySaved: boolean; missWhy?: string; unhandled?: boolean } {
   const turn = cloneTurn(run, notes)
   const original = turn.notes.map(id => get("message", id)).filter((m): m is Note => !!m)
@@ -249,7 +251,7 @@ export function applyStep(
     return applyGodTidy(p, original[0]!, a, turn, now)
   }
   if (notes.some(m => m.questChat !== undefined) || original.some(m => m.questChat !== undefined)) {
-    return applyQuestChat(p, notes, a, run, turn)
+    return applyQuestChat(p, notes, a, run, turn, visuals)
   }
   // Legacy proposals without an inventory need the same live membership check.
   if (original.some(m => guest(m) && !project(p.id)?.members?.includes(m.by!))) return reject()
@@ -738,8 +740,13 @@ export function applyStep(
       : withFirstReply
 
   const finalReply = receipt ? [receipt, clarify ? ordinaryReply : firstRefusal?.text].filter(Boolean).join("\n") : ordinaryReply
-  const choices = asks && finalReply && (delivering || finalReply === reply)
-    ? godChoices(finalReply, a, !delivering && !pickupWake && !clarify && a.asks === true) : {}
+  const withVisuals = visuals?.optionImages.size ? attachOptionImages(a, visuals.optionImages) : a
+  const allowChoices = asks && !!finalReply && !readFailedWhy && !decideStrippedReply && !replacedByFirst
+    && (!!delivering || (!clarify && !unresolved))
+  const choices = allowChoices
+    ? godChoices(finalReply, withVisuals, !delivering && !pickupWake && !clarify && a.asks === true) : {}
+  const mediaIds = !decideStrippedReply && !readFailedWhy && !delivering && visuals?.mediaIds.length
+    ? visuals.mediaIds : undefined
 
   const suggestion = asks && !decideStrippedReply && !clarify && !choices.answers && finalReply === reply
     ? writtenAsk(reply, a) : undefined
@@ -751,13 +758,14 @@ export function applyStep(
   const privOpt = (todoTurn || isPrivate) ? { ...(todoTurn && { todoOnly: true }), ...(isPrivate && { ownerOnly: true }) } : undefined
   const replyId = delivering?.id ?? previousQuestion?.id ?? `reply-${first.id}-${receipt ? run.started : turn.started}`
   const [head = "", ...continuation] = replyParts(finalReply)
-  if ((finalReply || savedWithState.length) && !get("message", replyId)) {
+  if ((finalReply || savedWithState.length || mediaIds?.length) && !get("message", replyId)) {
     const savedReply = save("message", {
       id: replyId,
       ...(first.questChat && { questChat: first.questChat, ownerOnly: true }),
       project: p.id,
       from: "god",
       text: head,
+      ...(mediaIds && { media: mediaIds }),
       turn: run.started,
       asks: decideStrippedReply ? false : asks,
       ...(!decideStrippedReply && asks && theirs && { to: first.by }),

@@ -2,6 +2,7 @@ import { projectHeard, questHeard } from "../live.ts"
 import { parseRoute } from "../routes.ts"
 import { where } from "../where.ts"
 import { currentDestination } from "./transition-label.ts"
+import { confirmed, contextual } from "./impact-route.ts"
 import { visibleBox } from "./places.ts"
 import { prefs, reducedMotion } from "./prefs.ts"
 import { whenNamed } from "./reaction-caption.ts"
@@ -53,9 +54,24 @@ export function cancelReactions() {
 export function supersede(d: MomentDetail) {
   const old = d.questId && active.get(d.questId)
   if (!old) return false
-  if (keepArrival(old.detail, d)) return true
+  if (keepArrival(old.detail, d) || keepMilestone(old.detail, d)) return true
   old.stop()
   return false
+}
+
+// The task feed can follow a quest transition before React commits its card.
+// Decide from live facts here. The renderer still validates the endpoint on every frame.
+export function keepMilestone(first: MomentDetail | undefined, next: MomentDetail) {
+  if (!first || first.captionOnly || !next.captionOnly || next.taskN === undefined ||
+      (next.reaction !== "status" && next.reaction !== "progress" && next.reaction !== "assignment") ||
+      first.questId !== next.questId || first.project !== next.project || !contextual(first)) return false
+  const q = authorizedReaction(first)
+  if (!q) return false
+  if (first.name === "delivered" || first.name === "live") return confirmed(first)
+  if (first.name === "asks") return q.state === "push?" && !q.wants
+  if (first.name === "judge") return q.state === "judging"
+  // Restarting the completed part itself invalidates its completion.
+  return q.state === "working" && first.taskN !== next.taskN
 }
 
 export function keepArrival(first: MomentDetail, next: MomentDetail) {

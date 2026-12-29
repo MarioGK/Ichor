@@ -1,8 +1,9 @@
 /** Loaded with the first moment, see effects.tsx. Stage lifecycle, queue scheduler, card-render retry, masking, reduced motion, and strict cleanup. */
-import { authorizedReaction, cancelReactions, keepArrival, paintReaction, playingReaction, reactionCard, reactOnNotice, supersede } from "./reaction-route.ts"
+import { authorizedReaction, cancelReactions, keepArrival, keepMilestone, paintReaction, playingReaction, reactionCard, reactOnNotice, supersede } from "./reaction-route.ts"
 import { captionMoment, chatSceneAllowed, queueGodCaption } from "./caption-queue.ts"
 import { readGlide } from "../game/glide.ts"
 import { boardImpact } from "./impact-board.ts"
+import { localImpact } from "./impact-local.ts"
 import { detailImpact } from "./impact-detail.ts"
 import { departureHeight } from "./impact-departure.ts"
 import { chatImpact, rememberChatBar, getChatBarSnapshot } from "./impact-chat.ts"
@@ -28,7 +29,14 @@ const TAU = Math.PI * 2
 const R = (a = 1, b?: number) => (b === undefined ? Math.random() * a : a + Math.random() * (b - a))
 
 const scenes = new Set<Stage>()
+let stagePrefs = prefs()
 subscribePrefs(() => {
+  const previous = stagePrefs
+  stagePrefs = prefs()
+  // Recording the one-time sound offer can happen between mounting a delivery
+  // and its first frame. Only playback settings should interrupt that frame.
+  if (previous.strength === stagePrefs.strength && previous.anyway === stagePrefs.anyway &&
+      previous.sound === stagePrefs.sound && previous.volume === stagePrefs.volume) return
   cancelReactions()
   impact?.end(true)
   if (POWER[prefs().strength] === 0) {
@@ -801,16 +809,22 @@ function noticeOnly(d: MomentDetail) {
 let impact: { detail: MomentDetail; name: MomentName; box: HTMLElement; end: (cut: boolean) => void } | undefined
 
 function sceneAt(d: MomentDetail, target: Destination): ImpactScene | null {
+  if (!d.questId) return null
+  if (target.surface === "quest") return detailImpact(d, target.root) ?? localImpact(d, target)
+  // Native board and chat scenes look the card up again inside their root.
+  // Pin ambiguous copies to the selected endpoint instead.
+  const copies = target.root.querySelectorAll(
+    `[data-quest="${CSS.escape(d.questId)}"]:is(.gb-row,.gb-win-item,.gchat-qrow,.gchat-qcard)`)
+  if (copies.length !== 1 || copies[0] !== target.card) return localImpact(d, target)
   if (target.surface === "board") {
-    if (d.name === "delivered" && d.questId) {
+    if (d.name === "delivered" || d.name === "live") {
       const source = readGlide(target.root, d.questId)?.sigil
       const pane = visibleBox(target.pane)?.visible
-      if (!source || !pane || source.cx < pane.left || source.cx > pane.right ||
-        source.cy < pane.top || source.cy > pane.bottom) return null
+      if (!source || !pane || !(source.cx >= pane.left && source.cx <= pane.right &&
+        source.cy >= pane.top && source.cy <= pane.bottom)) return localImpact(d, target)
     }
-    return boardImpact(d, target.root)
+    return boardImpact(d, target.root) ?? localImpact(d, target)
   }
-  if (target.surface === "quest") return detailImpact(d, target.root)
   const facts = d.impact
   const chat = chatImpact({
     ...d, ...facts,
@@ -819,7 +833,8 @@ function sceneAt(d: MomentDetail, target: Destination): ImpactScene | null {
   }, target.root)
   const height = departureHeight(d)
   const from = facts?.fromPct
-  if (!chat || chat.index !== 8 || !height || from === undefined || !d.questId || getChatBarSnapshot(d.questId)) return chat
+  if (!chat) return localImpact(d, target)
+  if (chat.index !== 8 || !height || from === undefined || !d.questId || getChatBarSnapshot(d.questId)) return chat
   return {
     ...chat,
     draw(frame) {
@@ -880,7 +895,8 @@ function present(d: MomentDetail, replay: boolean, last = replay): boolean {
   }
   if (local) {
     const card = reactionCard(d)
-    if (!card && !last) return false
+    // A matching card can still show the previous task snapshot.
+    if (!last && (!card || target === null)) return false
     return compact(d, replay, card)
   }
   if (target === null) return false
@@ -938,9 +954,12 @@ function runImpact(detail: MomentDetail, target: Destination, scene: ImpactScene
           if (detail.reaction && !document.hidden && document.hasFocus()) reactOnNotice(detail)
           return
         }
-        if (next.card !== target.card || next.endpoint !== target.endpoint) {
+        if (next.root !== target.root || next.card !== target.card || next.endpoint !== target.endpoint) {
           const replacement = sceneAt(detail, next)
-          if (!replacement || replacement.index !== scene.index) return end(true)
+          if (!replacement || replacement.index !== scene.index) {
+            replacement?.cleanup()
+            return end(true)
+          }
           scene.cleanup()
           scene = replacement
           target = next
@@ -981,7 +1000,7 @@ function runImpact(detail: MomentDetail, target: Destination, scene: ImpactScene
     if (detail.silent || !current()) return
     const handle = playImpactCue(index, hit)
     if (handle) sounds.push(handle)
-  }, () => end(false))
+  }, () => end(!current()))
 }
 
 function pump() {
@@ -1085,7 +1104,7 @@ function presentCaptionOnly(detail: MomentDetail) {
 const replacingPage = new WeakMap<HTMLElement, number>()
 
 /** The caller owns replay order, timing and delivery receipts. Never enter the foreground pump. */
-export function playReplay(detail: MomentDetail): boolean {
+export function playReplay(detail: MomentDetail, lookupUntil = 0): boolean {
   interruptSamples()
   if (document.hidden || !document.hasFocus()) return false
   const app = document.querySelector(".app")
@@ -1113,10 +1132,12 @@ export function playReplay(detail: MomentDetail): boolean {
   }
   if (inboxCandidate(detail)) return detail.captionOnly ? presentCaptionOnly(detail) : presentInbox(detail)
   if (detail.reaction) {
-    if (supersede(detail)) { explain(detail); return true }
+    if (keepMilestone(impact?.detail, detail) || supersede(detail)) { explain(detail); return true }
     if (impact && impact.detail.questId === detail.questId) impact.end(true)
   }
-  if (!present(detail, true)) {
+  const waiting = detail.impact?.confirmedLive && performance.now() < lookupUntil
+  if (!present(detail, true, !waiting)) {
+    if (waiting) return false
     dropped([detail], "away")
     recordStart(detail, reducedMotion(), false)
   }
@@ -1145,6 +1166,11 @@ export function triggerMoment(detail: MomentDetail) {
   }
   if (detail.reaction) {
     if (!authorizedReaction(detail)) return
+    if (keepMilestone(looking, detail) || keepMilestone(impact?.detail, detail) ||
+        queue.some(prior => keepMilestone(prior, detail))) {
+      explain(detail)
+      return
+    }
     const arrival = looking && keepArrival(looking, detail) ? looking : queue.find(d => keepArrival(d, detail))
     if (supersede(detail) || arrival) {
       if (arrival && !arrival.captionQueued) {

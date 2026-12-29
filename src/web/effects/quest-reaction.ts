@@ -876,6 +876,10 @@ export function startQuestReaction(
   const canvas = document.createElement("canvas")
   canvas.className = "quest-reaction-overlay"
   canvas.setAttribute("aria-hidden", "true")
+  // Match stage scene identity even when several reactions overlap.
+  canvas.setAttribute("data-name", detail.name)
+  if (anchorQuestId) canvas.setAttribute("data-quest-id", anchorQuestId)
+  if (mode.still) canvas.setAttribute("data-still", "true")
   canvas.setAttribute("data-reaction-kind", reaction)
   if (notice) canvas.setAttribute("data-reaction-notice", "true")
   canvas.style.position = "fixed"
@@ -985,7 +989,9 @@ export function startQuestReaction(
     return dispose
   }
 
-  let progress = 0
+  // Paint the first 60 Hz sample on mount. At t=0 the return slash is
+  // transparent, and a tab coming to the foreground may defer its first RAF.
+  let progress = (1000 / 60) / mode.durationMs
   let last = 0
   const loop = (now: number) => {
     if (disposed) return
@@ -1003,6 +1009,6 @@ export function startQuestReaction(
     raf = requestAnimationFrame(loop)
   }
 
-  raf = requestAnimationFrame(loop)
+  loop(performance.now())
   return dispose
 }

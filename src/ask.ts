@@ -3,11 +3,11 @@
  * crash-safe chat messages, storing answers, and closing questions.
  */
 import { appendQuestionEvent as appendEvent, buildAnsweredUpdate, classifyRepeatOwnerReply, commitSettledRepeat, ensureRepeatMessages, evaluateDraftRepeat, matchesLiveSlot, reconcileRepeatWith } from "./answer-repeat.ts"
-import { acceptedAnswerActions, commitCanonicalOwnerAnswer, ownerActionFor, validOwnerAnswer } from "./owner-action.ts"
+import { acceptedAnswerActions, commitCanonicalOwnerAnswer, ownerActionFor, validOwnerAnswer, verifiedOwnerNote } from "./owner-action.ts"
 import { asksForSecret, secretQuestion, settingsParts, SECRET_CHOICES, SECRET_NOTICE } from "./ask-risk.ts"
 import { currentQuestion, questionCard, uniqueQuestion } from "./question-target.ts"
 import { normalizeOptions } from "./question-options.ts"
-import { restrictedMetadata, safeSuggestion, unsafeQuestionText } from "./answer-suggestion.ts"
+import { protectedQuestionText, restrictedMetadata, safeSuggestion } from "./answer-suggestion.ts"
 import { cancelQuestionRepair, escalated, prepareRepairRecord, unsentRepair } from "./engine/repair-questions.ts"
 import { isApprovalRequest } from "./pending.ts"
 import { hide, looksSecret } from "./secret.ts"
@@ -162,12 +162,12 @@ function finalizeParsedAsk(
   // Classification covers all envelopes and siblings before adding any presentation data.
   if (!restrictedMetadata(raw)) {
     const ordinary = said === "other" && parsed.some(p => Array.isArray(p.evidence))
-      && !parts.some(p => unsafeQuestionText(p.text) || p.choices.some(unsafeQuestionText))
+      && !parts.some(p => protectedQuestionText(p.text) || p.choices.some(protectedQuestionText))
     if (ordinary) parsed.forEach(({ evidence }, i) => {
       if (!Array.isArray(evidence)) return
       const part = parts[i]!
       const options = normalizeOptions(evidence, part.choices)
-      if (options.some(o => o.preview || o.sample || o.detail || o.pros || o.cons)) part.options = options
+      if (options.some(o => o.preview || o.sample || o.image || o.detail || o.pros || o.cons)) part.options = options
     })
     const context = { kind: "asked", about: said, parts }
     parsed.forEach(({ candidate }, i) => {
@@ -564,6 +564,13 @@ export function answerQuestion(
     return { ok: false, why: mode === "duplicate" ? "This correction was already recorded." : "This question was already answered." }
   }
 
+  const source = noteId ? get("message", noteId) : undefined
+  if (source?.media?.length && verifiedOwnerNote(source.id, q.project)) {
+    // Avoid loading the worker transport when parsing a question or accepting plain text.
+    const { answerMediaProblem }: typeof import("./party-input.ts") = require("./party-input.ts")
+    const problem = answerMediaProblem(q, question, source.media)
+    if (problem) return { ok: false, why: problem.message }
+  }
   const actionId = allowed.text !== text
     ? commitCanonicalOwnerAnswer(questId, questionId, text, allowed.text, noteId)
     : ownerActionFor(questId, questionId, allowed.text, noteId)

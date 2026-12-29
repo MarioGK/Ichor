@@ -222,9 +222,24 @@ assert(transfers[1]!.input.includes(Buffer.from(bytes).toString("base64")))
 // A lost acknowledgment cannot authorize another upload, even after a
 // preference change. Reconcile the original thread and its recorded route.
 save("project", { ...current(), voiceDelivery: p.voiceDelivery, models: { ...p.models, god: neon } })
-assert.ok("wait" in await launch(automatic.id))
-visible = true
-const adopted = await launch(automatic.id)
+const realNow = Date.now
+let clock = realNow()
+Date.now = () => clock
+const adopted = await (async () => {
+  try {
+    assert.ok("wait" in await launch(automatic.id))
+    visible = true
+    // An unresolved submitted intent keeps its original owner and backs off
+    // for two seconds. A tick just before that deadline must do no work.
+    clock += 1_999
+    assert.ok("wait" in await launch(automatic.id))
+    assert.deepEqual(lookups, [worker.id])
+    clock++
+    return await launch(automatic.id)
+  } finally {
+    Date.now = realNow
+  }
+})()
 assert.ok("thread" in adopted && adopted.thread === lost.thread)
 assert.equal(adopted.went?.[0]?.way, "sound")
 assert.deepEqual(lookups, [worker.id, worker.id])

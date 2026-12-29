@@ -187,7 +187,7 @@ function maskMessage(x: Message, m: TextMask): Message {
     delete copy.multi
   }
   if (x.options) {
-    const options = visibleOptions(x.options, answers, m)
+    const options = visibleOptions(x.options, answers, m, x.project)
     if (options) copy.options = options
     else delete copy.options
   }
@@ -415,16 +415,20 @@ function visibleConversationEntry(s: Seen, m: Message) {
   return true
 }
 
-function visibleOptions(raw: Message["options"], labels: string[], safe: (value: string) => string) {
+function visibleOptions(raw: Message["options"], labels: string[], safe: (value: string) => string, project?: string) {
   if (!raw) return
   const options = normalizeOptions(raw, labels)
   for (const option of options) {
+    if (option.image) {
+      const media = get("media", option.image)
+      if (!media || (project && media.project !== project) || media.ownerOnly) delete option.image
+    }
     for (const key of ["detail", "sample", "pros", "cons"] as const) {
       const value = option[key]
       if (value && (safe(value) !== value || /[\w.+-]+@[\w.-]+\.[a-z]{2,}/i.test(value))) delete option[key]
     }
   }
-  return options.some(o => o.detail || o.preview || o.sample || o.pros || o.cons) ? options : undefined
+  return options.some(o => o.detail || o.preview || o.sample || o.image || o.pros || o.cons) ? options : undefined
 }
 
 /** The words of a message, for whoever may read it. What the owner is asked about settings stays a line without its buttons. */
@@ -433,7 +437,7 @@ function messageOf(s: Seen, m: Message): Message {
   const offered = godChoices(m.text, m, m.from === "god" && !!m.asks && !m.question && !m.notice)
   const safe = (a: string) => unname(s, clean(a))
   const answers = (offered.answers ?? []).filter(a => m.answers?.includes(a) && safe(a) === a)
-  const options = visibleOptions(offered.options, answers, a => safe(scrubEngineText(a)))
+  const options = visibleOptions(offered.options, answers, a => safe(scrubEngineText(a)), m.project)
   return {
     ...(answers.length && { answers, ...(offered.multi && { multi: true }), ...(options && { options }) }),
     ...deep(pick(m, "id", "project", "from", "by", "text", "media", "at", "note", "became", "missed", "state", "quest", "asks", "to", "about", "habit", "wishes")),
@@ -453,7 +457,7 @@ function openPrompt(s: Seen, project: string, item: Question): Question {
   const secret = secretQuestion(item)
   const parts = item.parts.map(part => {
     const choices = secret ? [] : part.choices.filter(choice => safe(choice) === choice)
-    const options = !secret && item.kind === "asked" && item.about === "other" && visibleOptions(part.options, choices, safe)
+    const options = !secret && item.kind === "asked" && item.about === "other" && visibleOptions(part.options, choices, safe, project)
     return {
       text: safe(part.text), choices, ...(options && { options }),
       ...(part.multi && { multi: true }),

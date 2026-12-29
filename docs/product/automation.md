@@ -170,7 +170,7 @@ Only the global owner can open [**Settings → God’s folder**](navigation.md#s
 
 To resume a local edit, return to the same God in the same open tab and select the file marked **Draft**. Reconnect to load or save files. Check **Git history** for earlier versions. If a save fails because the file changed, choose **Show saved version** and compare it with your draft before saving again.
 
-For a shared edit, reopen the same file in the same browser. Ichor restores unsaved text still stored there, even after a reload. **Cancel** clears the draft. Check **History** for earlier saves and reconcile conflicting edits before saving. Keep credentials out of these files.
+While editing a shared file on a phone, you can [scroll to **Reason**, **Save** and **Cancel**](../../deploy/tests/phone-editor.ts) with the [keyboard open](../../deploy/phone-interactions.ts). [Save and Cancel stay in place](../../src/web/style.css) as you tap them after typing. To resume a shared edit, reopen the same file in the same browser. Ichor restores unsaved text still stored there, even after a reload. **Cancel** clears the draft. Check **History** for earlier saves and reconcile conflicting edits before saving. Keep credentials out of these files.
 
 See the [Settings tab](../../src/web/settings/tabs/folder.tsx), [local editor](../../src/web/god-files.tsx), [shared editor](../../src/web/folder.tsx) and [folder browser checks](../../deploy/tests/folder-settings-page.ts).
 

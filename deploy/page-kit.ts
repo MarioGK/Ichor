@@ -820,6 +820,9 @@ export async function launchPage(opts: LaunchOpts = {}): Promise<Page> {
     await cdp.send("DOM.enable")
     await cdp.send("Network.enable")
 
+    // A fresh headless target can start behind Chrome’s initial tab. Activate
+    // it once so real blur and visibility transitions still reach the page.
+    await cdp.send("Page.bringToFront")
     const page = new Page(cdp, proc, profileDir)
     await page.setViewport(opts.viewport ?? "desktop")
     if (opts.theme) await page.setTheme(opts.theme)

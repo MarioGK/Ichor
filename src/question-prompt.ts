@@ -3,5 +3,5 @@ export const ALTERNATIVES = 'An explicit request for alternatives to choose from
 export const SUPPORT = 'When seeing the differences helps, give every option a distinct "sample" string of short inert Markdown or safe HTML, e.g. for “show nine Inbox layouts with examples” use {"label":"Focus","sample":"<strong>Next decision</strong><br>Choose a title"}. Show the layout with fictional content. Use "preview" (#RRGGBB) instead for color swatches. Use strings "pros" and "cons" only for genuine trade-offs. Otherwise omit these fields for a plain list. No links, assets, styles, scripts or controls.'
 
 export function choiceInstructions(field: "answers" | "choices") {
-  return `${ALTERNATIVES} For ordinary decisions only, put labels in "${field}" as strings${field === "answers" ? " up to 30 characters each" : ""}. Alongside the labels you may add "multi":true and "options":[{"label":"exact matching label","detail":"short explanation"}]. ${SUPPORT} Put these optional fields on the matching option.`
+  return `${ALTERNATIVES} For ordinary decisions only, put labels in "${field}" as strings${field === "answers" ? " up to 100 characters each" : ""}. Alongside the labels you may add "multi":true and "options":[{"label":"exact matching label","detail":"short explanation"}]. ${SUPPORT} Put these optional fields on the matching option.`
 }

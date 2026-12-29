@@ -91,6 +91,12 @@ for (const forged of [high, [ask], [read, ask], { ...ask, actor: owner.id }, exe
   { ...ask, arguments: { changes: [{ id: fallback, value: "ask", target: project }] } },
   { ...ask, arguments: { changes: [...ask.arguments.changes, ...high.arguments.changes] } },
 ]) assert.equal(adminPlan(stop, forged), undefined)
+const find = "Find the quota fallback setting"
+const search = { name: "ichor_search", arguments: { query: "quota fallback" } }
+assert.ok(adminRequest(find))
+assert.deepEqual(adminPlan(find, search)?.calls, [search])
+assert.equal(adminPlan(find, ask), undefined)
+assert.equal(adminRequest("Find the fallback bug in the settings page"), false)
 assert.equal(adminPlan("Why did it switch?", read), undefined)
 assert.equal(adminPlan("Why did it switch?", read, { id: fallback })?.calls.length, 3)
 assert.equal(adminPlan("What would happen if I changed it?", read, { id: fallback })?.calls.at(-1)?.name, "ichor_preview")

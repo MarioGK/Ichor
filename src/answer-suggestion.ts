@@ -35,6 +35,28 @@ const protectedTopics = [
   /\b(?:aprov\w*|aprob\w*|autoriz\w*|permit\w*|permis\w*|pagar\w*|gast\w*|compr\w*|dinheiro|dinero|custo\w*|apagar\w*|exclu\w*|elimin\w*|borrar\w*|deletar\w*|publicar\w*|producao|produccion|liberar\w*|senha\w*|chaves?|contrasena\w*|segur\w*|acesso|acceso|sim|pode seguir)\b/,
 ]
 
+// Protected decision topics that must never get adaptive options/multi-select or recommendations,
+// without false-positiving on ordinary UI wording (such as "Would you like...", "live status",
+// "clear header", "remove border", "dropdown", "hidden panel", "a11y", or hex colours).
+const sensitiveDecisionTopics = [
+  /\b(?:approv\w*|authori[sz]\w*|sign\s*off|aprov\w*|aprob\w*|autoriz\w*)\b/,
+  /\b(?:spen[dt]\w*|buy\w*|bought|purchas\w*|rent\w*|pay\w*|paid|bill\w*|charg\w*|cost\w*|pric\w*|fees?|renew\w*|checkout|credit card|card details|per month|budget\w*|money|fund\w*|invoice\w*|subscri\w*|refund\w*|transfer\w*|dollars?|euros?|pounds?|usd|eur|gbp|brl|reais|premium plan|upgrade (?:to|the|my|our)|top up|credits?|(?:company|corporate|debit|bank) card|free trial|pagar\w*|gast\w*|compr\w*|dinheiro|dinero|custo\w*|plano premium|renovar\w*)\b|\p{Sc}/u,
+  /\b(?:delet\w*|eras\w*|destroy\w*|destruct\w*|purge\w*|wipe\w*|wiping|truncat\w*|overwrit\w*|irreversible|permanent\w*|nuke|shred|format the drive|apagar\w*|exclu\w*|elimin\w*|borrar\w*|deletar\w*|(?:clear|empty) (?:all|my|our|saved|existing|old) (?:data|files|records|logs|inbox)|limpar (?:os |meus )?(?:dados|arquivos))\b/,
+  /\b(?:releas\w*|publish\w*|deploy\w*|roll\s*out|go\s*live|ship\s+(?:it|this|to|now)|prod(?:uction)?|push\s+to\s+main|merge\s+to\s+main|rollback|roll\s*back|publicar\w*|producao|produccion|liberar\w*)\b/,
+  /\b(?:secret\w*|pass\s*(?:word|phrase|code)s?|passwd|pwd|pins?|credentials?|api\s*keys?|ssh\s*keys?|private\s*keys?|tokens?|bearer|oauth\w*|sso|otp|mfa|2fa|two\s*factor|multi\s*factor|totp|pats?|passkey\w*|(?:backup|recovery|seed|one\s*time)\s*(?:codes?|words?|phrases?)|connection\s*strings?|database\s*urls?|certificates?|firewall\w*|bypass\w*|open\s*port|tls|ssl|two\s*step|audit\s*logs?|senha\w*|chaves?|contrasena\w*|segur\w*|autentic\w*|security)\b/,
+  /\b(?:grant\w*\s+(?:\w+\s+){0,2}(?:access|permission\w*|rights?)|revok\w*\s+(?:\w+\s+){0,2}(?:access|permission\w*|rights?)|permissions?|acl|privilege\w*|invit\w*\s+(?:\w+\s+){0,2}(?:admin|owner|member|editor|user)|promote|demote|make\s+\w+\s+(?:an?\s+)?(?:owner|admin|editor)|(?:write|edit|read|viewer|editor)\s+rights?|let\s+\w+\s+(?:read|write|edit|view)|sudo|whitelist|allowlist|make\s+(?:the\s+|this\s+)?(?:folder|repo|project|workspace)\s+public|who\s+can\s+(?:read|write|edit|access)|permis\w*|acesso|acceso|direitos\s+de\s+edicao|convid\w*)\b/,
+]
+
+export function protectedQuestionText(value: string): boolean {
+  if (!value.trim() || looksSecret(value) || asksForSecret(value) || /\p{Default_Ignorable_Code_Point}/u.test(value)) return true
+  const words = value.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^\p{L}\p{N}\p{Sc}]+/gu, " ").trim()
+  const compact = words.replaceAll(" ", "")
+  return sensitiveDecisionTopics.some(pattern => pattern.test(words))
+    || /approv|delet|deploy|golive|password|apikey|grantaccess|spend|signoff|publish|releas|security|credential|permission|authorize|purchase|makepublic|shipit|wipeout|bypass/.test(compact)
+    || /[a-z]\p{Script=Cyrillic}|\p{Script=Cyrillic}[a-z]/u.test(words)
+    || /(?:批准|授权|删除|支付|发布|权限|密码|削除|承認|公開|удал|одобр|оплат|доступ)/u.test(words)
+}
+
 export function unsafeQuestionText(value: string): boolean {
   if (!value.trim() || looksSecret(value) || asksForSecret(value) || /\p{Default_Ignorable_Code_Point}/u.test(value)) return true
   const words = value.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^\p{L}\p{N}\p{Sc}]+/gu, " ").trim()

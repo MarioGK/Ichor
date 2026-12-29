@@ -14,6 +14,7 @@ import { buildsOnNumbers } from "./first.ts"
 import { whole } from "./quest-text.ts"
 import { canCopyQuest, publicQuest, safeQuestTitle } from "./member.ts"
 import { DOUBLE, doubleOf, nearest } from "./near.ts"
+import { PartyInputError } from "./party-input.ts"
 import { add, clean, post, tasksOf } from "./quests.ts"
 import { hide } from "./secret.ts"
 import { eta, line, say, usual } from "./status.ts"
@@ -146,6 +147,15 @@ export function improve(q: Quest, x: { decision?: import("./quest-decision.ts").
   // A stored source note must never look settled before add has recorded the work.
   const refinement = { wish, better, goal: whole(wish, better), joinedFrom, notes: privateNotes }
   return add(now, x.text, x.media, { refinement, decision: x.decision, by: x.by, change, ...((x.from || x.note) && { note: true }) })
+}
+
+/** A rejected attachment is a reply to the author, never a successful steering action. */
+export function tryImprove(q: Quest, x: Parameters<typeof improve>[1]): Quest | string {
+  try { return improve(q, x) }
+  catch (error) {
+    if (error instanceof PartyInputError) return error.message
+    throw error
+  }
 }
 
 /** Somebody else wants the same: they hear it too when it is live. */
