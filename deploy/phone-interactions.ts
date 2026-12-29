@@ -190,6 +190,9 @@ export async function interactions(opts: Options, route: string, audit: Audit) {
     } finally {
       await input(page, write, original)
       await page.eval("document.activeElement.blur()")
+      // Blurring restores the 100dvh shell. Wait for WebKit to restore
+      // its layout before hit-testing the workspace menu in the header.
+      await page.syncLayoutViewport?.()
       await settle(page)
     }
   }
