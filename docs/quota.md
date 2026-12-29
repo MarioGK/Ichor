@@ -2,7 +2,7 @@
 
 The owner opens the external Quota app in a sandboxed frame at `QUOTA_URL`. Its browser session and preferences belong to that origin. Signing in there does not sign in Ichor's shared reader. Ichor neither reads the frame's document nor forwards keystrokes to it.
 
-Members get no frame, gateway address or account controls. [The member response](../src/quota-member.ts) combines enabled accounts by provider and shows remaining percentages, reset times and reading time. [The shared reader](../src/quota-live.ts) runs independently, by default every two minutes while people look or work, every twenty minutes when idle and sooner after a model reports a limit. Opening Ichor's page does not start a shared reading.
+Members get no frame, gateway address or account controls. [The member response](../src/quota-member.ts) combines enabled accounts by provider and shows remaining percentages, reset times and reading time. [The shared reader](../src/quota-live.ts) runs independently, by default every two minutes while people look or work, every twenty minutes when idle and sooner after a model reports a limit. Opening Ichor's page does not start a shared reading. Without a usable login, the reader [waits for the owner to sign in](../deploy/tests/quota-idle.ts) without repeatedly scanning quests. The first successful reading restarts the regular schedule.
 
 ## What the owner gets
 

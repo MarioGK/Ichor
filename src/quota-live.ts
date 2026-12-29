@@ -5,6 +5,7 @@ import { isMember } from "./member.ts"
 import { onSpent } from "./models.ts"
 import { forMember, forOwner, live, quotaNow, readQuota } from "./quota.ts"
 import { running } from "./servers.ts"
+import { waitUpTo } from "./wait-up-to.ts"
 
 /** Each reading asks every account at its provider, and those do not like to be asked often. */
 const EVERY_MS = Number(process.env.QUOTA_EVERY_MS) || 2 * 60_000
@@ -32,20 +33,24 @@ export function hearQuota(me: Me, send: (text: string) => void) {
 }
 
 let soon = false, wake = () => {}
+const changed = () => new Promise<void>(done => { wake = done })
 export async function quotas(): Promise<never> {
-  live.changed = all
+  live.changed = () => { wake(); all() }
   quotaSource.read = quotaNow
   onSpent(() => { soon = true; wake() })
   let last = 0
   for (;;) {
     const now = Date.now(), v = quotaNow()
     last = Math.max(last, v.tried ?? 0, v.at ?? 0)
+    // Only the owner login route can make a disabled reader usable. Its first
+    // read emits live.changed, so there is no reason to scan every quest here.
+    if (!v.reads) { await changed(); continue }
     const wait = soon ? Math.max(last + APART_MS - now, 0) : last + (pages.size || running().length ? EVERY_MS : IDLE_MS) - now
-    if (v.reads && wait <= 0) {
+    if (wait <= 0) {
       if (soon) await Bun.sleep(SOON_MS)
       soon = false
       last = Date.now()
       await readQuota().catch(e => console.error("The quota could not be read:", e instanceof Error ? e.message : e))
-    } else await Promise.race([Bun.sleep(Math.min(Math.max(wait, 200), 5_000)), new Promise<void>(done => { wake = done })])
+    } else await waitUpTo(changed(), Math.min(Math.max(wait, 200), 5_000))
   }
 }
