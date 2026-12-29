@@ -9,6 +9,8 @@
 - **Attach** adds up to 10 files to a draft. Each file can be up to 500 MB (524288000 bytes, inclusive). The [folder picker](../../src/web/folder.ts) still builds a ZIP of at most 50 MB. A ZIP you already have counts as a file.
 - **[Share to Ichor](#share-to-ichor)** brings text, links and files from another app into a draft.
 
+When [dictation finishes late](../../src/voice.ts), an unread message can receive the words directly. If the God has already read the message, Ichor sends a single follow-up in the same conversation. For more than 20,000 characters, the follow-up [links to the original recording](../../deploy/tests/sound.ts) so the God can read the complete transcript.
+
 ### Voice dictionary
 
 With speech enabled, the Ichor owner can open [**Settings → Voice**](../../src/web/settings/voice-page.tsx) to save up to 200 spellings for dictation across their Gods. Enter **Correct spelling** and, if needed, list what dictation gets wrong under **Heard as**, separated by commas. Each spelling can have 20 alternatives. Search either spelling or alternatives, edit the saved entry, or confirm **Remove word**. After a connection problem, check the saved list before retrying. Unfinished text stays in the open tab as you move between settings.

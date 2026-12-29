@@ -14,7 +14,7 @@ import { isIll } from "../ill.ts"
 import type { Wait } from "../models.ts"
 import { rentOf } from "../rent-money.ts"
 import { crowd, rentedCan, room, takes } from "../servers.ts"
-import { confirmWrite, get, newId, save } from "../store.ts"
+import { confirmWrite, get, newId, save, StorageUnconfirmed } from "../store.ts"
 import { stepIsHeld } from "../stuck.ts"
 import * as t3 from "../t3.ts"
 import type { Project, Run, Server, Task } from "../types.ts"
@@ -188,7 +188,10 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
         throw new t3.SendCancelled("Waiting to verify the original worker.")
       record.phase = "submit"
       write(record)
-      try { await confirm() } catch { throw new t3.SendCancelled("Waiting for storage to confirm the worker start.") }
+      try { await confirm() } catch (e) {
+        if (e instanceof StorageUnconfirmed) throw new t3.LaunchUnsaved()
+        throw new t3.SendCancelled("The saved worker start was replaced before it was sent.")
+      }
       confirmed = true
       if (repair) {
         if (!owns() || !guard())

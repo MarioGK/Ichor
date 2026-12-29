@@ -2,7 +2,8 @@ import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import type { Quest, Server, Task } from "../src/types.ts"
 import type { PageHandle, PhoneFault, RunningIchor } from "./phone.ts"
-import { fakeLive } from "./fake-live.ts"
+import { defaults } from "../src/rent-sizes.ts"
+import { fakeLive, god } from "./fake-live.ts"
 import { findChromium, withPage, type Page } from "./page-kit.ts"
 
 const server = "phone-work"
@@ -236,7 +237,7 @@ export function missingServerChecks(checks: ServerCheck[], engine: PageHandle["e
   return faults
 }
 
-type GroupCardExpectation = { id: string; actions: string[] }
+type GroupCardExpectation = { id: string; actions: string[]; rental?: RentalState }
 type GroupExpectation = { label: string; own: GroupCardExpectation[]; rented: GroupCardExpectation[]; empty: boolean }
 type GroupMeasurement = { signature: string; failures: string[] }
 type RentalState = NonNullable<Server["rented"]>["state"]
@@ -346,8 +347,13 @@ function measureGroups(expected: GroupExpectation, width: number): GroupMeasurem
       failures.push(`${group} card ${item.id} actions ${actions.join(",") || "(none)"} != ${item.actions.join(",") || "(none)"}`)
     for (const button of card.querySelectorAll<HTMLButtonElement>(".sv-m-actions button"))
       if (button.disabled) failures.push(`${group} card ${item.id} action ${button.textContent?.trim()} is disabled`)
-    if (!item.actions.length && !(card.textContent ?? "").includes("Costs nothing now"))
-      failures.push(`sleeping rented card ${item.id} missing asleep message`)
+    if (item.rental) {
+      const sleep = [...card.querySelectorAll<HTMLButtonElement>(".st-console button")].find(b => b.textContent?.trim() === "Sleep after work")
+      if (Boolean(sleep) !== (item.rental === "awake") || sleep?.disabled)
+        failures.push(`incorrect sleep control on ${item.rental} machine ${item.id}`)
+      if (Boolean(card.textContent?.includes("for disk storage")) !== (item.rental === "asleep") || card.textContent?.includes("Costs nothing now"))
+        failures.push(`incorrect storage charges on ${item.id}`)
+    }
   }
   expected.own.forEach(item => checkCard(item, "owned"))
   expected.rented.forEach(item => checkCard(item, "rented"))
@@ -355,16 +361,19 @@ function measureGroups(expected: GroupExpectation, width: number): GroupMeasurem
   const count = `Machines (${wantCards.length})`
   if (!title.includes(count)) failures.push(`count ${title || "(missing)"} must include ${count}`)
   const sectionText = document.querySelector('[aria-label="All servers"]')?.textContent ?? ""
-  if (expected.empty && !sectionText.includes("No server of your own yet."))
+  if (expected.empty && !sectionText.includes("No machines yet. Add a server to run work here."))
     failures.push("missing empty owner message")
-  if (!expected.empty && sectionText.includes("No server of your own yet."))
+  if (!expected.empty && sectionText.includes("No machines yet. Add a server to run work here."))
     failures.push("empty message shown while machines exist")
   const add = [...page.querySelectorAll<HTMLButtonElement>(".sv-head button")]
     .find(button => (button.textContent ?? "").includes("Add server"))
   if (!add || add.disabled) failures.push("Add server control missing or disabled")
   if (page.querySelectorAll('[role="tab"]').length < 2) failures.push("Servers and Orders tabs missing")
-  const rentSwitch = page.querySelector<HTMLInputElement>(".sv-rent input[role=switch]")
-  if (!rentSwitch || rentSwitch.disabled) failures.push("rent switch missing or disabled")
+  const rentals = page.querySelector('[aria-label="Automatic rentals"]')
+  if (page.querySelector(".sv-rent input[role=switch]") || !rentals?.querySelector("h2")?.textContent?.includes("Automatic"))
+    failures.push("expected automatic rentals without a manual switch")
+  const stop = rentals?.querySelector<HTMLButtonElement>(".srp-head button")
+  if (!stop || stop.disabled || stop.textContent?.trim() !== "Stop") failures.push("missing spending stop control")
   const fits = (el: Element, key: string) => {
     const node = el as HTMLElement
     if (node.scrollWidth > node.clientWidth + 1)
@@ -402,7 +411,7 @@ export async function auditMachineGroups(): Promise<PhoneFault[]> {
   })
   const rentCard = (id: string, state: RentalState): GroupCardExpectation => ({
     id,
-    actions: state === "asleep" ? [] : ["Pause"],
+    actions: [], rental: state,
   })
   const expect = (label: string, own: GroupCardExpectation[], rented: GroupCardExpectation[], empty = false): GroupExpectation => ({
     label, own, rented, empty,
@@ -421,6 +430,7 @@ export async function auditMachineGroups(): Promise<PhoneFault[]> {
     ...(state === "awake" ? { load: { at, online: true, cores: 8, load1: 2, freeGb: 8, totalGb: 16, diskGb: 60 } } : {}),
     rented: {
       instance: `inst-${id}`,
+      project: "harbor", size: { cpu: 8, type: "performance", memory_gb: 32, disk_gb: 40 },
       state,
       made: at - 120_000,
       ...(state === "asleep" ? { idle_since: at - 60_000 } : {}),
@@ -488,7 +498,7 @@ export async function auditMachineGroups(): Promise<PhoneFault[]> {
       run: async (live, verify) => {
         live.change("server", "delta", { on: false })
         live.change("server", "rent-a", {
-          rented: { instance: "inst-rent-a", state: "asleep", made: at - 120_000, idle_since: at - 60_000 },
+          rented: { ...rentA.rented, state: "asleep", idle_since: at - 60_000 },
         })
         await verify(mixedChanged, "live change")
         live.say("server", delta)
@@ -539,7 +549,9 @@ export async function auditMachineGroups(): Promise<PhoneFault[]> {
 
   await withPage({ chromeBin, viewport: viewport(1440), theme: "dark" }, async page => {
     for (const fixture of fixtures) {
-      const live = await fakeLive({ server: fixture.servers } as unknown as Parameters<typeof fakeLive>[0])
+      const live = await fakeLive({
+        server: fixture.servers, project: [god("harbor")], settings: [{ id: "main", rent: { ...defaults, on: true } }],
+      })
       try {
         await page.setViewport(viewport(360))
         await page.goto(`${live.url}/#servers`)

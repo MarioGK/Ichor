@@ -223,9 +223,9 @@ const groupOwn: Server[] = [
 const makeRented = (id: string, state: NonNullable<Server["rented"]>["state"]): Server => ({
   id,
   ssh: `ichor@${id}`,
-  on: true,
+  on: state === "awake",
   ...(state === "awake" ? { load: { ...ownStatus, freeGb: 8 } } : {}),
-  rented: { instance: `inst-${id}`, state, made: NOW - 120_000, ...(state === "asleep" ? { idle_since: NOW - 60_000 } : {}) },
+  rented: { instance: `inst-${id}`, project: "p-ichor", size: { type: "performance", cpu: 8, memory_gb: 32, disk_gb: 40 }, state, made: NOW - 120_000, ...(state === "asleep" ? { idle_since: NOW - 60_000 } : {}) },
 })
 const groupRentedUnsorted: Server[] = [
   makeRented("rent-asleep", "asleep"),
@@ -293,6 +293,19 @@ function assertDivider(page: string, present: boolean, beforeId?: string) {
   if (beforeId) need(page.indexOf(divider!) < page.indexOf(cardFor(page, beforeId)), "Divider must come before rented cards")
 }
 
+function checkRentals(page: string) {
+  for (const id of expectedRentedOrder) {
+    const card = cardFor(page, id)
+    need(!card.includes("sv-machine-divider"), "No divider inside " + id)
+    need(!card.includes("sv-m-actions") && !/>\s*(?:Pause|Use again|Remove|Wake now)\s*</.test(card),
+      "Automatic rentals never use the owned-server controls: " + id)
+    const awake = id.startsWith("rent-awake")
+    need(card.includes("Sleep after work") === awake, "Only awake workers can finish work and sleep: " + id)
+    need(card.includes("for disk storage") === (id === "rent-asleep"), "Storage charges shown on a sleeper: " + id)
+    need(!card.includes("Costs nothing now"), "Sleeping disks are billed")
+  }
+}
+
 // Mixed input: owned group, one divider, then rented group; beta card is extra and never counted.
 for (const own of [undefined, betaOwn] as const) {
   const page = renderServers(unsortedMixed, own)
@@ -317,17 +330,7 @@ for (const own of [undefined, betaOwn] as const) {
     need(/<button\b[^>]*>[\s\S]*?Remove[\s\S]*?<\/button>/.test(card), `Owned card ${id} must keep Remove action`)
     need(!card.includes("sv-machine-divider"), `Card ${id} must not own the divider`)
   }
-  for (const id of expectedRentedOrder) {
-    const card = cardFor(page, id)
-    need(!card.includes("sv-machine-divider"), `Rented card ${id} must not own the divider`)
-    if (id === "rent-asleep") {
-      need(card.includes("Costs nothing now"), "Asleep rented card must keep its asleep message")
-      need(!card.includes("sv-m-actions") && !/>Remove</.test(card), "Asleep rented card must not gain actions or Remove")
-    } else {
-      need(/<button\b[^>]*>[\s\S]*?Pause[\s\S]*?<\/button>/.test(card), `Rented card ${id} must keep Pause action`)
-      need(!card.includes(">Remove<") && !/\bRemove\b/.test(card), `Rented card ${id} must not gain Remove action`)
-    }
-  }
+  checkRentals(page)
   need(page.includes("Add server") && page.includes("Orders of today"), "Existing Servers controls must remain")
 }
 
@@ -355,12 +358,7 @@ for (const own of [undefined, betaOwn] as const) {
   need(page.includes("Machines (5)"), "Rented-only count must exclude the beta card")
   const positions = expectedRentedOrder.map(id => page.indexOf(cardFor(page, id)))
   need(positions.every((pos, i) => pos >= 0 && (i === 0 || pos > positions[i - 1]!)), "Rented-only cards must keep rental-state and name order")
-  for (const id of ["rent-awake-a", "rent-awake-z", "rent-leaving", "rent-making"]) {
-    const card = cardFor(page, id)
-    need(/<button\b[^>]*>[\s\S]*?Pause[\s\S]*?<\/button>/.test(card), `Rented card ${id} must keep Pause action`)
-    need(!/\bRemove\b/.test(card), `Rented card ${id} must not gain Remove action`)
-  }
-  need(!cardFor(page, "rent-asleep").includes("sv-m-actions"), "Asleep rented card must keep its sleeping state without actions")
+  checkRentals(page)
 }
 
 // Empty: no divider, empty message remains, beta card stays separate from machine counts.
@@ -369,7 +367,7 @@ for (const own of [undefined, betaOwn] as const) {
   assertOwnCard(page, own !== undefined)
   assertDivider(page, false)
   need(page.includes("Machines (0)"), "Empty count must stay zero")
-  need(page.includes("No server of your own yet."), "Owner empty message must remain")
+  need(page.includes("No machines yet. Add a server to run work here."), "Owner empty message must remain")
   need(!page.includes("Costs nothing now"), "Empty grid must not invent machines")
   const cards = countOf(page, /<article\b[^>]*\bclass="sv-machine machine"/g)
   need(cards === 0, `Empty grid must have no machine cards, got ${cards}`)

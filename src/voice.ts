@@ -199,12 +199,14 @@ export function deliverText(media: string, raw: string): boolean {
     const p = get("project", m.project)
     const read = !!p && [p.reading ?? [], ...Object.values(p.turns ?? {}).map(t => t.notes)].some(notes => notes.includes(m.id))
     if (m.note && p && !p.archived && (read || m.note !== "open" || (m.missed ?? 0) >= MISSES)) {
-      // Above the wish admission limit, deliver the transcript via its original recording.
+      // A reply includes the original recording through noteMedia. Reattaching it
+      // would make the generated note itself eligible for another late delivery.
       const id = createHash("sha256").update(`late-voice:${m.id}:${media}:${p.id}`).digest("hex").slice(0, 24)
+      const re = { message: m.id, project: p.id, from: m.from, by: m.by, text: m.text.slice(0, 200), files: m.media?.length }
       const source = text.length > 20_000
-        ? { text: "Read the complete deferred dictation in the attached recording.", media: [media] }
-        : { text }
-      wish(p, { id, ...source, by: m.by })
+        ? { text: "Read the complete dictation in the original recording.", re }
+        : { text, ...(m.ownerOnly && { re }) }
+      wish(p, { id, ...source, by: m.by, questChat: m.questChat })
       continue
     }
     const next = together(m.text, text)

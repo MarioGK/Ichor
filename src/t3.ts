@@ -1747,6 +1747,14 @@ export class SendCancelled extends Error {
   }
 }
 
+/** Storage did not answer before the launch was sent. Nothing was submitted and no check of the work failed. */
+export class LaunchUnsaved extends SendCancelled {
+  constructor() {
+    super("Waiting for storage to confirm the worker start.")
+    this.name = "LaunchUnsaved"
+  }
+}
+
 export type SendOpts = {
   /** Only a direct first-attempt acknowledgement, never inferred arrival. */
   onSent?: (message: SentMessage, before: ThreadShown) => void

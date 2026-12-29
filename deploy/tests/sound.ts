@@ -847,7 +847,16 @@ try {
   save("message", { ...original, note: "done" })
   deliverText(report.id, reportText)
   deliverText(report.id, reportText)
-  need(all("message").filter(m => m.re?.message === original.id).length === 1, "A long late note must refer back to the complete recording once")
+  const replies = all("message").filter(m => m.re?.message === original.id)
+  need(replies.length === 1, "A long late note must refer back to the complete recording once")
+  const reply = replies[0]!
+  const { noteMedia } = await import("../../src/god/shared.ts")
+  const ids = noteMedia(proj, [reply])
+  need(ids.length === 1 && ids[0] === report.id && reply.by === original.by, "The God must receive the original recording once, from its author")
+  save("message", { ...reply, note: "done" })
+  const beforeReplay = all("message").length
+  deliverText(report.id, reportText)
+  need(all("message").length === beforeReplay, "Replaying a completed transcription created another note")
   const prefix = reportText.slice(0, 2_000)
   const direct = await bringFilesWithSound(localServer, [report.id], { model: runSound.model, noteText: prefix, directSound })
   need(direct.text.includes(reportText) && direct.attachments.length === 1, "A matching prefix hid the rest of the recording")

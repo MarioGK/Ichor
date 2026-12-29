@@ -32,7 +32,7 @@ import { claimWorker, run, takes, type Ran } from "../servers.ts"
 import { refuseProvider } from "../project-providers.ts"
 import { eligibleBuilder, queueBuilder } from "./builder-dispatch.ts"
 import { angelPlace, reviewServer } from "./angel-place.ts"
-import { all, get, save, taskForQuest } from "../store.ts"
+import { all, get, isUnsaved, save, taskForQuest } from "../store.ts"
 import { maybeOpenTwiceCase } from "../stuck.ts"
 import * as t3 from "../t3.ts"
 import type { Project, Quest, Run, Server, Task, Tier, Went } from "../types.ts"
@@ -45,7 +45,7 @@ import { routeAngel, routeTask } from "../task-routing.ts"
 import { scoutsOnly } from "../review-only.ts"
 import { TRIES, type Kept, type KeptTask, type KeptRun, message, hash, clean, fresh } from "./kept.ts"
 import { type Event, move, stepEvent, closeWait } from "./record.ts"
-import { clearLaunchBackoff, recordLaunchCancel } from "./launch-backoff.ts"
+import { clearLaunchBackoff, recordLaunchCancel, recordLaunchUnsaved } from "./launch-backoff.ts"
 import { attemptKey, checking, recoverWorker, workerSlot, type Selection, type WorkerSlot } from "./worker-start.ts"
 import { stuck } from "./say.ts"
 
@@ -655,7 +655,9 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
             !get("project", p.id)?.archived &&
             taskForQuest(initial.id, x.task.id)?.state === "waiting"
           ) {
-            return recordLaunchCancel(attemptKey(initial, x.task), e.message)
+            const key = attemptKey(initial, x.task), id = x.task.id
+            return e instanceof t3.LaunchUnsaved ? recordLaunchUnsaved(key, e.message, () => isUnsaved("task", id))
+              : recordLaunchCancel(key, e.message)
           }
           return { wait: e.message, cause: "room" }
         }

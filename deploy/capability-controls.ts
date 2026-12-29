@@ -2646,6 +2646,7 @@ export const reviewed: Record<string, readonly string[]> = {
     "send/payload:\"watch.servers\".on",
   ],
   "web/game/sigil/being.ts": [
+    "loadBeingPack/addEventListener:\"online\", () => resume(), { once: true } @ window",
     "loadBeings/option:...needed",
   ],
   "web/game/skill-inventory.tsx": [

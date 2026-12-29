@@ -337,18 +337,25 @@ function take(kind: Kind, id: string, data: Record<string, unknown>, updatedAt?:
   tell({ kind, doc } as unknown as Change)
 }
 
+/** Storage has not answered for this save yet. A record that another writer replaced is an ordinary error. */
+export class StorageUnconfirmed extends Error {
+  override name = "StorageUnconfirmed"
+}
+
+/** Whether the latest local save of a document still waits for storage. */
+export const isUnsaved = (kind: Kind, id: string) => pending.has(`${kind} ${id}`)
+
 /** A coalesced replacement must also be acknowledged. A timeout is a failed
  * barrier, never permission to submit. The caller rechecks the saved identity. */
 export async function confirmWrite(kind: Kind, id: string) {
   const key = `${kind} ${id}`, deadline = Date.now() + 15_000
   const revision = revs.get(key)
   while (pending.has(key)) {
-    if (Date.now() >= deadline) throw new Error("Waiting for storage to confirm the worker start.")
+    if (Date.now() >= deadline) throw new StorageUnconfirmed("Waiting for storage to confirm the worker start.")
     await Bun.sleep(10)
   }
-  if (Date.now() >= deadline || (revision !== undefined && (superseded.get(key) ?? 0) >= revision)) {
-    throw new Error("Storage did not confirm the worker start.")
-  }
+  if (revision !== undefined && (superseded.get(key) ?? 0) >= revision) throw new Error("Storage did not confirm the worker start.")
+  if (Date.now() >= deadline) throw new StorageUnconfirmed("Storage did not confirm the worker start.")
 }
 
 /** Follow pending public writes through local coalescing. A newer remote
