@@ -1,8 +1,8 @@
 /** Bryta checks before the Angel: one build of the candidate, one of the old code, and still one result for each check.
  * Decides and reads only. `engine/shared-checks.ts` runs it. */
 import { createHash } from "node:crypto"
-import { brytaSteps, buildCommand, checkMinutes, compiles, environment, FULL_LOJA, needsNativeRelease, reviewCommand, stepCommand, VOUCHER_GUARD, VOUCHER_STEP, type Step } from "./release-checks.ts"
-import { classifyBeforeOutputFailure } from "./proof-evidence.ts"
+import { brytaSteps, buildCommand, checkMinutes, compiles, environment, FULL_LOJA, journeyBuild, needsNativeRelease, reviewCommand, stepCommand, VOUCHER_GUARD, VOUCHER_STEP, type Step } from "./release-checks.ts"
+import { faultOf, readSections, sectionShell, unclear } from "./shared-check-log.ts"
 import type { ProofRun, Prove } from "./types.ts"
 
 const sha = (text: string) => createHash("sha256").update(text).digest("hex")
@@ -29,17 +29,20 @@ function sharedRun(role: SharedRun["role"], wants: { at: number; what: Prove; st
   })
   const checks = wants.map(({ at, what, steps }) => {
     const own = steps.map(runOf)
-    if (!own.includes(runOf({ build: true }))) own.splice(own[0] === reviewCommand ? 1 : 0, 0, runOf({ build: true }))
+    // The old code may not build for a reason that this check has nothing to do with. See `alone`.
+    if (role === "now" && !own.includes(runOf({ build: true }))) own.splice(own[0] === reviewCommand ? 1 : 0, 0, runOf({ build: true }))
     return { at, what, parts: [...new Set(own.map(run => names.get(run)!))] }
   })
   const digest = sha(JSON.stringify([role, parts, checks.map(c => [c.what.run, c.parts])])).slice(0, 16)
   const full = parts.find(p => p.run === stepCommand({ journey: FULL_LOJA }))
-  const room = Math.max(200, Math.floor(5_000 / parts.length))
+  // Those on the old code that did not ask for the whole build themselves.
+  const lone = new Set(role === "before" ? wants.filter(w => !w.steps.some(s => s.build)).flatMap(w => w.steps.map(runOf)) : [])
   const lines = parts.flatMap(({ name, run }) => {
     const words = run.replace(/^(?=BRYTA_)/, "env ")
     if (name === "review" || name === "build") return [`step ${name} ${words}`]
     const scenario = /^BRYTA_/.test(run)
     // Only the current code can show that the full chapter ran them. On the old code each one has to fail by itself.
+    if (lone.has(run)) return [`alone ${name} ${words}`]
     return scenario && full && role === "now"
       ? [`if [ "\${codes[${full.name}]}" = 0 ] && ${VOUCHER_GUARD} && ${VOUCHER_STEP(`"$HOME/${full.name}.log"`)}; then covered ${name} ${full.name}; else built ${name} ${words}; fi`]
       : [`built ${name} ${words}`]
@@ -52,10 +55,7 @@ if [ "\${ROLE:-}" != ${role} ]; then
 fi
 ${role === "now" ? "git diff --quiet HEAD -- || exit 3\n" : ""}${environment}
 declare -A codes=() took=()
-show() {
-  printf '== %s exit %s, %ss\\n' "$1" "\${codes[$1]}" "\${took[$1]}"
-  ${role === "before" ? `grep -aiE -m3 'Timed out waiting for:|Cannot find|not found|Could not resolve|No space left|Cannot allocate|fatal:' "$HOME/$1.log" | cut -c1-300 | sed 's/^/  /' || true\n  ` : ""}tail -c ${room} "$HOME/$1.log" | sed 's/^/  /'
-}
+${sectionShell(role, parts.length)}
 step() {
   local name=$1 start=$SECONDS code=0
   shift
@@ -74,16 +74,29 @@ built() {
   printf 'Not run: the build failed.\\n' >"$HOME/$1.log"
   show "$1"
 }
-covered() {
+${lone.size ? `# The whole solution does not build here. That says nothing about a check that needs only a part of it, so it gets that part.
+journeys=
+alone() {
+  local name=$1
+  if [ "\${codes[build]}" = 0 ]; then step "$@"; return; fi
+  if [ "$name" = startup ]; then step "$name" ${stepCommand({ startup: true }).replace(/ --no-build$/, "")}; return; fi
+  if [ -z "$journeys" ]; then journeys=0; ${journeyBuild} >"$HOME/journeys.log" 2>&1 || journeys=$?; fi
+  if [ "$journeys" = 0 ]; then step "$@"; return; fi
+  codes[$name]=$journeys took[$name]=0
+  cp "$HOME/journeys.log" "$HOME/$name.log"
+  show "$name"
+}
+` : ""}covered() {
   codes[$1]=0 took[$1]=\${took[$2]}
   printf 'The full Loja chapter ran this scenario.\\n' >"$HOME/$1.log"
   show "$1"
 }
+printf '%s\\n' 'Bryta start ${digest}'
 ${lines.join("\n")}
 end=0
 ${role === "now" ? `git diff --quiet HEAD -- && test "$(git rev-parse HEAD)" = "$CHECKOUT" || exit 3
-# A failure on a rented machine is tried once more by the runner, where it can on a server of our own.
-if [ -n "\${ICHOR_RENTED:-}" ]; then for code in "\${codes[@]}"; do if [ "$code" != 0 ]; then end=1; fi; done; fi` : "end=1"}
+# A failure is never kept as a finished success. The next test of the same version runs it again.
+for code in "\${codes[@]}"; do if [ "$code" != 0 ]; then end=1; fi; done` : "end=1"}
 printf 'Bryta checks ${digest}:${parts.map(() => " %s").join("")}\\n' ${parts.map(({ name }) => `"\${codes[${name}]}"`).join(" ")}
 exit "$end"`
   const most = Math.max(checkMinutes(wants.flatMap(w => w.steps), role === "now"), ...wants.map(w => Math.min(30, w.what.minutes ?? 0)))
@@ -101,7 +114,8 @@ export function sharedChecks(repo: { url: string }, wants: readonly Prove[], bas
   if (!known.length) return
   const old = new Map<string, typeof known>()
   for (const w of known) if (w.what.before) {
-    const id = JSON.stringify([bases[w.at], [...w.what.files ?? []].sort()])
+    // A locked restore can fail where the plain one does not, so those have a build of their own.
+    const id = JSON.stringify([bases[w.at], [...w.what.files ?? []].sort(), w.steps.some(s => s.locked)])
     old.set(id, [...old.get(id) ?? [], w])
   }
   return [sharedRun("now", known), ...[...old.values()].map(list => sharedRun("before", list, list[0]!.what.files, bases[list[0]!.at]))]
@@ -112,32 +126,42 @@ export const again = (repo: { url: string }, run: SharedRun, places: readonly nu
   sharedChecks(repo, run.checks.filter(c => places.includes(c.at)).map(({ what: { before: _b, files: _f, ...what } }) => what), [])![0]!
 
 type Where = { commit: string; tree?: string; main?: string; from?: string }
-/** The exit code of each step, in the order that the digest names, as the runner keeps only 200 characters of the line. Only from a finished run of exactly this plan on exactly this version. */
-export function stepCodes(shared: SharedRun, run: ProofRun | undefined, where: Where): Map<string, number> | undefined {
-  if (!run || run.late || run.error || run.code === null || run.commit !== where.commit || run.requested !== where.commit
+/** The exit code of each step, in the order that the digest names, as the runner keeps only 200 characters of the line. Only from a finished run of
+ * exactly this plan on exactly this version, whose own exit code says the same. `output` is its log. */
+export function stepCodes(shared: SharedRun, run: ProofRun | undefined, where: Where, output = ""): Map<string, number> | undefined {
+  if (!run || run.late || run.code === null || run.commit !== where.commit || run.requested !== where.commit
     || (where.tree && run.tree !== where.tree) || (where.main && run.comparisonMain !== where.main) || (where.from && run.from !== where.from)) return
-  const head = `Bryta checks ${shared.digest}: `
-  const words = run.last.startsWith(head) ? run.last.slice(head.length).split(" ") : []
+  // The runner refuses a whole old side when one line in it speaks of a timeout or a missing module. That line belongs to one step.
+  const refused = !!run.error
+  if (refused && (shared.role !== "before" || run.code !== 1)) return
+  const head = `Bryta checks ${shared.digest}: `, last = refused ? output.trimEnd().split("\n").at(-1)! : run.last
+  const words = last.startsWith(head) ? last.slice(head.length).split(" ") : []
   if (words.length !== shared.parts.length) return
   const codes = new Map<string, number>()
   for (const [i, { name }] of shared.parts.entries()) {
     if (!/^\d{1,3}$/.test(words[i]!)) return
     codes.set(name, Number(words[i]))
   }
+  if (run.code !== (shared.role === "before" || [...codes.values()].some(code => code !== 0) ? 1 : 0)) return
+  if (refused && ![...readSections(output, codes).values()].some(unclear)) return
   return codes
 }
 
-/** What one check says: its own exit code, its own time and the output of its own steps. */
+/** What one check says: its own exit code, its own time and the output of its own steps. `lost` when a part of that output is missing,
+ * and `fault` what went wrong in the step that stopped it. */
 export function ownRun(shared: SharedRun, check: SharedCheck, codes: Map<string, number>, run: ProofRun, output: string) {
-  const sections = new Map<string, { seconds: number; text: string }>()
-  for (const m of output.matchAll(/^== (\S+) exit \d+, (\d+)s\n((?: {2}.*(?:\n|$))*)/gm)) sections.set(m[1]!, { seconds: Number(m[2]), text: m[0].trimEnd() })
+  const sections = readSections(output, codes)
   const code = check.parts.map(name => codes.get(name)!).find(c => c !== 0) ?? 0
   const told = check.parts.map(name => sections.get(name)?.text ?? `== ${name} exit ${codes.get(name)}`)
   const stopped = check.parts.find(name => codes.get(name) !== 0) ?? check.parts.at(-1)!
-  const line = sections.get(stopped)?.text.split("\n").slice(1).filter(l => l.trim()).at(-1)?.trim() ?? `exit ${code}`
-  const ms = check.parts.reduce((sum, name) => sum + (sections.get(name)?.seconds ?? 0) * 1000, 0)
+  const at = sections.get(stopped), ms = check.parts.reduce((sum, name) => sum + (sections.get(name)?.seconds ?? 0) * 1000, 0)
   const text = `One build served ${shared.checks.length} ${shared.checks.length === 1 ? "check" : "checks"} of this version.\n${told.join("\n")}`
-  const last = shared.role === "before" && code ? classifyBeforeOutputFailure(told.join("\n").replace(/^ {2}/gm, "")) ?? line : line
-  // The key names the check too, so a result that was taken apart is never read as the shared run.
-  return { text, run: { ...run, key: `${run.key}#${sha(JSON.stringify([check.what.run, check.parts])).slice(0, 16)}`, code, ms, last: last.slice(0, 300) } }
+  const error = shared.role === "before" && code && at ? unclear(at) : undefined
+  const { error: _all, ...rest } = run, fault = code ? faultOf(at) : undefined
+  return {
+    text, lost: check.parts.some(name => !sections.has(name)), ...(fault && { fault: `${stopped}: ${fault}` }),
+    // The key names the check too, so a result that was taken apart is never read as the shared run.
+    run: { ...rest, key: `${run.key}#${sha(JSON.stringify([check.what.run, check.parts])).slice(0, 16)}`, code, ms,
+      ...(error && { error }), last: (error ?? at?.last ?? `exit ${code}`).slice(0, 300) } as ProofRun,
+  }
 }

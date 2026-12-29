@@ -14,6 +14,8 @@ const startup = ".agents/skills/bryta-debugging/scripts/host-startup.sh"
 // It returns as soon as readiness is healthy and shuts down its private host.
 const start = `${limited} ${startup} 180 --release --no-build`
 const journey = `${limited} dotnet run --project tests/Bryta.Journey -c Release`
+/** Only the journey and what it uses, as `dotnet run` would build it. */
+export const journeyBuild = `${limited} dotnet build tests/Bryta.Journey -c Release`
 
 /** Bind to a canonical origin, never the display name, local path or a similarly named fork. */
 export const needsNativeRelease = (repo: Target) => repoKey(repo.url) === "github.com/bryta-tech/bryta"
@@ -109,24 +111,32 @@ export function checkMinutes(steps: readonly Step[], fullCovers: boolean) {
 /** The old side of several regression checks, built once. Each one must fail there by itself: when one passes, the
  * whole check passes on the old code, and the runner then refuses it. The current side is the release check's. */
 function comparison(wants: readonly Step[][]) {
+  const lone = (steps: Step[]) => !steps.some(s => s.build)
   const checks = wants.map(steps => {
     const run = unique(steps.filter(s => s.startup || s.journey).map(command))
-    return run.length ? run.join(" && ") : "true"
+    // One that asked for the whole build fails with it. Another one gets the part that it needs.
+    const parts = lone(steps) ? run.map(c => c === start ? "startup" : `journeys && ${c}`) : ['[ "$built" = 1 ]', ...run]
+    return { told: run.join(" && ") || "true", run: parts.join(" && ") }
   })
   return `set -uo pipefail
 if [ "\${ROLE:-}" != before ]; then
   test "$(git rev-parse HEAD)" = "$CHECKOUT" || exit 1
-  printf '%s\\n' 'The combined Bryta release check runs these on the current code:' ${unique(checks).map(c => `'  ${c}'`).join(" ")}
+  printf '%s\\n' 'The combined Bryta release check runs these on the current code:' ${unique(checks.map(c => c.told)).map(c => `'  ${c}'`).join(" ")}
   exit 0
 fi
 ${environment}
-if ! ${build}; then
-  printf '%s\\n' 'The old code does not build with these checks, so each of them fails there.'
-  exit 1
-fi
+built=1 journeys=
+${build} || built=0
+startup() { if [ "$built" = 1 ]; then ${start}; else ${start.replace(/ --no-build$/, "")}; fi; }
+journeys() {
+  if [ "$built" = 1 ]; then return; fi
+  if [ -z "$journeys" ]; then journeys=0; ${journeyBuild} || journeys=1; fi
+  return "$journeys"
+}
 passed=0
-${unique(checks).map(c => `if ${c}; then passed=1; printf '%s\\n' 'Passes on the old code: ${c}'; fi`).join("\n")}
+${unique(checks.map(c => c.run)).map(run => `if ${run}; then passed=1; printf '%s\\n' 'Passes on the old code: ${checks.find(c => c.run === run)!.told}'; fi`).join("\n")}
 if [ "$passed" = 1 ]; then exit 0; fi
+if [ "$built" = 0 ]; then printf '%s\\n' 'The old code does not build with these checks.'; fi
 printf '%s\\n' 'Every check fails on the old code.'
 exit 1`
 }

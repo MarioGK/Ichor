@@ -29,10 +29,10 @@ assert(!old[0]!.what.run!.includes("covered voucher"), "The full chapter cannot 
 
 const where = { commit: "c".repeat(40), tree: "t", main: "m" }
 const line = `Bryta checks ${now!.digest}: 0 0 1 0 0`
-const ok: ProofRun = { key: "k", commit: where.commit, requested: where.commit, tree: "t", comparisonMain: "m", code: 0, ms: 9, at: 1, server: "s", last: line }
+const ok: ProofRun = { key: "k", commit: where.commit, requested: where.commit, tree: "t", comparisonMain: "m", code: 1, ms: 9, at: 1, server: "s", last: line }
 const codes = stepCodes(now!, ok, where)!
 assert.equal(codes.get("sale-cancellation-core"), 1)
-for (const change of [{ commit: "d" }, { requested: "d" }, { tree: "x" }, { comparisonMain: "x" }, { late: true }, { error: "lost" }, { code: null }, { last: "" },
+for (const change of [{ commit: "d" }, { requested: "d" }, { tree: "x" }, { comparisonMain: "x" }, { late: true }, { error: "lost" }, { code: null }, { code: 0 }, { code: 3 }, { last: "" },
   { last: line.replace(now!.digest, old[0]!.digest) }, { last: line.slice(0, -2) }, { last: line + " 0" }, { last: line.replace("0 0 1", "0  1") },
   { last: line.replace("0 0 1", "0 x 1") }, { last: "x " + line }]) assert.equal(stepCodes(now!, { ...ok, ...change }, where), undefined, JSON.stringify(change))
 assert.equal(stepCodes(now!, undefined, where), undefined)
