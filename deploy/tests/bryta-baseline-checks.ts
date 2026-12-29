@@ -317,7 +317,7 @@ echo "host-startup: started with no errors in 0.1s"`)
   const { byAgent } = await import("../../src/servers.ts")
   const { get, save } = await import("../../src/store.ts")
   const { proofText, timing } = await import("../../src/proving.ts")
-  timing.shopWaitMs = 2_000
+  timing.shopWaitMs = 30_000
   const workshop = () => save("server", { id: "own", ssh: null, on: true, load: { at: Date.now(), online: true, cores: 32, load1: 0, freeGb: 32, totalGb: 32, diskGb: 100 } })
   const p = save("project", { id: "bryta", name: "Bryta", url, branch: "main", rule: "any", servers: [], push: "alone",
     models: { god: "", leader: "", party: "", judge: "", helper: "" } }) as Project

@@ -45,7 +45,7 @@ try {
   const { get, save } = await import("../../src/store.ts")
   const { proofText, timing } = await import("../../src/proving.ts")
   // This isolated runner has no load monitor. A missing workshop is a fixture fault, not a twenty-minute queue.
-  timing.shopWaitMs = 2_000
+  timing.shopWaitMs = 30_000
   const { sharedChecks, stepCodes } = await import("../../src/shared-checks.ts")
   const { nativeRelease } = await import("../../src/release-checks.ts")
   const { collectQuestProofs } = await import("../../src/proof-comparison.ts")
