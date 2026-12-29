@@ -801,12 +801,12 @@ if (automationPaused) {
     care()
     // Without one of these Ichor stands still, so its end is the end of the process, and the service starts it again.
     const { signal } = background
-    const automaticJobs = manualOnly ? [] : [() => habits(signal), schedules, policyLoop]
+    const automaticJobs = manualOnly ? [] : [habits, schedules, policyLoop]
     const jobs = [
-      () => watchServers(signal), () => maintainMachineAgents(() => stopping), () => hearing(signal),
-      () => quotas(signal), engine, () => behind(signal), () => runElastic({ signal }), () => logos({ signal }),
-      () => watchCatalog(signal), agentsLoop, () => skills.skillsLoop(signal), ...automaticJobs,
+      watchServers, () => maintainMachineAgents(() => stopping), hearing,
+      quotas, engine, behind, () => runElastic({ signal }), () => logos({ signal }),
+      watchCatalog, agentsLoop, skills.skillsLoop, ...automaticJobs,
     ]
-    for (const loop of jobs) void loop().catch((e: unknown) => { console.error(e); if (!stopping) process.exit(1) })
+    for (const loop of jobs) void loop(signal).catch((e: unknown) => { console.error(e); if (!stopping) process.exit(1) })
   }
 }
