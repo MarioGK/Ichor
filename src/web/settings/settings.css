@@ -78,8 +78,9 @@
 a.st-hit:hover, a.st-hit:focus-visible { border-color: var(--seam-2); background: var(--raise) }
 .st-hit em { font-style: normal; font-size: var(--size-1); color: var(--dim); display: flex; align-items: center; gap: var(--space-1) }
 .st-hit b { font-weight: 600; font-size: var(--size-3) }
-.st-hit .orders { margin-top: 6px } .st-hit .button { max-width: 100%; min-height: 44px }
-.st-none { padding: var(--space-2) }
+.st-hit .orders { margin-top: 6px }
+.st-page .st-hit .orders .button { max-width: 100%; white-space: normal }
+.st-none { padding: var(--space-2); overflow-wrap: anywhere }
 
 /* Columns fill the whole width, and no section is cut in two. */
 .st-grid { columns: 380px 3; column-gap: var(--space-3) }

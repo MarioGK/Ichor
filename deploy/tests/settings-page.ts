@@ -334,6 +334,21 @@ const fits = () => withPage({}, async page => {
     await size(page, w)
     await enter(page, ichor.url, user, "settings"); if (w !== 360) await page.reload()
     await page.waitFor(`!!document.querySelector(".st-side")`, { label: "the list", timeout: 30_000 })
+    // Search results live in a narrow column even on desktop. Neither a workspace name nor
+    // a pasted identifier should force the reader to scroll sideways.
+    for (const term of user === "owner" ? ["invite", "Z".repeat(140)] : ["Z".repeat(140)]) {
+      await page.eval(`(() => {
+        const input = document.querySelector(".st-search input")
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, ${q(term)})
+        input.dispatchEvent(new Event("input", { bubbles: true }))
+      })()`)
+      const match = term === "invite" ? ".st-hits .orders a" : ".st-side .st-none"
+      await page.waitFor(`!!document.querySelector(${q(match)})`, { label: "Settings search result" })
+      const bad = await page.eval<string[]>(AUDIT)
+      need(!bad.length, `Settings search at ${w} px: ${bad.join("; ")}`)
+      await page.eval('document.querySelector(".st-search button").click()')
+      await page.waitFor('!!document.querySelector(".st-groups")', { label: "Settings search cleared" })
+    }
     for (const [name, hash] of PAGES) {
       if (user === "mem" && /folder|archive|god-live|long|teach|voice|skills|schedules|routines/.test(name)) continue
       await page.eval(`location.hash = ${q(hash)}`)
