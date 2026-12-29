@@ -109,7 +109,7 @@ export async function seen(page: BrowserPage, expression: string, label: string)
 type DiffDrag = { end: string; startCol?: string; endCol?: string }
 type DragPoints = { x1: number; y1: number; x2: number; y2: number; wanted: string }
 
-function measureDrag(page: BrowserPage, selector: string, needle: string, diff?: DiffDrag) {
+export function measureDrag(page: BrowserPage, selector: string, needle: string, diff?: DiffDrag) {
   return page.eval<DragPoints>(`(async () => {
     const { selector, needle, diff } = ${JSON.stringify({ selector, needle, diff })};
     const root = () => diff ? document.querySelector(selector)?.shadowRoot : document;

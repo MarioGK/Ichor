@@ -360,8 +360,6 @@
   max-width: none;
   padding: var(--space-2) max(var(--space-3), env(safe-area-inset-right)) var(--space-2) max(var(--space-3), env(safe-area-inset-left));
   box-shadow: none;
-  /* The reaction may draw around this row, but its inline kick must stay inside the viewport. */
-  translate: none !important;
   font-size: var(--size-2);
 }
 .gq-page[data-quest] ~ .effect-captions:has(> [data-effect-caption]) ~ .effect-offer { grid-row: 3 }

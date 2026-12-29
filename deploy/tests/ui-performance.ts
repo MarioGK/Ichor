@@ -27,7 +27,8 @@ const REQUIRE_BROWSER = process.argv.includes("--require-browser")
 function testFrameCache() {
   const listeners = new Map<string, Set<EventListener>>()
   const vvListeners = new Map<string, Set<EventListener>>()
-  let observerCb: ((records: Array<{ type: string; addedNodes: Array<{ nodeType: number }>; removedNodes: Array<{ nodeType: number }> }>) => void) | null = null
+  type Observed = (records: Array<{ type: string; addedNodes: Array<{ nodeType: number }>; removedNodes: Array<{ nodeType: number }> }>) => void
+  const observer: { callback?: Observed } = {}
   let observerDisconnected = false
 
   const origWindow = (globalThis as Record<string, unknown>).window
@@ -64,7 +65,7 @@ function testFrameCache() {
   }
 
   class FakeMO {
-    constructor(cb: typeof observerCb) { observerCb = cb }
+    constructor(cb: Observed) { observer.callback = cb }
     observe() {}
     disconnect() { observerDisconnected = true }
   }
@@ -114,11 +115,12 @@ function testFrameCache() {
     assert.equal(captionQueries, 1, "captions should stay cached after commit")
 
     // Pure text-node mutation (e.g., percentage counter tick) must NOT invalidate cache
-    observerCb?.([{ type: "childList", addedNodes: [{ nodeType: 3 }], removedNodes: [{ nodeType: 3 }] }])
+    assert.ok(observer.callback, "cache registers a mutation observer")
+    observer.callback([{ type: "childList", addedNodes: [{ nodeType: 3 }], removedNodes: [{ nodeType: 3 }] }])
     assert.equal(cache.isDirty(), false, "text-only mutation must not invalidate geometry cache")
 
     // Structural element mutation MUST invalidate cache
-    observerCb?.([{ type: "childList", addedNodes: [{ nodeType: 1 }], removedNodes: [] }])
+    observer.callback([{ type: "childList", addedNodes: [{ nodeType: 1 }], removedNodes: [] }])
     assert.equal(cache.isDirty(), true, "structural element mutation must invalidate geometry cache")
     cache.commit()
 

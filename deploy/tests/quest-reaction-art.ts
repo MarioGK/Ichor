@@ -331,31 +331,38 @@ try {
     assert.equal(onTrack.length, 0, "zero progress span must not fabricate filled bar pixels")
   }
 
-  // notice=true confines drawing inside the notice rect.
+  // A decision diamond crossed "approve" on 360 px. Keep every notice
+  // reaction in its border, even with wrapped text and stronger effects.
   {
-    const noticeRect = { left: 20, top: 20, right: 260, bottom: 68, width: 240, height: 48 }
-    for (const kind of QUEST_REACTIONS) {
-      const { ctx, ops } = makeRecordingCtx()
-      drawQuestReactionFrame({
-        ctx,
-        reaction: kind,
-        t: 0.5,
-        mode: reactionMode("strong", false),
-        rect: noticeRect,
-        sigil: null,
-        progressTrack: null,
-        progressSpan: null,
-        notice: true,
-      })
-      assert.ok(ops.length > 0, `notice ${kind} draws emphasis`)
-      for (const op of ops) {
-        assert.ok(
-          op.x >= noticeRect.left - 4 && op.x + op.w <= noticeRect.right + 4 &&
-          op.y >= noticeRect.top - 4 && op.y + op.h <= noticeRect.bottom + 4,
-          `notice ${kind} op escaped notice bounds: ${JSON.stringify(op)}`,
-        )
+    const notices = new Set<string>()
+    let frames = 0
+    for (const [width, height] of [[240, 48], [360, 77], [390, 56]] as const) {
+      const rect = { left: 20, top: 20, right: 20 + width, bottom: 20 + height, width, height }
+      for (const kind of QUEST_REACTIONS) {
+        for (const [strength, reduced] of [["calm", false], ["strong", false], ["wild", false], ["strong", true]] as const) {
+          const mode = reactionMode(strength, reduced)
+          for (const t of [0.05, 0.25, 0.5, 0.75, 0.95]) {
+            const { ctx, ops } = makeRecordingCtx()
+            drawQuestReactionFrame({ ctx, reaction: kind, t, mode, rect, sigil: null,
+              progressTrack: null, progressSpan: null, notice: true })
+            assert.ok(ops.length > 0, `notice ${kind} draws emphasis`)
+            for (const op of ops) {
+              assert.ok(op.x >= rect.left && op.x + op.w <= rect.right && op.y >= rect.top && op.y + op.h <= rect.bottom,
+                `notice ${kind} escaped bounds: ${JSON.stringify(op)}`)
+              assert.ok(op.x + op.w <= rect.left + 4 || op.x >= rect.right - 4 ||
+                op.y + op.h <= rect.top + 4 || op.y >= rect.bottom - 4,
+                `notice ${kind} crossed the reading area at ${width}px: ${JSON.stringify(op)}`)
+            }
+            if (width === 360 && t === 0.25 && !reduced && strength === "strong") {
+              notices.add(JSON.stringify(ops))
+            }
+            frames++
+          }
+        }
       }
     }
+    assert.equal(notices.size, QUEST_REACTIONS.length, "each named notice keeps its own emphasis")
+    console.log(frames, "notice frames across", notices.size, "reactions kept text clear")
   }
 
   // 6. Target eligibility checks.

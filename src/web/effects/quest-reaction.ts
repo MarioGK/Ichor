@@ -619,6 +619,29 @@ export function drawQuestReactionFrame(input: ReactionDrawInput): void {
   }
 
   const env = span(t, 0.14, 0.72) * alphaBase
+  // A notice can have text right up to either edge, including the last
+  // line of a wrapped title. Keep the cue in the four-pixel border.
+  if (notice) {
+    const along = spec.direction
+    const vertical = along === "down" || along === "up"
+    const inward = along === "inward" || along === "diag-in"
+    const length = min(vertical ? inset.height : inset.width, mode.wild ? 16 : 12)
+    const step = spec.rhythm === "stepped" ? round(t * 4) / 4 : smooth(t)
+    const position = along === "left" || along === "up" ? 1 - step : step
+    drawEdgeFrame(ctx, inset, color, env * 0.65, 1)
+    if (vertical) {
+      const y = inset.top + (inset.height - length) * position
+      drawPx(ctx, inset.left, y, 2, length, accent, env)
+      if (spec.rhythm === "double") drawPx(ctx, inset.right - 2, y, 2, length, accent, env)
+    } else {
+      const offset = (inset.width - length) * position * (inward ? 0.5 : 1)
+      const y = along === "right" ? inset.bottom - 2 : inset.top
+      drawPx(ctx, inset.left + offset, y, length, 2, accent, env)
+      if (inward) drawPx(ctx, inset.right - offset - length, y, length, 2, accent, env)
+    }
+    return
+  }
+
   const anchor = sigil ?? {
     left: inset.left + 4,
     top: inset.top + max(0, inset.height / 2 - 12),
@@ -635,11 +658,11 @@ export function drawQuestReactionFrame(input: ReactionDrawInput): void {
       // Top-down pixel landing + sigil ring + corner lock-on + real track glint (no fabricated fill).
       const drop = ease(phase(t, 0, 0.34))
       const lock = phase(t, 0.24, 0.78)
-      const spread = round((1 - ease(sat(lock * 2.2))) * (notice ? 4 : 8))
+      const spread = round((1 - ease(sat(lock * 2.2))) * 8)
       drawCorners(ctx, inset, color, env * 0.95, 10, -spread, mode.wild ? 3 : 2)
       const bandY = mix(inset.top, inset.bottom - 2, drop)
       drawPx(ctx, inset.left, bandY, inset.width, 2, accent, bell(phase(t, 0, 0.45)) * alphaBase * 0.85)
-      if (!notice && progressTrack) {
+      if (progressTrack) {
         const sx = progressTrack.left + progressTrack.width * smooth(phase(t, 0.22, 0.8))
         drawPx(ctx, sx - 10, progressTrack.top, 20, max(2, progressTrack.height), color, env * 0.65)
       }
@@ -647,7 +670,7 @@ export function drawQuestReactionFrame(input: ReactionDrawInput): void {
       const ring = phase(t, 0.25, 0.85)
       for (let i = 0; i < pCount; i++) {
         const ang = (i / max(1, pCount)) * PI * 2
-        const dist = ease(ring) * (notice ? 10 : 18)
+        const dist = ease(ring) * 18
         drawPx(ctx, acx + cos(ang) * dist, acy + sin(ang) * dist * 0.7, 2, 2, i % 3 === 0 ? accent : color, (1 - ring) * alphaBase)
       }
       break
@@ -705,7 +728,7 @@ export function drawQuestReactionFrame(input: ReactionDrawInput): void {
         const count = min(6, mode.particles)
         for (let i = 0; i < count; i++) {
           const ang = -PI * 0.15 - noise(i) * PI * 0.7
-          const dist = ease(burst) * (notice ? 8 : 14)
+          const dist = ease(burst) * 14
           drawPx(ctx, acx + cos(ang) * dist, acy + sin(ang) * dist, 2, 2, i % 2 === 0 ? accent : color, (1 - burst) * alphaBase)
         }
       }
@@ -753,7 +776,7 @@ export function drawQuestReactionFrame(input: ReactionDrawInput): void {
     case "brackets": {
       // Tight inward crimson lock brackets.
       const snap = ease(phase(t, 0, 0.4))
-      const gap = round((1 - snap) * (notice ? 3 : 8))
+      const gap = round((1 - snap) * 8)
       drawCorners(ctx, inset, color, env, 9, -gap, 2)
       const flash = bell(phase(t, 0.35, 0.85)) * alphaBase
       drawPx(ctx, inset.left, inset.top, 3, inset.height, color, flash * 0.85)
@@ -764,7 +787,7 @@ export function drawQuestReactionFrame(input: ReactionDrawInput): void {
     case "diamond": {
       // Gold perimeter edge + bouncing decision diamond ping.
       drawEdgeFrame(ctx, inset, color, env * 0.75, 2)
-      const bounce = abs(sin(t * PI * 2)) * (notice ? 2 : 3)
+      const bounce = abs(sin(t * PI * 2)) * 3
       const dx = min(inset.right - 10, max(inset.left + 10, inset.right - 14))
       const dy = max(inset.top + 8, inset.top + inset.height / 2 - bounce)
       drawDiamond(ctx, dx, dy, mode.wild ? 6 : 5, color, env)
@@ -962,7 +985,7 @@ export function startQuestReaction(
       }
     }
 
-    const kickVal = applyKick(target, spec, t, mode)
+    const kickVal = notice ? "" : applyKick(target, spec, t, mode)
     if (kickVal) {
       if (!savedTranslates.has(target)) savedTranslates.set(target, target.style.translate)
       if (kickVal !== lastKick) {

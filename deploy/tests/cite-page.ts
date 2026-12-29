@@ -28,7 +28,7 @@ import type { Message, Project, Quest, User } from "../../src/types.ts"
 import { citeAllowedInChat, citeAttr, placeFloatButton, readCiteSource } from "../../src/web/cite.tsx"
 import { parseDraftCite, parseDraftCites, toWireCite } from "../../src/web/outbox.ts"
 import { coldCitations } from "../cite-cold.ts"
-import { contrastScript, eq, need, parseShotsDir, selectSubstring } from "../cite-helpers.ts"
+import { contrastScript, eq, measureDrag, need, parseShotsDir, selectSubstring } from "../cite-helpers.ts"
 import { tapVisible, touchPoint } from "../cite-touch.ts"
 import { byKey, project as sampleProject } from "../made-up.ts"
 import { findChromium, startBrowser, startIchor, type SeedDoc } from "../page.ts"
@@ -327,20 +327,18 @@ try {
         await page.waitFor(`document.querySelector('.gchat-item[data-msg="m-lantern-god"] .md p')`, "s1 lantern chat loaded")
 
         // 1a. Real mouse drag on God message: float button must NOT appear while mouse is down, ONLY after mouseup!
-        await page.eval(`document.querySelector('.gchat-item[data-msg="m-lantern-god"] .md p').scrollIntoView({ block: "center" })`)
-        await Bun.sleep(80)
-        const dragPts = await page.eval<{ x1: number; x2: number; y: number }>(`(() => {
-          const p = document.querySelector('.gchat-item[data-msg="m-lantern-god"] .md p');
-          const r = p.getBoundingClientRect();
-          return { x1: Math.round(r.left + 4), x2: Math.round(r.left + 160), y: Math.round(r.top + Math.min(12, r.height / 2)) };
-        })()`)
-        await page.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: dragPts.x1, y: dragPts.y })
-        await page.cdp("Input.dispatchMouseEvent", { type: "mousePressed", x: dragPts.x1, y: dragPts.y, button: "left", buttons: 1, clickCount: 1 })
-        await page.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: Math.round((dragPts.x1 + dragPts.x2) / 2), y: dragPts.y, button: "left", buttons: 1 })
-        await page.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: dragPts.x2, y: dragPts.y, button: "left", buttons: 1 })
-        await Bun.sleep(40)
+        // The message mounts before unread placement and the entrance animation finish.
+        // Drag across the rendered glyphs once. A fixed delay can hit a moving message.
+        await page.waitFor(`!document.querySelector(".chat[data-placing]") &&
+          !document.querySelector(".app > main")?.getAnimations({ subtree: true }).some(a => a.id === "ichor-view-content")`, "s1 chat positioned")
+        const { x1, x2, y1, y2, wanted } = await measureDrag(page, '.gchat-item[data-msg="m-lantern-god"] .md p', "Header spacing is currently")
+        await page.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: x1, y: y1 })
+        await page.cdp("Input.dispatchMouseEvent", { type: "mousePressed", x: x1, y: y1, button: "left", buttons: 1, clickCount: 1 })
+        await page.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: (x1 + x2) / 2, y: (y1 + y2) / 2, button: "left", buttons: 1 })
+        await page.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: x2, y: y2, button: "left", buttons: 1 })
+        await page.waitFor(`window.getSelection().toString() === ${JSON.stringify(wanted)}`, "s1 drag selected the expected words")
         eq(await page.eval<boolean>(`Boolean(document.querySelector(".cite-float"))`), false, "Cite button must not appear before mouse button is released")
-        await page.cdp("Input.dispatchMouseEvent", { type: "mouseReleased", x: dragPts.x2, y: dragPts.y, button: "left", buttons: 0, clickCount: 1 })
+        await page.cdp("Input.dispatchMouseEvent", { type: "mouseReleased", x: x2, y: y2, button: "left", buttons: 0, clickCount: 1 })
         await page.waitFor(`Boolean(document.querySelector(".cite-float"))`, "Cite float appeared after mouseup")
 
         const floatCheck = await page.eval<{ inWindow: boolean; overlaps: boolean; label: string; text: string }>(`(() => {
@@ -355,7 +353,7 @@ try {
         need(floatCheck.inWindow, "floating Cite button must stay inside window")
         need(!floatCheck.overlaps, "floating Cite button must never cover selected words")
         need(floatCheck.label.includes("Cite"), `floating Cite button needs descriptive aria-label: ${floatCheck.label}`)
-        need(floatCheck.text.length > 3, `mouse drag selected text: ${floatCheck.text}`)
+        eq(floatCheck.text, wanted, "desktop drag kept the selected words")
 
         // Verify dark & light OS preference keep WCAG AA contrast on .cite-float
         for (const theme of ["dark", "light"] as const) {
