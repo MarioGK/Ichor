@@ -4,7 +4,7 @@
  */
 import type { Kept, KeptTask } from "./engine/kept.ts"
 import { updateQuestWait } from "./engine/waits.ts"
-import { WORKER_QUEUE, workerChecking } from "./status/shared.ts"
+import { WORKER_QUEUE, workerChecking, workshopWaitKey } from "./status/shared.ts"
 import type { Wait } from "./models.ts"
 import { isTechnicalHold, TECHNICAL_WAIT_KEY } from "./recovery-hold.ts"
 import { allowed } from "./servers.ts"
@@ -219,6 +219,10 @@ export function classifyWait(
     if (workerChecking(w.wait)) return { key: "worker:checking", cause: "room", owner: false }
     if (w.wait === WORKER_QUEUE) return { key: "worker:queue", cause: "room", owner: false }
     if (w.wait === WAIT_PLACE) return { key: "place", cause: "room", owner: false }
+    // A specific workshop wait still clears when an owned worker opens.
+    // A genuinely sleeping worker is handled separately by waitsTick.
+    const workshop = workshopWaitKey(w.wait)
+    if (workshop) return { key: workshop, cause: "room", owner: false, group: workshop }
     const rb = rentBlockFor(settings, false)
     if (rb) {
       return {
@@ -245,21 +249,25 @@ export function classifyWait(
 
 /** Computes the stored `wait` and monotonic `waitSeq` for a quest, preserving start time and `told` across restarts. */
 export function nextQuestWait(
-  q: Pick<Quest, "wait" | "waitSeq">,
+  q: Pick<Quest, "wait" | "waitSeq" | "why">,
   info: WaitInfo,
   now = Date.now(),
 ): { wait: QuestWait; waitSeq: number; changed: boolean } {
   const prev = q.wait
-  if (prev && prev.key === info.key) {
+  // Correct a previously misclassified workshop wait in place. It is the
+  // same ongoing queue entry, including any reminder already delivered.
+  const correction = prev?.cause === "room" && (prev.key.startsWith("rent:") || prev.key === "server:full")
+    && workshopWaitKey(q.why) === info.key
+  if (prev && (prev.key === info.key || correction)) {
     const updated: QuestWait = {
-      ...prev,
+      ...prev, key: info.key,
       ...(info.cause ? { cause: info.cause } : { cause: undefined }),
       ...(info.owner ? { owner: true } : { owner: undefined }),
       ...(info.group ? { group: info.group } : { group: undefined }),
       ...(info.rentWhy ? { rentWhy: info.rentWhy } : { rentWhy: undefined }),
     }
     const waitSeq = Math.max(q.waitSeq ?? 0, prev.n)
-    const changed = prev.cause !== updated.cause
+    const changed = prev.key !== updated.key || prev.cause !== updated.cause
       || prev.owner !== updated.owner
       || prev.group !== updated.group
       || prev.rentWhy !== updated.rentWhy

@@ -26,6 +26,7 @@ import {
   SMALL_NEXT,
   SMALL_NOW,
   whoLabel,
+  WAIT_RELEASE_SHOP,
   type GroupWaitKind,
   type SayOpts,
   type Status,
@@ -344,6 +345,8 @@ export function waitLine(q: Quest, tasks: Task[] = [], opts: SayOpts = {}): stri
 }
 
 const groupWaitSentences: Record<Exclude<GroupWaitKind, "rent">, string> = {
+  "workshop:queue": "Waiting for a free workshop to compile and test the changes.",
+  get "workshop:release"() { return WAIT_RELEASE_SHOP },
   "server:down": "No server answers right now. Work continues once a server is back.",
   "server:full": "All servers are full right now. Work continues as soon as one has room.",
   "server:fail": "A server stopped answering right now. Work continues once a server is back.",

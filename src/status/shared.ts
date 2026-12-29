@@ -138,6 +138,8 @@ export type TaskSay = {
 }
 
 export type GroupWaitKind =
+  | "workshop:queue"
+  | "workshop:release"
   | "server:down"
   | "server:full"
   | "server:fail"
@@ -180,6 +182,11 @@ export type SpaceLineInput = {
 export const WAIT_PLACE = "Waits for free memory on the servers."
 /** Exact `why` text (and shown sentence) while finished work waits until a server is free to compile and test it. */
 export const WAIT_SHOP = "Waits for its turn to be compiled and tested."
+export const WAIT_RELEASE_SHOP = "A release check goes live first."
+export function workshopWaitKey(why?: string) {
+  if (why === WAIT_RELEASE_SHOP) return "workshop:release"
+  if (why === WAIT_SHOP || why === "Waiting for a free workshop server.") return "workshop:queue"
+}
 export const UNVERIFIED_SLEEP = "The original worker is asleep without a verified backup. Its disk is protected."
 export const QUEUED_TURN = "The previous worker has a queued turn. Waiting for it to clear before retrying."
 export const WORKER_QUEUE = "The original worker has no matching launch. Returning to the queue."
@@ -191,7 +198,7 @@ export const plainRoom = (why: string | undefined): why is string =>
   workerChecking(why)
   || why === WORKER_QUEUE
   || why === WAIT_PLACE
-  || why === WAIT_SHOP
+  || !!workshopWaitKey(why)
   || !!why?.startsWith(TURN_WAIT)
   || !!why?.startsWith(RIDE_WAIT)
   || isRentWait(why)
