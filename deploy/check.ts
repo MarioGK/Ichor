@@ -25,7 +25,7 @@ export function checkEnv(env: NodeJS.ProcessEnv = process.env): Record<string, s
 export function checkParts(env: NodeJS.ProcessEnv = process.env): RunPart[] {
   const baseEnv = checkEnv(env)
   return [
-    { name: "tsc --noEmit", cmd: [process.execPath, join(root, "node_modules", "typescript", "bin", "tsc"), "--noEmit"], cwd: root, env: baseEnv },
+    { name: "tsc --noEmit", cmd: [process.execPath, join(root, "deploy", "compiler.ts"), "--noEmit"], cwd: root, env: baseEnv },
     { name: "deploy/smoke.ts", cmd: [process.execPath, join(root, "deploy", "smoke.ts")], cwd: root, env: baseEnv },
     { name: "deploy/push.ts", cmd: [process.execPath, join(root, "deploy", "push.ts")], cwd: root, env: baseEnv },
     ...testParts(),
@@ -63,7 +63,17 @@ if (import.meta.main) {
     const [types] = await runParts(parts.splice(0, 1), 1, track)
     if (!types!.ok) { console.error("Failed: tsc --noEmit"); process.exit(1) }
   }
+  // A local full run can teach the edit loop. Proof jobs never consult or populate this cache.
+  type Learn = (results: Awaited<ReturnType<typeof runParts>>) => void
+  let learning: Promise<Learn | void> | undefined
+  const uncached = (error: unknown) => console.warn("Local check results will not be cached.", error)
+  if (!process.env.ICHOR_PROOF) {
+    // Snapshot before starting. Parse uncached files alongside the checks.
+    try { learning = (await import("./affected-ledger.ts")).watchPasses(root, parts).catch(uncached) }
+    catch (error) { uncached(error) }
+  }
   let results = await runParts(parts, jobs, track)
+  try { const learn = await learning; if (learn) learn(results) } catch (error) { uncached(error) }
 
   // Beside many other agents a test can fail only because the server was full. A few failures get one more try, alone and one after the other.
   // In Ichor's own check after going live nearly all do: only what fails twice counts.

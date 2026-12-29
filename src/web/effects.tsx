@@ -445,20 +445,7 @@ if (typeof document !== "undefined") {
   const first = onHello(() => { first(); setTimeout(() => { if (prefs().strength !== "none") void loadStage() }, 4000) })
 }
 
-// Read-only diagnostic helper on window for automated verification (no listeners or resources held).
-declare global {
-  interface Window {
-    __ichorEffects?: {
-      readonly stageReady: boolean
-      status: Stage["engineStatus"]
-      renderOffline: typeof renderOfflineSound
-      renderOfflineMove: typeof renderOfflineMoveSound
-      feelStats: typeof feelStats
-      met: typeof met
-      resetStats: () => void
-    }
-  }
-}
+// Read-only diagnostic helper on window for automated verification (no listeners or resources held; Window type in effects-window.d.ts).
 if (typeof window !== "undefined") {
   window.__ichorEffects = {
     get stageReady() { return !!stage },

@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process"
 import { accessSync, constants, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, join, resolve } from "node:path"
+import { admitted, runShipCommand } from "./compiler.ts"
 
 class Blocked extends Error {}
 
@@ -45,6 +46,10 @@ function requireCoverage(dir: string, info: string) {
 }
 
 export async function checkedCommit(): Promise<string> {
+  return admitted(process.cwd(), verifyCommit)
+}
+
+async function verifyCommit(runningLock: string): Promise<string> {
   let sha: string | undefined
   for (let attempt = 1; ; attempt++) {
     let command = "bun x tsc --noEmit", exit: number | string = "unavailable"
@@ -53,7 +58,7 @@ export async function checkedCommit(): Promise<string> {
       sha ??= head()
       requireClean(sha)
       command = "bun run starts"
-      const starts = spawnSync("bun", ["run", "starts"], { encoding: "utf8", timeout: 180_000, maxBuffer: 16 << 20 })
+      const starts = spawnSync(process.execPath, ["run", "starts"], { encoding: "utf8", timeout: 180_000, maxBuffer: 16 << 20 })
       exit = starts.status ?? "unavailable"
       stdout = starts.stdout ?? ""
       stderr = starts.stderr ?? ""
@@ -72,8 +77,10 @@ export async function checkedCommit(): Promise<string> {
         const args = ["x", "tsc", "--noEmit", "--project", "tsconfig.json", "--noCheck", "false",
           "--incremental", "--tsBuildInfoFile", info, "--outDir", join(dir, basename(dir)), "--pretty", "false"]
         command = ["bun", ...args].join(" ")
-        const result = spawnSync("bun", args, {
-          encoding: "utf8", timeout: 180_000, killSignal: "SIGKILL", maxBuffer: 16 << 20,
+        const result = await runShipCommand(process.cwd(), args, {
+          runningLock,
+          timeoutMs: 300_000,
+          maxBuffer: 16 << 20,
         })
         exit = result.status ?? "unavailable"
         stdout = result.stdout ?? ""

@@ -36,28 +36,6 @@ import {
 } from "../src/web/game/kit.tsx"
 import { ALL_TONES, BASE_NOW, longWordQuest, makeStressQuests, sampleGods, sampleQuests } from "./gallery-data.ts"
 
-declare global {
-  interface Window {
-    __kitGallery?: {
-      prefs: typeof prefs
-      savePrefs: typeof savePrefs
-      feel: typeof feel
-      triggerMoment: typeof triggerMoment
-      sampleMoment: typeof sampleMoment
-      audioState: typeof audioState
-      engineStatus: typeof engineStatus
-      feelStats: typeof feelStats
-      resetStats: () => void
-      renderOfflineSound: typeof renderOfflineSound
-      renderOfflineMoveSound: typeof renderOfflineMoveSound
-      setTab: (id: string) => void
-      setTheme: (t: "dark" | "light") => void
-      setRealN: (n: number) => void
-      realLoaded: () => boolean
-    }
-  }
-}
-
 const SECTION_TABS = [
   { id: "hud", label: "Glance", tone: "you" as const, count: 2 },
   { id: "real", label: "Real 11·18·31", tone: "run" as const, count: 3 },
