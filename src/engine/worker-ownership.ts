@@ -153,7 +153,8 @@ async function turn(server: Server, d: t3.ThreadShown, expected: number, require
       typeof id !== "string" || !id.endsWith(`:ordinal:${expected}`) || ((active || !!d.messages?.length) && last !== id) ||
       (active ? th.settled : th.activeRunId !== null || th.status === "idle") ||
       th.pendingApprovalCount) return
-  if (checkQuiet({ ...th, settled: false, status: active ? "completed" : th.status },
+  // Only the verified turn above is the target of this inspection. Every other source of work still blocks a stop.
+  if (checkQuiet({ ...th, settled: false, activeRunId: null, status: active ? "completed" : th.status },
     { now: Date.now(), minAgeMs: -Infinity, minUpdatedMs: -Infinity, checkSnoozed: true }).ok) return id
 }
 

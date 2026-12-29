@@ -53,11 +53,15 @@ byAgent.run = async (_, script, env, input) => {
     if (fault === "resumed" && row.threadId === "old") row.runCount++
     shows++
     if (fault === "changed" && shows > 1) row.activeRunId = turn("replacement")
+    if (fault === "mismatched active ID") row.activeRunId = turn("another-thread")
     if (fault === "queued" || (fault === "late queue" && terminal)) row.runCount++
     if (fault === "no active") row.activeRunId = null
     const runId = row.runCount > 1 || fault === "wrong terminal" ? row.threadId + ":ordinal:2" :
       row.activeRunId ?? turn(row.threadId)
     const messages = [{ role: "user", text: "work", runId }]
+    if (fault === "other turn") messages[0]!.runId = turn("another-thread")
+    if (fault === "stale latest") return reply(JSON.stringify({ thread: { ...row, latestRunId: turn("earlier") }, messages }))
+    if (fault === "background") return reply(JSON.stringify({ thread: { ...row, pendingBackgroundTasks: [{}] }, messages }))
     if (fault === "missing active ID") return reply(JSON.stringify({ thread: { ...row, activeRunId: undefined },
       latestRun: { runId, status: row.status }, messages }))
     if (fault === "STOP") return reply(JSON.stringify({ thread: { ...row, queuedMessages: ["STOP"] }, messages }))
@@ -199,13 +203,19 @@ try {
     token: "claim", why: "Provider retry", thread: current.thread, started: current.started } }
   save("task", claim)
   const stalled = () => reconcileWriter(p, one, claim, "recover-stalled")
-  for (fault of ["queued", "STOP", "missing active ID", "stale", "pending", "no active", "changed", "progress", "wrong signal", "resuming", "backup", "new writer"]) {
+  for (fault of ["queued", "STOP", "missing active ID", "mismatched active ID", "other turn", "stale latest", "background",
+    "stale", "pending", "no active", "changed", "progress", "wrong signal", "resuming", "backup", "new writer"]) {
     shows = 0
     const check = await stalled()
     assert.equal(check.state, "blocked", fault)
     if (fault === "queued") assert.equal(check.evidence[0]?.runId, turn("current"))
     assert.equal(interrupts, before, fault)
   }
+  const { checkQuiet } = await import("../../src/threads.ts")
+  const quiet = checkQuiet({ ...thread(current), status: "completed" },
+    { now: Date.now(), minAgeMs: 0, minUpdatedMs: 0, checkSnoozed: true })
+  assert.ok(!quiet.ok && /active/.test(quiet.why), "cleanup must never ignore an active run ID")
+  console.log("Missing, conflicting and stale active writer evidence blocked every stop. Cleanup retained the active thread.")
   fault = ""
   const stolen = await reconcileWriter(p, one, claim, "recover-stalled", async () => { save("task", t) })
   assert.equal(stolen.state, "blocked")
