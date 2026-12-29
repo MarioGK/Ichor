@@ -72,14 +72,11 @@ try {
         titleOf, backTo: "w/lantern/history", backLabel: "Back to History", backShort: "History",
         now: NOW, connected: true, tell: () => true, target: "asked", guest,
       }))
-      // Active Details renders both layouts in SSR. CSS shows one at a time.
       if (q.state === "working") {
         const asked = /<section\b[^>]*data-target="asked"[^>]*>[\s\S]*?<\/section>/g
         const sections = [...details.matchAll(asked)]
-        assert.equal(sections.length, 2, context + " desktop and mobile Details")
-        for (const [i, section] of sections.entries()) {
-          checkList(section[0], want, context + (i === 0 ? " desktop Details" : " mobile Details"))
-        }
+        assert.equal(sections.length, 1, context + " one Details section at every width")
+        checkList(sections[0]![0], want, context + " Details")
         checkList(details.replace(asked, ""), [], context + " outside Details")
       } else checkList(details, want, context + " Details")
       const expanded = html.match(new RegExp('<tr[^>]*id="hist-detail-' + q.id + '"[^>]*>([\\s\\S]*?)</tr>'))

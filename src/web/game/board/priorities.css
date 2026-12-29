@@ -103,11 +103,16 @@
   padding: var(--space-2);
 }
 
+.gb-priority-quest-row .gk-btn-label {
+  display: grid;
+  gap: var(--space-1);
+  width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .gb-priority-title {
   display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-weight: 600;
   min-width: 0;
 }

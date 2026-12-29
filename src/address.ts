@@ -64,6 +64,16 @@ const split = (s: string) => {
   return { parts: path.split("/").filter(Boolean), query: at < 0 ? "" : s.slice(at) }
 }
 
+/** No partial IDs, fallback workspace names or extra fields on private plan links. */
+export function planLinkId(path?: string) {
+  return /^w\/[^/?#]+\/chat\?plan=([a-f0-9]{24})$/.exec(path ?? "")?.[1]
+}
+function withoutPlan(query: string) {
+  if (!query || !new URLSearchParams(query).has("plan")) return query
+  const rest = query.slice(1).split("&").filter(part => !new URLSearchParams(part).has("plan"))
+  return rest.length ? "?" + rest.join("&") : ""
+}
+
 function policyQuery(parts: string[], query: string) {
   if (parts.join("/") !== "routines/policies") return ""
   const id = new URLSearchParams(query).get("policy")
@@ -97,12 +107,13 @@ export function words(inner: string, projects: readonly Space[], quests: readonl
   if (!p) return
   const name = spaces(projects).get(p.id)!, tail = rest.map(x => encode(decode(x)))
   if (at === "r" && !view) return say(name, "chat")
+  if (planLinkId(path)) return say(name, "chat") + query
   if (view === "setup") return say(name, "settings", ...tail) + policyQuery(tail, query)
   if (view !== "quest" || !rest[0]) return say(name, encode(decode(view)), ...tail)
   const q = quests.find(q => q.id === decode(rest[0]!) && q.project === p.id), [, sub = "", ...more] = rest
   const quest = q ? [String(q.n)] : ["quest", encode(decode(rest[0]))]
-  if (sub === "changes" && more[0]) return say(name, ...quest, sub, encode(decode(more[0])), ...spread(more.slice(1))) + query
-  return say(name, ...quest, ...tail.slice(1)) + query
+  if (sub === "changes" && more[0]) return say(name, ...quest, sub, encode(decode(more[0])), ...spread(more.slice(1))) + withoutPlan(query)
+  return say(name, ...quest, ...tail.slice(1)) + withoutPlan(query)
 }
 
 function find(name: string, projects: readonly Space[], allowSuffix = true): Space | undefined {
@@ -118,12 +129,14 @@ export function inner(address: string, projects: readonly Space[], quests: reado
   const here = (found: boolean, ...to: string[]) => ({ to: to.filter(Boolean).join("/"), found })
   if (!first) return here(true)
   if (first === "folder") return here(true, first, parts.length > 1 ? gather(parts.slice(1)) : "")
-  if (first === "w") return fromHash(parts.join("/") + query, projects, quests)
+  if (first === "w") return fromHash(parts.join("/") + (planLinkId(address.replace(/^\//, "")) ? query : withoutPlan(query)), projects, quests)
   if (PAGES.includes(first) || first === "r") return here(true, ...parts)
   // An omitted duplicate-name suffix is safe for chat, never for picking a quest.
+  const plan = /^\/?[^/?#]+\/chat\?plan=[a-f0-9]{24}$/.test(address)
   const scopedQuest = second === "city" || second === "quest" || /^\d+(?=-|$)/.test(second)
-  const p = find(decode(first), projects, !scopedQuest), id = encodeURIComponent(p?.id ?? decode(first)), found = !!p
+  const p = find(decode(first), projects, !scopedQuest && !plan), id = encodeURIComponent(p?.id ?? decode(first)), found = !!p
   if (p) {
+    if (plan) return here(true, "w", id, "chat" + query)
     const destination = workspaceDestination(["w", id, second, ...rest].join("/"), projects, quests)
     if (destination) return here(true, destination)
   }
@@ -138,13 +151,19 @@ export function inner(address: string, projects: readonly Space[], quests: reado
   const [sub = "", ...more] = n ? rest : rest.slice(1)
   const tail = sub === "changes" && more.length > 1 ? [sub, more[0]!, gather(more.slice(1))] : [sub, ...more]
   const to = here(found && (!!q || numbered), "w", id, "quest", q ? encodeURIComponent(q.id) : n ?? rest[0]!, ...tail)
-  return { ...to, to: to.to + query }
+  return { ...to, to: to.to + withoutPlan(query) }
 }
 
 function fromHash(path: string, projects: readonly Space[], quests: readonly Numbered[]) {
   const to = workspaceDestination(path, projects, quests) ?? path
   const ref = /^w\/([^/?]+)/.exec(path)?.[1]
-  return { to, found: !ref || projects.some(p => p.id === decode(ref)) }
+  const found = !ref || projects.some(p => p.id === decode(ref))
+  const at = to.indexOf("?")
+  if (at >= 0 && !(found && planLinkId(to))) {
+    const path = to.slice(0, at)
+    return { to: path + (/^w\/[^/]+\/chat$/.test(path) ? "" : withoutPlan(to.slice(at))), found }
+  }
+  return { to, found }
 }
 
 /** Any address of Ichor, new or old, as an inner one: "/lantern/chat", "/#w/ID/chat", "#menu". */

@@ -326,7 +326,7 @@ export const entries: Entry[] = [
     sources: [order("leader", field), ...(i === 0 ? [order("leader")] : [])],
   })),
   action({ key: "brainstorm.resume", title: "Continue your plan", scope: "personal", audience: "member", read: true,
-    description: "Open your latest unanswered plan in All Gods. If the shortcut is missing, check Saved plans. Opening a plan never starts quests.",
+    description: "Open your unfinished plans from All Gods, the Gods menu or a participating chat. Saved plans also shows started work. Only Start launches quests.",
     sources: [order("brainstorm", "resume"), control("plan.resume")], link: "#" }),
   action({ key: "brainstorm.template", title: "Use a quest as a template", scope: "personal", audience: "member",
     description: "Copy an eligible delivered quest’s shared brief and checks into a private Plan first draft. Opening it never starts work.",

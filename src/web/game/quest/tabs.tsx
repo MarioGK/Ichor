@@ -1,4 +1,4 @@
-/** Owner-only non-Quest tabs (Agents, Changes, Proof) and shared tab bar / sub-header chrome. */
+/** Shared quest navigation and the Agents, Changes and Proof panels. */
 import type { KeyboardEvent, ReactNode, RefObject } from "react"
 import type { AgentRun, Leader, Project, Quest, Task } from "../../../types.ts"
 import { AgentList } from "../../agent.tsx"
@@ -14,6 +14,7 @@ import { JudgeFight, otherShots, ProofEntry, ProofShots, shouldShowJudgeFight, t
 import { Button, Glyph, KeysHelp, Plate, Tag, TipAnnouncer, ToastStack } from "../kit.tsx"
 import { TaskEvidence, taskEvidence } from "../task-evidence.tsx"
 import { QuestDetails } from "../quest-summary.tsx"
+import { QuestWatchButton, type QuestWatchController } from "./watch.tsx"
 import { ProofOverview } from "./proof-overview.tsx"
 import type { Tone } from "../types.ts"
 import { deliveryLabel } from "../delivery.ts"
@@ -72,41 +73,54 @@ export function QuestTabsBar({
   )
 }
 
-export function QuestSubHeader({
+export function QuestHeader({
+  tabsBar,
   q,
   project,
   scopeName,
   backLabel,
   backShort,
   effectiveTone,
-  isLive,
   glanceState,
+  watch,
+  onOpenChat,
   onBack,
 }: {
+  tabsBar: ReactNode
   q: Quest
   project?: Project
   scopeName: string
   backLabel: string
   backShort: string
   effectiveTone: Tone
-  isLive: boolean
-  glanceState: string
+  glanceState?: string
+  watch?: QuestWatchController
+  onOpenChat?: () => void
   onBack: () => void
 }) {
+  const status = q.state === "delivered" ? deliveryLabel(q, project?.live) : glanceState && angelWords(glanceState)
   return (
-    <header className="gq-live-nav">
+    <header className="gq-live-nav gq-head-bar">
       <Button kind="quiet" size="sm" icon={<Glyph name="back" size={15} />} aria-label={backLabel} onClick={onBack}>
         {backShort}
       </Button>
       <span className="gq-crumb">
         {project && <WorkspaceLogo projectId={project.id} logoId={project.logo?.show?.id} size={18} />}
-        <span className="gq-crumb-text">
-          {scopeName}{scopeName ? " · " : ""}#{q.n}
-        </span>
+        {scopeName && <span className="gq-crumb-text">{scopeName}</span>}
+        <span className="gq-crumb-num gk-num">#{q.n}</span>
       </span>
-      <Tag tone={effectiveTone} size="sm" shape={effectiveTone === "bad" ? "repair" : effectiveTone === "you" ? "bolt" : "dot"}>
-        {isLive ? deliveryLabel(q, project?.live) : angelWords(glanceState)}
-      </Tag>
+      {tabsBar}
+      {status && (
+        <Tag tone={effectiveTone} size="sm" shape={effectiveTone === "bad" ? "repair" : effectiveTone === "you" ? "bolt" : "dot"}>
+          {status}
+        </Tag>
+      )}
+      {watch && <QuestWatchButton watch={watch} />}
+      {onOpenChat && (
+        <Button kind="quiet" size="sm" className="gq-chat-entry-btn" icon={<Glyph name="chat" size={14} />} onClick={onOpenChat}>
+          Chat
+        </Button>
+      )}
     </header>
   )
 }
@@ -117,8 +131,7 @@ export function QuestNonQuestTab({
   panelId,
   activeTabId,
   activeTab,
-  tabsBar,
-  subHeader,
+  header,
   q,
   qBase,
   here,
@@ -161,8 +174,7 @@ export function QuestNonQuestTab({
   panelId: string
   activeTabId: string
   activeTab: Exclude<QuestTab, "quest">
-  tabsBar: ReactNode
-  subHeader: ReactNode
+  header: ReactNode
   q: Quest
   qBase: string
   here: PlaceScope
@@ -217,7 +229,7 @@ export function QuestNonQuestTab({
       data-state={q.state}
       data-tab={activeTab}
     >
-      {tabsBar}
+      {header}
       <div className="gq-scroll">
         <div
           id={panelId}
@@ -226,8 +238,6 @@ export function QuestNonQuestTab({
           className="gq-shell"
           data-wide={activeTab === "changes" || undefined}
         >
-          {subHeader}
-
           {locked && (
             <Plate tone="wait" cut="sm" className="gq-archived" role="status">
               <p>This workspace is archived. Nothing runs.</p>

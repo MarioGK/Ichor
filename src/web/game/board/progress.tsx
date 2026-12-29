@@ -346,7 +346,7 @@ export function WorkspaceProgress({
               {growth.specialties.map(s => (
                 <li key={s.id} className="gb-progress-chip">
                   <span>{s.name}</span>
-                  <small className="gk-num">{s.delivered} live</small>
+                  <small className="gk-num">{s.delivered} delivered</small>
                 </li>
               ))}
             </ul>

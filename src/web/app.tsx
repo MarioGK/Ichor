@@ -44,6 +44,8 @@ if (typeof FontFace !== "undefined") {
 const lastViews = new Map<string, string>()
 // Remember non-workspace return origins (Inbox, Agents, All Gods) per quest so Back returns to the exact origin.
 const questOrigin = new Map<string, { account?: string; from: string }>()
+// Remember the previous route when opening Agents overview so Back and Escape return there.
+let agentsOrigin: { account?: string; from: string } | undefined
 // Remember the previous hash when opening an agent page or God's turn so Back returns to the exact origin.
 const backOrigin = new Map<string, string>()
 
@@ -79,8 +81,15 @@ const World = later(async () => (await import("./game/world.tsx")).World, "div")
 function labelForBack(to: string, quests: readonly Quest[]): string {
   const clean = to.startsWith("#") ? to.slice(1) : to
   if (!clean) return "Back to All Gods"
+  if (clean === "menu") return "Back to the menu"
   if (clean === "inbox" || clean.startsWith("inbox/")) return "Back to Inbox"
   if (clean === "menu/agents") return "Back to Agents"
+  if (clean === "servers") return "Back to Servers"
+  if (clean === "quota") return "Back to Quota"
+  if (clean === "settings" || clean.startsWith("settings/")) return "Back to Settings"
+  if (clean === "skills") return "Back to Skills"
+  if (clean === "schedules") return "Back to Schedules"
+  if (clean === "folder" || clean.startsWith("folder/")) return "Back to God's folder"
   const p = parsePlace(clean)
   if (p?.kind === "agents") return "Back to Agents"
   if (p?.kind === "changes") return "Back to Changes"
@@ -119,6 +128,18 @@ function questBackFromOrigin(
   return undefined
 }
 
+function agentsBackFromOrigin(
+  saved: { account?: string; from: string } | undefined,
+  opts: { account?: string; guest: boolean; member: boolean; scopedInbox: boolean; projects: readonly Project[] },
+): string | undefined {
+  if (!saved || saved.account !== opts.account) return undefined
+  const origin = parseRoute(saved.from)
+  if (!origin.matched || origin.name === "agents-overview") return undefined
+  if (!canSee(origin.name, opts.guest, opts.member, opts.scopedInbox)) return undefined
+  if (origin.at === "w" && !opts.projects.some(p => p.id === origin.id)) return undefined
+  return origin.at === "home" ? "" : saved.from
+}
+
 const ContextMenu = quiet(async () => (await import("./game/context-menu.tsx")).ContextMenu)
 
 /** The word about waiting recordings: not part of the first page, and tried again when the connection is back. */
@@ -143,6 +164,8 @@ type PageContext = {
   place?: ParsedPlace
   agentBackTo: string
   agentBackLabel: string
+  agentsBackTo: string
+  agentsBackLabel: string
   godBackTo: string
   godBackLabel: string
 }
@@ -186,7 +209,9 @@ const renderAgent = ({ route, place, agentBackTo, agentBackLabel }: PageContext)
 const pageRenderers: Record<RouteName, (ctx: PageContext) => ReactNode> = {
   home: ctx => ctx.page === "world" ? <main><World /></main> : renderChatOrEmpty(ctx),
   menu: ctx => ctx.project ? <MenuOverview /> : renderChatOrEmpty(ctx),
-  "agents-overview": ctx => ctx.owner ? <main><AgentsOverview /></main> : renderChatOrEmpty(ctx),
+  "agents-overview": ctx => ctx.owner
+    ? <main><AgentsOverview onBack={() => go(ctx.agentsBackTo)} backLabel={ctx.agentsBackLabel} /></main>
+    : renderChatOrEmpty(ctx),
   "workspace-home": renderChatOrEmpty,
   "workspace-chat": renderChatOrEmpty,
   "workspace-board": renderChatOrEmpty,
@@ -306,6 +331,18 @@ function App() {
           backOrigin.set(rawHash, fromRaw)
         }
       }
+      if (route.name === "agents-overview" && canSee("agents-overview", guest, member, scopedInbox)) {
+        const fromRoute = parseRoute(fromRaw)
+        const fromQuestKey = fromRoute.at === "w" && fromRoute.id && fromRoute.view === "quest" && fromRoute.quest
+          ? `${fromRoute.id}:${fromRoute.quest}`
+          : ""
+        const returningFromAgentsQuest = fromQuestKey
+          && questOrigin.get(fromQuestKey)?.account === me?.id
+          && questOrigin.get(fromQuestKey)?.from === "menu/agents"
+        if (!returningFromAgentsQuest && fromRoute.name !== "agents-overview") {
+          agentsOrigin = { account: me?.id, from: fromRaw }
+        }
+      }
       if (questKey) {
         const fromRoute = parseRoute(fromRaw)
         const sameQuest = fromRoute.at === "w" && fromRoute.id === route.id && fromRoute.view === "quest" && fromRoute.quest === route.quest
@@ -326,6 +363,13 @@ function App() {
   const effectiveBackTo = questOriginBack?.backTo ?? backTo
   const effectiveBackLabel = questOriginBack?.backLabel ?? backLabel
   const effectiveBackShort = questOriginBack?.backShort ?? backShort
+
+  const agentsRouteOpen = seen && activeRoute === "agents-overview"
+  if (agentsOrigin && agentsOrigin.account !== me?.id) agentsOrigin = undefined
+  const agentsBackTo = agentsRouteOpen
+    ? (agentsBackFromOrigin(agentsOrigin, { account: me?.id, guest, member, scopedInbox, projects }) ?? "")
+    : ""
+  const agentsBackLabel = useLiveStore(s => agentsRouteOpen ? labelForBack(agentsBackTo, s.quest) : "Back to All Gods")
 
   const agentDefaultBack = place?.kind === "agent"
     ? agentsHref(place.scope, place.questId).slice(1)
@@ -411,6 +455,7 @@ function App() {
       } else if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("dialog[open]") && !(e.target as Element | null)?.closest?.("input, textarea, select")) {
         if (agentOpen) go(agentBackTo)
         else if (godRouteOpen) go(godBackTo)
+        else if (agentsRouteOpen) go(agentsBackTo)
         else if (questOpen && place && (place.kind === "agents" || place.kind === "changes" || place.kind === "proof")) {
           go(questHref(place.scope, place.questId).slice(1))
         } else if (questOpen && route.id && route.quest && (route.target === "chat" || route.target?.startsWith("chat/"))) {
@@ -424,7 +469,7 @@ function App() {
     }
     addEventListener("keydown", keys)
     return () => removeEventListener("keydown", keys)
-  }, [route, questOpen, agentOpen, godRouteOpen, place, effectiveBackTo, agentBackTo, godBackTo])
+  }, [route, questOpen, agentOpen, godRouteOpen, agentsRouteOpen, place, effectiveBackTo, agentBackTo, godBackTo, agentsBackTo])
 
   useEffect(() => { if (seen) return loadRest([chatPage, boardPage, QuestPage, InboxPage, Servers, HistoryPage, SettingsPage, FolderPage, SchedulesPage]) }, [seen])
   useEffect(() => { if (seen) scheduleMediaPrefetch() }, [seen])
@@ -434,7 +479,7 @@ function App() {
   const mainContent = waitingNew ? <main className="center"><div className="hello"><img src={mark} alt="" width={88} height={88} /><p role="status">Opening your new workspace…</p></div></main>
     : missing ? <main className="center"><NotFound kind="workspace" onSearch={openSearch} /></main>
     : redirectingNoteToQuest ? null
-    : pageRenderers[activeRoute]({ projects, route: viewRoute, guest, owner, project, id, page, view, backTo: effectiveBackTo, backLabel: effectiveBackLabel, backShort: effectiveBackShort, place, agentBackTo, agentBackLabel, godBackTo, godBackLabel })
+    : pageRenderers[activeRoute]({ projects, route: viewRoute, guest, owner, project, id, page, view, backTo: effectiveBackTo, backLabel: effectiveBackLabel, backShort: effectiveBackShort, place, agentBackTo, agentBackLabel, agentsBackTo, agentsBackLabel, godBackTo, godBackLabel })
 
   return <>
   <NoticesHost />

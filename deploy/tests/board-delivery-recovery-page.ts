@@ -50,8 +50,29 @@ async function exercise(page: Page, width: number) {
   }
   const checkState = async (stage: string) => {
     assert.deepEqual(snapshot(), original, stage + " changed attempts, approval or history")
-    const orders = live.orders.map(o => [o.order, o.what])
-    assert.deepEqual(orders.filter(([name]) => !["look", "older", "feast", "typing"].includes(String(name))), [], stage)
+    // Opening the quest reads the current viewer's watch. A watch toggle,
+    // deadline change or even a read of the same-numbered twin is a failure.
+    const orders = live.orders.map(packet => {
+      const { order, ack, ...body } = packet
+      // Desktop also opens chat, which subscribes to this workspace's history.
+      if (packet.admin) {
+        const { requestId } = packet.admin as { requestId?: string }
+        assert.ok(requestId && typeof requestId === "string")
+        assert.deepEqual(packet, { admin: { kind: "history", project: target.project, requestId } }, stage)
+        return ["admin.history", target.project]
+      }
+      // The menu reads unfinished plans. Starting or editing one is a write.
+      if (order === "brainstorm") {
+        assert.ok(typeof ack === "string" && ack.length > 0, stage + " missing plan acknowledgement")
+        assert.deepEqual(body, { action: "resume", include: "unfinished", ticket: ack }, stage + " unexpected plan action")
+        return ["brainstorm", "resume"]
+      }
+      if (order === "quest.watch") {
+        assert.deepEqual(body, { id: target.id }, stage + " changed watch settings or selected a different quest")
+        assert.ok(typeof ack === "string" && ack.length > 0, stage + " missing watch acknowledgement id")
+      } else assert.ok(["look", "older", "feast", "typing"].includes(String(order)), stage + " sent " + String(order))
+      return [order, packet.what]
+    })
     assert.ok(await page.eval(`Object.values(localStorage).some(value => value.includes(${JSON.stringify(draft)}))`), stage + " lost draft")
     console.log({ width, stage, orders, recoveryMutations: 0, tries: target.tries, approval: pending.state, events: target.events?.length, draft: "preserved" })
   }

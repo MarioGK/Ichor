@@ -38,7 +38,8 @@ export function useBoardKeys({
     if (!target) return
     setSelectedId(target.id)
     feel("switch", { silent: true })
-    document.querySelector<HTMLElement>(`[data-quest="${CSS.escape(target.id)}"]`)?.scrollIntoView({
+    // Chat and the collapsed Lv panel can each contain the same quest.
+    document.querySelector<HTMLElement>(`.gb-deck [data-quest="${CSS.escape(target.id)}"]`)?.scrollIntoView({
       block: "nearest",
       behavior: reducedMotion() ? "auto" : "smooth",
     })
@@ -51,8 +52,9 @@ export function useBoardKeys({
       key: "Enter",
       label: "Open selected quest",
       group: "Board",
-      run: () => {
+      run: e => {
         if (!owner || !selectedId) return false
+        if (e.defaultPrevented || (e.target instanceof Element && e.target.closest("button, a, summary, [role=button], [role=tab]"))) return false
         const q = navigableQuests.find(x => x.id === selectedId)
         if (!q) return false
         feel("open")

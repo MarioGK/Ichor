@@ -64,9 +64,15 @@ Look for added work, revised or dropped requirements and changes to each quest�
 
 ## Start or return later
 
-**Save for later** closes the planner. In **All Gods**, look beside a participating God for **Continue your plan**. It shows the latest unanswered question from your most recently updated draft awaiting a reply in that workspace. Tap the link to reopen that exact conversation with your earlier decisions. The server saves sent turns. An unsent reply stays with your account in the same browser on the same device.
+**Save for later** closes the planner. Look for **Continue plan** in the [Gods menu or a participating chat](../../src/web/game/plan-shortcuts.tsx). It shows your most recently updated unfinished plan and its status. Tap the number beside it for **Your plans**, with the newest first. The menu lists all your workspaces. Chat lists only plans that include that workspace. Choose **New** to plan a separate wish.
 
-For another draft, a plan ready for review or recovery when the shortcut is missing, open **Plan first** in a participating workspace or **Grand God** as the global owner, then choose **Saved plans**. If the God is unavailable, use **Try again** or send another reply. Losing membership [hides the draft](access.md#private-plans). Restore archived workspaces or update the selection before continuing.
+In [All Gods](../../src/web/game/world.tsx), **Your plans** also includes drafts waiting for the God, interrupted turns and plans ready for review. **Continue your plan** beside a God opens the latest unanswered question in that workspace. Use **Plan first → Saved plans** to see started work or recover a saved wish.
+
+A [private chat link](../../src/address.ts) opens the same draft after reload or Forward. Back returns to where you came from. If the global owner removes the linked workspace from the plan, the link follows the new selection once Ichor saves it. Ichor checks your account and access to every project before reopening the conversation. The server saves sent turns. Your unsent reply stays with your account in this browser on this device, separate from your chat text and any new wish.
+
+Scroll through the [private conversation](../../src/web/game/brainstorm.tsx) for your earlier replies, files and the God’s questions. Open **Conversation** for details, sources and previous reviews. **Latest** brings you back to the current turn. When **Edit recommended answer** appears, the global owner can tap it or press Ctrl/Cmd + Shift + Period in the reply field to [insert an editable suggestion](../../src/web/game/brainstorm-chat.tsx). Read it and choose **Reply** to send.
+
+If the God is unavailable, use **Try again** or send another reply. Losing [access](access.md#private-plans) hides the plan. Restore archived workspaces or regain membership before continuing. If the plan changed in another tab, reopen the latest version and check your unsent words against the new question.
 
 Only the draft author can press **Start**. Send or clear outstanding edits first. Start approves only the revision you reviewed. Check each outcome’s scope and proof in its brief. Ordinary chat grouping never rearranges a reviewed plan or changes existing quests. If another tab updates the plan, the [server rejects the outdated Start](../../src/planning.ts) without launching quests. Tap **Refresh draft** or reopen the plan in the same browser on this device. Refreshing keeps your unsent reply and attachments. Read the latest changes and the full plan before starting again.
 
@@ -78,6 +84,7 @@ Open the saved plan again to see the delivery count, current status and short re
 
 - The [SDK template check](../../deploy/tests/quest-template-page.ts) covers editing and recovering a copy, keeping existing drafts and opening another copy without starting work.
 - [Directory checks](../../deploy/tests/gods-directory.ts) cover access to Grand God.
+- [Private list](../../deploy/tests/plan-find.ts) covers ownership, released work and recoverable drafts. [Link validation](../../deploy/tests/plan-address.ts) and [menu and chat checks](../../deploy/tests/plan-links-page.ts) cover Back, Forward, reload, disconnect and unsent drafts. [Conversation checks](../../deploy/tests/plan-chat-page.ts) cover suggestions, uploads and stale questions.
 - [Private return](../../deploy/tests/plan-resume-page.ts) checks the question, resumed conversation and unsent reply when switching accounts on one device.
 - [Phone and desktop](../../deploy/tests/planning-page.ts) exercise both entry points, a saved wish with no model available, reload and a three-quest launch across two workspaces.
 - In the [planning page fixture](../../deploy/tests/planning-page.ts), check that [PlanQuestion](../../src/web/game/brainstorm-parts.tsx) shows the question and supplied trade-off without scrolling at 360, 390 and 1440 px, even with a long explanation. Type a reply, expand and collapse **Reasoning** and **Sources**, and check that the text stays unsent and intact. Repeat with an older draft and check the consequences under each choice.

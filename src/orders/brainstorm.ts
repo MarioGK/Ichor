@@ -1,3 +1,4 @@
+import { literal } from "valibot"
 import type { Orders } from "../orders.ts"
 import { id, list, msgId, opt, parse, text, vInt, vOne } from "../asked.ts"
 import type { PlanRequest } from "../plan-draft.ts"
@@ -6,9 +7,10 @@ import { questTemplate } from "../quest-template.ts"
 
 function request(x: Record<string, unknown>): PlanRequest {
   const action = parse(vOne(["resume", "list", "get", "send", "reviewed", "start", "retry"]), x.action)
-  if (action === "list" || action === "resume") return { action }
+  if (action === "list") return { action }
+  if (action === "resume") return x.include === undefined ? { action } : { action, include: parse(literal("unfinished"), x.include) }
   const key = msgId(x.id)
-  if (action === "get") return { action, id: key }
+  if (action === "get") return { action, id: key, project: opt(x.project, id) }
   const version = parse(vInt(0, Number.MAX_SAFE_INTEGER), x.version)
   if (action === "start") return { action, id: key, version, scopeKey: id(x.scopeKey) }
   if (action !== "send") return { action, id: key, version }

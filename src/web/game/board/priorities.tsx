@@ -14,6 +14,7 @@ import { etaModel, questGlance } from "../glance.ts"
 import { Button, Empty, Meter, Plate, SigilFrame, useSlowClock } from "../kit.tsx"
 import type { QuestGlance } from "../types.ts"
 import { angelWords } from "./art.tsx"
+import { boardState } from "./model.ts"
 import css from "./priorities.css" with { type: "text" }
 
 export type PriorityQuestEntry = {
@@ -119,7 +120,7 @@ export function importantQuests(
       archived: !!project.archived,
       guest: false,
     })
-    const baseState = hasQuestion ? "Question" : angelWords(glance.state)
+    const baseState = hasQuestion ? "Question" : boardState(q, glance.state, project.live)
     const statusText = !project.archived && !needsDecision && questEta?.short
       ? `${baseState} · ${questEta.short}`
       : baseState
@@ -240,9 +241,9 @@ export function WorkspacePrioritiesView({
       <section className="gb-priority-quests" aria-label="Important quests">
         <header>
           <h2><Icon name="quests" />Important quests</h2>
-          <Button size="sm" aria-label="Open all quests" feelKind="open" onClick={() => go(`w/${project.id}/board`)}>
+          {!collapsible && <Button size="sm" aria-label="Open all quests" feelKind="open" onClick={() => go(`w/${project.id}/board`)}>
             All <Icon name="next" size={14} />
-          </Button>
+          </Button>}
         </header>
         {items.length === 0 ? (
           <Empty title="No open quests" text={project.archived ? undefined : "Ask God in chat to start one."} />
@@ -284,14 +285,14 @@ export function WorkspacePrioritiesView({
   const summaryBits = [
     canSeePrivate && openTodoCount > 0 ? `${openTodoCount} to-do` : "",
     items.length > 0 ? `${items.length} important` : "",
-  ].filter(Boolean).join(" · ") || "Priorities"
+  ].filter(Boolean).join(" · ")
 
   return (
     <details className="gb-priority-disclosure" open={defaultOpen || undefined}>
       <summary>
         <Icon name="queue" size={16} />
         <span>Priorities</span>
-        <small>{summaryBits}</small>
+        {summaryBits && <small>{summaryBits}</small>}
         <Icon name="down" size={14} />
       </summary>
       {body}

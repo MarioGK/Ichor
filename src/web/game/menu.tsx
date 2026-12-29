@@ -1,31 +1,23 @@
+/** Desktop rail, workspace switcher and phone navigation. */
 import { hasInbox, inboxNeeds } from "../decisions.ts"
-/**
- * Menu at the side (desktop & phone #menu) and truthful bottom bar on the phone.
- * Drop-in replacement for src/web/rail.tsx and app.tsx's phone tabbar.
- *
- * Round 2 discipline:
- * - Entries stay calmly on the dark ground (no gold plates on rows).
- * - Gold is ONLY the small waiting count badge.
- * - Footer: Servers, Quota, Agents (owner only), Settings.
- * - The owner has Inbox in the fourth phone slot and Agents in the fifth. Model rules,
- *   Skills, Schedules and God’s folder live in Settings, not as menu shortcuts.
- *   Servers, Quota, Settings, and Search live in the menu without duplicating the bottom bar.
- */
 import { useCallback, useMemo, useSyncExternalStore, useTransition } from "react"
 import { godAt } from "../device.ts"
 import { menuPlainSnippet } from "./menu-snippet.ts"
+import { needsYou } from "../../needs.ts"
 import { spaceLine } from "../../status.ts"
 import type { Project, Task } from "../../types.ts"
 import { isMultiRepo } from "../../repos.ts"
 import { isOwner } from "../../rights.ts"
 import { openAdd } from "../add-state.ts"
 import dark from "../brand/wordmark.svg"
-import { agentsLabel, formatCountLine, liveCounts, needsLabel } from "../counts.ts"
+import { agentsLabel, liveCounts, needsLabel } from "../counts.ts"
 import { feel } from "../effects/feel.ts"
 import { liveSnapshot, onLive, useAllTasks, useLiveSlice, useLiveStore, type State } from "../live.ts"
 import { projectSummary, useRailOrder } from "../order.ts"
 import { go, Icon, short, WorkspaceLogo, type Route } from "../ui.tsx"
 import { Tag, useSlowClock } from "./kit.tsx"
+import { NavigationCounts } from "./navigation-counts.tsx"
+import { PlanShortcuts } from "./plan-shortcuts.tsx"
 import { multiRepoCountLabel, repoSummaryTip } from "./repo-ui.ts"
 import { SearchTrigger } from "./search-trigger.tsx"
 import "./menu.css"
@@ -34,9 +26,6 @@ import "./menu.css"
 function useHalfMinute(override?: number): number {
   return useSlowClock(override)
 }
-
-const latestMessage = (live: State, match: (m: State["message"][number]) => boolean) =>
-  live.message.reduce<State["message"][number] | undefined>((a, m) => (match(m) && (!a || m.at > a.at) ? m : a), undefined)
 
 export const snippet = (m: State["message"][number], live: Pick<State, "quest" | "project">) => menuPlainSnippet(m.text, {
   brackets: m.from === "god",
@@ -108,7 +97,7 @@ function MenuConnected(props: MenuProps) {
     server: s.server, version: s.version,
   }))
   const tasksStore = useAllTasks()
-  return <MenuView {...props} live={live} tasks={props.tasks ?? tasksStore} liveInboxBadge />
+  return <MenuView {...props} live={live} tasks={props.tasks ?? tasksStore} connected />
 }
 
 function MenuView({
@@ -118,8 +107,8 @@ function MenuView({
   tasks,
   now: propNow,
   onGo,
-  liveInboxBadge = false,
-}: Omit<MenuProps, "live" | "tasks"> & { live: MenuLiveState; tasks: Task[]; liveInboxBadge?: boolean }) {
+  connected = false,
+}: Omit<MenuProps, "live" | "tasks"> & { live: MenuLiveState; tasks: Task[]; connected?: boolean }) {
   const now = useHalfMinute(propNow)
   const [, startTransition] = useTransition()
   const rawNav = onGo ?? go
@@ -129,17 +118,15 @@ function MenuView({
   const { projects: orderedProjects, listProps } = useRailOrder(live as State, route)
 
   const allCounts = liveCounts(live as State, tasks, now)
-  const totalAsks = allCounts.all.needsYou
   const inboxCount = inboxNeeds(live.me, live.project, allCounts.all.needs).length
-  const totalRunning = allCounts.all.running
   const hasMoney = allCounts.hasMoney
   const activeAgents = allCounts.all.agentsCount
-  const worldSummary = formatCountLine(allCounts.all)
+  const busy = allCounts.all.needsYou > 0 || allCounts.all.running > 0 || allCounts.all.waiting > 0
 
   const awayServers = live.server.filter(s => s.on && s.load && !s.load.online && !s.rented).length
   const awakeServers = live.server.filter(s => s.on && s.load?.online).length
 
-  const isWorldPage = route.at === "home" && !current
+  const isWorldPage = (route.at === "home" && !current) || (route.name === "menu" && orderedProjects.length > 1)
 
   return (
     <nav className="rail mn-rail" aria-label="Ichor">
@@ -164,10 +151,11 @@ function MenuView({
       {hasInbox(live.me, live.project) && <button type="button" className="mn-foot-btn mn-inbox" data-nav="inbox" aria-current={route.at === "inbox" ? "page" : undefined}
         onClick={() => { feel("switch"); nav("inbox") }}>
         <Icon name="inbox" size={18} /><span>Inbox</span>
-        {liveInboxBadge ? <LiveInboxBadge /> : inboxCount > 0 && <span className="mn-badge mn-foot-badge" data-tone="you" aria-label={needsLabel(inboxCount)}>{inboxCount}</span>}
+        {connected ? <LiveInboxBadge /> : inboxCount > 0 && <span className="mn-badge mn-foot-badge" data-tone="you" aria-label={needsLabel(inboxCount)}>{inboxCount}</span>}
       </button>}
 
       <div className="mn-scroll" {...listProps}>
+        {connected && !guest && <PlanShortcuts route={route} />}
         {!guest && orderedProjects.length > 1 && (
           <button
             type="button"
@@ -181,31 +169,28 @@ function MenuView({
             <Icon name="home" size={18} />
             <span className="mn-world-body">
               <span>All Gods</span>
-              <span className="mn-world-sub">
-                {worldSummary || `${orderedProjects.length} Gods ready`}
-              </span>
+              <span className="gk-num">{orderedProjects.length}</span>
             </span>
-            {!owner && totalAsks > 0 ? (
-              <span className="mn-badge" data-tone="you">{totalAsks}</span>
-            ) : totalRunning > 0 ? (
-              <span className="mn-badge" data-tone="run">{totalRunning}</span>
-            ) : null}
+            <span className="mn-world-sub">
+              {busy ? <NavigationCounts counts={allCounts.all} surface="menu" /> : "All quiet"}
+            </span>
           </button>
         )}
 
         {/* GODS (urgent first, then work running, then recent; held steady while interacted with) */}
         {!guest && (
           <>
-            <div className="mn-sec-head">
+            {orderedProjects.length <= 1 && <div className="mn-sec-head">
               <h2>Gods</h2>
-              <span className="gk-num" style={{ fontSize: "var(--size-1)", color: "var(--dim)" }}>{orderedProjects.length}</span>
-            </div>
-            <ul className="mn-list" data-list="gods">
+              <span className="gk-num">{orderedProjects.length}</span>
+            </div>}
+            <ul className="mn-list" data-list="gods" aria-label="Gods">
               {orderedProjects.map((p, i) => {
                 const s = projectSummary(p, live as State)
                 const pc = allCounts.forProject(p.id)
                 const sl = spaceLine({
-                  quests: s.quests,
+                  // Role changes can arrive before the replacement quest documents.
+                  quests: owner ? s.quests : s.quests.filter(q => !needsYou(q) || pc.needs.some(n => n.quest === q.id)),
                   tasks,
                   counts: pc,
                   live: !!p.live,
@@ -218,23 +203,13 @@ function MenuView({
                 const fallback = s.lastMessage
                   ? `${s.lastMessage.from === "god" ? "God" : "You"}: ${snippet(s.lastMessage, live) || (s.lastMessage.cites?.length ? "Cited a passage" : "Attached a file")}`
                   : "No messages yet"
-                const askLine = !!sl?.ask
-                const ask = pc.needsYou
-                const runningQuests = pc.running
-                const waitingQuests = pc.waiting
-                const countSub = formatCountLine(pc)
-                const second = !askLine && runningQuests > 1 && waitingQuests > 0
-                  ? countSub
-                  : (sl?.text ?? fallback)
-                const extraCounts = ask > 0 && countSub !== second
-                  ? countSub
-                  : !askLine && runningQuests === 1 && waitingQuests > 0
-                    ? `${waitingQuests} waiting`
-                    : ""
-                const repoLabel = owner && isMultiRepo(p) ? multiRepoCountLabel(p) : ""
+                // A specific update adds context. A line made only of totals is already in the count row.
+                const totals = pc.needsYou > 0 || pc.running > 1
+                const showWaiting = !totals && pc.waiting > 0 && (pc.running > 0 || s.reading)
+                const detail = sl?.ask ? (sl.text === needsLabel(pc.needsYou) ? "" : sl.text)
+                  : totals ? "" : sl?.text ?? fallback
                 const repoTip = owner && isMultiRepo(p) ? repoSummaryTip(p) : undefined
-                const countsLine = [extraCounts, repoLabel].filter(Boolean).join(" · ")
-                const isSelected = current === p.id
+                const isSelected = current === p.id && !isWorldPage
                 const lastAt = s.lastAt || undefined
                 const shortcut = i < 9 ? i + 1 : undefined
                 return (
@@ -251,26 +226,34 @@ function MenuView({
                         nav(godAt(p.id))
                       }}
                     >
-                      <WorkspaceLogo projectId={p.id} logoId={p.logo?.show?.id} size={36} surface={isSelected ? "raise" : "ground"} />
+                      <WorkspaceLogo projectId={p.id} logoId={p.logo?.show?.id} size={32} surface={isSelected ? "raise" : "ground"} />
                       <span className="mn-row-body">
                         <span className="mn-row-top">
-                          <span className="mn-row-name">{p.name}</span>
+                          <span className="mn-row-name" title={p.name}>{p.name}</span>
                           <span className="mn-row-top-right">
                             {lastAt ? <time className="mn-row-time">{short(lastAt)}</time> : null}
                             {shortcut !== undefined && <kbd className="row-key" aria-hidden="true">{shortcut}</kbd>}
                           </span>
                         </span>
                         <span className="mn-row-bottom">
-                          <span className="mn-row-line" data-ask={askLine || undefined} title={second}>{second}</span>
-                          {ask > 0 ? (
-                            <span className="mn-badge" data-tone="you" aria-label={needsLabel(ask)}>{ask}</span>
-                          ) : runningQuests > 0 ? (
-                            <span className="mn-badge" data-tone="run" aria-label={`${runningQuests} running`}>{runningQuests}</span>
-                          ) : s.reading ? (
-                            <span className="mn-dot" role="img" aria-label="God is reading" title="God is reading" />
-                          ) : null}
+                          {totals && <span
+                            className={detail ? "mn-row-counts" : "mn-row-line"}
+                            data-counts=""
+                            data-ask={pc.needsYou > 0 || undefined}
+                          >
+                            <NavigationCounts counts={pc} surface="row" />
+                          </span>}
+                          {detail && <span className="mn-row-line" data-ask={sl?.ask || undefined} title={detail}>
+                            {s.reading && !pc.running && !pc.needsYou && <span className="mn-dot" aria-hidden="true" />}
+                            {detail}
+                          </span>}
+                          {(showWaiting || repoTip) && (
+                            <span className="mn-row-counts">
+                              {showWaiting && <span>{pc.waiting} waiting</span>}
+                              {repoTip && <span>{multiRepoCountLabel(p)}</span>}
+                            </span>
+                          )}
                         </span>
-                        {countsLine && <span className="mn-row-counts">{countsLine}</span>}
                       </span>
                     </button>
                   </li>
@@ -381,7 +364,7 @@ function MenuView({
 export const Rail = Menu
 
 // ==========================================================================
-// 2. PHONE BOTTOM BAR — Gods, God, Quests and Inbox
+// 2. PHONE BOTTOM BAR — Gods, God, Quests, Inbox and Agents
 // ==========================================================================
 
 export type PhoneBarProps = {
@@ -436,10 +419,11 @@ function PhoneBarView({
   const nav = useCallback((to: string) => startTransition(() => rawNav(to)), [rawNav, startTransition])
   const guest = live.me?.role === "guest", owner = isOwner(live.me)
   const showAgents = owner && !!onOpenAgents
+  const showInbox = !!onOpenInbox && hasInbox(live.me, live.project)
 
   const id = project?.id
   const allCounts = liveCounts(live as State, tasks)
-  const inBox = onOpenInbox ? new Set(inboxNeeds(live.me, live.project, allCounts.all.needs)) : undefined
+  const inBox = showInbox ? new Set(inboxNeeds(live.me, live.project, allCounts.all.needs)) : undefined
   const needs = guest ? [] : allCounts.all.needs.filter(n => !inBox?.has(n))
   const hereAsks = id ? needs.filter(n => n.project === id).length : 0
   const hereRunning = id ? allCounts.forProject(id).running : 0
@@ -451,7 +435,7 @@ function PhoneBarView({
     [project?.god, project?.memberGod].some(run => run && !run.ended)
 
   const base = `w/${encodeURIComponent(id ?? "")}`
-  const cols = 3 + (onOpenInbox ? 1 : 0) + (showAgents ? 1 : 0)
+  const cols = 3 + (showInbox ? 1 : 0) + (showAgents ? 1 : 0)
 
   return (
     <footer className="tabbar mn-phonebar" data-cols={cols} aria-label="Navigation">
@@ -483,7 +467,7 @@ function PhoneBarView({
       >
         <Icon name="chat" size={18} />
         <span className="mn-ptab-label">God</span>
-        {godReading && <span className="mn-ptab-dot" aria-label="God is reading" />}
+        {godReading && <span className="mn-ptab-dot" role="img" aria-label="God is reading" />}
       </button>
 
       <button
@@ -498,11 +482,11 @@ function PhoneBarView({
         {hereAsks > 0 ? (
           <span className="mn-ptab-badge" data-tone="you" aria-label={needsLabel(hereAsks)}>{hereAsks}</span>
         ) : hereRunning > 0 ? (
-          <span className="mn-ptab-dot" aria-label={`${hereRunning} running`} />
+          <span className="mn-ptab-dot" role="img" aria-label={`${hereRunning} running`} />
         ) : null}
       </button>
 
-      {onOpenInbox && (
+      {showInbox && (
         <button
           type="button"
           className="mn-ptab" data-nav="inbox"

@@ -325,7 +325,7 @@ try {
         const c = round.querySelector("[data-option-btn], .brain-row")
         const rd = [...round.querySelectorAll("details")].find(d => d.querySelector("summary")?.textContent.includes("Reasoning"))
         const sd = [...round.querySelectorAll("details")].find(d => d.querySelector("summary")?.textContent.includes("Sources"))
-        const rows = [...round.children].flatMap(el => el.matches("[data-question-options]") ? [...el.children] : [el])
+        const rows = [...round.children].flatMap(el => el.matches("[data-question-options]") ? [...el.querySelectorAll("[data-option-btn]")] : [el])
         const items = rows.map(el => el.matches(".brain-question, h3") ? "question" : el.matches(".brain-tradeoff") ? "tradeoff" : el.matches("[data-option-btn], .brain-row") ? "choice" : el.matches("details") ? (el.querySelector("summary")?.textContent.trim() || "details") : el.tagName.toLowerCase())
         return {
           scrollTop: sheet.scrollTop,

@@ -1,12 +1,4 @@
-/* ==========================================================================
-   ICHOR GAME BOARD (Round 2) — High-Density Strategy-Game Command Board
-   - Unframed quiet developer line & one-line board summary (zero gold on head)
-   - Compact unfold-in-place rows so Needs You + Running are immediately visible
-     above the fold on both 390x844 phone and 1440x900 desktop
-   - Gold strictly for what the owner must do; arterial red for running & live;
-     green strictly for proof
-   - Fewer frames, readable steps only when unfolded, GPU-only motion, 60fps
-   ========================================================================== */
+/* The workspace board can fill a page or sit in a narrow pane beside chat. */
 
 .gb-shell {
   display: flex;
@@ -55,6 +47,8 @@
 }
 
 .gb-topbar-tabs .gk-tab {
+  flex: 1 0 auto;
+  border: 0;
   padding: 0 var(--space-2);
   font-size: var(--size-2);
   gap: var(--space-1);
@@ -82,6 +76,7 @@
   container-type: inline-size;
   container-name: gb;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
   min-width: 0;
   max-width: 100%;
@@ -108,16 +103,48 @@
   overflow-wrap: anywhere;
 }
 
-/* ==========================================================================
-   1. UNFRAMED TOP COMMAND HEAD (quiet dev line + one-line summary + filter tabs)
-   ========================================================================== */
+/* Workspace shortcuts share one line. An open disclosure gets the full width. */
+.gb-workspace-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--space-1);
+  border-bottom: 1px solid var(--seam);
+}
+
+.gb-workspace-tools > details {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+}
+
+.gb-workspace-tools > details[open] {
+  flex-basis: 100%;
+  background: var(--plate);
+}
+
+/* The expanded body already includes the release policy, specialties and counts. */
+.gb-workspace-tools .gb-progress[open] .gb-progress-sum-meta { display: none }
+
+.gb-workspace-tools > details > summary {
+  padding: 0 var(--space-2);
+  gap: var(--space-1);
+  min-height: var(--tap);
+}
+
+.gb-workspace-tools .gb-history-link {
+  gap: var(--space-1);
+  border: 0;
+  background: transparent;
+}
 
 .gb-head {
-  display: grid;
-  gap: var(--space-1);
-  grid-template-columns: minmax(0, 1fr);
-  padding-bottom: var(--space-1);
-  border-bottom: 1px solid var(--seam);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  column-gap: var(--space-2);
   min-width: 0;
 }
 
@@ -142,17 +169,11 @@
   flex: 1;
 }
 
-.gb-dev-sep {
-  color: var(--seam-2);
-  padding: 0 var(--space-1);
-  user-select: none;
-}
-
 .gb-dev-item {
   display: inline-flex;
   align-items: center;
   max-width: 100%;
-  min-height: 26px;
+  min-height: var(--tap);
   padding: var(--space-hair) var(--space-1);
   border: 0;
   border-radius: var(--round);
@@ -184,13 +205,10 @@
 .gb-dev-item[data-tone="run"] { color: var(--text); }
 .gb-dev-item[data-tone="bad"] { color: var(--bad-bright); font-weight: 660; }
 
-.gb-history-link { flex: none }
-
-/* One summary line for the whole board (zero gold, zero frame) */
 .gb-summary-row {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: var(--space-1) var(--space-2);
   min-width: 0;
@@ -210,11 +228,11 @@
   align-items: center;
   gap: var(--space-1);
   min-width: 0;
-  min-height: 28px;
-  padding: var(--space-half) var(--space-2);
+  min-height: var(--tap);
+  padding: var(--space-half) var(--space-1);
   border-radius: var(--round);
-  border: 1px solid var(--bad-border);
-  background: var(--bad-soft);
+  border: 0;
+  background: transparent;
   color: var(--bad-bright);
   font: 660 var(--size-1)/1.2 var(--font-body);
   cursor: pointer;
@@ -222,37 +240,18 @@
   overflow-wrap: anywhere;
 }
 
-.gb-alert-inline:hover {
-  border-color: var(--bad-bright);
+.gb-alert-inline:hover,
+.gb-alert-inline:focus-visible {
+  background: var(--bad-soft);
 }
 
 .gb-repos-bar {
+  flex-basis: 100%;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1) var(--space-2);
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--round);
-  background: var(--plate);
-  border: 1px solid var(--seam);
-  min-width: 0;
-}
-
-.gb-repos-label {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  font-size: var(--size-1);
-  font-weight: 600;
-  color: var(--dim);
-  white-space: nowrap;
-}
-
-.gb-repos-pills {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1);
+  padding-block: var(--space-1);
   min-width: 0;
 }
 
@@ -261,7 +260,9 @@
   align-items: center;
   gap: var(--space-1);
   min-height: var(--tap);
-  padding: 0 var(--space-3);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  padding: 0 var(--space-2);
   border-radius: var(--round);
   border: 1px solid var(--seam);
   background: var(--ground);
@@ -290,6 +291,7 @@
   margin-left: auto;
   display: inline-flex;
   align-items: center;
+  gap: var(--space-1);
   min-height: var(--tap);
   padding: 0 var(--space-2);
   font-size: var(--size-2);
@@ -315,6 +317,8 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
+  max-width: 100%;
+  overflow-wrap: anywhere;
   padding: var(--space-hair) var(--space-2);
   border-radius: var(--round);
   background: var(--plate-2);
@@ -326,13 +330,12 @@
 
 /* Filter bar: compact state filter tabs + 16px search + Leader select */
 .gb-filter-bar {
+  flex-basis: 100%;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1) var(--space-2);
   min-width: 0;
-  background: var(--plate);
-  border-block: 1px solid var(--seam);
 }
 
 .gb-state-tabs {
@@ -343,6 +346,7 @@
   overflow-x: auto;
   scrollbar-width: none;
   min-width: 0;
+  border-bottom: 1px solid var(--seam);
 }
 
 .gb-state-tabs::-webkit-scrollbar { display: none; }
@@ -352,6 +356,7 @@
   flex: none;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: var(--space-1);
   min-height: var(--tap);
   padding: 0 var(--space-2);
@@ -372,16 +377,8 @@
 
 .gb-ftab[aria-pressed="true"] {
   color: var(--text);
-  background: var(--blood-soft);
+  background: var(--plate);
   border-bottom-color: var(--blood-bright);
-}
-
-.gb-ftab[data-group="you"][aria-pressed="true"] {
-  border-bottom-color: var(--gold);
-}
-
-.gb-ftab[data-group="run"][aria-pressed="true"] {
-  border-bottom-color: var(--blood);
 }
 
 .gb-ftab:focus-visible {
@@ -414,7 +411,15 @@
   color: var(--text);
 }
 
-.gb-ftab-n[data-reaction-counter-lit="arrival"] {
+.gb-state-tabs .gb-ftab-n {
+  background: transparent;
+  color: var(--text-2);
+}
+
+.gb-state-tabs .gb-ftab-n[data-tone="you"] { color: var(--gold) }
+.gb-state-tabs .gb-ftab-n[data-tone="run"] { color: var(--blood-bright) }
+
+.gb-root .gb-ftab-n[data-reaction-counter-lit="arrival"] {
   background: var(--gold);
   color: var(--gold-ink);
   box-shadow: 0 0 0 2px var(--gold);
@@ -447,7 +452,7 @@
 .gb-search {
   width: 100%;
   min-height: 44px;
-  padding: 0 var(--tap) 0 var(--space-6);
+  padding: 0 var(--space-2) 0 var(--space-6);
   border-radius: var(--round);
   border: 1px solid var(--seam);
   background: var(--plate);
@@ -455,6 +460,9 @@
   font-size: var(--size-4);
   line-height: 1.25;
 }
+
+.gb-search-wrap:has(.gb-search-clear) .gb-search { padding-right: var(--tap) }
+.gb-search::-webkit-search-cancel-button { display: none }
 
 .gb-search:focus {
   outline: none;
@@ -542,8 +550,6 @@
   justify-content: space-between;
   gap: var(--space-2);
   min-width: 0;
-  padding-bottom: var(--space-1);
-  border-bottom: 1px solid var(--seam);
 }
 
 .gb-section-title {
@@ -553,7 +559,7 @@
   align-items: center;
   gap: var(--space-1);
   margin: 0;
-  font-size: var(--size-2);
+  font-size: var(--size-3);
   font-family: var(--pixel);
   font-weight: 600;
   color: var(--text);
@@ -563,6 +569,14 @@
 .gb-section-title[data-group="run"] { color: var(--blood-bright); }
 .gb-section-title[data-group="live"] { color: var(--done-ink); }
 
+/* The tabs already show totals. Narrowing by text, Leader or repo adds result counts. */
+.gb-deck:not([data-narrowed]) .gb-section-title:is([data-group="you"], [data-group="run"], [data-group="wait"]) .gb-ftab-n,
+.gb-deck[data-filter="you"]:not([data-narrowed]) .gb-section-head:has([data-group="you"]),
+.gb-deck[data-filter="run"]:not([data-narrowed]) .gb-section-head:has([data-group="run"]),
+.gb-deck[data-filter="wait"]:not([data-narrowed]) .gb-section-head:has([data-group="wait"]) {
+  display: none;
+}
+
 .gb-section-meta {
   font-size: var(--size-1);
   color: var(--dim);
@@ -571,7 +585,7 @@
 
 .gb-rows {
   display: grid;
-  gap: var(--space-half);
+  gap: var(--space-1);
   min-width: 0;
 }
 
@@ -582,6 +596,7 @@
 .gb-row {
   position: relative;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0;
   border: 1px solid var(--seam);
   border-left: 3px solid var(--seam-2);
@@ -594,9 +609,7 @@
 }
 
 .gb-row[data-row="you"] {
-  border-color: var(--gold-border);
   border-left-color: var(--gold);
-  background: var(--gold-soft);
 }
 
 .gb-row[data-row="run"] {
@@ -642,13 +655,32 @@
 }
 
 /* Compact row top strip */
-.gb-row-top {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+.gb-row-top,
+.gb-need-open .gk-btn-label {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-1) var(--space-2);
+  gap: var(--space-1) var(--space-2);
+  padding: calc(var(--space-1) + var(--space-half)) var(--space-2);
   min-width: 0;
+}
+
+.gb-need-item .gb-need-open {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.gb-need-open .gk-btn-label {
+  width: 100%;
+  white-space: normal;
+  text-align: left;
+}
+
+.gb-need-label {
+  color: var(--gold);
+  font-size: var(--size-2);
+  font-weight: 680;
 }
 
 .gb-row-art {
@@ -688,7 +720,10 @@
 }
 
 .gb-row-main {
+  /* Let a long model choice wrap below the title before it squeezes out the text. */
+  flex: 1 1 11rem;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-half);
   width: 100%;
   min-width: 0;
@@ -699,6 +734,7 @@
   border: 0;
   background: transparent;
   color: inherit;
+  font: inherit;
   cursor: pointer;
   min-height: 44px;
   align-content: center;
@@ -726,6 +762,9 @@
   min-width: 0;
 }
 
+.gb-row-head > :is(img, svg, .icon) { color: var(--dim); flex: none }
+.gb-row-main[aria-expanded="true"] .gb-row-head > :is(img, svg, .icon) { transform: rotate(180deg) }
+
 .gb-qnum {
   font: 720 var(--size-1)/1 var(--mono);
   color: var(--dim);
@@ -743,18 +782,22 @@
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow-wrap: anywhere;
-  flex: 1 1 115px;
+  flex: 1 1 80px;
   min-width: 0;
+}
+
+.gb-row:is([data-expanded], [data-needs]) .gb-row-title {
+  display: block;
+  overflow: visible;
 }
 
 .gb-row-why {
   font-size: var(--size-2);
   line-height: 1.3;
-  color: var(--dim);
+  color: var(--text-2);
   width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .gb-row[data-first="true"] .gb-row-why,
@@ -764,11 +807,6 @@
   text-overflow: clip;
   overflow-wrap: anywhere;
   color: var(--silver);
-}
-
-.gb-row[data-row="you"] .gb-row-why {
-  color: var(--text);
-  opacity: 0.88;
 }
 
 .gb-row[data-help] .gb-row-why,
@@ -783,65 +821,68 @@
 
 /* Running party / who works with it line */
 .gb-row-party {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--space-half) var(--space-1);
   width: 100%;
-  font-size: var(--size-1);
-  line-height: 1.25;
-  color: var(--dim);
+  font-size: var(--size-2);
+  line-height: 1.3;
+  color: var(--text-2);
   min-width: 0;
 }
 
 .gb-row-party-who {
-  display: inline-flex;
-  flex: 1 1 7rem;
-  align-items: center;
-  gap: var(--space-1);
-  color: var(--text);
-  font-weight: 560;
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-}
-
-.gb-row-party-who > span:last-child {
-  min-width: 0;
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  font-weight: 500;
   white-space: normal;
   text-wrap: pretty;
   overflow-wrap: anywhere;
 }
 
+.gb-row-stage {
+  grid-column: 1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.gb-row-stage .gk-tag {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  font-size: inherit;
+}
+
 .gb-row-eta {
   color: var(--silver);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .gb-row-time {
   font-family: var(--mono);
-  color: var(--blood-bright);
+  color: var(--text-2);
   font-weight: 640;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+
+.gb-row-party :is(.gb-row-time, .gb-row-percent) { justify-self: end }
 
 .gb-row-act {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
   flex: none;
+  margin-left: auto;
+  max-width: 100%;
 }
 
-.gb-row[data-row="run"] .gb-row-act {
-  flex-direction: column;
-  align-items: flex-end;
-  gap: var(--space-half);
+.gb-row-act .gk-btn-label {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .gb-row-act .gk-tag {
@@ -860,11 +901,12 @@
 }
 
 .gb-row-recovery {
+  flex-basis: 100%;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-1);
-  padding: 0 var(--space-2) var(--space-2);
+  justify-content: space-between;
+  gap: var(--space-2);
   min-width: 0;
 }
 
@@ -872,11 +914,6 @@
   min-height: var(--tap);
   min-width: var(--tap);
   max-width: 100%;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-.gb-row-recovery-link .gk-btn-label {
   white-space: normal;
   overflow-wrap: anywhere;
 }
@@ -894,12 +931,25 @@
 /* Unfolded detail body inside a row (steps with readable words, proof, plan, actions, Details) */
 .gb-row-detail {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-2) var(--space-2);
+  padding: var(--space-2);
   border-top: 1px solid var(--seam);
   background: var(--plate-2);
   min-width: 0;
 }
+
+.gb-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  overflow-wrap: anywhere;
+  color: var(--silver);
+  font-weight: 600;
+}
+
+.gb-row-meta .gb-age { margin-left: auto }
 
 .gb-row[data-row="you"] .gb-row-detail {
   border-top-color: var(--gold-border);
@@ -1187,7 +1237,8 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  min-height: 36px;
+  min-height: var(--tap);
+  min-width: var(--tap);
   font-size: var(--size-2);
   font-weight: 640;
   color: var(--silver);
@@ -1211,7 +1262,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  min-height: 36px;
+  min-height: var(--tap);
   font-size: var(--size-1);
   font-weight: 620;
   color: var(--dim);
@@ -1252,6 +1303,16 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1);
+  overflow-wrap: anywhere;
+}
+
+.gb-details-commit a,
+.gb-chain-blocker a,
+.gb-wait-row-title a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap);
+  min-width: var(--tap);
 }
 
 .gb-commit-ext {
@@ -1395,9 +1456,7 @@
 .gb-wait-row-title span:last-child {
   flex: 1 1 110px;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .gb-wait-row-title a {
@@ -1413,9 +1472,7 @@
 .gb-wait-row-sub {
   font-size: var(--size-1);
   color: var(--dim);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .gb-wait-row-first {
@@ -1701,17 +1758,6 @@ a.gb-win-item:hover {
   }
 }
 
-@container gb (min-width: 1100px) {
-  .gb-head {
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    column-gap: var(--space-3);
-  }
-
-  .gb-repos-bar,
-  .gb-filter-bar { grid-column: 1 / -1 }
-}
-
 @container gb (min-width: 880px) {
   .gb-deck[data-split="true"] {
     grid-template-columns: minmax(0, 1.48fr) minmax(330px, 0.85fr);
@@ -1740,8 +1786,8 @@ a.gb-win-item:hover {
   }
 
   .gb-topbar-tabs .gk-tab {
-    padding: 0 var(--space-2);
-    font-size: var(--size-1);
+    padding: 0 var(--space-1);
+    font-size: var(--size-2);
     gap: var(--space-1);
     letter-spacing: -0.01em;
   }
@@ -1755,11 +1801,6 @@ a.gb-win-item:hover {
     min-width: 106px;
     max-width: 140px;
     padding: 0 var(--space-2);
-  }
-
-  .gb-open-link,
-  .gb-details summary {
-    min-height: 44px;
   }
 }
 
@@ -1791,11 +1832,16 @@ a.gb-win-item:hover {
 
 /* A narrow board beside chat needs the same tools as a phone. */
 @container gb (max-width: 680px) {
-  .gb-row-top { gap: var(--space-1); }
+  .gb-workspace-tools > details:not([open]) { flex: 1 0 auto }
+  .gb-workspace-tools > details:not([open]) > summary { justify-content: center }
+  .gb-workspace-tools > details:not([open]) .gb-progress-sum-end { margin-left: 0 }
+  .gb-workspace-tools > details:not([open]) :is(.gb-progress-sum-meta, summary > small) { display: none }
+  .gb-row-top, .gb-need-open .gk-btn-label { gap: var(--space-1) }
+  .gb-summary-line { font-size: var(--size-2) }
+  .gb-summary-row, .gb-head { column-gap: var(--space-1) }
   .gb-dev-line { align-items: center }
   .gb-dev-items { gap: 0 var(--space-2) }
   .gb-dev-items > :has([data-telem="today"], [data-telem="first"], [data-telem="median"]) { display: none }
-  .gb-history-link { min-height: 44px }
   .gb-state-tabs {
     display: grid;
     grid-template-columns: .75fr 1.2fr 1.1fr 1.05fr .9fr;
@@ -1812,12 +1858,6 @@ a.gb-win-item:hover {
     overflow-wrap: anywhere;
   }
   .gb-ftab-n { max-width: 100%; height: auto; min-height: 18px }
-}
-
-/* Everything that can be tapped is 44px high where a thumb does the tapping. */
-@media (max-width: 700px), (pointer: coarse) {
-  .gb-history-link, .gb-alert-inline, .gb-ftab { min-height: 44px; }
-  .gb-dev-item { min-height: 44px; }
 }
 
 /* A long note or name wraps instead of widening the board. */

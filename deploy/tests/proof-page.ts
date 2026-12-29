@@ -161,7 +161,7 @@ function renderCard(q: Quest, over: { owner?: boolean; full?: boolean; tasks?: T
   for (const key of ["proof_all", "proof_partial", "proof_running", "proof_failed", "proof_picture", "proof_legacy", "proof_many", "proof_long", "working_tasks", "judging", "push_ask", "going", "delivered"] as const) {
     const q = byKey[key]!
     const html = renderPage(q)
-    const heroIdx = html.indexOf(q.state === "delivered" ? 'data-live="true"' : 'class="gk-plate gq-hud')
+    const heroIdx = html.indexOf(q.state === "delivered" ? 'class="gk-plate jf-victory-hero' : 'class="gk-plate gq-hud')
     need(heroIdx > 0, `${key}: missing quest head`)
     if (q.state === "delivered") {
       need(html.includes('Parts, plan &amp; history') || html.includes('Parts &amp; history'), `${key}: delivered quest missing folded Parts & history`)
@@ -169,8 +169,8 @@ function renderCard(q: Quest, over: { owner?: boolean; full?: boolean; tasks?: T
     } else {
       const proofIdx = html.indexOf('data-target="proof"')
       const tasksIdx = html.indexOf('aria-label="Parts map"')
-      // The page holds "What was asked" twice: for wide screens up in the first column, for phones at the end.
-      const askedIdx = html.lastIndexOf('data-target="asked"')
+      const askedIdx = html.indexOf('data-target="asked"')
+      need(askedIdx === html.lastIndexOf('data-target="asked"'), `${key}: the original request must appear only once`)
       need(proofIdx > heroIdx, `${key}: ProofList must come after the quest's head`)
       need(html.includes('Parts and verification'), `${key}: active quest missing Parts and verification fold`)
       if (tasksIdx > 0) need(proofIdx < tasksIdx, `${key}: ProofList must come before the parts`)

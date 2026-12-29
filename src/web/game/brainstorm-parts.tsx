@@ -1,9 +1,11 @@
-import { useRef, useState } from "react"
+import { Fragment, memo, useRef, useState } from "react"
 import type { PlanDraft, PlanReply, PlanTurn } from "../../plan-draft.ts"
 import type { Project } from "../../types.ts"
-import { useQuests } from "../live.ts"
-import { Icon, State, go, questPath, safeLink, WorkspaceLogo } from "../ui.tsx"
+import { FileAttachment } from "../filecard.tsx"
+import { useLiveStore, useQuests } from "../live.ts"
+import { Icon, State, go, questPath, safeLink, short, WorkspaceLogo } from "../ui.tsx"
 import { Button, Field, Tag } from "./kit.tsx"
+import { PlanAuthor } from "./brainstorm-chat.tsx"
 import { QuestionContent } from "./question-content.tsx"
 import { useQuestionActionsMode } from "./question-actions.ts"
 import type { QuestionOption } from "../../question-options.ts"
@@ -187,6 +189,7 @@ export function PlanQuestion({
     <QuestionOptions
       options={options}
       multi={multi}
+      immediate={!multi}
       selected={selectedLabels}
       recommended={recommended}
       disabled={disabled}
@@ -203,10 +206,9 @@ export function PlanQuestion({
     </div>}
   </>
   const tradeoff = rich.tradeoff?.trim()
-  if (reply.phase !== "research") {
+  if (!reply.question) {
     return <>
       <div className="brain-text"><QuestionContent text={reply.text} /></div>
-      {reply.question && <div className="brain-question" role="heading" aria-level={3}><QuestionContent text={reply.question} /></div>}
       {tradeoff && <div className="brain-tradeoff"><QuestionContent text={tradeoff} /></div>}
       {optionsBlock}
       <Sources reply={reply} />
@@ -216,7 +218,7 @@ export function PlanQuestion({
   const longText = fullText.length > 240 || fullText.includes("\n")
   const hasSeparateText = !!fullText && fullText !== tradeoff
   return <>
-    {reply.question && <div className="brain-question" role="heading" aria-level={3}><QuestionContent text={reply.question} /></div>}
+    <div className="brain-question" role="heading" aria-level={3}><QuestionContent text={reply.question} /></div>
     {tradeoff && <div className="brain-tradeoff"><QuestionContent text={tradeoff} /></div>}
     {!tradeoff && hasSeparateText && !longText && <div className="brain-text"><QuestionContent text={reply.text} /></div>}
     {optionsBlock}
@@ -323,16 +325,27 @@ function HistoricalReview({ reply, turnIndex, ordinal, projects, label }: {
   </details>
 }
 
-export function AnswerHistory({ turns, projects, comparison, started, revise }: {
+function TurnFile({ id }: { id: string }) {
+  const media = useLiveStore(s => s.media.find(file => file.id === id && file.by === s.me?.id))
+  return <FileAttachment id={id} media={media} />
+}
+
+export const AnswerHistory = memo(function AnswerHistory({ turns, updated, projects, comparison, started, revise, being, grand }: {
   turns: PlanTurn[]
+  updated: number
   projects: Project[]
+  being: string
+  grand: boolean
   comparison?: PlanComparison
   started?: boolean
   revise?: (text: string) => void
 }) {
+  const [full, setFull] = useState(false)
   let seenReviews = 0
-  return <details>
-    <summary className="fold-sum"><Icon name="down" size={14} />{revise ? "Revisit choices · Conversation" : "Conversation"} ({turns.length})</summary>
+  // Earlier exchanges are already in reading order. Expand in place for the
+  // full explanations, sources and old proposals, without duplicating turns.
+  const history = <div className="brain-turns">
+    {full && <small>Last saved · {short(updated)}</small>}
     {turns.map((turn, i) => {
       const structured = isReviewReply(turn.reply)
       const ordinal = structured ? ++seenReviews : 0
@@ -342,21 +355,34 @@ export function AnswerHistory({ turns, projects, comparison, started, revise }: 
             : i === turns.length - 1 ? (started ? "Original" : "Current")
               : undefined
         : undefined
-      return <div className="brain-reading" key={i}>
-        <b>You</b><p>{turn.text}</p>
-        {!!turn.media?.length && <small>{turn.media.length} attached</small>}
-        {turn.reply && <>
-          <b>God</b>
-          <div className="brain-text"><QuestionContent text={turn.reply.text} /></div>
-          {turn.reply.question && <div className="brain-text"><QuestionContent text={turn.reply.question} /></div>}
-          {structured && <HistoricalReview reply={turn.reply} turnIndex={i} ordinal={ordinal} projects={projects} label={label} />}
-          <Sources reply={turn.reply} />
-          {revise && turn.reply.choices?.filter(c => c.label !== turns[i + 1]?.text).map(c =>
+      const current = i === turns.length - 1
+      return <Fragment key={i}>
+        <div className="brain-message" data-from="me">
+          <b className="gk-sr">You</b>
+          {turn.text && <p>{turn.text}</p>}
+          {turn.media?.map(id => <TurnFile key={id} id={id} />)}
+        </div>
+        {turn.reply && (!current || (full && structured)) && <div className="brain-message" data-from="god">
+          <PlanAuthor being={being} grand={grand} />
+          {(!current || started) && (full || !turn.reply.question) &&
+            <div className="brain-text"><QuestionContent text={turn.reply.text} /></div>}
+          {turn.reply.question && <strong><QuestionContent text={turn.reply.question} /></strong>}
+          {full && turn.reply.tradeoff && <div className="brain-text"><QuestionContent text={turn.reply.tradeoff} /></div>}
+          {full && structured && <HistoricalReview reply={turn.reply} turnIndex={i} ordinal={ordinal} projects={projects} label={label} />}
+          {full && <Sources reply={turn.reply} />}
+          {full && revise && turn.reply.choices?.filter(c => c.label !== turns[i + 1]?.text).map(c =>
             <Button key={c.label} full className="brain-row" onClick={() => revise(
               "For “" + turn.reply!.question + "” please compare my current plan with “" + c.label + "”. Keep the other decisions."
             )}><strong>Compare with {c.label}</strong><small>{c.detail}</small></Button>)}
-        </>}
-      </div>
+        </div>}
+      </Fragment>
     })}
-  </details>
-}
+  </div>
+  return <>
+    <details className="brain-history" open={full} onToggle={e => setFull(e.currentTarget.open)}>
+      <summary className="fold-sum"><Icon name="down" size={14} />{revise ? "Revisit choices · Conversation" : "Conversation"} ({turns.length})</summary>
+      {full && history}
+    </details>
+    {!full && history}
+  </>
+})

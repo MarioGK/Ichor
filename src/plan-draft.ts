@@ -44,13 +44,21 @@ export type PlanDraft = {
   scopeKey?: string
 }
 export type PlanResume = { id: string; projects: string[]; question: string; updated: number }
+/** Private directory preview. The full draft is read again before opening it. */
+export type PlanSummary = Omit<PlanResume, "question"> & {
+  title: string
+  status: "question" | "busy" | "retry" | "review" | "draft" | "starting"
+  question?: string
+}
 export type PlanResult<T extends PlanRequest> =
+  T extends { action: "resume"; include: "unfinished" } ? PlanSummary[] :
   T extends { action: "resume" } ? PlanResume[] : T extends { action: "list" } ? PlanDraft[] : PlanDraft
 
 export type PlanRequest =
-  | { action: "resume" }
+  | { action: "resume"; include: "unfinished" }
+  | { action: "resume"; include?: never }
   | { action: "list" }
-  | { action: "get"; id: string }
+  | { action: "get"; id: string; project?: string }
   | { action: "send"; id: string; version: number; projects: string[]; text: string; media?: string[] }
   | { action: "reviewed"; id: string; version: number }
   | { action: "retry"; id: string; version: number }

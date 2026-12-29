@@ -2,7 +2,7 @@
  * Unframed command header (telemetry line, summary sentence, filter tabs, search, Leader select)
  * for the forged Quest Board.
  */
-import type { ReactNode, RefObject } from "react"
+import type { RefObject } from "react"
 import { feel } from "../../effects/feel.ts"
 import { switchFeedback } from "../local-view-motion.ts"
 import { Icon } from "../../ui.tsx"
@@ -11,10 +11,8 @@ import type { BoardTelemetry, StateFilter } from "./model.ts"
 
 export function TelemetryLine({
   telemetry,
-  historyBtn,
 }: {
   telemetry: BoardTelemetry
-  historyBtn?: ReactNode
 }) {
   return (
     <div className="gb-dev-line" role="region" aria-label="Developer telemetry">
@@ -32,7 +30,6 @@ export function TelemetryLine({
           </Tip>
         ))}
       </div>
-      {historyBtn}
     </div>
   )
 }
@@ -55,49 +52,46 @@ export function BoardReposBar({
   if (repoOptions.length < 2) return null
   return (
     <div className="gb-repos-bar" role="group" aria-label={onRepoFilter ? "Filter by repository" : "Workspace repositories"}>
-      <span className="gb-repos-label">
-        <Icon name="repo" size={13} />
-        <span>Repos</span>
-      </span>
-      <div className="gb-repos-pills">
-        {onRepoFilter && (
-          <button
-            type="button"
-            className="gb-repo-pill"
-            aria-pressed={repoFilter === "all"}
-            onClick={() => {
-              feel("switch")
-              onRepoFilter("all")
-            }}
-          >
-            <span>All</span>
-          </button>
-        )}
-        {repoOptions.map(r => onRepoFilter ? (
-          <button
-            key={r.id}
-            type="button"
-            className="gb-repo-pill"
-            data-repo-filter={r.id}
-            title={`${r.name} (${r.branch})`}
-            aria-pressed={repoFilter === r.id}
-            onClick={() => {
-              feel("switch")
-              onRepoFilter(repoFilter === r.id ? "all" : r.id)
-            }}
-          >
-            <span>{r.name}</span>
-            {r.count > 0 && <span className="gb-ftab-n">{r.count}</span>}
-          </button>
-        ) : (
-          <span key={r.id} className="gb-repo-pill" data-repo-filter={r.id} title={`${r.name} (${r.branch})`}>
-            <span>{r.name}</span>
-            <span className="gb-ftab-n">{r.branch}</span>
-          </span>
-        ))}
-      </div>
+      {onRepoFilter && (
+        <button
+          type="button"
+          className="gb-repo-pill"
+          aria-pressed={repoFilter === "all"}
+          onClick={() => {
+            feel("switch")
+            onRepoFilter("all")
+          }}
+        >
+          <span>All repos</span>
+        </button>
+      )}
+      {repoOptions.map(r => onRepoFilter ? (
+        <button
+          key={r.id}
+          type="button"
+          className="gb-repo-pill"
+          data-repo-filter={r.id}
+          title={`${r.name} (${r.branch})`}
+          aria-pressed={repoFilter === r.id}
+          onClick={() => {
+            feel("switch")
+            onRepoFilter(repoFilter === r.id ? "all" : r.id)
+          }}
+        >
+          <span>{r.name}</span>
+          {r.count > 0 && <span className="gb-ftab-n">{r.count}</span>}
+        </button>
+      ) : (
+        <span key={r.id} className="gb-repo-pill" data-repo-filter={r.id} title={`${r.name} (${r.branch})`}>
+          <span>{r.name}</span>
+          <span className="gb-ftab-n">{r.branch}</span>
+        </span>
+      ))}
       {manageReposHref && (
-        <a className="gb-repos-manage" href={manageReposHref}>Manage</a>
+        <a className="gb-repos-manage" href={manageReposHref}>
+          <Icon name="repo" size={14} />
+          Manage repos
+        </a>
       )}
     </div>
   )
@@ -106,7 +100,6 @@ export function BoardReposBar({
 export function BoardCommandHead({
   owner,
   telemetry,
-  historyBtn,
   summaryLine,
   filterTabs,
   stateFilter,
@@ -116,7 +109,7 @@ export function BoardCommandHead({
   repoFilter = "all",
   repoOptions,
   manageReposHref,
-  isFiltered,
+  showReset,
   searchInputRef,
   onStateFilter,
   onQuery,
@@ -126,7 +119,6 @@ export function BoardCommandHead({
 }: {
   owner: boolean
   telemetry?: BoardTelemetry
-  historyBtn?: ReactNode
   summaryLine: string
   filterTabs: readonly FilterTab[]
   stateFilter: StateFilter
@@ -136,7 +128,7 @@ export function BoardCommandHead({
   repoFilter?: string
   repoOptions?: readonly RepoFilterOption[]
   manageReposHref?: string
-  isFiltered: boolean
+  showReset: boolean
   searchInputRef: RefObject<HTMLInputElement | null>
   onStateFilter: (next: StateFilter) => void
   onQuery: (next: string) => void
@@ -168,7 +160,7 @@ export function BoardCommandHead({
         </div>
       )}
 
-      {owner && telemetry && <TelemetryLine telemetry={telemetry} historyBtn={historyBtn} />}
+      {owner && telemetry && <TelemetryLine telemetry={telemetry} />}
 
       {owner && repoOptions && repoOptions.length > 1 && onRepoFilter && (
         <BoardReposBar
@@ -195,7 +187,7 @@ export function BoardCommandHead({
               }}
             >
               <span>{t.label}</span>
-              {t.count !== undefined && t.count > 0 && (
+              {t.count !== undefined && (
                 <span className="gb-ftab-n" data-tone={t.tone}><CountUp value={t.count} /></span>
               )}
             </button>
@@ -217,7 +209,7 @@ export function BoardCommandHead({
                   else e.currentTarget.blur()
                 }
               }}
-              placeholder="Filter…"
+              placeholder="Find quests"
               aria-label="Filter quests"
               autoCapitalize="none"
               spellCheck={false}
@@ -256,7 +248,7 @@ export function BoardCommandHead({
             </select>
           )}
 
-          {isFiltered && (
+          {showReset && (
             <Button kind="quiet" size="sm" onClick={onReset}>
               Reset
             </Button>

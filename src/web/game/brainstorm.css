@@ -1,5 +1,33 @@
-/* The existing Sheet owns the safe area, focus trap, keyboard and close gesture. */
-.brainstorm, .brain-round, .brain-picker, .brain-input, .brain-start, .brain-wait {
+/* Sheet owns the visual viewport, safe area, focus trap and close gesture.
+ * Only the conversation scrolls. The editor and explicit Start stay separate. */
+.gk-sheet:has(> .gk-sheet-body > .brainstorm) {
+  width: min(784px, 100%);
+  height: 100%;
+  container: plan-sheet / size;
+  background: var(--ground);
+}
+.gk-sheet-body:has(> .brainstorm) { padding: 0; overflow: hidden; gap: 0 }
+.gk-sheet-body > .brainstorm {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  color: var(--text);
+  font-size: var(--size-3);
+  line-height: 1.42;
+  overflow-wrap: anywhere;
+}
+.brain-stream {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-3);
+  scrollbar-width: thin;
+}
+.brain-stream:focus-visible { outline: 1px solid var(--seam-2); outline-offset: -1px }
+.brain-stream > * + * { margin-top: var(--space-3) }
+.brain-round, .brain-picker, .brain-input, .brain-start, .brain-wait, .brain-turns, .brain-message {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
@@ -7,19 +35,56 @@
   line-height: 1.42;
   overflow-wrap: anywhere;
 }
-.brainstorm { color: var(--text); font-size: var(--size-3); gap: var(--space-2) }
 .brainstorm :is(p, h3) { margin: 0; white-space: pre-wrap }
 .brainstorm p { color: var(--text-2) }
-.brainstorm h3, .brainstorm .brain-question { font-size: var(--size-5); line-height: 1.24; color: var(--gold); font-weight: 680 }
+.brainstorm h3, .brainstorm .brain-question { font-size: var(--size-5); line-height: 1.24; color: var(--text); font-weight: 680 }
 .brainstorm .brain-question :is(p, ul, ol) { color: inherit; margin: 0 }
 .brainstorm .brain-text { color: var(--text-2) }
+.brainstorm :is(pre, code) { overflow-wrap: anywhere; white-space: pre-wrap }
+.brainstorm :is(.brain-message, .brain-round) {
+  background: var(--plate);
+  border-left: 3px solid var(--live);
+  padding: var(--space-2) var(--space-3) var(--space-3);
+}
+.brain-message { width: fit-content; max-width: 94%; gap: var(--space-1) }
+.brain-message[data-from="me"] {
+  justify-self: end;
+  max-width: 88%;
+  background: var(--mine);
+  border-left: 0;
+  border-right: 3px solid var(--mine-seam);
+  padding-block: var(--space-2);
+}
+.brain-message[data-from="me"] p { font-size: var(--size-4); color: var(--text) }
+.brain-message .attached { min-height: var(--tap); min-width: 0 }
+.brain-message :is(img, video) { max-width: 100%; object-fit: contain }
+.brain-author {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font: 700 var(--size-3)/1.2 var(--pixel);
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+.brainstorm .brain-history { border: 0 }
+.brain-history > summary, .brain-stage small { color: var(--dim) }
+.brain-history[open] > summary { margin-bottom: var(--space-2) }
+.brain-round .gask-recommended {
+  color: var(--gold);
+  display: block;
+  font-weight: 600;
+  font-size: var(--size-1);
+}
+.brain-round [data-immediate] .gqopt-check { color: var(--dim) }
+.brain-stream .gask-suggestion[data-choice] { margin-top: var(--space-1) }
+.brain-stream .gask-hint { font-size: var(--size-1); color: var(--dim) }
 .brainstorm .brain-tradeoff {
   color: var(--text);
   font-size: var(--size-3);
   line-height: 1.38;
   padding: var(--space-1) var(--space-2);
   background: var(--plate-2);
-  border-left: 3px solid var(--gold-border);
+  border-left: 2px solid var(--seam-2);
 }
 .brain-multi-actions {
   display: grid;
@@ -36,8 +101,39 @@
   color: var(--dim);
   font-weight: 400;
 }
-.brainstorm textarea { resize: vertical; max-height: 30dvh }
-.brainstorm[data-template] textarea { min-height: 160px; max-height: 45dvh }
+.brain-input {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--seam);
+  background: var(--ground);
+  max-height: min(62%, calc(var(--gk-vv-h, 100dvh) * .46));
+}
+.brain-extras {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1);
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.brain-input .dictation { grid-template-columns: minmax(0, 1fr); flex: none; max-height: 100%; overflow-y: auto }
+.brain-input .tray.chip-tray { max-height: max(68px, min(160px, calc(var(--gk-vv-h, 100dvh) * .18))) }
+.brain-input .gk-field { flex: 1 }
+.brain-input .gk-field > label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+.brain-input .gk-field textarea {
+  resize: none;
+  max-height: max(var(--tap), calc(var(--gk-vv-h, 100dvh) * .22));
+  padding: calc((var(--tap) - 1lh) / 2) var(--space-1);
+  border: 0;
+  background: none;
+  outline: 0;
+}
+.brainstorm[data-template] textarea[aria-label="Template draft"] {
+  min-height: min(160px, calc(var(--gk-vv-h, 100dvh) * .22));
+  max-height: calc(var(--gk-vv-h, 100dvh) * .32);
+}
 .brain-template-fresh {
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
@@ -48,19 +144,61 @@
   .brain-template-fresh .gk-btn { justify-self: start }
 }
 .brain-start { width: 100%; gap: var(--space-1) }
-.brain-intro, .brain-line, .brain-actions, .brain-stage {
+.brain-intro, .brain-line, .brain-actions, .brain-stage, .brain-tools {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
 }
 .brain-stage, .brain-line { justify-content: space-between; flex-wrap: wrap }
-.brain-stage .gk-tag { font-size: var(--size-2) }
-.brain-actions { flex-wrap: wrap }
-.brain-actions .voice-btn { width: var(--tap); padding: 0 }
-.brain-actions .brain-send { flex: 1 }
+.brain-tools {
+  flex: none;
+  padding: var(--space-1) var(--space-3);
+  gap: var(--space-1);
+  border-bottom: 1px solid var(--seam);
+  background: var(--plate);
+}
+.brain-tools > :first-child { margin-right: auto }
+.brain-tools .gk-btn { flex: none; background: none; border-color: transparent }
+.brain-actions {
+  align-items: flex-end;
+  padding: var(--space-half);
+  gap: var(--space-1);
+  border: 1px solid var(--seam-2);
+  background: var(--plate-2);
+}
+.brain-actions:focus-within { border-color: var(--blood-bright) }
+.brain-actions :is(.voice-btn, .gk-btn[data-icon-only]) { width: var(--tap); padding: 0; flex: none }
+.brain-actions .brain-send { flex: none; padding-inline: var(--space-3) }
+.brain-actions .brain-send:disabled { border-color: transparent; background: var(--raise); color: var(--dim); box-shadow: none }
+.brain-intro { gap: var(--space-4); padding-block: var(--space-5) }
+.brain-intro h3 { margin-bottom: var(--space-2); font: 650 var(--size-6)/1.15 var(--pixel) }
+.brain-intro p { font-size: var(--size-4); max-width: 50ch }
+.brain-intro img { image-rendering: pixelated }
 .brain-intro img, .brainstorm svg, .brainstorm summary img, .brain-line .gk-btn { flex: none }
-.brain-scope { font-size: var(--size-2); color: var(--text-2) }
+.brain-scope { font-size: var(--size-2); color: var(--text-2); min-width: 0; max-height: 3lh; overflow-y: auto }
+.brainstorm > .brain-notice { flex: none; max-height: 30%; overflow-y: auto }
+@media (max-width: 540px) {
+  .brain-intro { flex-direction: column; text-align: center; padding-block: var(--space-3) }
+  .brain-intro p { max-width: 32ch }
+  .brain-input, .brain-tools, .brain-stream { padding-inline: var(--space-2) }
+  .brain-actions .brain-send { padding-inline: var(--space-2); font-size: var(--size-2) }
+  .brain-actions .brain-send .icon, .brain-stream .gask-hint { display: none }
+  .brainstorm .brain-round { padding-inline: var(--space-2) }
+}
+@media (min-width: 761px) {
+  .brain-stream { padding: var(--space-4) var(--space-5) }
+  .brain-input, .brain-tools { padding-inline: var(--space-5) }
+  .brain-stream .brain-text { font-size: var(--size-4) }
+  .brain-intro { justify-content: center; margin-block: var(--space-6) }
+}
+@container plan-sheet (max-height: 480px) {
+  .gk-sheet-grab-bar { display: none }
+  .gk-sheet-head, .gk-sheet-foot, .brain-input { padding-block: var(--space-1) }
+  .brain-tools { padding-block: 0 }
+  .brainstorm .brain-input { gap: var(--space-1) }
+  .brain-input .gk-field textarea { max-height: max(var(--tap), 3lh) }
+}
 .brain-wait { justify-items: start; padding: var(--space-3) 0 }
 .brain-notice {
   display: grid;

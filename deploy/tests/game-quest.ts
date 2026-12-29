@@ -255,6 +255,10 @@ for (const q of quests) {
   // No "P5m B4h58m" letter-soup!
   need(!/\bP\d+m\s+B\d+/.test(html), `${tag}: must not show P5m B4h58m letter soup`)
 
+  for (const anchor of ['class="gq-orders-wrap"', 'data-target="asked"', 'data-target="plan"', 'data-target="details"']) {
+    need(html.indexOf(anchor) === html.lastIndexOf(anchor), `${tag}: duplicate ${anchor} across layouts`)
+  }
+
   // Action inventory
   const st = say(q, qTasks, { ask: true, live: project.live, title: titleOf, now: NOW })
   const gl = questGlance(q, { tasks, project, quests, leaders, now: NOW })
@@ -267,6 +271,22 @@ for (const q of quests) {
   }
 }
 
+// A question can offer a guarded rejection. Keep only one of those for the whole quest.
+{
+  const q = byKey.question_choices!
+  const first = q.questions![0]!
+  for (const state of ["planning", "working", "asking"] as const) {
+    const html = renderPage({ ...q, state, questions: [first, { ...first, id: "second-question", n: 2 }] })
+    need((html.match(/>Reject quest</g) ?? []).length === 1, `${state}: one Reject quest for multiple open questions`)
+    need(!html.includes(`href="#w/${q.project}/quest/${q.id}"`), `${state}: a question must not link back to the page already open`)
+  }
+  const timeline = renderPage(byKey.working_tasks!, { target: "timeline" })
+  need(timeline.includes('class="gq-timeline"') && !timeline.includes('class="gq-recent"'),
+    "Opening the full timeline must replace the recent events preview")
+  const restricted = renderPage({ ...q, may: [] })
+  need(!restricted.includes("Add something") && !restricted.includes("Reject quest"), "restricted: no note or rejection without permission")
+}
+
 // Heavy 19-task round-4 quest: unified head, quiet dev line, red-with-stitch repair, folded done
 {
   const html = renderPage(heavyQuest, { tasks: heavyTasks, allTasks: [...tasks, ...heavyTasks] })
@@ -274,6 +294,8 @@ for (const q of quests) {
   need(html.includes("jf-stitch-icon"), "heavy19: repair must carry red-with-stitch icon")
   need(html.includes("earlier done") && html.includes("folded"), "heavy19: earlier done stages must fold in Parts Map")
   need(html.includes("gq-stop-quiet"), "heavy19: Stop must be quiet at rest")
+  need(!html.includes('<button type="button" class="gq-dev-strip"') && html.includes('class="gq-dev-strip"'),
+    "heavy19: telemetry belongs to the Developer details disclosure")
   need(shouldShowJudgeFight(heavyQuest), "heavy19: JudgeFight must show")
   const wounds = buildWounds(heavyQuest, heavyTasks)
   need(wounds.filter(w => w.state === "healed").length === 2 && wounds.filter(w => w.state === "repairing").length === 1, "heavy19: wounds mismatch")
@@ -310,6 +332,9 @@ for (const q of quests) {
     && milestones[2] === "The Angel passed it, round 2" && !recent.includes("Quest posted") && !recent.includes("hidden review detail"),
     `victory: expected the last three milestones, newest first, got ${JSON.stringify(milestones)}`)
   need(limited.includes(">Ship</span>") && !limited.includes(">Live</span>"), "delivery without a live address must not claim to be live")
+  const delivered = renderPage({ ...victoryQuest, liveProof: undefined }, { tasks: victoryTasks })
+  need(delivered.includes('aria-label="Quest delivered"') && delivered.includes(">Ship</span>") && !delivered.includes(">Live</span>"),
+    "A configured address alone must not mark a completed quest as Live")
   need(html.includes("jf-victory-hero") && html.includes('data-live="true"'), "victory: must render lit VictoryHero")
   need(html.includes("The Angel passed it"), "victory: must show The Angel passed it (bows, not broken)")
   need(html.includes("Try it") && html.includes("lantern.example.invalid"), "victory: missing Try it with live host")
@@ -328,6 +353,19 @@ for (const q of quests) {
   const noLiveProject: Project = { ...project, live: undefined }
   const pushAskHtml = renderPage(byKey.push_ask, { project: noLiveProject })
   need(pushAskHtml.includes("Update repository") && !pushAskHtml.includes("Go live") && pushAskHtml.includes("The Angel passed it"), "Without a live address the Angel-approved action must only update the repository")
+
+  const failed = tasks.find(t => t.quest === byKey.proof_failed!.id)!.proofs
+  for (const [q, connected, warning] of [
+    [{ ...byKey.push_ask!, proofs: failed }, true, "A check failed."],
+    [byKey.push_ask!, false, "Reconnect for the latest update."],
+  ] as const) {
+    const page = renderPage(q, { connected })
+    const proof = renderPage(q, { connected, target: "proof" })
+    need(page.includes(warning) && page.indexOf(warning) < page.indexOf('data-golive-card="true"'),
+      `${warning} must be above release approval`)
+    need(!page.includes("Ready for live") && !page.includes("goes live when you approve") && !proof.includes("Ready for live"),
+      `${warning} must not be paired with a ready-to-release message`)
+  }
 }
 
 // Guest isolation
@@ -568,6 +606,8 @@ const priorityRestrictedMemberQuest: Quest = ${JSON.stringify(priorityRestricted
 
 const scenarios: Record<string, { q: Quest; ts: Task[]; guest?: boolean; locked?: boolean }> = {
   heavy19: { q: heavyQuest, ts: heavyTasks },
+  working: { q: byKey.working_tasks!, ts: tasks.filter(t => t.quest === byKey.working_tasks!.id) },
+  checking: { q: byKey.working_checks_only!, ts: tasks.filter(t => t.quest === byKey.working_checks_only!.id) },
   planning: { q: byKey.planning!, ts: tasks.filter(t => t.quest === byKey.planning!.id) },
   three: { q: threeQuest, ts: threeTasks },
   behind: { q: byKey.working_behind!, ts: tasks.filter(t => t.quest === byKey.working_behind!.id) },
@@ -810,7 +850,7 @@ try {
       const docOverflow = Math.round(document.documentElement.scrollWidth - window.innerWidth);
       const sc = document.querySelector(".gq-scroll");
       const scrollOverflow = sc ? Math.round(sc.scrollWidth - sc.clientWidth) : 0;
-      const controls = document.querySelector(".gq-mobile-only .gq-orders") || document.querySelector(".gq-dev-strip");
+      const controls = document.querySelector(".gk-you-moves") || document.querySelector(".gq-page .gq-orders");
       const firstSightBottom = controls ? Math.round(controls.getBoundingClientRect().bottom) : 0;
       const stage = document.querySelector(".jf-stage");
       const judgeStageHeight = stage ? Math.round(stage.getBoundingClientRect().height) : 0;
@@ -825,8 +865,12 @@ try {
     if (w >= 1440 && s !== "victory" && s !== "planning") {
       need(res.twoCol, `${label}: 1440px must keep verification within the second column`)
     }
+    if (s === "asking" && w <= 390) {
+      need(res.firstSightBottom > 0 && res.firstSightBottom <= h - 44,
+        `${label}: plan controls must fit above the bottom bar (${res.firstSightBottom}px)`)
+    }
     if (w === 390 && h === 844) {
-      if (s !== "victory" && s !== "asking" && res.firstSightBottom > 0) {
+      if (s !== "victory" && res.firstSightBottom > 0) {
         need(res.firstSightBottom <= 844, `${label}: first sight exceeded 844px (${res.firstSightBottom}px)`)
       }
       if (res.judgeStageHeight > 0) {
@@ -848,6 +892,7 @@ try {
     { s: "behind", w: 390, h: 844, mobile: true, theme: "dark", shot: "r2-behind-390-dark" },
     { s: "judge", w: 390, h: 844, mobile: true, theme: "dark", shot: "r2-judge-390-dark" },
     { s: "judge", w: 1440, h: 900, mobile: false, theme: "dark", shot: "r2-judge-1440-dark" },
+    { s: "asking", w: 360, h: 800, mobile: true, theme: "dark" },
     { s: "asking", w: 390, h: 844, mobile: true, theme: "dark", shot: "r2-asking-390-dark" },
     { s: "stuck", w: 390, h: 844, mobile: true, theme: "dark", shot: "r2-stuck-390-dark" },
     { s: "victory", w: 390, h: 844, mobile: true, theme: "dark", shot: "r2-victory-390-dark" },
@@ -914,39 +959,78 @@ try {
   await cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "d", text: "d" })
   await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "d" })
   await Bun.sleep(80)
-  need(await evalPage<boolean>(`Boolean(document.querySelector('.gq-desktop-only .gq-dev-details')?.open)`), "Pressing d must open Developer details")
+  need(await evalPage<boolean>(`Boolean(document.querySelector('.gq-page .gq-dev-details')?.open)`), "Pressing d must open Developer details")
 
   await cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "a", text: "a" })
   await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "a" })
   await Bun.sleep(80)
-  const fontSize = await evalPage<number>(`parseFloat(getComputedStyle(document.querySelector('.gq-desktop-only .gq-textarea')).fontSize)`)
+  const fontSize = await evalPage<number>(`parseFloat(getComputedStyle(document.querySelector('.gq-page .gq-textarea')).fontSize)`)
   need(fontSize >= 16, `Composer textarea font-size must be >= 16px, got ${fontSize}px`)
+  await cdp("Input.insertText", { text: "Keep this draft" })
+  await evalPage(`window.__editor = document.querySelector(".gq-textarea"); window.__editor.setSelectionRange(2, 8)`)
+  for (const width of [1120, 390, 360, 1440]) {
+    await setView(width, 800, width < 760, "dark")
+    await Bun.sleep(80)
+    need(await evalPage<boolean>(`(() => {
+      const editor = document.querySelector(".gq-textarea")
+      return editor === window.__editor && editor === document.activeElement && editor.getClientRects().length > 0
+        && editor.value === "Keep this draft" && editor.selectionStart === 2 && editor.selectionEnd === 8
+        && [".gq-orders-wrap", ".gq-asked", ".gq-dev-details", ".gq-textarea"].every(s => document.querySelectorAll(s).length === 1)
+    })()`), `Single visible editor must preserve focus, draft and selection at ${width}px`)
+  }
+  console.log("One set of controls and history. Composer kept focus, draft and selection at 1120, 390, 360 and 1440 px.")
   await cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Escape", code: "Escape" })
   await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape" })
   await Bun.sleep(80)
 
   // Two-tap quiet Stop
   await evalPage(`window.__tells = []`)
-  await evalPage(`document.querySelector('.gq-desktop-only button[data-stop-btn="true"]').click()`)
+  await evalPage(`document.querySelector('.gq-page button[data-stop-btn="true"]').click()`)
   await Bun.sleep(60)
   const firstStop = await evalPage<{ armed: boolean; tells: number }>(`({
-    armed: document.querySelector('.gq-desktop-only button[data-stop-btn="true"]').getAttribute("data-armed") === "true",
+    armed: document.querySelector('.gq-page button[data-stop-btn="true"]').getAttribute("data-armed") === "true",
     tells: window.__tells.length,
   })`)
   need(firstStop.armed && firstStop.tells === 0, `First tap on quiet Stop must arm without firing: ${JSON.stringify(firstStop)}`)
-  await evalPage(`document.querySelector('.gq-desktop-only button[data-stop-btn="true"]').click()`)
+  await evalPage(`document.querySelector('.gq-page button[data-stop-btn="true"]').click()`)
   await Bun.sleep(60)
   need(await evalPage<string>(`window.__tells[0]?.what ?? ""`) === "stop", "Second tap on quiet Stop must send stop")
 
-  // Open work details, then Part #19 -> inline proof & details
-  await evalPage(`document.querySelector(".gq-col-battle .gq-fold-head").click(); document.querySelector('.gq-node[data-n="19"]').click()`)
-  await Bun.sleep(80)
-  need(await evalPage<boolean>(`Boolean(document.querySelector('.gq-part-detail'))`), "Clicking Part #19 must open inline details")
-
-  // Click Judge round face -> inline verdict
+  // Exercise the visible disclosure first. Part and round details render in transitions.
+  const expectVisible = async (selector: string) => {
+    for (const end = Date.now() + 3000; Date.now() < end;) {
+      if (await evalPage<boolean>(`document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect().height > 0`)) return
+      if (pageErrors.length) break
+      await Bun.sleep(30)
+    }
+    throw new Error(`Missing visible ${selector}. ${pageErrors.join(", ")}`)
+  }
+  await evalPage(`document.querySelector(".gq-col-battle .gq-fold-head").click()`)
+  await expectVisible('.gq-node[data-n="19"]')
+  await evalPage(`document.querySelector('.gq-node[data-n="19"]').click()`)
+  await expectVisible('.gq-part-detail[aria-label="Part 19 details"]')
+  await expectVisible(".jf-round-face")
   await evalPage(`document.querySelector('.jf-round-face').click()`)
-  await Bun.sleep(80)
-  need(await evalPage<boolean>(`Boolean(document.querySelector('.jf-round-detail'))`), "Clicking Judge round face must open round verdict")
+  await expectVisible(".jf-round-detail")
+
+  await setView(360, 800, true, "dark")
+  for (const [scenario, row, id] of [
+    ["working", ".gq-now button.gq-now-row", "q-working-4"],
+    ["checking", ".gq-now button.gq-now-row", "q-wc-3"],
+    ["behind", ".gq-left button.gq-line", "q-wb-1"],
+  ] as const) {
+    await loadScenario(scenario)
+    await expectVisible(row)
+    const tapRow = () => evalPage(`document.querySelector(${JSON.stringify(row)}).click()`)
+    const detail = `[data-task-detail="${id}"]`
+    await tapRow()
+    await expectVisible(detail)
+    await evalPage(`document.querySelector(".gq-col-battle .gq-fold-head").click()`)
+    need(await evalPage<boolean>(`!document.querySelector(".gq-col-battle details").open`), "Verification closes on request")
+    await tapRow()
+    await expectVisible(detail)
+  }
+  console.log("Now and Left opened the matching builder, checker and waiting part at 360px, even after folding verification.")
 
   // Priority display, live updates, reload persistence, wrapping, touch targets, focus, overlap, and restricted privacy at 360, 390, and 1440
   for (const vp of [
@@ -1067,6 +1151,16 @@ try {
       `priority_delivered@${vp.w}x${vp.h}: expected Critical priority in delivered view: ${JSON.stringify(delivView)}`)
 
     await loadScenario("priority_restricted_member")
+    need(await evalPage<boolean>(`(() => {
+      const bar = document.querySelector('.qp-tabs')
+      const tabs = [...bar.querySelectorAll('[role=tab]')]
+      return tabs.map(tab => tab.dataset.tab).join(",") === "quest,proof"
+        && tabs.every(tab => tab.clientHeight >= 44 && tab.offsetWidth >= bar.clientWidth / 2 - 1)
+    })()`), tag + ": permitted tabs must fill the bar")
+    await cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "a", text: "a" })
+    await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "a" })
+    await Bun.sleep(60)
+    need(await evalPage<boolean>(`!document.querySelector(".gq-textarea")`), tag + ": keyboard cannot bypass note permissions")
     await evalPage(`window.__setQuestPatch({ may: ["first", "pause", "say", "change"] })`)
     await Bun.sleep(80)
     const pressed = await evalPage<boolean>(`(() => {

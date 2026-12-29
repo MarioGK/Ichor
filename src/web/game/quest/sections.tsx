@@ -18,6 +18,7 @@ import { NotesList } from "../notes.tsx"
 import { questRepoEntries, repoBrowseUrl, repoCommitUrl, safeLiveUrl } from "../repo-ui.ts"
 import { QuestAttributionList } from "./attribution.tsx"
 import { normProse, parseNoteTarget } from "./helpers.ts"
+import { QuietDevLine, type DevChip } from "./pulse.tsx"
 import { CleanLeftOver, FoldText, FoldWords, Hardness, RunElapsed } from "./shared.tsx"
 
 export type QuestTimelineData = {
@@ -229,6 +230,7 @@ export function QuestAskedSection({
 }
 
 export function QuestDevDetailsSection({
+  devChips,
   q,
   qBase,
   tasks = [],
@@ -260,6 +262,7 @@ export function QuestDevDetailsSection({
   onToggleNotes,
   tell,
 }: {
+  devChips: readonly DevChip[]
   q: Quest
   qBase: string
   tasks?: readonly Task[]
@@ -310,6 +313,7 @@ export function QuestDevDetailsSection({
           <span className="gq-fold-title">Developer details</span>
         </span>
         <kbd className="gk-kbd" aria-hidden="true">d</kbd>
+        <QuietDevLine chips={devChips} />
       </summary>
       {detailsOpen && (
         <div className="gq-fold-body gq-dev-body">

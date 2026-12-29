@@ -7,6 +7,7 @@
    ========================================================================== */
 
 .gq-page {
+  container: quest-page / inline-size;
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -67,7 +68,7 @@
   overflow-wrap: anywhere;
 }
 
-.gq-live-nav,
+.gq-result-actions,
 .gq-missing-head {
   display: flex;
   flex-wrap: wrap;
@@ -118,38 +119,49 @@
   align-content: start;
 }
 
-.gq-mobile-only {
+.gq-col-identity:empty,
+.gq-col-stack:empty,
+.gq-head-status:empty,
+.gq-result-actions:empty,
+.gq-timing:empty {
   display: none;
-}
-
-.gq-desktop-only {
-  display: grid;
 }
 
 /* ==========================================================================
    UNIFIED HEAD (Back, Sigil, Workspace · #N, State once, single ETA once)
    ========================================================================== */
 
-.gq-hud {
-  padding: var(--space-2) var(--space-3);
+.gq-page .gq-hud {
+  padding: var(--space-3);
   display: grid;
   gap: var(--space-2);
+  border-top: 2px solid var(--live);
+  background: var(--ground);
 }
 
 .gq-head-bar {
   display: flex;
-  flex-wrap: wrap;
+  flex: none;
   align-items: center;
   gap: var(--space-1) var(--space-2);
+  width: 100%;
+  max-width: calc(1400px + 2 * var(--space-4));
   min-width: 0;
+  margin-inline: auto;
+  padding: calc(var(--space-1) + env(safe-area-inset-top)) max(var(--space-4), env(safe-area-inset-right)) var(--space-1) max(var(--space-4), env(safe-area-inset-left));
+  border-bottom: 1px solid var(--seam);
+}
+
+.gq-head-bar + .gq-scroll {
+  padding-top: var(--space-2);
 }
 
 .gq-crumb {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  min-width: 92px;
-  flex: 1 1 92px;
+  min-width: 0;
+  flex: 0 1 18%;
   font-size: var(--size-2);
   font-weight: 620;
   color: var(--dim);
@@ -162,11 +174,6 @@
   text-overflow: ellipsis;
 }
 
-.gq-crumb-sep {
-  flex: none;
-  color: var(--dim);
-}
-
 .gq-crumb-num {
   font-family: var(--mono);
   flex: none;
@@ -175,34 +182,59 @@
 }
 
 .gq-head-status {
-  display: inline-flex;
+  display: flex;
   flex-wrap: wrap;
-  justify-content: flex-end;
   align-items: center;
   gap: var(--space-1);
-  flex: none;
-  max-width: 100%;
-  margin-left: auto;
 }
 
-.gq-hud .eta-line {
-  padding-top: var(--space-2);
-  border-top: 1px solid var(--seam);
+.gq-timing {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
 }
-.gq-hud .eta-line[data-large] .eta-line-main {
+
+.gq-timing .eta-line {
+  flex: 1 1 180px;
+  text-wrap: balance;
+}
+
+.gq-timing .gq-deadline[data-deadline],
+.gq-timing .gq-deadline-warn {
+  flex-basis: 100%;
+}
+
+.gq-page .gq-deadline:not([data-deadline]) {
+  padding: 0;
+  border: 0;
+  background: none;
+  justify-self: start;
+}
+
+.gq-page .gq-deadline:not([data-deadline]) .gq-deadline-summary {
+  display: none;
+}
+
+.gq-page .gq-deadline:not([data-deadline]) .gq-deadline-trigger {
+  width: auto;
+}
+
+.gq-timing .eta-line[data-large] .eta-line-main {
   font-size: var(--size-3);
   line-height: 1.28;
 }
-.gq-hud .eta-line[data-large] .eta-line-step,
-.gq-hud .eta-line[data-large] .eta-line-revision {
+.gq-timing .eta-line[data-large] .eta-line-step,
+.gq-timing .eta-line[data-large] .eta-line-revision {
   font-size: var(--size-1);
   line-height: 1.26;
 }
-.gq-hud .eta-line[data-large] .eta-line-longer {
+.gq-timing .eta-line[data-large] .eta-line-longer {
   font-size: var(--size-1);
   line-height: 1.28;
 }
-.gq-hud .eta-line[data-large] .eta-line-revision {
+.gq-timing .eta-line[data-large] .eta-line-revision {
   font-size: var(--size-1);
   line-height: 1.28;
 }
@@ -210,8 +242,8 @@
 .gq-hud-main {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  align-items: start;
-  gap: var(--space-3);
+  align-items: center;
+  gap: var(--space-2);
   min-width: 0;
 }
 
@@ -231,6 +263,12 @@
   color: var(--text);
   overflow-wrap: anywhere;
   outline: none;
+}
+
+.gq-page .gq-title,
+.gq-page .jf-v-title {
+  font: 700 var(--size-6)/1.2 var(--font-head);
+  overflow-wrap: anywhere;
 }
 
 .gq-title[tabindex="-1"]:focus,
@@ -508,6 +546,15 @@ button.gq-now-row:hover {
   min-width: 0;
 }
 
+/* Future stages without a destination use quiet text. */
+.gq-lines > div.gq-line[data-state="next"] {
+  min-height: 0;
+  padding-block: var(--space-1);
+  background: transparent;
+  border: 0;
+  color: var(--text-2);
+}
+
 button.gq-line {
   cursor: pointer;
 }
@@ -548,49 +595,26 @@ button.gq-line:hover {
   white-space: nowrap;
 }
 
-/* ==========================================================================
-   QUIET FRAMELESS DEVELOPER LINE (no 8 shouty boxes!)
-   ========================================================================== */
+/* The disclosure is the single tap target for technical details. */
+.gq-dev-details > .gq-fold-head {
+  flex-wrap: wrap;
+  row-gap: var(--space-1);
+  padding-block: var(--space-2);
+}
 
 .gq-dev-strip {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  align-content: center;
-  justify-content: flex-start;
   gap: var(--space-half) var(--space-2);
   width: 100%;
-  min-height: 44px;
-  padding: var(--space-1) var(--space-half);
-  border: 0;
-  border-radius: var(--round);
-  background: transparent;
+  min-width: 0;
   color: var(--dim);
-  font: 400 var(--size-2)/1.45 var(--font-body);
-  font-family: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.gq-dev-dot {
-  color: var(--dim);
-  user-select: none;
-}
-
-.gq-dev-chip {
-  white-space: nowrap;
-  font-weight: 560;
+  font: 500 var(--size-2)/1.4 var(--font-body);
   font-variant-numeric: tabular-nums;
 }
 
-.gq-dev-strip:hover {
-  color: var(--text);
-}
-
-.gq-dev-strip:focus-visible {
-  outline: 2px solid var(--blood-bright);
-  outline-offset: 1px;
-}
+.gq-dev-chip { overflow-wrap: anywhere; }
+.gq-dev-dot { user-select: none; }
 
 /* ==========================================================================
    QUIET CONTROLS ROW & COMPOSER (at the end of the first screen; Stop quiet!)
@@ -600,6 +624,10 @@ button.gq-line:hover {
   display: grid;
   gap: var(--space-2);
   min-width: 0;
+}
+
+.gq-page .gq-orders-wrap .mp-limit-trigger.mp-trigger {
+  min-height: var(--tap);
 }
 
 .gq-orders {
@@ -1118,14 +1146,6 @@ button.gq-line:hover {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-2);
   }
-
-  .gq-desktop-only {
-    display: none;
-  }
-
-  .gq-mobile-only {
-    display: grid;
-  }
 }
 
 @media (max-width: 760px) {
@@ -1142,33 +1162,18 @@ button.gq-line:hover {
     gap: var(--space-2);
   }
 
-  .gq-hud {
+  .gq-page .gq-hud {
     padding: var(--space-2);
-    gap: var(--space-1);
   }
 
-  .gq-title {
-    font-size: var(--size-4);
+  .gq-page .gq-title,
+  .gq-page .jf-v-title {
+    font-size: var(--size-5);
   }
 
-  .gq-page[data-state="push?"] .gq-hud {
-    padding: var(--space-2);
-    gap: var(--space-1);
-  }
-
+  /* Leave room for the three release answers without clipping long titles. */
   .gq-page[data-state="push?"] .gq-title {
     font-size: var(--size-4);
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-  }
-
-  .gq-page[data-state="push?"] .gq-gets {
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
   }
 
   .gq-gets {
@@ -1194,6 +1199,13 @@ button.gq-line:hover {
 
 }
 
+@container quest-page (width < 540px) {
+  .gq-head-bar > .gk-btn:first-child .gk-btn-label,
+  .gq-page-live .gq-watch-btn .gk-btn-label {
+    display: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   :root:not([data-motion="anyway"]) {
     .gq-fold-chev,
@@ -1207,15 +1219,22 @@ button.gq-line:hover {
 /* The kept plan, as a link that looks and taps like the other quiet buttons. */
 .gq-plan-link { align-self: flex-start; min-height: 44px; text-decoration: none; }
 
-/* Four-tab bar (Quest, Agents, Changes, Proof) and in-Ichor agent/changes links. */
-.gq-page > .qp-tabs-bar {
-  flex: none;
-  border-bottom: 1px solid var(--seam);
-  background: var(--ground);
-  padding: 0 var(--space-3);
+/* Use all the available space for the permitted destinations. */
+.gq-page .qp-tabs-bar {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  padding: 0;
 }
 
-.gq-page .qp-tabs { max-width: 1400px; margin: 0 auto; gap: 0; }
+.gq-page .qp-tabs {
+  display: grid;
+  grid-template-columns: none;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  max-width: none;
+  gap: 0;
+}
 .gq-page .qp-tabs .gk-tab {
   min-height: var(--tap);
   font: 550 var(--size-2)/1.25 var(--font-body);
@@ -1284,43 +1303,60 @@ button.gq-line:hover {
   gap: var(--space-2);
 }
 
-@media (max-width: 760px) {
-  .gq-page > .qp-tabs-bar {
-    padding: 0 var(--space-2);
+@container quest-page (width < 860px) {
+  .gq-head-bar {
+    flex-wrap: wrap;
+    gap: var(--space-1);
+    padding: env(safe-area-inset-top) max(var(--space-2), env(safe-area-inset-right)) var(--space-1) max(var(--space-2), env(safe-area-inset-left));
   }
 
-  .gq-page .qp-tabs {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 0;
+  .gq-head-bar .gq-crumb {
+    flex: 1 1 64px;
+    flex-wrap: wrap;
+    row-gap: 0;
   }
 
-  .gq-page .qp-tabs .gk-tab {
-    padding: 0 var(--space-1);
-    font-size: var(--size-2);
+  .gq-crumb-text {
+    flex: 1 1 4em;
+    max-width: max-content;
   }
 
-  /* Keep the destination label legible even for a large diff. Counts are in Changes. */
-  .gq-page .qp-tabs .chg-count {
-    display: none;
+  .gq-crumb-num {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
-  .gq-page > .qp-tabs-bar + .gq-scroll {
-    padding-top: var(--space-2);
+  .gq-page .qp-tabs-bar {
+    order: -1;
+    flex: 1 0 100%;
   }
+
+  .gq-page .qp-tabs .gk-tab { padding-inline: var(--space-1); }
+}
+
+/* Keep destination labels legible even for large diffs. Counts are also in Changes. */
+@container quest-page (width < 1000px) {
+  .gq-page .qp-tabs .chg-count { display: none; }
 }
 
 .gq-report { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
 
 @container quest-content (width >= 1000px) {
   .gq-hud {
-    grid-template-columns: minmax(0, 1fr) minmax(0, .7fr);
-    align-items: center;
+    grid-template-columns: minmax(0, 1.4fr) minmax(360px, 1fr);
+    align-items: start;
   }
-  .gq-head-bar { grid-column: 1 / -1; }
-  .gq-hud-main { grid-column: 1; }
-  .gq-hud-main:last-child { grid-column: 1 / -1; }
-  .gq-hud > .eta-line { grid-column: 1 / -1; }
+  .gq-hud > .gq-summary {
+    grid-column: 2;
+    grid-row: 1 / span 4;
+  }
+  .gq-hud > .gq-journey { grid-column: 1; }
+  .gq-board { grid-template-rows: auto 1fr; }
+  .gq-col-pulse {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
   .gq-board .gq-findings { padding: var(--space-3); border-left: 2px solid var(--seam-2); background: var(--plate); }
   .gq-page[data-state="push?"] .gl-card:has(.gl-pair) {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr);

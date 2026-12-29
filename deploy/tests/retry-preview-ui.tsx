@@ -122,9 +122,9 @@ import React from "react"
 import { createRoot } from "react-dom/client"
 import { HelpAnswer } from ${JSON.stringify(resolve(REPO, "src/web/game/help-answer.tsx"))}
 import { InboxDecision } from ${JSON.stringify(resolve(REPO, "src/web/game/inbox-decision.tsx"))}
-${hasPreview ? `import { RetryPreviewHost } from ${JSON.stringify(previewPath)}` : ""}
+${hasPreview ? `import { RetryPreviewLazyHost as RetryPreviewHost } from ${JSON.stringify(resolve(REPO, "src/web/game/retry-preview-host.tsx"))}` : ""}
 import { TipAnnouncer, ToastStack } from ${JSON.stringify(resolve(REPO, "src/web/game/kit.tsx"))}
-import { order, useLiveSlice } from ${JSON.stringify(resolve(REPO, "src/web/live.ts"))}
+import { change, order, useLiveSlice } from ${JSON.stringify(resolve(REPO, "src/web/live.ts"))}
 import { reviewed } from ${JSON.stringify(resolve(REPO, "src/quest-confirmation.ts"))}
 
 const now = Date.now()
@@ -159,15 +159,20 @@ const stuckNeed = {
 }
 
 window.__fixture = {
-  hello() {
+  hello(id = owner.id) {
+    const viewer = { ...owner, id }
     window.__ws.receive({
-      hello: "1", mark: "m1", me: owner,
-      docs: { user: [owner], project: [project], quest: [helpQuest, stuckQuest] },
+      hello: "1", mark: "m1", me: viewer,
+      docs: { user: [viewer], project: [project], quest: [helpQuest, stuckQuest] },
     })
   },
   updateQuest(id, patch) {
     const base = id === "help-q" ? helpQuest : stuckQuest
     window.__ws.receive({ kind: "quest", doc: { ...base, ...patch } })
+  },
+  switchDuringLoad() {
+    change("quest", { id: stuckQuest.id, what: "again" }).then(result => { window.__queuedResult = result })
+    this.hello("other")
   },
   drop() {
     window.__ws.drop()
@@ -175,12 +180,12 @@ window.__fixture = {
 }
 
 function App() {
-  const live = useLiveSlice(s => ({ state: s.state, quest: s.quest, project: s.project }))
+  const live = useLiveSlice(s => ({ state: s.state, quest: s.quest, project: s.project, viewer: s.me?.id }))
   const hq = live.quest.find(q => q.id === "help-q")
   const sq = live.quest.find(q => q.id === "stuck-q")
   const proj = live.project.find(p => p.id === "p1")
   return (
-    <main style={{ padding: "var(--space-4)", display: "grid", gap: "var(--space-4)", maxWidth: 680, margin: "0 auto" }}>
+    <main data-viewer={live.viewer} style={{ padding: "var(--space-4)", display: "grid", gap: "var(--space-4)", maxWidth: 680, margin: "0 auto" }}>
       {hq && <section data-surface="help"><HelpAnswer quest={hq} /></section>}
       {sq && proj && (
         <section data-surface="inbox">
@@ -290,6 +295,15 @@ try {
     await page.waitFor(`!!window.__ws`, { label: "fake websocket mounted" })
     await page.eval(`window.__fixture.hello()`)
     await page.waitFor(`!!document.querySelector('[data-surface="help"] .help-answer')`, { label: "HelpAnswer rendered" })
+    await page.eval("window.__fixture.switchDuringLoad()")
+    await page.waitFor("!!window.__queuedResult || window.__ws.sent.some(m => m.order === 'quest.retryPreview')", { label: "first pending preview settled" })
+    assert.deepEqual(await page.eval("window.__queuedResult ?? null"), { ok: false, why: "", cancelled: true },
+      "A request waiting for the preview module must not follow another account")
+    assert.equal((await getSent(page)).filter(m => m.order === "quest.retryPreview").length, 0)
+    await page.waitFor("!!document.querySelector('[data-viewer=other]')", { label: "different account mounted" })
+    await page.eval("window.__fixture.hello()")
+    await page.waitFor("!!document.querySelector('[data-viewer=u-owner] [data-surface=help] details')", { label: "signed back in" })
+    console.log("Account switch during lazy load cancelled the queued action before sending a preview request.")
 
     // Open draft details and write a draft that must survive cancellation.
     await page.eval(`(() => {
@@ -446,7 +460,7 @@ try {
     await page.eval(`document.querySelector('[data-retry-cancel]').click()`)
     await page.waitFor(`!document.querySelector('[role="dialog"]')`, { label: "stale dialog closed" })
 
-    // Disconnect disables confirm and sends nothing.
+    // A new reader must always request a fresh preview.
     await page.eval(`window.__fixture.updateQuest('stuck-q', { state: 'stuck' })`)
     await page.waitFor(`!![...document.querySelectorAll('[data-surface="inbox"] button')].find(b => b.textContent?.trim() === 'Try again')`, { label: "inbox retry button restored" })
     await clickInboxRetry()
@@ -454,11 +468,42 @@ try {
     const req7 = (await getSent(page)).filter(m => m.order === "quest.retryPreview")[6]!
     await replyPreview(page, req7.ticket!, CONFIRM_PREVIEW)
     await page.waitFor(`!!document.querySelector('[data-retry-confirm]:not(:disabled)')`, { label: "confirm ready before drop" })
+    // This viewer can access the same quest. A previous reader's receipt is still private.
+    await page.eval(`window.__fixture.hello("other")`)
+    await page.waitFor("!!document.querySelector('[data-viewer=other]')", { label: "other account visible" })
+    assert(!await page.eval("!!document.querySelector('[data-retry-preview-status]')"), "Account switch must dismiss a private preview")
+    await clickInboxRetry()
+    await page.waitFor(`window.__ws.sent.filter(m => m.order === 'quest.retryPreview').length === 8`, { label: "another account requested its own preview" })
+    const req8 = (await getSent(page)).filter(m => m.order === "quest.retryPreview")[7]!
+    await page.eval(`window.__fixture.hello()`)
+    await replyPreview(page, req8.ticket!, CONFIRM_PREVIEW)
+    await page.waitFor("!document.querySelector('[data-retry-preview-status]')", { label: "late reply discarded after account change" })
+    await clickInboxRetry()
+    await page.waitFor(`window.__ws.sent.filter(m => m.order === 'quest.retryPreview').length === 9`, { label: "fresh preview before disconnect" })
+    const req9 = (await getSent(page)).filter(m => m.order === "quest.retryPreview")[8]!
+    await replyPreview(page, req9.ticket!, CONFIRM_PREVIEW)
+    await page.waitFor(`!!document.querySelector('[data-retry-confirm]:not(:disabled)')`, { label: "fresh confirmation ready" })
+    await page.eval("window.__fixture.hello()")
+    await page.waitFor(`!!document.querySelector('[data-retry-preview-status="offline"] [data-retry-reload]')`, { label: "new session requires a fresh quote" })
+    assert(!await page.eval("!!document.querySelector('[data-retry-cost]')"))
+    assert(await page.eval("document.querySelector('[data-retry-confirm]').disabled"))
+    await page.eval("document.querySelector('[data-retry-reload]').click()")
+    await page.waitFor(`window.__ws.sent.filter(m => m.order === 'quest.retryPreview').length === 10`, { label: "fresh request after reconnect" })
+    const req10 = (await getSent(page)).filter(m => m.order === "quest.retryPreview")[9]!
+    await replyPreview(page, req10.ticket!, ZERO_COST_PREVIEW)
+    await page.waitFor(`!!document.querySelector('[data-retry-confirm]:not(:disabled)')`, { label: "fresh quote enabled confirmation" })
+    assert.equal(await page.eval("document.querySelector('.rp-cost-value').textContent"), "$0")
+    if (SHOTS) {
+      await page.waitFor(`!document.querySelector(".gk-sheet-backdrop")?.getAnimations().some(a => a.playState === "running")`)
+      await page.shot(join(SHOTS, "retry-preview-refreshed-390.png"))
+    }
     await page.eval(`window.__fixture.drop()`)
     await page.waitFor(`!!document.querySelector('[data-retry-preview-status="offline"]')`, { label: "offline state shown" })
     assert.equal(await page.eval<boolean>(`document.querySelector('[data-retry-confirm]').disabled`), true)
+    assert(!await page.eval("!!document.querySelector('[data-retry-cost], [data-retry-repeat]')"), "Offline previews must hide old work and cost")
+    if (SHOTS) await page.shot(join(SHOTS, "retry-preview-offline-390.png"))
     assert.equal((await getSent(page)).filter(m => m.order === "quest").length, 1, "No extra quest order sent after error/stale/disconnect")
-    console.log("Inbox, malformed JSON, error, stale, and disconnect checks passed.")
+    console.log("Inbox, malformed JSON, error, stale, account switch, delayed reply, fresh confirmation on reconnect and disconnect checks passed.")
   })
 } finally {
   server.close()

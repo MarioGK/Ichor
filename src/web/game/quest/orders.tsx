@@ -24,6 +24,7 @@ export function QuestOrders({
   q,
   status,
   youMoves,
+  rejectionShown,
   tell,
   canAct,
   composerMode,
@@ -32,11 +33,11 @@ export function QuestOrders({
   onSentAddition,
   draft,
   onDraft,
-  shown,
 }: {
   q: Quest
   status: Status
   youMoves?: readonly Move[]
+  rejectionShown: boolean
   tell: (what: string, text?: string) => boolean
   canAct: boolean
   composerMode: "change" | "add" | null
@@ -45,8 +46,6 @@ export function QuestOrders({
   onSentAddition: (text: string) => void
   draft: string
   onDraft: (t: string) => void
-  /** The page holds this row twice, for wide and narrow. Only the one that is seen has the form and its microphone. */
-  shown: boolean
 }) {
   const draftRef = useRef(draft)
   draftRef.current = draft
@@ -62,9 +61,9 @@ export function QuestOrders({
   }, [composerMode])
 
   const answering = hasHelpAnswer(q)
-  const changeable = q.state === "asking" || q.state === "push?" || (q.state === "stuck" && !answering)
-  const addable = busy(q) || q.state === "posted" || q.state === "paused"
-  const voice = useQuestVoice(q, composerMode, onComposerMode, shown && canAct && changeable, shown && canAct && addable)
+  const changeable = q.state === "asking" ? can(q, "change") : can(q, "say") && (q.state === "push?" || (q.state === "stuck" && !answering))
+  const addable = can(q, "say") && (busy(q) || q.state === "posted" || q.state === "paused")
+  const voice = useQuestVoice(q, composerMode, onComposerMode, canAct && changeable, canAct && addable)
 
   if (!canAct && !additions.length) return null
 
@@ -75,14 +74,15 @@ export function QuestOrders({
   const showChanges = canAct && changeable && !youIds.has("change")
   const showAdds = canAct && addable
   const showPause = canAct && can(q, "pause") && ["posted", "planning", "working", "judging"].includes(q.state) && !youIds.has("pause")
-  const showStop = canAct && can(q, "stop") && q.state !== "stopped" && q.state !== "delivered" && !youIds.has("stop")
+  const showStop = canAct && can(q, "stop") && q.state !== "stopped" && q.state !== "delivered"
+    && !youIds.has("stop") && !(rejectionShown && canRejectPlan(q))
   const showModels = canAct && can(q, "model") && !!(q.wants && !over(q))
 
-  const showQuickAct = canAct && !!status.act && (status.act.what === "first" || (q.state === "paused" && !status.needs))
+  const showQuickAct = canAct && !!status.act && can(q, status.act.what) && (status.act.what === "first" || (q.state === "paused" && !status.needs))
 
   const showReject = showStop && canRejectPlan(q)
   const hasRow = showQuickAct || showResume || showAgain || showChanges || showAdds || showPause || showStop
-  if (!hasRow && !composerMode && !showModels && !additions.length) return shown && canAct ? voice.offers : null
+  if (!hasRow && !composerMode && !showModels && !additions.length) return canAct ? voice.offers : null
 
   const send = () => {
     const text = draftRef.current.trim()
@@ -203,7 +203,7 @@ export function QuestOrders({
 
       <LimitModels q={q} hasMain={!!status.act} />
 
-      {composerMode && shown && (
+      {composerMode && canAct && (
         <form className="gq-composer" onSubmit={e => { e.preventDefault(); send() }}>
           <textarea
             ref={inputRef}
@@ -237,9 +237,9 @@ export function QuestOrders({
           </div>
         </form>
       )}
-      {shown && canAct && voice.offers}
+      {canAct && voice.offers}
 
-      {shown && <QuestAdditionsList additions={additions} />}
+      <QuestAdditionsList additions={additions} />
     </div>
   )
 }

@@ -17,7 +17,7 @@ import { feel } from "../effects/feel.ts"
 import { loadOlderQuests, order, useAllTasks, useLiveSlice, useMoreQuests, useOwner, type State } from "../live.ts"
 import { questHref } from "../places.ts"
 import { TodoTab, wakeTodoTitle } from "../todo.tsx"
-import { go, questPath, span, Tile } from "../ui.tsx"
+import { go, Icon, questPath, span, Tile } from "../ui.tsx"
 import { useGlide } from "./glide.ts"
 import { useLocalViewMotion } from "./local-view-motion.ts"
 import { Leaders } from "./heroes.tsx"
@@ -275,7 +275,8 @@ export const QuestsView = memo(function QuestsView({
     void loadOlderQuests({ project: project?.id }).finally(() => setLoadingOlder(false))
   }, [loadingOlder, project?.id])
 
-  const effectiveDoneOpen = doneOpen || stateFilter === "done" || (!!data.qNorm && data.olderDone.length > 0)
+  const showDoneMatches = stateFilter === "done" || (!!data.qNorm && data.olderDone.length > 0)
+  const effectiveDoneOpen = doneOpen || showDoneMatches
   const showAllDone = allDone || stateFilter === "done" || data.olderDone.slice(DONE_PAGE).some(q => q.id === chosen)
   const visibleOlderDone = effectiveDoneOpen ? (showAllDone ? data.olderDone : data.olderDone.slice(0, DONE_PAGE)) : []
   const hiddenOlderDone = effectiveDoneOpen ? Math.max(0, data.olderDone.length - visibleOlderDone.length) : 0
@@ -306,10 +307,6 @@ export const QuestsView = memo(function QuestsView({
     },
     [tell, quests, data.projectById],
   )
-  const historyBtn = !guest && project && onHistory ? (
-    <Button size="sm" feelKind={false} type="button" className="gb-history-link board-history" onClick={onHistory}>History</Button>
-  ) : null
-
   const handleSelectQuest = useCallback((item: Quest) => setSelectedId(item.id), [])
   const handleAnswerQuest = useCallback(
     (questId: string, questionId: string, text: string) =>
@@ -366,95 +363,10 @@ export const QuestsView = memo(function QuestsView({
     if (q) openQuest(q)
   }, [quests, openQuest])
 
-  if (!quests.length && !notes.length && !data.otherNeeds.length && !data.openSuggestions.length) {
-    return (
-      <div className="gb-root board-quests">
-        {owner && data.telemetry && <TelemetryLine telemetry={data.telemetry} historyBtn={historyBtn} />}
-        {owner && data.repoOptions.length > 1 && (
-          <BoardReposBar
-            repoOptions={data.repoOptions}
-            manageReposHref={canSeePrivate && project ? `#w/${project.id}/setup/general` : undefined}
-          />
-        )}
-        {project && (
-          <WorkspaceProgress
-            project={project}
-            quests={quests}
-            tasks={tasks}
-            leaders={leaders}
-            owner={owner}
-          />
-        )}
-        {canSeePrivate && project && (
-          <WorkspacePrioritiesView
-            project={project}
-            quests={quests}
-            tasks={tasks}
-            todos={todos}
-            leaders={leaders}
-            servers={servers}
-            connected={connected}
-            me={me}
-            now={overrideNow}
-            collapsible
-            onSelectQuest={openQuestById}
-          />
-        )}
-        <Empty title="The board is empty" text="Tell the God what you want. Each wish becomes a quest here." tone="calm" />
-      </div>
-    )
-  }
-
-  const youTitle = guest ? "Waits for the owner" : "Needs you"
-  const youTotal = guest ? data.scope.forOwner : data.scope.needsYou
-  const totalMatches = data.filtered.you.length + data.filteredOtherNeeds.length + data.filtered.run.length + data.filtered.wait.length + data.filtered.done.length
-  const showSuggestions = stateFilter === "all" && !data.qNorm && data.openSuggestions.length > 0
-  const showNotes = stateFilter === "all" && !data.qNorm && data.remainingNotes.length > 0
-  const hasMainCol = data.filtered.you.length > 0 || data.filteredOtherNeeds.length > 0 || showSuggestions || showNotes || data.filtered.run.length > 0
-  const hasSideCol = data.waitGroups.length > 0 || data.todayWins.length > 0 || data.olderDone.length > 0
-  const filterTabs: FilterTab[] = [
-    { id: "all", label: "All", count: quests.length + data.otherNeeds.length },
-    { id: "you", label: guest ? "For owner" : "Needs you", count: youTotal, tone: youTotal > 0 ? "you" : undefined },
-    { id: "run", label: "Running", count: data.scope.running, tone: data.scope.running > 0 ? "run" : undefined },
-    { id: "wait", label: "Waiting", count: data.scope.waiting },
-    { id: "done", label: "Done", count: data.allGrouped.buckets.done.length },
-  ]
-
-  return (
-    <div ref={rootRef} className="gb-root board-quests" data-guest={guest || undefined}>
-      <BoardCommandHead
-        owner={owner}
-        telemetry={data.telemetry}
-        historyBtn={historyBtn}
-        summaryLine={data.summaryLine}
-        filterTabs={filterTabs}
-        stateFilter={stateFilter}
-        query={query}
-        leaderFilter={leaderFilter}
-        leaderOptions={data.leaderOptions}
-        repoFilter={repoFilter}
-        repoOptions={data.repoOptions}
-        manageReposHref={canSeePrivate && project ? `#w/${project.id}/setup/general` : undefined}
-        isFiltered={data.isFiltered}
-        searchInputRef={searchInputRef}
-        onStateFilter={switchStateFilter}
-        onQuery={setQuery}
-        onLeaderFilter={switchLeaderFilter}
-        onRepoFilter={switchRepoFilter}
-        onReset={resetFilters}
-      />
-
-      {project && (
-        <WorkspaceProgress
-          project={project}
-          quests={quests}
-          tasks={tasks}
-          leaders={leaders}
-          owner={owner}
-        />
-      )}
-
-      {canSeePrivate && project && (
+  const workspaceTools = project && (
+    <div className="gb-workspace-tools">
+      <WorkspaceProgress project={project} quests={quests} tasks={tasks} leaders={leaders} owner={owner} />
+      {canSeePrivate && (
         <WorkspacePrioritiesView
           project={project}
           quests={quests}
@@ -469,15 +381,85 @@ export const QuestsView = memo(function QuestsView({
           onSelectQuest={openQuestById}
         />
       )}
+      {owner && onHistory && (
+        <Button kind="quiet" size="sm" feelKind={false} type="button" className="gb-history-link board-history"
+          icon={<Icon name="history" size={16} />} onClick={onHistory}>
+          History
+        </Button>
+      )}
+    </div>
+  )
+  const manageReposHref = canSeePrivate && project ? `#w/${project.id}/setup/general` : undefined
 
-      {data.isFiltered && totalMatches === 0 && !showSuggestions ? (
+  if (!moreFromStore && !quests.length && !notes.length && !data.otherNeeds.length && !data.openSuggestions.length) {
+    return (
+      <div className="gb-root board-quests">
+        {workspaceTools}
+        {owner && data.telemetry && <TelemetryLine telemetry={data.telemetry} />}
+        {owner && data.repoOptions.length > 1 && (
+          <BoardReposBar repoOptions={data.repoOptions} manageReposHref={manageReposHref} />
+        )}
+        <Empty title="The board is empty" text="Tell the God what you want. Each wish becomes a quest here." tone="calm" />
+      </div>
+    )
+  }
+
+  const youTitle = guest ? "Waits for the owner" : "Needs you"
+  const youTotal = guest ? data.scope.forOwner : data.scope.needsYou
+  const totalMatches = data.filtered.you.length + data.filteredOtherNeeds.length + data.filtered.run.length + data.filtered.wait.length + data.filtered.done.length
+  const showSuggestions = stateFilter === "all" && !data.qNorm && data.openSuggestions.length > 0
+  const showNotes = stateFilter === "all" && !data.qNorm && data.remainingNotes.length > 0
+  const narrowed = !!data.qNorm || leaderFilter !== "all" || repoFilter !== "all"
+  // Deferred history belongs only to All and Done. It can outlast every loaded result.
+  const showHistory = (stateFilter === "all" || stateFilter === "done") && (!narrowed || data.filtered.done.length > 0)
+  const deferred = showHistory ? moreFromStore : 0
+  const noResults = data.isFiltered && totalMatches === 0 && !showSuggestions && !deferred
+  // A single state, repository or search already has its own one-tap clear.
+  const showReset = !noResults && (leaderFilter !== "all" ||
+    (stateFilter !== "all" && narrowed) || (repoFilter !== "all" && !!data.qNorm))
+  const hasMainCol = data.filtered.you.length > 0 || data.filteredOtherNeeds.length > 0 || showSuggestions || showNotes || data.filtered.run.length > 0
+  const hasSideCol = data.waitGroups.length > 0 || data.todayWins.length > 0 || data.olderDone.length > 0 || deferred > 0
+  const filterTabs: FilterTab[] = [
+    { id: "all", label: "All", count: quests.length + data.otherNeeds.length + moreFromStore },
+    { id: "you", label: guest ? "For owner" : "Needs you", count: youTotal, tone: youTotal > 0 ? "you" : undefined },
+    { id: "run", label: "Running", count: data.scope.running, tone: data.scope.running > 0 ? "run" : undefined },
+    { id: "wait", label: "Waiting", count: data.scope.waiting },
+    { id: "done", label: "Done", count: data.allGrouped.buckets.done.length + moreFromStore },
+  ]
+
+  return (
+    <div ref={rootRef} className="gb-root board-quests" data-guest={guest || undefined}>
+      {workspaceTools}
+      <BoardCommandHead
+        owner={owner}
+        telemetry={data.telemetry}
+        summaryLine={data.summaryLine}
+        filterTabs={filterTabs}
+        stateFilter={stateFilter}
+        query={query}
+        leaderFilter={leaderFilter}
+        leaderOptions={data.leaderOptions}
+        repoFilter={repoFilter}
+        repoOptions={data.repoOptions}
+        manageReposHref={manageReposHref}
+        showReset={showReset}
+        searchInputRef={searchInputRef}
+        onStateFilter={switchStateFilter}
+        onQuery={setQuery}
+        onLeaderFilter={switchLeaderFilter}
+        onRepoFilter={switchRepoFilter}
+        onReset={resetFilters}
+      />
+
+      {noResults ? (
         <Empty
           title="No quests match this filter"
           text="Try clearing the search text or switching back to all states."
           action={<Button kind="quiet" size="sm" onClick={resetFilters}>Show all quests</Button>}
         />
       ) : (
-        <div className="gb-deck" ref={deckRef} data-split={(hasMainCol && hasSideCol) || undefined}>
+        <div className="gb-deck" ref={deckRef} data-split={(hasMainCol && hasSideCol) || undefined}
+          data-filter={stateFilter} data-narrowed={narrowed || undefined}>
           {hasMainCol && (
             <div className="gb-col-main">
               <NeedsSection
@@ -534,9 +516,9 @@ export const QuestsView = memo(function QuestsView({
                 effectiveDoneOpen={effectiveDoneOpen}
                 visibleOlderDone={visibleOlderDone}
                 hiddenOlderDone={hiddenOlderDone}
-                moreOnServer={moreFromStore}
+                moreOnServer={deferred}
                 loadingMore={loadingOlder}
-                onToggle={(next, el) => { feel(next ? "open" : "close", { el }); setDoneOpen(next) }}
+                onToggle={showDoneMatches ? undefined : (next, el) => { feel(next ? "open" : "close", { el }); setDoneOpen(next) }}
                 onShowAll={() => setAllDone(true)}
                 onLoadMore={handleLoadOlder}
                 rowNode={rowNode}

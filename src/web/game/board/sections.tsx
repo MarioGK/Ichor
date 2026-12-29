@@ -43,24 +43,19 @@ export function BoardNeedRow({
       data-need={need.key}
       data-need-kind={need.kind}
     >
-      <div className="gb-row-top">
+      <Button full className="gb-need-open" feelKind={false} onClick={open}>
         <span className="gb-art-svg" aria-hidden="true" style={{ width: 32, height: 32, color: "var(--silver)" }}>
           <Glyph name="bolt" size={18} />
         </span>
 
-        <button type="button" className="gb-row-main" onClick={open}>
+        <span className="gb-row-main">
           <span className="gb-row-head">
             <span className="gb-row-title">{title}</span>
           </span>
           {need.body && <span className="gb-row-why">{need.body}</span>}
-        </button>
-
-        <div className="gb-row-act">
-          <Button kind="you" size="sm" tip={need.body || need.title} onClick={open}>
-            {actionLabel}
-          </Button>
-        </div>
-      </div>
+        </span>
+        <span className="gb-need-label">{actionLabel}</span>
+      </Button>
     </article>
   )
 }
@@ -325,7 +320,7 @@ export function OlderDoneSection({
   hiddenOlderDone: number
   moreOnServer?: number
   loadingMore?: boolean
-  onToggle: (next: boolean, el: HTMLElement) => void
+  onToggle?: (next: boolean, el: HTMLElement) => void
   onShowAll: () => void
   onLoadMore?: () => void
   rowNode: (q: Quest) => ReactNode
@@ -334,20 +329,24 @@ export function OlderDoneSection({
   const totalCount = olderDone.length + moreOnServer
   return (
     <section className="gb-section" aria-label="Done">
-      <button
-        type="button"
-        className="gb-done-toggle group-head done-toggle"
-        data-group="done"
-        aria-expanded={effectiveDoneOpen}
-        onClick={e => onToggle(!effectiveDoneOpen, e.currentTarget)}
-      >
-        <span className="gb-done-left">
-          <Glyph name="check" size={14} />
-          <span>{hasTodayWins ? "Older done" : "Done"}</span>
-          <span className="gb-ftab-n done-count">{totalCount}</span>
-        </span>
-        <Glyph name="down" size={14} className="gb-done-chev" />
-      </button>
+      {onToggle ? (
+        <button
+          type="button"
+          className="gb-done-toggle group-head done-toggle"
+          data-group="done"
+          aria-expanded={effectiveDoneOpen}
+          onClick={e => onToggle(!effectiveDoneOpen, e.currentTarget)}
+        >
+          <span className="gb-done-left">
+            <Glyph name="check" size={14} />
+            <span>{hasTodayWins ? "Older done" : "Done"}</span>
+            <span className="gb-ftab-n done-count">{totalCount}</span>
+          </span>
+          <Glyph name="down" size={14} className="gb-done-chev" />
+        </button>
+      ) : hasTodayWins && (
+        <h2 className="gb-section-title">Older done</h2>
+      )}
       {effectiveDoneOpen && (
         <div className="gb-rows">
           {visibleOlderDone.map(q => rowNode(q))}

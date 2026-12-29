@@ -1,5 +1,6 @@
 /** Cite registration, deep-link focus, passage highlight, scroll jump, and quest keyboard shortcuts. */
 import { useCallback, useEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from "react"
+import { can } from "../../../rights.ts"
 import type { Quest, Task } from "../../../types.ts"
 import {
   findPassageRanges,
@@ -456,8 +457,10 @@ export function useQuestNavigation({
         run: () => {
           if (!canAct || !q) return false
           if (q.state === "asking" || q.state === "push?" || q.state === "stuck") {
+            if (!can(q, q.state === "asking" ? "change" : "say")) return false
             setComposerMode(m => (m === "change" ? null : "change"))
           } else if (busy(q) || q.state === "posted" || q.state === "paused") {
+            if (!can(q, "say")) return false
             setComposerMode(m => (m === "add" ? null : "add"))
           } else {
             return false

@@ -142,15 +142,21 @@ export function questSummary({ q, tasks, glance, status, guest, connected }: Inp
   } else if (q.state === "stuck") {
     progress = "Stuck."
     // Recorded failures have a plain status. Keep raw diagnostics in Details, including recognizable legacy failures.
-    const diagnostic = q.events?.some(e => e.what === "stuck") || inferStuckCause(q) !== "error"
+    const cause = inferStuckCause(q)
+    const diagnostic = q.events?.some(e => e.what === "stuck") || cause !== "error"
     blocker = (!diagnostic && read(q.why)) || repair || (checks.bad ? "A check failed." : read(s.now)) || "Work cannot continue."
-    next = can("again") ? next || "Review the problem before retrying." : "Waiting for the owner."
+    if (!can("again")) next = "Waiting for the owner."
+    else if (!restricted && s.act?.what === "again") {
+      next = checks.bad && cause !== "send" && cause !== "live"
+        ? "Open Proof to review the failed check, then choose Try again."
+        : "Review Developer details before choosing Try again."
+    } else next ||= "Review the problem before retrying."
   } else if (q.state === "asking" || q.state === "push?") {
     const release = q.state === "push?"
     progress = release ? "Waiting for a release decision." : "Plan ready."
     blocker = release ? RELEASE_APPROVAL : "Plan approval needed."
     next = !can(release ? "push" : "go") ? "Waiting for the owner." :
-      release ? "Review the proof before approving release." : "Review the plan and choose Go or request changes."
+      release ? "Review the proof before approving release." : "Review the plan and choose Start or request changes."
     if (release && (repair || checks.bad || checks.pending)) {
       blocker = repair || (checks.bad ? "A check failed." : "Checks pending.")
       next = "Review the outstanding checks before release."

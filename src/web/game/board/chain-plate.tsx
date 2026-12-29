@@ -52,7 +52,6 @@ export const ChainPlate = memo(function ChainPlate({
     : 0
   const previewCount = Math.max(CHAIN_PREVIEW, priorityCount)
   const shown = isOpen ? chain.quests : chain.quests.slice(0, previewCount)
-  const hiddenCount = Math.max(0, chain.quests.length - shown.length)
   const bq = chain.blockerQuest
   const blockerHref = owner && bq ? `#${questPath(bq)}` : undefined
   const blockerTone: Tone = bq
@@ -95,7 +94,7 @@ export const ChainPlate = memo(function ChainPlate({
             </p>
           )}
         </div>
-        {chain.quests.length > previewCount && (
+        {chain.quests.length > previewCount && !forceExpand && !containsFocus && (
           <Button
             kind="quiet"
             size="sm"
@@ -166,11 +165,6 @@ export const ChainPlate = memo(function ChainPlate({
             </div>
           )
         })}
-        {hiddenCount > 0 && (
-          <Button kind="quiet" size="sm" onClick={() => setExpanded(true)}>
-            +{hiddenCount} more waiting for Quest {chain.blockerN}
-          </Button>
-        )}
       </div>
     </section>
   )

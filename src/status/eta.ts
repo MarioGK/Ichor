@@ -7,6 +7,13 @@ import type { Quest, Task } from "../types.ts"
 import { clip, MAX_SENTENCE, openWait, type EtaOpts, type QuestEta, type StepEta, type Usual } from "./shared.ts"
 import { STEP_LABELS } from "./steps.ts"
 
+/** The board and quest detail call plan approval Start. Keep the same conditional forecast. */
+export function startEstimate(est: QuestEta | undefined) {
+  return est?.presentation?.start === "go"
+    ? { ...est, text: est.text.replace(/after your Go$/, "after you choose Start") }
+    : est
+}
+
 const TOO_EARLY = "Too early to say"
 
 /** Bump when the estimator or its displayed promise changes. */

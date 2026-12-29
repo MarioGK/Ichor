@@ -84,14 +84,22 @@ export function questProgress(q: Quest, qTasks: readonly Task[], qSteps: readonl
   }
 }
 
-export function toneFor(q: Quest, status: Status, owner: boolean): Tone {
+export function toneFor(q: Quest, status: Status, owner: boolean, live?: string): Tone {
   if (owner && status.needs) return "you"
   if (q.state === "stuck") return !owner ? "bad" : status.group === "run" ? "run" : status.group === "wait" ? "wait" : "bad"
-  if (q.state === "delivered") return "run" // Live is lit red, not green
+  if (q.state === "delivered") return confirmedDelivery(q, live) ? "done" : "calm"
   if (q.state === "stopped") return "calm"
   if (status.group === "run") return "run"
   if (status.group === "wait") return "wait"
   return status.group === "you" ? "you" : "calm"
+}
+
+/** Keep older rows and Priorities on the same release terms as today's results. */
+export function boardState(q: Quest, state: string, live?: string): string {
+  if (q.state === "delivered") return deliveryLabel(q, live)
+  if (!live && q.state === "push?" && state === "Ready for live") return "Ready to deliver"
+  if (!live && q.state === "pushing" && state === "Going live") return "Delivering"
+  return angelWords(state)
 }
 
 export function questToGlance(
@@ -130,17 +138,25 @@ export function questToGlance(
     now: angelWords(rawStatus.now),
     next: angelWords(rawStatus.next),
     you: angelWords(rawStatus.you),
+    ...(rawStatus.act?.what === "go" && {
+      act: { ...rawStatus.act, label: "Start" },
+      next: q.small ? "The builder starts once you approve." : "The team starts building once you approve.",
+      you: q.small ? "Choose Start to approve." : "Review the plan and choose Start.",
+    }),
   }
   const doneCompact = opts.compact && (q.state === "delivered" || q.state === "stopped")
+  const live = q.state === "delivered" ? confirmedDelivery(q, opts.project?.live) : !!opts.project?.live
   const qSteps = doneCompact
     ? []
-    : steps(q, [...qTasks], opts.now).map(s =>
-        s.step === "judge" ? { ...s, label: "Angel" } : s,
-      )
+    : steps(q, [...qTasks], opts.now).map(s => {
+        if (s.step === "judge") return { ...s, label: "Angel" }
+        if (s.step === "live" && !live) return { ...s, label: q.report ? "Answer" : "Deliver" }
+        return s
+      })
   const { parts } = doneCompact
     ? { parts: { done: 1, active: 0, repair: 0, total: 1 } }
     : questProgress(q, qTasks, qSteps)
-  const tone = toneFor(q, status, opts.owner)
+  const tone = toneFor(q, status, opts.owner, opts.project?.live)
   if (doneCompact) {
     return {
       glance: {
@@ -148,13 +164,12 @@ export function questToGlance(
         n: q.n,
         title: q.title,
         gets: angelWords(status.now),
-        state: q.state === "delivered" ? deliveryLabel(q, opts.project?.live)
-          : q.joined !== undefined ? "Joined" : q.undo ? "Taken back" : "Stopped",
+        state: boardState(q, "Stopped", opts.project?.live),
         tone,
         progress: 1,
         now: [],
-        done: [],
         left: [],
+        done: [],
         stats: [],
       },
       status,
@@ -187,7 +202,7 @@ export function questToGlance(
     get done() { return rawGlance.done },
     get stats() { return rawGlance.stats },
     gets: angelWords(rawGlance.gets),
-    state: angelWords(rawGlance.state),
+    state: boardState(q, rawGlance.state, opts.project?.live),
     now: rawGlance.now.map(w => ({ ...w, who: angelWords(w.who), does: angelWords(w.does) })),
     tone,
     eta: etaVal,

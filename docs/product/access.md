@@ -59,7 +59,7 @@ Keep secrets in the appropriate settings. Each person has their own drafts and r
 
 Only the author can see a [planning draft](planning.md#start-or-return-later) or its **Continue your plan** question beside a participating God. Members and project Owners can plan in one workspace at a time. Only the global owner can combine projects. The [server](../../src/planning.ts) checks the author and access to every selected workspace. Each resulting quest is visible in its own workspace under the usual rules.
 
-The directory hides the preview when you disconnect, switch accounts or lose access. Another account on the same device sees neither your draft nor a cached question or unsent reply, even in a shared workspace. When you return, Ichor checks your access again before showing the question or reopening the plan. Once access is restored, use **Saved plans** if the shortcut is missing.
+The [private index](../../src/web/unfinished-plans.ts) in All Gods, the Gods menu and chat hides previews when you disconnect, switch accounts or lose access. Another account on the same device sees neither your draft nor a cached question or unsent reply. Even with a [link to a plan](../../deploy/tests/plan-links-page.ts), Ichor checks the author, the linked workspace, membership in every participating workspace and whether the plan already started. Once access returns, use **Saved plans** to find drafts and started work.
 
 See the [draft permission checks](../../deploy/tests/planning.ts) and [same-device account switch](../../deploy/tests/plan-resume-page.ts).
 

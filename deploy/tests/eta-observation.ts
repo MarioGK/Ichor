@@ -117,6 +117,24 @@ try {
   clock += ETA_STEP_MS
   assert.equal(await observeEta(prior, "page"), false)
   assert.equal(writes.length, 0)
+  const fixtures = await import("../made-up.ts")
+  clock = fixtures.NOW
+  save("project", fixtures.project)
+  for (const item of fixtures.quests) save("quest", item)
+  for (const item of fixtures.tasks) save("task", item)
+  const asking = fixtures.byKey.asking!
+  const plan = eta(asking, fixtures.tasks, usual(fixtures.quests, fixtures.tasks, asking.project, { live: true }), { live: true })!
+  assert.match(plan.text, /after your Go$/)
+  const approval = { quest: asking.id, form: "full", text: plan.text.replace("after your Go", "after you choose Start") }
+  assert.equal(await observeEta(approval, "api"), false)
+  assert.equal(await observeEta(approval, "cli"), false)
+  assert.equal(await observeEta({ ...approval, text: approval.text + " " }, "page"), false)
+  assert.equal(await observeEta({ ...approval, text: approval.text.replace(/\d+/, "999") }, "page"), false)
+  assert.equal(await observeEta(approval, "page"), true)
+  assert.deepEqual(writes.pop(), { ...plan.presentation, at: clock, source: "page" })
+  assert.equal(await observeEta({ ...approval, text: plan.text }, "page"), true)
+  assert.deepEqual(writes.pop(), { ...plan.presentation, at: clock, source: "page" })
+  console.log("Start and legacy forecasts record the same plan approval. Altered times and unrecognized wording rejected.")
   console.log("ETA observations matched displayed values, scope, eligibility and clock rollover.")
 } finally {
   Date.now = realNow

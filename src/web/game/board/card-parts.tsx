@@ -22,7 +22,7 @@ import { changesHref } from "../../places.ts"
 import { canOrderSmall, shortModel } from "../../promises.tsx"
 import { questAdditions, type QuestAddition } from "../../quest.tsx"
 import { busy, Icon, over, span } from "../../ui.tsx"
-import { Button, formatSince, Glyph, Tip, useElapsedClock, type Doing } from "../kit.tsx"
+import { Button, formatSince, Glyph, Tag, Tip, useElapsedClock, type Doing } from "../kit.tsx"
 import { questRepoEntries, repoCommitUrl } from "../repo-ui.ts"
 
 const EMPTY_MESSAGES: Message[] = []
@@ -109,6 +109,8 @@ export const RunningPartySummary = memo(function RunningPartySummary({
   hero,
   workers,
   statusNow,
+  state,
+  progress,
   etaShort,
   etaQuest,
   owner,
@@ -117,6 +119,8 @@ export const RunningPartySummary = memo(function RunningPartySummary({
   hero?: Leader
   workers: readonly Doing[]
   statusNow: string
+  state: string
+  progress: number
   etaShort?: string
   etaQuest?: string
   owner: boolean
@@ -128,9 +132,6 @@ export const RunningPartySummary = memo(function RunningPartySummary({
     () => etaSeenRef(etaQuest, "short", etaQuest ? etaShort : undefined),
     [etaQuest, etaShort],
   )
-  if (!owner) {
-    return <span className="gb-row-why">{statusNow}</span>
-  }
   const helpers = workers.filter(w => w.kind !== "leader")
   const partyNames = [
     hero?.name,
@@ -154,11 +155,14 @@ export const RunningPartySummary = memo(function RunningPartySummary({
   const content = (
     <span className="gb-row-party">
       <span className="gb-row-party-who">
-        <span className="gk-live-pulse" aria-hidden="true" />
-        <span>{partyNames.length ? `${partyNames.join(" + ")} · ${compactNow}` : compactNow}</span>
+        <span>{!owner ? statusNow : partyNames.length ? `${partyNames.join(" + ")} · ${compactNow}` : compactNow}</span>
       </span>
       {oldestSince !== undefined && <span className="gb-row-time">{formatSince(oldestSince, now)}</span>}
-      {etaShort && <span ref={etaQuest ? etaRef : undefined} className="gb-row-eta">· {etaShort}</span>}
+      <span className="gb-row-stage">
+        <Tag tone="run" pulse shape="dot">{state}</Tag>
+        {owner && etaShort && <span ref={etaQuest ? etaRef : undefined} className="gb-row-eta">· {etaShort}</span>}
+      </span>
+      <span className="gb-row-percent" title="Estimated quest progress">{Math.round(progress * 100)}%</span>
     </span>
   )
   return tip ? <Tip text={tip} title="At work now">{content}</Tip> : content
@@ -312,6 +316,7 @@ export function CardActionRow({
           <Button
             kind={status.needs ? "you" : act.what === "first" ? "quiet" : "main"}
             data-main-button=""
+            aria-label={`${act.label} quest #${q.n}`}
             tip={status.next}
             onClick={() => tell(act.what, act.text)}
           >

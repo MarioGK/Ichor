@@ -1,3 +1,4 @@
+import { startEstimate } from "./status/eta.ts"
 import { ETA_STEP_MS } from "./eta.ts"
 import { recordFirstEta } from "./first-eta.ts"
 import { eta, usual } from "./status.ts"
@@ -33,9 +34,11 @@ export async function observeEta(body: unknown, source: "page" | "cli" | "api", 
 
   // A report can cross one formatter tick in transit. Keep the presentation from the matching tick.
   for (const now of [at, at - ETA_STEP_MS]) {
-    const est = eta(q, tasks, history, { now, live, archived: !!workspace.archived })
-    if (!est?.known) continue
+    const forecast = eta(q, tasks, history, { now, live, archived: !!workspace.archived })
     const full = body.form === "full"
+    // Other pages and earlier clients still use the original approval wording.
+    const est = source === "page" && full && body.text !== forecast?.text ? startEstimate(forecast) : forecast
+    if (!est?.known) continue
     if (body.text !== (full ? est.text : est.short)) continue
     const shown = full ? est.presentation : est.shortPresentation
     if (!shown || (shown.middleMin === undefined && shown.upperMin === undefined)) continue

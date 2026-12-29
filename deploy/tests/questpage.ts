@@ -11,6 +11,7 @@
  * - deep-link targets open the right tab and place; small things left; the kept plan's link
  * - `place` resolves file/worktree paths and quest agent links in built, look, evidence, summary and reasons
  */
+import { startEstimate } from "../../src/status/eta.ts"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { CAUSES, type Cause } from "../../src/history.ts"
@@ -84,7 +85,7 @@ for (const q of quests) {
   need(!html.includes(">Judge<"), `${tag}: the visible word is Angel`)
   need(!html.includes('class="thread"'), `${tag}: no external thread links`)
   need(!html.includes("t3.codes") && !html.includes("T3 Code"), `${tag}: leaked T3 Code text`)
-  const expectedEta = eta(q, qTasks, usualAll, { now: NOW, live: !!project.live })
+  const expectedEta = startEstimate(eta(q, qTasks, usualAll, { now: NOW, live: !!project.live }))
   if (expectedEta) {
     need(hasText(html, expectedEta.text), `${tag}: missing eta().text (${expectedEta.text})`)
     if (expectedEta.stepText) need(hasText(html, expectedEta.stepText), `${tag}: missing eta().stepText (${expectedEta.stepText})`)

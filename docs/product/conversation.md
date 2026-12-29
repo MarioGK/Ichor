@@ -4,7 +4,7 @@
 
 Use the [control index](capabilities.md) to find the right setting. A comparison alone sends no order and gives the God no standing authority.
 
-For a private discussion before committing to work, tap [Plan first](planning.md) in God chat for a new wish. The God challenges the approach, asks questions and proposes quests for your review. Only **Start** creates them.
+For a private discussion before committing to work, tap [Plan first](planning.md) in God chat for a new wish. The God challenges the approach, asks questions and proposes quests for your review. Choose [Continue plan](planning.md#start-or-return-later) for your latest unfinished conversation, tap the number beside it to find an earlier one or choose **New** for a separate wish. Your regular chat draft stays separate. Only **Start** creates the reviewed quests.
 
 ## Manage a setting in God chat
 

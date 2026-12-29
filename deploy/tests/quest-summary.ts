@@ -202,6 +202,11 @@ assert.equal(old({ state: "stuck", why: "Internal failure on server north.",
   events: [{ at: 3, what: "stuck", cause: "error" }] }).blocker, "Something went wrong and the quest could not continue.")
 assert.equal(old({ state: "stopped", why: "Cancelled." }).blocker, "Cancelled.")
 
+const failedCheck = { state: "stuck", proofs: [{ ...pass, state: "bad" }] } satisfies Partial<Quest>
+assert.equal(old(failedCheck).next, "Open Proof to review the failed check, then choose Try again.")
+assert.equal(old({ ...failedCheck, may: [] }).next, "Waiting for the owner.")
+assert.doesNotMatch(old({ ...failedCheck, events: [{ at: 3, what: "stuck", cause: "send" }] }).next, /Open Proof/)
+
 const privateQuest: Quest = { ...base, state: "working", wish: "Private wish", goal: "Private goal",
   better: q.better, questions: [{ ...q.questions[0]!, state: "open" }], why: "Private reason" }
 const input: Parameters<typeof questSummary>[0] = {
@@ -216,7 +221,7 @@ for (const restricted of [{ ...input, guest: true }, { ...input, q: { ...private
   assert.equal(summary.next, "Waiting for the owner.")
 }
 assert.equal(old({ state: "asking", may: [] }).next, "Waiting for the owner.")
-assert.match(old({ state: "asking", may: ["go"] }).next, /choose Go/)
+assert.match(old({ state: "asking", may: ["go"] }).next, /choose Start/)
 const waiting = questSummary({ ...input, q: { ...privateQuest, questions: [] } })
 assert.equal(waiting.blocker, "Private decision")
 assert.equal(waiting.next, "Private action")

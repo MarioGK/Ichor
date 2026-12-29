@@ -147,6 +147,10 @@ The [guide regression](../../deploy/tests/eta-corrections-guide.ts) checks the l
 
 ## Release
 
+On [quest cards](../../src/web/game/board/quest-card.tsx), including older results, **Live** means a confirmed live delivery, **Delivered** covers repository delivery without a confirmed live result, and **Answered** identifies a report. The [result checks](../../deploy/tests/board-focus.ts) use the [same evidence rules as today's results](../../src/web/game/delivery.ts). While reviewing a release, **Change something** keeps an unsent draft on this device across filtering or reload. The [browser check](../../deploy/tests/board-focus-page.ts) verifies that sending the change leaves approval untouched.
+
+If a push or deployment fails, the global owner can choose [**Recover delivery**](recovery.md#recover-a-failed-delivery) on the folded or open card. [Opening recovery](../../deploy/tests/board-delivery-recovery-page.ts) leaves retries and approvals untouched.
+
 When another Ichor check is active, Ichor can [group newly approved changes](../../src/engine/land.ts) for up to 12 seconds from the oldest release request. Restarts and new arrivals cannot restart the timer. Small, urgent, isolated and previously attempted releases skip this wait. A check in a different workspace never starts it. This is time to collect work, not a promised deployment time. See the [restart and queue checks](../../deploy/tests/release-latency.ts).
 
 After the Angel passes, the [release queue](../../src/engine/release-order.ts) gives the longest waiting batch a turn. Small changes have priority for the first five minutes. An older batch, including a quest isolated after a failed check or a quest with several repositories, gets a turn even while new work arrives. A failed Git join only counts against its own batch. Six consecutive join errors stop that batch for investigation. A busy workshop cannot pass a check or count as a test start. The [interrupted queue test](../../deploy/tests/release-fairness.ts) repeats the 13-quest backlog and disconnects the Git worker before a test can start.

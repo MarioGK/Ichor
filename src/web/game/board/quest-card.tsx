@@ -1,9 +1,12 @@
+import { startEstimate } from "../../../status/eta.ts"
 import { reviewed } from "../../../quest-confirmation.ts"
 /**
  * Compact board row / expandable quest card (QuestCardView) and its live wrapper (QuestCard).
  * Drop-in replacement for src/web/quest.tsx's QuestCard.
  */
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { secretQuestion } from "../../../ask-risk.ts"
+import { canRejectPlan } from "../../../reject-quest.ts"
 import { sortsThroughGod } from "../../../additions.ts"
 import { noticeOf, releaseMove } from "../../../notice.ts"
 import { isMultiRepoQuest } from "../../../repos.ts"
@@ -11,9 +14,12 @@ import type { ModelNames } from "../../../model-words.ts"
 import { can } from "../../../rights.ts"
 import { hide } from "../../../secret.ts"
 import { eta, usual, type Status, type StatusGroup, type Usual } from "../../../status.ts"
+import { ANSWER_HINT } from "../../../status/shared.ts"
 import type { Leader, Project, Quest, Server, Task } from "../../../types.ts"
 import { feel } from "../../effects/feel.ts"
 import { reducedMotion } from "../../effects/prefs.ts"
+import { sends } from "../../device.ts"
+import { useKeptText } from "../../kept-text.ts"
 import {
   order,
   useAllTasks,
@@ -25,6 +31,7 @@ import {
   useTasks,
 } from "../../live.ts"
 import { useLimitNames } from "../../model-places.tsx"
+import { canOrderSmall } from "../../promises.tsx"
 import { proofHref } from "../../places.ts"
 import { Icon, questPath } from "../../ui.tsx"
 import type { EtaModel } from "../glance.ts"
@@ -87,6 +94,55 @@ export type QuestCardViewProps = {
   onSelect?: (q: Quest) => void
 }
 
+/** Share the release draft with the quest page, including after the row is filtered out. */
+function ReleaseChange({
+  id, send, close,
+}: {
+  id: string
+  send: (text: string) => boolean
+  close: () => void
+}) {
+  const [draft, setDraft] = useKeptText(`quest ${id} change`)
+  return (
+    <form
+      className="gb-inline-form"
+      onSubmit={e => {
+        e.preventDefault()
+        const text = draft.trim()
+        if (text && send(text)) {
+          setDraft("", draft)
+          close()
+        }
+      }}
+    >
+      <textarea
+        name="text"
+        rows={3}
+        autoFocus
+        maxLength={8000}
+        value={draft}
+        onChange={e => setDraft(e.target.value)}
+        aria-label="What to change"
+        placeholder="What should be different?"
+        onKeyDown={e => {
+          if (sends(e)) {
+            e.preventDefault()
+            e.currentTarget.form?.requestSubmit()
+          }
+          if (e.key === "Escape") {
+            e.stopPropagation()
+            close()
+          }
+        }}
+      />
+      <div className="gb-actions">
+        <Button type="submit" kind="main" size="sm" disabled={!draft.trim()}>Send</Button>
+        <Button kind="quiet" size="sm" onClick={close}>Cancel</Button>
+      </div>
+    </form>
+  )
+}
+
 export const QuestCardView = memo(function QuestCardView({
   q,
   tasks,
@@ -140,9 +196,13 @@ export const QuestCardView = memo(function QuestCardView({
     () => [...openQuestions, ...visibleQuestions.filter(x => x.state !== "open")],
     [openQuestions, visibleQuestions],
   )
+  // A plan has its own rejection. Give only one ordinary question the full
+  // quest needed for a guarded rejection, while keeping every answer editor.
+  const planRejection = (full || canOrderSmall(q, tasks)) && canRejectPlan(q)
+  const rejection = !planRejection && openQuestions.find(item => item.kind === "asked" && !secretQuestion(item))
+  const questionContext = { id: q.id, n: q.n, title: q.title, project: q.project, may: q.may }
   const [expanded, setExpanded] = useState(() => defaultExpanded ?? (!expandable || !!chosen || openQuestions.length > 0))
   const [goLiveChange, setGoLiveChange] = useState(false)
-  const [goLiveDraft, setGoLiveDraft] = useState("")
   const [goLiveSent, setGoLiveSent] = useState<string[]>([])
   const showGoLive = useRef(false)
 
@@ -200,7 +260,7 @@ export const QuestCardView = memo(function QuestCardView({
   const rowKind: StatusGroup = groupOverride ?? status.group
   const needsEta = isOpen || rowKind === "run"
   const questEta = useMemo(
-    () => (needsEta ? eta(q, tasks, usualMap, { now: refNow, guest: !owner, live: !!project?.live, archived: !!locked }) : undefined),
+    () => (needsEta ? startEstimate(eta(q, tasks, usualMap, { now: refNow, guest: !owner, live: !!project?.live, archived: !!locked })) : undefined),
     [needsEta, q, tasks, usualMap, refNow, owner, project?.live, locked],
   )
   const showNeeds = canAct && status.needs && rowKind === "you"
@@ -215,7 +275,10 @@ export const QuestCardView = memo(function QuestCardView({
         ...(can(q, "stop") ? [{ id: "stop", say: "Stop", tip: "Stop without putting the finished work live.", asksFirst: true }] : []),
       ]
     : []
-  const rowTone: Tone = showNeeds ? "you" : rowKind === "run" ? "run" : rowKind === "wait" ? "wait" : "calm"
+  const rowTone: Tone = showNeeds ? "you" : rowKind === "run" ? "run" : rowKind === "wait" ? "wait" : glance.tone
+  const showRecovery = canAct && !!deliveryRecoveryHref
+  // Keep other status messages, e.g. a delivery failure alongside a question.
+  const answeringHere = expandable && canAct && openQuestions.length > 0 && status.you === ANSWER_HINT
 
   useEffect(() => {
     if (!isPushAsk) setGoLiveChange(false)
@@ -235,6 +298,7 @@ export const QuestCardView = memo(function QuestCardView({
     || (q.state !== "stuck" && !!q.help?.case && (q.help.state === "looking" || q.help.state === "asked"))
   ) ? q.help!.state : undefined
 
+  const showRowState = !isOpen && !showPrimaryOnRow && (rowKind !== "run" || !!helpView)
   const etaQuest = questEta?.short && questEta.shortPresentation ? questEta.shortPresentation.quest : undefined
   const touchedRepos = useMemo(
     () => (owner && !q.may && project && isMultiRepoQuest(project, tasks, q) ? questRepoEntries(project, q, tasks) : []),
@@ -243,28 +307,31 @@ export const QuestCardView = memo(function QuestCardView({
 
   const rowSummary = (
     <>
-      <div className="gb-row-head">
+      <span className="gb-row-head">
         {q.n !== undefined && <span className="gb-qnum">#{q.n}</span>}
         {isFirst && <FirstMark />}
         <span className="gb-row-title">{q.title}</span>
-      </div>
+        {expandable && owner && <Icon name="down" size={13} />}
+      </span>
 
       {touchedRepos.length > 0 && (
-        <div className="gb-row-repos" aria-label="Repositories">
+        <span className="gb-row-repos" aria-label="Repositories">
           {touchedRepos.map(entry => (
             <span key={entry.repo.id} className="gb-row-repo">
               <Icon name="repo" size={11} />
               <span>{entry.repo.name}</span>
             </span>
           ))}
-        </div>
+        </span>
       )}
 
-      {rowKind === "run" && !helpView ? (
+      {!isOpen && (rowKind === "run" && !helpView ? (
         <RunningPartySummary
           hero={owner ? hero : undefined}
           workers={owner ? glance.now : []}
           statusNow={status.now}
+          state={glance.state}
+          progress={glance.progress}
           etaShort={questEta?.short}
           etaQuest={etaQuest}
           owner={owner}
@@ -272,7 +339,7 @@ export const QuestCardView = memo(function QuestCardView({
         />
       ) : (
         <span className="gb-row-why">{isPushAsk ? noticeOf(q).line : status.now}</span>
-      )}
+      ))}
     </>
   )
 
@@ -301,7 +368,7 @@ export const QuestCardView = memo(function QuestCardView({
       <div className="gb-row-top">
         <div className="gb-row-art">
           <QuestArt q={q} live={project?.live} size={rowKind === "run" ? 36 : 34} />
-          {owner && rowKind === "run" && !q.small && (
+          {owner && rowKind === "run" && !isOpen && !q.small && (
             <span className="gb-being-badge" title={hero ? `${hero.name} (Lv ${hero.level})` : "Leader at work"}>
               <BeingArt hero={hero} state={beingStateForQuest(q)} size={22} />
             </span>
@@ -326,44 +393,38 @@ export const QuestCardView = memo(function QuestCardView({
           </div>
         )}
 
-        <div className="gb-row-act">
-          {showPrimaryOnRow ? (
-            <Button
-              kind={showNeeds ? "you" : primaryAct.what === "first" ? "quiet" : "main"}
-              size="sm"
-              data-main-button=""
-              tip={isPushAsk ? pushMove.tip : status.next}
-              onClick={() => tell(primaryAct.what, primaryAct.text)}
-            >
-              {isPushAsk ? pushMove.say : primaryAct.label}
-            </Button>
-          ) : rowKind === "run" ? (
-            <>
-              <Tag tone="run" pulse shape="dot">{glance.state}</Tag>
-              <span className="gb-row-percent" title="Estimated quest progress">
-                {Math.round(glance.progress * 100)}%
-              </span>
-            </>
-          ) : !isOpen ? (
-            <Tag tone={rowTone} shape={showNeeds ? "bolt" : "dot"}>{glance.state}</Tag>
-          ) : null}
-        </div>
+        {(showRecovery || showPrimaryOnRow || showRowState) && (
+          <div className={showRecovery ? "gb-row-act gb-row-recovery" : "gb-row-act"}>
+            {showRecovery && (
+              <a
+                className="gk-btn gb-row-recovery-link"
+                data-kind="quiet"
+                data-size="sm"
+                data-recovery="delivery"
+                aria-label={`Recover delivery for quest #${q.n}`}
+                href={deliveryRecoveryHref}
+              >
+                <Icon name="open-quest" size={16} />
+                <span className="gk-btn-label">Recover delivery</span>
+              </a>
+            )}
+            {showPrimaryOnRow ? (
+              <Button
+                kind={showNeeds ? "you" : primaryAct.what === "first" ? "quiet" : "main"}
+                size="sm"
+                data-main-button=""
+                aria-label={`${isPushAsk ? pushMove.say : primaryAct.label} quest #${q.n}`}
+                tip={isPushAsk ? pushMove.tip : status.next}
+                onClick={() => tell(primaryAct.what, primaryAct.text)}
+              >
+                {isPushAsk ? pushMove.say : primaryAct.label}
+              </Button>
+            ) : showRowState && (
+              <Tag tone={rowTone} shape={showNeeds ? "bolt" : "dot"}>{glance.state}</Tag>
+            )}
+          </div>
+        )}
       </div>
-
-      {canAct && deliveryRecoveryHref && (
-        <div className="gb-row-recovery">
-          <a
-            className="gk-btn gb-row-recovery-link"
-            data-kind="main"
-            data-size="sm"
-            data-recovery="delivery"
-            href={deliveryRecoveryHref}
-          >
-            <Icon name="open-quest" size={16} />
-            <span className="gk-btn-label">Recover delivery</span>
-          </a>
-        </div>
-      )}
 
       {rowKind !== "done" && (
         <div className="gb-row-bar" data-motion-caption="progress" data-quest={q.id}>
@@ -383,20 +444,19 @@ export const QuestCardView = memo(function QuestCardView({
 
       {isOpen && (
         <div className="gb-row-detail">
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "var(--space-2)", flexWrap: "wrap" }}>
-            <div style={{ display: "inline-flex", alignItems: "center", gap: "var(--space-2)" }}>
-              {owner && !q.small && (
-                <BeingArt hero={hero} state={beingStateForQuest(q)} size={28} />
-              )}
-              <Tag tone={rowTone} pulse={rowKind === "run"} shape={showNeeds ? "bolt" : "dot"}>
-                {glance.state}
-              </Tag>
-              {owner && !q.small && hero && <small style={{ color: "var(--silver)", fontWeight: 600 }}>{hero.name}</small>}
-            </div>
+          <div className="gb-row-meta">
+            {owner && !q.small && (
+              <BeingArt hero={hero} state={beingStateForQuest(q)} size={28} />
+            )}
+            <Tag tone={rowTone} pulse={rowKind === "run"} shape={showNeeds ? "bolt" : "dot"}>
+              {glance.state}
+            </Tag>
+            {owner && !q.small && hero && <small>{hero.name}</small>}
+            {rowKind === "run" && <span className="gb-row-percent">{Math.round(glance.progress * 100)}%</span>}
             {owner && <CardAge q={q} now={overrideNow} />}
           </div>
 
-          {owner && !locked && hasHelpAnswer(q) ? <HelpAnswer quest={q} /> : !isPushAsk && (
+          {owner && !locked && hasHelpAnswer(q) ? <HelpAnswer quest={q} /> : !isPushAsk && !answeringHere && (
             <div className="gb-status" aria-live="polite" aria-atomic="true">
               <p className="gb-status-now">{status.now}</p>
               <p className="gb-status-next">{status.next}</p>
@@ -410,8 +470,7 @@ export const QuestCardView = memo(function QuestCardView({
                 <QuestionCard
                   key={item.id}
                   question={item}
-                  quest={q}
-                  questHref={owner ? href : undefined}
+                  quest={item === rejection ? q : questionContext}
                   owner={owner}
                   connected={connected}
                   archived={!!locked}
@@ -459,47 +518,16 @@ export const QuestCardView = memo(function QuestCardView({
                 else if (m.id === "stop" && can(q, "stop")) tell("stop")
               }}
               composer={goLiveChange ? (
-                <form
-                  className="gb-inline-form"
-                  onSubmit={e => {
-                    e.preventDefault()
-                    const text = goLiveDraft.trim()
-                    if (text && tell("say", text)) {
-                      if (sortsThroughGod(q) && q.help?.state !== "asked" && !q.help?.question) setGoLiveSent(p => [...p, hide(text).trim()])
-                      setGoLiveDraft("")
-                      setGoLiveChange(false)
-                    }
+                <ReleaseChange
+                  key={q.id}
+                  id={q.id}
+                  close={() => setGoLiveChange(false)}
+                  send={text => {
+                    if (!tell("say", text)) return false
+                    if (sortsThroughGod(q) && q.help?.state !== "asked" && !q.help?.question) setGoLiveSent(p => [...p, hide(text).trim()])
+                    return true
                   }}
-                >
-                  <textarea
-                    name="text"
-                    rows={3}
-                    autoFocus
-                    maxLength={8000}
-                    value={goLiveDraft}
-                    onChange={e => setGoLiveDraft(e.target.value)}
-                    aria-label="What to change"
-                    placeholder="What should be different?"
-                    onKeyDown={e => {
-                      if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                        e.preventDefault()
-                        e.currentTarget.form?.requestSubmit()
-                      }
-                      if (e.key === "Escape") {
-                        e.stopPropagation()
-                        setGoLiveChange(false)
-                      }
-                    }}
-                  />
-                  <div className="gb-actions">
-                    <Button type="submit" kind="main" size="sm" disabled={!goLiveDraft.trim()}>
-                      Send
-                    </Button>
-                    <Button kind="quiet" size="sm" onClick={() => setGoLiveChange(false)}>
-                      Cancel
-                    </Button>
-                  </div>
-                </form>
+                />
               ) : undefined}
             />
           )}
@@ -522,9 +550,11 @@ export const QuestCardView = memo(function QuestCardView({
 
           {owner && (
             <div className="gb-card-foot">
-              <a className="gb-open-link" href={href} aria-current={chosen ? "page" : undefined}>
-                Open the quest
-              </a>
+              {!(showRecovery && deliveryRecoveryHref === href) && (
+                <a className="gb-open-link" href={href} aria-label={`Open the quest #${q.n}`} aria-current={chosen ? "page" : undefined}>
+                  Open the quest
+                </a>
+              )}
               {!q.may && (
                 <a className="gb-open-link" href={proofHref({ at: "w", id: q.project }, q.id)} aria-label={`Proof for quest #${q.n}`}>
                   Proof

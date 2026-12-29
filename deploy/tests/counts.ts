@@ -1014,8 +1014,9 @@ const worldAll = { ...parseWords(worldHeadText), agents: worldAgentsHeader }
 // Read per-God numbers from Menu row, World directory, Board, and Chat head
 const menuLanternText = stripTags(extractButtonsContaining(menuHtml, ">Lantern<"))
 const menuForgeText = stripTags(extractButtonsContaining(menuHtml, ">Forge Billing<"))
-const worldLanternText = stripTags(extractButtonsContaining(worldHtml, ">Lantern<"))
-const worldForgeText = stripTags(extractButtonsContaining(worldHtml, ">Forge Billing<"))
+// A decision's Open button also names its workspace. Read the actual directory rows.
+const worldLanternText = stripTags(extractButtonsContaining(worldHtml, 'data-god="lantern"'))
+const worldForgeText = stripTags(extractButtonsContaining(worldHtml, 'data-god="forge"'))
 
 const menuLantern = parseWords(menuLanternText)
 const menuForge = parseWords(menuForgeText)

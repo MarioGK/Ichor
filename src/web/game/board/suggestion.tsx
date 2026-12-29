@@ -116,8 +116,9 @@ export function SuggestionCardView({ m, project, connected = true, compact, onAc
         >
           <span className="gb-row-head">
             <span className="gb-row-title">{suggestTitleOf(s)}</span>
+            <Glyph name="down" size={13} />
           </span>
-          <span className="gb-row-why">{s.why || shortLine}</span>
+          {!open && <span className="gb-row-why">{s.why || shortLine}</span>}
         </button>
 
         {s.state === "open" && (

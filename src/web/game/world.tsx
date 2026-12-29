@@ -8,19 +8,21 @@ import { reviewed } from "../../quest-confirmation.ts"
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import type { Need } from "../../needs.ts"
+import type { PlanSummary } from "../../plan-draft.ts"
 import type { Project, Quest, Task } from "../../types.ts"
 import { isMultiRepo } from "../../repos.ts"
 import { isOwner } from "../../rights.ts"
 import { openAdd } from "../add-state.ts"
-import { agentsLabel, liveCounts, needsLabel } from "../counts.ts"
+import { agentsLabel, liveCounts } from "../counts.ts"
 import { feel } from "../effects/feel.ts"
-import { order, useAllTasks, useLiveSlice, useLiveStore, type State } from "../live.ts"
-import { planRequest } from "../planning.ts"
+import { order, useAllTasks, useLiveSlice, type State } from "../live.ts"
 import { orderProjects } from "../order.ts"
+import { planStatus, useUnfinishedPlans } from "../unfinished-plans.ts"
 import { go, Icon, questPath, WorkspaceLogo } from "../ui.tsx"
 import { innerOf } from "../where.ts"
 import { Planner, PlanOpen } from "./brainstorm-open.tsx"
 import { BeingArt, SvgArt } from "./art.tsx"
+import { deliveryLabel } from "./delivery.ts"
 import { NoGod, useArtTone, Welcome } from "./gate.tsx"
 import { godGlance as makeGodGlance } from "./glance.ts"
 import {
@@ -34,6 +36,7 @@ import {
   type Move,
   type QuestGlance,
 } from "./kit.tsx"
+import { NavigationCounts } from "./navigation-counts.tsx"
 import { angelWords, SinceYouLeft } from "./news.tsx"
 import { multiRepoCountLabel, projectMatchesRepoQuery, repoSummaryTip } from "./repo-ui.ts"
 import { anyUiIcon, type AnyUiIconName } from "./sigil/icons-more.ts"
@@ -177,45 +180,22 @@ export type WorldProps = {
   onAddWorkspace?: () => void
 }
 
-type PlanResume = { id: string; projects: string[]; question: string; updated: number }
-type ResumeSelection = { key: string; accountId: string; projectId: string; draftId: string }
-type ResumeFocusTarget = { accountId: string; role: string; accessKey: string; projectId: string; draftId: string }
+type ResumeSelection = { key: string; projectId: string; draftId: string; index?: boolean }
 
-function isPlanResume(value: unknown): value is PlanResume {
-  if (!value || typeof value !== "object") return false
-  const d = value as Partial<PlanResume>
-  return typeof d.id === "string" && !!d.id
-    && Array.isArray(d.projects) && d.projects.length > 0 && d.projects.every(id => typeof id === "string" && !!id)
-    && typeof d.question === "string" && !!d.question.trim()
-    && typeof d.updated === "number" && Number.isFinite(d.updated)
-}
-
-function isTryingMe(me: State["me"]): boolean {
-  return !!me && "trying" in me && Boolean((me as { trying?: unknown }).trying)
-}
-
-function memberHasProject(project: Project, meId: string, owner: boolean): boolean {
-  return !project.archived && (owner || !!project.members?.includes(meId))
-}
-
-function resumeAccessKey(projects: Project[], meId: string, owner: boolean): string {
-  return projects
-    .map(p => [
-      p.id,
-      owner ? "global" : p.projectOwner || p.owners?.includes(meId) ? "owner" : p.members?.includes(meId) ? "member" : "",
-      p.peopleRev ?? 0,
-    ].join(":"))
-    .sort()
-    .join("|")
+function planAge(updated: number, now: number): string {
+  const minutes = Math.floor((now - updated) / 60_000)
+  return minutes < 1 ? "just now" : formatSince(updated, updated + minutes * 60_000) + " ago"
 }
 
 type WorldNeedRow =
   | { kind: "quest"; need: Need; god: GodGlance; quest: QuestGlance; raw?: Quest }
   | { kind: "other"; need: Need; godName: string; title: string; tag: string; actionLabel: string }
 
-function cleanNeedTitle(title: string, godName: string): string {
+function cleanNeedTitle(need: Need, godName: string): string {
   const prefix = `${godName}: `
-  return godName && title.startsWith(prefix) ? title.slice(prefix.length) : title
+  if (godName && need.title.startsWith(prefix)) return need.title.slice(prefix.length)
+  // A very long workspace name can take up the entire shortened question title.
+  return need.body && need.title.endsWith("…") && prefix.startsWith(need.title.slice(0, -1)) ? need.body : need.title
 }
 
 function needRoutePath(url: string): string {
@@ -247,20 +227,16 @@ export function World({
   const now = useClock(propNow)
   const tone = useArtTone()
   const guest = live.me?.role === "guest"
-  const meId = live.me?.id ?? ""
-  const meRole = live.me?.role ?? ""
-  const meTrying = isTryingMe(live.me)
   const owner = isOwner(live.me)
 
   const [showAllYou, setShowAllYou] = useState(initialShowAllYou)
   const [showAllAgents, setShowAllAgents] = useState(initialShowAllAgents)
   const [query, setQuery] = useState("")
-  const [resumeState, setResumeState] = useState<{ key: string; items: PlanResume[] }>({ key: "", items: [] })
+  const [plansOpen, setPlansOpen] = useState("")
   const [resumeSelection, setResumeSelection] = useState<ResumeSelection | null>(null)
-  const [historyEpoch, setHistoryEpoch] = useState(0)
-  const [refreshEpoch, setRefreshEpoch] = useState(0)
+  const directory = useRef<HTMLElement>(null)
   const listRef = useRef<HTMLUListElement>(null)
-  const focusAfterCloseRef = useRef<ResumeFocusTarget | null>(null)
+  const focusAfterCloseRef = useRef<ResumeSelection | null>(null)
 
   const allCounts = liveCounts(live, tasks, now)
 
@@ -272,161 +248,51 @@ export function World({
     () => (guest ? [] : live.project.filter(p => p.archived).sort((a, b) => a.name.localeCompare(b.name))),
     [guest, live.project],
   )
-  const participatingProjects = useMemo(
-    () => (!meId || (meRole !== "owner" && meRole !== "member") || meTrying
-      ? []
-      : activeProjects.filter(p => memberHasProject(p, meId, owner))),
-    [activeProjects, meId, meRole, meTrying, owner],
-  )
-  const participatingIds = useMemo(() => new Set(participatingProjects.map(p => p.id)), [participatingProjects])
-  const activeAccessKey = useMemo(
-    () => (meId && participatingProjects.length ? resumeAccessKey(participatingProjects, meId, owner) : ""),
-    [participatingProjects, meId, owner],
-  )
-  const canLoadResumes = !propLive
-    && live.state === "open"
-    && !!meId
-    && (meRole === "owner" || meRole === "member")
-    && !meTrying
-    && participatingProjects.length > 0
-    && !(autoRedirectSingle && activeProjects.length === 1)
-  const resumeContextKey = canLoadResumes
-    ? JSON.stringify([meId, meRole, meTrying ? 1 : 0, live.hellos, activeAccessKey, historyEpoch, refreshEpoch])
-    : ""
-  const activeResume = resumeContextKey && resumeSelection?.key === resumeContextKey ? resumeSelection : null
-
+  const { plans, contextKey, refresh, loading, error } = useUnfinishedPlans(!propLive && !(autoRedirectSingle && activeProjects.length === 1))
+  const expanded = !!contextKey && plansOpen === contextKey
+  const activeResume = contextKey && resumeSelection?.key === contextKey ? resumeSelection : null
   const resumeByProject = useMemo(() => {
-    const map = new Map<string, PlanResume>()
-    if (!resumeContextKey || resumeState.key !== resumeContextKey) return map
-    for (const d of resumeState.items) {
-      if (!isPlanResume(d)) continue
-      if (!owner && d.projects.length !== 1) continue
-      if (!d.projects.every(id => participatingIds.has(id))) continue
-      for (const projectId of d.projects) {
-        if (!map.has(projectId)) map.set(projectId, d)
-      }
+    const map = new Map<string, PlanSummary>()
+    for (const d of plans) {
+      if (d.status !== "question") continue
+      for (const id of d.projects) if (!map.has(id)) map.set(id, d)
     }
     return map
-  }, [resumeContextKey, resumeState, owner, participatingIds])
+  }, [plans])
 
   useEffect(() => {
     if (propLive || typeof window === "undefined") return
-    const clearNow = (bump: boolean) => {
-      setResumeState({ key: "", items: [] })
+    const reset = () => {
       setResumeSelection(null)
+      setPlansOpen("")
       focusAfterCloseRef.current = null
-      if (bump) setHistoryEpoch(n => n + 1)
     }
-    const onPageHide = () => clearNow(false)
-    const onPageShow = (e: PageTransitionEvent) => { if (e.persisted) clearNow(true) }
-    const onHistory = () => clearNow(true)
-    window.addEventListener("pagehide", onPageHide)
-    window.addEventListener("pageshow", onPageShow)
-    window.addEventListener("popstate", onHistory)
-    window.addEventListener("hashchange", onHistory)
+    reset()
+    window.addEventListener("popstate", reset)
+    window.addEventListener("hashchange", reset)
     return () => {
-      window.removeEventListener("pagehide", onPageHide)
-      window.removeEventListener("pageshow", onPageShow)
-      window.removeEventListener("popstate", onHistory)
-      window.removeEventListener("hashchange", onHistory)
+      window.removeEventListener("popstate", reset)
+      window.removeEventListener("hashchange", reset)
     }
-  }, [propLive])
-
-  useEffect(() => {
-    if (!resumeContextKey) {
-      setResumeState(prev => (prev.key || prev.items.length ? { key: "", items: [] } : prev))
-      setResumeSelection(null)
-      return
-    }
-    setResumeSelection(prev => (prev && prev.key !== resumeContextKey ? null : prev))
-    let cancelled = false
-    const requestedKey = resumeContextKey
-    const requestedMeId = meId
-    const requestedMeRole = meRole
-    const requestedHello = live.hellos
-    const requestedOwner = owner
-    const requestedAccess = activeAccessKey
-    const requestedProjects = participatingIds
-
-    const stillValid = () => {
-      if (cancelled) return false
-      const cur = useLiveStore.getState()
-      const curMe = cur.me
-      if (cur.state !== "open" || !curMe || isTryingMe(curMe)) return false
-      if (curMe.id !== requestedMeId || curMe.role !== requestedMeRole || cur.hellos !== requestedHello) return false
-      const curActive = cur.project.filter(p => memberHasProject(p, requestedMeId, requestedOwner))
-      return resumeAccessKey(curActive, requestedMeId, requestedOwner) === requestedAccess
-    }
-
-    planRequest({ action: "resume" })
-      .then(result => {
-        if (!stillValid()) return
-        const rows = Array.isArray(result) ? result : []
-        const items = rows.filter((d: unknown): d is PlanResume =>
-          isPlanResume(d)
-          && (requestedOwner || d.projects.length === 1)
-          && d.projects.every(id => requestedProjects.has(id)),
-        )
-        setResumeState({ key: requestedKey, items })
-      })
-      .catch(() => {
-        if (!stillValid()) return
-        setResumeState({ key: requestedKey, items: [] })
-      })
-
-    return () => { cancelled = true }
-  }, [resumeContextKey, meId, meRole, live.hellos, owner, activeAccessKey, participatingIds])
+  }, [contextKey, propLive])
 
   useEffect(() => {
     const target = focusAfterCloseRef.current
-    if (!target) return
-    if (!resumeContextKey || target.accountId !== meId || target.role !== meRole || target.accessKey !== activeAccessKey) {
-      focusAfterCloseRef.current = null
-      return
-    }
-    if (activeResume || resumeState.key !== resumeContextKey) return
+    if (!target || target.key !== contextKey || activeResume || loading) return
     focusAfterCloseRef.current = null
-    const list = listRef.current
-    if (!list) return
-    const resumeButtons = [...list.querySelectorAll<HTMLButtonElement>("[data-plan-resume]")]
-    const resumeBtn = resumeButtons.find(el => el.dataset.planResume === target.projectId && el.dataset.planDraft === target.draftId)
-      ?? resumeButtons.find(el => el.dataset.planResume === target.projectId)
-    const godBtn = [...list.querySelectorAll<HTMLButtonElement>("[data-god]")]
-      .find(el => el.dataset.god === target.projectId)
-    const el = resumeBtn?.isConnected ? resumeBtn : godBtn?.isConnected ? godBtn : null
-    el?.focus({ preventScroll: true })
-  }, [resumeContextKey, resumeState.key, activeResume, meId, meRole, activeAccessKey])
+    const buttons = [...(directory.current?.querySelectorAll<HTMLButtonElement>("button") ?? [])]
+    const button = target.index
+      ? buttons.find(el => el.dataset.planEntry === target.draftId) ?? buttons.find(el => el.hasAttribute("data-plan-index"))
+      : buttons.find(el => el.dataset.planResume === target.projectId)
+    const next = button ?? buttons.find(el => el.dataset.god === target.projectId)
+    next?.focus({ preventScroll: true })
+  }, [contextKey, activeResume, loading])
 
   const closeResume = useCallback(() => {
-    const cur = resumeSelection
-    const nowState = useLiveStore.getState()
-    const curMe = nowState.me
-    const canRestore = !!cur
-      && nowState.state === "open"
-      && !!curMe
-      && !isTryingMe(curMe)
-      && curMe.id === cur.accountId
-      && curMe.role === meRole
-      && resumeAccessKey(
-        nowState.project.filter(p => memberHasProject(p, cur.accountId, curMe.role === "owner")),
-        cur.accountId,
-        curMe.role === "owner",
-      ) === activeAccessKey
+    focusAfterCloseRef.current = activeResume
     setResumeSelection(null)
-    setResumeState({ key: "", items: [] })
-    if (canRestore && cur) {
-      focusAfterCloseRef.current = {
-        accountId: cur.accountId,
-        role: meRole,
-        accessKey: activeAccessKey,
-        projectId: cur.projectId,
-        draftId: cur.draftId,
-      }
-      setRefreshEpoch(n => n + 1)
-    } else {
-      focusAfterCloseRef.current = null
-    }
-  }, [resumeSelection, meRole, activeAccessKey])
+    refresh()
+  }, [activeResume, refresh])
   const gods = useMemo(
     () => activeProjects.map(p => projectGodGlance(p, live, tasks, now)),
     [activeProjects, live, tasks, now],
@@ -443,18 +309,18 @@ export function World({
   }, [autoRedirectSingle, guest, gods, onOpenGod])
 
   const questById = useMemo(() => new Map(live.quest.map(q => [q.id, q])), [live.quest])
+  const projectById = useMemo(() => new Map(activeProjects.map(p => [p.id, p])), [activeProjects])
   const outcomes = useMemo(() => {
-    const byProject = new Map<string, { live: number; stuck: boolean }>()
+    const byProject = new Map<string, { Live: number; Delivered: number; Answered: number; stuck: boolean }>()
     for (const q of live.quest) {
       if (q.state !== "delivered" && q.state !== "stuck") continue
-      const outcome = byProject.get(q.project) ?? { live: 0, stuck: false }
-      if (q.state === "delivered") outcome.live++
+      const outcome = byProject.get(q.project) ?? { Live: 0, Delivered: 0, Answered: 0, stuck: false }
+      if (q.state === "delivered") outcome[deliveryLabel(q, projectById.get(q.project)?.live)]++
       else outcome.stuck = true
       byProject.set(q.project, outcome)
     }
     return byProject
-  }, [live.quest])
-  const projectById = useMemo(() => new Map(activeProjects.map(p => [p.id, p])), [activeProjects])
+  }, [live.quest, projectById])
 
   const allYou = useMemo<WorldNeedRow[]>(() => {
     const godById = new Map(gods.map(g => [g.id, g]))
@@ -478,7 +344,7 @@ export function World({
         kind: "other",
         need: n,
         godName,
-        title: cleanNeedTitle(n.title, godName),
+        title: cleanNeedTitle(n, godName),
         tag,
         actionLabel,
       })
@@ -504,8 +370,6 @@ export function World({
   }
 
   const totalNeeds = allCounts.all.needsYou
-  const totalRunning = allCounts.all.running
-  const totalWaiting = allCounts.all.waiting
 
   const openGod = (g: GodGlance) => {
     if (onOpenGod) onOpenGod(g)
@@ -556,17 +420,14 @@ export function World({
         <div className="wd-head-left">
           <h1 className="wd-head-title">All Gods</h1>
           <span className="wd-head-summary">
-            {gods.length} Gods
-            {totalNeeds > 0 && <> · <span className="wd-head-gold">{needsLabel(totalNeeds)}</span></>}
-            {totalRunning > 0 && <> · <span className="wd-head-live">{totalRunning} running</span></>}
-            {totalWaiting > 0 && <> · <span>{totalWaiting} waiting</span></>}
+            <NavigationCounts counts={allCounts.all} surface="header" />
           </span>
         </div>
         <div className="wd-head-actions">
           <Button
             kind="quiet"
             size="sm"
-            icon={<ArtIcon name="server" size={15} tone={tone} />}
+            icon={<Icon name="server" size={16} />}
             tip="Base machines, active agents and rented capacity."
             onClick={() => (onOpenServers ? onOpenServers() : go("servers"))}
           >
@@ -575,7 +436,7 @@ export function World({
           {isOwner(live.me) && <Button
             kind="main"
             size="sm"
-            icon={<ArtIcon name="plus" size={14} tone="dark" />}
+            icon={<Icon name="plus" size={16} />}
             tip="Connect a new Git repository and wake its God."
             onClick={() => (onAddWorkspace ? onAddWorkspace() : openAdd())}
           >
@@ -594,95 +455,40 @@ export function World({
                 <span className="wd-sec-count" data-tone="you">{totalNeeds}</span>
               </span>
               {allYou.length > 3 && (
-                <Button kind="quiet" size="sm" onClick={() => setShowAllYou(v => !v)}>
-                  {showAllYou ? "Show fewer" : `All ${allYou.length}`}
+                <Button kind="quiet" size="sm" aria-expanded={showAllYou} onClick={() => setShowAllYou(v => !v)}>
+                  {showAllYou ? "Show fewer" : "Show all"}
                 </Button>
               )}
             </div>
             <div className="wd-needs">
               {visibleYou.map(item => {
-                if (item.kind === "quest") {
-                  const { god, quest, raw } = item
-                  const move = primaryNeedMove(quest, raw)
-                  return (
-                    <div
-                      key={item.need.key}
-                      className="wd-need-row"
-                      data-need-kind={item.need.kind}
-                      role="button"
-                      tabIndex={0}
-                      onClick={e => {
-                        if ((e.target as Element)?.closest("button")) return
-                        feel("open")
-                        openQuest(quest, god.id)
-                      }}
-                      onKeyDown={e => {
-                        if (e.target !== e.currentTarget) return
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault()
-                          feel("open")
-                          openQuest(quest, god.id)
-                        }
-                      }}
-                    >
-                      <span className="wd-need-num">#{quest.n}</span>
-                      <span className="wd-need-main">
-                        <span className="wd-need-god">{god.name}</span>
-                        <span className="wd-need-title">{quest.title}</span>
-                        {quest.you?.text && <span className="wd-need-why">{quest.you.text}</span>}
-                      </span>
-                      <span className="wd-need-act">
-                        <Button
-                          kind="you"
-                          size="sm"
-                          tip={move.tip}
-                          onClick={() => handleMove(move, quest)}
-                        >
-                          {move.say}
-                        </Button>
-                      </span>
-                    </div>
-                  )
-                }
+                const isQuest = item.kind === "quest"
+                const move = isQuest ? primaryNeedMove(item.quest, item.raw) : undefined
+                const title = isQuest ? item.quest.title : item.title
+                const why = isQuest ? item.quest.you?.text : item.need.body
+                const open = () => isQuest ? openQuest(item.quest, item.god.id) : openNeedUrl(item.need.url)
                 return (
                   <div
                     key={item.need.key}
                     className="wd-need-row"
                     data-need-kind={item.need.kind}
-                    data-need-url={item.need.url}
-                    role="button"
-                    tabIndex={0}
-                    onClick={e => {
-                      if ((e.target as Element)?.closest("button")) return
-                      feel("open")
-                      openNeedUrl(item.need.url)
-                    }}
-                    onKeyDown={e => {
-                      if (e.target !== e.currentTarget) return
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault()
-                        feel("open")
-                        openNeedUrl(item.need.url)
-                      }
-                    }}
+                    data-need-url={isQuest ? undefined : item.need.url}
                   >
-                    <span className="wd-need-num">{item.tag}</span>
-                    <span className="wd-need-main">
-                      <span className="wd-need-god">{item.godName}</span>
-                      <span className="wd-need-title">{item.title}</span>
-                      {item.need.body && <span className="wd-need-why">{item.need.body}</span>}
-                    </span>
+                    <Button className="wd-need-main" feelKind="open" onClick={open}>
+                      <span className="wd-need-num">{isQuest ? `#${item.quest.n}` : item.tag}</span>
+                      <span className="wd-need-god">{isQuest ? item.god.name : item.godName}</span>
+                      <span className="wd-need-title">{title}</span>
+                      {why && why !== title && <span className="wd-need-why">{why}</span>}
+                    </Button>
                     <span className="wd-need-act">
                       <Button
                         kind="you"
                         size="sm"
-                        tip={item.need.body || item.need.title}
-                        onClick={() => {
-                          feel("open")
-                          openNeedUrl(item.need.url)
-                        }}
+                        tip={move?.tip ?? (item.need.body || item.need.title)}
+                        feelKind={isQuest ? "send" : "open"}
+                        onClick={() => isQuest && move ? handleMove(move, item.quest) : open()}
                       >
-                        {item.actionLabel}
+                        {isQuest ? move?.say : item.actionLabel}
                       </Button>
                     </span>
                   </div>
@@ -702,18 +508,53 @@ export function World({
         />
 
         {/* 3. GODS DIRECTORY — Accessible list of Gods */}
-        <section className="wd-sec" aria-label="Gods directory">
+        <section className="wd-sec" aria-label="Gods directory" ref={directory}>
           <div className="wd-sec-head">
             <span className="wd-sec-label">
               <Icon name="workspace" size={14} />
               <span>Gods</span>
-              <span className="gk-num">{gods.length}</span>
+              <span className="gk-num">{trimmedQuery ? `${filteredGods.length} of ${gods.length}` : gods.length}</span>
             </span>
+            {plans.length > 0 && (
+              <Button data-plan-index="" size="sm" aria-expanded={expanded}
+                aria-controls={expanded ? "unfinished-plans" : undefined}
+                onClick={() => setPlansOpen(expanded ? "" : contextKey)}>
+                Your plans ({plans.length})
+              </Button>
+            )}
             {isOwner(live.me) && <PlanOpen />}
           </div>
 
+          {error && (
+            <div className="wd-sec-head" role="status">
+              <span>{error}</span>
+              <Button size="sm" onClick={refresh}>Retry</Button>
+            </div>
+          )}
+          {expanded && plans.length > 0 && (
+            <ul id="unfinished-plans" className="wd-gods" role="list" aria-label="Your unfinished plans">
+              {plans.map(plan => (
+                <li key={plan.id} className="wd-god-item">
+                  <Button size="sm" full className="wd-plan-entry" data-plan-entry={plan.id}
+                    aria-haspopup="dialog" aria-expanded={!!activeResume?.index && activeResume.draftId === plan.id}
+                    feelKind="open" onClick={() => setResumeSelection({
+                      key: contextKey, projectId: plan.projects[0]!, draftId: plan.id, index: true,
+                    })}>
+                    <span className="wd-god-resume-text">
+                      <strong>{plan.title}</strong>
+                      <span className="wd-plan-detail">
+                        {planStatus[plan.status]} · {plan.projects.map(id => projectById.get(id)?.name).join(", ")} · {planAge(plan.updated, now)}
+                      </span>
+                    </span>
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+
           {gods.length > 1 && (
             <div className="wd-search">
+              <Icon name="search" size={18} />
               <input
                 type="search"
                 className="wd-search-input"
@@ -731,10 +572,10 @@ export function World({
                 const proj = projectById.get(g.id)
                 const pc = allCounts.forProject(g.id)
                 const outcome = outcomes.get(g.id)
-                const deliveredCount = outcome?.live ?? 0
                 const hasStuck = !!outcome?.stuck
-                const isWorking = pc.running > 0 || pc.agentsCount > 0
-                const needsCount = pc.needsYou
+                const hasActivity = pc.needsYou > 0 || pc.running > 0 || pc.waiting > 0
+                const hasResults = !!outcome && outcome.Live + outcome.Delivered + outcome.Answered > 0
+                const repositories = owner && isMultiRepo(proj)
                 const resume = resumeByProject.get(g.id)
                 return (
                   <li key={g.id} className="wd-god-item">
@@ -753,7 +594,7 @@ export function World({
                         projectId={g.id}
                         logoId={proj?.logo?.show?.id}
                         size={40}
-                        surface="plate"
+                        surface="ground"
                         className="wd-god-logo"
                       />
                       <span className="wd-god-body">
@@ -761,27 +602,22 @@ export function World({
                           <span className="wd-god-name">{g.name}</span>
                           {hasStuck && <span className="wd-god-flag">Stuck</span>}
                         </span>
-                        <span className="wd-god-line">{g.line}</span>
-                        <span className="wd-god-meta">
-                          {isWorking && <span className="wd-live-spark" aria-hidden="true" />}
-                          <span><CountUp value={deliveredCount} /> live</span>
-                          {pc.agentsCount > 0 && <span>· {agentsLabel(pc.agentsCount)}</span>}
-                          {pc.waiting > 0 && <span>· {pc.waiting} waiting</span>}
-                          {owner && isMultiRepo(proj) && (
-                            <span title={repoSummaryTip(proj)}>· {multiRepoCountLabel(proj)}</span>
-                          )}
-                        </span>
-                      </span>
-                      <span className="wd-god-badges">
-                        {needsCount > 0 ? (
-                          <span className="wd-god-badge" data-tone="you" aria-label={needsLabel(needsCount)}>
-                            <CountUp value={needsCount} />
+                        {hasActivity ? (
+                          <span className="wd-god-line wd-god-badges">
+                            <NavigationCounts counts={pc} surface="directory" />
                           </span>
-                        ) : pc.running > 0 ? (
-                          <span className="wd-god-badge" data-tone="run" aria-label={`${pc.running} running`}>
-                            <CountUp value={pc.running} />
+                        ) : !hasResults && !pc.agentsCount && (
+                          <span className="wd-god-line">{pc.doneQuests.length || pc.forOwner ? "All quiet." : "No quests yet."}</span>
+                        )}
+                        {(hasResults || pc.agentsCount > 0 || repositories) && (
+                          <span className="wd-god-meta">
+                            {pc.agentsCount > 0 && <span><span className="wd-live-spark" aria-hidden="true" />{agentsLabel(pc.agentsCount)}</span>}
+                            {outcome && (["Live", "Delivered", "Answered"] as const).map(label => outcome[label] > 0 && (
+                              <span key={label}><CountUp value={outcome[label]} /> {label.toLowerCase()}</span>
+                            ))}
+                            {repositories && <span title={repoSummaryTip(proj)}>{multiRepoCountLabel(proj)}</span>}
                           </span>
-                        ) : null}
+                        )}
                       </span>
                     </button>
                     {resume && (
@@ -792,18 +628,10 @@ export function World({
                         data-plan-resume={g.id}
                         data-plan-draft={resume.id}
                         aria-haspopup="dialog"
-                        aria-expanded={activeResume?.projectId === g.id && activeResume.draftId === resume.id}
+                        aria-expanded={!activeResume?.index && activeResume?.projectId === g.id && activeResume.draftId === resume.id}
                         aria-label={`Continue your plan for ${g.name}: ${resume.question}`}
-                        onClick={() => {
-                          if (!resumeContextKey || !meId) return
-                          feel("open")
-                          setResumeSelection({
-                            key: resumeContextKey,
-                            accountId: meId,
-                            projectId: g.id,
-                            draftId: resume.id,
-                          })
-                        }}
+                        feelKind="open"
+                        onClick={() => setResumeSelection({ key: contextKey, projectId: g.id, draftId: resume.id })}
                       >
                         <span className="wd-god-resume-text">
                           <span className="wd-god-resume-label">Continue your plan</span>
@@ -834,8 +662,8 @@ export function World({
                 </span>
               </span>
               {allDoing.length > 6 && (
-                <Button kind="quiet" size="sm" onClick={() => setShowAllAgents(v => !v)}>
-                  {showAllAgents ? "Show fewer" : `All ${allDoing.length}`}
+                <Button kind="quiet" size="sm" aria-expanded={showAllAgents} onClick={() => setShowAllAgents(v => !v)}>
+                  {showAllAgents ? "Show fewer" : "Show all"}
                 </Button>
               )}
             </div>
@@ -873,7 +701,7 @@ export function World({
       </div>
       {activeResume && live.me && (
         <Planner
-          key={`${activeResume.accountId}:${activeResume.projectId}:${activeResume.draftId}`}
+          key={`${activeResume.key}:${activeResume.projectId}:${activeResume.draftId}`}
           me={live.me}
           project={activeResume.projectId}
           resumeId={activeResume.draftId}

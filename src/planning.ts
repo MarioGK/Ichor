@@ -3,7 +3,7 @@ import { belongs, myGod } from "./access.ts"
 import { sha, tooMany, type Me } from "./auth.ts"
 import { launchPlan, planLaunched, planReleased, reviewed } from "./engine/plan-launch.ts"
 import { brainstorm, checkEvidence, PlanningIssue, type PlanningReply } from "./god/brainstorm.ts"
-import type { PlanDraft, PlanRequest, PlanResult, PlanResume, PlanTurn } from "./plan-draft.ts"
+import type { PlanDraft, PlanRequest, PlanResult, PlanResume, PlanSummary, PlanTurn } from "./plan-draft.ts"
 import { confirmPrivate, privateTable } from "./private-store.ts"
 import { hide } from "./secret.ts"
 import { get } from "./store.ts"
@@ -124,11 +124,36 @@ async function start(d: Stored, me: Me, scopeKey: string): Promise<PlanDraft> {
   }
 }
 
+function titleOf(turn: PlanTurn): string {
+  const line = hide(turn.text).trim().split(/[\r\n]/, 1)[0]!.replace(/\s+/g, " ").trim()
+  if (!line) return turn.media?.length ? "Plan with attachments" : "Untitled plan"
+  const chars = [...line.slice(0, 194)]
+  return chars.length > 96 ? chars.slice(0, 95).join("") + "…" : line
+}
+
+/** A reservation alone is recoverable. Only the release receipt or a saved completion ends a plan. */
+function unfinished(me: Me): PlanSummary[] {
+  const results: PlanSummary[] = []
+  for (const d of drafts.all()) {
+    if (!d.turns.length || d.quests || !d.projects.length || d.projects.length > 12 ||
+      !allowed(d, me) || new Set(d.projects).size !== d.projects.length ||
+      d.projects.some(id => get("project", id)?.archived) || planReleased(d.id)) continue
+    const { id, projects, updated, turns, busy, starting, error } = current(d)
+    const reply = turns.at(-1)?.reply
+    const question = reply?.question?.trim()
+    const status = error ? "retry" : busy ? "busy" : starting ? "starting" : planLaunched(id) ? "retry"
+      : question ? "question" : reply?.phase === "review" ? "review" : "draft"
+    results.push({ id, projects, updated, title: titleOf(turns[0]!), status, ...(status === "question" && { question }) })
+  }
+  return results.sort((a, b) => b.updated - a.updated || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+}
+
 /** Request identity and version are checked before any asynchronous work. Retrying Start joins the same launch. */
 export function planning<T extends PlanRequest>(req: T, me: Me, interview?: Interview): Promise<PlanResult<T>>
 export async function planning(req: PlanRequest, me: Me, interview: Interview = brainstorm): Promise<PlanResult<PlanRequest>> {
   if (me.trying) throw new Error("This session can only look.")
   if (req.action === "resume") {
+    if (req.include === "unfinished") return unfinished(me)
     const results: PlanResume[] = []
     for (const d of drafts.all()) {
       if (!allowed(d, me) || !d.projects.length || d.projects.some(id => get("project", id)?.archived)) continue
@@ -153,6 +178,12 @@ export async function planning(req: PlanRequest, me: Me, interview: Interview = 
     await confirmPrivate(namespace, id)
     const latest = drafts.get(id)
     if (!latest || !allowed(latest, me)) throw new Error(unavailable)
+    // A shortcut always names its workspace. History can also open already released plans.
+    if (req.project !== undefined && (!latest.projects.includes(req.project) || !latest.turns.length ||
+        latest.projects.length > 12 || new Set(latest.projects).size !== latest.projects.length ||
+        latest.projects.some(p => get("project", p)?.archived) || latest.quests || planReleased(id))) {
+      throw new Error(unavailable)
+    }
     return current(latest, me)
   }
   const d: Stored = saved ?? { id, by: me.id, ownerContext: me.owner, version: 0, updated: Date.now(), projects: [], turns: [] }

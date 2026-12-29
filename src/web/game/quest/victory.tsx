@@ -10,10 +10,10 @@ import type { QuestAddition } from "../../quest.tsx"
 import type { ReportFolds } from "../../report-body.tsx"
 import { ReportView } from "../../report.tsx"
 import type { TaskChangeCount } from "../../tasks.tsx"
-import { folderHref, questPath, WorkspaceLogo } from "../../ui.tsx"
+import { folderHref, questPath } from "../../ui.tsx"
 import { VictoryHero, type FightCiteOpen, type TryTarget } from "../fight.tsx"
 import { deliveryLabel } from "../delivery.ts"
-import { Button, Glyph, KeysHelp, Plate, Tag, TipAnnouncer, ToastStack } from "../kit.tsx"
+import { Button, Glyph, KeysHelp, Plate, TipAnnouncer, ToastStack } from "../kit.tsx"
 import { later } from "../later.tsx"
 import { QuestionCard } from "../question.tsx"
 import { QuestTemplateOpen } from "../quest-template.tsx"
@@ -24,12 +24,11 @@ import { QuestJourney } from "./journey.tsx"
 import { PartsMap } from "./parts-map.tsx"
 import { QuestDeadline } from "./deadline.tsx"
 import { QuestPriorityLine } from "./priority.tsx"
-import { QuietDevLine, type DevChip } from "./pulse.tsx"
 import { QuestAdditionsList, StepBreakdown } from "./shared.tsx"
 import { QuestSummary } from "./summary.tsx"
 
 const SkillDraftEditor = later(async () => (await import("../skill-draft.tsx")).SkillDraftEditor, "div")
-import { QuestWatchButton, QuestWatchNotice, type QuestWatchController } from "./watch.tsx"
+import { QuestWatchNotice, type QuestWatchController } from "./watch.tsx"
 
 export function QuestVictoryView({
   mainRef,
@@ -37,7 +36,7 @@ export function QuestVictoryView({
   panelId,
   activeTabId,
   activeTab,
-  tabsBar,
+  header,
   q,
   me,
   qBase,
@@ -45,9 +44,6 @@ export function QuestVictoryView({
   allQuests,
   project,
   laterQuest,
-  scopeName,
-  backLabel,
-  backShort,
   summary,
   glance,
   status,
@@ -61,7 +57,6 @@ export function QuestVictoryView({
   clockNow,
   place,
   scope,
-  questSelfHref,
   connected,
   wrong,
   goneCite,
@@ -79,7 +74,6 @@ export function QuestVictoryView({
   askedSection,
   proofSection,
   pastQuestions,
-  devChips,
   stepList,
   milestones,
   questEta,
@@ -89,10 +83,7 @@ export function QuestVictoryView({
   markProof,
   tell,
   onAnswer,
-  onBack,
-  onOpenChat,
   onRestore,
-  onOpenDetails,
   onTry,
   watch,
 }: {
@@ -101,7 +92,7 @@ export function QuestVictoryView({
   panelId: string
   activeTabId: string
   activeTab: QuestTab
-  tabsBar: ReactNode
+  header: ReactNode
   q: Quest
   me?: User
   qBase: string
@@ -109,9 +100,6 @@ export function QuestVictoryView({
   allQuests?: Quest[]
   project?: Project
   laterQuest?: Quest
-  scopeName: string
-  backLabel: string
-  backShort: string
   summary: string
   glance?: QuestGlance
   status?: Status
@@ -125,7 +113,6 @@ export function QuestVictoryView({
   clockNow: number
   place?: PlaceFn
   scope?: PlaceScope
-  questSelfHref?: string
   connected: boolean
   wrong?: string
   goneCite?: CiteTarget
@@ -143,7 +130,6 @@ export function QuestVictoryView({
   askedSection: ReactNode
   proofSection: ReactNode
   pastQuestions: NonNullable<Quest["questions"]>
-  devChips: readonly DevChip[]
   stepList: QuestStep[]
   milestones: ReactNode
   questEta?: QuestEta
@@ -153,10 +139,7 @@ export function QuestVictoryView({
   markProof?: (file: File) => true | string | Promise<true | string>
   tell: (what: string, text?: string) => boolean
   onAnswer: (questionId: string, text: string) => boolean
-  onBack: () => void
-  onOpenChat?: () => void
   onRestore?: () => void
-  onOpenDetails: () => void
   onTry: (t: TryTarget) => void
   watch: QuestWatchController
 }) {
@@ -173,7 +156,7 @@ export function QuestVictoryView({
       data-tab={activeTab}
       data-guest={guest || undefined}
     >
-      {tabsBar}
+      {header}
       <div className="gq-scroll">
         <div id={panelId} role={guest ? undefined : "tabpanel"} aria-labelledby={guest ? undefined : activeTabId} className="gq-shell gq-victory-shell">
           {locked && !guest && (
@@ -185,32 +168,7 @@ export function QuestVictoryView({
             </Plate>
           )}
 
-          {/* Single compact nav strip integrated above the lit Victory Hero */}
-          <header className="gq-live-nav">
-            <Button kind="quiet" size="sm" icon={<Glyph name="back" size={15} />} aria-label={backLabel} onClick={onBack}>
-              {backShort}
-            </Button>
-            <span className="gq-crumb">
-              {project && <WorkspaceLogo projectId={project.id} logoId={project.logo?.show?.id} size={18} />}
-              <span className="gq-crumb-text">
-                {scopeName}{scopeName ? " · " : ""}#{q.n}
-              </span>
-            </span>
-            <Tag tone="run" size="md" shape="bolt">
-              {result}
-            </Tag>
-            <QuestWatchButton watch={watch} />
-            {onOpenChat && (
-              <Button kind="quiet" size="sm" className="gq-chat-entry-btn" icon={<Glyph name="chat" size={14} />} onClick={onOpenChat}>
-                Chat
-              </Button>
-            )}
-          </header>
-
           <QuestWatchNotice watch={watch} />
-
-          <QuestPriorityLine q={q} restricted={!!guest || q.may !== undefined} />
-          <QuestDeadline key={q.id} legacyAt={watch.deadlineAt} q={q} me={me} guest={guest} locked={locked} readOnly connected={connected} now={clockNow} />
 
           {/* The best second of the day: quest sigil lit up, what is new, Try it, proof, small beaten Angel */}
           {goneCite && <CiteGoneBanner cite={goneCite} onClose={onClearGoneCite} />}
@@ -267,26 +225,24 @@ export function QuestVictoryView({
 
           {!q.report && <QuestSummary q={q} tasks={tasks} glance={glance} status={status} guest={guest} connected={connected} shown={[q.title]} variant="victory" />}
           {!q.report && <QuestJourney steps={stepList} progress={1} live={result === "Live"} />}
-          <QuestTemplateOpen key={`tpl:${q.id}`} q={q} project={project} me={me} guest={guest} locked={locked} connected={connected} />
-          <TakeBack key={q.id} q={q} live={!!project?.live} canAct={canAct} tell={tell} />
-
-          {canMakeSkill && (
-            <div style={{ display: "flex", flexWrap: "wrap", gap: "var(--space-2)" }}>
+          <QuestDeadline key={q.id} legacyAt={watch.deadlineAt} q={q} me={me} guest={guest} locked={locked} readOnly connected={connected} now={clockNow} />
+          <div className="gq-result-actions">
+            <QuestTemplateOpen key={`tpl:${q.id}`} q={q} project={project} me={me} guest={guest} locked={locked} connected={connected} />
+            {canMakeSkill && (
               <Button kind="quiet" size="sm" data-make-skill="" icon={<Glyph name="file" size={14} />} aria-haspopup="dialog" aria-expanded={skillDraftOpen} onClick={() => setSkillDraftOpen(true)}>
                 Make skill
               </Button>
-            </div>
-          )}
-
-          {/* Victory mode returns early without QuestOrders, so additions render once here. */}
+            )}
+            {!guest && q.planFile && (
+              <a className="gk-btn gq-plan-file" data-kind="quiet" data-size="md" href={folderHref(q.planFile)}>
+                <Glyph name="file" size={14} />
+                <span className="gk-btn-label">Plan in the folder</span>
+              </a>
+            )}
+          </div>
+          <TakeBack key={q.id} q={q} live={!!project?.live} canAct={canAct} tell={tell} />
           {!guest && <QuestAdditionsList additions={additions} />}
-
-          {!guest && q.planFile && (
-            <a className="gk-btn gq-plan-file" data-kind="quiet" data-size="md" href={folderHref(q.planFile)}>
-              <Glyph name="file" size={14} />
-              <span className="gk-btn-label">Plan in the folder</span>
-            </a>
-          )}
+          <QuestPriorityLine q={q} restricted={!!guest || q.may !== undefined} />
 
           {!victoryMoreOpen && milestones}
 
@@ -342,8 +298,7 @@ export function QuestVictoryView({
                         key={item.id}
                         question={item}
                         quest={q}
-                        projectName={undefined}
-                        questHref={questSelfHref}
+                        compact
                         owner={!guest}
                         connected={connected}
                         archived={!!locked}
@@ -353,7 +308,6 @@ export function QuestVictoryView({
                     ))}
                   </div>
                 )}
-                {!guest && <QuietDevLine chips={devChips} onOpen={onOpenDetails} />}
                 <StepBreakdown stepList={stepList} questEta={questEta} guest={guest} />
                 {devDetailsSection}
               </div>

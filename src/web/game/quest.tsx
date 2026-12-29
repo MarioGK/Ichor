@@ -1,3 +1,4 @@
+import { startEstimate } from "../../status/eta.ts"
 import { reviewed } from "../../quest-confirmation.ts"
 /**
  * Game-HUD Quest Page entry & barrel (src/web/game/quest.tsx).
@@ -56,7 +57,7 @@ import { ProofList } from "../proof.tsx"
 import { questAdditions, questScope } from "../quest.tsx"
 import type { ReportFolds } from "../report-body.tsx"
 import type { TaskChangeCount } from "../tasks.tsx"
-import { go, isShortCheck, mark, over, questPath, WorkspaceLogo } from "../ui.tsx"
+import { go, isShortCheck, mark, over, WorkspaceLogo } from "../ui.tsx"
 import { extractJudgeRounds, otherShots, shouldShowJudgeFight, type FightCiteOpen, type TryTarget } from "./fight.tsx"
 import { modelFromMove, questGlance } from "./glance.ts"
 // Keep GoLiveCard referenced here (deploy/tests/golive-card.ts checks this file).
@@ -81,9 +82,9 @@ import {
   type QuestPageViewProps,
   type QuestTab,
 } from "./quest/helpers.ts"
-import { buildDevChips } from "./quest/pulse.tsx"
+import { buildDevChips, doingTask, QuietDevLine } from "./quest/pulse.tsx"
 import { QuestAskedSection, QuestDevDetailsSection, QuestPlanSection } from "./quest/sections.tsx"
-import { QuestNonQuestTab, QuestSubHeader, QuestTabsBar } from "./quest/tabs.tsx"
+import { QuestHeader, QuestNonQuestTab, QuestTabsBar } from "./quest/tabs.tsx"
 import { useQuestNavigation } from "./quest/use-quest-navigation.ts"
 import { QuestVictoryView } from "./quest/victory.tsx"
 import { useQuestWatch } from "./quest/watch.tsx"
@@ -302,7 +303,7 @@ export function QuestPageView({
   }
 
   const { glance, status, stepList } = computed
-  const isLive = q.state === "delivered"
+  const delivered = q.state === "delivered"
   const isGoLive = canAct && (!q.may || !!project?.projectOwner) && q.state === "push?" && !q.wants && can(q, "push")
   const goLiveMoves: Move[] = isGoLive
     ? [
@@ -313,10 +314,10 @@ export function QuestPageView({
           .map(m => ({ ...m, say: angelWords(m.say), tip: angelWords(m.tip) })),
       ]
     : []
-  const effectiveTone: Tone = glance.you ? "you" : isLive ? "run" : glance.tone
-  const showFight = !isLive && shouldShowJudgeFight(q)
+  const effectiveTone: Tone = glance.you ? "you" : delivered ? "run" : glance.tone
+  const showFight = !delivered && shouldShowJudgeFight(q)
   const looseShots = otherShots(q, tasks)
-  const showStandaloneShots = !isLive && !showFight && looseShots.length > 0
+  const showStandaloneShots = !delivered && !showFight && looseShots.length > 0
   const hasShortJudge = !!(q.short?.by && q.short.by.thread !== q.judge?.thread)
   const hasRuns = !!(q.leader || q.judge || hasShortJudge)
   const hasLearned = !!(q.learned && (q.learned.memory.length > 0 || q.learned.skills.length > 0))
@@ -327,10 +328,9 @@ export function QuestPageView({
   const hasDevDetails = !guest && !!(canStartAnyway || canPickModels || q.why || hasRuns || q.commit || q.cleanup?.left?.length || hasLearned || q.plan?.hard !== undefined || hasTimeline || hasNotes)
 
   const devChips = !guest ? buildDevChips(q, tasks, stepList, glance, project, clockNow) : []
-  const questEta = eta(q, tasks, usualMap, { now: etaNow, live: !!project?.live, guest, archived: locked })
+  const questEta = startEstimate(eta(q, tasks, usualMap, { now: etaNow, live: !!project?.live, guest, archived: locked }))
   const openQuestions = (!q.may || project?.projectOwner) && q.state !== "delivered" && q.state !== "stopped" ? shownQuestions(q, clockNow) : []
   const pastQuestions = (q.questions ?? []).filter(x => x.state === "answered" || x.state === "closed")
-  const questSelfHref = !guest ? `#${questPath(q)}` : undefined
   const handleAnswer = (questionId: string, text: string) =>
     !canAct ? false : onAnswer ? onAnswer(questionId, text) : order("answer", { quest: q.id, question: questionId, text })
   const showGenericYou = canAct && !!glance.you && (q.state !== "push?" || !q.may || !!project?.projectOwner) && !(openQuestions.length > 0 && !q.wants && q.state !== "asking" && q.state !== "push?" && q.state !== "stuck")
@@ -355,17 +355,18 @@ export function QuestPageView({
   const toggleVictoryMore = (next: boolean) => startTransition(() => setVictoryMoreOpen(next))
   const selectTask = (id: string | null) => startTransition(() => setSelectedTaskId(id))
   const toggleDoneMap = () => startTransition(() => setShowDoneMap(v => !v))
-  const openDetails = () => { if (isLive) toggleVictoryMore(true); jumpTo('[data-target="details"]', true) }
+  const openDetails = () => jumpTo('[data-target="details"]', true)
+  const openReview = () => { startTransition(() => setWorkDetailsOpen(true)); jumpTo('[data-target="rounds"]') }
   const handleTry = (t: TryTarget) => { if (!t.url && t.place) pushToast(t.place, { tone: "run" }) }
   const selectPart = (taskId: string) => {
     const t = tasks.find(x => x.id === taskId)
     startTransition(() => {
       setWorkDetailsOpen(true)
-      if (isLive) setVictoryMoreOpen(true)
+      if (delivered) setVictoryMoreOpen(true)
       if (t?.state === "done" && !showDoneMap) setShowDoneMap(true)
       setSelectedTaskId(taskId)
     })
-    requestAnimationFrame(() => mainRef.current?.querySelector<HTMLElement>(`[data-task-id="${CSS.escape(taskId)}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" }))
+    jumpTo(`[data-task-id="${CSS.escape(taskId)}"]`)
   }
 
   const qBase = `Quest ${q.n}: ${snippet(q.title, 60)}`
@@ -377,21 +378,22 @@ export function QuestPageView({
   const proofTabSection = !lookOnly(tasks) && (!beforeWork || !!q.proofs?.length || !!q.asked?.length) && (
     <ProofList q={q} tasks={tasks} citeDisabled={citeDisabled} citeRevealSeq={proofRevealSeq} now={clockNow} initialOpenKeys={openProofKeys} outputs={proofOutputs} onMark={markProof} tasksOnly />
   )
+  const linkedPlan = target === "plan" || activeCiteJump?.req.cite.part === "plan"
   const planSection = (
-    <QuestPlanSection q={q} qBase={qBase} getsText={glance.gets} canAct={canAct} status={status} citeDisabled={citeDisabled} flashed={flashed} place={place} planOpen={planOpen} onTogglePlan={togglePlan} />
+    <QuestPlanSection q={q} qBase={qBase} getsText={linkedPlan ? "" : glance.gets} canAct={canAct} status={status} citeDisabled={citeDisabled} flashed={flashed} place={place} planOpen={planOpen} onTogglePlan={togglePlan} />
   )
   const askedSection = (
     <QuestAskedSection q={q} qBase={qBase} tasks={tasks} users={users} media={media} citeDisabled={citeDisabled} askedOpen={askedOpen} place={place} markProof={markProof} />
   )
-  const devDetailsSection = hasDevDetails && (
+  const devDetailsSection = hasDevDetails ? (
     <QuestDevDetailsSection
-      q={q} qBase={qBase} tasks={tasks} project={project} hero={hero} leaders={leaders} allQuests={allQuests} me={me} visibleNotes={visibleNotes}
+      devChips={devChips} q={q} qBase={qBase} tasks={tasks} project={project} hero={hero} leaders={leaders} allQuests={allQuests} me={me} visibleNotes={visibleNotes}
       timeline={timeline} guest={guest} locked={locked} citeDisabled={citeDisabled} flashed={flashed} clockNow={clockNow} scope={scope}
       place={place} knownThreadSet={knownThreadSet} target={target} canStartAnyway={canStartAnyway} hasRuns={hasRuns}
       hasShortJudge={hasShortJudge} hasLearned={hasLearned} hasTimeline={hasTimeline} hasNotes={hasNotes}
       detailsOpen={detailsOpen} onToggleDetails={toggleDetails} notesOpen={notesOpen} onToggleNotes={toggleNotes} tell={tell}
     />
-  )
+  ) : <QuietDevLine chips={devChips} />
 
   const switchTab = (next: QuestTab) => {
     if (next === activeTab) return
@@ -422,15 +424,18 @@ export function QuestPageView({
     <QuestTabsBar tabs={tabs} activeTab={activeTab} tabBaseId={tabBaseId} panelId={panelId} tabRefs={tabRefs}
       questChanges={questChanges} isPending={isPending} onSwitchTab={switchTab} onTabKeyDown={onTabKeyDown} />
   )
-  const subHeader = (
-    <QuestSubHeader q={q} project={project} scopeName={scopeName} backLabel={backLabel} backShort={backShort}
-      effectiveTone={effectiveTone} isLive={isLive} glanceState={glance.state} onBack={goBack} />
+  const openChat = canQuestChat ? () => { setLocalChatOpen(true); navigate(questChatHref(here, q.id)) } : undefined
+  const tabState = q.state === "push?" && !q.wants ? "Awaiting approval" : glance.state
+  const header = (
+    <QuestHeader tabsBar={tabsBar} q={q} project={project} scopeName={scopeName} backLabel={backLabel} backShort={backShort}
+      effectiveTone={effectiveTone} glanceState={activeTab === "quest" ? undefined : tabState} onBack={goBack}
+      watch={activeTab === "quest" ? watch : undefined} onOpenChat={activeTab === "quest" ? openChat : undefined} />
   )
 
   if (!guest && activeTab !== "quest") {
     return (
       <QuestNonQuestTab mainRef={mainRef} headingRef={headingRef} panelId={panelId} activeTabId={activeTabId} activeTab={activeTab}
-        tabsBar={tabsBar} subHeader={subHeader} q={q} qBase={qBase} here={here} scope={scope} project={project} tasks={tasks} hero={hero}
+        header={header} q={q} qBase={qBase} here={here} scope={scope} project={project} tasks={tasks} hero={hero}
         laterQuest={laterQuest} rounds={rounds} locked={locked} guest={guest} canAct={canAct} citeDisabled={citeDisabled}
         fightCiteOpen={fightCiteOpen} flashed={flashed} clockNow={clockNow} place={place} target={target} goneCite={goneCite}
         onClearGoneCite={() => setGoneCite(undefined)} proofSection={proofSection} proofTabSection={proofTabSection} proofRevealSeq={proofRevealSeq} openProofKeys={openProofKeys} proofOutputs={proofOutputs} agents={agents} loadAgents={loadAgents}
@@ -439,7 +444,7 @@ export function QuestPageView({
     )
   }
 
-  const milestones = !guest && !timeline.legacy && timeline.items.length > 1
+  const milestones = !guest && (delivered || !detailsOpen) && !timeline.legacy && timeline.items.length > 1
     ? <RecentMilestones items={timeline.items} start={q.at} />
     : null
 
@@ -483,33 +488,31 @@ export function QuestPageView({
     )
   }
 
-  const openChat = canQuestChat ? () => { setLocalChatOpen(true); navigate(questChatHref(here, q.id)) } : undefined
-
-  if (isLive) {
+  if (delivered) {
     return (
       <QuestVictoryView mainRef={mainRef} headingRef={headingRef} panelId={panelId} activeTabId={activeTabId} activeTab={activeTab}
-        tabsBar={tabsBar} q={q} me={me} qBase={qBase} tasks={tasks} allQuests={allQuests} project={project} laterQuest={laterQuest}
-        scopeName={scopeName} backLabel={backLabel} backShort={backShort} summary={q.built?.trim() || glance.gets}
+        header={header} q={q} me={me} qBase={qBase} tasks={tasks} allQuests={allQuests} project={project} laterQuest={laterQuest}
+        summary={q.built?.trim() || glance.gets}
         glance={glance} status={status}
         locked={locked} guest={guest} canAct={canAct} canMakeSkill={canAct && !q.may && me?.role === "owner"} citeDisabled={citeDisabled} fightCiteOpen={fightCiteOpen} flashed={flashed}
-        clockNow={clockNow} place={place} scope={scope} questSelfHref={questSelfHref} connected={connected} wrong={wrong}
+        clockNow={clockNow} place={place} scope={scope} connected={connected} wrong={wrong}
         goneCite={goneCite} onClearGoneCite={() => setGoneCite(undefined)} activeCiteJump={activeCiteJump} reportLookup={reportLookup}
         reportFolds={reportFolds} onRetryReport={() => { setReportLookup(undefined); if (activeCiteJump) setActiveCiteJump({ ...activeCiteJump }) }}
         additions={additions} milestones={milestones} victoryMoreOpen={victoryMoreOpen} onToggleVictoryMore={toggleVictoryMore}
         selectedTaskId={selectedTaskId} onSelectTask={selectTask} planSection={planSection} askedSection={askedSection}
-        proofSection={proofSection} pastQuestions={pastQuestions} devChips={devChips} stepList={stepList} questEta={questEta}
+        proofSection={proofSection} pastQuestions={pastQuestions} stepList={stepList} questEta={questEta}
         releaseGoalSection={releaseGoalSection} devDetailsSection={devDetailsSection} taskCounts={taskCounts} markProof={markProof} tell={tell} onAnswer={handleAnswer}
-        onBack={goBack} onOpenChat={openChat} onRestore={onRestore} onOpenDetails={openDetails} onTry={handleTry} watch={watch} />
+        onRestore={onRestore} onTry={handleTry} watch={watch} />
     )
   }
 
   return (
     <QuestActiveView mainRef={mainRef} headingRef={headingRef} panelId={panelId} activeTabId={activeTabId} activeTab={activeTab}
-      tabsBar={tabsBar} q={q} me={me} qBase={qBase} tasks={tasks} allQuests={allQuests} hero={hero} project={project} laterQuest={laterQuest}
-      scopeName={scopeName} backLabel={backLabel} backShort={backShort} effectiveTone={effectiveTone} glance={glance} status={status}
-      milestones={milestones} stepList={stepList} questEta={questEta} devChips={devChips} isFirst={isFirst} isMovedUp={isMovedUp} isGoLive={isGoLive}
+      header={header} q={q} me={me} qBase={qBase} tasks={tasks} allQuests={allQuests} hero={hero} project={project} laterQuest={laterQuest}
+      effectiveTone={effectiveTone} glance={glance} status={status}
+      milestones={milestones} stepList={stepList} questEta={questEta} isFirst={isFirst} isMovedUp={isMovedUp} isGoLive={isGoLive}
       goLiveMoves={goLiveMoves} showGenericYou={showGenericYou} showFight={showFight} showStandaloneShots={showStandaloneShots}
-      looseShots={looseShots} openQuestions={openQuestions} pastQuestions={pastQuestions} questSelfHref={questSelfHref}
+      looseShots={looseShots} openQuestions={openQuestions} pastQuestions={pastQuestions}
       locked={locked} guest={guest} canAct={canAct} narrow={narrow} connected={connected} wrong={wrong} citeDisabled={citeDisabled}
       fightCiteOpen={fightCiteOpen} activeCiteJumpSeq={activeCiteJump?.seq} flashed={flashed} clockNow={clockNow} place={place}
       scope={scope} goneCite={goneCite} onClearGoneCite={() => setGoneCite(undefined)} composerMode={composerMode}
@@ -517,23 +520,21 @@ export function QuestPageView({
       additions={additions} onSentAddition={handleSentAddition} planSection={planSection} askedSection={askedSection}
       proofSection={proofSection} releaseGoalSection={releaseGoalSection} devDetailsSection={devDetailsSection} workDetailsOpen={workDetailsOpen}
       selectedTaskId={selectedTaskId} onSelectTask={selectTask} showDoneMap={showDoneMap} onToggleDoneMap={toggleDoneMap}
-      taskCounts={taskCounts} markProof={markProof} tell={tell} onAnswer={handleAnswer} onBack={goBack} onOpenChat={openChat} onRestore={onRestore}
-      onMove={handleMove} onOpenDetails={openDetails}
-      onNowSelect={d => {
-        const m = /^(?:task|check)-(\d+)$/.exec(d.key)
-        const task = m ? tasks.find(t => t.n === Number(m[1])) : tasks.find(t => t.id === d.key || `${t.id}-check` === d.key)
-        if (task) selectPart(task.id)
-        else if (d.kind === "judge" || d.key === "short-check") { startTransition(() => setWorkDetailsOpen(true)); jumpTo('[data-target="rounds"]') }
-        else jumpTo('[data-target="details"]', true)
+      taskCounts={taskCounts} markProof={markProof} tell={tell} onAnswer={handleAnswer} onRestore={onRestore}
+      onMove={handleMove}
+      nowAction={d => {
+        const task = doingTask(d, tasks)
+        if (task) return () => selectPart(task.id)
+        if (showFight && (d.kind === "judge" || d.key.startsWith("short-"))) return openReview
+        return hasDevDetails ? openDetails : undefined
       }}
-      onLeftItem={key => {
-        const nMatch = /^(?:open|join)-(\d+)$/.exec(key)
-        const byN = nMatch ? tasks.find(t => t.n === Number(nMatch[1])) : undefined
-        if (byN) selectPart(byN.id)
-        else if (tasks.some(t => t.id === key)) selectPart(key)
-        else if (key.startsWith("finding-") || key === "step-judge" || key === "step-short") { startTransition(() => setWorkDetailsOpen(true)); jumpTo('[data-target="rounds"]') }
-        else if (key === "step-approve-plan") { togglePlan(true); jumpTo('[data-target="plan"]') }
-        else if (key === "open-more") { startTransition(() => setWorkDetailsOpen(true)); jumpTo('[data-target="way"]') }
+      leftAction={key => {
+        const m = /^(?:open|join)-(\d+)$/.exec(key)
+        const task = m ? tasks.find(t => t.n === Number(m[1])) : tasks.find(t => t.id === key)
+        if (task) return () => selectPart(task.id)
+        if (showFight && (key.startsWith("finding-") || key.startsWith("findings-code-") || key === "step-judge" || key === "step-short")) return openReview
+        if (key === "step-approve-plan" && q.plan && !q.small) return () => { togglePlan(true); jumpTo('[data-target="plan"]') }
+        if (key === "open-more" && tasks.length) return () => { startTransition(() => setWorkDetailsOpen(true)); jumpTo('[data-target="way"]') }
       }}
       onSelectPart={selectPart} onTry={handleTry} watch={watch} />
   )

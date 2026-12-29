@@ -1,0 +1,155 @@
+/** The planner has its own scroll position, text field and private delivery path. */
+import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react"
+import { protectedQuestionText, restrictedMetadata } from "../../answer-suggestion.ts"
+import type { PlanReply } from "../../plan-draft.ts"
+import { editableRecommendation } from "../../question-recommendation.ts"
+import { useLiveStore } from "../live.ts"
+import { AnswerSuggestionControl, useSuggestionEdits, useSuggestionKey } from "./answer-suggestion.tsx"
+import { BeingArt } from "./art.tsx"
+
+export function PlanAuthor({ being, grand }: { being: string; grand: boolean }) {
+  return <span className="brain-author">
+    <BeingArt being={being} theme="dark" level={grand ? 20 : 1} size={32} />
+    <b>{grand ? "Grand God" : "God"}</b>
+  </span>
+}
+
+// An unfinished draft can end with the author's words and no reply yet.
+function currentTurn(el: HTMLElement) {
+  return el.querySelector<HTMLElement>("[data-plan-latest]") ??
+    el.querySelector<HTMLElement>(".brain-turns > .brain-message:last-child")
+}
+
+/** Land at the new question, including the preceding answer when it fits.
+ * A review acknowledgement, typing, or an update while reading earlier turns
+ * must not pull the reader away. Only the timeline moves, never the sheet. */
+export function usePlanScroll(round: string, waiting: boolean) {
+  const stream = useRef<HTMLDivElement>(null)
+  const [away, setAway] = useState(false)
+  const wasWaiting = useRef(waiting)
+  function latest() {
+    const el = stream.current
+    if (!el) return
+    const current = currentTurn(el)
+    const compact = el.clientHeight < 210
+    const target = compact ? current?.querySelector(".brain-question") ?? current : current
+    const gap = compact ? 4 : Math.min(96, el.clientHeight * .15)
+    el.scrollTop = target ? el.scrollTop + target.getBoundingClientRect().top - el.getBoundingClientRect().top - gap : 0
+  }
+  useLayoutEffect(() => {
+    const el = stream.current
+    if (!el) return
+    let height = el.clientHeight
+    let follow = true
+    const measure = () => {
+      // The browser may dispatch its resize-induced scroll before ResizeObserver.
+      // Keep the last *visible* question as the anchor while the keyboard moves.
+      if (height !== el.clientHeight) return
+      const current = currentTurn(el)
+      const bounds = el.getBoundingClientRect()
+      const question = current?.querySelector(".brain-question")?.getBoundingClientRect()
+      const atEnd = el.scrollHeight - el.scrollTop - height < 2
+      follow = atEnd || !!question && question.top >= bounds.top && question.bottom <= bounds.bottom
+      setAway(!atEnd && !!current && current.getBoundingClientRect().top >
+        bounds.bottom - Math.min(120, height / 3))
+    }
+    const resize = new ResizeObserver(() => {
+      height = el.clientHeight
+      if (follow) latest()
+      measure()
+    })
+    resize.observe(el)
+    el.addEventListener("scroll", measure, { passive: true })
+    measure()
+    return () => {
+      resize.disconnect()
+      el.removeEventListener("scroll", measure)
+    }
+  }, [])
+  useLayoutEffect(() => {
+    const keepReading = wasWaiting.current && !waiting && away
+    wasWaiting.current = waiting
+    if (!keepReading) latest()
+  }, [round, waiting])
+  return { stream, away, latest }
+}
+
+function fitReply(input: HTMLTextAreaElement) {
+  const scroll = input.scrollTop
+  const atEnd = input.selectionStart === input.value.length
+  input.style.height = "auto"
+  input.style.height = input.scrollHeight + "px"
+  input.scrollTop = atEnd ? input.scrollHeight : scroll
+}
+
+export function useReplyHeight(area: RefObject<HTMLTextAreaElement | null>, field: string, value: string, visible: boolean) {
+  useLayoutEffect(() => {
+    if (area.current) fitReply(area.current)
+  }, [field, value, visible])
+  useLayoutEffect(() => {
+    const input = area.current
+    if (!input) return
+    let width = input.clientWidth
+    const resize = new ResizeObserver(() => {
+      if (width === input.clientWidth) return
+      width = input.clientWidth
+      fitReply(input)
+    })
+    resize.observe(input)
+    return () => resize.disconnect()
+  }, [field, visible])
+}
+
+/** Use only an explicitly marked, ordinary answer. The same protected-topic
+ * checks and reversible edits apply as in a God chat question. */
+export function planRecommendation(reply?: PlanReply) {
+  if (!reply?.question || reply.phase === "review" || restrictedMetadata(reply)) return
+  const choices = reply.choices ?? []
+  const marked = choices.filter(choice => choice.recommended)
+  if (marked.length !== 1 || new Set(choices.map(c => c.label)).size !== choices.length) return
+  if ([reply.text, reply.tradeoff, ...choices.map(c => c.detail)].some(s => s && protectedQuestionText(s))) return
+  const part = {
+    text: reply.question,
+    choices: choices.map(c => c.label),
+    options: choices,
+    recommended: marked[0]!.label,
+  }
+  return editableRecommendation(part, { kind: "asked", about: "other", parts: [part] })
+}
+
+export function usePlanSuggestion(
+  reply: PlanReply | undefined, key: string, reader: string, area: RefObject<HTMLTextAreaElement | null>,
+  value: string, write: (text: string) => void, blocked: boolean,
+) {
+  const id = useId()
+  const suggestion = useMemo(() => planRecommendation(reply), [reply])
+  const editFor = useSuggestionEdits(key)
+  const edit = suggestion && editFor(id, value, suggestion)
+  const selection = useRef<{ field: HTMLTextAreaElement; text: string; start: number } | null>(null)
+  const composing = useRef(false)
+  useLayoutEffect(() => {
+    const pending = selection.current
+    selection.current = null
+    if (!pending || pending.field !== area.current || value !== pending.text) return
+    pending.field.focus({ preventScroll: true })
+    pending.field.setSelectionRange(pending.start, pending.text.length)
+  }, [value, key])
+
+  const redundant = edit?.action === "insert" && edit.text === value
+  const disabled = blocked || !edit || redundant
+  function apply() {
+    const field = area.current
+    const live = useLiveStore.getState()
+    if (disabled || !edit || !field?.isConnected || field.readOnly || field.value !== value || composing.current ||
+        live.state !== "open" || live.me?.id !== reader || live.me.role !== "owner" || !edit.apply(field)) return
+    selection.current = { field, text: edit.text, start: edit.start }
+    write(edit.text)
+  }
+  return {
+    id,
+    composing,
+    control: suggestion && !redundant && <AnswerSuggestionControl suggestion={suggestion} field={id} choice
+      disabled={disabled} onUse={apply} action={edit?.action} />,
+    shortcut: (e: KeyboardEvent) => useSuggestionKey(e, apply, disabled || edit?.action === "clear" || composing.current),
+  }
+}

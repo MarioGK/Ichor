@@ -1,6 +1,7 @@
-/** Active / waiting / stuck / asking 3-column Game-HUD layout for the Quest Page. */
+/** The active quest keeps one decision, editor and history across all screen sizes. */
 import type { ReactNode, RefObject } from "react"
 import { sortsThroughGod } from "../../../additions.ts"
+import { secretQuestion } from "../../../ask-risk.ts"
 import { canRejectQuest } from "../../../reject-quest.ts"
 import { hide } from "../../../secret.ts"
 import type { QuestEta, QuestStep, Status } from "../../../status.ts"
@@ -13,11 +14,11 @@ import type { PlaceFn, PlaceScope } from "../../places.ts"
 import { PlanProofs } from "../../proof.tsx"
 import type { QuestAddition } from "../../quest.tsx"
 import type { TaskChangeCount } from "../../tasks.tsx"
-import { questPath, WorkspaceLogo } from "../../ui.tsx"
+import { questPath } from "../../ui.tsx"
 import { buildWounds, JudgeFight, ProofShots, QuestSigilArt, type FightCiteOpen, type TryTarget } from "../fight.tsx"
 import { HelpAnswer, hasHelpAnswer } from "../help-answer.tsx"
 import { GoLiveCard } from "../golive.tsx"
-import { Button, FirstMark, Glyph, KeysHelp, Plate, pushToast, Tag, TipAnnouncer, ToastStack, You } from "../kit.tsx"
+import { Button, FirstMark, KeysHelp, Plate, pushToast, Tag, TipAnnouncer, ToastStack, You } from "../kit.tsx"
 import { QuestDetails, QuestFindings } from "../quest-summary.tsx"
 import { requestRejection } from "../reject-quest.tsx"
 import { QuestionCard } from "../question.tsx"
@@ -29,11 +30,11 @@ import { QuestOrders } from "./orders.tsx"
 import { PartsMap } from "./parts-map.tsx"
 import { QuestDeadline } from "./deadline.tsx"
 import { QuestPriorityLine } from "./priority.tsx"
-import { QuestLeft, QuestNow, QuietDevLine, type DevChip } from "./pulse.tsx"
+import { QuestLeft, QuestNow } from "./pulse.tsx"
 import { StepBreakdown } from "./shared.tsx"
 import { questSummary, RELEASE_APPROVAL } from "./summary.ts"
 import { QuestSummary } from "./summary.tsx"
-import { QuestDeadlineRow, QuestWatchButton, QuestWatchNotice, type QuestWatchController } from "./watch.tsx"
+import { QuestDeadlineRow, QuestWatchNotice, type QuestWatchController } from "./watch.tsx"
 
 export function QuestActiveView({
   mainRef,
@@ -41,7 +42,7 @@ export function QuestActiveView({
   panelId,
   activeTabId,
   activeTab,
-  tabsBar,
+  header,
   q,
   me,
   qBase,
@@ -50,16 +51,12 @@ export function QuestActiveView({
   hero,
   project,
   laterQuest,
-  scopeName,
-  backLabel,
-  backShort,
   effectiveTone,
   glance,
   status,
   stepList,
   milestones,
   questEta,
-  devChips,
   isFirst,
   isMovedUp,
   isGoLive,
@@ -70,7 +67,6 @@ export function QuestActiveView({
   looseShots,
   openQuestions,
   pastQuestions,
-  questSelfHref,
   locked,
   guest,
   canAct,
@@ -108,13 +104,10 @@ export function QuestActiveView({
   markProof,
   tell,
   onAnswer,
-  onBack,
-  onOpenChat,
   onRestore,
   onMove,
-  onOpenDetails,
-  onLeftItem,
-  onNowSelect,
+  leftAction,
+  nowAction,
   onSelectPart,
   onTry,
   watch,
@@ -124,7 +117,7 @@ export function QuestActiveView({
   panelId: string
   activeTabId: string
   activeTab: QuestTab
-  tabsBar: ReactNode
+  header: ReactNode
   q: Quest
   me?: User
   qBase: string
@@ -133,16 +126,12 @@ export function QuestActiveView({
   hero?: Leader
   project?: Project
   laterQuest?: Quest
-  scopeName: string
-  backLabel: string
-  backShort: string
   effectiveTone: Tone
   glance: QuestGlance
   status: Status
   stepList: QuestStep[]
   milestones: ReactNode
   questEta?: QuestEta
-  devChips: readonly DevChip[]
   isFirst: boolean
   isMovedUp: boolean
   isGoLive: boolean
@@ -153,7 +142,6 @@ export function QuestActiveView({
   looseShots: ReturnType<typeof import("../fight.tsx").otherShots>
   openQuestions: NonNullable<Quest["questions"]>
   pastQuestions: NonNullable<Quest["questions"]>
-  questSelfHref?: string
   locked?: boolean
   guest?: boolean
   canAct: boolean
@@ -191,41 +179,64 @@ export function QuestActiveView({
   markProof?: (file: File) => true | string | Promise<true | string>
   tell: (what: string, text?: string) => boolean
   onAnswer: (questionId: string, text: string) => boolean
-  onBack: () => void
-  onOpenChat?: () => void
   onRestore?: () => void
   onMove: (m: Move) => void
-  onOpenDetails: () => void
-  onLeftItem: (key: string) => void
-  onNowSelect: (d: import("../types.ts").Doing) => void
+  leftAction: (key: string) => (() => void) | undefined
+  nowAction: (d: import("../types.ts").Doing) => (() => void) | undefined
   onSelectPart: (taskId: string) => void
   onTry: (t: TryTarget) => void
   watch: QuestWatchController
 }) {
   const rejectPlan = canAct && q.state === "asking" && canRejectQuest(q)
-  const hasPulse = !isGoLive && (glance.now.length > 0 || glance.left.length > 0)
+  // A full quest gives QuestionCard a guarded rejection. Only the first eligible
+  // question needs it, and the plan decision already has one during review.
+  const rejectQuestion = canAct && canRejectQuest(q) && !rejectPlan
+    ? openQuestions.find(item => item.state === "open" && item.kind === "asked" && !secretQuestion(item))
+    : undefined
+  const questionContext = { id: q.id, n: q.n, title: q.title, project: q.project, may: q.may }
+  // The open plan and its decision already provide review and approval on this page.
+  const left = q.state === "asking" ? glance.left.filter(line => line.key !== "step-approve-plan") : glance.left
+  const hasPulse = !isGoLive && (glance.now.length > 0 || left.length > 0)
   const hasBattlefield = showFight || tasks.length > 0 || !!proofSection
   const liveSummary = questSummary({ q, tasks, glance, status, guest, connected })
   const summary = <QuestSummary q={q} tasks={tasks} glance={glance} status={status} guest={guest} connected={connected} shown={[q.title]} variant="hud" />
-  const priority = <QuestPriorityLine q={q} restricted={!!guest || q.may !== undefined} />
-  const deadline = <>
-    <QuestDeadline key={q.id} q={q} me={me} guest={guest} locked={locked} connected={connected} now={clockNow} legacyAt={watch.deadlineAt} />
-    <QuestDeadlineRow watch={watch} questEta={questEta} allQuests={allQuests} projectId={q.project} now={clockNow}
-      deadlineAt={q.deadlineRev === undefined ? watch.deadlineAt : q.deadline?.at ?? null} />
+  const state = angelWords(glance.state)
+  const getsText = angelWords(glance.gets)
+  const gets = normProse(getsText)
+  const title = normProse(q.title)
+  const showGets = !isGoLive && getsText && !(gets && (
+    title === gets || title.startsWith(`${gets} `) || normProse(liveSummary.wish) === gets
+    || liveSummary.changed.split(" · ").some(part => normProse(part) === gets)
+  ))
+  const decision = glance.you && angelWords(glance.you.text)
+  const repeatedDecision = (q.state === "asking" && !q.wants) || (!!decision && [liveSummary.blocker, liveSummary.next].includes(decision))
+  const deadlineAt = q.deadlineRev === undefined ? watch.deadlineAt : q.deadline?.at ?? null
+  const timing = <>
+    <div className="gq-timing">
+      {questEta && (!isGoLive || questEta.known) && <EtaLine eta={questEta} large />}
+      <QuestDeadline key={q.id} q={q} me={me} guest={guest} locked={locked} connected={connected} now={clockNow} legacyAt={watch.deadlineAt} />
+      <QuestDeadlineRow watch={watch} questEta={questEta} allQuests={allQuests} projectId={q.project} now={clockNow}
+        deadlineAt={deadlineAt} />
+    </div>
+    <QuestJourney steps={stepList} progress={glance.progress} live={!!project?.live} />
   </>
-  // Keep a failed check or an offline warning above the approval controls.
-  const decisionFirst = isGoLive && narrow && connected && liveSummary.blocker === RELEASE_APPROVAL
+  // A passed Angel round alone cannot clear a failed check or an offline warning.
+  const releaseWarning = q.state === "push?" && !q.wants && (!connected || liveSummary.blocker !== RELEASE_APPROVAL)
+  const decisionFirst = isGoLive && narrow && !releaseWarning
   const answeringHelp = canAct && !guest && hasHelpAnswer(q)
+  const timingAfter = narrow && !deadlineAt && (isGoLive || openQuestions.length > 0 || answeringHelp)
+  const priority = <QuestPriorityLine q={q} restricted={!!guest || q.may !== undefined} />
+  const priorityInHeading = !decisionFirst && (!!q.priorityReason?.trim() || (!!q.priority && q.priority !== "normal"))
   const ordersProps = {
     q, status, youMoves: answeringHelp ? undefined : isGoLive ? goLiveMoves : glance.you?.moves, tell, canAct,
     composerMode: isGoLive ? null : composerMode, onComposerMode,
-    additions, onSentAddition, draft, onDraft,
+    additions, onSentAddition, draft, onDraft, rejectionShown: !!rejectQuestion,
   }
 
   return (
     <main ref={mainRef} className="gq-page" data-quest={q.id} data-state={q.state} data-tab={activeTab}
       data-needs={(canAct && status.needs) || undefined} data-first={isFirst || undefined} data-moved-up={isMovedUp || undefined} data-guest={guest || undefined}>
-      {tabsBar}
+      {header}
       <div className="gq-scroll">
         <div id={panelId} role={guest ? undefined : "tabpanel"} aria-labelledby={guest ? undefined : activeTabId} className="gq-shell">
           {locked && !guest && (
@@ -236,36 +247,22 @@ export function QuestActiveView({
           )}
           {goneCite && <CiteGoneBanner cite={goneCite} onClose={onClearGoneCite} />}
 
-          <Plate as="header" tone={effectiveTone} cut="lg" className="gq-hud">
-            <div className="gq-head-bar">
-              <Button kind="quiet" size="sm" icon={<Glyph name="back" size={14} />} aria-label={backLabel} onClick={onBack}>{backShort}</Button>
-              <span className="gq-crumb">
-                {project && <WorkspaceLogo projectId={project.id} logoId={project.logo?.show?.id} size={16} />}
-                {scopeName && <span className="gq-crumb-text">{scopeName}</span>}
-                {scopeName && <span className="gq-crumb-sep" aria-hidden="true">·</span>}
-                <span className="gq-crumb-num gk-num">#{q.n}</span>
-              </span>
-              <div className="gq-head-status">
-                {isFirst && <FirstMark />}
-                <Tag tone={effectiveTone} size="sm" pulse={effectiveTone === "run"} shape={effectiveTone === "bad" ? "repair" : effectiveTone === "you" ? "bolt" : "dot"}>
-                  {angelWords(glance.state)}
-                </Tag>
-                <QuestWatchButton watch={watch} />
-                {onOpenChat && (
-                  <Button kind="quiet" size="sm" className="gq-chat-entry-btn" icon={<Glyph name="chat" size={14} />} onClick={onOpenChat}>
-                    Chat
-                  </Button>
-                )}
-              </div>
-            </div>
-            <QuestWatchNotice watch={watch} />
+          <QuestWatchNotice watch={watch} />
+          <Plate as="header" tone="calm" cut="lg" className="gq-hud">
             <div className="gq-hud-main">
-              <QuestSigilArt q={q} size={46} className="face" />
+              <QuestSigilArt q={q} size={44} className="face" />
               <div className="gq-hud-titles">
+                <div className="gq-head-status">
+                  {isFirst && <FirstMark />}
+                  {!decisionFirst && !releaseWarning && normProse(state) !== normProse(liveSummary.progress) && (
+                    <Tag tone={effectiveTone} size="sm" pulse={effectiveTone === "run"} shape={effectiveTone === "bad" ? "repair" : effectiveTone === "you" ? "bolt" : "dot"}>
+                      {state}
+                    </Tag>
+                  )}
+                </div>
                 <h1 ref={headingRef} tabIndex={-1} className="gq-title" {...questCiteAttr(q, { disabled: citeDisabled })}>{q.title}</h1>
-                {!decisionFirst && priority}
-                {!isGoLive && glance.gets && normProse(angelWords(glance.gets)) !== normProse(q.title) && (() => {
-                  const getsText = angelWords(glance.gets)
+                {priorityInHeading && priority}
+                {showGets && (() => {
                   const getsPart = q.plan?.summary && normProse(getsText) === normProse(q.plan.summary) ? ["plan", "plan"] : q.built && normProse(getsText) === normProse(q.built) ? ["built", "what was built"] : ["asked", "what was asked"]
                   return <p className="gq-gets" {...questCiteAttr(q, { part: getsPart[0], where: `${qBase}, ${getsPart[1]}`, disabled: citeDisabled })}>{getsText}</p>
                 })()}
@@ -282,10 +279,14 @@ export function QuestActiveView({
               const rawWhy = firstLine ?? glance.why
               if (!rawWhy) return null
               const reason = angelWords(rawWhy)
+              if (releaseWarning && /^(?:it )?passed\b/i.test(reason)) return null
               const whyText = questEta && !firstLine ? reason.replace(/,\s*which is live in [^.]+\.?$/i, ".") : reason
               if (!firstLine) {
                 const whyNorm = normProse(whyText)
-                if (whyNorm && (whyNorm === normProse(liveSummary.blocker) || whyNorm === normProse(liveSummary.progress))) return null
+                if (whyNorm && [liveSummary.blocker, liveSummary.progress].some(line => {
+                  const shown = normProse(line)
+                  return shown === whyNorm || shown === normProse(reason)
+                })) return null
                 if (canAct && glance.you) {
                   if (q.state === "asking") return null
                   const youNorm = normProse(angelWords(glance.you.text))
@@ -294,16 +295,14 @@ export function QuestActiveView({
               }
               return <p className="gq-why-banner" data-tone={effectiveTone} data-first-sentence={(isFirst || isMovedUp) ? "true" : undefined} {...questCiteAttr(q, { part: "why", where: `${qBase}, status`, disabled: citeDisabled })}>{whyText}</p>
             })()}
-            {questEta && (!isGoLive || questEta.known) && <EtaLine eta={questEta} large />}
-            {!decisionFirst && deadline}
-            <QuestJourney steps={stepList} progress={glance.progress} live={!!project?.live} />
+            {!timingAfter && timing}
           </Plate>
 
           <div className="gq-board" data-has-battle={hasBattlefield || undefined}>
             <div className="gq-col-identity">
               {answeringHelp && <HelpAnswer quest={q} />}
               {openQuestions.map(item => (
-                <QuestionCard key={item.id} question={item} quest={q} projectName={undefined} questHref={questSelfHref}
+                <QuestionCard key={item.id} question={item} quest={item === rejectQuestion ? q : questionContext} compact
                   owner={!guest} connected={connected} archived={!!locked} error={wrong} onAnswer={onAnswer} />
               ))}
               {q.undo && <TakeBack key={q.id} q={q} live={!!project?.live} canAct={canAct} tell={tell} />}
@@ -338,36 +337,30 @@ export function QuestActiveView({
                   ) : undefined}
                 />
               ) : !answeringHelp && showGenericYou && glance.you ? (
-                <You text={angelWords(glance.you.text)} moves={glance.you.moves.map(m => rejectPlan && m.id === "stop"
+                <You text={repeatedDecision ? undefined : decision} moves={glance.you.moves.map(m => rejectPlan && m.id === "stop"
                   ? { ...m, asksFirst: false }
                   : { ...m, say: angelWords(m.say), tip: angelWords(m.tip) })}
                   onMove={m => rejectPlan && m.id === "stop" ? requestRejection(q) : onMove(m)} />
               ) : null}
 
-              {decisionFirst && <>{summary}{priority}{deadline}</>}
+              {(canAct || additions.length > 0) && <QuestOrders {...ordersProps} />}
+              {decisionFirst && summary}
+              {timingAfter && timing}
               {pastQuestions.length > 0 && <QuestDetails label={`${pastQuestions.length} past ${pastQuestions.length === 1 ? "question" : "questions"}`}>
                 {pastQuestions.map(item => (
-                  <QuestionCard key={item.id} question={item} quest={q} projectName={undefined} questHref={questSelfHref}
+                  <QuestionCard key={item.id} question={item} quest={q} compact
                     owner={!guest} connected={connected} archived={!!locked} error={wrong} onAnswer={onAnswer} />
                 ))}
               </QuestDetails>}
               {q.state === "asking" && planSection}
               {q.state === "asking" && tasks.some(t => t.role !== "scout") && <PlanProofs q={q} tasks={tasks} citeDisabled={citeDisabled} />}
-
-              <div className="gq-desktop-only gq-col-stack">
-                {(canAct || additions.length > 0) && <QuestOrders {...ordersProps} shown={!narrow} />}
-                {q.state !== "asking" && planSection}
-                {askedSection}
-                {!narrow && milestones}
-              </div>
             </div>
 
             <div className="gq-col-pulse">
-              {(canAct || additions.length > 0) && <div className="gq-mobile-only"><QuestOrders {...ordersProps} shown={narrow} /></div>}
               {hasPulse && (
                 <div className="gq-pulse-stack">
-                  <QuestNow items={glance.now} hero={hero} now={clockNow} onSelect={onNowSelect} />
-                  <QuestLeft items={glance.left} nowItems={glance.now} nothingToDo={canAct && !glance.you} onItem={l => onLeftItem(l.key)} />
+                  <QuestNow items={glance.now} hero={hero} now={clockNow} actionFor={nowAction} />
+                  <QuestLeft items={left} nowItems={glance.now} tasks={tasks} nothingToDo={canAct && !glance.you} actionFor={leftAction} />
                 </div>
               )}
               <QuestFindings quest={q} wounds={buildWounds(q, tasks).filter(w => !guest || w.weight === "must")} />
@@ -393,16 +386,15 @@ export function QuestActiveView({
 
               <QuestDetails label="Steps and timing">
                 <StepBreakdown stepList={stepList} questEta={questEta} guest={guest} />
-                {!guest && <QuietDevLine chips={devChips} onOpen={onOpenDetails} />}
               </QuestDetails>
               {releaseGoalSection}
               {showStandaloneShots && <QuestDetails label="Pictures"><ProofShots shots={looseShots} label="Pictures" onMark={markProof} /></QuestDetails>}
-              <div className="gq-desktop-only gq-col-stack">{devDetailsSection}</div>
             </div>
 
-            <div className="gq-mobile-only gq-col-stack">
+            <div className="gq-col-stack">
+              {!priorityInHeading && priority}
               {q.state !== "asking" && planSection}
-              {narrow && milestones}
+              {milestones}
               {askedSection}
               {devDetailsSection}
             </div>

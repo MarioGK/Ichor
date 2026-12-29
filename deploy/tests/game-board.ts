@@ -1,7 +1,7 @@
 /**
  * Comprehensive SSR + real-Chromium tests for the Round 2 forged Quest Board (src/web/game/board.tsx & board.css):
  * 1. Every quest state in deploy/made-up.ts (standalone full/small + strict guest redaction)
- * 2. All owner actions (Go, Go live / Update repository, Try again, Resume, This one first,
+ * 2. All owner actions (Start, Go live / Update repository, Try again, Resume, This one first,
  *    model choice + Other models, Change something, Add something, Pause, Stop, Open the quest,
  *    Thread links, Details, History, Show older)
  * 3. Dependency chains ("8 wait for Quest 11"), Today's wins (lit red), folded Older done
@@ -19,13 +19,14 @@
  *    - search filter, state tab filter, Leader filter, j/k/Enter/? keyboard navigation
  *    - 60 quests smooth under 4x CPU throttling (Emulation.setCPUThrottlingRate)
  */
+import { startEstimate } from "../../src/status/eta.ts"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
 import { basename, join, resolve } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { noticeOf } from "../../src/notice.ts"
-import { liveProof } from "../../src/live-proof.ts"
+import { confirmedDelivery, liveProof } from "../../src/live-proof.ts"
 import { eta, say, usual } from "../../src/status.ts"
 import type { Message, Project, Quest, Server, Task } from "../../src/types.ts"
 import {
@@ -143,6 +144,9 @@ if (!captureOnly) for (const q of quests) {
       const nv = noticeOf(q)
       need(html.includes('data-golive-card="true"'), `${tag}: push? must render GoLiveCard`)
       need(hasText(html, nv.customers) && hasText(html, nv.touches) && hasText(html, nv.takeBack), `${tag}: push? missing noticeOf answers`)
+    } else if (ownerStatus.act?.what === "go") {
+      need(hasText(html, ownerStatus.now) && hasText(html, q.small ? "Choose Start to approve." : "Review the plan and choose Start."), `${tag}: missing plan decision`)
+      need(hasText(html, q.small ? "The builder starts once you approve." : "The team starts building once you approve."), `${tag}: missing next step`)
     } else {
       need(hasText(html, angelWords(ownerStatus.now)), `${tag}: missing say().now`)
       need(hasText(html, angelWords(ownerStatus.next)), `${tag}: missing say().next`)
@@ -154,7 +158,8 @@ if (!captureOnly) for (const q of quests) {
     need(html.includes(`data-quest="${q.id}"`), `${tag}: missing data-quest`)
     need(html.includes(`data-state="${q.state}"`), `${tag}: missing data-state`)
     need(html.includes("face"), `${tag}: missing .face anchor`)
-    for (const stepLabel of ["Plan", "Build", "Check", "Angel", "Live"]) {
+    const lastStep = q.state !== "delivered" || confirmedDelivery(q, project.live) ? "Live" : q.report ? "Answer" : "Deliver"
+    for (const stepLabel of ["Plan", "Build", "Check", "Angel", lastStep]) {
       need(html.includes(`>${stepLabel}<`), `${tag}: missing step ${stepLabel}`)
     }
     const visibleOnly = html.replace(/<details class="[^"]*quest-details[^"]*">[\s\S]*?<\/details>/g, "").replace(/src="data:image\/svg\+xml[^"]*"/g, "").replace(/data-[a-z-]+="[^"]*"/g, "")
@@ -163,7 +168,7 @@ if (!captureOnly) for (const q of quests) {
     const mainButtons = countMatches(html, /data-main-button=""/g)
     need(mainButtons <= 1, `${tag}: found ${mainButtons} main buttons`)
     if (ownerStatus.act) {
-      const expectedLabel = q.state === "push?" && project.live ? "Go live" : ownerStatus.act.label
+      const expectedLabel = q.state === "push?" && project.live ? "Go live" : ownerStatus.act.what === "go" ? "Start" : ownerStatus.act.label
       need(mainButtons === 1, `${tag}: expected 1 main button for ${ownerStatus.act.what}`)
       need(hasText(html, expectedLabel), `${tag}: main button missing label "${expectedLabel}"`)
     } else {
@@ -236,9 +241,9 @@ if (!captureOnly) {
   }
 
   const askHtml = renderCard("asking")
-  need(askHtml.includes(">Go<") && askHtml.includes(">Change something<") && askHtml.includes(">Reject quest<"), "asking: missing actions")
+  need(askHtml.includes(">Start<") && askHtml.includes(">Change something<") && askHtml.includes(">Reject quest<"), "asking: missing actions")
   need(askHtml.includes("Taken for granted") && askHtml.includes("What can go wrong"), "asking: missing review blocks")
-  const askEta = eta(byKey.asking!, tasks.filter(t => t.quest === byKey.asking!.id), usualAll, { now: NOW, live: !!project.live })!
+  const askEta = startEstimate(eta(byKey.asking!, tasks.filter(t => t.quest === byKey.asking!.id), usualAll, { now: NOW, live: !!project.live }))!
   need(askEta.known && hasText(askHtml, askEta.text), `asking: missing eta().text (${askEta.text})`)
   need(askEta.stepText && hasText(askHtml, askEta.stepText), `asking: missing eta().stepText (${askEta.stepText})`)
   const askNoUsual = renderCard("asking", { usualMap: {} })

@@ -9,6 +9,7 @@
  *   bun deploy/tests/eta-delay-page.ts --capture=after    Record after-state PNGs & DOM without failing assertions
  *   bun deploy/tests/eta-delay-page.ts                    Assert wording, absences, exclusions, /eta/seen & layout
  */
+import { startEstimate } from "../../src/status/eta.ts"
 import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
@@ -389,12 +390,12 @@ function packReplayFixtures(scenarios: ReplayScenario[]): string {
 
 function expectedEta(c: DelayCase, phase: Phase, role: ViewerRole): QuestEta | undefined {
   const now = phase === "before" ? c.beforeAt : c.afterAt
-  return eta(c.quest, c.tasks, c.usualMap, {
+  return startEstimate(eta(c.quest, c.tasks, c.usualMap, {
     now,
     live: Boolean(c.usualMap.live),
     guest: role === "guest",
     archived: role === "archived",
-  })
+  }))
 }
 
 function parseEtaAmount(value: string): number | undefined {
@@ -425,7 +426,7 @@ function parseMainText(text: string): ParsedMain | undefined {
   }
   return {
     target: lead === "Live" ? "live" : "done",
-    start: /after your Go\b/.test(text) ? "go" : /after you decide\b/.test(text) ? "decision" : "shown",
+    start: /after you choose Start\b/.test(text) ? "go" : /after you decide\b/.test(text) ? "decision" : "shown",
     middleMin: amount("about"),
     upperMin: amount("at most"),
   }
@@ -508,12 +509,12 @@ function parseRevisionText(text: string): ParsedRevision | undefined {
 
 function expectedReplayEta(sc: ReplayScenario, phase: "before" | "after", role: ViewerRole): QuestEta | undefined {
   const p = sc[phase]
-  return eta(p.quest, p.tasks, sc.usualMap, {
+  return startEstimate(eta(p.quest, p.tasks, sc.usualMap, {
     now: p.now,
     live: p.live,
     guest: role === "guest",
     archived: role === "archived",
-  })
+  }))
 }
 
 function planReplayCases(scenarios: ReplayScenario[]): Map<string, ReplayPlan> {

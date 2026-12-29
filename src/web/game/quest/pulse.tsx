@@ -69,17 +69,23 @@ const GENERIC_ROLES = new Set([
   "ichor",
 ])
 
+/** Now keys carry the saved task ID. Left uses the part number instead. */
+export function doingTask(d: Doing, tasks: readonly Task[]) {
+  const id = /^(?:task|check|ichor)-(.+)$/.exec(d.key)?.[1]
+  return id ? tasks.find(t => t.id === id) : undefined
+}
+
 /** Custom Now section: uses sculptural beings/Angel face, never doubles "Angel Angel" or "Tester Builder". */
 export const QuestNow = memo(function QuestNow({
   items,
   hero,
   now,
-  onSelect,
+  actionFor,
 }: {
   items: readonly Doing[]
   hero?: Leader
   now: number
-  onSelect?: (d: Doing) => void
+  actionFor: (d: Doing) => (() => void) | undefined
 }) {
   if (!items.length) return null
 
@@ -117,14 +123,15 @@ export const QuestNow = memo(function QuestNow({
               </span>
             </>
           )
-          const row = onSelect ? (
+          const select = actionFor(d)
+          const row = select ? (
             <button
               key={d.key}
               type="button"
               className="gq-now-row"
               onClick={e => {
                 feel("open", { el: e.currentTarget })
-                onSelect(d)
+                select()
               }}
             >
               {body}
@@ -143,20 +150,22 @@ export const QuestNow = memo(function QuestNow({
 export const QuestLeft = memo(function QuestLeft({
   items,
   nowItems,
-  onItem,
+  tasks,
+  actionFor,
   nothingToDo,
 }: {
   nothingToDo?: boolean
   items: readonly Line[]
   nowItems: readonly Doing[]
-  onItem?: (line: Line) => void
+  tasks: readonly Task[]
+  actionFor: (key: string) => (() => void) | undefined
 }) {
   // Drop lines that merely repeat what Now is already showing right above
   const nowTexts = nowItems.map(d => d.does.toLowerCase())
   const nowTaskNums = new Set<number>()
   for (const d of nowItems) {
-    const m = /^(?:task|check)-(\d+)$/.exec(d.key)
-    if (m) nowTaskNums.add(Number(m[1]))
+    const task = doingTask(d, tasks)
+    if (task) nowTaskNums.add(task.n)
   }
   const nowIsJoining = nowTexts.some(t => /\bjoin(?:s|ing)?\b/.test(t) && /\blive\b/.test(t))
 
@@ -199,7 +208,8 @@ export const QuestLeft = memo(function QuestLeft({
               {l.ms !== undefined && <span className="gq-line-ms gk-num">{formatMs(l.ms)}</span>}
             </>
           )
-          const el = onItem ? (
+          const select = actionFor(l.key)
+          const el = select ? (
             <button
               key={l.key}
               type="button"
@@ -207,7 +217,7 @@ export const QuestLeft = memo(function QuestLeft({
               data-state={l.state}
               onClick={e => {
                 feel("tick", { el: e.currentTarget })
-                onItem(l)
+                select()
               }}
             >
               {content}
@@ -372,30 +382,16 @@ export function buildDevChips(
   return chips
 }
 
-export const QuietDevLine = memo(function QuietDevLine({
-  chips,
-  onOpen,
-}: {
-  chips: readonly DevChip[]
-  onOpen: () => void
-}) {
+export const QuietDevLine = memo(function QuietDevLine({ chips }: { chips: readonly DevChip[] }) {
   if (!chips.length) return null
   return (
-    <button
-      type="button"
-      className="gq-dev-strip"
-      aria-label={`Developer details: ${chips.map(c => c.label).join(", ")}`}
-      onClick={e => {
-        feel("open", { el: e.currentTarget })
-        onOpen()
-      }}
-    >
+    <span className="gq-dev-strip">
       {chips.map((c, idx) => (
         <span key={c.key} className="gq-dev-chip" title={c.tip}>
           {c.label}
           {idx < chips.length - 1 && <span className="gq-dev-dot" aria-hidden="true"> ·</span>}
         </span>
       ))}
-    </button>
+    </span>
   )
 })

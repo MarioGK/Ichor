@@ -692,23 +692,23 @@ try {
 
   // 3c. Paginate through all 110 notes on phone (newest first, 20 at a time, >=44px button)
   await evalPage(`location.hash = "#w/lantern/quest/q-110"`)
-  await waitFor(`document.querySelector(".gq-mobile-only .gq-dev-details summary")`, "phone developer details summary")
-  await evalPage(`document.querySelector(".gq-mobile-only .gq-dev-details summary").click()`)
-  await waitFor(`document.querySelector(".gq-mobile-only .gq-notes-fold summary")`, "phone notes fold summary")
-  await evalPage(`document.querySelector(".gq-mobile-only .gq-notes-fold summary").click()`)
-  await waitFor(`document.querySelectorAll(".gq-mobile-only [data-note]").length === 20`, "first 20 notes loaded")
+  await waitFor(`document.querySelector(".gq-page .gq-dev-details summary")`, "phone developer details summary")
+  await evalPage(`document.querySelector(".gq-page .gq-dev-details summary").click()`)
+  await waitFor(`document.querySelector(".gq-page .gq-notes-fold summary")`, "phone notes fold summary")
+  await evalPage(`document.querySelector(".gq-page .gq-notes-fold summary").click()`)
+  await waitFor(`document.querySelectorAll(".gq-page [data-note]").length === 20`, "first 20 notes loaded")
 
-  const firstId = await evalPage<string>(`document.querySelector(".gq-mobile-only [data-note]").getAttribute("data-note")`)
+  const firstId = await evalPage<string>(`document.querySelector(".gq-page [data-note]").getAttribute("data-note")`)
   need(firstId === "tv-many-109", `Newest note tv-many-109 must be first, got ${firstId}`)
-  const moreBtnH = await evalPage<number>(`document.querySelector(".gq-mobile-only .gn-more-btn").getBoundingClientRect().height`)
+  const moreBtnH = await evalPage<number>(`document.querySelector(".gq-page .gn-more-btn").getBoundingClientRect().height`)
   need(moreBtnH >= 43.5, `Show older button must be >= 44px high, got ${moreBtnH}px`)
 
   for (let click = 0; click < 5; click++) {
     const want = Math.min(110, 20 * (click + 2))
-    await evalPage(`document.querySelector(".gq-mobile-only .gn-more-btn")?.click()`)
-    await waitFor(`document.querySelectorAll(".gq-mobile-only [data-note]").length >= ${want}`, `${want} notes loaded`)
+    await evalPage(`document.querySelector(".gq-page .gn-more-btn")?.click()`)
+    await waitFor(`document.querySelectorAll(".gq-page [data-note]").length >= ${want}`, `${want} notes loaded`)
   }
-  const allLoaded = await evalPage<number>(`document.querySelectorAll(".gq-mobile-only [data-note]").length`)
+  const allLoaded = await evalPage<number>(`document.querySelectorAll(".gq-page [data-note]").length`)
   need(allLoaded === 110, `All 110 notes must be reachable via Show older, got ${allLoaded}`)
 
   // 3d. Old link to live quest note
@@ -762,7 +762,9 @@ try {
 
   // 3f. Unknown old note link -> History with fold open
   await evalPage(`location.hash = "#w/lantern/tavern/unknown-note-id"`)
-  await waitFor(`location.pathname === "/lantern/history/notes" && Boolean(document.querySelector('.ghist-notes-fold[open]'))`, "unknown note opens History fold")
+  await waitFor(`location.pathname === "/lantern/history/notes" && !location.hash && !document.querySelector(".app[data-pending]")
+    && Boolean(document.querySelector('.ghist-notes-fold[open] .gn-input')) && document.querySelector(".hist-page").scrollTop > 0`,
+    "unknown note opens History fold and finishes redirecting")
 
   // 3g. Archived workspace History hides composer, keeps note readable
   await evalPage(`location.hash = "#w/cinder/history/notes"`)
