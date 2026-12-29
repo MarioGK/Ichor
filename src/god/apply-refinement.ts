@@ -41,8 +41,18 @@ function pictureResize(m: Note) {
 }
 
 /** Whether the God joined this note with an earlier one of the same person that names the work itself. */
-export const followsWork = (m: Note, joined: readonly Note[]) =>
-  joined.some(o => o.id !== m.id && o.at <= m.at && o.by === m.by && !o.re && !o.about && startsWork(o.text))
+export function followsWork(m: Note, joined: readonly Note[]) {
+  if (joined.length !== 2 || !joined.includes(m) || m.text.includes("?")) return false
+  const earlier = joined.find(o => o.id !== m.id)
+  if (!earlier || !(earlier.at < m.at) || earlier.by !== m.by || earlier.project !== m.project) return false
+  for (const note of [earlier, m]) {
+    const live = get("message", note.id)
+    if (!live || live.project !== note.project || live.by !== note.by || live.at !== note.at || live.text !== note.text
+      || live.note !== "open" || !isOwnerNote(live) || live.re || live.about || live.quest || live.questChat
+      || live.projectAnswerTo || live.cites?.length || live.other || otherGodNote(live)) return false
+  }
+  return startsWork(earlier.text)
+}
 
 // A model proposal supplies the note ID only. Re-read the source and target even on a continued turn.
 export function applyRefinement(p: Project, note: Note, turn: RunTurn, words: (m: Note) => string, newQuestOnly: boolean, afterSibling = false): Resolution | undefined {

@@ -199,11 +199,29 @@ function requirementText(raw: string): string {
   return s
 }
 
+// These short Portuguese edits omit the object. A named object (“deixe o botão azul”) is independent work.
+const VISUAL_EDIT = /^(?:por favor,?\s+)?(?:deix[ae]|torn[ae])\s+(?:(?:el[ea]s?|isso)\s+)?(?:mais\s+|menos\s+)?(?:azul|azuis|verdes?|vermelh[oa]s?|pret[oa]s?|branc[oa]s?|amarel[oa]s?|clar[oa]s?|escur[oa]s?|leg[ií]ve(?:l|is)|maior(?:es)?|menor(?:es)?|larg[oa]s?|alt[oa]s?|fortes?|grandes?)\s*[.!]?$/iu
+
+// A named subject needs an actual change request. A description of a problem or progress alone is ambiguous.
+function subjectThenChange(clause: string) {
+  if (!/^(?:the|these|those|our|my|o|a|os|as|esses?|essas?|estes?|estas?)\s+\p{L}/iu.test(clause)) return false
+  if (/\b(?:should|must|needs? to)\s+(?:be (?:more|less|easier|larger|smaller|wider|darker|brighter)|have|show|use|display|include)\b/i.test(clause)
+    || /\b(?:precisam? de|devem? ter)\s+(?:mais|menos)\s+\p{L}/iu.test(clause)) return true
+  return clause.split(/[,;:.!–—]+/).slice(1).some(part => {
+    const edit = withoutRequestPrefix(part.replace(/^\s*por favor\s*/i, ""))
+    return /^(?:give (?:it|them)|make (?:it|them)|add|adjust|increase|decrease|reduce|move|resize|change|fix|aument[ae]|diminu[ai]|ajust[ae]|reduz[ae]|adicion[ae]|mud[ae]|troc[ae])\s+\S/i.test(edit)
+      || VISUAL_EDIT.test(edit)
+  })
+}
+
 /** True when a message by itself asks for work on something it names, so that “it” in the next one can mean that. */
 export function startsWork(text: string): boolean {
   const clause = withoutRequestPrefix(text.replace(/\s+/g, " ").trim())
+  if (/\?|^no\b|\b(?:not|never|n[aã]o|nunca|jamais|don['’]?t|can['’]?t|won['’]?t)\b/iu.test(clause)
+    || /^(?:check|report|give me)\b.*\b(?:status|progress|update|state)\b/i.test(clause)) return false
   return !!clause && !unrelatedReply(text) && !questionOrStatus(clause) && !controlRequest(clause)
-    && !explicitRefs(text).length && !implicitQuestReference(clause) && refinementFrame(clause)
+    && !explicitRefs(text).length && !implicitQuestReference(clause) && !separateRequest(text)
+    && (new RegExp(String.raw`^${ACTION_VERB}\s+\S`, "i").test(clause) || subjectThenChange(clause))
 }
 
 export function refinement(text: string, context: readonly number[]): { kind: "new" } | { kind: "ask" } | { kind: "target"; n: number; requirement: string } {
@@ -234,6 +252,10 @@ export function refinement(text: string, context: readonly number[]): { kind: "n
     if (!requirement) return { kind: "ask" }
     return { kind: "target", n, requirement }
   }
+
+  if (VISUAL_EDIT.test(clause)) return targets.length === 1
+    ? { kind: "target", n: targets[0]!, requirement: raw }
+    : { kind: "ask" }
 
   const additive = hasAdditive(raw, clause)
   const reference = implicitQuestReference(clause)

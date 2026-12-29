@@ -301,7 +301,13 @@ export function applyQuestsAndSteers(x: {
       && entries.every(s => s.kind === "quest" && !(s.quest > 0)) && wanted[0]?.first !== true && !priorityTurn
       && !explicitRefs(clean(wanted[0]?.title, 120) + " " + clean(wanted[0]?.goal, 6_000)).length
     const afterSibling = !actions.length && !priorityTurn && entries.every(s => s.kind === "quest" && !(s.quest > 0))
-      && wanted.some(w => sources(w).includes(m) && followsWork(m, sources(w)) && !explicitRefs(clean(w?.title, 120) + " " + clean(w?.goal, 6_000)).length)
+      && wanted.some(w => {
+        // Only explicit source IDs can bind a short edit to another message. The fallback pool may contain unrelated wishes.
+        if (w?.first === true || !(Array.isArray(w?.notes) && w.notes.length || Array.isArray(w?.items) && w.items.length)) return false
+        const joined = sources(w)
+        return followsWork(m, joined) && !explicitRefs(clean(w?.title, 120) + " " + clean(w?.goal, 6_000)).length
+          && joined.every(o => !several(o) && !preClosed.has(o.id) && !said.some(s => s.m === o && (s.kind !== "quest" || s.quest > 0)))
+      })
     const result = applyRefinement(p, m, turn, questWords, newQuestOnly, afterSibling)
     if (!result) continue
     resolved.add(m.id)
