@@ -1,5 +1,6 @@
 /** Pure comparison of a complete plan review with the last review the user opened. */
 import type { PlanBrief, PlanDraft, PlanReply, PlanTurn } from "../../plan-draft.ts"
+import { hasPlanDecisionFields } from "../../plan-questions.ts"
 
 export type PlanChange = {
   kind: "added" | "revised" | "dropped" | "check"
@@ -27,7 +28,7 @@ function briefKey(brief: PlanBrief): string {
 
 function isReview(reply: PlanReply | undefined): reply is Review {
   if (!reply || typeof reply !== "object" || reply.phase !== "review") return false
-  if (reply.question || reply.choices?.length) return false
+  if (hasPlanDecisionFields(reply)) return false
   if (typeof reply.proof !== "string" || !reply.proof.trim()) return false
   if (!Array.isArray(reply.briefs) || !reply.briefs.length || reply.briefs.length > 12) return false
   const keys = new Set<string>()
