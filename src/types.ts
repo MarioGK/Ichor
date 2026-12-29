@@ -276,6 +276,8 @@ export type RunTurn = {
   held?: Held[]
   /** The God was asked once about near quests. After that its word counts. */
   asked?: boolean
+  /** The God was told once to talk before it makes quests of these notes. */
+  talked?: boolean
   /** Consecutive failed tries of this multi-step turn (counts toward MISSES even when all notes already closed as quest/steer). */
   missed?: number
   /** Times the God tried to use a question tool in this turn (capped so it cannot loop forever). */

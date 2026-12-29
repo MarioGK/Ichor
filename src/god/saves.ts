@@ -240,6 +240,7 @@ export function cloneTurn(run: Run, notes: Note[]): RunTurn {
         ...(run.turn.follow && { follow: run.turn.follow }),
         ...(run.turn.held && { held: run.turn.held }),
         ...(run.turn.asked && { asked: true }),
+        ...(run.turn.talked && { talked: true }),
         ...(run.turn.missed !== undefined && { missed: run.turn.missed }),
         ...(run.turn.toolAsks !== undefined && { toolAsks: run.turn.toolAsks }),
       }

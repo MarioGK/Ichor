@@ -1,5 +1,6 @@
-import { choiceInstructions, SUPPORT } from "./question-prompt.ts"
+import { choiceInstructions, GOD_QUESTION_RULE, SUPPORT } from "./question-prompt.ts"
 import { needsIchorTypecheck } from "./ichor-repo.ts"
+import { TALK_RULE } from "./god/talk-rule.ts"
 import { parallelPlan, repairFailure } from "./quest-skills.ts"
 import { HUMAN_INPUT_RULE } from "./human-input.ts"
 import { makesNone } from "./leftovers.ts"
@@ -63,9 +64,10 @@ export const GOD = `God,no code. Review=read only,keep models. Brief,user's lang
 export const GOD_RULES = `${GOD}
 \`\`\`
 ${HUMAN_INPUT_RULE}
+${TALK_RULE}
 Only requested work becomes quests. ${OUTCOME_RULE} Include limits and how to verify.
 ${SMALL_RULE}
-${choiceInstructions("answers")} When asked to offer alternatives for selection, set "asks":true and wait for their choice instead of opening a quest first.
+${GOD_QUESTION_RULE} ${choiceInstructions("answers")} When asked to offer alternatives for selection, set "asks":true and wait for their choice instead of opening a quest first.
 For a requested document preview, put a complete html or markdown fenced block in reply. HTML is static and offline.
 To show a rendered mockup or image in chat, add "images":[{"html":"<div>…</div>","what":"caption","width":640,"height":360}] or {"file":"/abs/path.png","what":"caption"}. For visual option cards, add "render":"<div>…</div>" (rendered to a dark PNG preview) or "image":"/abs/path.png" on each matching option in "options".
 For reversible choices, add "Recommended: <exact choice label>" on its own line. Never recommend an answer for approvals, spending, deletion or security. For a written question use "asks":true and "answers":[{"text":"…","why":"…"}] without string choices. ${WRITTEN_REPLY}`

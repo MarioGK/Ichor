@@ -205,11 +205,16 @@ const VISUAL_EDIT = /^(?:por favor,?\s+)?(?:deix[ae]|torn[ae])\s+(?:(?:el[ea]s?|
 // A named subject needs an actual change request. A description of a problem or progress alone is ambiguous.
 function subjectThenChange(clause: string) {
   if (!/^(?:the|these|those|our|my|o|a|os|as|esses?|essas?|estes?|estas?)\s+\p{L}/iu.test(clause)) return false
-  if (/\b(?:should|must|needs? to)\s+(?:be (?:more|less|easier|larger|smaller|wider|darker|brighter)|have|show|use|display|include)\b/i.test(clause)
+  if (/\bby now\b/i.test(clause)) return false
+  // “Should have shipped” reports progress. “Should have more padding” requests a change.
+  if (/\b(?:needs?|(?:should|must) have)\s+(?:more|less|extra|wider|larger)\s+(?:space|spacing|room|padding|contrast|margins?|width|height|text|buttons?)\b/i.test(clause)
+    || /\b(?:should|must|needs? to)\s+(?:be (?:more|less|easier|larger|smaller|wider|darker|brighter)|show|use|display|include)\b/i.test(clause)
     || /\b(?:precisam? de|devem? ter)\s+(?:mais|menos)\s+\p{L}/iu.test(clause)) return true
   return clause.split(/[,;:.!–—]+/).slice(1).some(part => {
     const edit = withoutRequestPrefix(part.replace(/^\s*por favor\s*/i, ""))
-    return /^(?:give (?:it|them)|make (?:it|them)|add|adjust|increase|decrease|reduce|move|resize|change|fix|aument[ae]|diminu[ai]|ajust[ae]|reduz[ae]|adicion[ae]|mud[ae]|troc[ae])\s+\S/i.test(edit)
+    // “Give it a try” and “give it a minute” ask for no visual change.
+    if (/^give (?:it|them)\s/i.test(edit)) return /\b(?:space|spacing|room|padding|contrast|margins?|width|height)\b/i.test(edit)
+    return /^(?:make (?:it|them)|add|adjust|increase|decrease|reduce|move|resize|change|fix|aument[ae]|diminu[ai]|ajust[ae]|reduz[ae]|adicion[ae]|mud[ae]|troc[ae])\s+\S/i.test(edit)
       || VISUAL_EDIT.test(edit)
   })
 }
@@ -217,7 +222,7 @@ function subjectThenChange(clause: string) {
 /** True when a message by itself asks for work on something it names, so that “it” in the next one can mean that. */
 export function startsWork(text: string): boolean {
   const clause = withoutRequestPrefix(text.replace(/\s+/g, " ").trim())
-  if (/\?|^no\b|\b(?:not|never|n[aã]o|nunca|jamais|don['’]?t|can['’]?t|won['’]?t)\b/iu.test(clause)
+  if (/\?|^no\b|\b(?:not|never|n[aã]o|nunca|jamais|[a-z]+n['’]t|dont|cant|wont|shouldnt)\b/iu.test(clause)
     || /^(?:check|report|give me)\b.*\b(?:status|progress|update|state)\b/i.test(clause)) return false
   return !!clause && !unrelatedReply(text) && !questionOrStatus(clause) && !controlRequest(clause)
     && !explicitRefs(text).length && !implicitQuestReference(clause) && !separateRequest(text)

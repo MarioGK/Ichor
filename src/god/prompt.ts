@@ -1,6 +1,7 @@
 import { adminPrompt } from "./admin-prompt.ts"
 import { choiceInstructions } from "../question-prompt.ts"
 import { localReference } from "../conversation-target.ts"
+import { talkHints } from "./talk-first.ts"
 import { validSource } from "./targets.ts"
 import { todoReview, todoScope } from "./todo-review.ts"
 import { modelList } from "../catalog.ts"
@@ -354,6 +355,7 @@ export function buildTurn(
   const priorityRule = isOwnerTurn(notes) ? shortHash(PRIORITY_RULE) : prevTold?.priorityRule
   if (priorityRule !== prevTold?.priorityRule) noteLines.unshift(PRIORITY_RULE)
   if (isOwnerTurn(notes) && notes.some(m => /\bdelete\b/i.test(m.text))) noteLines.unshift(DELETE_RULE)
+  noteLines.unshift(...talkHints(p, notes))
   const examples = theirs ? undefined : fittingExamples(modelRules, notes.map(m => m.text).join("\n"))
   const near = safe(nearLines(p, notes))
   const rules = shortHash(prompts.GOD_RULES), lines = shortHash(prompts.abilitiesText(prompts.ABILITIES_ORDER))

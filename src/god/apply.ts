@@ -24,6 +24,7 @@ import { applyQuestsAndSteers, pickupAnswer } from "./apply-quests.ts"
 import { consumeDeletion } from "./delete-quest.ts"
 import { automaticNotice, noticeId } from "./notices.ts"
 import { refinement } from "./refinement.ts"
+import { tooSoon } from "./talk-first.ts"
 import { wish } from "./notes.ts"
 import { routineRequested, scheduleRequested } from "./schedule-request.ts"
 import {
@@ -359,6 +360,14 @@ export function applyStep(
         && r.todoOnly && r.asks && r.id.startsWith(`reply-${wake.id}-`))
       a = pickupAnswer(p, wake, turn, a, noteOf, previousQuestion)
     }
+  }
+  // Before anything is saved: an idea or a question is talked about first. Told once, the word of the God counts,
+  // except where the person said that no quest may be made.
+  const soon = tooSoon(p, notes, a, noteOf)
+  if (soon.ask.length && (soon.forbidden || (followCapable && !turn.talked))) {
+    if (!followCapable || turn.talked) return { ...reject(), missWhy: "You asked for no quest yet, and I tried to make one" }
+    turn.talked = true
+    return { left: notes, turn, follow: { kind: "near", what: soon.ask }, nextNotes: notes, newlySaved: false }
   }
   const byNumber = (n: number) => localNumber(p.id, n)
   const reQuestOf = (m: Note) => {

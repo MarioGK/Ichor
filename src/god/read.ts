@@ -20,6 +20,7 @@ import * as t3 from "../t3.ts"
 import type { FollowUp, PendingFollow, Project, Run, RunTurn } from "../types.ts"
 import { checkpoint, numbered, ordinary, reconcile, replyParts } from "./coverage-recovery.ts"
 import { applyStep } from "./apply.ts"
+import { redirectToolQuestion } from "./tool-question.ts"
 import { hasGodVisuals, resolveGodVisuals } from "./visuals.ts"
 import { addLeaving, drainLeaving, markSoundFailed, miss, settleNotes } from "./notes.ts"
 import { formatNotes } from "./prompt.ts"
@@ -83,8 +84,10 @@ function handleGodAsking(
 ) {
   void t3.stop(run).catch(() => {})
   const theirs = ofMembers(notes)
-  const base: RunTurn = run.turn
-    ? { ...run.turn, ...(follow && { follow }), pending: undefined }
+  const live = runOf(project(p.id) ?? p, theirs)
+  const kept = live?.thread === run.thread ? live.turn ?? run.turn : run.turn
+  const base: RunTurn = kept
+    ? { ...kept, ...(follow && { follow }), pending: undefined }
     : cloneTurn(run, notes)
   const asked = base.toolAsks ?? 0
   if (asked < GOD_ASKS) {
@@ -342,6 +345,7 @@ async function reading(p: Kept) {
       return
     }
     if (look.state === "asks") {
+      if (await redirectToolQuestion(now, lane, run, notes, look, pending.follow)) return
       handleGodAsking(now, lane, run, notes, look.why ?? "I waited for an answer that Ichor cannot give", pending.follow)
       return
     }
@@ -418,6 +422,7 @@ async function reading(p: Kept) {
     return setTurn(now, theirs, undefined, undefined, carried ? { lane, turn: carried } : undefined)
   }
   if (l.state === "asks") {
+    if (await redirectToolQuestion(now, lane, run, notes, l)) return
     handleGodAsking(now, lane, run, notes, l.why ?? "I waited for an answer that Ichor cannot give")
     return
   }

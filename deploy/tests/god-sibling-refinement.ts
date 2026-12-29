@@ -16,11 +16,13 @@ try {
   const en = "The cards on the quests page stand too close together, give them a bit more space"
   const pt = "Os números da página de cota estão muito apagados, deixa mais claros"
   const work = [
-    en, pt, "The banner is cramped. Please add more padding.", "The button should be easier to read",
+    en, pt, "The button needs more padding", "The banner is cramped. Please add more padding.", "The button should be easier to read",
     "A legenda está pequena demais. Por favor, aumente a fonte.", "Os avisos precisam de mais contraste",
     "O botão no menu está pequeno, deixa maior", "Move the agents beside settings", "Rename the button Dispatch to Send on the chat page, also on the phone",
   ]
   const other = [
+    "The deploy should have shipped by now", "The report must have finished", "The status should show green by now",
+    "The deploy looks good, give it a minute", "The page is live. Give it a try", "The cards shouldn’t change, make them larger",
     "Can the build finish tomorrow", "Will the status update soon", "Thanks", "The cards on the quests page are too close together", "The banner is live",
     "The cards should be ready by Friday", "Check the status of the banner", "Can you check the progress?",
     "What is the status, give me the latest update", "The cards are close, should we add space?",
@@ -66,6 +68,7 @@ try {
   pair(pt, "Deixa azul", true)
   pair("O botão no menu está pequeno, deixa maior", "Deixa azul", true)
   pair(en, "Make it blue?", false)
+  pair("The button needs more padding", "Make it blue", true)
   pair(en, "Deixe mais claro.", true)
   pair("Add a banner to the start page", "Make it blue", true)
   for (const text of other) {
