@@ -17,12 +17,13 @@ export function splitSnoozes(
   const snoozed: Need[] = []
   let next: number | undefined
   for (const need of visible) {
-    const snooze = snoozeFor(need, records, now)
-    if (snooze?.trigger.kind !== "time") {
+    const snooze = need.kind === "question" && snoozeFor(need, records, now)
+    if (!snooze) {
       active.push(need)
       continue
     }
     snoozed.push(need)
+    if (snooze.trigger.kind !== "time") continue
     const deadline = snooze.trigger.until
     if (next === undefined || deadline < next) next = deadline
   }

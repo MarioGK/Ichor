@@ -43,7 +43,11 @@ See the [Settings item](../../src/web/settings/tabs/routines.tsx), [owner contro
 
 ## Schedule a wish
 
-Open **Schedules** as the owner or follow **Routines and care** from a workspace. Select **New routine** to open the dialog. Choose the God, enter the recurring wish, set local time and time zone, then check **Next three runs**. For example, schedule “Tell me which quests have waited overnight” for the start of your day. The wish reaches that God through the usual conversation path.
+As the global owner, choose [**Settings → Schedules**](navigation.md#settings-and-links) or **Settings → Routines and care → Open Schedules** in a workspace. Both open the [full page](../../src/web/schedules.tsx) with built-ins, care proposals and recurring wishes grouped by God. The [workspace tab](../../src/web/settings/tabs/routines.tsx) still has **Care at night**, history and [standing policies](#standing-policies). Members can follow workspace history without gaining schedule controls.
+
+If Settings shows **Failed** or **Waiting**, open the schedule and check the affected workspace, last run and retry time or waiting reason. While offline, keep the editor open. After reconnecting, check whether the change was saved before submitting again. See the [Schedules page checks](../../deploy/tests/schedules-page.ts) and [routine save checks](../../deploy/tests/routine-form-save.ts).
+
+Select **New routine** to open the dialog. Choose the God, enter the recurring wish, set local time and time zone, then check **Next three runs**. For example, schedule “Tell me which quests have waited overnight” for the start of your day. The wish reaches that God through the usual conversation path.
 
 For a saved wish choose **Edit**, or use **Change time** on a built-in. As you change the days, time, interval, window or time zone, the [preview](../../src/web/game/run-preview.tsx) shows three proposed local dates and times with their UTC offsets in the selected zone. A paused routine stays paused. Previewing sends no wish and starts no care work.
 
@@ -134,7 +138,7 @@ Ichor’s nightly [planning cleanup](../../src/god/tidy.ts) can mark a God-writt
 
 The owner approved “Use Flash first and keep the existing fallback” for new and existing recurring wishes, **Tighten the memory** and **Learn** with no saved model. At the scheduled time or on **Run now**, Ichor prefers DeepSeek V4.1 Flash through CLI Proxy (`opencode/cliproxy/opencode-go/deepseek-v4.1-flash`) when an allowed server lists and can run it. You can leave Flash out of the God and helper fallback lists. If that route is unavailable, limited, busy, unsupported or forbidden, Ichor follows the workspace’s [ordinary model selection, fallback rules and waits](models.md#models-for-routines). The preference saves no model, migrates no records and authorizes no new spending. Ordinary chat, role choices and other manual actions stay unchanged.
 
-As the owner, open **Schedules** from the menu or follow **Settings → Routines and care** in a workspace.
+As the global owner, open [**Settings → Schedules**](#schedule-a-wish).
 
 1. Choose **New routine**, select the workspace, enter the wish and set its days, time and time zone. For an existing wish, choose **Edit**. For **Tighten the memory** or **Learn**, choose **Change time** on that card. Each built-in has one choice for all its workspaces. **Clear away threads** follows fixed rules and has no model control.
 2. Leave the model unset for Flash first, or choose an exact account and optional thinking effort. For **OpenCode DeepSeek V4.1 Flash** through CLI Proxy with high effort, check for `opencode/cliproxy/opencode-go/deepseek-v4.1-flash:high`. Direct OpenCode Go (`opencode/opencode-go/deepseek-v4.1-flash`) and the API proxy (`opencode/cliproxyapi/opencode-go/deepseek-v4.1-flash`) use separate accounts. Only Flash is supported for DeepSeek.
@@ -189,7 +193,9 @@ Open [Heroes → selected Hero → Make skill](navigation.md#make-a-skill-from-a
 
 ### Review skills and check MCP
 
-Open **Skills** from the owner menu. The [inbox](../../src/web/game/skill-inventory.tsx) opens the latest proposal first. Compare **What changed** with **Full text** before accepting. If the proposal changes, use **Read latest** and check it again. The arrow skips to another decision. **Keep local** and **Leave unchanged** dismiss that copy only until you leave the page or the copy changes. They leave the library and workers untouched.
+As the global owner, choose [**Settings → Skills**](navigation.md#settings-and-links). The badge counts proposals waiting for you. Open the [full Skills page](../../src/web/skills.tsx) to review them. When offline, you may see the last inventory Ichor loaded. Reconnect and check which proposals still need a decision before retrying an interrupted acceptance. See the [reconnection checks](../../deploy/tests/skill-reconnect.ts).
+
+The [inbox](../../src/web/game/skill-inventory.tsx) opens the latest proposal first. Compare **What changed** with **Full text** before accepting. If the proposal changes, use **Read latest** and check it again. The arrow skips to another decision. **Keep local** and **Leave unchanged** dismiss that copy only until you leave the page or the copy changes. They leave the library and workers untouched.
 
 Search by task, skill, worker or tool name. The [task groups](../../src/web/game/skill-shelf.ts) use skill names and descriptions. Choose **Skills** or **MCP** to narrow the results. Tap a skill to see worker copies, or open **Compare worker copies** below the inventory for the full comparison. **Look again** refreshes the skill scan.
 

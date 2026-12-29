@@ -475,6 +475,7 @@ export function Feast() {
     return () => {
       loading.length = 0
       stage?.cancelActive()
+      dismissOffer(false)
       unmount()
     }
   }, [])

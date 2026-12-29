@@ -51,10 +51,52 @@ function subjects(e: Entry) {
   return /^(name|from|to)$/i.test(e.title) ? names : [...names, e.title.toLowerCase()]
 }
 
+// Only the static action phrases of the Enter preference. A phrase with an
+// extra instruction or value stays unmatched, so it asks for clarification.
+const enterChoices: Readonly<Record<string, "send" | "line">> = {
+  send: "send",
+  "send it": "send",
+  "send message": "send",
+  "send the message": "send",
+  "send a message": "send",
+  submit: "send",
+  "submit it": "send",
+  "submit message": "send",
+  "submit the message": "send",
+  line: "line",
+  newline: "line",
+  "new-line": "line",
+  "new line": "line",
+  "a new line": "line",
+  "line break": "line",
+  "break line": "line",
+  "break the line": "line",
+  "insert line": "line",
+  "insert a line": "line",
+  "insert new line": "line",
+  "insert newline": "line",
+  "insert a newline": "line",
+  "insert a new line": "line",
+  "add line": "line",
+  "add a line": "line",
+  "add new line": "line",
+  "add newline": "line",
+  "add a new line": "line",
+  "start line": "line",
+  "start a line": "line",
+  "start new line": "line",
+  "start a new line": "line",
+  "begin new line": "line",
+  "begin a new line": "line",
+  "make new line": "line",
+  "make a new line": "line",
+  "create a new line": "line",
+}
+
 function choice(e: Entry, raw: string) {
-  let word = raw.toLowerCase()
+  let word = raw.toLowerCase().replace(/\s+/g, " ").trim()
   if (e.id === fallback && word === "automatic") word = "auto"
-  if (e.id === "setting.ichor.you.enter" && word === "new line") word = "line"
+  if (e.id === "setting.ichor.you.enter" && Object.hasOwn(enterChoices, word)) word = enterChoices[word]!
   const matches = e.choices.filter(x => x.label.toLowerCase() === word ||
     x.value !== null && String(x.value).toLowerCase() === word)
   return matches.length === 1 ? matches[0]!.value : undefined

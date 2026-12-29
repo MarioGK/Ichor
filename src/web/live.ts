@@ -592,7 +592,13 @@ function take(m: Incoming, ready?: () => void) {
       if (m.kind === "task" && goneDoc) dirtyTaskQuests.add((goneDoc as Task).quest)
       else if (m.kind === "leader") leaderMapDirty = true
       else if (m.kind === "project") projectMapDirty = true
-      else if (m.kind === "user") refreshMarks()
+      else if (m.kind === "user") {
+        if (liveMe && liveMe.id === m.gone) {
+          liveMe = { ...liveMe, inboxSnoozes: undefined }
+          set({ me: liveMe })
+        }
+        refreshMarks()
+      }
     } else {
       const old = map.get(m.doc.id)
       map.set(m.doc.id, m.doc)
@@ -608,7 +614,8 @@ function take(m: Incoming, ready?: () => void) {
       else if (m.kind === "project") projectMapDirty = true
       if (m.kind === "user") {
         if (liveMe && m.doc.id === liveMe.id) {
-          liveMe = { ...liveMe, ...m.doc, role: liveMe.role }
+          // A replacement (including a patch with a dropped field) can remove every reminder.
+          liveMe = { ...liveMe, ...m.doc, role: liveMe.role, inboxSnoozes: m.doc.inboxSnoozes }
           set({ me: liveMe })
           if (typeof m.doc.feast === "number" && m.doc.feast !== (old as User | undefined)?.feast) emitFeast(m.doc.feast)
         }

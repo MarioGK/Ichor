@@ -297,6 +297,17 @@ const firstScene = svgUrl(emptyScene("first-start"))
   const idxQuota = menuHtml.indexOf(">Quota<")
   const idxSettings = menuHtml.indexOf(">Settings<")
   need(idxServers > 0 && idxQuota > idxServers && idxSettings > idxQuota, "Quota entry must sit strictly between Servers and Settings")
+  const footerNavs = (html: string) => {
+    const start = html.indexOf('<footer class="mn-foot">')
+    const end = html.indexOf("</footer>", start)
+    return start >= 0 && end > start ? [...html.slice(start, end).matchAll(/data-nav="([^"]+)"/g)].map(m => m[1]) : []
+  }
+  const hasRelocatedShortcut = (html: string) =>
+    /data-nav="(?:skills|schedules|folder[^"]*)"/.test(html) || /<span>(?:Skills|Schedules|God’s folder)<\/span>/.test(html)
+  need(!hasRelocatedShortcut(menuHtml),
+    "Owner menu must not show relocated Skills, Schedules or God’s folder shortcuts (they live in Settings)")
+  need(footerNavs(menuHtml).join(",") === "servers,quota,settings",
+    `Owner footer must show only Servers, Quota and Settings in order, got ${footerNavs(menuHtml).join(",")}`)
 
   // 2b. The menu of a member: the Gods that they share, and what is left of the quota, but nothing to add
   const memberLive: State = { ...live, me: { id: "u-guest", name: "Elena", email: "elena@example.com", role: "member", at: NOW }, project: live.project.filter(p => p.id === "lantern") }
@@ -307,6 +318,14 @@ const firstScene = svgUrl(emptyScene("first-start"))
   const guestLive: State = { ...live, me: { ...memberLive.me!, role: "guest" }, project: [], quest: [] }
   const guestMenuHtml = renderToStaticMarkup(createElement(Menu, { route: parseRoute("menu"), live: guestLive, tasks, now: NOW }))
   need(!guestMenuHtml.includes(">Quota<") && !guestMenuHtml.includes(">Servers<"), "Who belongs to nothing must see neither quota nor servers")
+  for (const [who, html] of [["Member", memberMenuHtml], ["Guest", guestMenuHtml]] as const) {
+    need(!hasRelocatedShortcut(html), `${who} menu must not show relocated Skills, Schedules or God’s folder shortcuts`)
+    need(footerNavs(html).includes("settings") && html.includes(">Settings<"), `${who} menu must keep Settings accessible`)
+  }
+  need(footerNavs(memberMenuHtml).join(",") === "servers,quota,settings",
+    `Member footer must show only Servers, Quota and Settings in order, got ${footerNavs(memberMenuHtml).join(",")}`)
+  need(footerNavs(guestMenuHtml).join(",") === "settings",
+    `Guest footer must show only Settings, got ${footerNavs(guestMenuHtml).join(",")}`)
 
   // 2c. The owner has Inbox and Agents in both layouts. Members and guests keep three tabs.
   need(menuHtml.includes(">Inbox<") && !memberMenuHtml.includes(">Inbox<") && !guestMenuHtml.includes(">Inbox<"), "Only the owner has the Inbox row")
@@ -327,6 +346,26 @@ const firstScene = svgUrl(emptyScene("first-start"))
   need(questAgentsRoute.matched && questAgentsRoute.name === "workspace-quest" && questAgentsRoute.target === "agents", `Per-quest Agents route must stay distinct, got ${JSON.stringify(questAgentsRoute)}`)
   const agentsMenuHtml = renderToStaticMarkup(createElement(Menu, { route: agentsRoute, live, tasks, now: NOW }))
   need(/data-nav="menu\/agents"[^>]*aria-current="page"/.test(agentsMenuHtml), "Desktop rail must mark Agents as current page on #menu/agents")
+  need(!/data-nav="settings"[^>]*aria-current="page"/.test(agentsMenuHtml) && (agentsMenuHtml.match(/aria-current="page"/g) ?? []).length === 1,
+    "Agents alone is current on #menu/agents while Settings stays unselected")
+  const settingsRoute = parseRoute("#settings")
+  need(settingsRoute.matched && settingsRoute.name === "settings" && settingsRoute.at === "settings",
+    `Expected #settings to match settings, got ${JSON.stringify(settingsRoute)}`)
+  const settingsMenuHtml = renderToStaticMarkup(createElement(Menu, { route: settingsRoute, live, tasks, now: NOW }))
+  need(/data-nav="settings"[^>]*aria-current="page"/.test(settingsMenuHtml),
+    "Desktop rail must mark Settings as current page on #settings")
+  need(!/data-nav="menu\/agents"[^>]*aria-current="page"/.test(settingsMenuHtml) && (settingsMenuHtml.match(/aria-current="page"/g) ?? []).length === 1,
+    "Settings alone is current on #settings and Agents is no longer selected")
+  for (const [hash, name, at] of [["#skills", "skills", "skills"], ["#schedules", "schedules", "schedules"], ["#folder", "folder", "folder"], ["#folder/local", "folder-file", "folder"]] as const) {
+    const bookmarked = parseRoute(hash)
+    need(bookmarked.matched && bookmarked.name === name && bookmarked.at === at,
+      `Bookmark ${hash} must keep its ${name} destination, got ${JSON.stringify(bookmarked)}`)
+    need(canSee(name, false, false) && !canSee(name, false, true) && !canSee(name, true, false),
+      `${hash} must remain owner-only`)
+    const viewed = resolveView({ route: bookmarked, seen: true, guest: false, member: false, project: live.project.find(p => p.id === "lantern"), lastViews: new Map() })
+    need(viewed.activeRoute === name && viewed.view === "page",
+      `Owner must still open ${hash} directly, got ${JSON.stringify(viewed)}`)
+  }
 
   const ownerBar = renderToStaticMarkup(createElement(PhoneBar, {
     route: parseRoute("inbox/question-1"),
@@ -342,8 +381,11 @@ const firstScene = svgUrl(emptyScene("first-start"))
   const ownerNavs = [...ownerBar.matchAll(/data-nav="([^"]+)"/g)].map(m => m[1])
   need(ownerBar.includes('data-cols="5"') && ownerNavs.join(",") === "menu,w/lantern/chat,w/lantern/board,inbox,menu/agents", `Owner phone bar must show all five destinations in order, got ${ownerNavs.join(",")}`)
   need(ownerBar.includes(">God<") && ownerBar.includes(">Quests<") && ownerBar.includes(">Inbox<") && ownerBar.includes(">Agents<"), "Owner phone bar must include God, Quests, Inbox and Agents")
-  need(ownerBar.includes('aria-label="2 need you"') && ownerBar.match(/aria-current="page"/g)?.length === 1, "Inbox alone is current and labels the count")
+  need(ownerBar.includes('aria-label="2 need you"') && ownerBar.match(/aria-current="page"/g)?.length === 1 &&
+    /data-nav="inbox"[^>]*aria-current="page"/.test(ownerBar) && !/data-nav="menu\/agents"[^>]*aria-current="page"/.test(ownerBar),
+    "Inbox alone is current and labels the count while Agents stays unselected")
   need(!ownerBar.includes("Servers") && !ownerBar.includes("Search"), "Phone bar must not duplicate Servers or Search from Menu")
+  need(!hasRelocatedShortcut(ownerBar), "Owner phone bar must not show relocated Skills, Schedules or God’s folder shortcuts")
 
   const ownerAgentsBar = renderToStaticMarkup(createElement(PhoneBar, {
     route: agentsRoute,
@@ -356,12 +398,23 @@ const firstScene = svgUrl(emptyScene("first-start"))
     onOpenAgents: () => {},
     agentsActive: true,
   }))
-  need(/data-nav="menu\/agents"[^>]*aria-current="page"/.test(ownerAgentsBar) && ownerAgentsBar.match(/aria-current="page"/g)?.length === 1, "Agents alone is current on #menu/agents")
+  need(/data-nav="menu\/agents"[^>]*aria-current="page"/.test(ownerAgentsBar) && ownerAgentsBar.match(/aria-current="page"/g)?.length === 1 &&
+    !/data-nav="inbox"[^>]*aria-current="page"/.test(ownerAgentsBar) && !/data-nav="menu"[^>]*aria-current="page"/.test(ownerAgentsBar),
+    "Agents alone is current on #menu/agents")
+  const ownerAgentsNavs = [...ownerAgentsBar.matchAll(/data-nav="([^"]+)"/g)].map(m => m[1])
+  need(ownerAgentsNavs.join(",") === ownerNavs.join(","), `Agents tab must keep all five destinations in order, got ${ownerAgentsNavs.join(",")}`)
+  need(!hasRelocatedShortcut(ownerAgentsBar), "Owner Agents phone bar must not show relocated Skills, Schedules or God’s folder shortcuts")
 
   const memberBar = renderToStaticMarkup(createElement(PhoneBar, { route: parseRoute("w/lantern/chat"), view: "chat", project: memberLive.project[0], live: memberLive, onOpenAgents: () => {} }))
   need(memberBar.includes('data-cols="3"') && memberBar.includes(">God<") && memberBar.includes(">Quests<") && !memberBar.includes(">Inbox<") && !memberBar.includes(">Agents<"), "Members keep three tabs without Inbox or Agents even if handler is passed")
+  const memberBarNavs = [...memberBar.matchAll(/data-nav="([^"]+)"/g)].map(m => m[1])
+  need(memberBarNavs.join(",") === "menu,w/lantern/chat,w/lantern/board", `Member phone bar must keep three destinations in order, got ${memberBarNavs.join(",")}`)
+  need(!hasRelocatedShortcut(memberBar), "Member phone bar must not show relocated Skills, Schedules or God’s folder shortcuts")
   const guestBar = renderToStaticMarkup(createElement(PhoneBar, { route: parseRoute("menu"), view: "menu", live: guestLive, onOpenAgents: () => {} }))
   need(guestBar.includes('data-cols="3"') && !guestBar.includes(">Inbox<") && !guestBar.includes(">Agents<"), "Guests keep three tabs without Inbox or Agents even if handler is passed")
+  const guestBarNavs = [...guestBar.matchAll(/data-nav="([^"]+)"/g)].map(m => m[1])
+  need(guestBarNavs.length === 3 && guestBarNavs[0] === "menu" && !guestBarNavs.includes("inbox") && !guestBarNavs.includes("menu/agents"), `Guest phone bar must keep three destinations without Inbox or Agents, got ${guestBarNavs.join(",")}`)
+  need(!hasRelocatedShortcut(guestBar), "Guest phone bar must not show relocated Skills, Schedules or God’s folder shortcuts")
 
   // 2d. World: Needs you first, Since you left next (or first when cleared), Gods directory, no model choice when none is free, beings strip, no Live today
   await loadAllBeings()

@@ -75,7 +75,9 @@ const run = (out: string): ProofRun => ({
 const prove: typeof proving.prove = async (_, x) => {
   planned++
   const out = await keep(new TextEncoder().encode("exit 7\n\nexpected"), { name: "proof.txt", project: p.id, by: "ichor", type: "text/plain" })
-  return { proofs: x.wants.map(what => ({ id: "P1", what, state: "ok" as const, now: run(out.id),
+  return { proofs: x.wants.map(what => what.run === "bun deploy/tests/admin-coverage.ts"
+    ? { id: "P2", what, state: "ok" as const, now: { ...run(out.id), code: 0 } }
+    : ({ id: "P1", what, state: "ok" as const, now: run(out.id),
     before: { ...run(out.id), code: 1, key: "before", requested: base, commit: base, tree: sha(12), files: [], from: head } })) }
 }
 const independentTypecheck: typeof proving.independentTypecheck = async (_, on, commit, actualTree) => {
@@ -185,12 +187,12 @@ if (step === "build") {
   save("task", { ...task, prove: [{ ...task.prove![0]!, exit: 0 }] })
   assert(!refreshGroup(now(1)))
   save("task", task)
-  const [pr, compiler] = before.proofs!
-  assert(pr?.before && pr.now && compiler)
+  const [pr, guard, compiler] = before.proofs!
+  assert(pr?.before && pr.now && guard?.now?.code === 0 && compiler)
   for (const change of [{ now: { ...pr.now, code: 0 } }, { now: { ...pr.now, late: true } },
     { now: { ...pr.now, comparisonMain: sha(17) } }, { before: { ...pr.before, code: 124 } },
     { before: { ...pr.before, from: sha(18) } }, { before: undefined }]) {
-    put({ ...before, proofs: [{ ...pr, ...change }, compiler] })
+    put({ ...before, proofs: [{ ...pr, ...change }, guard, compiler] })
     assert(!refreshGroup(now(1)))
   }
   put(before)

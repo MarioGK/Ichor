@@ -4,6 +4,7 @@ import { member, seen } from "../member.ts"
 import type { OrderName } from "../rights.ts"
 import { scheduleModel, supportedRoutineModel } from "../schedule-model.ts"
 import { DEFAULT_WHEN, SCHEDULE_IDS } from "../schedules.ts"
+import { waiting as skillsWaiting } from "../skills.ts"
 import { looksSecret } from "../secret.ts"
 import { addressOf } from "../setting-metadata.ts"
 import { all, automationPaused, get, manualOnly } from "../store.ts"
@@ -243,7 +244,7 @@ const schedules: Read = ({ c, p, target }) => {
 
 const switches = [{ label: "On", value: true }, { label: "Off", value: false }]
 function setting(tab: string, item: string, extra: Partial<Definition>): Entry {
-  const place = tab === "folder" ? "ichor" : "god"
+  const place = ["folder", "skills", "schedules"].includes(tab) ? "ichor" : "god"
   const s = settingSource(place, tab, item)
   return define({
     id: `setting.${place}.${tab}.${item}`, scope: place === "god" ? "workspace" : "global",
@@ -294,6 +295,8 @@ export const entries: Entry[] = [
   action("home.save", "Edit shared instructions, skills or plans", "Review the base revision and reason. Saving or removing shared instructions can change trusted behavior across Gods.", "#folder", { ...shared, reversibility: "manual" }),
   action("home.takeBack", "Take back a shared commit", "Review affected files in history. Reverting can revoke trusted instructions.", "#folder", shared),
   action("home.refresh", "Refresh shared library", "Sync with the configured remote and inspect queued writes in the library.", "#folder", shared),
+  setting("skills", "library", { inspectOnly: true,
+    read: () => fact({ waiting: skillsWaiting() }, "Proposals waiting for owner approval in the Skills library.") }),
   action("skills.list", "Review skills", "Inspect private library and server copies in Skills.", "#skills", shared),
   action("skills.gateway", "Check the T3 MCP gateway", "Open Skills to check project and model access on online workers without waking others. Results stay in the Skills view.", "#skills",
     { ...global, inspectOnly: true, aliases: ["Check MCP", "MCP ready", "MCP issue", "Check gateway"] }),
@@ -303,6 +306,7 @@ export const entries: Entry[] = [
     { scope: "quest", sources: [control("quest.makeSkill")] }),
   action("skills.accept", "Accept a reviewed skill", "Accept only the reviewed hash. Refresh and compare again if the skill changed.", "#skills", shared),
   action("skills.take", "Take a server’s copy of a skill", "Check the server and exact hash before copying instructions into the shared library.", "#skills", shared),
+  setting("schedules", "schedules", { read: collection("schedule", timing), inspectOnly: true }),
   setting("routines", "schedules", { read: schedules, inspectOnly: true }),
   setting("routines", "night", { read: care, edit: true, choices: switches, reversibility: "manual", sources: [order("project", "care")] }),
   action("schedule", "Configure memory, learning or thread cleanup", "Choose memory, learn or threads by ID. Days, time, time zone and model apply across workspaces. Thread cleanup has no model. Missing built-ins start paused.", "#schedules",

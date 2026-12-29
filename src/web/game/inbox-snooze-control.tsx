@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react"
 import type { Need } from "../../needs.ts"
+import type { Quest } from "../../types.ts"
 import { snoozeFor, type InboxSnooze } from "../../inbox-snooze.ts"
 import { useInboxSnoozeSave } from "./inbox-snooze-save.ts"
 import { localSnoozeChoices } from "./inbox-snooze-state.ts"
@@ -55,12 +56,17 @@ export function formatReturnTime(until: number): string {
   return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(until)
 }
 
+export type SnoozeTrigger =
+  | { kind: "time"; until: number }
+  | { kind: "quest"; questId: string }
+
 export type InboxSnoozeControlProps = {
   need: Need
   person: string | undefined
   records: readonly InboxSnooze[] | undefined
   connected: boolean
   now: number
+  targets?: readonly Quest[]
 }
 
 export type InboxSnoozeControlViewProps = {
@@ -71,14 +77,15 @@ export type InboxSnoozeControlViewProps = {
   now: number
   pending: boolean
   error?: string
-  onSave: (need: Need, until: number | null) => void
+  targets?: readonly Quest[]
+  onSave: (need: Need, trigger: SnoozeTrigger | null) => void
   getNow?: () => number
   initialOpen?: boolean
   initialCustom?: string
   initialValidationError?: string
 }
 
-export function InboxSnoozeControl({ need, person, records, connected, now }: InboxSnoozeControlProps) {
+export function InboxSnoozeControl({ need, person, records, connected, now, targets }: InboxSnoozeControlProps) {
   const { pending, error, save } = useInboxSnoozeSave(person, records, connected)
   const snooze = snoozeFor(need, records, now)
   return (
@@ -90,7 +97,8 @@ export function InboxSnoozeControl({ need, person, records, connected, now }: In
       now={now}
       pending={pending}
       error={error}
-      onSave={save}
+      targets={targets}
+      onSave={(need, trigger) => save(need, trigger?.kind === "time" ? trigger.until : trigger)}
       getNow={() => Math.max(now, Date.now())}
     />
   )
@@ -104,6 +112,7 @@ export function InboxSnoozeControlView({
   now,
   pending,
   error,
+  targets,
   onSave,
   getNow,
   initialOpen = false,
@@ -115,13 +124,16 @@ export function InboxSnoozeControlView({
   const [validationError, setValidationError] = useState<string | undefined>(initialValidationError)
   const triggerWrapRef = useRef<HTMLDivElement | null>(null)
   const panelRef = useRef<HTMLDivElement | null>(null)
-  const lastAttemptRef = useRef<number | null | undefined>(undefined)
+  const lastAttemptRef = useRef<SnoozeTrigger | null | undefined>(undefined)
   const panelId = useId()
   const wasSnoozedRef = useRef(!!snooze)
   const identity = `${person ?? ""}\0${need.project ?? ""}\0${need.key}\0${need.at}`
   const identityRef = useRef(identity)
 
   const choices = localSnoozeChoices(now)
+  const eligibleTargets = (targets ?? []).filter(q =>
+    !!need.project && q.project === need.project && !!q.id,
+  )
 
   useEffect(() => {
     if (identityRef.current === identity) return
@@ -155,15 +167,19 @@ export function InboxSnoozeControlView({
     return getNow ? getNow() : now
   }
 
-  function submit(until: number | null) {
+  function submit(trigger: SnoozeTrigger | null) {
     if (pending || !connected) return
-    if (until !== null && (!Number.isInteger(until) || until <= currentNow() || until > MAX_EPOCH)) {
+    if (trigger?.kind === "time" && (!Number.isInteger(trigger.until) || trigger.until <= currentNow() || trigger.until > MAX_EPOCH)) {
       setValidationError("Choose a future local time.")
       return
     }
+    if (trigger?.kind === "quest" && !eligibleTargets.some(q => q.id === trigger.questId)) {
+      setValidationError("That quest is no longer available to link.")
+      return
+    }
     setValidationError(undefined)
-    lastAttemptRef.current = until
-    onSave(need, until)
+    lastAttemptRef.current = trigger
+    onSave(need, trigger)
   }
 
   function applyCustom() {
@@ -172,7 +188,7 @@ export function InboxSnoozeControlView({
       setValidationError(parsed.error)
       return
     }
-    submit(parsed.until)
+    submit({ kind: "time", until: parsed.until })
   }
 
   function retry() {
@@ -205,16 +221,28 @@ export function InboxSnoozeControlView({
   }
 
   if (snooze) {
-    const until = snooze.trigger.until
+    const trigger = snooze.trigger as SnoozeTrigger
+    const matchedQuests = trigger.kind === "quest" && need.project
+      ? (targets ?? []).filter(q => q.project === need.project && q.id === trigger.questId)
+      : []
+    const matchedQuest = matchedQuests.length === 1 ? matchedQuests[0] : undefined
     return (
-      <div className="ib-snooze ib-snooze-saved" data-snoozed="true" aria-busy={pending || undefined}>
+      <div className="ib-snooze ib-snooze-saved" data-snoozed="true" data-snooze-kind={trigger.kind} aria-busy={pending || undefined}>
         <style>{css}</style>
         <div className="ib-snooze-bar">
           <div className="ib-snooze-status">
             <Tag tone="wait" size="sm">Unresolved</Tag>
-            <span className="ib-snooze-when">
-              Returns <time dateTime={new Date(until).toISOString()}>{formatReturnTime(until)}</time>
-            </span>
+            {trigger.kind === "time" ? (
+              <span className="ib-snooze-when">
+                Returns <time dateTime={new Date(trigger.until).toISOString()}>{formatReturnTime(trigger.until)}</time>
+              </span>
+            ) : matchedQuest ? (
+              <span className="ib-snooze-when" data-snooze-target={matchedQuest.id}>
+                Returns when <strong className="ib-snooze-target-label">#{matchedQuest.n} {matchedQuest.title}</strong> finishes
+              </span>
+            ) : (
+              <span className="ib-snooze-when">Returns when linked quest finishes</span>
+            )}
           </div>
           <Button
             type="button"
@@ -299,11 +327,34 @@ export function InboxSnoozeControlView({
                     className="ib-snooze-preset"
                     disabled={!connected || pending}
                     aria-busy={pending || undefined}
-                    onClick={() => submit(choice.until)}
+                    onClick={() => submit({ kind: "time", until: choice.until })}
                   >
                     {choice.label}
                   </Button>
                 ))}
+              </div>
+            )}
+            {eligibleTargets.length > 0 && (
+              <div className="ib-snooze-quests" role="group" aria-label="When a linked quest finishes">
+                <p className="ib-snooze-section-label">When a linked quest finishes</p>
+                <div className="ib-snooze-quest-list">
+                  {eligibleTargets.map(q => (
+                    <Button
+                      key={q.id}
+                      type="button"
+                      kind="quiet"
+                      size="sm"
+                      className="ib-snooze-quest"
+                      data-snooze-quest={q.id}
+                      disabled={!connected || pending}
+                      aria-busy={pending || undefined}
+                      onClick={() => submit({ kind: "quest", questId: q.id })}
+                    >
+                      <span className="ib-snooze-quest-num">#{q.n}</span>
+                      <span className="ib-snooze-quest-title">{q.title}</span>
+                    </Button>
+                  ))}
+                </div>
               </div>
             )}
             <div className="ib-snooze-custom">

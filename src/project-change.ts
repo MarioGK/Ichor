@@ -15,7 +15,7 @@ import { MAX_EXTRA_REPOS, normalizeRepoUrl, REPO_ID_RE, repoNameFromUrl, repoSlu
 const URL_RE = /^(?=.{1,500}$)(https:\/\/|git@|ssh:\/\/)[^\s'"]+$/
 const BRANCH_RE = /^(?!-)(?!.*\.\.)[\w./-]{1,200}$/
 
-function parseExtraRepos(raw: unknown, primaryUrl: string, primaryName: string): ProjectRepo[] {
+export function parseExtraRepos(raw: unknown, primaryUrl: string, primaryName: string): ProjectRepo[] {
   const rows = list(raw, MAX_EXTRA_REPOS, item => {
     if (!item || typeof item !== "object" || Array.isArray(item)) no("Give the address of a Git repository.")
     const r = item as Record<string, unknown>

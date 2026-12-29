@@ -495,6 +495,8 @@ export type ProveAllOpts<T extends Proof = never> = {
   forks?: ReadonlyMap<string, string>
   /** Task commits already reachable from the main used for this join. */
   included?: ReadonlySet<string>
+  /** Mandatory checks also block when the same failure occurs on main. */
+  mandatory?: { plan: (started: QuestProofPlan) => QuestProofPlan; key: (what: Prove) => string | undefined }
   merged?: {
     plan: (collected: QuestProofPlan) => QuestProofPlan
     key: (what: Prove) => string
@@ -537,7 +539,8 @@ export function planProveAll<T extends Proof = never>(quests: readonly ProveAllQ
 
   const plans = quests.map(q => {
     const collected = collectQuestProofs(q.tasks, q.proofs, q.scope)
-    const plan = opts.merged?.plan(collected) ?? startFirst(collected, opts.starts, !!opts.landing, !!opts.older)
+    const started = opts.merged?.plan(collected) ?? startFirst(collected, opts.starts, !!opts.landing, !!opts.older)
+    const plan = opts.merged ? started : opts.mandatory?.plan(started) ?? started
     const failed = new Set((q.proofs ?? []).filter(pr => pr.state === "bad").map(pr => pr.id))
     const where = plan.runWants.map((full, i) => {
       const { before: _b, files: _f, ...nowOnly } = full
@@ -554,7 +557,8 @@ export function planProveAll<T extends Proof = never>(quests: readonly ProveAllQ
       const verified = owner?.commit && owner.base && opts.forks?.get(owner.commit) === owner.base
       const comparison = pending && (q.comparisonMain !== "" || verified) ? opts.main : q.comparisonMain ?? prior ?? opts.main
       const resolvedBase = rawBase === OLD_MAIN ? comparison : rawBase
-      const command = opts.merged && !w.before ? opts.merged.key(w) : undefined
+      const mandatory = opts.mandatory?.key(w)
+      const command = !w.before ? mandatory ?? opts.merged?.key(w) : undefined
       const hit = command && opts.merged?.covered.get(command)
       if (hit) return hit
       const key = command ?? comparisonBatchKey(w, resolvedBase)
@@ -565,7 +569,7 @@ export function planProveAll<T extends Proof = never>(quests: readonly ProveAllQ
         at.set(key, k)
       }
       if (failed.has(plan.runIds[i]!)) first.add(k)
-      if (full.before) news.add(k)
+      if (full.before || mandatory) news.add(k)
       return k
     })
     return { id: q.id, plan, where, had: q.proofs }

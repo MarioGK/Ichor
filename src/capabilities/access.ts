@@ -100,6 +100,7 @@ function snapshot(a: Access): Context {
   const project: Project | undefined = w && {
     id: w.id, name: w.name, url: "", branch: w.branch, models: w.models, allowed: w.allowed,
     fallback: w.fallback, rule: w.rule, servers: w.servers, push: w.push, voiceDelivery: w.voiceDelivery,
+    ...(owner && !a.policy && w.partyOrder !== undefined && { partyOrder: w.partyOrder }),
     archived: w.archived, projectOwner: a.settings.p?.projectOwner, care: w.care,
   }
   const quest: Quest | undefined = task && {

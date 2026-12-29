@@ -18,12 +18,13 @@ The [read-only registry](../../src/capabilities/registry.ts) supports [inspectio
 ### Choose models, set limits or configure workspace delivery
 
 - [When a model has reached its limit or is busy](#setting.god.models.fallback) · workspace — quota, capacity, limit, replace, switch, fallback, ask me, only with a rule, wait, go on with another
+- [Party assignment order](#order.project.partyOrder) · workspace
 - [The God](#setting.god.models.god) · workspace — model, ai, claude, gpt, provider, account, thinking effort, primary, route
 - [god alternatives](#control.models.allowed.god) · workspace — allow, reorder, backup, remove
 - [The Leader](#setting.god.models.leader) · workspace — model, ai, plan, provider, account, thinking effort, primary, route
 - [leader alternatives](#control.models.allowed.leader) · workspace — allow, reorder, backup, remove
 - [Override the quest leader](#order.quest.model.leader) · quest
-- [The party](#setting.god.models.party) · workspace — model, ai, builder, worker, provider, account, thinking effort, primary, route
+- [The party](#setting.god.models.party) · workspace — model, ai, builder, worker, auto, configured, order, routing, teach, provider, account, thinking effort, primary, route
 - [party alternatives](#order.project.allowed.party) · workspace — allow, reorder, backup, remove
 - [Override the quest party](#order.quest.model.party) · quest
 - [The Angel](#setting.god.models.judge) · workspace — model, ai, check, test, provider, account, thinking effort, primary, route
@@ -116,7 +117,7 @@ The [read-only registry](../../src/capabilities/registry.ts) supports [inspectio
 - [Start fresh](#setting.god.memory.fresh) · workspace — Memory, reset, new, conversation, clear, restart
 - [Forget a saved fact](#order.memory.forget) · workspace
 - [Forget a Leader’s memory or skill](#order.leader.forget) · workspace
-- [Shared repository](#setting.ichor.folder.home) · global — God’s folder, git, home, skills, plans, instructions, address
+- [Shared repository](#setting.ichor.folder.home) · global — God’s folder, git, home, skills, plans, instructions, address, local, files, shared, library
 - [Open a God’s local files](#order.home.local) · workspace
 - [Browse shared library](#order.home.list) · global
 - [Compare shared file versions](#order.home.read) · global
@@ -124,6 +125,7 @@ The [read-only registry](../../src/capabilities/registry.ts) supports [inspectio
 - [Edit shared instructions, skills or plans](#order.home.save) · global
 - [Take back a shared commit](#order.home.takeBack) · global
 - [Refresh shared library](#order.home.refresh) · global
+- [Skills library](#setting.ichor.skills.library) · global — Skills, skills, proposals, worker, copies, mcp, review, library, waiting, approval, scan
 - [Review skills](#order.skills.list) · global
 - [Check the T3 MCP gateway](#order.skills.gateway) · global — Check MCP, MCP ready, MCP issue, Check gateway
 - [Check servers for skills](#order.skills.look) · global
@@ -131,7 +133,8 @@ The [read-only registry](../../src/capabilities/registry.ts) supports [inspectio
 - [Make a skill from a delivered quest](#order.skills.draft) · quest
 - [Accept a reviewed skill](#order.skills.accept) · global
 - [Take a server’s copy of a skill](#order.skills.take) · global
-- [Schedules](#setting.god.routines.schedules) · workspace — Routines and care, habit, schedule, cron, repeat, every, day, recurring, tidy, improve, nightly, clean, undo, care
+- [Schedules](#setting.ichor.schedules.schedules) · global — Schedules, habit, schedule, cron, repeat, every, day, recurring, routines, recurring, wishes, tidy, improve, nightly, clean, undo, care, nightly, care, schedules
+- [Schedules](#setting.god.routines.schedules) · workspace — Routines and care, habit, schedule, cron, repeat, every, day, recurring, routines, recurring, wishes, tidy, improve, nightly, clean, undo, care, nightly, care, schedules
 - [Care at night](#setting.god.routines.night) · workspace — Routines and care, tidy, improve, nightly, automatic, off, quota
 - [Configure memory, learning or thread cleanup](#order.schedule) · global — interval, days, time zone, effort, nightly
 - [Edit a recurring wish schedule](#order.habit) · workspace — repeat, routine model, thinking effort, pause
@@ -245,6 +248,7 @@ The [read-only registry](../../src/capabilities/registry.ts) supports [inspectio
 - [Trophies](#control.nav.trophies) · workspace — nav trophies
 - [History](#control.nav.history) · workspace — nav history
 - [Open quest](#control.nav.quest) · quest — nav quest
+- [Agents overview](#control.nav.agents) · global — nav agents
 - [Agent thread](#control.nav.agent) · quest — nav agent
 - [God turn](#control.nav.god) · workspace — nav god
 - [Inbox](#control.nav.inbox) · global — nav inbox
@@ -291,6 +295,15 @@ Choose when another model can take over.
 - **Effect** Ask me waits for a choice or recovery. Clearing switches only for a matching rule without an explicit override. Automatic can borrow another role’s model except for Angel reviews.
 - **Risk** consequential · **Reversibility** undo · **Policy eligible** yes
 - **Sources** `order.project:fallback`, `setting.god.models.fallback`
+
+<a id="order.project.partyOrder"></a>
+### Party assignment order
+
+- **Where** `#w/{project}/setup/models/party` · workspace · global owner
+- **Choices** Auto · Configured order
+- **Effect** Choose Auto or Configured order in Party settings. Configured order bypasses Teach cards for future assignments and retries.
+- **Risk** protected · **Reversibility** manual · **Policy eligible** no
+- **Sources** `order.project:partyOrder`, `control.models.partyOrder`
 
 <a id="setting.god.models.god"></a>
 ### The God
@@ -1179,6 +1192,15 @@ Optional Git address for shared instructions, skills and plans.
 - **Risk** protected · **Reversibility** none · **Policy eligible** no
 - **Sources** `order.home.refresh`, `order.home.refresh:ask`
 
+<a id="setting.ichor.skills.library"></a>
+### Skills library
+Open Skills to review proposals, compare worker copies and manage MCP links.
+- **Where** [Open Settings](https://ichor.mariogk.com/#settings/skills/library) · global · global owner
+- **Choices** No fixed list
+- **Effect** Proposed skills wait for your approval before spreading to workers. Worker copies show which servers match, and MCP links connect tools.
+- **Risk** read · **Reversibility** none · **Policy eligible** no
+- **Sources** `setting.ichor.skills.library`
+
 <a id="order.skills.list"></a>
 ### Review skills
 
@@ -1241,6 +1263,15 @@ Optional Git address for shared instructions, skills and plans.
 - **Effect** Check the server and exact hash before copying instructions into the shared library.
 - **Risk** protected · **Reversibility** none · **Policy eligible** no
 - **Sources** `order.skills.take`, `order.skills.take:name`, `order.skills.take:server`, `order.skills.take:hash`
+
+<a id="setting.ichor.schedules.schedules"></a>
+### Schedules
+Routines and care live together on the Schedules page.
+- **Where** [Open Settings](https://ichor.mariogk.com/#settings/schedules/schedules) · global · global owner
+- **Choices** No fixed list
+- **Effect** Tightening memory, learning, clearing away threads and your own recurring wishes are all set, run and taken back on Schedules.
+- **Risk** read · **Reversibility** none · **Policy eligible** no
+- **Sources** `setting.ichor.schedules.schedules`
 
 <a id="setting.god.routines.schedules"></a>
 ### Schedules
@@ -2170,6 +2201,15 @@ Rank this project in your private Inbox across devices.
 - **Risk** read · **Reversibility** none · **Policy eligible** no
 - **Sources** `control.nav.quest`
 
+<a id="control.nav.agents"></a>
+### Agents overview
+
+- **Where** `#menu/agents` · global · global owner
+- **Choices** No fixed list
+- **Effect** Filter agent activity by workspace, model, role, server and status.
+- **Risk** read · **Reversibility** none · **Policy eligible** no
+- **Sources** `control.nav.agents`
+
 <a id="control.nav.agent"></a>
 ### Agent thread
 
@@ -2652,6 +2692,9 @@ Internal steps serve Ichor itself. Protected steps stay in their original interf
 <a id="excluded-order.feast"></a>
 **`order.feast`** (internal) — The effects renderer acknowledges deliveries already celebrated on screen.
 
+<a id="excluded-control.quest.releaseGoal"></a>
+**`control.quest.releaseGoal`** (protected-ui) — Choose the release metric on the open quest. An attached goal cannot be replaced there.
+
 <a id="excluded-control.quest.retry.confirm"></a>
 **`control.quest.retry.confirm`** (protected-ui) — Only the viewer can confirm Try again against the exact quest and task state shown in the open preview.
 
@@ -2758,6 +2801,8 @@ Internal steps serve Ichor itself. Protected steps stay in their original interf
 **`control.voice.cancel`** (protected-ui) — Discarding a recording needs the originating recorder.
 
 ## Verify coverage
+
+See [Settings coverage before release](delivery.md#settings-coverage-before-release) for the automatic check and the separate [writer tests](../../deploy/tests/admin-writers.ts) that verify saved changes.
 
 For quest 131, the independent Flash Angel must check coverage, diagnostic evidence, authorization and unchanged state after inspection and previews. The integrated campaign still needs phone, WebKit, desktop and safe beta checks before claiming the full workflow works.
 

@@ -28,6 +28,7 @@ export function adminRequest(text: string, c?: Context) {
   if (/^(?:set|change|turn|enable|disable|show|inspect|explain|compare|preview|pause|resume|switch|choose|find|what|how|can you)\b/i.test(s)) {
     const subject = s.toLowerCase().replace(/^(?:can you )?(?:set|change|turn|enable|disable|show|inspect|explain|compare|preview|pause|resume|switch|choose|find|what is|how do i change) (?:on |off )?(?:the |my |this )?/, "")
       .replace(/[?.!]$/, "")
+    if (/^find /i.test(s) && / settings?$/.test(subject) && topic.test(subject)) return true
     if (registry.some(e => {
       if (e.risk !== "low" && e.risk !== "consequential") return false
       const title = e.title.toLowerCase()

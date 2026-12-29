@@ -26,7 +26,10 @@ function rejects(label: string, run: () => unknown) {
 
 // Remove a single source, even when multiple settings share an adapter.
 for (const key of [
-  "setting.god.models.fallback", "order.project", "order.skills.gateway", "move.pause", "control.voice.speed",
+  "setting.ichor.skills.library", "setting.ichor.schedules.schedules", "setting.god.routines.schedules",
+  "order.project:partyOrder", "control.models.partyOrder", "order.quests.older", "order.watch.servers",
+  "order.inbox.snooze", "control.quest.releaseGoal", "control.nav.agents", "setting.god.general.repos",
+  "setting.god.models.fallback", "order.project", "order.skills.gateway", "move.pause", "control.voice.speed", "control.effects.offered",
   "order.rent:cpu", "order.brainstorm:retry", "control.home.local.read", "order.brainstorm:reviewed", "order.quest.deadline",
   "control.quest.deadline.edit", "control.quest.deadline.cancel", "control.quest.deadline.latest",
   "order.quest.retryPreview", "move.again",
@@ -42,6 +45,46 @@ for (const key of [
   const entries = registry.map(e => ({ ...e, sources: e.sources.filter(s => identity(s) !== key) }))
   rejects("missing source " + key, () => audit(required, entries, exclusions.filter(e => identity(e.source) !== key)))
 }
+// The union stays identical, but the protected routing field must never be
+// claimed by the writable Party model adapter or vice versa.
+for (const [key, from, to] of [
+  ["order.project:partyOrder", "order.project.partyOrder", "setting.god.models.party"],
+  ["setting.god.models.party", "setting.god.models.party", "order.project.partyOrder"],
+  ["order.project:repos", "setting.god.general.repos", "setting.god.general.url"],
+] as const) {
+  const source = registry.find(e => e.id === from)?.sources.find(s => identity(s) === key)
+  assert(source, key)
+  const moved = registry.map(e => e.id === from ? { ...e, sources: e.sources.filter(s => s !== source) }
+    : e.id === to ? { ...e, sources: [...e.sources, source] } : e)
+  rejects("missing assignment " + key + " -> " + from, () => audit(required, moved, exclusions))
+}
+const partyOrder = registry.find(e => e.id === "order.project.partyOrder")!
+assert.equal(partyOrder.audience, "owner")
+assert.equal(partyOrder.adapter.intent.kind, "protected-ui")
+assert.equal(partyOrder.adapter.inspect(context).current, null)
+assert.equal(partyOrder.adapter.inspect(context).effective, "auto")
+assert.equal(partyOrder.adapter.validate(context, { id: partyOrder.id, value: "configured" }).ok, false)
+
+fixture.store.save("project", { ...fixture.project, partyOrder: "configured" })
+const scope = { project: fixture.project.id, audience: "private" } as const
+const configured = partyOrder.adapter.inspect(fixture.context(fixture.owner, scope))
+assert.equal(configured.current, "configured")
+assert.equal(configured.effective, "configured")
+for (const hidden of [fixture.context(fixture.member, scope), fixture.context(fixture.owner, { ...scope, audience: "shared" })]) {
+  assert.equal(hidden.project?.partyOrder, undefined)
+  assert.equal(partyOrder.adapter.inspect(hidden).freshness, "unknown")
+}
+
+for (const id of ["setting.ichor.skills.library", "setting.ichor.schedules.schedules"]) {
+  const launcher = registry.find(e => e.id === id)!
+  assert.equal(launcher.scope, "global")
+  assert.equal(launcher.audience, "owner")
+  assert.equal(launcher.adapter.intent.kind, "inspect")
+  assert.equal(launcher.adapter.inspect(context).freshness, "fresh")
+  assert.equal(launcher.adapter.inspect(fixture.context(fixture.member, scope)).freshness, "unknown")
+  assert.equal(launcher.adapter.validate(context, { id, value: true }).ok, false)
+}
+
 const extraSetting = "setting.god.models.unclassified"
 assert(!required.has(extraSetting))
 rejects("missing source " + extraSetting, () => audit(new Set([...required, extraSetting]), registry, exclusions))
@@ -51,6 +94,41 @@ const variants = rows.get(operations)!
 assert(variants.includes("operation:reviewed"))
 rejects("operation:reviewed", () => checkSites(new Map(rows).set(operations, variants.filter(v => v !== "operation:reviewed")), orders))
 rejects("operation:unclassified", () => checkSites(new Map(rows).set(operations, [...variants, "operation:unclassified"]), orders))
+
+// The invitation is recorded only when presented. Its navigation listener lives separately.
+const offer = "web/effects/say.ts"
+const gesture = "web/effects/offer-gesture.ts"
+const write = "present/savePrefs:{ offered: true }"
+const listeners = rows.get(gesture)!
+assert(listeners.includes('guardOffer/addEventListener:"hashchange", leave, true @ window'))
+assert(listeners.some(site => site.startsWith("listen/addEventListener:type,")))
+assert(rows.get(offer)!.includes(write))
+const withoutOffer = rows.get(offer)!.filter(site => site !== write)
+rejects("stale control.effects.offered", () => checkSites(new Map(rows).set(offer, withoutOffer), orders))
+const withoutGesture = new Map(rows)
+withoutGesture.delete(gesture)
+rejects(`stale site src/${gesture} guardOffer/addEventListener:"hashchange"`, () => checkSites(withoutGesture, orders))
+
+// Before the gesture guard, offerSound both recorded the invitation and handled navigation.
+// All losses and additions must survive a single failed comparison.
+const oldOffer = sites(offer, `function offerSound() {
+  savePrefs({ offered: true })
+  addEventListener("hashchange", gone)
+}`)
+const historical = new Map(withoutGesture).set(offer, [...withoutOffer, ...oldOffer].sort())
+assert.throws(() => checkSites(historical, orders), error => {
+  assert(error instanceof Error)
+  const lines = error.message.split("\n")
+  for (const diagnostic of [
+    ...listeners.map(site => `-1 stale site src/${gesture} ${site}`),
+    `-1 stale site src/${offer} ${write}`,
+    `+1 unclassified site src/${offer} offerSound/savePrefs:{ offered: true }`,
+    `+1 unclassified site src/${offer} offerSound/addEventListener:"hashchange", gone`,
+    `stale control.effects.offered src/${offer} ${write}`,
+  ]) assert(lines.includes(diagnostic), diagnostic)
+  console.log("Rejected", error.message)
+  return true
+})
 
 // Exercise a real reviewed button through both the site comparison and the control links.
 // Locate the action by handler so tomorrow's copy change doesn't break this regression.
@@ -86,6 +164,26 @@ function rejectSiteChange(file: string, from: string, to: string, anchor = from)
   assert.deepEqual(actual, expected.sort(), from)
   rejects(diagnostic, () => checkSites(new Map(rows).set(file, actual), orders))
 }
+
+rejectSiteChange("web/settings/tabs/skills.tsx", 'href="#skills"', 'href="#menu"')
+rejectSiteChange("web/settings/tabs/schedules.tsx", "owner={owner}", "owner={true}")
+rejectSiteChange("web/settings/schedules-shared.tsx", 'href="#schedules"', 'href="#menu"')
+rejectSiteChange("web/habits.tsx", "wish: e.target.value", "wish: wish")
+rejectSiteChange("web/game/inbox-snooze-control.tsx", 'kind: "quest", questId: q.id', 'kind: "quest", questId: other.id')
+rejectSiteChange("web/party-order.tsx", "onChange={() => void apply(opt.value)}", "onChange={() => void apply(value)}")
+rejectSiteChange("web/game/inbox-snooze-control.tsx", "onClick={() => submit(null)}", "onClick={() => submit(0)}")
+const overview = "web/game/agents-overview.tsx"
+const overviewSource = readFileSync("src/" + overview, "utf8")
+const retry = overviewSource.match(/<Button[^>]*onClick=\{refresh\}[^>]*>[^<]*<\/Button>/)?.[0]
+assert(retry)
+const doubled = sites(overview, overviewSource.replace(retry, () => "<>" + retry + retry + "</>"))
+rejects("+1 unclassified site src/" + overview + " AgentsOverview/Button.onClick:onClick={refresh}",
+  () => checkSites(new Map(rows).set(overview, doubled), orders))
+
+const replay = "web/game/retry-preview-host.tsx"
+const diverted = sites(replay, readFileSync("src/" + replay, "utf8").replace("handler.order(call.raw)", "other.order(call.raw)"))
+rejects("unresolved dynamic dispatch src/" + replay + " takeQueuedRetryCalls/dynamic:call.raw",
+  () => checkSites(new Map(rows).set(replay, diverted), orders))
 
 const policies = "web/game/policies.tsx"
 rejectSiteChange(policies, 'onChange={() => setKind("ask")}', 'onChange={() => setKind("replace")}')

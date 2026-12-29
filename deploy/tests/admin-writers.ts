@@ -96,6 +96,39 @@ async function inventory() {
     await assert.rejects(exercise(f, entry, substitute, ignored), /No observed mutation/)
     console.log("Rejected", response ?? "no-op", id)
   }
+  // Make the executor issue real receipts for a lying writer. Neither the
+  // document revision nor a change to a neighboring field is the requested edit.
+  const initial = f.get("project", f.project.id)! // Preserve the bound run and reading identities.
+  const { apply, verify } = writer
+  try {
+    for (const fault of ["revision-only", "wrong-field"]) {
+      writer.apply = async () => {
+        f.save("project", { ...initial, branch: fault === "wrong-field" ? "unrelated" : initial.branch })
+      }
+      writer.verify = () => true
+      const misleading: AdminCase = { id, async run(fixture) {
+        const receipt = await fixture.execute({ id, value: "ask" })
+        assert.equal(receipt.items[0]?.status, "verified")
+        assert.equal(fixture.read("project", initial.id).fallback, initial.fallback)
+      } }
+      await assert.rejects(exercise(f, entry, writer, misleading), /No observed mutation/)
+      console.log("Rejected verified receipt for", fault, id)
+    }
+  } finally {
+    writer.apply = apply
+    writer.verify = verify
+    f.save("project", initial)
+  }
+  const deviceId = "setting.ichor.look.sound"
+  const device = registry.find(e => e.id === deviceId)!
+  const fake = { ...writers.get(deviceId)!, verify: () => true }
+  const verifyOnly: AdminCase = { id: deviceId, async run() {
+    const observed = { value: true, revision: "old", evidence: [] }
+    const w: typeof writer = fake
+    w.verify(observed, { ...observed, value: false, revision: "new" }, { id: deviceId, value: false })
+  } }
+  await assert.rejects(exercise(f, device, fake, verifyOnly), /No observed mutation/)
+  console.log("Rejected verify-only device readback", deviceId)
   assert.throws(() => buildWriters(registry, [all, [writer]]), /Duplicate writer/)
   assert.throws(() => buildWriters(registry, [[{ ...writer, ids: ["order.unknown"] }]]), /Unknown writer/)
   for (const key of ["setting.ichor.rent.on", "control.quota", "move.push"]) {

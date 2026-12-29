@@ -41,6 +41,7 @@ try {
   write("tsconfig.json", JSON.stringify({ compilerOptions: { strict: true, types: [] }, include: ["src", "deploy"] }))
   write("src/api.ts", "export const value = 1")
   write("deploy/tests/base.ts", "export {}")
+  write("deploy/tests/admin-coverage.ts", "export {}")
   const base = commit("base")
   git("push", "-q", "origin", "main")
   git("switch", "-qc", "quest")
@@ -93,5 +94,24 @@ try {
   assert.equal(released.state, "going", released.why)
   assert.equal(released.commit, main())
   assert(checks > before && validIchorTypecheck(released.proofs, main(), released.tested?.tree))
+  assert(released.proofs?.some(pr => pr.what.run === "bun deploy/tests/admin-coverage.ts" && pr.state === "ok" && pr.now?.commit === main()))
   console.log("Pushed the checked SHA-256 merge", main())
+
+  // A fully matching compiler receipt and tested range alone must never authorize the fast path.
+  const live = main()
+  git("fetch", "-q", "origin", "main")
+  git("switch", "-qc", "missing-guard", live)
+  write("deploy/tests/admin-coverage.ts", 'throw new Error("missing setting")')
+  const broken = commit("broken administration contract")
+  git("push", "-q", "origin", "missing-guard")
+  const brokenTree = git("rev-parse", "HEAD^{tree}")
+  const compiler = await runIchorTypecheck(p, on, broken, brokenTree)
+  assert(!("wait" in compiler) && validIchorTypecheck([compiler], broken, brokenTree))
+  save("quest", { ...q, id: "missing-guard", n: 2, commit: broken, passed: broken, proofs: [compiler],
+    tested: { commit: broken, tree: brokenTree, base: live, with: [2] } } as Kept)
+  await land(p)
+  assert.equal(main(), live)
+  assert(get("quest", "missing-guard")?.proofs?.some(pr => pr.what.run === "bun deploy/tests/admin-coverage.ts" &&
+    pr.state === "bad" && pr.now?.commit === broken))
+  console.log("A failed administration check blocked the compiler-verified commit", broken)
 } finally { rmSync(home, { recursive: true, force: true }) }

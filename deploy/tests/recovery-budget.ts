@@ -38,8 +38,9 @@ try {
   for (const landing of [false, true]) {
     const checks = ["bun run check"]
     const startup = "bun deploy/starts.ts"
+    const coverage = "bun deploy/tests/admin-coverage.ts"
     const current = mergedPlan(plan(), startup, landing, checks, undefined, "bun deploy/check.ts", true)
-    assert.deepEqual(current.runWants.map(w => w.run), landing ? [startup] : [startup, "bun focused.ts"])
+    assert.deepEqual(current.runWants.map(w => w.run), landing ? [startup, coverage] : [startup, "bun focused.ts", coverage])
     assert.equal(deliveryChecks(p, "new", mergeQuestProofs(current))?.run.run, "bun run check")
     for (const scope of [mergedPlan(plan(), undefined, landing, checks), mergedPlan(plan(), startup, landing, checks)]) {
       assert.ok(scope.runWants.some(w => w.run === "bun run check"))

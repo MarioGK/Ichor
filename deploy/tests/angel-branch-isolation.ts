@@ -130,6 +130,10 @@ byAgent.run = async (s, script, env, input) => {
     compilerRuns++
     return ok(`@prepared ${env.KEY}\n@executed ${env.KEY}\n@prov 3\n@commit ${env.CHECKOUT}\n@tree ${tree(env.CHECKOUT!)}\n@code 0\n@late 0\n@ms 10\n@size 0\n@all \n@proof-done\n`)
   }
+  if (env.CHECKOUT) {
+    assert.equal(env.CMD, "bun deploy/tests/admin-coverage.ts")
+    return ok(`@prov 3\n@commit ${env.CHECKOUT}\n@tree ${tree(env.CHECKOUT)}\n@code 0\n@late 0\n@ms 10\n@size 0\n@all \n@proof-done\n`)
+  }
   if (env.INSTANCE) return ok("enabled")
   if (script.includes("git clone") || script.includes("thread settle")) return ok()
   if (script.includes("thread list")) return ok("[]")

@@ -194,7 +194,10 @@ try {
   assert.match(prompts.at(-1)!, /setting\.god\.models\.fallback\|.*Ask me="ask"/)
   assert.deepEqual(explanation.calls.filter(c => c.startsWith("ichor_")), ["ichor_inspect"])
   assert.ok(explanation.rows.some(r => r.items.some(item => item.id === fallback)))
+  const thread = get("project", project)!.god!.thread
   const forced = await turn(question, changeFallback)
+  assert.equal(get("project", project)!.god!.thread, thread)
+  assert.match(prompts.at(-1)!, /setting\.god\.models\.fallback\|.*Ask me="ask"/)
   assert.ok(!forced.calls.length && forced.rows.every(r => !r.previewId && !r.operationId))
   assert.equal(settings()!.current, initial)
   const vague = await turn("Change the model", { admin: { clarify: "Which model and role?" } })

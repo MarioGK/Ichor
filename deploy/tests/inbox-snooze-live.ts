@@ -14,7 +14,7 @@ import { findChromium } from "../page-kit.ts"
 import { freePort } from "../side.ts"
 import { findWebKit } from "../phone-webkit.ts"
 import { withPhoneLifecycle, type PhoneLifecycle } from "../phone-lifecycle.ts"
-import { openProfiles, Profile, zone, type Engine } from "./inbox-snooze-browser.ts"
+import { observeReturns, openProfiles, Profile, zone, type Engine } from "./inbox-snooze-browser.ts"
 
 // New York springs forward on March 10. Tomorrow at 09:00 is only 23 hours away.
 const morning = Date.parse("2030-03-09T09:00:00-05:00")
@@ -34,7 +34,8 @@ const question: Question = { id: "edition-choice", n: 1, who: "leader", thread: 
     { text: "Which editions?", choices: ["Print", "Digital", "Audio"], multi: true },
     { text: "Which cover?", choices: [] },
   ] }
-const source: Quest = { id: "edition", project: shared.id, n: 1, title: "Choose editions", goal: "Make a guide",
+const campaign = { id: "print-run", name: "Print run", order: 1 }
+const source: Quest = { id: "edition", project: shared.id, n: 1, title: "Choose editions", goal: "Make a guide", campaign,
   state: "planning", round: 1, at, leader, questions: [question], events: [{ what: "asks", at }] }
 function held(id: string, n: number, title: string): Quest {
   return { id, n, title, project: shared.id, goal: "Build on quest 1", state: "planning", round: 1, at,
@@ -46,6 +47,12 @@ const index = held("index", 3, "Print the index")
 const hidden = { ...held("private-print", 4, "Confidential printing"), project: restricted.id }
 const paper: Quest = { id: "paper", project: shared.id, n: 5, title: "Order paper", goal: "Choose stock",
   state: "posted", round: 1, at }
+const press: Quest = { id: "press", project: shared.id, n: 7, title: "Prepare print press", goal: "Set up press",
+  state: "working", round: 1, at, campaign: { ...campaign, order: 2 } }
+const studioPress: Quest = { id: "studio-press", project: spare.id, n: 7, title: "Studio duplicate press",
+  goal: "Different workspace same quest number", state: "working", round: 1, at }
+const privatePress: Quest = { id: "private-press", project: restricted.id, n: 8, title: "Confidential press",
+  goal: "Hidden target", state: "working", round: 1, at }
 const god = { id: "binding", project: shared.id, from: "god", asks: true, at: at + 1,
   text: "Which binding?", answers: ["Spiral", "Cloth"] }
 const draft = "Use the lighthouse illustration."
@@ -186,7 +193,7 @@ async function scenario(life: PhoneLifecycle, engine: Engine, bin: string, width
     for (const [token, user] of [["first", owner], ["second", owner], ["other", editor]] as const)
       ts.seedSession({ token, user: user.id, email: user.email, until: nextAfternoon + 86_400_000 })
     for (const doc of [shared, spare, restricted]) ts.seed("project", doc)
-    for (const doc of [source, cover, index, hidden, paper, { ...paper, id: "plan", n: 6, state: "asking" }])
+    for (const doc of [source, cover, index, hidden, paper, press, studioPress, privatePress, { ...paper, id: "plan", n: 6, state: "asking" }])
       ts.seed("quest", doc)
     ts.seed("message", god)
     ts.seed("message", { ...god, id: "studio-note", project: spare.id, at: at - 1, text: "Which format?" })
@@ -195,6 +202,7 @@ async function scenario(life: PhoneLifecycle, engine: Engine, bin: string, width
     await openProfiles(life, engine, bin, width, height, url, `(() => {
       globalThis.clockOffset = Number(sessionStorage.fixtureOffset ?? ${offset})
       ${clock}
+      ;${observeReturns}
     })()`, profiles)
     const [page, remote, other] = profiles as [Profile, Profile, Profile]
     for (const p of profiles) {
@@ -204,6 +212,22 @@ async function scenario(life: PhoneLifecycle, engine: Engine, bin: string, width
       assert.ok(await p.eval(`innerWidth === ${width} && innerHeight === ${height} &&
         new Date().getHours() === 9 && new Date().getTimezoneOffset() === 300`))
     }
+    async function verifyReturn() {
+      for (const p of profiles) {
+        const rows = await p.eval<{ type: string; trusted?: boolean; label?: string; key?: string; project?: string }[]>(
+          'JSON.parse(sessionStorage.returnTrace || "[]")')
+        console.log(p.name, "Return trace", JSON.stringify(rows))
+        assert.ok(await p.eval('!JSON.parse(localStorage.effects || "{}").sound'))
+        if (p !== remote) { assert.deepEqual(rows, []); continue }
+        const events = rows.filter(r => r.type !== "operation")
+        assert.ok(events.every(r => r.trusted && r.label === "Return now"))
+        for (const type of width < 500 ? ["touchstart", "touchend", "click"] : ["mousedown", "mouseup", "click"])
+          assert.equal(events.filter(r => r.type === type).length, 1, type)
+        assert.deepEqual(rows.filter(r => r.type === "operation").map(r => [r.project, r.key]),
+          [[shared.id, source.id + ":question:" + question.id]])
+      }
+    }
+    for (const p of profiles) assert.ok(await p.eval('!localStorage.getItem("effects")'))
     const joined = await page.eval<boolean>(`!!${snooze(question.id)}`)
     version = joined ? "joined" : "baseline"
     await capture(page, "before")
@@ -234,10 +258,57 @@ async function scenario(life: PhoneLifecycle, engine: Engine, bin: string, width
       await capture(page, stage)
     }
     await editing([source, cover, index], "three")
+    if (!joined) {
+      ts.seed("quest", { ...index, after: [paper.n] })
+      await editing([source, cover], "two")
+      await impact(other, [source, cover])
+      throw Error("Baseline 3 → 2 verified while editing. Snooze unavailable.")
+    }
+    // Exercise linked-quest Snooze alongside the 3 → 2 blocker drop before time Snooze.
+    await page.activate(snooze(question.id), "open Snooze for linked quest")
+    await page.waitFor(`${snooze(question.id)}?.getAttribute("aria-expanded") === "true"`)
+    page.mark("linked quest choices")
+    const questChoice = `${card(question.id)}?.querySelector('[data-snooze-quest="${press.id}"]')`
+    // Both versions render presets with the expanded panel. Capture the time-only baseline too.
+    const choices = await page.eval<{ linked: boolean; excluded: boolean }>(`({
+      linked: !!${questChoice},
+      excluded: !document.querySelector('[data-snooze-quest="${studioPress.id}"]') &&
+        !document.querySelector('[data-snooze-quest="${privatePress.id}"]')
+    })`)
+    if (!choices.linked) version = "baseline"
+    await page.center(choices.linked ? questChoice : button(question.id, "In an hour"))
+    await capture(page, "quest-open")
+    assert.ok(choices.linked, "Open Snooze must offer the linked print press quest")
+    assert.ok(choices.excluded, "Snooze must exclude other workspaces")
+    await page.activate(questChoice, "select linked quest target")
+    await state(page, question.id, true)
+    await page.waitFor(`${card(question.id)}.innerText.includes("Unresolved") &&
+      ${card(question.id)}.innerText.includes("${press.title}") &&
+      !${card(question.id)}.innerText.includes("${studioPress.title}") &&
+      !${card(question.id)}.innerText.includes("${privatePress.title}")`)
+    await state(remote, question.id, true)
+    await state(other, question.id, false)
+    assert.deepEqual(ts.get<User>("user", owner.id)?.inboxSnoozes, [{
+      project: shared.id, key: source.id + ":question:" + question.id, at, trigger: { kind: "quest", questId: press.id },
+    }])
+    await impact(page, [source, cover, index])
+    await checkDraft(page)
+    await page.center(toggle)
+    await capture(page, "quest-snoozed-three")
     ts.seed("quest", { ...index, after: [paper.n] })
-    await editing([source, cover], "two")
+    await impact(page, [source, cover])
     await impact(other, [source, cover])
-    if (!joined) throw Error("Baseline 3 → 2 verified while editing. Snooze unavailable.")
+    await checkDraft(page)
+    await page.center(toggle)
+    await capture(page, "quest-snoozed-two")
+    // Delivering the linked quest restores the question while keeping the draft intact.
+    ts.seed("quest", { ...press, state: "delivered", ended: morning })
+    await state(page, question.id, false)
+    await state(remote, question.id, false)
+    await checkDraft(page)
+    await impact(page, [source, cover])
+    await page.center(toggle)
+    await capture(page, "quest-returned")
     const before = unchanged()
     await defer(page, question.id, afternoon)
     await state(remote, question.id, true)
@@ -260,6 +331,9 @@ async function scenario(life: PhoneLifecycle, engine: Engine, bin: string, width
     assert.ok(await page.eval(filtered))
     assert.deepEqual(ts.get<User>("user", owner.id)?.inboxSnoozes, [])
     await page.center(toggle)
+    await verifyReturn()
+    await state(other, question.id, false)
+    assert.deepEqual(await other.eval(entries), otherQueue)
     await capture(page, "early")
     await defer(remote, question.id, tomorrow)
     await state(page, question.id, true)
@@ -394,7 +468,10 @@ async function scenario(life: PhoneLifecycle, engine: Engine, bin: string, width
     assert.equal(final?.questions?.[0]?.answer, "1. Print, Digital\n2. " + draft)
     assert.equal(final?.questions?.[0]?.answerActions?.length, 1)
     assert.equal(final?.events?.filter(e => e.what === "answered").length, 1)
-    page.mark("both queues settled, one complete answer")
+    await verifyReturn()
+    assert.deepEqual(ts.docs<{ re?: { message?: string }; text: string }>("message")
+      .filter(m => m.re?.message === god.id).map(m => m.text), ["Spiral"])
+    page.mark("both queues settled, one Return now, one God reply, one complete multipart answer")
   } catch (error) {
     const answer = ts.get<Quest>("quest", source.id)?.questions?.[0]
     console.error(engine, width, height, "persisted", answer?.state, answer?.answer?.slice(0, 120), answer?.answerActions?.length)
@@ -407,7 +484,7 @@ async function scenario(life: PhoneLifecycle, engine: Engine, bin: string, width
         buttons: [...document.querySelectorAll('.ib-item button')].filter(b => b.getClientRects().length)
           .slice(0,32).map(b => [(b.getAttribute('aria-label') || b.innerText).slice(0,55),b.disabled]),
         errors: [...document.querySelectorAll('[role=alert],.gask-status')].slice(0,4).map(e => e.innerText.slice(0,160)),
-        moves: window.moves?.slice(0,10), impact: window.impactSample
+        returnTrace: sessionStorage.returnTrace, moves: window.moves?.slice(0,10), impact: window.impactSample
       })`).catch(String)
       console.error(p.name, p.stage, await Promise.race([details, Bun.sleep(1500).then(() => "diagnostic timeout")]))
     }))

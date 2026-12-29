@@ -4,8 +4,7 @@ import { proofBatches } from "./proof-batches.ts"
 import { proveAcross } from "./proof-workers.ts"
 import { usable } from "../startup-memory.ts"
 import { angelProofMinutes, overdueAngelProof } from "../angel-proof-minutes.ts"
-import { checkKey, coveredChecks, mergedPlan } from "../merged-checks.ts"
-import { ichorRepo, repoKey } from "../suggest.ts"
+import { joinedChecks, validAdminCoverage } from "../merged-checks.ts"
 import { ICHOR_TSC_ID, needsIchorTypecheck, runIchorTypecheck, sameGitObjectFormat, validIchorTypecheck } from "../ichor-typecheck.ts"
 import { isLeftover } from "../leftovers.ts"
 import { comparisonMain } from "./comparison-main.ts"
@@ -192,11 +191,7 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
   }))
   const { plans, wants, bases, first, news } = planProveAll(quests, {
     forks: j.forks, included: j.included, main: j.main, starts: j.starts, older: j.older, landing,
-    merged: merged ? {
-      plan: collected => mergedPlan(collected, j.starts, landing, j.checks ?? [], p.after?.run, j.checkScript, (!repo || repo.primary) && repoKey(p.url) === repoKey(ichorRepo())),
-      key: what => checkKey(what, j),
-      covered: revised.size ? new Map<string, Proof>() : coveredChecks(j.tree, quests.flatMap(q => q.proofs ?? []), j),
-    } : undefined,
+    ...joinedChecks(p, !repo || repo.primary, j, !!merged, landing, revised.size ? [] : quests.flatMap(q => q.proofs ?? [])),
   })
   const byId = new Map(group.map(q => [q.id, q]))
   const share = (proofs?: Proof[]) => new Map(plans.map(({ id, plan, where, had }) => {
@@ -244,7 +239,12 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
     if (check.now?.requested !== j.head || check.now.commit !== j.head || check.now.tree !== j.tree || (check.state !== "bad" && !validIchorTypecheck([check], j.head, j.tree))) {
       return { wait: "Waiting for TypeScript evidence from the combined commit." }
     }
-    for (const proofs of shared.values()) proofs.push(check)
+    for (const proofs of shared.values()) {
+      if (!proofs.some(pr => pr.state === "bad") && !validAdminCoverage(proofs, j)) {
+        return { wait: "Waiting for administration coverage on the combined commit." }
+      }
+      proofs.push(check)
+    }
   }
   return shared
 }
