@@ -1,5 +1,6 @@
 /** A resumed native build may have finished after the connection closed.
  * This script only reads the worker's atomic result, never starts a build. */
+import type { Ran } from "./servers.ts"
 import type { ProofFile, Server } from "./types.ts"
 
 export type BuildAttempt = { server: string; instance?: string; started: number }
@@ -9,12 +10,31 @@ export function sameWorker(on: Server, current?: Server) {
     && current.rented?.instance === on.rented?.instance && (!current.rented || current.rented.state === "awake")
 }
 
+const LOCK_SECONDS = 18
+
+/** A worker reports a held lock after one full read. Follow the exact original
+ * attempt for at most five reads without starting another checkout or rewriting
+ * the quest timeline. A lost follow-up is not evidence that the lock opened. */
+export async function followBuildReceipt(key: string, follow: boolean, current: () => boolean, read: () => Promise<Ran | undefined>) {
+  let held: Ran | undefined
+  for (let i = 0; i < 5 && current(); i++) {
+    const started = Date.now()
+    const result = await read()
+    if (!result?.ok || result.lost) return held ?? result
+    if (!follow || result.out.trim() !== `@running ${key}`) return result
+    held = result
+    // An early or malformed reply must never cause a tight polling loop.
+    if (Date.now() - started < (LOCK_SECONDS - 1) * 1000) break
+  }
+  return held
+}
+
 export const readBuildReceipt = `set -e
 [[ "$READ_PROOF" =~ ^(literal-)?[0-9a-f]{64}$ ]] || exit 1
 base="$HOME/ichor/proofs/done/$READ_PROOF"
 [ -f "$base.lock" ] && [ ! -L "$base.lock" ] || exit 0
 exec 8<"$base.lock"
-flock -s -w 18 -E 42 8 || { [ "$?" = 42 ] || exit 1; echo "@running $READ_PROOF"; exit 0; }
+flock -s -w ${LOCK_SECONDS} -E 42 8 || { [ "$?" = 42 ] || exit 1; echo "@running $READ_PROOF"; exit 0; }
 case "$ROLE" in
   now)
     f="$base.e0"

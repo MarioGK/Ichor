@@ -41,13 +41,13 @@ try {
       ? { ok: true, out: "@running " + vars.READ_PROOF + "\n", err: "" }
       : { ok: true, out: "@busy\n", err: "@busy-reason job" }
   }
-  const tick = async (ms: number) => {
+  const tick = async (ms: number, finished = false) => {
     now += ms
     testTick(p)
     for (let i = 0; i < 300 && testing.size; i++) await Bun.sleep(5)
     assert.equal(testing.size + shopJobs().length, 0)
     console.log("Controller age", now - began.from, "ms", calls, read().wait?.key)
-    assert(!read().provedCommit)
+    if (!finished) assert(!read().provedCommit)
   }
   await tick(0)
   assert.deepEqual(calls, ["rental/read"])
@@ -82,4 +82,44 @@ try {
   }
   assert.equal(proofHandoff(waiting, rental, reportAt + began.ms, began), undefined)
   console.log("No duplicate launch while the worker reported the lock. Pressure, expiry and replacement respected.")
+
+  // A real remote lock holds each read for 18 seconds. Recheck the assignment
+  // after every response, without repeating preparation or filling the timeline.
+  const failed: string[] = []
+  const reset = () => {
+    began.from = now - 10_000
+    save("server", { ...rental, load: { ...load, at: now } })
+    save("quest", { ...q, events: [{ what: "step", step: "test", server: rental.id, at: now - 12_000 }] } as Kept)
+  }
+  for (const stop of ["held", "paused", "replaced", "lost", "finished"]) {
+    reset()
+    let prep = 0, reads = 0, launched = 0
+    byAgent.run = async (_on, _script, vars) => {
+      if (vars.COMMIT) {
+        prep++
+        return { ok: true, out: `@commit-sha ${commit}\n@commit-tree ${tree}\n@base-sha ${main} ${main}\n@base-tree ${main} ${main}\n@prep-ok\n`, err: "" }
+      }
+      if (!vars.READ_PROOF) { launched++; return { ok: true, out: "@busy\n", err: "@busy-reason job" } }
+      reads++
+      now += 18_000
+      if (reads === 2 && stop === "finished") {
+        const { sharedChecks } = await import("../../src/shared-checks.ts")
+        const digest = sharedChecks(p, [what], [main])![0]!.digest
+        const text = `Bryta start ${digest}\n== build exit 0, 1s\n  success\nBryta checks ${digest}: 0\n`
+        const out = `@receipt ${vars.READ_PROOF}.e0 ${Math.floor(now / 1000)}.000\n@cached 1\n@prov 3\n@commit ${commit}\n@tree ${tree}\n@code 0\n@late 0\n@ms 500\n@size ${text.length}\n@all ${Buffer.from(text).toString("base64")}\n@proof-done\n`
+        return { ok: true, out, err: "" }
+      }
+      if (reads === 2 && stop === "paused") save("quest", { ...read(), state: "paused" } as Kept)
+      if (reads === 2 && stop === "replaced") save("server", { ...rental, rented: { ...rental.rented!, instance: "other" } })
+      if (reads === 2 && stop === "lost") return { ok: false, out: "", err: "Disconnected", lost: true }
+      return { ok: true, out: "@running " + vars.READ_PROOF + "\n", err: "" }
+    }
+    await tick(0, stop === "finished")
+    const active = read()
+    console.log("Watch", stop, { prep, reads, launched, events: active.events?.length, state: active.state, proved: active.provedCommit === commit, wait: active.wait?.key })
+    if (prep !== 1 || reads !== (stop === "held" ? 5 : 2) || launched || (active.provedCommit === commit) !== (stop === "finished") || active.events!.length > 3 ||
+        (stop === "paused" && active.state !== "paused") ||
+        ((stop === "held" || stop === "lost") && active.wait?.key !== "workshop:candidate")) failed.push(stop)
+  }
+  assert.deepEqual(failed, [], "a matching lock restarted the scheduler or lost its owner")
 } finally { Date.now = clock; rmSync(home, { recursive: true, force: true }) }

@@ -1,7 +1,7 @@
 /** Runs task and quest proofs on an own server in a fresh checkout, hides secrets, and keeps the real output. */
 import { createHash } from "node:crypto"
 import { workerMilliseconds } from "./worker-clock.ts"
-import { buildReceiptMatches, readBuildReceipt, sameWorker, type BuildAttempt } from "./build-receipt.ts"
+import { buildReceiptMatches, followBuildReceipt, readBuildReceipt, sameWorker, type BuildAttempt } from "./build-receipt.ts"
 import { afterKey, afterOwner, afterTree, afterWorker, publishAfter, readAfter, type AfterAttempt } from "./after-attempt.ts"
 import { agentWorkshop } from "./agent-workshop.ts"
 import { agentFailure, agentFinish, agentProof, agentSetup, agentWait, providerWait } from "./agent-proof.ts"
@@ -1239,9 +1239,10 @@ async function executeRun(
     const current = guard.current
     const held = busyProof(server.id, "@busy-reason candidate")
     if (!current()) return { wait: WAIT_SHOP, cause: "room" }
-    const cached = await run(server, readBuildReceipt, {
-      READ_PROOF: spec.key, ROLE: spec.role, SAME_ATTEMPT: same ? "1" : "0",
-    }, "", 25_000, recheck).catch(() => undefined)
+    const cached = await followBuildReceipt(spec.key, !!same && spec.role === "now", current, () =>
+      run(server, readBuildReceipt, {
+        READ_PROOF: spec.key, ROLE: spec.role, SAME_ATTEMPT: same ? "1" : "0",
+      }, "", 25_000, recheck).catch(() => undefined))
     if (!current()) return { wait: WAIT_SHOP, cause: "room" }
     if (cached?.ok && !cached.lost) {
       if (cached.out.trim() === `@running ${spec.key}`) return held
