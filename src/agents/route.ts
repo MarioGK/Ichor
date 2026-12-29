@@ -6,6 +6,7 @@ import * as t3 from "../t3.ts"
 import type { AgentRun, GodTurn, Project, Quest } from "../types.ts"
 import {
   agentsOfQuest,
+  questActivity,
   publicAgent,
   publicTurn,
   saveProjectTurns,
@@ -408,7 +409,7 @@ export async function agentsRoute(r: Request, url: URL, me: Me): Promise<Respons
   if (kind === "quest") {
     const q = get("quest", id)
     if (!q) return missingRes()
-    const list = agentsOfQuest(q)
+    const list = questActivity(q)
     if (sub === undefined) {
       return compressResponse(r, jsonRes({ agents: list.map(publicAgent) }))
     }
@@ -417,7 +418,7 @@ export async function agentsRoute(r: Request, url: URL, me: Me): Promise<Respons
     if (!found) return missingRes()
     if (sp.has("full") || sp.has("tree") || sp.has("child")) return compressResponse(r, await fullPage(q.project, found, sp, before))
     const loaded = await loadQuestTranscript(q, found)
-    const latest = agentsOfQuest(get("quest", q.id) ?? q).find(a => a.thread === sub) ?? found
+    const latest = questActivity(get("quest", q.id) ?? q).find(a => a.thread === sub) ?? found
     const immutable = !loaded.live && latest.state !== "running" && Boolean(latest.transcript) && !loaded.gone && loaded.transcript !== undefined
     return compressResponse(r, buildPage(publicAgent(latest), loaded.transcript, { live: loaded.live, gone: loaded.gone, have, before, message, part, immutable }))
   }

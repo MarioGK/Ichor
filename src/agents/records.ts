@@ -1,6 +1,7 @@
 /** Engine end hints, owner-say tracking, public projections, legacy synthesis, and store snapshot/save helpers. */
 import { all, get, saveQuiet } from "../store.ts"
 import type { AgentRole, AgentRun, AgentState, GodTurn, Project, Quest, Run, Task } from "../types.ts"
+import { activityTask } from "./delivered-activity.ts"
 import { deleteTranscriptFile } from "./storage.ts"
 import {
   MAX_AGENTS,
@@ -150,6 +151,13 @@ export function agentsOfQuest(q: Quest, tasks = all("task").filter(t => t.quest 
   }
 
   return [...byThread.values()].sort((a, b) => a.started - b.started || a.thread.localeCompare(b.thread))
+}
+
+/** Use recorded completions on read only. Transcript capture and owner
+ * messages must never write a projected end back to the stored record. */
+export function questActivity(q: Quest) {
+  const tasks = all("task").filter(t => t.quest === q.id)
+  return agentsOfQuest(q, tasks.map(t => activityTask(q, t)))
 }
 
 /** The God's second thread, for turns with a member's words. */

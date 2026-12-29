@@ -8,6 +8,7 @@ import { looksSecret } from "../secret.ts"
 import { usable } from "../startup-memory.ts"
 import { all } from "../store.ts"
 import type { AgentRun, GodTurn, Quest, Server, Task } from "../types.ts"
+import { activityTask } from "./delivered-activity.ts"
 import { agentsOfQuest, turnsOfProject } from "./records.ts"
 import { MAX_AGENTS, MAX_TURNS } from "./types.ts"
 
@@ -125,7 +126,7 @@ export function agentOverview(me: Me): AgentOverview {
   for (const quest of quests.reverse()) {
     if (rows.length >= 12000) { partial = true; break }
     const q = { ...quest, agents: bounded(quest.agents ?? [], MAX_AGENTS), events: bounded(quest.events ?? [], 400) }
-    const group = bounded(tasks.get(q.id) ?? [], 200)
+    const group = bounded(tasks.get(q.id) ?? [], 200).map(t => activityTask(quest, t))
     const running = new Set<number>()
     const activeRoles = new Set<string>()
     for (const a of attempts(q, group)) {

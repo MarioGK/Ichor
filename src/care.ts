@@ -3,6 +3,7 @@
  * and proposes at most three changes: Leader skills/memory (applied with Undo) or setting/Ichor suggestions (cards in chat).
  * The agent only says what to change. Ichor checks everything, drops what cannot be checked, and never applies suggestions by itself.
  */
+import { activityTask } from "./agents/delivered-activity.ts"
 import { canRun, modelList } from "./catalog.ts"
 import { checkCutChange, CUT_PATH, cutRows, formatCutSection } from "./cut.ts"
 import { history, tell } from "./history.ts"
@@ -107,7 +108,7 @@ export function idle(p: Project, opts?: { force?: boolean }): string | undefined
   const active = quests.find(q => QUEST_BUSY[q.state])
   if (active) return `Quest ${active.n} ${QUEST_BUSY[active.state]}`
   const byId = new Map(quests.map(q => [q.id, q]))
-  const runningTask = all("task").find(t => t.state === "running" && byId.has(t.quest))
+  const runningTask = all("task").find(t => t.state === "running" && byId.has(t.quest) && activityTask(byId.get(t.quest), t).state === "running")
   if (runningTask) {
     const q = byId.get(runningTask.quest)
     return q ? `Quest ${q.n} is being built` : "A task is running"

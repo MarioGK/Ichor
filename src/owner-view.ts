@@ -1,4 +1,5 @@
 /** What the pages of the owner get of a document: no link of an agent's thread, no list of agents, and no name of the program that runs them. */
+import { activityTask } from "./agents/delivered-activity.ts"
 import { ownerDecisionView } from "./quest-decision-view.ts"
 import { conversationAnswerOf } from "./conversation-answer.ts"
 import { godChoices } from "./quick-answer.ts"
@@ -300,7 +301,8 @@ export function forOwner<K extends Kind>(kind: K, doc: Docs[K], viewer?: string)
       return out as Docs[K]
     }
     case "task": {
-      const t = doc as Docs["task"] & { parked?: { thread: string; branch?: string; from?: string; why?: string; said?: string } }
+      const task = doc as Docs["task"]
+      const t = (task.state === "running" ? activityTask(get("quest", task.quest), task) : task) as Docs["task"] & { parked?: { thread: string; branch?: string; from?: string; why?: string; said?: string } }
       const q = t.state === "waiting" ? get("quest", t.quest) as Kept | undefined : undefined
       const hold = q ? projectTaskRecoveryHold(q, t as KeptTask) : undefined
       const recoveryHold = hold ? { ...hold, reason: scrubEngineText(hold.reason) } : undefined
