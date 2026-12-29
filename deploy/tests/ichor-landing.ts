@@ -109,9 +109,12 @@ try {
   assert(!("wait" in compiler) && validIchorTypecheck([compiler], broken, brokenTree))
   save("quest", { ...q, id: "missing-guard", n: 2, commit: broken, passed: broken, proofs: [compiler],
     tested: { commit: broken, tree: brokenTree, base: live, with: [2] } } as Kept)
+  const counted = checks
   await land(p)
   assert.equal(main(), live)
   assert(get("quest", "missing-guard")?.proofs?.some(pr => pr.what.run === "bun deploy/tests/admin-coverage.ts" &&
     pr.state === "bad" && pr.now?.commit === broken))
+  console.log("Extra compiler calls for the identical signed release", checks - counted)
+  assert.equal(checks, counted)
   console.log("A failed administration check blocked the compiler-verified commit", broken)
 } finally { rmSync(home, { recursive: true, force: true }) }

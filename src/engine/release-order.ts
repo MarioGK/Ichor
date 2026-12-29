@@ -5,6 +5,12 @@ import { candidateCooling, pressureCooling } from "./candidate-backoff.ts"
 
 const FAST_LANE_MS = 5 * 60_000
 
+/** Age the current workshop wait, never the whole quest or an owner pause. */
+export function overdueWorkshop(q: Kept, now: number) {
+  const w = q.wait
+  return w?.cause === "room" && !w.owner && now - w.at >= FAST_LANE_MS ? w.at : now
+}
+
 const requested = (q: Kept) => q.events?.findLast(e => e.what === "pushing")?.at ?? q.at
 
 /** Merge dates describe the actual request, in UTC, across worker clocks.

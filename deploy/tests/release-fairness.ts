@@ -95,5 +95,24 @@ try {
   assert.deepEqual(reformed.map(q => q.n), unchanged.map(q => q.n), "isolating an unrelated member must not change an interrupted batch")
   assert.equal(releaseGroup(oldBatch, q => q.n === 26, 6)[0]?.n, 26, "multi-repository member has a separate turn")
   assert.equal(releaseGroup(oldBatch, q => q.n === 26, 6).length, 1)
+  for (const q of all("quest")) save("quest", { ...q, state: "stopped" })
+  const firstReady = put(50, 0)
+  const { takeOwnShop } = await import("../../src/shop.ts")
+  const occupied = takeOwnShop(p, "Another project")
+  assert(occupied)
+  byAgent.run = async () => ({ ok: true, err: "", out:
+    `@ready
+@main ${"b".repeat(40)}
+@head ${firstReady.commit} ${"c".repeat(40)}
+@newer
+@check bun run check
+@in 50
+` })
+  try { await land(p) } finally { occupied.leave() }
+  const waiting = get("quest", firstReady.id) as Kept
+  assert.equal(waiting.wait?.cause, "room")
+  const together = releaseGroup([waiting, put(51, 0)], () => false, 3).map(q => q.n)
+  console.log("Batch after a busy workshop and a new arrival", together)
+  assert.deepEqual(together, [50, 51])
   console.log("All isolated jobs stayed separate. Small work passed newly queued work and yielded to an overdue release.")
 } finally { rmSync(dir,{recursive:true,force:true}) }

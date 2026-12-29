@@ -1,7 +1,7 @@
 /** Step 5: onto main, and told to the chat. */
 import { isDeepStrictEqual } from "node:util"
 import type { QuestDecision } from "../quest-decision.ts"
-import { collectingRelease, releaseAttempts, releaseGroup } from "./release-order.ts"
+import { collectingRelease, lastAttempt, releaseAttempts, releaseGroup } from "./release-order.ts"
 import { failBackoffMs } from "../waits.ts"
 import { recordEtaReceipt } from "../eta-release.ts"
 import { liveProof } from "../live-proof.ts"
@@ -382,7 +382,14 @@ export async function testLanding(p: Project, group: Kept[], j: Joined, same: (q
     // That it starts takes seconds, so it waits for no workshop.
     const shop = !ichor && !native && j.starts && !(merged && (extra || planned)) ? { server: undefined, leave: () => {} } : takeReleaseShop(p, `Going live: ${numbers(nums)}`)
     if (!shop) {
-      for (const q of group) if (same(q)) wait(fresh(q), shopWait(p))
+      // The Git probe alone must not spend the first workshop turn or
+      // freeze a singleton while compatible approvals arrive. Preserve
+      // any previously attempted cohort and its exact build handoff.
+      for (const q of group) if (same(q)) {
+        const cur = fresh(q)!
+        if (!lastAttempt(q) && !cur.releaseBuilds && lastAttempt(cur)) move(cur, { releaseTurn: undefined })
+        wait(fresh(q), shopWait(p))
+      }
       return false
     }
     landWaits.delete(p.id)

@@ -66,5 +66,15 @@ try {
     const guard = now(n).proofs?.find(pr => pr.what.run === "bun deploy/tests/admin-coverage.ts")
     assert(guard?.state === "ok" && guard.now?.commit === sha(n) && guard.now.comparisonMain === sha(0))
   }
+  savedSolo("ready", 3)
+  savedSolo("ready", 4)
+  save("server", { ...slow, on: false })
+  save("quest", { ...now(3), small: true, smallChecked: sha(3) } as Kept)
+  save("quest", { ...now(4), wait: { n: 1, key: "room", cause: "room", at: Date.now() - 301_000 } })
+  testTick(p)
+  const admitted = [...testing]
+  await finish()
+  console.log("Overdue ordinary proof alongside a new small change", admitted)
+  assert.deepEqual(admitted, ["q4"])
   console.log("Only the original solo candidates ran, with fresh compiler receipts", calls)
 } finally { rmSync(home, { recursive: true, force: true }) }

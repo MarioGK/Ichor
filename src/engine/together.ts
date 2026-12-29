@@ -3,11 +3,10 @@ import { isDeepStrictEqual } from "node:util"
 import { available, checkpoints, currentGroup, discoverGroup, prepareEvidence, replaceCompiler, requirements, stillWaiting, type Prepared, type Refresh } from "./review-checkpoint.ts"
 import { soloConflict } from "./solo-conflict.ts"
 import { joinMainAfterInherited } from "./inherited-failure.ts"
-import { releaseDate } from "./release-order.ts"
+import { releaseDate, overdueWorkshop } from "./release-order.ts"
 import { candidateCooling } from "./candidate-backoff.ts"
 import { releaseHandoff } from "./release-handoff.ts"
-import { keepProgress, keepReleaseProgress, releaseEvidence } from "./proof-progress.ts"
-import { proofBatches } from "./proof-batches.ts"
+import { keepProgress, keepReleaseProgress, proofLogs, releaseEvidence } from "./proof-progress.ts"
 import { proofHandoff } from "../proof-handoff.ts"
 import { earlierBuilds, interruptedBuild, interruptedStarts } from "./build-attempt.ts"
 import { retryBuild, spareCompiler } from "./build-workers.ts"
@@ -263,6 +262,7 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
         if (native?.timed(pr.what)) return freshChecks.has(index) ? pr : keepReleaseProgress(pr, current.proofs, j, bases[index], native)
         return keepProgress(pr, current.proofs?.find(old => old.id === pr.id), j, bases[index])
       })
+      if (retained) progress.push(retained)
       // Other checks in a merged release publish progress independently.
       // Persist each changed member immediately, without saving its unchanged peers.
       if (!isDeepStrictEqual(current.proofs, progress)) save("quest", { ...current, proofs: progress } as Kept)
@@ -280,6 +280,13 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
       for (const [i, what] of wants.entries()) if (native.key(what)) freshChecks.add(i)
     }
   }
+  // A missing sibling check still runs. Only a verified solo compiler receipt
+  // on this owned workshop can serve the exact release a second time.
+  const prior = group[0]!
+  const signed = typecheck && landing && !repo && on && !on.rented && group.length === 1 &&
+    prior.tested?.commit === j.head && prior.tested.tree === j.tree && prior.tested.base === j.main &&
+    validIchorTypecheck(prior.proofs, j.head, j.tree) ? prior.proofs?.find(pr => pr.id === ICHOR_TSC_ID) : undefined
+  const retained = signed?.now && signed.now.server === on?.id && await proofLogs(p.id)(signed.now) ? signed : undefined
   show()
   const current = () => group.every(live)
   const dispatch = native && !repo ? releaseHandoff(p, group, j, native, current) : undefined
@@ -351,7 +358,7 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
     && load.cores >= 4 && load.freeGb >= 8 && !hot(worker)
     && wants.some(w => w.run?.trim())
   const [result, compiler] = await Promise.allSettled([
-    planned(), overlap ? runIchorTypecheck(p, worker!, j.head, j.tree) : undefined,
+    planned(), retained ?? (overlap ? runIchorTypecheck(p, worker!, j.head, j.tree) : undefined),
   ])
   if (result.status === "rejected") throw result.reason
   let res = result.value
@@ -670,7 +677,7 @@ function schedule(p: Project, prepared?: Prepared) {
   const typecheck = needsIchorTypecheck(p)
   const refreshes = new Map<string, Refresh>()
   const needsRefresh = (q: Kept) => {
-    if (!typecheck || !q.reviewCheckpoint || validIchorTypecheck(q.proofs, q.tested?.commit, q.tested?.tree)) return false
+    if (!typecheck || !q.reviewCheckpoint || isMultiRepoQuest(p, tasksOf(q), q) || validIchorTypecheck(q.proofs, q.tested?.commit, q.tested?.tree)) return false
     const batch = discoverGroup(q, false)
     if (!batch) return false
     refreshes.set(q.id, batch)
@@ -681,8 +688,8 @@ function schedule(p: Project, prepared?: Prepared) {
     && !soloConflict(p, q) && (q.provedCommit !== q.commit || (typecheck && (!sameGitObjectFormat(q.commit, q.tested?.commit, q.tested?.tree)
       || !validIchorTypecheck(q.proofs, q.tested?.commit, q.tested?.tree))))
     && !testing.has(q.id) && (fails.get(`test ${q.id}`)?.until ?? 0) <= now && (typecheck || collectQuestProofs(tasksOf(q), q.proofs, q.scope).runWants.length > 0))
-    // Nearest to live first: small quests, what the Angel has passed, more rounds, then the oldest.
-    .sort((a, b) => Number(!!b.small) - Number(!!a.small) || Number(isLeftover(a)) - Number(isLeftover(b)) || (b.turn?.with?.length ?? 0) - (a.turn?.with?.length ?? 0) || Number(!!b.passed) - Number(!!a.passed) || b.round - a.round || a.at - b.at)
+    // Overdue workshop waits come first, then small changes and later review rounds.
+    .sort((a, b) => overdueWorkshop(a, now) - overdueWorkshop(b, now) || Number(!!b.small) - Number(!!a.small) || Number(isLeftover(a)) - Number(isLeftover(b)) || (b.turn?.with?.length ?? 0) - (a.turn?.with?.length ?? 0) || Number(!!b.passed) - Number(!!a.passed) || b.round - a.round || a.at - b.at)
   if (!ready.length) return
   for (const q of ready) needsRefresh(q)
   // A quest waiting for its original worker must not stall other workshops.
@@ -690,17 +697,14 @@ function schedule(p: Project, prepared?: Prepared) {
   const started = new Set<string>()
   const early = now - began.from < began.ms
   let restartWait = false
-  const multiReady = ready.filter(q => isMultiRepoQuest(p, tasksOf(q), q))
-  const singleReady = ready.filter(q => !isMultiRepoQuest(p, tasksOf(q), q))
-  const ordinary = singleReady.filter(q => !refreshes.has(q.id))
-  const batches: Kept[][] = [...multiReady.map(q => [q]), ...ordinary.map(q => [q])]
-  const rank = new Map(singleReady.map((q, i) => [q.id, i]))
+  const batches: Kept[][] = ready.filter(q => !refreshes.has(q.id)).map(q => [q])
+  const rank = new Map(ready.map((q, i) => [q.id, i]))
   const seen = new Set<string>()
-  for (const q of singleReady) {
+  for (const q of ready) {
     const batch = refreshes.get(q.id)
     if (!batch || seen.has(batch.checkpoint.group) || !batch.inside.every(o => refreshes.has(o.id))) continue
     seen.add(batch.checkpoint.group)
-    const index = batches.findIndex(group => !group[0]!.trying &&
+    const index = batches.findIndex(group => (!group[0]!.trying || overdueWorkshop(q, now) < overdueWorkshop(group[0]!, now)) &&
       group.every(o => (rank.get(o.id) ?? -1) > rank.get(q.id)!))
     batches.splice(index < 0 ? batches.length : index, 0, batch.inside)
   }
