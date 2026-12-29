@@ -113,6 +113,7 @@ export const RunningPartySummary = memo(function RunningPartySummary({
   progress,
   etaShort,
   etaQuest,
+  etaAtMost,
   owner,
   now: overrideNow,
 }: {
@@ -123,6 +124,7 @@ export const RunningPartySummary = memo(function RunningPartySummary({
   progress: number
   etaShort?: string
   etaQuest?: string
+  etaAtMost?: boolean
   owner: boolean
   now?: number
 }) {
@@ -160,7 +162,19 @@ export const RunningPartySummary = memo(function RunningPartySummary({
       {oldestSince !== undefined && <span className="gb-row-time">{formatSince(oldestSince, now)}</span>}
       <span className="gb-row-stage">
         <Tag tone="run" pulse shape="dot">{state}</Tag>
-        {owner && etaShort && <span ref={etaQuest ? etaRef : undefined} className="gb-row-eta">· {etaShort}</span>}
+        {owner && etaShort && (
+          <>
+            <span
+              ref={etaQuest ? etaRef : undefined}
+              className="gb-row-eta"
+              data-bound={etaAtMost ? "upper" : undefined}
+              title={etaAtMost ? "Rough upper estimate from past quests, not a promise." : undefined}
+            >· {etaShort}</span>
+            {etaAtMost && (
+              <span className="gb-row-eta-est" title="Rough upper estimate from past quests, not a promise.">(est.)</span>
+            )}
+          </>
+        )}
       </span>
       <span className="gb-row-percent" title="Estimated quest progress">{Math.round(progress * 100)}%</span>
     </span>
@@ -209,6 +223,9 @@ export function CardStepLine({
         })}
       </ol>
       {!guest && questEta && <EtaLine eta={questEta} />}
+      {!guest && questEta?.known && questEta.atMostOnly && (
+        <p className="gb-eta-caveat">Rough upper estimate from past quests, not a promise.</p>
+      )}
     </div>
   )
 }

@@ -861,6 +861,17 @@
   overflow-wrap: anywhere;
 }
 
+.gb-row-eta-est {
+  color: var(--dim);
+  font-size: var(--size-1);
+}
+
+.gb-eta-caveat {
+  margin-top: var(--space-hair);
+  font-size: var(--size-1);
+  color: var(--dim);
+}
+
 .gb-row-time {
   font-family: var(--mono);
   color: var(--text-2);

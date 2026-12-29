@@ -143,7 +143,16 @@ export function BoardCommandHead({
     <header className="gb-head" aria-label="Board summary">
       {(hasSummary || hasAlert) && (
         <div className="gb-summary-row">
-          {hasSummary && <p className="gb-summary-line">{summaryLine}</p>}
+          {hasSummary && (telemetry?.nextLive?.atMostOnly ? (
+            <Tip
+              title="Rough upper estimate"
+              text="Upper bound from past quests (review or repair rounds vary too much for one midpoint). Not a hard deadline or promise."
+            >
+              <p className="gb-summary-line">{summaryLine}</p>
+            </Tip>
+          ) : (
+            <p className="gb-summary-line">{summaryLine}</p>
+          ))}
           {hasAlert && (
             <button
               type="button"

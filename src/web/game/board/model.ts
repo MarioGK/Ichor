@@ -373,6 +373,7 @@ export type BoardForecast = {
   middle: number
   target: EtaPresentation["target"]
   quest: Quest
+  atMostOnly?: boolean
 }
 
 const SHORT_ETA_RE = /^(?:about|at most) (?:(?:[1-9]|[1-5]\d) min|[1-9]\d* h(?: (?:[1-9]|[1-5]\d))?)$/
@@ -399,7 +400,7 @@ function validBoardForecast(q: Quest, est: QuestEta | undefined): BoardForecast 
   if (atMost && pres.middleMin !== undefined) return undefined
   if (!atMost && pres.upperMin !== undefined) return undefined
   if (short !== `${atMost ? "at most" : "about"} ${formatEtaMinutes(mins)}`) return undefined
-  return { short, middle: est.middle, target: pres.target, quest: q }
+  return { short, middle: est.middle, target: pres.target, quest: q, ...(atMost && { atMostOnly: true }) }
 }
 
 export type BoardTelemetry = {
@@ -631,5 +632,9 @@ export function buildSummarySentence({
   if (typeof nextLive.short !== "string") return ""
   const short = nextLive.short.trim()
   if (short !== nextLive.short || !SHORT_ETA_RE.test(short)) return ""
-  return `Next ${nextLive.target === "done" ? "done" : "live"} in ${short}.`
+  const goal = nextLive.target === "done" ? "done" : "live"
+  if (short.startsWith("at most ")) {
+    return `Next ${goal}: est. up to ${short.slice("at most ".length)}.`
+  }
+  return `Next ${goal} in ${short}.`
 }

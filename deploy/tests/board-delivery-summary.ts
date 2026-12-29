@@ -372,7 +372,7 @@ function assertNoOldCounts(summary: string | undefined, label: string) {
   need(upperTelem.nextLive, "at-most estimate must be accepted")
   eq(upperTelem.nextLive.short, upperEst.short, "at-most short text preserved")
   eq(upperTelem.nextLive.target, "live", "at-most target preserved")
-  eq(buildSummarySentence({ nextLive: upperTelem.nextLive, guest: false }), `Next live in ${upperEst.short}.`, "summary preserves at-most wording")
+  eq(buildSummarySentence({ nextLive: upperTelem.nextLive, guest: false }), `Next live: est. up to ${upperEst.short!.slice("at most ".length)}.`, "summary frames at-most bound as an estimate")
 }
 
 // 4. Invalid values, missing history, and archived projects produce no forecast.
@@ -391,7 +391,7 @@ function assertNoOldCounts(summary: string | undefined, label: string) {
   const validForecast: BoardForecast = { short: "about 1 h 5", middle: 65 * M, target: "live", quest: q }
   eq(buildSummarySentence({ nextLive: validForecast, guest: true }), "", "guest must never get forecast sentence")
   eq(buildSummarySentence({ nextLive: validForecast, guest: false }), "Next live in about 1 h 5.", "hour-and-minute wording preserved")
-  eq(buildSummarySentence({ nextLive: { short: "at most 2 h", middle: 120 * M, target: "done", quest: q }, guest: false }), "Next done in at most 2 h.", "done upper-bound hour wording preserved")
+  eq(buildSummarySentence({ nextLive: { short: "at most 2 h", middle: 120 * M, target: "done", quest: q }, guest: false }), "Next done: est. up to 2 h.", "done upper-bound hour wording framed as an estimate")
 
   const badDurs = [NaN, Infinity, -Infinity, 0, -1]
   for (const d of badDurs) {

@@ -334,6 +334,7 @@ export const QuestCardView = memo(function QuestCardView({
           progress={glance.progress}
           etaShort={questEta?.short}
           etaQuest={etaQuest}
+          etaAtMost={!!questEta?.atMostOnly}
           owner={owner}
           now={overrideNow}
         />
