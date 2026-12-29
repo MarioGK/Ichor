@@ -41,7 +41,7 @@ if (typeof FontFace !== "undefined") {
 const lastViews = new Map<string, string>()
 const questOrigin = new Map<string, { account?: string; from: string }>()
 let agentsOrigin: { account?: string; from: string } | undefined
-const backOrigin = new Map<string, string>()
+const backOrigin = new Map<string, { account?: string; from: string }>()
 
 const AddWorkspace = later(async () => (await import("./add.tsx")).AddWorkspace, "div")
 
@@ -100,6 +100,7 @@ function labelForBack(to: string, quests: readonly Quest[]): string {
   if (segs[2] === "leaders") return "Back to Heroes"
   if (segs[2] === "trophies") return "Back to the Trophy hall"
   if (segs[2] === "history" || segs[2] === "tavern") return "Back to History"
+  if (segs[0] === "w" && segs[2] === "setup") return "Back to Settings"
   if (segs[0] === "w") return "Back to the God"
   return "Back"
 }
@@ -123,16 +124,23 @@ function questBackFromOrigin(
   return undefined
 }
 
+function routeBackFromOrigin(
+  saved: { account?: string; from: string } | undefined,
+  opts: { account?: string; guest: boolean; member: boolean; scopedInbox: boolean; projects: readonly Project[]; skipName?: RouteName },
+): string | undefined {
+  if (!saved || saved.account !== opts.account) return undefined
+  const origin = parseRoute(saved.from)
+  if (!origin.matched || (opts.skipName && origin.name === opts.skipName)) return undefined
+  if (!canSee(origin.name, opts.guest, opts.member, opts.scopedInbox)) return undefined
+  if (origin.at === "w" && !opts.projects.some(p => p.id === origin.id)) return undefined
+  return origin.at === "home" ? "" : saved.from
+}
+
 function agentsBackFromOrigin(
   saved: { account?: string; from: string } | undefined,
   opts: { account?: string; guest: boolean; member: boolean; scopedInbox: boolean; projects: readonly Project[] },
 ): string | undefined {
-  if (!saved || saved.account !== opts.account) return undefined
-  const origin = parseRoute(saved.from)
-  if (!origin.matched || origin.name === "agents-overview") return undefined
-  if (!canSee(origin.name, opts.guest, opts.member, opts.scopedInbox)) return undefined
-  if (origin.at === "w" && !opts.projects.some(p => p.id === origin.id)) return undefined
-  return origin.at === "home" ? "" : saved.from
+  return routeBackFromOrigin(saved, { ...opts, skipName: "agents-overview" })
 }
 
 const ContextMenu = quiet(async () => (await import("./game/context-menu.tsx")).ContextMenu)
@@ -162,6 +170,8 @@ type PageContext = {
   agentsBackLabel: string
   godBackTo: string
   godBackLabel: string
+  historyBackTo: string
+  historyBackLabel: string
 }
 
 const renderChatOrEmpty = ({ projects, route, guest, project, view }: PageContext): ReactNode =>
@@ -209,7 +219,7 @@ const pageRenderers: Record<RouteName, (ctx: PageContext) => ReactNode> = {
   "workspace-todo": renderChatOrEmpty,
   "workspace-leaders": renderChatOrEmpty,
   "workspace-trophies": renderChatOrEmpty,
-  "workspace-history": ({ project, route }) => <main><HistoryRoute key={project!.id} project={project!} noteTarget={route.quest || undefined} /></main>,
+  "workspace-history": ({ project, route, historyBackTo, historyBackLabel }) => <main><HistoryRoute key={project!.id} project={project!} noteTarget={route.quest || undefined} backTo={historyBackTo} backLabel={historyBackLabel} /></main>,
   "workspace-quest": ({ route, project, backTo, backLabel, backShort }) =>
     <QuestPage key={route.quest} project={project} questId={route.quest} target={route.target} backTo={backTo} backLabel={backLabel} backShort={backShort} />,
   "workspace-agent": renderAgent,
@@ -307,6 +317,7 @@ function App() {
   })
   const prevRawRef = useRef<string | undefined>(undefined)
   const questKey = questOpen && route.id && route.quest ? `${route.id}:${route.quest}` : ""
+  const historyRouteOpen = seen && activeRoute === "workspace-history"
   if (seen) {
     if (prevRawRef.current === undefined) {
       prevRawRef.current = rawHash
@@ -316,7 +327,15 @@ function App() {
       if ((agentOpen || godRouteOpen) && fromRaw && fromRaw !== rawHash) {
         const fromPlace = parsePlace(fromRaw)
         if (fromPlace?.kind !== "agent" && fromPlace?.kind !== "god") {
-          backOrigin.set(rawHash, fromRaw)
+          backOrigin.set(rawHash, { account: me?.id, from: fromRaw })
+        }
+      }
+      if (route.name === "workspace-history" && canSee("workspace-history", guest, member, scopedInbox) && route.id && fromRaw !== rawHash) {
+        const fromRoute = parseRoute(fromRaw)
+        const sameProjectHistory = fromRoute.name === "workspace-history" && fromRoute.id === route.id
+        const fromQuest = fromRoute.at === "w" && fromRoute.view === "quest"
+        if (!sameProjectHistory && !fromQuest) {
+          backOrigin.set(`history:${route.id}`, { account: me?.id, from: fromRaw })
         }
       }
       if (route.name === "agents-overview" && canSee("agents-overview", guest, member, scopedInbox)) {
@@ -352,23 +371,30 @@ function App() {
   const effectiveBackLabel = questOriginBack?.backLabel ?? backLabel
   const effectiveBackShort = questOriginBack?.backShort ?? backShort
 
+  const originOpts = { account: me?.id, guest, member, scopedInbox, projects }
   const agentsRouteOpen = seen && activeRoute === "agents-overview"
   if (agentsOrigin && agentsOrigin.account !== me?.id) agentsOrigin = undefined
   const agentsBackTo = agentsRouteOpen
-    ? (agentsBackFromOrigin(agentsOrigin, { account: me?.id, guest, member, scopedInbox, projects }) ?? "")
+    ? (agentsBackFromOrigin(agentsOrigin, originOpts) ?? "")
     : ""
   const agentsBackLabel = useLiveStore(s => agentsRouteOpen ? labelForBack(agentsBackTo, s.quest) : "Back to All Gods")
 
   const agentDefaultBack = place?.kind === "agent"
     ? agentsHref(place.scope, place.questId).slice(1)
     : backTo
-  const agentBackTo = agentOpen ? (backOrigin.get(rawHash) ?? agentDefaultBack) : backTo
+  const agentBackTo = agentOpen ? (routeBackFromOrigin(backOrigin.get(rawHash), originOpts) ?? agentDefaultBack) : backTo
   const agentBackLabel = useLiveStore(s => agentOpen ? labelForBack(agentBackTo, s.quest) : "Back")
 
   const godProject = godRouteOpen ? projects.find(p => p.id === route.id) : undefined
   const godDefaultBack = godProject ? `w/${godProject.id}/chat` : ""
-  const godBackTo = godRouteOpen ? (backOrigin.get(rawHash) ?? godDefaultBack) : backTo
+  const godBackTo = godRouteOpen ? (routeBackFromOrigin(backOrigin.get(rawHash), originOpts) ?? godDefaultBack) : backTo
   const godBackLabel = useLiveStore(s => godRouteOpen ? labelForBack(godBackTo, s.quest) : "Back")
+
+  const historyDefaultBack = project ? `w/${project.id}/chat` : ""
+  const historyBackTo = historyRouteOpen && project
+    ? (routeBackFromOrigin(backOrigin.get(`history:${project.id}`), { ...originOpts, skipName: "workspace-history" }) ?? historyDefaultBack)
+    : historyDefaultBack
+  const historyBackLabel = useLiveStore(s => historyRouteOpen ? labelForBack(historyBackTo, s.quest) : "Back to the God")
 
   const workspaceTabs = !guest && !!project && !waitingNew
   const wide = useWideWorkspace()
@@ -448,6 +474,7 @@ function App() {
         } else if (agentOpen) go(agentBackTo)
         else if (godRouteOpen) go(godBackTo)
         else if (agentsRouteOpen) go(agentsBackTo)
+        else if (historyRouteOpen) go(historyBackTo)
         else if (questOpen && place && (place.kind === "agents" || place.kind === "changes" || place.kind === "proof")) {
           go(questHref(place.scope, place.questId).slice(1))
         } else if (questOpen && route.id && route.quest && (route.target === "chat" || route.target?.startsWith("chat/"))) {
@@ -461,7 +488,7 @@ function App() {
     }
     addEventListener("keydown", keys)
     return () => removeEventListener("keydown", keys)
-  }, [route, waitingNew, missing, gone, questOpen, agentOpen, godRouteOpen, agentsRouteOpen, place, effectiveBackTo, agentBackTo, godBackTo, agentsBackTo])
+  }, [route, waitingNew, missing, gone, questOpen, agentOpen, godRouteOpen, agentsRouteOpen, historyRouteOpen, place, effectiveBackTo, agentBackTo, godBackTo, agentsBackTo, historyBackTo])
 
   useEffect(() => {
     if (seen) return loadRest([chatPage, boardPage, QuestPage, InboxPage,
@@ -475,7 +502,7 @@ function App() {
     : missing ? <main className="center"><NotFound kind="workspace" onSearch={openSearch} /></main>
     : gone ? <main className="center"><NotFound onSearch={openSearch} /></main>
     : redirectingNoteToQuest ? null
-    : pageRenderers[activeRoute]({ projects, route: viewRoute, guest, owner, project, id, page, view, backTo: effectiveBackTo, backLabel: effectiveBackLabel, backShort: effectiveBackShort, place, agentBackTo, agentBackLabel, agentsBackTo, agentsBackLabel, godBackTo, godBackLabel })
+    : pageRenderers[activeRoute]({ projects, route: viewRoute, guest, owner, project, id, page, view, backTo: effectiveBackTo, backLabel: effectiveBackLabel, backShort: effectiveBackShort, place, agentBackTo, agentBackLabel, agentsBackTo, agentsBackLabel, godBackTo, godBackLabel, historyBackTo, historyBackLabel })
 
   return <>
   <NoticesHost />
@@ -642,7 +669,7 @@ function GodTurnRoute({ projectId, startedRaw, backTo, backLabel }: {
   </main>
 }
 
-function HistoryRoute({ project, noteTarget }: { project: Project; noteTarget?: string }) {
+function HistoryRoute({ project, noteTarget, backTo, backLabel }: { project: Project; noteTarget?: string; backTo: string; backLabel: string }) {
   const { quests, notes, leaders, users, me } = useLiveSlice(s => ({
     quests: s.quest,
     notes: s.tavern,
@@ -668,7 +695,8 @@ function HistoryRoute({ project, noteTarget }: { project: Project; noteTarget?: 
     jumpSeq={jumpSeq}
     now={now}
     picture={<Tile kind="workspace" id={project.id} size={36} />}
-    onBack={() => go(`w/${project.id}`)}
+    onBack={() => go(backTo)}
+    backLabel={backLabel}
     questHref={q => `#${questPath(q as Parameters<typeof questPath>[0])}`}
     guest={guest}
   />

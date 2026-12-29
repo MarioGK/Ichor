@@ -120,6 +120,7 @@ export function escapeTarget(route: Route, questOpen: boolean, backTo: string, n
   if (questOpen) return backTo
   if (!route.matched) return ""
   if (route.at === "folder") return route.id ? "folder" : ""
+  if (route.name === "settings-effects") return "settings/look"
   if (route.view === "setup" && route.quest) return `w/${encodeURIComponent(route.id)}/setup`
   if (route.at === "settings" && route.id) return "settings"
   if (route.at === "w" && (route.view !== "chat" || route.quest)) return `w/${encodeURIComponent(route.id)}/chat`

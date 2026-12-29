@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { QuotaFrame, quotaOrigin, type QuotaOrigin } from "../../quota-frame.tsx"
 import type { LeftOf, MemberQuota, OwnerLine, OwnerQuota } from "../../quota-member.ts"
 import { holds, onQuota, useOwner } from "../live.ts"
-import { clock, go, short, useNow } from "../ui.tsx"
+import { clock, go, Icon, short, useNow } from "../ui.tsx"
 import { Button, Meter, Skeleton } from "./kit.tsx"
 import quotaCss from "./quota.css" with { type: "text" }
 
@@ -20,7 +20,7 @@ const wrongOf = async (r: Response) => (await r.json().catch(() => ({})) as { wr
 
 function Head({ children }: { children?: ReactNode }) {
   return <header className="qf-head">
-    <Button kind="quiet" size="sm" className="qf-menu" onClick={() => go("menu")}>Menu</Button>
+    <Button kind="quiet" size="sm" className="qf-menu" aria-label="Back to the menu" icon={<Icon name="back" size={16} />} onClick={() => go("menu")}>Menu</Button>
     <h1>Quota</h1>
     {children}
   </header>
@@ -113,6 +113,8 @@ type Attempt = { id: number; deadline: number; controller: AbortController; time
 function useReading<T>(accept: (data: T, attempt: Attempt) => Result | undefined) {
   const active = useRef<Attempt | null>(null), sequence = useRef(0)
   const [state, setState] = useState<"wait" | Result>("wait")
+  const stateRef = useRef(state)
+  stateRef.current = state
   function clearAttempt() {
     const attempt = active.current
     if (!attempt) return
@@ -126,10 +128,12 @@ function useReading<T>(accept: (data: T, attempt: Attempt) => Result | undefined
     if (performance.now() >= active.current.deadline) result = "slow"
     if (result === "slow" || result === "ichor") cancel()
     else clearAttempt()
+    stateRef.current = result
     setState(result)
   }
   function read() {
     cancel()
+    stateRef.current = "wait"
     setState("wait")
     const id = ++sequence.current, controller = new AbortController()
     const deadline = performance.now() + DEADLINE_MS
@@ -146,7 +150,17 @@ function useReading<T>(accept: (data: T, attempt: Attempt) => Result | undefined
       if (result) finish(id, result)
     }).catch(() => finish(id, "ichor"))
   }
-  useEffect(() => { read(); return cancel }, [])
+  useEffect(() => {
+    read()
+    const onOnline = () => {
+      if (stateRef.current !== "wait" && stateRef.current !== "here") read()
+    }
+    addEventListener("online", onOnline)
+    return () => {
+      removeEventListener("online", onOnline)
+      cancel()
+    }
+  }, [])
   return { active, state, read, finish, cancel }
 }
 

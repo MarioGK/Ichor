@@ -1523,6 +1523,7 @@ export type HistoryPageProps = {
   onSendNote?: (text: string) => boolean
   now?: number
   onBack?: () => void
+  backLabel?: string
   questHref?: (q: { id: string; project: string; n: number }) => string
   picture?: ReactNode
   guest?: boolean
@@ -1541,6 +1542,7 @@ export function HistoryPage({
   onSendNote,
   now,
   onBack,
+  backLabel = "Back to the God",
   questHref,
   picture,
   guest,
@@ -1570,14 +1572,15 @@ export function HistoryPage({
     <>
       <header className="bar-top">
         <Button
+          kind="quiet"
           size="sm"
           className="hist-back"
-          aria-label="Back to the God"
-          title="Back to the God"
+          aria-label={backLabel}
+          title={backLabel}
           icon={<Glyph name="back" size={16} />}
           onClick={onBack}
         >
-          {null}
+          Back
         </Button>
         {picture}
         <div className="who">
