@@ -14,12 +14,15 @@ const mirror = `${root}/repo.git`, depsRoot = `${root}/deps`, cacheDir = `${root
 const againMs = 600_000, soonMs = Number(process.env.ICHOR_FOLLOW_SOON_MS ?? 60_000)
 /** Minimum run time before the next version restarts Ichor (0 = deploy immediately). */
 const gapMs = Number(process.env.ICHOR_FOLLOW_GAP_MS ?? 0)
-const commitLike = /^[0-9a-f]{40,64}$/, me = import.meta.path
+const commitLike = /^[0-9a-f]{40,64}$/
+// The directory that launched this follower ages out of the retained releases.
+// Compare with what actually started, even after cleanup has removed that file.
+const runningSource = readFileSync(import.meta.path, "utf8")
 await $`mkdir -p ${root}`
 const say = (text: string) => console.log(`${new Date().toISOString()} ${text}`)
 const current = () => { try { return readlinkSync(`${root}/current`) } catch { return "" } }
 function use(commit: string) { rmSync(`${root}/next`, { force: true }); symlinkSync(commit, `${root}/next`); renameSync(`${root}/next`, `${root}/current`) }
-const same = (a: string, b: string) => { try { return readFileSync(a, "utf8") === readFileSync(b, "utf8") } catch { return false } }
+const sameFollower = (path: string) => { try { return readFileSync(path, "utf8") === runningSource } catch { return false } }
 const lockHash = (dir: string) => { try { return new Bun.CryptoHasher("sha256").update(readFileSync(`${dir}/bun.lock`)).digest("hex") } catch { return "" } }
 function pruneDeps(keep: Set<string>) {
   if (!existsSync(depsRoot)) return
@@ -244,7 +247,7 @@ const bad = new Map<string, number>()
 let handover = false, nextHandover = 0
 async function handOver() {
   nextHandover = Date.now() + OFTEN_MS
-  handover = !!process.env.ICHOR_RELEASES && !same(me, `${root}/${current()}/deploy/follow.ts`)
+  handover = !!process.env.ICHOR_RELEASES && !sameFollower(`${root}/${current()}/deploy/follow.ts`)
   if (handover && await leaves("The new follower")) { await stop(); process.exit(0) }
 }
 /** A version that does not start is written down for the Ichor that runs on: after the second time it takes the change back. */

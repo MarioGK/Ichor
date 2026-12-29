@@ -43,7 +43,7 @@ log("start")
 type Writes = { pending?: number; privately?: number; oldestMs?: number; failing?: boolean }
 type Line = { what: "start" | "saved" | "lost" | "crash"; pid: number; version: string }
 
-async function world(kind: "asked" | "before", more: Record<string, string> = {}) {
+async function world(kind: "asked" | "before", more: Record<string, string> = {}, fromRelease = false) {
   const t = mkdtempSync(join(tmpdir(), "ichor-follow-storage-")), repo = join(t, "repo"), root = join(t, "releases"), port = freePort(), file = join(t, "log")
   const path = `${dirname(process.execPath)}:${process.env.PATH}`, git = async (...a: string[]) => (await $`git ${a}`.cwd(repo).quiet().text()).trim()
   let n = 0, said = ""
@@ -58,7 +58,12 @@ async function world(kind: "asked" | "before", more: Record<string, string> = {}
   await $`${process.execPath} install`.cwd(repo).env({ PATH: path, HOME: t }).quiet()
   writeFileSync(file, "")
   const first = await release()
-  const p = Bun.spawn([process.execPath, join(source, "deploy/follow.ts")], { stdin: "ignore", stdout: "pipe", stderr: "inherit",
+  const launch = join(root, "a".repeat(64), "deploy/follow.ts")
+  if (fromRelease) {
+    mkdirSync(dirname(launch), { recursive: true })
+    writeFileSync(launch, readFileSync(join(source, "deploy/follow.ts")))
+  }
+  const p = Bun.spawn([process.execPath, fromRelease ? launch : join(source, "deploy/follow.ts")], { stdin: "ignore", stdout: "pipe", stderr: "inherit",
     env: { PATH: path, HOME: t, ICHOR_REPO: `file://${repo}`, ICHOR_RELEASES: root, ICHOR_PORT: `${port}`, ICHOR_FOLLOW_SOON_MS: "300", TINY_LOG: file, ...more } })
   void (async () => { for await (const c of p.stdout as unknown as AsyncIterable<Uint8Array>) said += new TextDecoder().decode(c) })()
   const url = `http://127.0.0.1:${port}`
@@ -68,7 +73,7 @@ async function world(kind: "asked" | "before", more: Record<string, string> = {}
   const answers = (c: string, what: string) => until(async () => (await look())?.version === c && current() === c, what)
   await answers(first, "The first version is not live.")
   return {
-    first, repo, root, url, file, p, look, current, until, answers, release, commit,
+    first, repo, root, url, file, launch, p, look, current, until, answers, release, commit,
     said: () => said,
     lines: () => readFileSync(file, "utf8").split("\n").filter(Boolean).map(l => JSON.parse(l) as Line),
     pid: async () => (await look())!.pid,
@@ -194,6 +199,24 @@ const cases: Record<string, () => Promise<void>> = {
       const third = await w.release()
       await w.answers(third, "A child that stops replying after acceptance blocked its repair.")
       assert.match(w.said(), /stopped answering during shutdown/)
+      assert.deepEqual(lost(w), [])
+    } finally { await w.close() }
+  },
+  async "pruning the original release leaves an unchanged follower and the new application running"() {
+    const w = await world("asked", {}, true)
+    try {
+      // The running follower comes from an older release. Force it out of the
+      // four retained folders, exactly as the fifth production update does.
+      for (let i = 0; i < 3; i++) await w.answers(await w.release(), "The next application did not start.")
+      const last = await w.release()
+      await w.until(() => w.current() === last && !existsSync(w.launch), "The original follower was not pruned.")
+      const app = w.lines().filter(l => l.what === "start").at(-1)!
+      writeFileSync(join(w.repo, "deploy/tests/quiet.ts"), "export {}\n")
+      const quiet = await w.commit()
+      await w.until(() => w.p.exitCode !== null || w.current() === quiet, "No answer after pruning.")
+      assert.equal(w.p.exitCode, null, "Pruning identical follower code forced a second restart")
+      assert.equal(await w.pid(), app.pid)
+      assert.equal(w.lines().filter(l => l.what === "start").length, 5)
       assert.deepEqual(lost(w), [])
     } finally { await w.close() }
   },
