@@ -143,7 +143,8 @@ echo "PASS $name: 12 checks passed."`)
   const logOf = async (r: any) => { const m = r.out && await read(r.out); return m ? new TextDecoder().decode(m.bytes) : "" }
   const started = fresh(q3).events!.find(e => e.what === "step" && e.step === "test" && e.server === own1.id)!.at
   const validOwn = { quest: q3.id, round: q3.round, started, ssh: null }
-  let persisted: any = undefined
+  let persisted: Kept["sharedProgress"]
+  const receipts = () => persisted
   const res = await sharedProgress(units, { head: q3.commit!, tree, main: base }, logOf, {
     previous: saved,
     origin: () => undefined,
@@ -153,7 +154,7 @@ echo "PASS $name: 12 checks passed."`)
   assert(!("wait" in res))
   assert.equal(res.sourceFailure?.previous(), undefined, "other-worker failure must not become reusable prior")
   assert.equal(res.proofs.length, 0, "other-worker failure must not become reusable proof")
-  assert.equal(persisted, undefined, "valid other-worker failure must not be erased")
+  assert.equal(receipts(), undefined, "valid other-worker failure must not be erased")
 
   // A sibling completing without a new candidate run must keep the preserved failure.
   const beforeUnit = units[1]!
@@ -163,12 +164,12 @@ echo "PASS $name: 12 checks passed."`)
     last: `Bryta checks ${beforeUnit.digest}: ${beforeUnit.parts.map(() => "1").join(" ")}`,
   }
   res.onUpdate([{ id: "shared-0", what: units[0]!.what, state: "runs" }, { id: "shared-1", what: beforeUnit.what, state: "runs", before: validBefore }])
-  assert.equal(persisted?.filter((r: any) => r.index === 0 && r.run.out === saved[0]!.run.out).length, 1, "sibling update must keep preserved failure")
-  assert.equal(persisted?.filter((r: any) => r.index === 1 && r.run.out === "before-out").length, 1, "sibling update must save completed before run")
+  assert.equal(receipts()?.filter(r => r.index === 0 && r.run.out === saved[0]!.run.out).length, 1, "sibling update must keep preserved failure")
+  assert.equal(receipts()?.filter(r => r.index === 1 && r.run.out === "before-out").length, 1, "sibling update must save completed before run")
 
   // A new candidate run replacing index 0 must drop the preserved failure.
   res.onUpdate([{ id: "shared-0", what: units[0]!.what, state: "runs", now: { ...saved[0]!.run, out: "new-now-out", cache: "fresh", reused: false } }])
-  assert.equal(persisted?.filter((r: any) => r.index === 0).length, 0, "new candidate run must drop preserved failure")
+  assert.equal(receipts()?.filter(r => r.index === 0).length, 0, "new candidate run must drop preserved failure")
 
   let dropped: any = "unchanged"
   await sharedProgress(units, { head: q3.commit!, tree, main: base }, logOf, {
