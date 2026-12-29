@@ -1,5 +1,6 @@
 import { Fragment, memo, useRef, useState } from "react"
 import type { PlanDraft, PlanReply, PlanTurn } from "../../plan-draft.ts"
+import { planQuestions } from "../../plan-questions.ts"
 import type { Project } from "../../types.ts"
 import { FileAttachment } from "../filecard.tsx"
 import { useLiveStore, useQuests } from "../live.ts"
@@ -139,7 +140,7 @@ export function ProjectPicker({ projects, selected, disabled, toggle }: {
   </div>
 }
 
-function Sources({ reply }: { reply: PlanReply }) {
+export function Sources({ reply }: { reply: PlanReply }) {
   if (!reply.sources?.length) return null
   return <details>
     <summary className="fold-sum"><Icon name="down" size={14} />Sources ({reply.sources.length})</summary>
@@ -331,6 +332,28 @@ function TurnFile({ id }: { id: string }) {
   return <FileAttachment id={id} media={media} />
 }
 
+type GroupedAnswerEntry = { selected: string[]; text: string }
+
+function parseGroupedAnswer(text: string, expectedCount: number): GroupedAnswerEntry[] | undefined {
+  const trimmed = text.trim()
+  if (expectedCount < 2 || !trimmed.startsWith("[") || !trimmed.endsWith("]")) return
+  let parsed: unknown
+  try { parsed = JSON.parse(trimmed) } catch { return }
+  if (!Array.isArray(parsed) || parsed.length !== expectedCount) return
+  const result: GroupedAnswerEntry[] = []
+  for (const item of parsed) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return
+    const rec = item as Record<string, unknown>
+    const selected = Array.isArray(rec.selected) && rec.selected.every(s => typeof s === "string")
+      ? rec.selected
+      : rec.selected === undefined ? [] : undefined
+    const itemText = typeof rec.text === "string" ? rec.text : rec.text === undefined ? "" : undefined
+    if (selected === undefined || itemText === undefined) return
+    result.push({ selected, text: itemText })
+  }
+  return result
+}
+
 export const AnswerHistory = memo(function AnswerHistory({ turns, updated, projects, comparison, started, revise, being, grand }: {
   turns: PlanTurn[]
   updated: number
@@ -357,24 +380,67 @@ export const AnswerHistory = memo(function AnswerHistory({ turns, updated, proje
               : undefined
         : undefined
       const current = i === turns.length - 1
+      const prevQuestions = i > 0 ? planQuestions(turns[i - 1]?.reply) : []
+      const groupedAnswer = prevQuestions.length > 1 ? parseGroupedAnswer(turn.text, prevQuestions.length) : undefined
+      const replyQuestions = planQuestions(turn.reply)
+      const isGroupedReply = replyQuestions.length > 1
+      const nextGroupedAnswer = isGroupedReply && turns[i + 1]
+        ? parseGroupedAnswer(turns[i + 1]!.text, replyQuestions.length)
+        : undefined
       return <Fragment key={i}>
         <div className="brain-message" data-from="me">
           <b className="gk-sr">You</b>
-          {turn.text && <p>{turn.text}</p>}
+          {groupedAnswer ? (
+            <dl className="brain-group-answers">
+              {prevQuestions.map((q, qi) => {
+                const entry = groupedAnswer[qi]
+                const hasSelected = !!entry?.selected.length
+                const hasText = !!entry?.text.trim()
+                return <div key={qi} className="brain-group-answer">
+                  <dt><span className="brain-group-num">{qi + 1}.</span> <QuestionContent text={q.question} /></dt>
+                  <dd>
+                    {hasSelected && <span>{entry!.selected.join(", ")}</span>}
+                    {hasSelected && hasText && <span aria-hidden="true"> · </span>}
+                    {hasText && <span>{entry!.text.trim()}</span>}
+                    {!hasSelected && !hasText && <small>No answer</small>}
+                  </dd>
+                </div>
+              })}
+            </dl>
+          ) : turn.text && <p>{turn.text}</p>}
           {turn.media?.map(id => <TurnFile key={id} id={id} />)}
         </div>
         {turn.reply && (!current || (full && structured)) && <div className="brain-message" data-from="god">
           <PlanAuthor being={being} grand={grand} />
-          {(!current || started) && (full || !turn.reply.question) &&
+          {(!current || started) && (full || !replyQuestions.length) &&
             <div className="brain-text"><QuestionContent text={turn.reply.text} /></div>}
-          {turn.reply.question && <strong><QuestionContent text={turn.reply.question} /></strong>}
-          {full && turn.reply.tradeoff && <div className="brain-text"><QuestionContent text={turn.reply.tradeoff} /></div>}
+          {isGroupedReply ? (
+            <ol className="brain-history-questions">
+              {replyQuestions.map((q, qi) => <li key={qi} className="brain-history-question">
+                <strong><QuestionContent text={q.question} /></strong>
+                {full && q.tradeoff && <div className="brain-text"><QuestionContent text={q.tradeoff} /></div>}
+              </li>)}
+            </ol>
+          ) : (
+            <>
+              {turn.reply.question && <strong><QuestionContent text={turn.reply.question} /></strong>}
+              {full && turn.reply.tradeoff && <div className="brain-text"><QuestionContent text={turn.reply.tradeoff} /></div>}
+            </>
+          )}
           {full && structured && <HistoricalReview reply={turn.reply} turnIndex={i} ordinal={ordinal} projects={projects} label={label} />}
           {full && <Sources reply={turn.reply} />}
-          {full && revise && turn.reply.choices?.filter(c => c.label !== turns[i + 1]?.text).map(c =>
-            <Button key={c.label} full className="brain-row" onClick={() => revise(
-              "For “" + turn.reply!.question + "” please compare my current plan with “" + c.label + "”. Keep the other decisions."
-            )}><strong>Compare with {c.label}</strong><small>{c.detail}</small></Button>)}
+          {full && revise && (isGroupedReply
+            ? replyQuestions.map((q, qi) => {
+                const picked = nextGroupedAnswer?.[qi]?.selected
+                return q.choices?.filter(c => picked ? !picked.includes(c.label) : c.label !== turns[i + 1]?.text).map(c =>
+                  <Button key={`${qi}:${c.label}`} full className="brain-row" onClick={() => revise(
+                    "For “" + q.question + "” please compare my current plan with “" + c.label + "”. Keep the other decisions."
+                  )}><strong>{qi + 1}. Compare with {c.label}</strong><small>{c.detail}</small></Button>)
+              })
+            : turn.reply.choices?.filter(c => c.label !== turns[i + 1]?.text).map(c =>
+              <Button key={c.label} full className="brain-row" onClick={() => revise(
+                "For “" + turn.reply!.question + "” please compare my current plan with “" + c.label + "”. Keep the other decisions."
+              )}><strong>Compare with {c.label}</strong><small>{c.detail}</small></Button>))}
         </div>}
       </Fragment>
     })}

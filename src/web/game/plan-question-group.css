@@ -1,0 +1,222 @@
+/* Scoped dark-only styles for grouped planning decisions.
+ * Keeps every question readable, editable, and reachable at 360, 390, and 1440 px
+ * including with touch and an open mobile keyboard. */
+
+.pqg {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.pqg-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  color: var(--dim);
+  font-size: var(--size-2);
+}
+
+.pqg-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.pqg-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  background: var(--plate-2);
+  border: 1px solid var(--seam-2);
+  border-left: 3px solid var(--seam-2);
+  border-radius: var(--round);
+  overflow-wrap: anywhere;
+  scroll-margin-block: var(--space-4) 96px;
+}
+
+.pqg-item[data-answered="true"] {
+  border-left-color: var(--done-border);
+}
+
+.pqg-item:focus-within {
+  border-color: var(--blood-bright);
+}
+
+.pqg-item[aria-disabled="true"] {
+  opacity: 0.78;
+}
+
+.pqg-legend {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  width: 100%;
+  padding: 0;
+  margin-bottom: var(--space-1);
+  font-size: var(--size-4);
+  font-weight: 680;
+  line-height: 1.28;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.pqg-num {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding-inline: var(--space-1);
+  font: 700 var(--size-2)/1 var(--pixel);
+  color: var(--text);
+  background: var(--ground);
+  border: 1px solid var(--seam-2);
+  border-radius: var(--round);
+}
+
+.pqg-item[data-answered="true"] .pqg-num {
+  color: var(--done-ink);
+  border-color: var(--done-border);
+  background: var(--done-soft);
+}
+
+.pqg-question {
+  min-width: 0;
+  flex: 1;
+}
+
+.pqg-question :is(p, ul, ol) {
+  color: inherit;
+  margin: 0;
+}
+
+.pqg-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.pqg-editor .dictation {
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+
+.pqg-input-row {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-half);
+  background: var(--ground);
+  border: 1px solid var(--seam-2);
+  border-radius: var(--round);
+}
+
+.pqg-input-row:focus-within {
+  border-color: var(--blood-bright);
+}
+
+.pqg-input-row .gk-field {
+  flex: 1;
+  min-width: 0;
+  gap: var(--space-half);
+}
+
+.pqg-input-row .gk-field > label {
+  font-size: var(--size-2);
+  color: var(--dim);
+  font-weight: 560;
+  padding-inline: var(--space-1);
+}
+
+.pqg-input-row textarea {
+  width: 100%;
+  min-height: var(--tap);
+  max-height: max(120px, calc(var(--gk-vv-h, 100dvh) * 0.28));
+  padding: var(--space-1);
+  border: 0;
+  background: none;
+  outline: 0;
+  resize: none;
+  color: var(--text);
+  font-size: max(16px, var(--size-4));
+  line-height: 1.4;
+  box-sizing: border-box;
+  scroll-margin-block: var(--space-4) 96px;
+}
+
+.pqg-input-row :is(.voice-btn, .icon-button) {
+  flex: none;
+  min-width: var(--tap);
+  min-height: var(--tap);
+  padding: 0;
+}
+
+.pqg-current {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  padding: var(--space-2);
+  background: var(--ground);
+  border: 1px solid var(--seam);
+  border-left: 2px solid var(--done-border);
+  border-radius: var(--round);
+  min-width: 0;
+}
+
+.pqg-current-values {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  font-size: var(--size-3);
+  color: var(--text);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.pqg-current-values small {
+  color: var(--dim);
+  font-size: var(--size-2);
+  margin-right: var(--space-1);
+}
+
+.pqg-current-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.pqg-current-actions .gk-btn {
+  min-height: var(--tap);
+}
+
+.pqg-item .gask-suggestion {
+  margin-top: 0;
+}
+
+.pqg-item .gask-actions .gk-btn {
+  min-height: var(--tap);
+}
+
+@media (max-width: 540px) {
+  .pqg-item {
+    padding-inline: var(--space-2);
+  }
+  .pqg-item .gask-hint {
+    display: none;
+  }
+}

@@ -407,3 +407,34 @@
 }
 .brain-history-brief-head div { min-width: 0 }
 .brain-history-brief-head strong, .brain-history-brief-head small { display: block }
+.brain-group-answers {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  min-width: 0;
+}
+.brain-group-answer {
+  display: grid;
+  gap: var(--space-half);
+  padding-top: var(--space-1);
+  border-top: 1px solid var(--seam);
+  min-width: 0;
+}
+.brain-group-answer:first-child { border-top: 0; padding-top: 0 }
+.brain-group-answer dt { font-size: var(--size-2); color: var(--dim); overflow-wrap: anywhere }
+.brain-group-answer dd {
+  margin: 0;
+  font-size: var(--size-3);
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.brain-group-num { font-weight: 700; color: var(--text-2) }
+.brain-history-questions {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding-left: var(--space-4);
+  min-width: 0;
+}
+.brain-history-question { display: grid; gap: var(--space-1); min-width: 0 }
