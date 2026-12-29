@@ -1,5 +1,4 @@
 import { looksSecret } from "../secret.ts"
-import { addressOf } from "../setting-metadata.ts"
 import { authorized, reader } from "./access.ts"
 import { rank } from "./rank.ts"
 import { registry } from "./registry.ts"
@@ -9,11 +8,10 @@ export { authorized, context } from "./access.ts"
 
 function describe(c: Context, e: Entry, target?: string) {
   const { id, title, description, scope, risk, reversibility, choices, consequences, policyEligible } = e
-  const setting = e.sources.find(s => s.kind === "setting")
   const project = encodeURIComponent(c.project?.id ?? "")
   const quest = encodeURIComponent(c.quest?.id ?? (scope === "quest" ? target : undefined) ?? "")
-  const link = setting ? "#" + addressOf(setting.place, c.project?.id, setting.tab, setting.item)
-    : e.link.replaceAll("{project}", project).replaceAll(":workspace", project)
+  // The registered destination also covers server settings that no longer have a browser tab.
+  const link = e.link.replaceAll("{project}", project).replaceAll(":workspace", project)
       .replaceAll("{quest}", quest).replaceAll(":quest", quest)
   const appliesTo = scope === "workspace" ? c.project?.id : scope === "quest" ? c.quest?.id ?? target
     : scope === "server" ? target ?? "visible servers" : scope

@@ -56,6 +56,7 @@ import { hearQuota, quotas } from "./quota-live.ts"
 import { resolveQuest } from "./quest-ref.ts"
 import { act, byHand, drainEngine, engine, haltEngine } from "./quests.ts"
 import { drainRelay, MOST as RELAY_MOST, relay } from "./relay.ts"
+import { hiddenDoc, inTrash, shownProjects } from "./project-trash.ts"
 import { partyOrderApi } from "./party-order-api.ts"
 import { PartyInputError } from "./party-input.ts"
 import { etaSeen } from "./eta-seen.ts"
@@ -148,9 +149,11 @@ const orders = await allOrders()
 // --- The API for agents and the CLI, with the key as bearer ---
 
 const OWNER: Me = { id: "owner", owner: true, session: "" }
-const byName = (ref: unknown) => typeof ref === "string"
-  ? get("project", ref) ?? all("project").find(p => p.name === ref && !p.archived) ?? all("project").find(p => p.name === ref)
-  : undefined
+const byName = (ref: unknown) => {
+  if (typeof ref !== "string") return
+  const projects = shownProjects()
+  return projects.find(p => p.id === ref) ?? projects.find(p => p.name === ref && !p.archived) ?? projects.find(p => p.name === ref)
+}
 const withTasks = (q: Quest) => {
   const allTasks = all("task"), tasks = allTasks.filter(t => t.quest === q.id).sort((a, b) => a.n - b.n)
   const proj = get("project", q.project), peers = all("quest").filter(o => o.project === q.project)
@@ -165,8 +168,8 @@ function about(c: Extract<Change, { doc: unknown }>, project: string) {
 }
 /** What the CLI and agents look at: the workspaces, their quests and the servers. */
 const stateOf = (p?: Project) => {
-  const projects = p ? [p] : all("project"), projById = new Map(projects.map(x => [x.id, x]))
-  const rawQuests = all("quest").filter(q => !p || q.project === p.id), allTasks = all("task")
+  const projects = p ? [p] : shownProjects(), projById = new Map(projects.map(x => [x.id, x]))
+  const rawQuests = all("quest").filter(q => p ? q.project === p.id : !inTrash(q.project)), allTasks = all("task")
   const tasksByQuest = new Map<string, Task[]>(), titlesByProj = new Map<string, Map<number, string>>(), questsByProj = new Map<string, Quest[]>()
   for (const t of allTasks) { const l = tasksByQuest.get(t.quest); if (l) l.push(t); else tasksByQuest.set(t.quest, [t]) }
   for (const q of rawQuests) {
@@ -199,6 +202,7 @@ function events(p?: Project) {
       const put = (s: string) => { c.enqueue(s); if ((c.desiredSize ?? 0) < -1_000) { end(); c.close() } }
       const off = listen(change => {
         if (change.kind === "message" && (("doc" in change && change.doc.wake) || ("gone" in change && change.gone.startsWith("wake-")))) return
+        if ("doc" in change && hiddenDoc(change.kind, change.doc)) return
         if (p && "gone" in change && !known.delete(`${change.kind} ${change.gone}`)) return
         if (p && "doc" in change) { if (!about(change, p.id)) return; known.add(`${change.kind} ${change.doc.id}`) }
         const shown = "doc" in change ? { kind: change.kind, doc: forOwnerApi(change.kind, change.doc) } : change
@@ -514,14 +518,14 @@ const server = Bun.serve<Socket>({
     },
     "/api/history": { GET: route(apiRoute((_, p) => {
       const qs = all("quest"), ts = all("task")
-      return Response.json(p ? { project: p, history: history(qs, ts, p.id) } : all("project").map(proj => ({ project: proj, history: history(qs, ts, proj.id) })))
+      return Response.json(p ? { project: p, history: history(qs, ts, p.id) } : shownProjects().map(proj => ({ project: proj, history: history(qs, ts, proj.id) })))
     })) },
     "/api/events": { GET: route(apiRoute(({ r, s }, p) => (s.timeout(r, 0), events(p)))) },
     "/api/eta/seen": apiPost(({ r }, p) => etaSeen(r, r.headers.get("X-Ichor-CLI") === "1" ? "cli" : "api", p?.id)),
     "/api/say": apiPost(async ({ r }) => {
       const x = await body(r), to = byName(x.project) ?? no("There is no such workspace.")
       const mid = opt(x.id, msgId), existing = mid ? get("message", mid) : undefined
-      if (existing) return Response.json(forOwnerApi("message", existing))
+      if (existing) return existing.project === to.id && !existing.wake && !inTrash(existing.project) ? Response.json(forOwnerApi("message", existing)) : missing()
       const words = x.text === undefined ? "" : text(x.text, 20_000).trim()
       const re = shared.resolveReply(OWNER, opt(x.re, replyTarget), to.id)
       const cites = await shared.resolveCites(OWNER, opt(x.cites, citeTargets), to.id)
@@ -533,7 +537,7 @@ const server = Bun.serve<Socket>({
         () => wish(to, { id: mid, text: words, by: "owner", re, cites }),
       )))
     }),
-    "/api/message/:ref": { GET: route(apiRoute<"ref">(({ params }) => { const m = get("message", params.ref); return m && !m.wake ? Response.json(forOwnerApi("message", m)) : missing() })) },
+    "/api/message/:ref": { GET: route(apiRoute<"ref">(({ params }) => { const m = get("message", params.ref); return m && !m.wake && !inTrash(m.project) ? Response.json(forOwnerApi("message", m)) : missing() })) },
     "/api/media/:ref": { GET: route(apiRoute<"ref">(async ({ r, url, params }) => {
       const found = await lookupMediaRoute(undefined, params.ref)
       return found.status === "found" ? serve(found.doc, r.headers.get("range"), url.searchParams.get("download") === "1") : mediaRouteResponse(found)

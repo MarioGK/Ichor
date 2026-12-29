@@ -6,7 +6,8 @@ import { ArtIcon } from "../game/world.tsx"
 import { useLiveSlice, type State } from "../live.ts"
 import { usePush } from "../notify.tsx"
 import { go, Icon, Tile } from "../ui.tsx"
-import { find } from "./find.ts"
+import { findPlaces } from "./find.ts"
+import { redirectLegacySettingsTab } from "./legacy-redirect.ts"
 import { Space } from "./row.tsx"
 import { useKept } from "./save.ts"
 import { addressOf, roleOf, seesTab, type Place, type Seen, type Tab } from "./tab.ts"
@@ -64,10 +65,13 @@ function Group({ w, seen, tab, open, wide }: { w: Whose; seen: Seen; tab?: strin
 }
 
 function Hits({ query, seen, all, here, done }: { query: string; seen: Seen; all: Whose[]; here: Whose; done: () => void }) {
-  const hits = find(tabs, query, { ...seen, p: seen.p ?? all.find(w => w.p)?.p })
-  // A setting that every God has shows for the open one, else once with all of them to choose from.
-  const whose = (place: Place) => here.place === place ? [here] : all.filter(w => w.place === place)
-  const rows = hits.map(h => ({ h, w: whose(h.tab.place) })).filter(x => x.w.length).slice(0, 30)
+  // A setting that every God has shows for the open one, else once with all the Gods where it is really visible.
+  const projects = here.place === "god"
+    ? (here.p ? [here.p] : [])
+    : all.flatMap(w => w.place === "god" && w.p ? [w.p] : [])
+  const rows = findPlaces(tabs, query, seen, projects)
+    .map(({ hit: h, places }) => ({ h, w: places.map((x): Whose => x.p ? { place: x.place, p: x.p } : { place: x.place }) }))
+    .filter(x => x.w.length).slice(0, 30)
   if (!rows.length) return <p className="dim st-none" role="status">Nothing is called “{query.trim()}”. Try another word.</p>
   return <ul className="st-hits" aria-label="Found settings">{rows.map(({ h, w }) => {
     const to = (x: Whose) => `#${addressOf(x.place, spaceOf(x), h.tab.id, h.item?.id)}`
@@ -119,12 +123,17 @@ export function Settings({ place, p, tab, target }: Whose & { tab?: string; targ
   const [query, setQuery] = useState(""), list = useRef<HTMLElement>(null), box = useRef<HTMLDivElement>(null)
   const seen: Seen = { live: live as State, role, p }, here: Whose = { place, p }
   const own = tabs.filter(t => t.place === place && seesTab(t, seen))
-  const chosen = own.find(t => t.id === tab) ?? (wide ? own[0] : undefined)
+  // A tab that is not there and one that is closed to this person say the same. The owner's "add" opens its sheet from the app.
+  const gone = !!tab && !own.some(t => t.id === tab) && !(place === "ichor" && tab === "add" && role === "owner")
+  const chosen = own.find(t => t.id === tab) ?? (wide && !gone ? own[0] : undefined)
   const all: Whose[] = [{ place: "ichor" },
     ...live.project.filter(x => !x.archived || x.id === p?.id).sort(byName).map(x => ({ place: "god" as const, p: x }))]
   const space = spaceOf(here), key = `${place}/${space}/${chosen?.id}`
+  const redirectTo = redirectLegacySettingsTab(place, tab, space, role)
   useTarget(box, key, chosen?.id === tab ? target : undefined)
   useEffect(() => { if (!target) box.current?.scrollTo?.(0, 0) }, [key])
+  useEffect(() => { if (redirectTo) go(redirectTo, true) }, [redirectTo])
+  if (redirectTo) return null
 
   const listed = !wide && !chosen
   const back = !wide && chosen ? addressOf(place, space) : place === "ichor" ? "menu" : `w/${space}`
@@ -136,6 +145,7 @@ export function Settings({ place, p, tab, target }: Whose & { tab?: string; targ
     go(back, true)
   }
   const first = () => list.current?.querySelector<HTMLAnchorElement>(".st-hits a")
+  const notHere = gone && <div className="st-none" role="status"><h2>That setting is not here</h2><p className="dim">Choose another one from the list.</p></div>
   const side = (wide || listed) && <nav className="st-side" ref={list} aria-label="Settings">
     <div className="st-search"><ArtIcon name="search" size={16} /><input type="search" value={query} placeholder="Find a setting" aria-label="Find a setting" enterKeyHint="search" autoComplete="off"
       onChange={e => setQuery(e.target.value)}
@@ -144,6 +154,7 @@ export function Settings({ place, p, tab, target }: Whose & { tab?: string; targ
         else if (e.key === "Enter" || e.key === "ArrowDown") { const a = first(); if (a) { e.preventDefault(); if (e.key === "Enter") a.click(); else a.focus() } }
       }} />{query && <button type="button" className="icon-button" aria-label="Clear" onClick={() => setQuery("")}><Icon name="close" size={14} /></button>}</div>
     <div className="st-side-scroll">
+      {!wide && notHere}
       {query.trim() ? <Hits query={query} seen={seen} all={all} here={here} done={() => setQuery("")} />
         : <div className="st-groups">{(listed ? [here, ...all.filter(w => spaceOf(w) !== space)] : all).map(w => <Group key={spaceOf(w) ?? ""} w={w} seen={seen} tab={chosen?.id} open={spaceOf(w) === space} wide={wide} />)}</div>}
     </div>
@@ -157,6 +168,7 @@ export function Settings({ place, p, tab, target }: Whose & { tab?: string; targ
     </header>
     <div className="st-body">
       {side}
+      {wide && notHere && <div className="page st-main">{notHere}</div>}
       {chosen && View && <div className="page st-main" ref={box} key={key} data-tab={chosen.id}>
         <Space.Provider value={`${place}/${space ?? ""}`}>
           <p className="st-lead">{chosen.what}</p>

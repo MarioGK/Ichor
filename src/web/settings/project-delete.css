@@ -1,0 +1,7 @@
+.pd-body { display: grid; gap: var(--space-3); min-width: 0; overflow-wrap: anywhere }
+.pd-body :is(p, ul) { margin: 0 }
+.pd-body ul { padding-left: var(--space-4) }
+.pd-body input { width: 100%; min-height: 44px; font-size: max(var(--size-4), 1em) }
+.pd-stop { padding: var(--space-3); border: 1px solid var(--seam); border-radius: var(--round); background: var(--ground) }
+.pd-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2) }
+.pd-actions button { min-height: 44px }

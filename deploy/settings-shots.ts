@@ -5,10 +5,23 @@ import { enter, populatePeople, start } from "./settings-kit.ts"
 
 const out = process.argv[2]!, widths = (process.argv[3] ?? "360,390,1440").split(",").map(Number)
 export const PAGES: [name: string, hash: string][] = [
-  ["list", "settings"], ...["you", "notifications", "look", "voice", "teach", "servers", "rent", "github", "folder", "about", "archive"].map(t => [`ichor-${t}`, `settings/${t}`] as [string, string]),
-  ["god", "w/harbor/setup"], ...["general", "people", "live", "models", "teach", "servers", "rent", "memory", "routines", "archive"].map(t => [`god-${t}`, `w/harbor/setup/${t}`] as [string, string]),
+  ["list", "settings"], ...["you", "notifications", "look", "voice", "teach", "servers", "github", "folder", "skills", "schedules", "archive"].map(t => [`ichor-${t}`, `settings/${t}`] as [string, string]),
+  ["god", "w/harbor/setup"], ...["general", "people", "live", "models", "teach", "servers", "memory", "routines", "archive"].map(t => [`god-${t}`, `w/harbor/setup/${t}`] as [string, string]),
   ["long", "w/long/setup/servers"],
 ]
+/** Measure the requested controls, after a lazy tab has replaced its loading placeholder. */
+export async function waitForSetting(page: Page, hash: string, width: number, label: string) {
+  const tab = /set(?:up|tings)\/(\w+)$/.exec(hash)?.[1]
+  const body: Record<string, string> = {
+    skills: ' :is([data-skills], a[href="#settings/folder/home"])',
+    schedules: " .sched-card",
+    folder: " .god-files",
+    voice: " [data-setting=words]",
+  }
+  const selector = tab ? `.st-main[data-tab="${tab}"]${body[tab] ?? ""}` : width < 1000 ? ".st-side" : ".st-main"
+  await page.waitFor(`!!document.querySelector(${JSON.stringify(selector)}) && !document.querySelector(".st-main .gk-later")`, { label, timeout: 20_000 })
+}
+
 /** What is wrong with what shows now: too wide, too small to tap, letters that make an iPhone zoom. */
 export const AUDIT = `(() => {
   // A page glides in: it is measured where it comes to rest. What never ends cannot be finished.
@@ -41,8 +54,7 @@ if (import.meta.main) {
       await enter(page, ichor.url, "owner", "settings")
       for (const [name, hash] of pages) {
         await page.eval(`location.hash = ${JSON.stringify(hash)}`)
-        const tab = /set(?:up|tings)\/(\w+)$/.exec(hash)?.[1], there = tab ? `.st-main[data-tab="${tab}"]` : w < 1000 ? ".st-side" : ".st-main"
-        await page.waitFor(`!!document.querySelector(${JSON.stringify(there)})`, { label: `${name} at ${w}` })
+        await waitForSetting(page, hash, w, `${name} at ${w}`)
         await Bun.sleep(name.includes("github") ? 700 : 200)
         const bad = await page.eval<string[]>(AUDIT)
         if (bad.length) { n += bad.length; console.log(w, name, bad.slice(0, 8)) }

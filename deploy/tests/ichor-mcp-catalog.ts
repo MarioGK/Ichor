@@ -140,7 +140,7 @@ try {
   assert.equal(describeControl(shared, "setting.ichor.look.read"), undefined)
   assert.equal(describeControl(owner, "move.push")?.link, "#w/private/quest/local")
   const key = searchControls(owner, "change the rental key")[0]
-  assert.equal(key?.link, "#w/private/setup/rent/key")
+  assert.equal(key?.link, "#servers")
   assert.match(key?.restriction ?? "", /Keep it out of chat/)
   assert.deepEqual(searchControls(member, "change the rental key"), [])
   assert.equal(searchControls(owner, "make text bigger")[0]?.id, "setting.ichor.look.read")

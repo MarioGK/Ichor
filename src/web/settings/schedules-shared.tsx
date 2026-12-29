@@ -3,7 +3,7 @@ import type { Item } from "./tab.ts"
 
 export const SCHEDULES_ITEM: Item = {
   name: "Schedules",
-  what: "Routines and care live together on the Schedules page.",
+  what: "Manage built-in care schedules, care proposals and your own recurring wishes.",
   help: "Tightening memory, learning, clearing away threads and your own recurring wishes are all set, run and taken back on Schedules.",
   words: "habit schedule cron repeat every day recurring routines recurring wishes tidy improve nightly clean undo care nightly care schedules",
 }

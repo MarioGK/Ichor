@@ -149,6 +149,7 @@ async function saved({ page, app, fixture: f }: Driver, row: JourneyCase): Promi
     case "setting.god.models.sets": return p.models
     case "setting.god.models.voiceDelivery": return p.voiceDelivery?.[astra]
     case "order.model.star": return read(app, "settings", "main").stars
+    case "setting.ichor.voice.words": return read(app, "settings", "main").words ?? []
     case "setting.god.servers.rule": return p.rule
     case "setting.god.servers.servers": return p.servers
     case "setting.ichor.servers.use": return read(app, "server", "worker").on
@@ -209,6 +210,8 @@ async function submit(d: Driver, row: JourneyCase) {
     await open(review)
     await page.waitFor(`!!document.querySelector('[data-admin-progress="completed"]')`)
     assert.deepEqual(await saved(d, row), before, "Changed before Confirm")
+    if (row.id === "setting.ichor.voice.words")
+      assert.ok(await page.eval(`document.querySelector('${review}').innerText.includes(${JSON.stringify(row.changes[0]!.value)})`), "Missing exact spelling")
     await shot(row.id + "-review")
     await tap(page, review + " button", "Confirm")
     r = await result(1)
@@ -277,6 +280,11 @@ export async function runRows(rows: readonly JourneyCase[], d: Driver) {
       if (operation) {
         const history = await page.waitFor<string[]>("journeyHistory", { label: "private history after reconnect" })
         assert.equal(history.includes(operation), row.origin === "server", "Wrong receipt scope after reload")
+        if (row.id === "setting.ichor.voice.words") {
+          await page.goto(app.url + "/settings/voice")
+          await page.waitFor(`[...document.querySelectorAll(".voice-word-row b")].some(b => b.textContent === ${JSON.stringify(row.changes[0]!.value)})`)
+          await d.shot(row.id + "-settings")
+        }
       }
     } catch (error) {
       problem = problem ?? error

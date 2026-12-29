@@ -79,7 +79,7 @@ try {
     "src/auth.ts", "src/access.ts", "src/keys.ts", "src/billing.ts", "src/engine/part.ts",
     "src/agent.ts", "src/orders/agent.ts", "src/moved.ts", "src/todos.ts",
     "src/orders/home.ts", "src/orders/memory.ts", "src/orders/leader.ts",
-    "src/web/settings/tabs/live.tsx", "src/web/settings/tabs/memory.tsx", "src/web/settings/tabs/hire.tsx",
+    "src/web/settings/tabs/live.tsx", "src/web/settings/tabs/memory.tsx", "src/web/settings/rent-parts.tsx",
     "src/web/game/servers.tsx", "src/web/outbox.ts", "src/web/composer.tsx", "src/web/live.ts",
     "src/web/kept-text.ts", "src/web/share-pending.ts", "src/web/sw.js",
     "src/web/cite.tsx", "src/web/game/notes.tsx", "src/web/voice/keep.ts", "src/web/game/question.tsx",

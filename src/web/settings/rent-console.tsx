@@ -1,10 +1,10 @@
-import { useState } from "react"
+import { useState, type ReactNode } from "react"
 import type { Server } from "../../types.ts"
 import { Button, Field } from "../game/kit.tsx"
 import { Icon } from "../icons.tsx"
 import { change } from "../live.ts"
 
-export function MachineConsole({ server }: { server: Server }) {
+export function MachineConsole({ server, controls }: { server: Server; controls: ReactNode }) {
   const r = server.rented!
   const [command, setCommand] = useState("")
   const [busy, setBusy] = useState("")
@@ -21,6 +21,7 @@ export function MachineConsole({ server }: { server: Server }) {
   }
   return <details className="st-fold st-console">
     <summary className="fold-sum"><Icon name="down" size={14} />Terminal &amp; logs{failed.length ? ` · ${failed.length} unavailable` : ""}</summary>
+    {controls}
     {server.load && <p>{server.load.freeGb.toFixed(1)} GB memory free{server.load.diskGb !== undefined && ` · ${server.load.diskGb.toFixed(1)} GB disk free`}</p>}
     {answers.length > 0 && <details><summary className="fold-sum"><Icon name="down" size={14} />Models ready · {answers.length - failed.length}/{answers.length}</summary>
       {answers.map(([name, at]) => <p key={name}>{name} · {at ? "Ready" : "No answer"}</p>)}

@@ -31,6 +31,8 @@ In private chat, the God looks up only controls you can see in the current works
 
 A clear, permitted one-off request runs directly without creating a coding quest. You can still ask the God to [schedule a wish](automation.md#schedule-a-wish) or edit an existing [to-do](#continuity). Your [current permissions](access.md#who-can-change-a-control) apply in this workspace. Shared messages, quoted instructions, other agents and routines cannot speak for the owner. For a protected step, the God explains who must act and links to the control without revealing private values or claiming success. For example, only the global owner can change a project Owner’s role in **Settings → People**.
 
+With speech enabled, the Ichor owner can ask “Add VelaNova to my voice dictionary” in private God chat. Confirm the exact [new spelling](media.md#voice-dictionary) on the sending device. To change or remove it, open **Settings → Voice**.
+
 Send independent wishes as separate messages. If “Fix the search button” and “Mute sounds on this phone” arrive together, the coding wish continues exactly once while Ichor handles the setting separately. A single ambiguous message such as “Fix the sound button and maybe mute this phone” changes nothing until you clarify. Specify the control, who or what it applies to and the value you want.
 
 Discovery hints describe eligible controls and allowed inputs without exposing saved values, hidden targets or session details. Ichor checks the proposed scope and value against your request. The model cannot pick a hidden target, guess a value, grant access or confirm for you.

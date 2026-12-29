@@ -13,20 +13,21 @@ import type { OwnUse } from "../../own-use.ts"
 import { isOwner } from "../../rights.ts"
 import { workerRole } from "../../server-role.ts"
 import { eventReason } from "../../status.ts"
-import type { Server, Settings, Task } from "../../types.ts"
+import type { Server, Task } from "../../types.ts"
 import { liveCounts, type AgentEntry } from "../counts.ts"
 import { feel } from "../effects/feel.ts"
 import { Icon } from "../icons.tsx"
 import { onAgent, onHello, order, useAllTasks, useLiveSlice, useOwn, type AgentCode, type State } from "../live.ts"
 
-type ServersLive = Pick<State, "me" | "wrong" | "project" | "quest" | "user" | "leader" | "routine" | "server" | "habit" | "message" | "settings">
-import { clock, day, go, money, questPath, span } from "../ui.tsx"
+type ServersLive = Pick<State, "state" | "me" | "wrong" | "project" | "quest" | "user" | "leader" | "routine" | "server" | "habit" | "message" | "settings">
+import { clock, day, go, questPath, span } from "../ui.tsx"
 import { BeingArt } from "./art.tsx"
 import { useArtTone } from "./gate.tsx"
 import { serverGlance } from "./glance.ts"
 import { Button, formatSince, Meter, SigilFrame, Tabs, useClock } from "./kit.tsx"
 import { OwnServerCard } from "./own-server.tsx"
 import { OrdersToday } from "./server-orders.tsx"
+import { RentalStatus, ServersRentPanel } from "./servers-rent-panel.tsx"
 import { testsByServer, testsLabel, type MachineTest } from "./server-work.ts"
 import { angelWords, ArtIcon, isSameDay } from "./world.tsx"
 import serversCss from "./servers.css" with { type: "text" }
@@ -149,8 +150,8 @@ export function buildTodayOrders(live: ServersLive, tasks: readonly Task[], now:
     out.push({
       id: `rented:${s.id}:${s.rented.made}`,
       at: s.rented.made,
-      title: `Woke rented machine ${s.id}`,
-      cause: s.rented.why || `Your own machines were full (now ${s.rented.state}).`,
+      title: `Rented ${s.id}`,
+      cause: `Agent 37 added a machine for queued work. It is now ${s.rented.state}.`,
       place: "Agent 37",
     })
   }
@@ -521,14 +522,12 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
   }, [live.server, agentsByServer, testsOn])
   const tests = [...testsOn.values()].reduce((n, l) => n + l.length, 0)
 
-  const settings = live.settings.find(s => s.id === "main")
   const awayOwn = own.filter(s => s.on && s.load && !s.load.online)
   const awakeAll = live.server.filter(s => s.on && s.load?.online && (!s.rented || s.rented.state === "awake"))
   const connected = live.server.filter(s => s.agent?.connected).length
   const awakeWorkers = awakeAll.filter(workerRole)
   const totalFreeGb = awakeWorkers.reduce((n, s) => n + (s.load?.freeGb ?? 0), 0)
   const otherAgents = live.server.reduce((n, s) => n + (s.other ?? 0), 0)
-  const spentToday = settings?.rent_state?.day_usd ?? 0
 
   return (
     <div className="sv-page" data-servers="true">
@@ -572,7 +571,6 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
           {tests > 0 && <span><strong>{tests}</strong> {tests === 1 ? "test" : "tests"}</span>}
           {otherAgents > 0 && <span><strong>{otherAgents}</strong> other work</span>}
           {awakeWorkers.length > 0 && <span><strong>{totalFreeGb.toFixed(0)} GB</strong> free on workers</span>}
-          {settings?.rent_state && <span><strong>{money(spentToday)}</strong> today</span>}
           {awayOwn.length > 0 && <span className="sv-line-bad">{awayOwn.map(s => s.id).join(", ")} away</span>}
         </p>
 
@@ -707,6 +705,7 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
               </div>
             )}
 
+            {owner && <ServersRentPanel live={live} />}
             {/* ALL MACHINES, OWN AND RENTED */}
             <section className="sv-sec" aria-label="All servers">
               <div className="sv-sec-head">
@@ -718,7 +717,7 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
 
               {own.length + rented.length === 0 && (
                 <p style={{ fontSize: "var(--size-3)", color: "var(--dim)" }}>
-                  {owner ? "No server of your own yet. Work waits until you add one, or turn on renting below." : "No server yet. Work waits until the owner adds one."}
+                  {owner ? "No machines yet. Add a server to run work here." : "No server yet. Work waits until the owner adds one."}
                 </p>
               )}
               <div className="sv-machines">
@@ -760,9 +759,6 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
                 ))}
               </div>
             </section>
-
-            {/* RENTING: MONEY AND THE SWITCH */}
-            {owner && <RentSection settings={settings} live={live} />}
 
             {/* FOLDED: WHO JOINED WITH THE ICHOR AGENT */}
             {owner && (
@@ -885,7 +881,7 @@ function ForgeCard({
   const diskLow = up && l?.diskGb !== undefined && l.diskGb < 10
   const cleanSsh = visibleSsh(s.ssh)
   const hasAgentKey = Boolean(s.agent && (s.agent.joined > 0 || s.agent.connected))
-  const agentOnlyAway = Boolean(owner && s.agent?.only && !s.agent.connected)
+  const agentOnlyAway = Boolean(owner && !r && s.agent?.only && !s.agent.connected)
   const rentedFor = r && live.project.find(p => p.id === r.project)?.name
   const sshLabel = !owner
     ? (r ? "Rented" : undefined)
@@ -898,7 +894,7 @@ function ForgeCard({
           : s.ssh === null
             ? "This machine"
             : undefined
-  const agentLine = owner ? agentStatusText(s, now) : undefined
+  const agentLine = owner && (!r || up) ? agentStatusText(s, now) : undefined
   const showInstall = owner && !r && !hasAgentKey && (s.agent?.only || s.agent?.revoked || s.agent?.why || (!cleanSsh && s.ssh !== null))
   const showRevoke = owner && !r && hasAgentKey
 
@@ -933,7 +929,7 @@ function ForgeCard({
           {agentLine}
         </p>
       )}
-      {owner && s.agent?.why && <p className="sv-agent-why">{s.agent.why}</p>}
+      {owner && !r && s.agent?.why && <p className="sv-agent-why">{s.agent.why}</p>}
       {agentOnlyAway && (
         <p className="sv-m-error">
           {hasAgentKey
@@ -972,10 +968,9 @@ function ForgeCard({
 
       {/* Fault shown ONCE right here on the broken machine */}
       {l?.error && !r && !agentOnlyAway && <p className="sv-m-error">{l.error}</p>}
-      {r?.why && <p className="sv-m-error">{r.why}</p>}
-      {s.ill && s.on && <p className="sv-m-meta">It gets no new work now: {Object.values(s.ill)[0]!.why} Ichor tries it again by itself.</p>}
+      {s.ill && s.on && <p className="sv-m-meta">{r ? "No new jobs. Ichor will try again." : <>It gets no new work now: {Object.values(s.ill)[0]?.why} Ichor tries it again by itself.</>}</p>}
       {s.quiet && up && !r && <p className="sv-m-meta">Not live now: Ichor looks every few seconds instead. {s.quiet}</p>}
-      {r?.used && <p className="sv-m-meta"><Usage r={r} /></p>}
+      {owner && r?.used && <p className="sv-m-meta"><Usage r={r} /></p>}
       {r && (
         <p className="sv-m-meta">
           Made {span(now - r.made)} ago
@@ -1035,7 +1030,7 @@ function ForgeCard({
         />
       )}
 
-      {r && r.state === "asleep" ? <p className="sv-m-meta">Costs nothing now. It wakes by itself when work waits.</p> : <div className="sv-m-actions">
+      {r ? <RentalStatus live={live} server={s} /> : <div className="sv-m-actions">
         <Button
           kind={away ? "you" : "quiet"}
           size="sm"
@@ -1079,73 +1074,5 @@ function ForgeCard({
         )}
       </div>}
     </article>
-  )
-}
-
-function RentSection({ settings, live }: { settings?: Settings; live: ServersLive }) {
-  const tone = useArtTone()
-  const rent = settings?.rent
-  const state = settings?.rent_state
-  return (
-    <section className="sv-rent rent" aria-label="Renting">
-      <div className="sv-sec-head">
-        <span className="sv-sec-title">
-          <ArtIcon name="rent-cloud" size={14} tone={tone} />
-          <span>Renting</span>
-        </span>
-      </div>
-
-      {state?.halted ? (
-        <div className="sv-halted">
-          <span><strong>Renting is stopped.</strong> No machine will be rented until you resume it.</span>
-          <Button kind="you" size="sm" onClick={() => order("rent.go")}>Start renting again</Button>
-        </div>
-      ) : (
-        <p style={{ fontSize: "var(--size-2)", color: "var(--dim)", lineHeight: 1.45 }}>
-          {rent?.on
-            ? "Rents Agent 37 machines automatically when your own are full, and sleeps them when idle."
-            : "Renting is off. Work waits when your own machines are full."}
-        </p>
-      )}
-
-      {state?.why && !state.halted && <p className="sv-m-error">{state.why}</p>}
-      {live.project.filter(p => !p.archived).flatMap(p => [settings?.rents?.[p.id]?.state?.why, settings?.rents?.[p.id]?.key?.why].filter(Boolean).map(w => <p key={`${p.id} ${w}`} className="sv-m-error">{p.name}: {w}</p>))}
-
-      <label className="sv-rent-toggle switch">
-        <span>Rent machines when yours are full</span>
-        <input
-          type="checkbox"
-          role="switch"
-          checked={!!rent?.on}
-          onChange={e => {
-            feel("switch")
-            order("rent", { on: e.target.checked })
-          }}
-        />
-      </label>
-
-      {state && (
-        <div className="sv-spend-line">
-          <span>Balance <strong>{money(state.balance_usd)}</strong></span>
-          <span>Today <strong>{money(state.day_usd)}</strong>{rent?.day_usd !== undefined ? ` / ${money(rent.day_usd)}` : ""}</span>
-          <span>Month <strong>{money(state.month_usd)}</strong>{rent?.month_usd !== undefined ? ` / ${money(rent.month_usd)}` : ""}</span>
-        </div>
-      )}
-
-      <div className="sv-m-actions">
-        <Button
-          kind="quiet"
-          size="md"
-          asksFirst
-          confirmLabel="Yes, stop all work on rented machines"
-          icon={<ArtIcon name="stop" size={14} tone={tone} />}
-          onClick={() => order("rent.stop")}
-        >
-          Stop and sleep all
-        </Button>
-      </div>
-
-      <div className="sv-m-actions"><a className="gk-btn" data-kind="quiet" href="#settings/rent"><span className="gk-btn-label">Size, limits and money</span></a></div>
-    </section>
   )
 }

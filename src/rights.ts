@@ -30,6 +30,7 @@ export const ORDERS = {
   "quest.deadline": owner,
   quest: member("quest", "id", "what", "text", "confirmation", "clientId"),
   project: member("project", "id", ...SETTINGS),
+  "project.delete": owner,
   logo: member("project", "project", "pick", "file"),
   server: member("server", "id", "on"),
   leader: member("leader", "id", "name", "field", "avatar"),

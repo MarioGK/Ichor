@@ -112,7 +112,7 @@ type Part = { kind: Kind; created?: true; id: string; set: Record<string, unknow
 /** With `more` only what this page missed, else everything. */
 type Hello = { hello: string; more?: true; gone?: { kind: Kind; id: string }[]; mark?: string; me?: User; docs: Partial<All>; moreQuests?: Record<string, number>; etaModels?: Record<string, WireEtaModel>; store?: Store; home?: HomeStatus; skillsWaiting?: number; speech?: boolean }
 type OlderQuestsPayload = { project?: string; id?: string; quests: Quest[]; tasks: Task[]; tavern: Tavern[]; media: Media[]; remainingByProject: Record<string, number> }
-type Incoming = { brainstorm: { ticket: string; output: string } } | { skillDraft: { ticket: string; output: string } } | { rentConsole: { ticket: string; output: string } } | { retryPreview: { ticket: string; output: string } } | Hello | Change | FolderReply | SkillsReply | AgentReply | { got: string } | { ack: string; watch?: WatchView; wrong?: string; again?: boolean; output?: string } | { wrong: string; id?: string; ask?: string; again?: boolean } | { here: Here & { project: string } } | { older: Message[]; media?: Media[]; ask?: string } | { olderQuests: OlderQuestsPayload } | { etaModel: { project: string; model: WireEtaModel } } | { found: Found } | { store: Store } | { role: User["role"] } | { saying: Piece } | { quota: OwnerLine } | { left: MemberQuota } | { own: OwnUse } | { mark: string } | Part
+type Incoming = { brainstorm: { ticket: string; output: string } } | { skillDraft: { ticket: string; output: string } } | { projectTrash: { ticket: string; output: string } } | { rentConsole: { ticket: string; output: string } } | { retryPreview: { ticket: string; output: string } } | Hello | Change | FolderReply | SkillsReply | AgentReply | { got: string } | { ack: string; watch?: WatchView; wrong?: string; again?: boolean; output?: string } | { wrong: string; id?: string; ask?: string; again?: boolean } | { here: Here & { project: string } } | { older: Message[]; media?: Media[]; ask?: string } | { olderQuests: OlderQuestsPayload } | { etaModel: { project: string; model: WireEtaModel } } | { found: Found } | { store: Store } | { role: User["role"] } | { saying: Piece } | { quota: OwnerLine } | { left: MemberQuota } | { own: OwnUse } | { mark: string } | Part
 
 const kinds: Record<Kind, true> = { server: true, project: true, message: true, quest: true, task: true, leader: true, tavern: true, user: true, room: true, media: true, routine: true, habit: true, schedule: true, todo: true, settings: true }
 const names = Object.keys(kinds) as Kind[]
@@ -481,6 +481,8 @@ function take(m: Incoming, ready?: () => void) {
     answers.get(m.brainstorm.ticket)?.({ ok: true, output: m.brainstorm.output })
   } else if ("skillDraft" in m) {
     answers.get(m.skillDraft.ticket)?.({ ok: true, output: m.skillDraft.output })
+  } else if ("projectTrash" in m) {
+    answers.get(m.projectTrash.ticket)?.({ ok: true, output: m.projectTrash.output })
   } else if ("retryPreview" in m) {
     answers.get(m.retryPreview.ticket)?.({ ok: true, output: m.retryPreview.output })
   } else if ("ack" in m) {
@@ -783,7 +785,7 @@ function sendChange(name: string, x: object = {}, ms = 8_000): Promise<Answer> {
     const late = setTimeout(() => end({ ok: false, why: "Ichor does not answer.", offline: true }), timeoutMs)
     answers.set(ack, end)
     try {
-      socket.send(JSON.stringify({ ...clean(name, x), ...((name === "rent.console" || name === "brainstorm" || name === "quest.retryPreview" || name === "skills.draft") && { ticket: ack }), order: name, ack }))
+      socket.send(JSON.stringify({ ...clean(name, x), ...((name === "rent.console" || name === "brainstorm" || name === "quest.retryPreview" || name === "skills.draft" || name === "project.delete") && { ticket: ack }), order: name, ack }))
     } catch {
       end({ ok: false, why: "No connection.", offline: true })
     }

@@ -122,6 +122,10 @@ Right-click a quest to open it, view proof or copy its link. [Actions](../../src
 
 The [black canvas and crimson accents](../../src/web/design/tokens.css) keep text and status labels legible. Heroes keep their identities in [128 × 128 pixel portraits](../../src/web/game/sigil/pixel-being.ts), and the Angel’s poses distinguish waiting, reviewing and passed work. [Page motion](../../src/web/effects/view-motion.ts) settles when you start answering. [Hidden tabs](../../src/web/effects/page-activity.ts) pause repeating effects. Check [portraits](../../deploy/tests/hero-wardrobe.ts), [contrast](../../deploy/tests/workspace-legibility.ts) and [answer stability](../../deploy/tests/answer-stability.ts).
 
+When a workspace has no logo or its image won’t load, its [badge](../../src/web/sigils.ts) keeps the same shape and uses the [crimson and silver palette](../../deploy/tests/one-look.ts). A [contrast check](../../src/web/plate.ts) adds a backing to [hard-to-see logos](../../deploy/tests/logo-page.ts), including on the selected workspace.
+
+If a [portrait download](../../src/web/game/sigil/being.ts) fails, Ichor tries once more and waits for a connection if the device is offline. In **Heroes**, [Change being](../../src/web/game/heroes.tsx) keeps the portraits that loaded. If the list is incomplete, [reopen it to retry](../../deploy/tests/portrait-recovery.ts). Your current portrait stays selected.
+
 Follow the quest number to see what changed. A gold release prompt means the Angel passed the work and a decision is still needed. Only [confirmed delivery](delivery.md#release) gets the mint **Live** celebration. A finished report stays a report.
 
 With the default **Strong** setting, a [new quest](../../src/web/live.ts) lights up its own row or chat card, sigil, progress bar and matching visible totals. On **Quests**, look for **All** and the quest’s group to light up together. A quest that starts in **Planning** gets one arrival with that state. Opening a workspace, gaining access, reconnecting or receiving another copy of the same record does not turn older quests into new arrivals.
@@ -169,11 +173,12 @@ See the [Search panel](../../src/web/game/search.tsx), [filter checks](../../dep
 
 ## Settings and links
 
-As the global owner, open the workspace you want, then open **Settings**. These three shortcuts are together on the main Settings screen. Search Settings by name or use the terms below.
+As the global owner, open a workspace and choose **Settings**. Search by name or choose a section. On a phone, **Back** returns to the Settings list. On a wide screen, choose another section in the sidebar.
 
-- **Settings → God’s folder** · Search for “local files” or “shared library”. Under **Local files**, choose **Open files** for that God’s private files. When a repository is connected, **Open shared library** shows shared instructions, skills and plans. See [waiting changes and draft recovery](automation.md#which-instructions-apply).
-- **Settings → Skills** · Search for “skills”. The badge counts proposals awaiting review. Open the [full inventory](automation.md#review-skills-and-check-mcp) to review a change, compare worker copies or check MCP.
-- **Settings → Schedules** · Search for “schedules”. Open the [full schedule list](automation.md#schedule-a-wish) to investigate **Failed** or **Waiting**, review care proposals or edit a routine. In workspace settings, search for “recurring” or choose **Routines and care → Open Schedules** to reach the same page.
+- **God’s folder** opens the selected God’s private files. Choose **Full page** for more room or **Files** to return to the tree on a phone. When a repository is connected, **Open shared library** shows shared instructions, skills and plans. See [waiting changes and draft recovery](automation.md#which-instructions-apply).
+- **Skills** opens the [inventory](automation.md#review-skills-and-check-mcp) in Settings. The badge counts proposals awaiting review. Search for “skills” or “proposals”.
+- **Schedules** opens [built-in care, recurring wishes and proposals](automation.md#schedule-a-wish) in Settings. The badge shows **Failed** or **Waiting**. Use **Routines and care** for one workspace. Members keep **History**.
+- **Servers** opens from old About and Rented machines bookmarks for the global owner. Other accounts return to their permitted Settings list. Find the version in the menu. See [bookmark handling](../../src/web/settings/legacy-redirect.ts), [browser checks](../../deploy/tests/settings-page.ts) and [workspace search checks](../../deploy/tests/settings-roles.ts).
 
 If you see **Offline**, keep unfinished edits open. Reconnect and check the latest proposal or saved routine before trying again.
 

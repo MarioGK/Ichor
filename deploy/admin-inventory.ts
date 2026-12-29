@@ -29,6 +29,7 @@ setting.god.live.site consequential workspace undo order.project:live setting.go
 setting.god.teach.words protected protected-ui manual order.project:routing setting.god.teach.words
 setting.god.archive.archive protected protected-ui manual order.project:archived setting.god.archive.archive
 setting.ichor.archive.back protected protected-ui manual control.archive.restore setting.ichor.archive.back
+setting.ichor.archive.deleted protected protected-ui manual control.archive.delete control.archive.putBack order.project.delete order.project.delete:id order.project.delete:name order.project.delete:version order.project.delete:what setting.ichor.archive.deleted
 setting.god.general.logo protected protected-ui manual order.logo order.logo:file order.logo:pick order.logo:project setting.god.general.logo
 order.project protected protected-ui manual control.add.look control.add.new control.add.repos control.project.create order.project order.project:id
 setting.ichor.github.app protected protected-ui manual control.github.state setting.ichor.github.app
@@ -47,7 +48,7 @@ setting.god.servers.servers consequential fleet manual control.workspace.workers
 setting.ichor.servers.use consequential fleet manual control.servers.toggle order.server order.server:on setting.ichor.servers.use
 setting.ichor.servers.add protected protected-ui manual control.servers.add setting.ichor.servers.add
 setting.ichor.servers.remove protected protected-ui manual control.servers.remove setting.ichor.servers.remove
-setting.ichor.rent.on protected fleet manual control.servers.rent.on order.rent order.rent:on setting.ichor.rent.on
+setting.ichor.rent.on protected fleet manual order.rent order.rent:on setting.ichor.rent.on
 setting.ichor.rent.day_usd protected fleet manual order.rent:day_usd setting.ichor.rent.day_usd
 setting.ichor.rent.month_usd protected fleet manual order.rent:month_usd setting.ichor.rent.month_usd
 setting.ichor.rent.type protected fleet manual order.rent:type setting.ichor.rent.type
@@ -148,10 +149,10 @@ setting.ichor.look.volume low device manual setting.ichor.look.volume
 setting.ichor.look.all protected protected-ui none setting.ichor.look.all
 control.effects.anyway low device manual control.effects.anyway
 control.voice.speed low device manual control.voice.speed
-setting.ichor.voice.words protected protected-ui none control.dictation.remember order.word order.word.add setting.ichor.voice.words
+setting.ichor.voice.words consequential personal manual control.dictation.remember order.word order.word.add setting.ichor.voice.words
 setting.ichor.about.version read inspect none setting.ichor.about.version
 setting.ichor.about.data read inspect none setting.ichor.about.data
-setting.ichor.about.keys protected protected-ui none setting.ichor.about.keys
+setting.ichor.about.keys protected protected-ui none control.servers.serviceKeys setting.ichor.about.keys
 order.inbox.priority low personal manual control.inbox.priority order.inbox.priority
 move.go protected protected-ui none move.go
 move.change protected protected-ui none move.change
@@ -271,6 +272,7 @@ control.server.pair protected-ui
 order.server:ssh protected-ui
 order.server:gods protected-ui
 control.servers.rent.go protected-ui
+control.servers.rent.recover protected-ui
 control.server.ssh protected-ui
 control.server.gods protected-ui
 order.rent.wake protected-ui

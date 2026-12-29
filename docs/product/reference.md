@@ -52,23 +52,20 @@ In Models, the global owner can set the [Party order](models.md#choose-the-party
 | Ichor | Notifications `notifications` | all | What reaches you when Ichor is closed. |
 | Ichor | Servers `servers` | member | Your own machines, on which the agents work. |
 | Ichor | God’s folder `folder` | owner | Browse, edit and review each God’s files. |
-| Ichor | Skills `skills` | owner | Review skill proposals, worker copies and MCP links. |
+| Ichor | Skills `skills` | owner | Review skills and check MCP on your workers. |
 | Ichor | Schedules `schedules` | owner | Manage built-in care schedules and recurring wishes. |
 | Ichor | Look and sound `look` | all | How much moves, and what you hear. |
-| Ichor | Voice `voice` | owner | How dictation writes down what you say. |
-| Ichor | Rented machines `rent` | owner | Machines that Ichor rents when your own are full, and what they may cost. |
+| Ichor | Voice `voice` | owner | Choose how Ichor spells names when you dictate. |
 | Ichor | GitHub `github` | member | How Ichor reaches your repositories. |
-| Ichor | About `about` | all | What is new, what Ichor can reach, and where your data is. |
-| Ichor | Archive `archive` | owner | Gods that rest. |
+| Ichor | Archive `archive` | owner | Gods that rest, and deleted projects. |
 | Workspace | Name and repository `general` | member | What this God is called, how it looks, and where its work goes. |
 | Workspace | Models `models` | member | Which model does which work. |
 | Workspace | Teach models `teach` | owner | Set which models handle work for this God. |
 | Workspace | Going live `live` | owner | Set how God publishes and verifies each quest. |
 | Workspace | People `people` | member | Who shares this God with you. |
 | Workspace | Servers `servers` | member | Where Leaders, builders and tests can run. |
-| Workspace | Rented machines `rent` | owner | What this God may rent when your own servers are full. |
 | Workspace | Memory `memory` | member | What this God knows about you and the project. |
-| Workspace | Routines and care `routines` | member | What happens again and again by itself. |
+| Workspace | Routines and care `routines` | owner | What happens again and again by itself. |
 | Workspace | Archive `archive` | owner | Puts this God to rest. |
 
 ## Quest actions
@@ -139,6 +136,7 @@ The [Plan first review acknowledgement](capabilities.md#order.brainstorm.reviewe
 | `people.role` | owner |  |  |
 | `people.unadd` | projectOwner | project | `project`, `email`, `peopleRev` |
 | `project` | member | project | `id`, `name`, `rule`, `servers`, `models`, `voiceDelivery`, `allowed`, `fallback` |
+| `project.delete` | owner |  |  |
 | `push.look` | all |  |  |
 | `quest` | member | quest | `id`, `what`, `text`, `confirmation`, `clientId` |
 | `quest.deadline` | owner |  |  |

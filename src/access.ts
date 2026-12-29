@@ -1,5 +1,6 @@
 /** Who belongs to a God. This is the only place that says it, and the only one that changes it. The owner belongs to all of them. */
 import { isOwnerEmail, normalizeEmail, signedInAs, type Me } from "./auth.ts"
+import { inTrash } from "./project-trash.ts"
 import { all, get, save, savePeople, type OwnerGrant } from "./store.ts"
 import type { Project } from "./types.ts"
 
@@ -9,7 +10,7 @@ export const NOT_HERE = "There is no such workspace."
 
 export function projectRole(me: Pick<Me, "id" | "owner">, project: string): "owner" | "member" | undefined {
   const p = get("project", project)
-  if (!p) return
+  if (!p || inTrash(project)) return
   if (me.owner) return "owner"
   if (p.members?.includes(me.id)) return p.owners?.includes(me.id) ? "owner" : "member"
 }
@@ -18,8 +19,8 @@ export function projectRole(me: Pick<Me, "id" | "owner">, project: string): "own
 export function belongs(me: Pick<Me, "id" | "owner">, project: string | undefined): boolean {
   return !!project && projectRole(me, project) !== undefined
 }
-/** The Gods that somebody belongs to, also archived ones. */
-export const godsOf = (me: Pick<Me, "id" | "owner">): Project[] => all("project").filter(p => me.owner || p.members?.includes(me.id))
+/** The Gods that somebody belongs to, also archived ones, but no deleted ones. */
+export const godsOf = (me: Pick<Me, "id" | "owner">): Project[] => all("project").filter(p => (me.owner || p.members?.includes(me.id)) && !inTrash(p.id))
 /** A God that this user may use. */
 export function myGod(me: Pick<Me, "id" | "owner">, project: string): Project {
   if (!belongs(me, project)) throw new Error(NOT_HERE)
@@ -28,7 +29,7 @@ export function myGod(me: Pick<Me, "id" | "owner">, project: string): Project {
 
 // --- Owners let people in and take them out ---
 
-const there = (project: string) => get("project", project) ?? (() => { throw new Error(NOT_HERE) })()
+const there = (project: string) => (inTrash(project) ? undefined : get("project", project)) ?? (() => { throw new Error(NOT_HERE) })()
 const without = (list: string[] | undefined, x: string) => list?.filter(e => e !== x) ?? []
 const many = (p: Project) => (p.members?.length ?? 0) + (p.expected?.length ?? 0)
 

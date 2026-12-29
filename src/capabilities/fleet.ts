@@ -16,7 +16,7 @@ const protectedStep = (source: Source, reason: string): Exclusion => ({ source, 
 export const exclusions: Exclusion[] = [
   protectedStep(order("agent.code"), "The one-time pairing command carries a credential. Generate it on Servers."),
   protectedStep(order("agent.revoke"), "Taking back the key disconnects the agent and stops automatic pairing."),
-  protectedStep(order("rent.key"), "Only the owner can enter and verify a provider credential in Settings."),
+  protectedStep(order("rent.key"), "Only the owner can enter and verify a provider credential in Servers."),
   protectedStep(order("rent.key.gone"), "Removing a key can end machines that depend on it."),
   protectedStep(order("rent.console"), "Only the requesting owner session may receive live command output."),
   protectedStep(control("rent.console.command"), "A shell command can change files or expose credentials."),
@@ -30,7 +30,8 @@ export const exclusions: Exclusion[] = [
   protectedStep(control("servers.rent.go"), "Resuming all rentals may incur new charges."),
   protectedStep(control("server.ssh"), "Changing the SSH destination can install and pair an agent."),
   protectedStep(control("server.gods"), "The dedicated God and Angel placement cannot be reassigned."),
-  protectedStep(order("rent.wake"), "Wake now can incur charges and requires fresh wallet and capacity checks."),
+  protectedStep(order("rent.wake"), "A wake can incur charges and requires fresh wallet and capacity checks."),
+  protectedStep(control("servers.rent.recover"), "Only the owner can confirm the hourly rate to recover the original disk."),
   protectedStep(order("rent.go"), "Restarting rentals can immediately resume spending."),
   protectedStep(order("rent.end"), "Ending all machines may destroy disks after backup."),
   protectedStep(order("server.gone"), "Removal revokes access and can retire a rented machine."),
@@ -220,7 +221,7 @@ function fieldEntry(place: "ichor" | "god", tab: "servers" | "rent", item: strin
   return define({ id: ["setting", place, tab, item].join("."), item, rent,
     sources: [setting(place, tab, item), ...more], title: meta.name, description: meta.what,
     scope: local ? "workspace" : item === "use" && !rent ? "server" : "global", audience: meta.who,
-    link: (local ? "#w/{project}/setup/" : "#settings/") + tab + "/" + item,
+    link: rent ? "#servers" : (local ? "#w/{project}/setup/" : "#settings/") + tab + "/" + item,
     aliases: [meta.words || meta.tabName], choices: local && rent && !read && item !== "key" ? [...options, { label: "Follow global settings", value: null }] : options,
     consequences: [meta.help || meta.what, rent ? approved : placement,
       ...(!rent && item === "use" ? ["Pausing a machine affects every workspace using it."] : [])],
@@ -237,7 +238,6 @@ const rentalFields = (local: boolean) => {
     if (item === "size") sources.push(order(name, "cpu"), order(name, "memory_gb"))
     if (rentFields.some(k => k === item)) sources.push(order(name, item))
     if (!local && item === "stop") sources.push(order("rent.stop"), control("servers.rent.stop"))
-    if (!local && item === "on") sources.push(control("servers.rent.on"))
     return fieldEntry(local ? "god" : "ichor", "rent", item, ...sources)
   })
 }
@@ -255,7 +255,7 @@ export const entries: Entry[] = [
       return define({ id: "order." + name + "." + item, sources: [order(name, item)], item, rent: true,
         title: meta?.name ?? "Rent alongside owned machines", description: meta?.what ?? "Allow paid workers before owned capacity fills.",
         scope: local ? "workspace" : "global", audience: "owner", risk: "protected",
-        link: local ? "#w/{project}/setup/rent" : "#settings/rent",
+        link: "#servers",
         choices: item === "use" ? choices(["both", "tests", "write"]) : ["always", "adaptive"].includes(item) ? yesNo : [],
         consequences: [meta?.help ?? "Using rentals immediately can increase spending.", approved] })
     })
@@ -273,6 +273,6 @@ export const entries: Entry[] = [
     sources: [order("agent.say")], scope: "quest", audience: "owner", risk: "protected", link: "#w/{project}/quest/{quest}",
     consequences: ["A follow-up can change work in progress. Open the original thread to send it."] }),
   define({ id: "order.rent.sleep", item: "machines", rent: true, title: "Sleep after work", description: "Drain an awake rental.",
-    sources: [order("rent.sleep")], scope: "server", audience: "owner", risk: "protected", link: "#settings/rent/machines",
+    sources: [order("rent.sleep")], scope: "server", audience: "owner", risk: "protected", link: "#servers",
     consequences: ["Active jobs finish first. Disk charges continue and new work can wake it again."] }),
 ]

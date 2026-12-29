@@ -1,5 +1,8 @@
 import { savedDevice, savedEffects, savedPush, savedSpeed, SPEEDS, strengths, type Device, type PushPrefs, type PlaybackSpeed } from "../device-preferences.ts"
 import { addressOf } from "../setting-metadata.ts"
+import { get } from "../store.ts"
+import { spelling } from "../voice-vocabulary.ts"
+import { fold } from "../words.ts"
 import { settingSource } from "./settings.generated.ts"
 import type { Adapter, Context, Entry, Exclusion, Observation, Source } from "./types.ts"
 
@@ -120,6 +123,7 @@ function entry(key: string, options: Definition = {}): Entry {
   const meta = options.title ? undefined : settingSource("ichor", tab!, item!)
   const { field } = options
   const priority = key === "inbox.priority"
+  const voice = key === "voice.words"
   const id = meta ? "setting.ichor." + key : priority ? "order.inbox.priority" : "control." + key
   if (field) deviceFields.set(id, field)
   const link = options.link ?? "#" + addressOf("ichor", undefined, tab, item)
@@ -128,7 +132,7 @@ function entry(key: string, options: Definition = {}): Entry {
   const choices = priority ? ["Normal", "High", "Highest"].map((label, value) => ({ label, value }))
     : field ? values[field].map(value => ({ value, label: typeof value === "boolean" ? value ? "On" : "Off" : String(value) })) : []
   const local = scope === "device" && tab !== "notifications" ? "Only this browser profile." : undefined
-  const consequences = [meta?.help, options.extra, local, field && "Requires verified acknowledgement from the originating device."].filter((s): s is string => !!s)
+  const consequences = [!voice && meta?.help, options.extra, local, field && "Requires verified acknowledgement from the originating device."].filter((s): s is string => !!s)
   const sources: Source[] = meta ? [{ kind: "setting", place: "ichor", tab: meta.tab, item: meta.item! }] : []
   sources.push(...(options.sources ?? (meta ? [] : [control(key)])))
   function allowed(c: Context) {
@@ -158,19 +162,30 @@ function entry(key: string, options: Definition = {}): Entry {
       return observed(c.snapshot.version.slice(0, 9), "Running version.")
     if (key === "about.data" && (c.snapshot.store === "terrascale" || c.snapshot.store === "memory"))
       return observed(c.snapshot.store, "Server storage status.")
-    if (key === "voice.words" && c.snapshot.speech === true && typeof c.snapshot.wordCount === "number" &&
-      Number.isInteger(c.snapshot.wordCount) && c.snapshot.wordCount >= 0 && c.snapshot.wordCount <= 200)
-      return observed(c.snapshot.wordCount, "Number of custom dictation words.")
+    if (voice && c.snapshot.speech === true) {
+      const count = c.snapshot.wordCount ?? 0
+      if (typeof count === "number" && Number.isInteger(count) && count >= 0 && count <= 200)
+        return observed(count, "Number of custom dictation words.")
+    }
     return unknown("No verified reading.", link)
   }
   const adapter: Adapter = {
-    intent: { kind: field ? "device" : priority ? "personal" : options.protected ? "protected-ui" : "inspect" },
+    intent: { kind: field ? "device" : priority || voice ? "personal" : options.protected ? "protected-ui" : "inspect" },
     inspect,
     validate(c, change) {
       if (!allowed(c) || !change || change.id !== id || !Object.hasOwn(change, "value") ||
         Object.keys(change).some(k => k !== "id" && k !== "value" && !(k === "target" && change.target === undefined)))
         return { ok: false, reason: "Use your private conversation and its current scope." }
       if (priority && c.project && choices.some(x => x.value === change.value)) return { ok: true }
+      if (voice && c.me.owner && !c.me.trying && c.project && !c.project.archived &&
+          c.snapshot.speech === true && spelling(change.value)) {
+        const words = get("settings", "main")?.words ?? []
+        const key = fold(change.value)
+        if (words.length >= 200) return { ok: false, reason: "Voice has reached its limit of 200 words." }
+        if (words.some(w => fold(w.word) === key || w.heard.some(h => fold(h) === key)))
+          return { ok: false, reason: "That spelling is already in Voice. Review it there." }
+        return { ok: true }
+      }
       if (field && valid(field, change.value)) {
         const r = verified(c)
         if (r && (tab !== "notifications" || r.subscribed === true)) return { ok: true }
@@ -181,6 +196,7 @@ function entry(key: string, options: Definition = {}): Entry {
     simulate(c, change) {
       const before = inspect(c, change.target), result = adapter.validate(c, change)
       const after = !result.ok ? before : field ? deviceValue(field, verified(c)!, link, change.value)
+        : voice ? observed(Number(before.current) + 1, "One new spelling for dictation.")
         : observed(change.value, "Preview of your private Inbox order.")
       return { id, before, after, consequences, conflicts: result.ok ? [] : [result.reason], eligible: result.ok }
     },
@@ -189,8 +205,8 @@ function entry(key: string, options: Definition = {}): Entry {
     id, sources, title: options.title ?? meta!.name, description: options.description ?? meta!.what,
     aliases: meta ? [meta.tabName, ...(meta.words?.split(" ") ?? [])] : [key],
     consequences, choices: options.choices ?? choices, link, scope, audience: owner ? "owner" : scope === "global" ? "all" : "own",
-    risk: options.protected ? "protected" : field || priority ? "low" : "read",
-    reversibility: field || priority ? "manual" : "none", policyEligible: false, adapter,
+    risk: options.protected ? "protected" : voice ? "consequential" : field || priority ? "low" : "read",
+    reversibility: field || priority || voice ? "manual" : "none", policyEligible: false, adapter,
   }
 }
 
@@ -222,11 +238,11 @@ export const entries: Entry[] = [
     description: "Override reduced motion in this browser.", extra: "Turn off to follow your device again." }),
   entry("voice.speed", { field: "speed", title: "Voice message playback speed", link: "#settings/look",
     description: "Choose 1×, 1.5× or 2× on a voice message.", extra: "The player remembers the speed for this browser." }),
-  entry("voice.words", { protected: true, extra: "Review spellings and corrections privately in Voice before editing the shared dictionary.",
+  entry("voice.words", { extra: "Add one spelling to your dictation across all Gods. Existing words stay unchanged. Edit or remove it in Voice.",
     sources: [{ kind: "order", name: "word" }, { kind: "order", name: "word.add" }, control("dictation.remember")] }),
-  entry("about.version"),
-  entry("about.data"),
-  entry("about.keys", { protected: true, extra: "Check presence in About. Secret values stay on the server." }),
+  entry("about.version", { link: "#menu" }),
+  entry("about.data", { link: "#menu" }),
+  entry("about.keys", { link: "#servers", protected: true, extra: "Expand Usage & connections in Servers. Secret values stay on the server.", sources: [control("servers.serviceKeys")] }),
   entry("inbox.priority", { scope: "personal", owner: true, title: "Project priorities", link: "#inbox",
     description: "Rank this project in your private Inbox across devices.", extra: "Normal removes the saved rank. Scheduling is unchanged.",
     sources: [{ kind: "order", name: "inbox.priority" }, control("inbox.priority")] }),

@@ -1,4 +1,25 @@
-/* Skills page (#skills): waiting skills first, differing skills next, same-everywhere folded. Dark only. */
+/* The same inventory fills a single Settings pane or the standalone Skills page. */
+
+.st-main[data-tab="skills"] .st-grid { columns: auto }
+.sk-inline .si-bar .gk-btn-label span { white-space: normal; text-align: start }
+
+.sk-inline .si-tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2);
+}
+
+.sk-inline .si-health {
+  color: var(--gk-accent-text);
+  background: var(--gk-tint);
+  border-color: var(--gk-border);
+  padding-inline: var(--space-2);
+}
+
+@container (max-width: 379px) {
+  .sk-inline .si-search { padding-inline: var(--space-2) }
+  .sk-inline .si-health { gap: var(--space-1) }
+}
 
 .sk-shell {
   flex: 1;

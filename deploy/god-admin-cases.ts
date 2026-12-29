@@ -101,6 +101,8 @@ export const writerCases: readonly JourneyCase[] = [
   // Owner's user.inboxPriority[project] starts absent. Both routines start
   // paused in UTC. Read only {on} for the named saved schedule or habit.
   row("order.inbox.priority", "Set my Inbox priority to High", 1, 1),
+  row("setting.ichor.voice.words", "Add OpenTofu to my voice dictionary", "OpenTofu",
+    [{ word: "OpenTofu", heard: [] }], { undo: false }),
   row("order.schedule", "Enable the built-in schedule Memory", { id: "memory", on: true }, { on: true }, { undo: false }),
   row("order.habit", "Enable the existing habit Review", { id: "weekly", on: true }, { on: true }, { undo: false }),
 

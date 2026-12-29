@@ -232,80 +232,6 @@
   color: var(--bright);
 }
 
-/* Settings: "Words I use" */
-
-.voice-words-block {
-  display: grid;
-  gap: var(--space-2);
-  width: 100%;
-  justify-self: stretch;
-  margin-top: var(--space-2);
-  padding-top: var(--space-2);
-  border-top: 1px solid var(--seam);
-}
-
-.voice-words-list {
-  display: grid;
-  gap: var(--space-2);
-}
-
-.voice-word-row,
-.voice-word-edit {
-  background: var(--plate);
-  border: 1px solid var(--seam);
-  border-radius: var(--round);
-  padding: var(--space-2) var(--space-3);
-}
-
-.voice-word-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2) var(--space-3);
-}
-
-.voice-word-text {
-  display: grid;
-  gap: var(--space-hair);
-  flex: 1 1 160px;
-  min-width: 0;
-}
-
-.voice-word-text b {
-  font-size: var(--size-3);
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-
-.voice-word-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  margin-left: auto;
-}
-
-.voice-word-actions button {
-  min-height: 44px;
-  min-width: 44px;
-  padding: var(--space-2) var(--space-3);
-  font-size: var(--size-2);
-}
-
-.voice-word-add {
-  margin-top: 2px;
-}
-
-.st-main .voice-words-block {
-  margin-top: 0;
-  padding-top: 0;
-  border-top: 0;
-}
-
-.st-main .voice-word-add .two {
-  grid-template-columns: 1fr;
-}
-
 /* Touch and narrow phone layout: big thumb-friendly button >= 48px */
 
 @media (pointer: coarse), (max-width: 759px) {
@@ -325,8 +251,7 @@
   .voice-offer-actions button,
   .voice-undo button,
   .voice-status button,
-  .voice-toggle,
-  .voice-word-actions button {
+  .voice-toggle {
     min-height: 44px;
   }
 
@@ -342,10 +267,6 @@
     display: inline-flex;
     align-items: center;
     min-height: 44px;
-  }
-
-  .voice-word-add .two {
-    grid-template-columns: 1fr;
   }
 }
 

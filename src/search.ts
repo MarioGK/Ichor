@@ -6,6 +6,7 @@ import { journal, restrictedReply, type Decision } from "./decision-journal.ts"
 import { seen } from "./member.ts"
 import { scrubEngineText } from "./owner-view.ts"
 import { hiddenDeadlineMessage, partOf } from "./shared.ts"
+import { hiddenDoc } from "./project-trash.ts"
 import { all, get } from "./store.ts"
 import type { Docs, Kind, Leader, Media, Message, Project, Quest, Task, Tavern, User } from "./types.ts"
 
@@ -295,7 +296,7 @@ export function search(me: Me, x: { project?: string; text: string; filters?: un
 
   const s = me.owner ? undefined : seen(me)
   /** All documents of a kind that this one may see, and only as they may see them. */
-  const see = <K extends Kind>(kind: K): Docs[K][] => s ? all(kind).flatMap(d => (partOf(s, kind, d) as Docs[K] | undefined) ?? []) : all(kind)
+  const see = <K extends Kind>(kind: K): Docs[K][] => s ? all(kind).flatMap(d => (partOf(s, kind, d) as Docs[K] | undefined) ?? []) : all(kind).filter(d => !hiddenDoc(kind, d))
   if (!s || s.gods.size) {
     const scopeProject = x.project
     const replies: Message[] = []

@@ -1,8 +1,5 @@
-/**
- * The two tabs about rented machines in a real browser, against a throwaway Ichor and a made-up Agent 37: every setting is
- * changed and looked for in the store, a key is refused, taken, replaced and removed and stands nowhere afterwards, and
- * both tabs fit on 360, 390 and 1440 px. `RENT_SHOTS=DIR` keeps the pictures.
- */
+/** Isolated Servers page with a fake Agent 37. Verify retired bookmarks, protected credentials,
+ * per-machine diagnostics and owner-only recovery at 360, 390 and 1440 pixels. */
 import { mkdirSync } from "node:fs"
 import { findChromium, withPage, type Page } from "../page-kit.ts"
 import { enter, made, start, stored } from "../settings-kit.ts"
@@ -34,31 +31,37 @@ Object.assign(made.settings![0]!, { rent: { on: false, most: 2, day_usd: 4, mont
 // The loop would clear away the made-up machines, because the made-up Agent 37 does not have them.
 const at = `http://127.0.0.1:${away.port}/v1`
 const ichor = await start({ AGENT37_URL: at, AGENT37_EXEC_URL: at, AGENT37_KEY: "shared-key-000", ICHOR_EMPTY: "1" })
-const q = JSON.stringify, row = (id: string) => `document.querySelector('.st-main [data-setting="${id}"]')`
+const q = JSON.stringify
+const row = (id: string) => `document.querySelector("${id === "key" ? ".srp-keys" : id === "machines" ? ".sv-machines" : ".srp-panel"}")`
 const main = () => stored(ichor.home, "settings", "main"), rents = (id = "cinder") => main().rents?.[id]
 async function until(what: string, f: () => unknown, ms = 15_000) { for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(40)) if (f()) return void passed++; throw new Error(`Ichor has not kept: ${what} ${JSON.stringify([main().rent, main().rents])}`) }
-async function open(page: Page, hash: string) {
-  await page.eval(`location.hash = ${q(hash)}`)
-  await page.waitFor(`!!document.querySelector('.st-main[data-tab="${hash.split("/").at(-1)}"]')`, { label: hash })
+async function open(page: Page) {
+  await page.waitFor(`location.pathname === "/servers" && !!${row("account")} && !!${row("machines")}?.querySelector(".st-console")`, { label: "Automatic rentals in Servers", timeout: 25_000 })
+  need(!await page.eval(`!!document.querySelector('[data-tab="rent"], .srp-panel input, [href*="setup/rent"], [href*="settings/rent"]')`), "Retired settings or credential entry visible on arrival")
+  await page.eval(`${row("account")}.querySelector("summary").click()`)
+  await page.waitFor(`!!${row("key")}?.querySelector("select") && !!document.querySelector(".srp-services")`, { label: "Usage, service status and workspace key selector" })
 }
 const put = (sel: string, v: string, type = "input") => `(() => { const e = ${sel}; if (!e) return false; e.focus(); Object.getOwnPropertyDescriptor(e.tagName === "SELECT" ? HTMLSelectElement.prototype : HTMLInputElement.prototype, "value").set.call(e, ${q(v)}); e.dispatchEvent(new Event("${type}", { bubbles: true })); return true })()`
-const number = async (page: Page, id: string, v: number) => { await page.waitFor(put(`${row(id)}?.querySelector("input")`, `${v}`), { label: id }); await page.eval(`${row(id)}.querySelector("input").blur()`) }
-const press = (page: Page, id: string, words: string) => page.waitFor(`(() => { const e = [...(${row(id)}?.querySelectorAll("button:not(.gk-tip-btn), label, input[type=checkbox]") ?? [])].find(e => !e.disabled && (e.textContent || e.type || "").trim().startsWith(${q(words)})); if (!e) return false; e.click(); return true })()`, { label: `${id}: ${words}` })
+const choose = (page: Page, id: string) => page.waitFor(put(`${row("key")}?.querySelector("select")`, id, "change"), { label: "Workspace for the key" })
+const press = (page: Page, id: string, words: string) => page.waitFor(`(() => { const e = [...(${row(id)}?.querySelectorAll("button:not(.gk-tip-btn)") ?? [])].find(e => !e.disabled && (e.textContent || e.type || "").trim().startsWith(${q(words)})); if (!e) return false; e.click(); return true })()`, { label: `${id}: ${words}` })
 const says = (page: Page, id: string, words: string) => page.waitFor(`${row(id)}?.innerText.toLowerCase().includes(${q(words.toLowerCase())})`, { label: `${id} says ${words}` }).then(() => { passed++ })
 
 const everything = () => withPage({}, async page => {
   await size(page, 390)
   await enter(page, ichor.url, "owner", "settings/rent")
-  await open(page, "settings/rent")
-  // --- For all of Ichor ---
-  await says(page, "machines", "Harbor"); await says(page, "machines", "Test of quest 12 and 14"); await says(page, "machines", "$0.16 an hour"); await says(page, "machines", "90 % of its processors at work now · 82 % today while awake · 14 tests today, $0.015 each"); await says(page, "machines", "In your network as a37-one111, 100.101.102.103"); await says(page, "tools", "2 of 3 work. Tested 2")
-  await says(page, "machines", "Agent 37 · i1")
-  need(!await page.eval(`${row("machines")}.textContent.includes("Wake now")`), "Wake offered while rentals are off.")
+  const original = JSON.stringify(main().rent)
+  await open(page)
+  await says(page, "account", "Agent 37")
+  await says(page, "account", "$29.65")
+  await says(page, "machines", "Harbor")
+  await says(page, "machines", "$0.16/h")
+  await says(page, "machines", "90 % of its processors at work now · 82 % today while awake · 14 tests today, $0.015 each")
+  need(!await page.eval(`/Wake now|Size, limits|Adaptive scheduling/.test(document.body.innerText)`), "A manual control was offered")
+  await page.eval(`${row("machines")}.querySelector(".st-console summary").click()`)
+  await says(page, "machines", "100.101.102.103")
   await page.cdp("Browser.grantPermissions", { origin: await page.eval("location.origin"), permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] })
   await press(page, "machines", "Copy IP")
   await says(page, "machines", "IP copied")
-  await says(page, "machines", "Sleep saves")
-  await page.eval(`${row("machines")}.querySelector("summary").click()`)
   await press(page, "machines", "Diagnostics")
   await says(page, "machines", "Machine responded")
   need(!await page.eval(`${row("machines")}.innerText.includes("secret-value-123")`), "A credential appeared in the output.")
@@ -70,53 +73,22 @@ const everything = () => withPage({}, async page => {
   await press(page, "machines", "Run command")
   await press(page, "machines", "Run on this machine")
   await says(page, "machines", "Machine responded")
-  await press(page, "adaptive", "checkbox")
-  await press(page, "adaptive", "Yes, change it")
-  await until("Adaptive scheduling", () => main().rent.adaptive)
   await press(page, "machines", "Sleep after work")
   need(stored(ichor.home, "server", "a37-one111").on, "Sleep without confirmation.")
   await press(page, "machines", "Yes, sleep when idle")
   await until("Stop assigning work", () => !stored(ichor.home, "server", "a37-one111").on)
-  await says(page, "machines", "No new work")
-  await press(page, "machines", "Workspace limits")
-  await page.waitFor(`document.querySelector(".st-main")?.innerText.includes("This God uses the shared key.")`, { label: "workspace controls" })
-  await open(page, "settings/rent")
-  await says(page, "tools", "2 of 3 work")
-  await press(page, "on", "checkbox")
-  await press(page, "on", "Yes, change it")
-  await until("rent on", () => main().rent.on)
-  await press(page, "machines", "Wake now")
-  await says(page, "machines", "Wake for $")
-  await press(page, "machines", "Wake for $")
-  await says(page, "machines", "no longer matches")
-  await press(page, "on", "checkbox")
-  await until("rent off", () => !main().rent.on)
-  await page.eval(`${row("tools")}.querySelector("summary").click()`); await says(page, "tools", "0.1.18-nightly.20261225.6761")
-  await page.waitFor(`document.querySelector(".st-main").innerText.includes("The day is enough for 24 hours, the month for about 6.2 hours a day")`, { label: "how far the limits reach" }); passed++
-  const sizes = () => page.eval<string>(`${row("size")}.innerText`)
-  need((await sizes()).includes("$0.16 an hour, $3.89 for 24 hours") && !(await sizes()).includes("64 GB"), `The price is missing, or a size is offered that this account may not have: ${await sizes()}`)
-  await press(page, "type", "Shared"); await until("shared", () => main().rent.type === "default" && main().rent.cpu <= 4)
-  await press(page, "size", "4 processors, 16 GB"); await until("its size", () => main().rent.cpu === 4 && main().rent.memory_gb === 16)
-  await press(page, "use", "Only tests"); await until("what for", () => main().rent.use === "tests")
-  for (const [k, v] of Object.entries({ wait_s: 90, day_usd: 5, month_usd: 50, idle_min: 20, delete_days: 2 })) { await number(page, k, v); await until(k, () => main().rent[k] === v) }
-
-  // --- For one God ---
-  await open(page, "w/cinder/setup/rent")
-  await page.waitFor(`document.querySelector(".st-main").innerText.includes("Renting is off for all Gods")`, { label: "It is not said that renting is off for all" }); passed++
-  await number(page, "day_usd", 1); await until("its day", () => rents()?.own?.day_usd === 1 && main().rent.day_usd === 5)
-  await press(page, "type", "Fast"); await until("its own kind", () => rents()?.own?.type === "performance" && main().rent.type === "default")
-  await press(page, "type", "Shared"); await until("the same as for all is not its own", () => rents()?.own && !("type" in rents().own) && !("cpu" in rents().own))
-  await number(page, "day_usd", 5); await until("as for all again", () => rents() && !("day_usd" in (rents().own ?? {})))
-  await press(page, "on", "checkbox"); await until("nothing for this one", () => rents()?.own?.on === false)
-  await press(page, "on", "checkbox"); await until("allowed again", () => rents() && !("on" in (rents().own ?? {})))
-
-  await open(page, "w/long/setup/rent"); await says(page, "key", "One machine still runs with an older key."); await says(page, "key", "I ended i2 there")
-  await open(page, "w/cinder/setup/rent")
+  await page.waitFor('!document.querySelector(".sv-machines .st-console")', { label: "No console after draining" })
+  need(JSON.stringify(main().rent) === original, "A per-machine action changed a spending limit")
+  await choose(page, "long")
+  await says(page, "key", "One machine still runs with an older key.")
+  await says(page, "key", "I ended i2 there")
+  await choose(page, "cinder")
   // --- Its key ---
   const type = (k: string) => page.waitFor(put(`${row("key")}?.querySelector("input")`, k), { label: "the field of the key" })
   await says(page, "key", "This God uses the shared key."); await press(page, "key", "Use a key of its own")
   const field = await page.eval<Record<string, string>>(`(() => { const e = ${row("key")}.querySelector("input"); return { type: e.type, auto: e.autocomplete, size: getComputedStyle(e).fontSize } })()`)
   need(field.type === "password" && field.auto === "off" && parseFloat(field.size!) >= 16, `The field of the key: ${JSON.stringify(field)}`)
+  need(await page.eval(`${row("key")}.querySelector("select").disabled`), "A draft key could be retargeted")
   await type("a-wrong-key-123"); await press(page, "key", "Try and use it"); await says(page, "key", "Agent 37 does not know this key. Nothing was saved.")
   need(await page.eval(`${row("key")}.querySelector("input").value`) === "a-wrong-key-123", "What one wrote is gone after a refusal.")
   mute = true; await type(GOOD); await press(page, "key", "Try and use it"); await says(page, "key", "Agent 37 does not answer right now. Nothing was saved."); mute = false
@@ -138,36 +110,30 @@ const everything = () => withPage({}, async page => {
 const member = () => withPage({}, async page => {
   await size(page, 390)
   await enter(page, ichor.url, "mem", "w/harbor/setup/rent")
-  await Bun.sleep(400)
+  await page.waitFor('!!document.querySelector(".st-side") && !location.pathname.includes("/rent")', { label: "Member redirects to workspace settings" })
   need(!await page.eval(`!!document.querySelector('.st-main[data-tab="rent"]') || /Rented machines|Agent 37/.test(document.querySelector("main")?.innerText ?? "")`), "A member finds what a God rents.")
+  await page.eval('location.hash = "servers"')
+  await page.waitFor('!!document.querySelector("[data-servers]")', { label: "Member can check machines" })
+  need(!await page.eval('!!document.querySelector(".srp-panel, .st-console, .srp-recovery, .srp-keys")'), "A member found owner-only controls on Servers.")
 })
-/** How both look. */
+/** Check the expanded account, key form and terminal together, including the long workspace name. */
 const looks = () => withPage({}, async page => {
   const dir = process.env.RENT_SHOTS
   if (dir) mkdirSync(dir, { recursive: true })
-  await enter(page, ichor.url, "owner", "settings/rent")
+  await enter(page, ichor.url, "owner", "w/long/setup/rent")
+  await open(page)
+  await choose(page, "long")
+  await press(page, "key", "Replace the key")
+  await page.eval(`${row("machines")}.querySelector(".st-console summary").click()`)
+  await says(page, "machines", "Diagnostics")
   for (const w of [360, 390, 1440]) {
     await size(page, w)
-    for (const [name, hash] of [["ichor", "settings/rent"], ["god", "w/long/setup/rent"]] as const) {
-      await open(page, hash)
-      await Bun.sleep(300)
+    for (const [name, selector] of [["account", ".srp-panel"], ["key", ".srp-keys"], ["console", ".st-console"]] as const) {
+      await page.eval(`document.querySelector("${selector}").scrollIntoView({block:"center", behavior:"instant"})`)
+      await Bun.sleep(150)
       const bad = await page.eval<string[]>(AUDIT)
       need(!bad.length, `${name} at ${w}: ${bad.slice(0, 6).join("; ")}`)
-      if (dir) await page.shot(`${dir}/rent-${name}-${w}.png`)
-      if (name !== "ichor") continue
-      await page.eval(`${row("machines")}.querySelector("li").scrollIntoView({ block: "center" })`)
-      await Bun.sleep(300)
-      if (dir) await page.shot(`${dir}/controls-${w}.png`)
-      await page.eval(`(() => {const d=${row("machines")}.querySelector("details");d.open=true;d.scrollIntoView({block:"center"})})()`)
-      await Bun.sleep(300)
-      const consoleFaults = await page.eval<string[]>(AUDIT)
-      need(!consoleFaults.length, `console at ${w}: ${consoleFaults.slice(0,5)}`)
-      if (dir) await page.shot(`${dir}/console-${w}.png`)
-      // The list of tools is folded, and fits when it is open.
-      await page.eval(`(() => { const d = ${row("tools")}.querySelector("details"); d.open = true; d.scrollIntoView({ block: "center" }) })()`)
-      const open_ = await page.eval<string[]>(AUDIT)
-      need(!open_.length, `the open list of tools at ${w}: ${open_.slice(0, 6).join("; ")}`)
-      if (dir) await page.shot(`${dir}/rent-tools-${w}.png`)
+      if (dir) await page.shot(`${dir}/${name}-${w}.png`)
     }
   }
 })

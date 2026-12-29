@@ -1,42 +1,13 @@
-import { useLiveSlice } from "../../live.ts"
-import { Own, Section, useRole } from "../row.tsx"
-import { scheduleAttention, schedulesMark, schedulesSummary } from "../schedule-summary.ts"
-import { SCHEDULES_ITEM, SchedulesLauncher } from "../schedules-shared.tsx"
+import { later } from "../../game/later.tsx"
+import { schedulesMark, schedulesSummary } from "../schedule-summary.ts"
+import { SCHEDULES_ITEM } from "../schedules-shared.tsx"
 import { items, type Tab } from "../tab.ts"
+
+const SchedulesView = later<{ setting?: string }>(async () => (await import("../../schedules.tsx")).SchedulesPage, "div")
 
 const S = items({
   schedules: SCHEDULES_ITEM,
 })
-
-function View() {
-  const owner = useRole() === "owner"
-  const live = useLiveSlice(s => ({
-    me: s.me,
-    state: s.state,
-    schedule: s.schedule,
-    routine: s.routine,
-    project: s.project,
-  }))
-  const attention = scheduleAttention(live)
-  const note = live.state === "closed"
-    ? attention ? `Offline. ${attention.label}.` : "Offline. Schedule status is unavailable right now."
-    : live.state !== "open"
-      ? attention ? `Connecting. ${attention.label}.` : "Connecting. Schedule status is unavailable right now."
-      : attention ? `${attention.label}.` : undefined
-  return (
-    <Section title="Schedules and routines">
-      <Own s={S.schedules}>
-        <SchedulesLauncher owner={owner}>
-          {note && (
-            <p className="st-note" data-bad={attention?.tone === "bad" ? "" : undefined} role="status">
-              {note}
-            </p>
-          )}
-        </SchedulesLauncher>
-      </Own>
-    </Section>
-  )
-}
 
 export const schedules: Tab = {
   id: "schedules",
@@ -48,5 +19,5 @@ export const schedules: Tab = {
   items: S,
   now: ({ live }) => schedulesSummary(live),
   mark: ({ live }) => schedulesMark(live),
-  View,
+  View: () => <SchedulesView setting={S.schedules.id} />,
 }

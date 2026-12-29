@@ -111,12 +111,16 @@ try {
     }
 
     await select(skillsLink)
-    await page.waitFor('document.querySelector("[data-tab=skills] .st-note")?.textContent?.includes("2 proposals waiting.") && !!document.querySelector(\'[data-tab=skills] a[href="#skills"]\')', { label: "Skills tab live note and launcher" })
+    await page.waitFor(`!!document.querySelector('[data-tab=skills] [data-setting=library] input[type=search], [data-tab=skills] a[href="#settings/folder/home"]') &&
+      !document.querySelector('[data-tab=skills] a[href="#skills"]')`, { label: "Skills opens its inventory or setup in place" })
 
     await page.eval('location.hash = "settings"')
     await page.waitFor(`!!${tag(schedulesLink)}`, { label: "Back to settings list before opening Schedules" })
     await select(schedulesLink)
-    await page.waitFor('document.querySelector("[data-tab=schedules] .st-note[data-bad]")?.textContent?.includes("Schedule failed.") && !!document.querySelector(\'[data-tab=schedules] a[href="#schedules"]\')', { label: "Schedules tab failure note and launcher" })
+    await page.waitFor(`!!document.querySelector("[data-tab=schedules] .sched-page[data-embedded] .sched-card") &&
+      !document.querySelector('[data-tab=schedules] a[href="#schedules"]')`, { label: "Schedules opens its controls in place" })
+    await page.waitFor(`document.querySelector("[data-tab=schedules] .st-note[data-bad]")?.textContent?.includes("Schedule failed.")`, { label: "Schedules shows its failure" })
+    await page.waitFor(`document.querySelector(".sched-wait-line")?.innerText.includes("Harbor: waits.")`, { label: "A wait without details is still visible" })
 
     await page.eval(`window.__emitSkillsWaiting(0)`)
     await page.eval(`window.__emitGone("routine", "r-fail")`)

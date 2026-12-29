@@ -5,11 +5,11 @@
  */
 import { findChromium, withPage, type Page } from "../page-kit.ts"
 import { enter, made, start, stored } from "../settings-kit.ts"
-import { AUDIT, PAGES, size } from "../settings-shots.ts"
+import { AUDIT, PAGES, size, waitForSetting } from "../settings-shots.ts"
 import { findWebKit, WebKitBrowser, type PageHandle } from "../phone.ts"
 import { testVoiceDeliveryInteractions } from "./voice-delivery-controls.ts"
 
-let passed = 0, seenRent = ""
+let passed = 0
 function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(what); passed++ }
 if (!findChromium()) {
   if (process.env.ICHOR_REQUIRE_WEBKIT) throw new Error("People requires both Chromium and WebKit")
@@ -39,7 +39,7 @@ async function model(page: Page, id: string, m: string) {
   await page.eval(`(() => { const e = document.querySelector(".mp-manual-input"); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(e, ${q(m)}); e.dispatchEvent(new Event("input", { bubbles: true })) })()`)
   await page.waitFor(`(() => { const b = document.querySelector(".mp-manual button"); if (!b || b.disabled) return false; b.click(); return true })()`, { label: "Use" })
 }
-async function until(what: string, f: () => unknown, ms = 15_000) { for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(40)) if (f()) return void passed++; throw new Error(`Ichor has not stored it: ${what}. ${seenRent}`) }
+async function until(what: string, f: () => unknown, ms = 15_000) { for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(40)) if (f()) return void passed++; throw new Error(`Ichor has not stored it: ${what}.`) }
 /** It says "Saved" for a moment and offers Undo for longer; both come only after the answer of Ichor. */
 const saved = async (page: Page, id: string) => { await page.waitFor(`["saved", "here"].includes(${row(id)}.dataset.state) || [...${row(id)}.querySelectorAll(".st-undo")].some(b => b.textContent.trim() === "Undo")`, { label: `${id} says saved`, timeout: 15_000 }); passed++ }
 const P = (id = "cinder") => stored(ichor.home, "project", id), main = () => stored(ichor.home, "settings", "main")
@@ -48,20 +48,8 @@ const P = (id = "cinder") => stored(ichor.home, "project", id), main = () => sto
 const everything = () => withPage({}, async page => {
   await size(page, 1440)
   await enter(page, ichor.url, "owner", "settings/rent")
-  await open(page, "settings/rent")
-  for (const [k, v] of Object.entries({ day_usd: 3, month_usd: 40, disk_gb: 16, idle_min: 30, delete_days: 7 })) { await write(page, k, `${v}`); await saved(page, k); await until(k, () => main().rent[k] === v) }
-  await click(page, "size", "4 processors, 16 GB"); await until("the size", () => main().rent.cpu === 4 && main().rent.memory_gb === 16)
-  await click(page, "type", "Fast"); await until("the kind", () => main().rent.type === "performance"); await click(page, "size", "8 processors, 64 GB"); await until("the biggest", () => main().rent.memory_gb === 64)
-  // Two quick choices about one machine: the second builds on the first, although Ichor has not answered yet.
-  await page.eval(`(() => { ${row("size")}.querySelector('input[value="8/32"]').click(); ${row("type")}.querySelector('input[value="vm"]').click() })()`)
-  await until("both quick choices", () => { const r = main().rent; seenRent = JSON.stringify(r); return r.type === "vm" && r.cpu === 8 && r.memory_gb === 32 })
-  await click(page, "type", "Shared"); await until("a size that the other kind has", () => { const r = main().rent; if (r.type === "default" && r.cpu === 2) return true; seenRent = JSON.stringify(r); return false })
-  await write(page, "all_day_usd", "5"); await until("all together", () => main().rent.all_day_usd === 5)
-  await click(page, "on"); await page.waitFor(`${row("on")}.innerText.includes("$5.00 a day and $40.00 a month")`, { label: "what renting may cost" })
-  need(main().rent.on === false, "Renting is on before one has said yes.")
-  await click(page, "on", "Yes"); await until("renting", () => main().rent.on === true)
-  await click(page, "on", "Undo"); await until("undone", () => main().rent.on === false)
-
+  await page.waitFor(`location.pathname === "/servers" && !!document.querySelector("[data-servers-rent-panel]")`, { label: "Old rent address opens Servers" })
+  need(main().rent.on === false && !await page.eval(`!!document.querySelector('[data-setting="day_usd"], [data-setting="size"]')`), "A bookmark changed rental settings or exposed old controls.")
   await open(page, "settings/folder"); await write(page, "home", "git@github.com:made-up/other.git"); await until("the folder", () => main().home === "git@github.com:made-up/other.git")
   await open(page, "settings/servers"); await click(page, "use.gamma"); await until("a server off", () => stored(ichor.home, "server", "gamma").on === false)
   await open(page, "settings/look"); await click(page, "strength", "Calm"); await saved(page, "strength")
@@ -77,8 +65,11 @@ const everything = () => withPage({}, async page => {
   // Harbor gets another name meanwhile, and so another address.
   await page.goto(ichor.url + "/#w/harbor"); await page.waitFor(`/^\\/[a-z-]+\\/chat$/.test(location.pathname)`, { label: "Ichor opens with the chat", timeout: 30_000 }); passed++
   await open(page, "settings/you"); await click(page, "enter", "Sends"); await saved(page, "enter")
-  await open(page, "settings/about"); await page.waitFor(`${row("keys")}?.innerText.includes("Missing")`, { label: "which keys are there" })
-  need(await page.eval(`${row("version")}.innerText.includes("Ichor learned to fly")`), "What is new does not show.")
+  await page.eval('location.hash = "settings/about"')
+  await page.waitFor(`location.pathname === "/servers" && !!document.querySelector("[data-servers-rent-panel]")`, { label: "Old About address opens Servers" })
+  need(!await page.eval('!!document.querySelector(".srp-services")'), "Service presence should load only when requested.")
+  await page.eval('document.querySelector(".srp-panel summary").click()')
+  await page.waitFor(`document.querySelector(".srp-services")?.innerText.includes("Missing")`, { label: "Service presence in Servers" })
   await open(page, "settings/look")
   need(await page.eval(`(() => { const p = JSON.parse(localStorage.effects); return p.strength === "calm" && p.sound === true })()`), "The device does not keep it.")
   await page.waitFor(`[...document.querySelectorAll(".st-tab")].some(e => e.innerText.includes("Calm effects, sound on"))`, { label: "the new value in the list", timeout: 1_000 }); passed++
@@ -128,8 +119,11 @@ async function flow(page: Page | PageHandle, width: number, read: () => Roster) 
     await wait(`!document.querySelector('${dialog}') && !!document.querySelector('${person}[data-role="${role}"]') &&
       ${button(person, "Member")}?.getAttribute("aria-pressed") === "${role === "member"}" &&
       ${button(person, "Owner")}?.getAttribute("aria-pressed") === "${role === "owner"}"`, role + " selected")
-    const saved = read()
-    check(saved.members?.includes(invitee.id) && !!saved.owners?.includes(invitee.id) === (role === "owner"), role + " saved with membership")
+    // Live roster updates can arrive before the queued TerraScale write.
+    await until(label + ": " + role + " saved with membership", () => {
+      const saved = read()
+      return saved.members?.includes(invitee.id) && !!saved.owners?.includes(invitee.id) === (role === "owner")
+    })
   }
   await wait(`!!document.querySelector('${add} input[type=email]:enabled')`, "invitation ready")
   await wait(`innerWidth === ${width} && !!document.querySelector('[data-person="owner"][data-role="owner"]') &&
@@ -180,8 +174,10 @@ async function flow(page: Page | PageHandle, width: number, read: () => Roster) 
     } else if (next === "Member") await selected("member")
     else {
       await wait(`!document.querySelector('${dialog}, ${person}') && !!document.querySelector('[data-person="lea"]')`, "only Ari removed")
-      const saved = read()
-      check(!saved.members?.includes(invitee.id) && !saved.owners?.includes(invitee.id) && saved.owners?.includes("lea"), "Wrong person removed")
+      await until(label + ": only Ari removed from storage", () => {
+        const saved = read()
+        return !saved.members?.includes(invitee.id) && !saved.owners?.includes(invitee.id) && saved.owners?.includes("lea")
+      })
     }
   }
   console.log(label + ": Member → Owner → reload → Member → removed, including cancellations")
@@ -253,9 +249,10 @@ const oneGod = () => withPage({}, async page => {
   need(await page.eval(`${row("add")}.querySelector('input[type="email"]').value`) === "o@example.invalid", "Refused invite must preserve email input")
   await exercisePeople(page, ichor.url, P)
   await size(page, 1440)
-  const own = () => main().rents?.cinder?.own
-  await open(page, "w/cinder/setup/rent"); await write(page, "day_usd", "0.5"); await until("its own limit", () => own()?.day_usd === 0.5); await click(page, "on"); await until("nothing rented for it", () => own()?.on === false)
-  await click(page, "on"); await until("it may again", () => own()?.on === undefined && own()?.day_usd === 0.5)
+  const before = JSON.stringify(main().rents?.cinder)
+  await page.eval('location.hash = "w/cinder/setup/rent"')
+  await page.waitFor(`location.pathname === "/servers" && !!document.querySelector("[data-servers-rent-panel]")`, { label: "Workspace rental bookmark opens Servers" })
+  need(JSON.stringify(main().rents?.cinder) === before, "A bookmark overwrote a workspace rental limit.")
   await open(page, "w/cinder/setup/live"); await click(page, "push", "Go live"); await until("by itself", () => P().push === "alone"); await write(page, "site", "https://ember.example.com/health"); await until("the address", () => P().live === "https://ember.example.com/health")
   await write(page, "site", "http://not-safe.example.com"); await page.waitFor(`${row("site")}.innerText.includes("Not saved. Only https")`, { label: "a refusal at its place" })
   need(await page.eval(`${row("site")}.querySelector("input").value`) === "http://not-safe.example.com", "What one wrote is gone after a refusal.")
@@ -332,16 +329,15 @@ const together = () => withPage({}, one => withPage({}, async two => {
 
 /** What fits, and a "?" for every field. */
 const fits = () => withPage({}, async page => {
-  const FIELDS = `[...document.querySelectorAll(".st-main :is(input:not([type=hidden], .sr-only), select, textarea)")].filter(e => { const r = e.closest("[data-setting]"); return !r || !(r.querySelector(".gk-tip-btn") && (e.ariaLabel || e.labels?.length || e.closest("[aria-label]"))) }).map(e => (e.closest(".st-section")?.innerText ?? "").slice(0, 60) + " " + e.outerHTML.slice(0, 90))`
+  const FIELDS = `[...document.querySelectorAll(".st-main :is(input:not([type=hidden], .sr-only), select, textarea)")].filter(e => { const r = e.closest("[data-setting]"); return !(e.ariaLabel || e.labels?.length || e.closest("[aria-label]")) || (r && !r.querySelector(".gk-tip-btn") && !r.closest(".si-tools, .sched-toolbar")) }).map(e => (e.closest(".st-section")?.innerText ?? "").slice(0, 60) + " " + e.outerHTML.slice(0, 90))`
   for (const [w, user] of [[360, "owner"], [390, "mem"], [1440, "owner"]] as const) {
     await size(page, w)
     await enter(page, ichor.url, user, "settings"); if (w !== 360) await page.reload()
     await page.waitFor(`!!document.querySelector(".st-side")`, { label: "the list", timeout: 30_000 })
     for (const [name, hash] of PAGES) {
-      if (user === "mem" && /rent|folder|archive|god-live|long|teach|voice/.test(name)) continue
-      const tab = /set(?:up|tings)\/(\w+)$/.exec(hash)?.[1]
+      if (user === "mem" && /folder|archive|god-live|long|teach|voice|skills|schedules|routines/.test(name)) continue
       await page.eval(`location.hash = ${q(hash)}`)
-      await page.waitFor(`!!document.querySelector(${q(tab ? `.st-main[data-tab="${tab}"]` : w < 1000 ? ".st-side" : ".st-main")})`, { label: `${name} at ${w} for ${user}` })
+      await waitForSetting(page, hash, w, `${name} at ${w} for ${user}`)
       if (user === "mem" && name === "god-people") {
         need(await page.eval(`!!document.querySelector('[data-person="mem"]') && !${row("add")} &&
           !document.querySelector('[data-invite], [data-person] button[aria-pressed]') &&

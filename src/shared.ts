@@ -21,9 +21,11 @@ import { read as readMedia } from "./media.ts"
 import { forOwner, hasPersonalFields } from "./owner-view.ts"
 import { inside, isMember, member, roleOf, seen, type Seen } from "./member.ts"
 import type { OwnUse } from "./own-use.ts"
+import { rentalRecovery } from "./rent-recovery.ts"
 import { isPureServerTelemetry, telemetryMoved } from "./servers.ts"
 import { acceptConversationReply } from "./conversation-answer.ts"
 import { acceptProjectReply, answerAgentQuestion } from "./project-answer.ts"
+import { hiddenDoc, inTrash, projectOf, trashMark } from "./project-trash.ts"
 import { pendingPrompts } from "./project-prompts.ts"
 import { previewDoc } from "./report-preview.ts"
 import { matchesProof } from "./proof-passages.ts"
@@ -56,13 +58,13 @@ export function partOf(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | u
   return member(s, kind, doc)
 }
 
-export const mayRead = (me: Me, media: string) => { const m = get("media", media); return m && (me.owner || partOf(seen(me), "media", m)) ? m : undefined }
+export const mayRead = (me: Me, media: string) => { const m = get("media", media); return m && !inTrash(m.project) && (me.owner || partOf(seen(me), "media", m)) ? m : undefined }
 export const mayReadAsync = async (me: Me, media: string) => { await ensureMedia(media); return mayRead(me, media) }
 
 /** A logo file that this user may fetch for a workspace, or undefined when they may not. */
 export function maySeeLogo(me: Me, projectId: string, logoId: string): LogoFile | undefined {
   const logo = get("project", projectId)?.logo
-  if (!logo || (!me.owner && !seen(me).gods.has(projectId))) return
+  if (!logo || inTrash(projectId) || (!me.owner && !seen(me).gods.has(projectId))) return
   return [logo.show, logo.icon, logo.found, logo.own, ...(logo.list ?? [])].find(f => f?.id === logoId)
 }
 
@@ -78,6 +80,7 @@ function previewQuest(q: Quest) {
 
 /** One document as this user may see it, or undefined when they may not. */
 export function view<K extends Kind>(me: Me, kind: K, doc: Docs[K]): Docs[K] | undefined {
+  if (hiddenDoc(kind, doc)) return
   // What Ichor tells the God about a stuck quest never leaves the server, not even for the owner.
   if (kind === "message" && ((doc as Message).wake || hiddenDeadlineMessage(me, doc.id))) return
   if (!me.owner) return partOf(seen(me), kind, doc) as Docs[K] | undefined
@@ -105,6 +108,10 @@ function ownerQuest(q: Quest): Quest {
 }
 
 function ownerDoc<K extends Kind>(kind: K, doc: Docs[K], viewer?: Me): Docs[K] {
+  if (kind === "server" && viewer?.owner && !viewer.trying) {
+    const offer = rentalRecovery(doc as Server)
+    if (offer) return { ...doc, rentalRecovery: offer }
+  }
   if (kind === "user" && viewer?.id === doc.id) {
     return { ...forOwner(kind, doc, viewer?.id), ...personalSnoozes(viewer, doc as User) }
   }
@@ -132,7 +139,7 @@ export function docsFor(me: Me): { [K in Kind]: Docs[K][] } {
 function visibleDocs(me: Me) {
   const s = me.owner ? undefined : seen(me)
   return Object.fromEntries(kinds.map(k => {
-    let docs: Docs[Kind][] = all(k)
+    let docs: Docs[Kind][] = (all(k) as Docs[Kind][]).filter(d => !hiddenDoc(k, d))
     if (k === "message") docs = (docs as Message[]).filter(m => !m.wake && !hiddenDeadlineMessage(me, m.id))
     if (k === "media") docs = (docs as Media[]).filter(m => !isProofMedia(m))
     if (me.trying && k === "quest") docs = (docs as Quest[]).map(previewQuest)
@@ -194,7 +201,7 @@ export async function olderQuests(
   const s = me.owner ? undefined : seen(me)
   const allVisibleQuests: Quest[] = []
   for (const raw of all("quest")) {
-    if (project && raw.project !== project) continue
+    if (inTrash(raw.project) || (project && raw.project !== project)) continue
     const base = me.trying ? previewQuest(raw) : raw
     const shown = s ? partOf(s, "quest", base) as Quest | undefined : ownerDoc("quest", base, me)
     if (shown) allVisibleQuests.push(s ? previewDoc("quest", shown) : shown)
@@ -574,7 +581,7 @@ export function connect(me: Me, send: (text: string) => void, close: () => void,
   }
   peerRef = peer
   // A pending message resolved while offline is no longer in newest(). Include its change in the delta.
-  const sees = () => feed?.sees() ?? JSON.stringify([me.trying ? "preview" : "owner", me.id, answerRevision()])
+  const sees = () => feed?.sees() ?? JSON.stringify([me.trying ? "preview" : "owner", me.id, answerRevision(), trashMark()])
   feed?.scan(docs.message)
   const less = missed(since, sees(), docs, me.owner && !me.trying, me.owner ? undefined : seen(me).gods)
   // Expiry or settlement while offline need not change the stored account.
@@ -664,7 +671,25 @@ function broadcast(c: Change, derived = false) {
   // What was told before has to be right, also while no page of the owner is open.
   const unchanged = derived && "doc" in owners && unchangedOwnerQuest(owners.doc)
   if (!unchanged) whole()
-  for (const p of [...peers]) try { if (!unchanged || !p.me.owner) p.see(c, whole) } catch (e) { console.error("A socket missed a change", e); p.close() }
+  // An owner's page has nothing of a deleted project. What was told stays right for when it is put back.
+  const hidden = "doc" in c && hiddenDoc(c.kind, c.doc)
+  for (const p of [...peers]) try { if (!p.me.owner || (!unchanged && !hidden)) p.see(c, whole) } catch (e) { console.error("A socket missed a change", e); p.close() }
+}
+
+/** A project was deleted or put back: every open page of the owner loses or gets all of it at once. Members never saw it archived. */
+export function projectMoved(project: string) {
+  const away = inTrash(project)
+  for (const p of [...peers]) {
+    if (!p.me.owner) continue
+    try {
+      if (away) for (const kind of kinds) for (const doc of all(kind)) {
+        if (projectOf(kind, doc) === project && !(kind === "media" && isProofMedia(doc as Media))) p.send(JSON.stringify({ kind, gone: doc.id }))
+      }
+      else for (const [kind, docs] of Object.entries(docsFor(p.me)) as [Kind, Docs[Kind][]][]) for (const doc of docs) {
+        if (projectOf(kind, doc) === project) p.send(JSON.stringify({ kind, doc }))
+      }
+    } catch (e) { console.error("A socket missed a deleted project", e); p.close() }
+  }
 }
 
 const people = new Map<string, string>()

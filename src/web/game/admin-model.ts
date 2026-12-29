@@ -412,6 +412,20 @@ function maybeRaw(value: unknown, label: string): string | undefined {
 }
 
 export function formatAdminItemValues(item: AdminItem, showAfter: boolean): FormattedAdminItemValues {
+  // An addition has no previous spelling. History keeps the verified outcome
+  // without retaining the owner's free text, so a missing value is intentional.
+  if (item.id === "setting.ichor.voice.words" && item.before.current === null) {
+    const word = safeText(item.proposed.proposed ?? item.proposed.current, 80)
+    const added = showAfter && item.status === "verified"
+    const after = added ? safeText(item.after?.current, 80) : undefined
+    return {
+      beforeSaved: "Not in dictionary", proposed: word ?? "One new spelling",
+      ...(added && { afterSaved: after ?? "Word added" }),
+      transition: added ? after ? `Added “${after}”` : "Word added"
+        : showAfter ? "Check your Voice dictionary" : word ? `Add “${word}”` : "Review spelling",
+      hasDistinctEffective: false,
+    }
+  }
   const beforeUnwrapped = unwrapSavedEffective(item.before.current)
   const beforeSavedVal = beforeUnwrapped.wrapped ? beforeUnwrapped.saved : item.before.current
   const beforeEffVal = item.before.effective !== undefined

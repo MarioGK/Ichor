@@ -1,15 +1,20 @@
 /**
- * Schedules: one owner-only page for Ichor's three built-in schedules (Tighten the memory, Learn, Clear away threads),
+ * Schedules: one owner-only surface (embedded inline in Settings > Schedules and reachable via #schedules)
+ * for Ichor's three built-in schedules (Tighten the memory, Learn, Clear away threads),
  * open care suggestions, own-server quiet thread controls, and all owner routines grouped by workspace.
+ * Layout, progressive disclosure, natural schedule choices, and starter templates mirror T3 Code's
+ * Scheduled Tasks settings surface inside Ichor's forged dark War Table UI.
  */
 import { Button, Tabs, Tag } from "./game/kit.tsx"
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react"
+import { isOwner } from "../rights.ts"
 import { threadText } from "../schedule-text.ts"
-import type { Habit, Message, Project, Routine, Schedule, ScheduleId, ScheduleOwn, Server } from "../types.ts"
+import type { Habit, Message, Project, Routine, Schedule, ScheduleId, ScheduleOwn, Server, When } from "../types.ts"
 import { ALL_DAYS, normalizeWhen, sayWhen, validZone } from "../when.ts"
 import { feel } from "./effects/feel.ts"
 import {
   allZones,
+  browserZone,
   clockInZone,
   draftFromWhen,
   evaluateDraft,
@@ -21,7 +26,8 @@ import {
 } from "./habits.tsx"
 import { change, order, useLiveSlice } from "./live.ts"
 import { Unfinished, useUnfinished } from "./settings/unfinished.tsx"
-import { scheduleWorkspace, settingsReturn } from "./settings/origin.ts"
+import { scheduleWorkspace, settingsReturn, settingsWorkspace } from "./settings/origin.ts"
+import { scheduleAttention } from "./settings/schedule-summary.ts"
 import { RoutineCreateDialog } from "./routine-create.tsx"
 import {
   CareRunModelDetails,
@@ -49,7 +55,64 @@ type BuiltinMeta = {
   title: string
   what: string
   fallbackWhen: Schedule["when"]
+  presets: readonly SchedulePreset[]
 }
+
+type SchedulePreset = {
+  id: string
+  label: string
+  when: When
+}
+
+type RoutineTemplate = {
+  id: string
+  icon: "inbox" | "check" | "repair"
+  title: string
+  badge: string
+  wish: string
+  when: When
+}
+
+const CARE_PRESETS: readonly SchedulePreset[] = [
+  { id: "daily-0300", label: "Daily 03:00", when: { days: [...ALL_DAYS], at: "03:00" } },
+  { id: "daily-0330", label: "Daily 03:30", when: { days: [...ALL_DAYS], at: "03:30" } },
+  { id: "weekdays-0800", label: "Weekdays 08:00", when: { days: [1, 2, 3, 4, 5], at: "08:00" } },
+  { id: "every-6h", label: "Every 6 hours", when: { days: [...ALL_DAYS], every: 360 } },
+]
+
+const THREAD_PRESETS: readonly SchedulePreset[] = [
+  { id: "every-30m", label: "Every 30 min", when: { days: [...ALL_DAYS], every: 30 } },
+  { id: "every-1h", label: "Every hour", when: { days: [...ALL_DAYS], every: 60 } },
+  { id: "every-4h", label: "Every 4 hours", when: { days: [...ALL_DAYS], every: 240 } },
+  { id: "every-6h", label: "Every 6 hours", when: { days: [...ALL_DAYS], every: 360 } },
+]
+
+const ROUTINE_TEMPLATES: readonly RoutineTemplate[] = [
+  {
+    id: "morning-checkin",
+    icon: "inbox",
+    title: "Morning check-in",
+    badge: "Weekdays at 08:30",
+    wish: "Tell me which quests are open, waiting on me, or stuck overnight.",
+    when: { days: [1, 2, 3, 4, 5], at: "08:30" },
+  },
+  {
+    id: "daily-summary",
+    icon: "check",
+    title: "Daily delivery summary",
+    badge: "Daily at 18:00",
+    wish: "Summarize what went live today and flag any follow-ups.",
+    when: { days: [...ALL_DAYS], at: "18:00" },
+  },
+  {
+    id: "watch-checks",
+    icon: "repair",
+    title: "Watch failing checks",
+    badge: "Every 6 hours",
+    wish: "Check for recent failed runs or regressions and list what needs fixing.",
+    when: { days: [...ALL_DAYS], every: 360 },
+  },
+]
 
 const BUILTINS: readonly BuiltinMeta[] = [
   {
@@ -57,20 +120,32 @@ const BUILTINS: readonly BuiltinMeta[] = [
     title: "Tighten the memory",
     what: "Shortens notes and instructions, joins doubles, and drops what is outdated.",
     fallbackWhen: { days: [...ALL_DAYS], at: "03:00" },
+    presets: CARE_PRESETS,
   },
   {
     id: "learn",
     title: "Learn",
     what: "Reads ended quests, Angel findings, and your corrections to propose lessons and skills.",
     fallbackWhen: { days: [...ALL_DAYS], at: "03:30" },
+    presets: CARE_PRESETS,
   },
   {
     id: "threads",
     title: "Clear away threads",
     what: "Settles finished Ichor threads and clears safe folders.",
     fallbackWhen: { days: [...ALL_DAYS], every: 360 },
+    presets: THREAD_PRESETS,
   },
 ]
+
+function matchesPreset(draft: WhenDraft, preset: SchedulePreset): boolean {
+  const target = draftFromWhen(preset.when, draft.tz)
+  if (draft.mode !== target.mode) return false
+  if (draft.days.length !== target.days.length || draft.days.some((d, i) => d !== target.days[i])) return false
+  if (draft.mode === "at") return draft.at.trim() === target.at
+  if (draft.mode === "hours") return draft.hours.trim() === target.hours && !draft.from.trim() && !draft.to.trim()
+  return draft.minutes.trim() === target.minutes && !draft.from.trim() && !draft.to.trim()
+}
 
 function lowerLead(why: string): string {
   const s = why.trim()
@@ -98,14 +173,20 @@ function ownCountLine(own?: ScheduleOwn): string {
   return `${own.quiet} of your own ${noun} older than ${own.days} ${dayWord} and quiet`
 }
 
-export function SchedulesPage() {
-  const project = scheduleWorkspace()
-  const scope = (project || settingsReturn("schedules")) ? JSON.stringify(["schedules", project]) : undefined
-  return <Unfinished scope={scope}><Schedules project={project} /></Unfinished>
+export function SchedulesPage({ setting }: { setting?: string }) {
+  const embedded = Boolean(setting)
+  const project = embedded ? settingsWorkspace() : scheduleWorkspace()
+  const scope = embedded
+    ? JSON.stringify(["schedules", project])
+    : (project || settingsReturn("schedules"))
+      ? JSON.stringify(["schedules", project])
+      : undefined
+  return <Unfinished scope={scope}><Schedules project={project} setting={setting} /></Unfinished>
 }
 
-function Schedules({ project: launch }: { project?: string }) {
+function Schedules({ project: launch, setting }: { project?: string; setting?: string }) {
   const live = useLiveSlice(s => ({
+    me: s.me,
     state: s.state,
     project: s.project,
     server: s.server,
@@ -115,7 +196,8 @@ function Schedules({ project: launch }: { project?: string }) {
     routine: s.routine,
     quest: s.quest,
   }))
-  const back = settingsReturn("schedules")
+  const embedded = Boolean(setting)
+  const back = !embedded ? settingsReturn("schedules") : undefined
   const connected = live.state === "open"
   const zones = useMemo(allZones, [])
 
@@ -180,6 +262,7 @@ function Schedules({ project: launch }: { project?: string }) {
 
   const [filter, setFilter] = useUnfinished("filter", "all")
   const [creating, setCreating] = useState(false)
+  const [, setNewHabitDraft] = useUnfinished<unknown>("editing:habit:new", undefined)
   const cards = useMemo(() => BUILTINS.map(meta => {
     const schedule = scheduleById.get(meta.id) ?? {
       id: meta.id, on: false, tz: "UTC", when: meta.fallbackWhen, from: 0,
@@ -202,25 +285,46 @@ function Schedules({ project: launch }: { project?: string }) {
   const pausedCount = cards.filter(c => !c.schedule.on).length
     + live.habit.filter(h => !h.on || projectById.get(h.project)?.archived).length
   const [editingHabit, setEditingHabit] = useUnfinished<string | null>("habit", null)
+  const summaryAttention = useMemo(() => scheduleAttention(live), [live])
+
+  if (!isOwner(live.me)) return null
+
+  const createButton = activeProjects.length > 0 && (
+    <Button kind="main" size="sm" className="sched-create" icon={<Icon name="plus" size={14} />}
+      aria-haspopup="dialog" onClick={event => {
+        event.currentTarget.focus({ preventScroll: true })
+        setCreating(true)
+      }}>New routine</Button>
+  )
+
+  const useTemplate = (tpl: RoutineTemplate, trigger: HTMLElement) => {
+    trigger.focus({ preventScroll: true })
+    setNewHabitDraft({
+      sentence: "",
+      wish: tpl.wish,
+      wishEdited: true,
+      draft: draftFromWhen(tpl.when, browserZone()),
+      modelDraft: UNCHANGED_MODEL_DRAFT,
+    })
+    setCreating(true)
+  }
 
   return (
-    <div className="sched-page" data-page-root="schedules">
+    <div className="sched-page" data-page-root="schedules" data-embedded={embedded ? "" : undefined}>
       <style>{schedulesCss}</style>
       <style>{habitsCss}</style>
       <datalist id="ichor-zones">{zones.map(z => <option key={z} value={z} />)}</datalist>
 
-      <header className="sched-head">
-        <div className="sched-head-left">
-          <Button kind="quiet" size="sm" className="sched-back" aria-label={back ? "Back to Settings" : "Back to the menu"}
-            icon={<Icon name="back" />} onClick={() => go(settingsReturn("schedules") ?? "menu")}>Back</Button>
-          <h1 className="sched-head-title">Schedules</h1>
-        </div>
-        {activeProjects.length > 0 && <Button kind="main" size="sm" className="sched-create"
-          aria-haspopup="dialog" onClick={event => {
-            event.currentTarget.focus({ preventScroll: true })
-            setCreating(true)
-          }}>New routine</Button>}
-      </header>
+      {!embedded && (
+        <header className="sched-head">
+          <div className="sched-head-left">
+            <Button kind="quiet" size="sm" className="sched-back" aria-label={back ? "Back to Settings" : "Back to the menu"}
+              icon={<Icon name="back" />} onClick={() => go(settingsReturn("schedules") ?? "menu")}>Back</Button>
+            <h1 className="sched-head-title">Schedules</h1>
+          </div>
+          {createButton}
+        </header>
+      )}
 
       <div className="sched-body">
         {!connected && (
@@ -229,14 +333,25 @@ function Schedules({ project: launch }: { project?: string }) {
           </p>
         )}
 
-        <Tabs className="sched-filters" label="Filter schedules" value={filter} onChange={setFilter}
-          items={[
-            { id: "all", label: "All" },
-            { id: "attention", label: "Needs attention", count: attentionCount, tone: attentionCount ? "bad" : undefined },
-            { id: "paused", label: "Paused", count: pausedCount },
-          ]} />
-        {filter === "attention" && !attentionCount && <p className="dim" role="status">No schedules need attention.</p>}
-        {filter === "paused" && !pausedCount && <p className="dim" role="status">No paused schedules.</p>}
+        {embedded && connected && summaryAttention && (
+          <p className="st-note sched-status-note" data-bad={summaryAttention.tone === "bad" ? "" : undefined} role="status">
+            {summaryAttention.label}.
+          </p>
+        )}
+
+        <div className="sched-toolbar" data-setting={setting}>
+          <Tabs className="sched-filters" label="Filter schedules" value={filter} onChange={setFilter}
+            items={[
+              { id: "all", label: "All" },
+              { id: "attention", label: "Needs attention", count: attentionCount, tone: attentionCount ? "bad" : undefined },
+              { id: "paused", label: "Paused", count: pausedCount },
+            ]} />
+          {embedded && createButton}
+        </div>
+
+        {filter === "attention" && !attentionCount && <p className="dim sched-empty-filter" role="status">No schedules need attention.</p>}
+        {filter === "paused" && !pausedCount && <p className="dim sched-empty-filter" role="status">No paused schedules.</p>}
+
         {openSuggestions.length > 0 && (
           <section className="sched-sec" aria-label="Proposals from care" hidden={filter !== "all"}>
             <div className="sched-sec-head">
@@ -264,6 +379,10 @@ function Schedules({ project: launch }: { project?: string }) {
 
         <section className="sched-sec" aria-label="Built-in schedules"
           hidden={!cards.some(c => show(c.attention, c.schedule.on))}>
+          <div className="sched-sec-head">
+            <h2>Built-in schedules</h2>
+            <span className="sched-sec-sub">Automatic maintenance and thread cleanup</span>
+          </div>
           <div className="sched-cards">
             {cards.map(({ meta, schedule, status, runs, attention }) => (
               <ScheduleCard key={meta.id} meta={meta} schedule={schedule} status={status} runs={runs}
@@ -287,7 +406,7 @@ function Schedules({ project: launch }: { project?: string }) {
                 <div key={projectId} className="sched-ws-group"
                   hidden={!list.some(h => show(habitAttention(h), h.on && !project?.archived))}>
                   <div className="sched-ws-head">
-                    {project && <Tile kind="workspace" id={project.id} size={24} />}
+                    {project && <Tile kind="workspace" id={project.id} size={22} />}
                     <h3>{project?.name ?? projectId}{project?.archived ? " (archived)" : ""}</h3>
                     <span className="sched-ws-count">{list.length}</span>
                   </div>
@@ -320,10 +439,37 @@ function Schedules({ project: launch }: { project?: string }) {
               ))}
             </div>
           ) : (
-            <p className="dim">No routines of your own yet.</p>
+            <div className="sched-empty-block">
+              <div className="sched-empty-card">
+                <p className="sched-empty-title">No routines of your own yet.</p>
+                <p className="dim">
+                  {activeProjects.length > 0
+                    ? "A routine sends a recurring wish to a workspace’s God on your schedule."
+                    : "Add a workspace first to create your own routines."}
+                </p>
+              </div>
+              {activeProjects.length > 0 && (
+                <div className="sched-templates-wrap">
+                  <h3 className="sched-templates-head">Start from an example</h3>
+                  <div className="sched-templates">
+                    {ROUTINE_TEMPLATES.map(tpl => (
+                      <div key={tpl.id} className="sched-template">
+                        <div className="sched-template-top">
+                          <Icon name={tpl.icon} size={15} />
+                          <Tag tone="calm">{tpl.badge}</Tag>
+                        </div>
+                        <p className="sched-template-title">{tpl.title}</p>
+                        <p className="sched-template-desc">{tpl.wish}</p>
+                        <div className="sched-template-foot">
+                          <Button kind="quiet" size="sm" onClick={e => useTemplate(tpl, e.currentTarget)}>Use template</Button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
           )}
-
-          {!activeProjects.length && <p className="dim">Add a workspace first to create your own routines.</p>}
         </section>
       </div>
       <RoutineCreateDialog project={launch} open={creating} close={() => setCreating(false)} projects={activeProjects}
@@ -458,55 +604,84 @@ function ScheduleCard({
       data-off={!schedule.on || undefined}
       data-state={cardState}
     >
-      <div className="sched-card-head">
-        <div className="sched-card-title">
-          <h3>
-            <span>{meta.title}</span>
-            {running && <span className="sched-pill" data-tone="run">{meta.id === "threads" && recovering ? "Recovering" : "Running"}</span>}
-            {!running && failed && <span className="sched-pill" data-tone="bad">Failed</span>}
-            {!running && !failed && (workspaceWait || retryAt !== undefined) && (
-              <span className="sched-pill" data-tone={retryAt !== undefined ? "quiet" : "wait"}>Waiting</span>
-            )}
-          </h3>
-        </div>
-        <label className="switch sched-toggle">
-          <input
-            type="checkbox"
-            role="switch"
-            checked={schedule.on}
-            disabled={!connected || !!pending}
-            aria-label={`${schedule.on ? "Turn off" : "Turn on"} ${meta.title}`}
-            onChange={e => {
-              feel("switch")
-              void send("toggle", { on: e.target.checked })
-            }}
-          />
-          <span>{schedule.on ? "On" : "Paused"}</span>
-        </label>
-      </div>
+      <div className="sched-row-main">
+        <div className="sched-row-body">
+          <div className="sched-card-head">
+            <div className="sched-card-title">
+              <h3>
+                <span>{meta.title}</span>
+                {running && <span className="sched-pill" data-tone="run">{meta.id === "threads" && recovering ? "Recovering" : "Running"}</span>}
+                {!running && failed && <span className="sched-pill" data-tone="bad">Failed</span>}
+                {!running && !failed && (workspaceWait || retryAt !== undefined) && (
+                  <span className="sched-pill" data-tone={retryAt !== undefined ? "quiet" : "wait"}>Waiting</span>
+                )}
+              </h3>
+            </div>
+            <label className="switch sched-toggle sched-toggle-narrow">
+              <input
+                type="checkbox"
+                role="switch"
+                checked={schedule.on}
+                disabled={!connected || !!pending}
+                aria-label={`${schedule.on ? "Turn off" : "Turn on"} ${meta.title}`}
+                onChange={e => {
+                  feel("switch")
+                  void send("toggle", { on: e.target.checked })
+                }}
+              />
+              <span>{schedule.on ? "On" : "Paused"}</span>
+            </label>
+          </div>
 
-      <div className="sched-meta">
-        <p className="sched-when-line">
-          <span>{sayWhen(schedule.when)}</span>
-          <span className="sched-tz">{schedule.tz}</span>
-        </p>
-        {needsWorkspace && (
-          <p className="sched-run-line">
-            <RoutineSavedModel model={schedule.model} />
-          </p>
-        )}
-        {(schedule.on || lastAt !== undefined || retryAt !== undefined) && <p className="sched-run-line" data-failed={failed || undefined}>
-          {retryAt !== undefined ? (
-            <><span role="status" className="sched-run-reason">{meta.id === "threads" ? threadText(retryReason) : retryReason}</span>{" "}<b>Trying again at {retryTime(retryAt, schedule.tz)}.</b></>
-          ) : lastAt ? (
-            <><b>Last:</b> {formatRun(lastAt, schedule.tz)}{lastSaid && <span className="sched-run-reason">{lastSaid}</span>}</>
-          ) : (
-            <>Not run yet.</>
-          )}
-        </p>}
-        {schedule.on && <p className="sched-run-line">
-          {schedule.next ? <><b>Next:</b> {formatRun(schedule.next, schedule.tz)}</> : "Next run pending"}
-        </p>}
+          <div className="sched-meta">
+            <p className="sched-when-line">
+              <span>{sayWhen(schedule.when)}</span>
+              <span className="sched-tz">{schedule.tz}</span>
+            </p>
+            {needsWorkspace && (
+              <p className="sched-run-line">
+                <RoutineSavedModel model={schedule.model} />
+              </p>
+            )}
+            {(schedule.on || lastAt !== undefined || retryAt !== undefined) && <p className="sched-run-line" data-failed={failed || undefined}>
+              {retryAt !== undefined ? (
+                <><span role="status" className="sched-run-reason">{meta.id === "threads" ? threadText(retryReason) : retryReason}</span>{" "}<b>Trying again at {retryTime(retryAt, schedule.tz)}.</b></>
+              ) : lastAt ? (
+                <><b>Last:</b> {formatRun(lastAt, schedule.tz)}{lastSaid && <span className="sched-run-reason">{lastSaid}</span>}</>
+              ) : (
+                <>Not run yet.</>
+              )}
+            </p>}
+            {schedule.on && <p className="sched-run-line">
+              {schedule.next ? <><b>Next:</b> {formatRun(schedule.next, schedule.tz)}</> : "Next run pending"}
+            </p>}
+          </div>
+        </div>
+
+        <div className="sched-row-controls">
+          <div className="sched-actions">
+            <Button kind="quiet" size="sm" feelKind={false}
+              type="button"
+              className="go"
+              disabled={!canRunNow || !!pending}
+              onClick={() => {
+                feel("send")
+                void send("run")
+              }}
+            >
+              {running || pending === "run" ? "Running…" : "Run now"}
+            </Button>
+            <Button kind="quiet" size="sm" feelKind={false}
+              type="button"
+              className="quiet"
+              disabled={pending === "save"}
+              aria-expanded={editing}
+              onClick={() => (editing ? setEditing(false) : openEditor())}
+            >
+              {editing ? "Close" : "Change time"}
+            </Button>
+          </div>
+        </div>
       </div>
 
       {careOff.length > 0 && (
@@ -516,44 +691,23 @@ function ScheduleCard({
       {placeEntries.length > 0 && (
         <div className="sched-notices">
           {placeEntries.map(pl => (
-            <div key={pl.pid} style={{ display: "grid", gap: "var(--space-2)" }}>
+            <div key={pl.pid} className="sched-notice-group">
               {pl.waits && (
                 <p className="sched-wait-line" role="status">
-                  <b>{pl.name}:</b> waits since {clockInZone(pl.waits.since, schedule.tz)}, {lowerLead(pl.waits.why)}
+                  <b>{pl.name}:</b> waits{Number.isFinite(pl.waits.since) && ` since ${clockInZone(pl.waits.since, schedule.tz)}`}
+                  {typeof pl.waits.why === "string" && pl.waits.why.trim() ? `, ${lowerLead(pl.waits.why)}` : "."}
                 </p>
               )}
               {pl.skipped && (
                 <p className="sched-skip-line">
-                  <b>{pl.name}:</b> skipped {formatRun(pl.skipped.at, schedule.tz)} — {pl.skipped.why}
+                  <b>{pl.name}:</b> skipped{Number.isFinite(pl.skipped.at) && ` ${formatRun(pl.skipped.at, schedule.tz)}`}
+                  {typeof pl.skipped.why === "string" && pl.skipped.why.trim() ? ` — ${pl.skipped.why}` : "."}
                 </p>
               )}
             </div>
           ))}
         </div>
       )}
-
-      <div className="sched-actions">
-        <Button kind="main" feelKind={false}
-          type="button"
-          className="go"
-          disabled={!canRunNow || !!pending}
-          onClick={() => {
-            feel("send")
-            void send("run")
-          }}
-        >
-          {running || pending === "run" ? "Running…" : "Run now"}
-        </Button>
-        <Button kind="quiet" feelKind={false}
-          type="button"
-          className="quiet"
-          disabled={pending === "save"}
-          aria-expanded={editing}
-          onClick={() => (editing ? setEditing(false) : openEditor())}
-        >
-          {editing ? "Close" : "Change time"}
-        </Button>
-      </div>
 
       {feedback && (feedback.error
         ? <RoutineErrorText why={feedback.text} offline={feedback.offline} />
@@ -583,6 +737,20 @@ function ScheduleCard({
 
       {editing && (
         <form className="sched-editor" onSubmit={saveTime}>
+          <div className="sched-presets" role="group" aria-label={`Quick schedule choices for ${meta.title}`}>
+            {meta.presets.map(preset => (
+              <button
+                key={preset.id}
+                type="button"
+                className="sched-preset"
+                disabled={pending === "save"}
+                aria-pressed={matchesPreset(draft, preset)}
+                onClick={() => setDraft(draftFromWhen(preset.when, draft.tz))}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
           <WhenFields draft={draft} onChange={setDraft} disabled={pending === "save"} />
           {needsWorkspace && (
             <RoutineModelField
@@ -825,12 +993,12 @@ function OwnThreadsSection({
     <div className="sched-own">
       <div className="sched-own-head">
         <h4>Your own threads</h4>
-        <p className="dim" style={{ fontSize: "var(--size-2)" }}>
+        <p className="dim sched-own-desc">
           They are only put out of the way, never deleted, and their folders are not touched.
         </p>
       </div>
       {!servers.length ? (
-        <p className="dim" style={{ fontSize: "var(--size-2)" }}>No own servers yet.</p>
+        <p className="dim sched-own-desc">No own servers yet.</p>
       ) : (
         <ul className="sched-own-list">
           {servers.map(s => (
@@ -895,7 +1063,7 @@ function OwnServerRow({
       <div className="sched-own-top">
         <span className="sched-own-name">{server.id}</span>
         {own?.why ? (
-          <p className="why" style={{ fontSize: "var(--size-2)" }}>{threadText(own.why)}</p>
+          <p className="why sched-own-desc">{threadText(own.why)}</p>
         ) : (
           <span className="sched-own-count">{countText}</span>
         )}

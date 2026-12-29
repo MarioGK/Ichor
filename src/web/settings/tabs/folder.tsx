@@ -1,5 +1,7 @@
+import { useState } from "react"
+import { later } from "../../game/later.tsx"
 import { change, useLiveSlice, type State } from "../../live.ts"
-import { settingsWorkspace } from "./../origin.ts"
+import { folderWorkspace } from "../origin.ts"
 import { Section, Text } from "../row.tsx"
 import { items, type Tab, type TabMark } from "../tab.ts"
 
@@ -8,6 +10,7 @@ const S = items({
 })
 
 const waitingLabel = (n: number) => `${n} ${n === 1 ? "change" : "changes"} waiting`
+const Files = later(async () => (await import("../../god-files.tsx")).GodFiles, "div")
 
 function folderSummary(live: Pick<State, "settings" | "home">): string {
   const hasHome = Boolean(live.settings.find(x => x.id === "main")?.home)
@@ -26,18 +29,22 @@ function folderMark(live: Pick<State, "home">): TabMark | undefined {
 }
 
 function View() {
-  const { home, status } = useLiveSlice(s => ({ home: s.settings.find(x => x.id === "main")?.home ?? "", status: s.home }))
-  const workspace = settingsWorkspace()
-  const localHref = workspace ? `#folder/local/${encodeURIComponent(workspace)}` : "#folder/local"
+  const { home, status, all, connected, account } = useLiveSlice(s => ({
+    home: s.settings.find(x => x.id === "main")?.home ?? "", status: s.home,
+    all: s.project, connected: s.state === "open", account: s.me?.id,
+  }))
+  const [choice, setChoice] = useState<{ account?: string; id: string }>()
+  const selected = choice && account === choice.account ? choice.id : folderWorkspace()
+  const projects = all.filter(p => !p.archived).sort((a, b) => a.name.localeCompare(b.name))
+  const project = selected === undefined ? projects[0] : projects.find(p => p.id === selected)
   const pending = status?.pending ?? 0
   const away = status?.state === "offline"
   const waitingText = pending > 0 ? waitingLabel(pending) : ""
   return <>
-    <Section title="Local files">
-      <p>Each God has a private Git repository on the Ichor server. Every save creates a version you can read later.</p>
-      <a className="button" href={localHref}>Open files</a>
-    </Section>
-    <Section title="Shared library">
+    {project ? <Files project={project} projects={projects} connected={connected}
+      onProject={id => setChoice({ id, account })} fullHref={`#folder/local/${encodeURIComponent(project.id)}`} />
+      : <Section title="Local files" wide><p>{projects.length ? "That God is unavailable." : "Add a workspace to open its files."}</p></Section>}
+    <Section title="Shared library" wide>
       <Text s={S.home} value={home} type="url" placeholder="git@github.com:you/ichor-home.git" save={url => change("home", { url })} ask={v => home && !v ? "Disconnect the shared library for all Gods?" : undefined}>
         {(away || pending > 0) && (
           <p className="st-note" role="status">

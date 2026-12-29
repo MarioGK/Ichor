@@ -42,6 +42,7 @@ function Gateway({ tool, gateway, checking, offline, onCheck }: GatewayProps & {
 }
 
 type Props = GatewayProps & {
+  setting?: string
   view: SkillsView
   grouped: SkillGroups
   filter: string
@@ -64,7 +65,7 @@ function revision(row: SkillRow) {
 }
 
 export function SkillInventory(props: Props) {
-  const { view, grouped, filter, query, onFilter, onLeave, onBack, alerts, detail, comparison, refresh } = props
+  const { setting, view, grouped, filter, query, onFilter, onLeave, onBack, alerts, detail, comparison, refresh } = props
   const [tab, setTab] = useUnfinished("tab", "all")
   const [picked, setPicked] = useUnfinished<Picked | undefined>("picked", undefined)
   const [folded, setFolded] = useUnfinished("folded", false)
@@ -99,6 +100,11 @@ export function SkillInventory(props: Props) {
   const index = active ? inbox.indexOf(active) : -1
   const pending = index >= 0
   const title = folded || pending || (!mcp && !active) ? "Inbox" : mcp ? "MCP connection" : "Skill details"
+  // Settings counts proposals. The inbox can also contain worker copies that need attention.
+  const proposals = grouped.waiting.length
+  const inboxCount = setting && proposals
+    ? `${proposals} ${proposals === 1 ? "proposal" : "proposals"}` + (inbox.length > proposals ? ` · ${inbox.length - proposals} more` : "")
+    : `${inbox.length} left`
   const health = gatewayStatus(props)
   const rest = inbox.filter(row => folded || row !== active).slice(0, 3)
 
@@ -106,7 +112,11 @@ export function SkillInventory(props: Props) {
     onLeave()
     setPicked(item)
     setFolded(false)
-    page.current?.scrollTo({ top: 0 })
+    // The tab and the standalone page each own one scroll pane. A tile can be many screens below its details.
+    page.current?.closest(".page")?.scrollTo({ top: 0 })
+    if (setting && !page.current?.querySelector(".si-bar :focus")) {
+      page.current?.querySelector<HTMLButtonElement>(".si-bar button")?.focus({ preventScroll: true })
+    }
   }
 
   function pick(row: SkillRow) {
@@ -123,31 +133,35 @@ export function SkillInventory(props: Props) {
 
   const first = tab !== "mcp" && sections[0]?.[1][0]
   const firstTool = tab !== "skills" && operations[0]
+  const gateway = <Button size="sm" className="si-health" data-tone={health === "MCP ready" ? "done" : health === "MCP issue" ? "bad" : "calm"}
+    icon={<Icon name={health === "MCP ready" ? "check" : "link"} size={14} />} onClick={() => show({ gateway: true })}>{health}</Button>
   return <div className="sk-shell" data-skills="true">
     <style>{css}</style>
-    <header className="sk-head">
+    {!setting && <header className="sk-head">
       <div className="sk-head-left">
         <Button size="sm" className="sk-back-phone" aria-label={props.backLabel}
           icon={<Icon name="back" size={16} />} onClick={onBack}>{null}</Button>
         <h1 className="sk-head-title">Skills &amp; MCP</h1>
       </div>
-      <Button size="sm" className="si-health" data-tone={health === "MCP ready" ? "done" : health === "MCP issue" ? "bad" : "calm"}
-        icon={<Icon name={health === "MCP ready" ? "check" : "link"} size={14} />} onClick={() => show({ gateway: true })}>{health}</Button>
-    </header>
-    <div className="page sk-page" ref={page}>
+      {gateway}
+    </header>}
+    <div className={setting ? "sk-inline" : "page sk-page"} ref={page}>
       <div className="sk-wrap">
-        <div className="si-search">
-          <Icon name="search" size={18} />
-          <input ref={search} type="search" aria-label="Search skills, tasks and MCP tools" placeholder="What do you need to do?"
-            value={filter} onChange={e => changeFilter(e.target.value, tab)} onKeyDown={e => {
-              if (e.key !== "Enter" || e.nativeEvent.isComposing || query !== filter) return
-              if (first) pick(first)
-              else if (firstTool) show({ gateway: true, tool: firstTool })
-              else return
-              search.current?.blur()
-            }} />
-          {filter && <Button aria-label="Clear search" icon={<Icon name="close" size={14} />}
-            onClick={() => { changeFilter("", tab); search.current?.focus() }}>{null}</Button>}
+        <div className="si-tools" data-setting={setting}>
+          <div className="si-search">
+            <Icon name="search" size={18} />
+            <input ref={search} type="search" aria-label="Search skills, tasks and MCP tools" placeholder={setting ? "Find a skill or tool" : "What do you need to do?"}
+              value={filter} onChange={e => changeFilter(e.target.value, tab)} onKeyDown={e => {
+                if (e.key !== "Enter" || e.nativeEvent.isComposing || query !== filter) return
+                if (first) pick(first)
+                else if (firstTool) show({ gateway: true, tool: firstTool })
+                else return
+                search.current?.blur()
+              }} />
+            {filter && <Button aria-label="Clear search" icon={<Icon name="close" size={14} />}
+              onClick={() => { changeFilter("", tab); search.current?.focus() }}>{null}</Button>}
+          </div>
+          {setting && gateway}
         </div>
         {alerts}
         <div className="si-layout">
@@ -159,7 +173,7 @@ export function SkillInventory(props: Props) {
                     if (folded && inbox[0]) pick(inbox[0])
                     else setFolded(!folded)
                   }}>
-                  {title}{title === "Inbox" && <span>{inbox.length} left</span>}
+                  {title}{title === "Inbox" && <span>{inboxCount}</span>}
                   <Icon name={folded ? "down" : "up"} size={14} />
                 </Button>
                 {!folded && pending && inbox.length > 1 && <Button aria-label="Next decision" icon={<Icon name="next" size={16} />}

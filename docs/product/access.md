@@ -203,3 +203,15 @@ See [search visibility](../../src/search.ts), the [member view](../../src/member
 Check the route, [order and action rules](../../src/rights.ts), handler and [outgoing member fields](../../src/member.ts) together. Scope a member order to its target and permitted fields. New document fields stay hidden until allowed. Apply the same boundary to initial state, live updates, history, search and attached content. Keep credentials in [private storage](../../src/private-store.ts).
 
 Try a second workspace with a unique name, then revoke membership with the first page open. Check that neither private data nor further updates cross the boundary.
+
+## Delete an archived project
+
+Only the global owner can delete a project, and only while it is archived. Open **Settings → Archive**, choose **Delete…**, review what belongs to it and type its exact name.
+
+**Delete hides the project and preserves its records.** The project and its quests, messages, files, Leaders and routines disappear from ordinary pages, search and the API. They still take up storage. The repository, its branches, keys, logins, servers and other projects stay intact. The same repository can be added again as a new project.
+
+Ichor blocks deletion while an agent is at work, a release or take-back is unfinished, or a rented server belongs to the project. If the project changes after your review, check the list again. Unfinished quests remain saved. If the reply gets lost, choose **Try again**. Repeating the request is safe.
+
+Under **Deleted projects**, choose **Put back in archive**. The project stays archived and no work starts. Choose **Bring back** separately to reopen the workspace and restore member access. There is no permanent erase.
+
+See the [deletion rules](../../src/project-delete.ts), [private marker](../../src/project-trash.ts), [race, privacy and restart checks](../../deploy/tests/project-delete.ts) and [browser checks](../../deploy/tests/project-delete-page.ts).

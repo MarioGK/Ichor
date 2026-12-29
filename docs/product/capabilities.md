@@ -43,7 +43,8 @@ The [read-only registry](../../src/capabilities/registry.ts) supports [inspectio
 - [Your earlier words](#setting.god.teach.words) · workspace — routing, instructions, rules, which, model, for, what, text
 - [Archive this God](#setting.god.archive.archive) · workspace — remove, delete, hide, end, stop, close
 - [Additional repositories](#setting.god.general.repos) · workspace — multi, repo, repositories, extra, companion
-- [In the archive](#setting.ichor.archive.back) · global — archived, restore, hidden, old, workspace
+- [In the archive](#setting.ichor.archive.back) · global — archived, restore, hidden, old, workspace, delete, remove, project
+- [Deleted projects](#setting.ichor.archive.deleted) · global — trash, bin, undelete, recover, restore, deleted, project
 - [Picture](#setting.god.general.logo) · workspace — logo, icon, image, sigil, avatar, upload
 - [Add a workspace](#order.project) · global
 - [The Ichor app at GitHub](#setting.ichor.github.app) · global — key, token, install, repository, access, permission
@@ -70,9 +71,9 @@ The [read-only registry](../../src/capabilities/registry.ts) supports [inspectio
 - [Most money in a day](#setting.ichor.rent.day_usd) · global — limit cost budget dollars price
 - [Most money in a month](#setting.ichor.rent.month_usd) · global — limit cost budget dollars price
 - [Kind of machine](#setting.ichor.rent.type) · global — shared vm performance fast dedicated
-- [Size](#setting.ichor.rent.size) · global — cpu cores processors memory ram gb big small
+- [Size](#setting.ichor.rent.size) · global — cpu cores processors memory ram gb
 - [Disk of each](#setting.ichor.rent.disk_gb) · global — size storage gb space
-- [Machines now](#setting.ichor.rent.machines) · global — agent37 list awake asleep instances copy ip tailscale wake sleep terminal diagnostics logs usage savings models
+- [Machines now](#setting.ichor.rent.machines) · global — agent37 list awake asleep instances copy ip terminal diagnostics logs usage
 - [All Gods together in a day](#setting.ichor.rent.all_day_usd) · global — limit cost budget dollars total
 - [All Gods together in a month](#setting.ichor.rent.all_month_usd) · global — limit cost budget dollars total
 - [Tools on a machine](#setting.ichor.rent.tools) · global — image versions programs docker codex opencode claude browser
@@ -81,14 +82,14 @@ The [read-only registry](../../src/capabilities/registry.ts) supports [inspectio
 - [Wait for your own servers](#setting.ichor.rent.wait_s) · global — patience seconds delay
 - [Sleep when idle for](#setting.ichor.rent.idle_min) · global — pause idle time minutes
 - [Delete after sleeping for](#setting.ichor.rent.delete_days) · global — remove days end
-- [Stop everything now](#setting.ichor.rent.stop) · global — emergency sleep all halt end delete
-- [May use rented machines](#setting.god.rent.on) · workspace — agent 37 cloud rent
-- [Most money in a day](#setting.god.rent.day_usd) · workspace — limit cost budget dollars
-- [Most money in a month](#setting.god.rent.month_usd) · workspace — limit cost budget dollars
+- [Stop everything now](#setting.ichor.rent.stop) · global — emergency sleep all halt end
+- [May use rented machines](#setting.god.rent.on) · workspace — agent 37 cloud automatic renting
+- [Most money in a day](#setting.god.rent.day_usd) · workspace — limit cost budget dollars price
+- [Most money in a month](#setting.god.rent.month_usd) · workspace — limit cost budget dollars price
 - [Kind of machine](#setting.god.rent.type) · workspace — shared vm performance fast dedicated
-- [Size](#setting.god.rent.size) · workspace — cpu cores processors memory ram gb big small
+- [Size](#setting.god.rent.size) · workspace — cpu cores processors memory ram gb
 - [Disk of each](#setting.god.rent.disk_gb) · workspace — size storage gb space
-- [Its machines](#setting.god.rent.machines) · workspace — list awake asleep
+- [Its machines](#setting.god.rent.machines) · workspace — agent37 list awake asleep instances copy ip terminal diagnostics logs usage
 - [Key of Agent 37](#setting.god.rent.key) · workspace — api key token account wallet
 - [Rent alongside owned machines](#order.rent.always) · global
 - [What they are for](#order.rent.of.use) · workspace
@@ -179,10 +180,10 @@ The [read-only registry](../../src/capabilities/registry.ts) supports [inspectio
 - [All effects](#setting.ichor.look.all) · device — Look and sound, sample, test, try, preview, moment, play
 - [Show effects anyway](#control.effects.anyway) · device — effects.anyway
 - [Voice message playback speed](#control.voice.speed) · device — voice.speed
-- [Words I use](#setting.ichor.voice.words) · global — Voice, dictation, vocabulary, spelling, names, speech, dictionary, microphone, speak, talk
-- [What is new](#setting.ichor.about.version) · global — About, release, update, version, changes, history
-- [Where your data is](#setting.ichor.about.data) · global — About, store, terrascale, database, saved
-- [Keys](#setting.ichor.about.keys) · global — About, secret, token, api, password, missing
+- [Voice dictionary](#setting.ichor.voice.words) · global — Voice, dictation, vocabulary, spelling, names, speech, dictionary, microphone, speak, talk
+- [What is new](#setting.ichor.about.version) · global — Ichor, release, update, version, changes, history
+- [Where your data is](#setting.ichor.about.data) · global — Ichor, store, terrascale, database, saved
+- [Keys](#setting.ichor.about.keys) · global — Ichor, secret, token, api, password, missing
 - [Project priorities](#order.inbox.priority) · personal — inbox.priority
 
 <a id="actions"></a>
@@ -524,12 +525,21 @@ Other Git repositories this God and its quests can read and change.
 
 <a id="setting.ichor.archive.back"></a>
 ### In the archive
-Read them, or bring them back to work.
+Read them, bring them back to work, or delete them.
 - **Where** [Open Settings](https://ichor.mariogk.com/#settings/archive/back) · global · global owner
 - **Choices** No fixed list
-- **Effect** Nothing runs for them and nothing is deleted. When you bring one back, everything goes on where it stopped.
+- **Effect** Nothing runs for them and nothing is deleted until you delete it yourself. When you bring one back, everything goes on where it stopped.
 - **Risk** protected · **Reversibility** manual · **Policy eligible** no
 - **Sources** `control.archive.restore`, `setting.ichor.archive.back`
+
+<a id="setting.ichor.archive.deleted"></a>
+### Deleted projects
+Hidden everywhere, with all data kept.
+- **Where** [Open Settings](https://ichor.mariogk.com/#settings/archive/deleted) · global · global owner
+- **Choices** No fixed list
+- **Effect** Put one back and it is in the archive again, with its quests and messages. Nothing starts to work by that. Repositories, keys and servers are never touched.
+- **Risk** protected · **Reversibility** manual · **Policy eligible** no
+- **Sources** `order.project.delete`, `order.project.delete:what`, `order.project.delete:id`, `order.project.delete:name`, `order.project.delete:version`, `control.archive.delete`, `control.archive.putBack`, `setting.ichor.archive.deleted`
 
 <a id="setting.god.general.logo"></a>
 ### Picture
@@ -697,224 +707,224 @@ Ichor forgets it. The machine itself stays as it is.
 
 <a id="setting.ichor.rent.on"></a>
 ### Rent when yours are full
-Ichor rents a machine by itself, so that work does not wait.
-- **Where** [Open Settings](https://ichor.mariogk.com/#settings/rent/on) · global · global owner
+Automatic rentals follow saved limits and the account stop.
+- **Where** `#servers` · global · global owner
 - **Choices** On · Off
-- **Effect** It costs money by the hour, never more than your limits below. Off means that work waits until your own servers have room. Estimates only. Spending, key changes and machine operations require the owner's controls.
+- **Effect** Automatic rentals follow saved limits and the account stop. Estimates only. Spending, key changes and machine operations require the owner's controls.
 - **Risk** protected · **Reversibility** manual · **Policy eligible** no
-- **Sources** `setting.ichor.rent.on`, `order.rent`, `order.rent:on`, `control.servers.rent.on`
+- **Sources** `setting.ichor.rent.on`, `order.rent`, `order.rent:on`
 
 <a id="setting.ichor.rent.day_usd"></a>
 ### Most money in a day
-For each God. Nothing more is rented for it when this is spent.
-- **Where** [Open Settings](https://ichor.mariogk.com/#settings/rent/day_usd) · global · global owner
+Daily spending limit for one workspace.
+- **Where** `#servers` · global · global owner
 - **Choices** No fixed list
-- **Effect** Machines go to sleep when it is reached, and work goes on at your own servers. It begins anew each day. Estimates only. Spending, key changes and machine operations require the owner's controls.
+- **Effect** Daily spending limit for one workspace. Estimates only. Spending, key changes and machine operations require the owner's controls.
 - **Risk** protected · **Reversibility** manual · **Policy eligible** no
 - **Sources** `setting.ichor.rent.day_usd`, `order.rent:day_usd`
 
 <a id="setting.ichor.rent.month_usd"></a>
 ### Most money in a month
-For each God. The limit for all days of a month together.
-- **Where** [Open Settings](https://ichor.mariogk.com/#settings/rent/month_usd) · global · global owner
+Monthly spending limit for one workspace.
+- **Where** `#servers` · global · global owner
 - **Choices** No fixed list
-- **Effect** It counts beside the limit of a day. Whatever is reached first stops the renting. A God can have its own limits, in its own settings. Estimates only. Spending, key changes and machine operations require the owner's controls.
+- **Effect** Monthly spending limit for one workspace. Estimates only. Spending, key changes and machine operations require the owner's controls.
 - **Risk** protected · **Reversibility** manual · **Policy eligible** no
 - **Sources** `setting.ichor.rent.month_usd`, `order.rent:month_usd`
 
 <a id="setting.ichor.rent.type"></a>
 ### Kind of machine
-Whether it shares its processors with strangers.
-- **Where** [Open Settings](https://ichor.mariogk.com/#settings/rent/type) · global · global owner
+The processor class for new rentals.
+- **Where** `#servers` · global · global owner
 - **Choices** default · vm · performance
-- **Effect** Shared is the cheapest and fine for writing. An own or a fast one compiles and tests sooner, and has more sizes. Estimates only. Spending, key changes and machine operations require the owner's controls.
+- **Effect** The processor class for new rentals. Estimates only. Spending, key changes and machine operations require the owner's controls.
 - **Risk** protected · **Reversibility** manual · **Policy eligible** no
 - **Sources** `setting.ichor.rent.type`, `order.rent:type`
 
 <a id="setting.ichor.rent.size"></a>
 ### Size
-Bigger ones compile and test faster, and cost more.
-- **Where** [Open Settings](https://ichor.mariogk.com/#settings/rent/size) · global · global owner
+Processor and memory limits for rented machines.
+- **Where** `#servers` · global · global owner
 - **Choices** 2 cores, 4 GB · 2 cores, 8 GB · 4 cores, 8 GB · 4 cores, 16 GB · 4 cores, 32 GB · 8 cores, 32 GB · 8 cores, 64 GB
-- **Effect** Only sizes that Agent 37 really has. A machine of another size is ended at its next sleep, and a new one takes its place. Estimates only. Spending, key changes and machine operations require the owner's controls.
+- **Effect** Processor and memory limits for rented machines. Estimates only. Spending, key changes and machine operations require the owner's controls.
 - **Risk** protected · **Reversibility** manual · **Policy eligible** no
 - **Sources** `setting.ichor.rent.size`, `order.rent:cpu`, `order.rent:memory_gb`
 
 <a id="setting.ichor.rent.disk_gb"></a>
 ### Disk of each
-Room for the repository and what is built from it.
-- **Where** [Open Settings](https://ichor.mariogk.com/#settings/rent/disk_gb) · global · global owner
+Disk space for new rentals. Disk charges continue during sleep.
+- **Where** `#servers` · global · global owner
 - **Choices** No fixed list
-- **Effect** It costs a little also while a machine sleeps. Counts for new machines. Estimates only. Spending, key changes and machine operations require the owner's controls.
+- **Effect** Disk space for new rentals. Disk charges continue during sleep. Estimates only. Spending, key changes and machine operations require the owner's controls.
 - **Risk** protected · **Reversibility** manual · **Policy eligible** no
 - **Sources** `setting.ichor.rent.disk_gb`, `order.rent:disk_gb`
 
 <a id="setting.ichor.rent.machines"></a>
 ### Machines now
-What is rented at this moment, and what it does.
-- **Where** [Open Settings](https://ichor.mariogk.com/#settings/rent/machines) · global · global owner
+Inspect current rentals in Servers.
+- **Where** `#servers` · global · global owner
 - **Choices** No fixed list
-- **Effect** Sleep after work lets current jobs finish. New work may wake the machine again. Wake now uses your existing limits. Estimates only. Spending, key changes and machine operations require the owner's controls.
+- **Effect** Inspect current rentals in Servers. Estimates only. Spending, key changes and machine operations require the owner's controls.
 - **Risk** read · **Reversibility** none · **Policy eligible** no
 - **Sources** `setting.ichor.rent.machines`
 
 <a id="setting.ichor.rent.all_day_usd"></a>
 ### All Gods together in a day
-However many Gods rent, it is never more than this.
-- **Where** [Open Settings](https://ichor.mariogk.com/#settings/rent/all_day_usd) · global · global owner
+Daily spending limit across all workspaces.
+- **Where** `#servers` · global · global owner
 - **Choices** No fixed list
-- **Effect** Usual is as much as one God may spend. Raise it when several should rent on the same day. Estimates only. Spending, key changes and machine operations require the owner's controls.
+- **Effect** Daily spending limit across all workspaces. Estimates only. Spending, key changes and machine operations require the owner's controls.
 - **Risk** protected · **Reversibility** manual · **Policy eligible** no
 - **Sources** `setting.ichor.rent.all_day_usd`, `order.rent:all_day_usd`
 
 <a id="setting.ichor.rent.all_month_usd"></a>
 ### All Gods together in a month
-The most that renting can cost you in a month.
-- **Where** [Open Settings](https://ichor.mariogk.com/#settings/rent/all_month_usd) · global · global owner
+Monthly spending limit across all workspaces.
+- **Where** `#servers` · global · global owner
 - **Choices** No fixed list
-- **Effect** Usual is as much as one God may spend in a month. Estimates only. Spending, key changes and machine operations require the owner's controls.
+- **Effect** Monthly spending limit across all workspaces. Estimates only. Spending, key changes and machine operations require the owner's controls.
 - **Risk** protected · **Reversibility** manual · **Policy eligible** no
 - **Sources** `setting.ichor.rent.all_month_usd`, `order.rent:all_month_usd`
 
 <a id="setting.ichor.rent.tools"></a>
 ### Tools on a machine
-The same programs and versions as on your own servers.
-- **Where** [Open Settings](https://ichor.mariogk.com/#settings/rent/tools) · global · global owner
+The last verification of the shared worker image.
+- **Where** `#servers` · global · global owner
 - **Choices** No fixed list
-- **Effect** Ichor builds an image with all of them by itself, tests it on a real machine, and only then uses it. It holds no key: each machine gets its own short one at its start. Estimates only. Spending, key changes and machine operations require the owner's controls.
+- **Effect** The last verification of the shared worker image. Estimates only. Spending, key changes and machine operations require the owner's controls.
 - **Risk** read · **Reversibility** none · **Policy eligible** no
 - **Sources** `setting.ichor.rent.tools`
 
 <a id="setting.ichor.rent.use"></a>
 ### What they are for
-Choose whether writing agents can use these machines too.
-- **Where** [Open Settings](https://ichor.mariogk.com/#settings/rent/use) · global · global owner
+Which work is eligible for rented machines.
+- **Where** `#servers` · global · global owner
 - **Choices** both · tests · write
-- **Effect** Adaptive scheduling can place writing agents on a compatible machine that is already awake. Estimates only. Spending, key changes and machine operations require the owner's controls.
+- **Effect** Which work is eligible for rented machines. Estimates only. Spending, key changes and machine operations require the owner's controls.
 - **Risk** protected · **Reversibility** manual · **Policy eligible** no
 - **Sources** `setting.ichor.rent.use`, `order.rent:use`
 
 <a id="setting.ichor.rent.adaptive"></a>
 ### Adaptive scheduling
-Use paid capacity first and prepare for upcoming tests.
-- **Where** [Open Settings](https://ichor.mariogk.com/#settings/rent/adaptive) · global · global owner
+Whether sleeping machines may wake in anticipation of tests.
+- **Where** `#servers` · global · global owner
 - **Choices** On · Off
-- **Effect** When local servers are busy and two builders have tests ahead, one sleeping machine may wake early. Idle machines release memory to other workspaces without sharing their files. Quiet workspaces sleep after two minutes or sooner. Estimates only. Spending, key changes and machine operations require the owner's controls.
+- **Effect** Whether sleeping machines may wake in anticipation of tests. Estimates only. Spending, key changes and machine operations require the owner's controls.
 - **Risk** protected · **Reversibility** manual · **Policy eligible** no
 - **Sources** `setting.ichor.rent.adaptive`, `order.rent:adaptive`
 
 <a id="setting.ichor.rent.wait_s"></a>
 ### Wait for your own servers
-So long work waits before a machine is made for it.
-- **Where** [Open Settings](https://ichor.mariogk.com/#settings/rent/wait_s) · global · global owner
+The saved wait before ordering a rental.
+- **Where** `#servers` · global · global owner
 - **Choices** No fixed list
-- **Effect** Making one takes about a minute, so waiting a little often saves the money. One that sleeps is woken after 20 seconds at the latest. Estimates only. Spending, key changes and machine operations require the owner's controls.
+- **Effect** The saved wait before ordering a rental. Estimates only. Spending, key changes and machine operations require the owner's controls.
 - **Risk** protected · **Reversibility** manual · **Policy eligible** no
 - **Sources** `setting.ichor.rent.wait_s`, `order.rent:wait_s`
 
 <a id="setting.ichor.rent.idle_min"></a>
 ### Sleep when idle for
 A sleeping machine costs only its disk.
-- **Where** [Open Settings](https://ichor.mariogk.com/#settings/rent/idle_min) · global · global owner
+- **Where** `#servers` · global · global owner
 - **Choices** No fixed list
-- **Effect** Waking takes up to two minutes, so very short times slow the work down. Estimates only. Spending, key changes and machine operations require the owner's controls.
+- **Effect** A sleeping machine costs only its disk. Estimates only. Spending, key changes and machine operations require the owner's controls.
 - **Risk** protected · **Reversibility** manual · **Policy eligible** no
 - **Sources** `setting.ichor.rent.idle_min`, `order.rent:idle_min`
 
 <a id="setting.ichor.rent.delete_days"></a>
 ### Delete after sleeping for
-Then it costs nothing any more.
-- **Where** [Open Settings](https://ichor.mariogk.com/#settings/rent/delete_days) · global · global owner
+How long to keep a sleeping machine before retiring it.
+- **Where** `#servers` · global · global owner
 - **Choices** No fixed list
-- **Effect** What was worked on is saved before. The next work gets a new machine. Estimates only. Spending, key changes and machine operations require the owner's controls.
+- **Effect** How long to keep a sleeping machine before retiring it. Estimates only. Spending, key changes and machine operations require the owner's controls.
 - **Risk** protected · **Reversibility** manual · **Policy eligible** no
 - **Sources** `setting.ichor.rent.delete_days`, `order.rent:delete_days`
 
 <a id="setting.ichor.rent.stop"></a>
 ### Stop everything now
-Ends all work on rented machines. Nothing is rented until you start it again.
-- **Where** [Open Settings](https://ichor.mariogk.com/#settings/rent/stop) · global · global owner
+Stop rented work and prevent new rentals until you resume.
+- **Where** `#servers` · global · global owner
 - **Choices** No fixed list
-- **Effect** Asleep they keep their work and cost only their disk. Ended they cost nothing, and one whose work could not be saved stays asleep. Estimates only. Spending, key changes and machine operations require the owner's controls.
+- **Effect** Stop rented work and prevent new rentals until you resume. Estimates only. Spending, key changes and machine operations require the owner's controls.
 - **Risk** protected · **Reversibility** manual · **Policy eligible** no
 - **Sources** `setting.ichor.rent.stop`, `order.rent.stop`, `control.servers.rent.stop`
 
 <a id="setting.god.rent.on"></a>
 ### May use rented machines
-Off means that this God works only on your own servers.
-- **Where** `#w/{project}/setup/rent/on` · workspace · global owner
+Automatic rentals follow saved limits and the account stop.
+- **Where** `#servers` · workspace · global owner
 - **Choices** On · Off · Follow global settings
-- **Effect** Renting itself is switched on for all Gods in their common settings. This only takes this God out of it. Estimates only. Spending, key changes and machine operations require the owner's controls.
+- **Effect** Automatic rentals follow saved limits and the account stop. Estimates only. Spending, key changes and machine operations require the owner's controls.
 - **Risk** protected · **Reversibility** manual · **Policy eligible** no
 - **Sources** `setting.god.rent.on`, `order.rent.of`, `order.rent.of:on`
 
 <a id="setting.god.rent.day_usd"></a>
 ### Most money in a day
-Only what this God rents counts.
-- **Where** `#w/{project}/setup/rent/day_usd` · workspace · global owner
+Daily spending limit for one workspace.
+- **Where** `#servers` · workspace · global owner
 - **Choices** Follow global settings
-- **Effect** When it is reached, only this God waits. The others go on. Estimates only. Spending, key changes and machine operations require the owner's controls.
+- **Effect** Daily spending limit for one workspace. Estimates only. Spending, key changes and machine operations require the owner's controls.
 - **Risk** protected · **Reversibility** manual · **Policy eligible** no
 - **Sources** `setting.god.rent.day_usd`, `order.rent.of:day_usd`
 
 <a id="setting.god.rent.month_usd"></a>
 ### Most money in a month
-All days of a month together.
-- **Where** `#w/{project}/setup/rent/month_usd` · workspace · global owner
+Monthly spending limit for one workspace.
+- **Where** `#servers` · workspace · global owner
 - **Choices** Follow global settings
-- **Effect** Whatever is reached first, the day or the month, stops the renting for this God. Estimates only. Spending, key changes and machine operations require the owner's controls.
+- **Effect** Monthly spending limit for one workspace. Estimates only. Spending, key changes and machine operations require the owner's controls.
 - **Risk** protected · **Reversibility** manual · **Policy eligible** no
 - **Sources** `setting.god.rent.month_usd`, `order.rent.of:month_usd`
 
 <a id="setting.god.rent.type"></a>
 ### Kind of machine
-Whether it shares its processors with strangers.
-- **Where** `#w/{project}/setup/rent/type` · workspace · global owner
+The processor class for new rentals.
+- **Where** `#servers` · workspace · global owner
 - **Choices** default · vm · performance · Follow global settings
-- **Effect** Shared is the cheapest and fine for writing. An own or a fast one compiles and tests sooner, and has more sizes. Estimates only. Spending, key changes and machine operations require the owner's controls.
+- **Effect** The processor class for new rentals. Estimates only. Spending, key changes and machine operations require the owner's controls.
 - **Risk** protected · **Reversibility** manual · **Policy eligible** no
 - **Sources** `setting.god.rent.type`, `order.rent.of:type`
 
 <a id="setting.god.rent.size"></a>
 ### Size
-Bigger ones compile and test faster, and cost more.
-- **Where** `#w/{project}/setup/rent/size` · workspace · global owner
+Processor and memory limits for rented machines.
+- **Where** `#servers` · workspace · global owner
 - **Choices** 2 cores, 4 GB · 2 cores, 8 GB · 4 cores, 8 GB · 4 cores, 16 GB · 4 cores, 32 GB · 8 cores, 32 GB · 8 cores, 64 GB · Follow global settings
-- **Effect** Usual is the size for all Gods. A machine of another size is ended at its next sleep, and a new one takes its place. Estimates only. Spending, key changes and machine operations require the owner's controls.
+- **Effect** Processor and memory limits for rented machines. Estimates only. Spending, key changes and machine operations require the owner's controls.
 - **Risk** protected · **Reversibility** manual · **Policy eligible** no
 - **Sources** `setting.god.rent.size`, `order.rent.of:cpu`, `order.rent.of:memory_gb`
 
 <a id="setting.god.rent.disk_gb"></a>
 ### Disk of each
-Room for the repository and what is built from it.
-- **Where** `#w/{project}/setup/rent/disk_gb` · workspace · global owner
+Disk space for new rentals. Disk charges continue during sleep.
+- **Where** `#servers` · workspace · global owner
 - **Choices** Follow global settings
-- **Effect** It costs a little also while a machine sleeps. Counts for new machines. Estimates only. Spending, key changes and machine operations require the owner's controls.
+- **Effect** Disk space for new rentals. Disk charges continue during sleep. Estimates only. Spending, key changes and machine operations require the owner's controls.
 - **Risk** protected · **Reversibility** manual · **Policy eligible** no
 - **Sources** `setting.god.rent.disk_gb`, `order.rent.of:disk_gb`
 
 <a id="setting.god.rent.machines"></a>
 ### Its machines
-They work for this God and for no other.
-- **Where** `#w/{project}/setup/rent/machines` · workspace · global owner
+Inspect current rentals in Servers.
+- **Where** `#servers` · workspace · global owner
 - **Choices** No fixed list
-- **Effect** Its code and its work lie on them, so they are never shared. Estimates only. Spending, key changes and machine operations require the owner's controls.
+- **Effect** Inspect current rentals in Servers. Estimates only. Spending, key changes and machine operations require the owner's controls.
 - **Risk** read · **Reversibility** none · **Policy eligible** no
 - **Sources** `setting.god.rent.machines`
 
 <a id="setting.god.rent.key"></a>
 ### Key of Agent 37
-With its own key this God pays from its own wallet.
-- **Where** `#w/{project}/setup/rent/key` · workspace · global owner
+A workspace with its own key pays from its own wallet.
+- **Where** `#servers` · workspace · global owner
 - **Choices** No fixed list
-- **Effect** It is tried once when you enter it, and never shown again. Machines keep the key they were made with until they are ended. Estimates only. Spending, key changes and machine operations require the owner's controls.
+- **Effect** A workspace with its own key pays from its own wallet. Estimates only. Spending, key changes and machine operations require the owner's controls.
 - **Risk** protected · **Reversibility** manual · **Policy eligible** no
 - **Sources** `setting.god.rent.key`
 
 <a id="order.rent.always"></a>
 ### Rent alongside owned machines
 Allow paid workers before owned capacity fills.
-- **Where** [Open Settings](https://ichor.mariogk.com/#settings/rent) · global · global owner
+- **Where** `#servers` · global · global owner
 - **Choices** On · Off
 - **Effect** Using rentals immediately can increase spending. Estimates only. Spending, key changes and machine operations require the owner's controls.
 - **Risk** protected · **Reversibility** manual · **Policy eligible** no
@@ -922,53 +932,53 @@ Allow paid workers before owned capacity fills.
 
 <a id="order.rent.of.use"></a>
 ### What they are for
-Choose whether writing agents can use these machines too.
-- **Where** `#w/{project}/setup/rent` · workspace · global owner
+Which work is eligible for rented machines.
+- **Where** `#servers` · workspace · global owner
 - **Choices** both · tests · write
-- **Effect** Adaptive scheduling can place writing agents on a compatible machine that is already awake. Estimates only. Spending, key changes and machine operations require the owner's controls.
+- **Effect** Which work is eligible for rented machines. Estimates only. Spending, key changes and machine operations require the owner's controls.
 - **Risk** protected · **Reversibility** manual · **Policy eligible** no
 - **Sources** `order.rent.of:use`
 
 <a id="order.rent.of.adaptive"></a>
 ### Adaptive scheduling
-Use paid capacity first and prepare for upcoming tests.
-- **Where** `#w/{project}/setup/rent` · workspace · global owner
+Whether sleeping machines may wake in anticipation of tests.
+- **Where** `#servers` · workspace · global owner
 - **Choices** On · Off
-- **Effect** When local servers are busy and two builders have tests ahead, one sleeping machine may wake early. Idle machines release memory to other workspaces without sharing their files. Quiet workspaces sleep after two minutes or sooner. Estimates only. Spending, key changes and machine operations require the owner's controls.
+- **Effect** Whether sleeping machines may wake in anticipation of tests. Estimates only. Spending, key changes and machine operations require the owner's controls.
 - **Risk** protected · **Reversibility** manual · **Policy eligible** no
 - **Sources** `order.rent.of:adaptive`
 
 <a id="order.rent.of.wait_s"></a>
 ### Wait for your own servers
-So long work waits before a machine is made for it.
-- **Where** `#w/{project}/setup/rent` · workspace · global owner
+The saved wait before ordering a rental.
+- **Where** `#servers` · workspace · global owner
 - **Choices** No fixed list
-- **Effect** Making one takes about a minute, so waiting a little often saves the money. One that sleeps is woken after 20 seconds at the latest. Estimates only. Spending, key changes and machine operations require the owner's controls.
+- **Effect** The saved wait before ordering a rental. Estimates only. Spending, key changes and machine operations require the owner's controls.
 - **Risk** protected · **Reversibility** manual · **Policy eligible** no
 - **Sources** `order.rent.of:wait_s`
 
 <a id="order.rent.of.idle_min"></a>
 ### Sleep when idle for
 A sleeping machine costs only its disk.
-- **Where** `#w/{project}/setup/rent` · workspace · global owner
+- **Where** `#servers` · workspace · global owner
 - **Choices** No fixed list
-- **Effect** Waking takes up to two minutes, so very short times slow the work down. Estimates only. Spending, key changes and machine operations require the owner's controls.
+- **Effect** A sleeping machine costs only its disk. Estimates only. Spending, key changes and machine operations require the owner's controls.
 - **Risk** protected · **Reversibility** manual · **Policy eligible** no
 - **Sources** `order.rent.of:idle_min`
 
 <a id="order.rent.of.delete_days"></a>
 ### Delete after sleeping for
-Then it costs nothing any more.
-- **Where** `#w/{project}/setup/rent` · workspace · global owner
+How long to keep a sleeping machine before retiring it.
+- **Where** `#servers` · workspace · global owner
 - **Choices** No fixed list
-- **Effect** What was worked on is saved before. The next work gets a new machine. Estimates only. Spending, key changes and machine operations require the owner's controls.
+- **Effect** How long to keep a sleeping machine before retiring it. Estimates only. Spending, key changes and machine operations require the owner's controls.
 - **Risk** protected · **Reversibility** manual · **Policy eligible** no
 - **Sources** `order.rent.of:delete_days`
 
 <a id="order.rent.of.always"></a>
 ### Rent alongside owned machines
 Allow paid workers before owned capacity fills.
-- **Where** `#w/{project}/setup/rent` · workspace · global owner
+- **Where** `#servers` · workspace · global owner
 - **Choices** On · Off
 - **Effect** Using rentals immediately can increase spending. Estimates only. Spending, key changes and machine operations require the owner's controls.
 - **Risk** protected · **Reversibility** manual · **Policy eligible** no
@@ -1013,7 +1023,7 @@ Send a follow-up to a specific quest thread.
 <a id="order.rent.sleep"></a>
 ### Sleep after work
 Drain an awake rental.
-- **Where** [Open Settings](https://ichor.mariogk.com/#settings/rent/machines) · server · global owner
+- **Where** `#servers` · server · global owner
 - **Choices** No fixed list
 - **Effect** Active jobs finish first. Disk charges continue and new work can wake it again.
 - **Risk** protected · **Reversibility** manual · **Policy eligible** no
@@ -1194,7 +1204,7 @@ Optional Git address for shared instructions, skills and plans.
 
 <a id="setting.ichor.skills.library"></a>
 ### Skills library
-Open Skills to review proposals, compare worker copies and manage MCP links.
+Review proposals, compare worker copies and check MCP.
 - **Where** [Open Settings](https://ichor.mariogk.com/#settings/skills/library) · global · global owner
 - **Choices** No fixed list
 - **Effect** Proposed skills wait for your approval before spreading to workers. Worker copies show which servers match, and MCP links connect tools.
@@ -1266,7 +1276,7 @@ Open Skills to review proposals, compare worker copies and manage MCP links.
 
 <a id="setting.ichor.schedules.schedules"></a>
 ### Schedules
-Routines and care live together on the Schedules page.
+Manage built-in care schedules, care proposals and your own recurring wishes.
 - **Where** [Open Settings](https://ichor.mariogk.com/#settings/schedules/schedules) · global · global owner
 - **Choices** No fixed list
 - **Effect** Tightening memory, learning, clearing away threads and your own recurring wishes are all set, run and taken back on Schedules.
@@ -1275,8 +1285,8 @@ Routines and care live together on the Schedules page.
 
 <a id="setting.god.routines.schedules"></a>
 ### Schedules
-Routines and care live together on the Schedules page.
-- **Where** `#w/{project}/setup/routines/schedules` · workspace · member
+Manage built-in care schedules, care proposals and your own recurring wishes.
+- **Where** `#w/{project}/setup/routines/schedules` · workspace · global owner
 - **Choices** No fixed list
 - **Effect** Tightening memory, learning, clearing away threads and your own recurring wishes are all set, run and taken back on Schedules.
 - **Risk** read · **Reversibility** none · **Policy eligible** no
@@ -1612,40 +1622,40 @@ Choose 1×, 1.5× or 2× on a voice message.
 - **Sources** `control.voice.speed`
 
 <a id="setting.ichor.voice.words"></a>
-### Words I use
-Names and words that Ichor should spell right, and what it hears instead.
+### Voice dictionary
+Save a spelling once for all your Gods.
 - **Where** [Open Settings](https://ichor.mariogk.com/#settings/voice/words) · global · global owner
 - **Choices** No fixed list
-- **Effect** The names of your Gods, Leaders, servers and open quests are known already. When you correct a dictated word by hand, Ichor offers once to remember it here. Review spellings and corrections privately in Voice before editing the shared dictionary.
-- **Risk** protected · **Reversibility** none · **Policy eligible** no
+- **Effect** Add one spelling to your dictation across all Gods. Existing words stay unchanged. Edit or remove it in Voice.
+- **Risk** consequential · **Reversibility** manual · **Policy eligible** no
 - **Sources** `setting.ichor.voice.words`, `order.word`, `order.word.add`, `control.dictation.remember`
 
 <a id="setting.ichor.about.version"></a>
 ### What is new
-The last versions of Ichor, the newest first.
-- **Where** [Open Settings](https://ichor.mariogk.com/#settings/about/version) · global · all
+
+- **Where** `#menu` · global · all
 - **Choices** No fixed list
-- **Effect** Ichor renews itself. An open page loads a new version by itself when you are not writing.
+- **Effect** The version of Ichor running now.
 - **Risk** read · **Reversibility** none · **Policy eligible** no
 - **Sources** `setting.ichor.about.version`
 
 <a id="setting.ichor.about.data"></a>
 ### Where your data is
-All of it is kept in one place, and is there on each of your devices.
-- **Where** [Open Settings](https://ichor.mariogk.com/#settings/about/data) · global · all
+
+- **Where** `#menu` · global · all
 - **Choices** No fixed list
-- **Effect** When the store does not answer, changes are kept on the server and sent later.
+- **Effect** The storage service in use.
 - **Risk** read · **Reversibility** none · **Policy eligible** no
 - **Sources** `setting.ichor.about.data`
 
 <a id="setting.ichor.about.keys"></a>
 ### Keys
-What Ichor can reach. A key itself is never shown.
-- **Where** [Open Settings](https://ichor.mariogk.com/#settings/about/keys) · global · global owner
+Check which services are configured without showing any key.
+- **Where** `#servers` · global · global owner
 - **Choices** No fixed list
-- **Effect** There means that it is set, not that it was tried. You put a key into the folder of secrets on the server and start Ichor again. Check presence in About. Secret values stay on the server.
+- **Effect** Check which services are configured without showing any key. Expand Usage & connections in Servers. Secret values stay on the server.
 - **Risk** protected · **Reversibility** none · **Policy eligible** no
-- **Sources** `setting.ichor.about.keys`
+- **Sources** `setting.ichor.about.keys`, `control.servers.serviceKeys`
 
 <a id="order.inbox.priority"></a>
 ### Project priorities
@@ -2546,7 +2556,7 @@ Internal steps serve Ichor itself. Protected steps stay in their original interf
 **`order.agent.revoke`** (protected-ui) — Taking back the key disconnects the agent and stops automatic pairing.
 
 <a id="excluded-order.rent.key"></a>
-**`order.rent.key`** (protected-ui) — Only the owner can enter and verify a provider credential in Settings.
+**`order.rent.key`** (protected-ui) — Only the owner can enter and verify a provider credential in Servers.
 
 <a id="excluded-order.rent.key.gone"></a>
 **`order.rent.key.gone`** (protected-ui) — Removing a key can end machines that depend on it.
@@ -2588,7 +2598,10 @@ Internal steps serve Ichor itself. Protected steps stay in their original interf
 **`control.server.gods`** (protected-ui) — The dedicated God and Angel placement cannot be reassigned.
 
 <a id="excluded-order.rent.wake"></a>
-**`order.rent.wake`** (protected-ui) — Wake now can incur charges and requires fresh wallet and capacity checks.
+**`order.rent.wake`** (protected-ui) — A wake can incur charges and requires fresh wallet and capacity checks.
+
+<a id="excluded-control.servers.rent.recover"></a>
+**`control.servers.rent.recover`** (protected-ui) — Only the owner can confirm the hourly rate to recover the original disk.
 
 <a id="excluded-order.rent.go"></a>
 **`order.rent.go`** (protected-ui) — Restarting rentals can immediately resume spending.

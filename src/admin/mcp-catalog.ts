@@ -7,6 +7,7 @@ import type { Context, Entry } from "../capabilities/types.ts"
 import { MAX_EXTRA_REPOS } from "../repos.ts"
 import { SCHEDULE_IDS } from "../schedules.ts"
 import { MAX_EVERY, MIN_EVERY } from "../when.ts"
+import { voiceWords } from "../voice-vocabulary.ts"
 import { writers } from "./writers.ts"
 
 const entries = new Map(registry.map(e => [e.id, e]))
@@ -51,7 +52,10 @@ function valueSchema(e: Entry) {
       if (field && choices.length && choices.every(x => deviceValue(field, x.value))) return options()
       break
     }
-    case "personal": if (id === "order.inbox.priority") return options()
+    case "personal":
+      if (id === "order.inbox.priority") return options()
+      if (id === voiceWords) return { ...string, minLength: 1, maxLength: 80,
+        description: "Add one new spelling exactly as requested to the owner's voice dictionary." }
       break
     case "fleet":
       if (id === "setting.god.servers.servers") return { type: "array", maxItems: 100, items: { ...string, description: "Owned worker ID" } }
@@ -136,9 +140,9 @@ export function catalogFor(c: Context) {
 const humanSteps = new Map([
   ["move.push", "Review the changes and proof on the quest, then use its release approval control."],
   ["setting.god.live.push", "Review whether publishing must wait for approval and choose the delivery rule there."],
-  ["setting.god.rent.key", "Only the owner can enter and verify the provider key there. Keep it out of chat."],
-  ["setting.ichor.rent.on", "Review the hourly cost and spending limits before enabling rentals there."],
-  ["setting.god.rent.on", "Review the workspace wallet and limits before allowing paid workers there."],
+  ["setting.god.rent.key", "Open Usage & connections in Servers and choose the workspace. Only the owner can enter and verify its key. Keep it out of chat."],
+  ["setting.ichor.rent.on", "Review spending limits in Servers. Only Resume can restart stopped automatic rentals there."],
+  ["setting.god.rent.on", "Review workspace usage in Servers. Stored workspace limits still apply."],
   ["setting.ichor.notifications.on", "Enable notifications there and answer the browser permission prompt on this device."],
 ])
 

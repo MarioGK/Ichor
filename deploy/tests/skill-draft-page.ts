@@ -443,6 +443,15 @@ function buildMockInitScript() {
     window.__pageErrors = [];
     window.__cspErrors = [];
     window.__sentOrders = [];
+    // The delivered quest is seeded only in the mocked live snapshot. Supply its matching read endpoint as well.
+    const request = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : input, location.href);
+      const method = init?.method || (input instanceof Request ? input.method : "GET");
+      if (url.origin === location.origin && method === "GET" && url.pathname === "/release-goal/${DELIVERED_QUEST.id}")
+        return Promise.resolve(Response.json({ options: [], goal: null, canAttach: false }));
+      return request(input, init);
+    };
     window.__draftMode = sessionStorage.getItem("__draftMode") || "normal";
     const DEFAULT_DRAFTS = ${JSON.stringify(defaultDrafts)};
     const draftKey = s => (s && s.kind && s.id) ? (s.kind + ":" + s.id) : "";

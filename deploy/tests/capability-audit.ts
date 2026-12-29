@@ -166,8 +166,9 @@ function rejectSiteChange(file: string, from: string, to: string, anchor = from)
   rejects(diagnostic, () => checkSites(new Map(rows).set(file, actual), orders))
 }
 
-rejectSiteChange("web/settings/tabs/skills.tsx", 'href="#skills"', 'href="#menu"')
-rejectSiteChange("web/settings/tabs/schedules.tsx", "owner={owner}", "owner={true}")
+rejectSiteChange("web/skills.tsx", 'href="#settings/folder/home"', 'href="#menu"')
+rejectSiteChange("web/game/skill-inventory.tsx", "data-setting={setting}", 'data-setting="other"')
+rejectSiteChange("web/schedules.tsx", "data-setting={setting}", 'data-setting="other"')
 rejectSiteChange("web/settings/schedules-shared.tsx", 'href="#schedules"', 'href="#menu"')
 rejectSiteChange("web/habits.tsx", "wish: e.target.value", "wish: wish")
 rejectSiteChange("web/game/inbox-snooze-control.tsx", 'kind: "quest", questId: q.id', 'kind: "quest", questId: other.id')

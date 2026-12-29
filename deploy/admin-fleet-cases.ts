@@ -102,6 +102,19 @@ export const fleetCases: AdminCase[] = [
 ]
 
 export const personalCases: AdminCase[] = [
+  { id: "setting.ichor.voice.words", async run(f) {
+    const id = "setting.ichor.voice.words", x = { id, value: "OpenTofu" }
+    const prior = [{ word: "Ichor", heard: ["itcher"] }]
+    f.save("settings", { ...f.read("settings", "main"), words: prior })
+    const review = await f.preview(x)
+    assert.equal(review.status, "confirmation")
+    assert.ok(review.previewId)
+    assert.deepEqual(f.read("settings", "main").words, prior)
+    const result = await f.confirm(review.previewId)
+    assert.equal(result.status, "verified", result.reason)
+    assert.equal(result.undo, false)
+    assert.deepEqual(f.read("settings", "main").words, [...prior, { word: x.value, heard: [] }])
+  } },
   { id: "order.inbox.priority", async run(f) {
     const { current, project, get, save, writer } = await setup(f)
     const c = current(), id = "order.inbox.priority", x = { id, value: 2 }

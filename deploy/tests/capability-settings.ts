@@ -41,13 +41,19 @@ for (const tab of tabs) {
   }
 }
 
-for (const id of ["teach", "servers", "archive", "rent"]) {
+for (const id of ["teach", "servers", "archive"]) {
   const global = settingSource("ichor", id), local = settingSource("god", id)
   assert.equal(addressOf(global.place, "p", global.tab), `settings/${id}`)
   assert.equal(addressOf(local.place, "p", local.tab), `w/p/setup/${id}`)
 }
 assert.equal(addressOf("god", "a/b", "c d", "é#?%"), "w/a%2Fb/setup/c%20d/%C3%A9%23%3F%25")
 
+assert(!settings.some(s => s.tab === "rent" || s.tab === "about"))
+for (const place of ["ichor", "god"] as const) {
+  assert.throws(() => settingSource(place, "rent"), /Unknown setting/)
+  assert.equal(settingSource(place, "rent", "on").who, "owner")
+}
+assert.equal(settingSource("ichor", "about", "keys").who, "owner")
 for (const role of ["guest", "member", "owner"] as const) for (const projectOwner of [false, true]) {
   for (const speech of [false, true]) for (const archived of [false, true]) {
     const s = { role, p: { projectOwner }, live: { speech, project: archived ? [{}, { archived: 1 }] : [{}] } } as unknown as Seen
@@ -60,7 +66,8 @@ for (const role of ["guest", "member", "owner"] as const) for (const projectOwne
       }
     }
     assert.equal(seesSetting(settingSource("ichor", "voice", "words"), s), role === "owner" && speech)
-    assert.equal(seesSetting(settingSource("ichor", "archive", "back"), s), role === "owner" && archived)
+    for (const item of ["back", "deleted"]) assert.equal(seesSetting(settingSource("ichor", "archive", item), s), role === "owner")
+    assert.equal(seesSetting(settingSource("god", "routines"), s), role === "owner")
     assert.equal(seesSetting(settingSource("god", "archive"), s), role === "owner")
     assert.equal(seesSetting(settingSource("god", "people", "add"), s), role === "owner" || (role === "member" && projectOwner))
   }

@@ -232,7 +232,8 @@ try {
       assert.ok(info.risk !== "read" && info.risk !== "protected", entry.id)
       continue
     }
-    const link = (source.place === "god" ? "#w/lagoon/setup/" : "#settings/") + source.tab + "/" + source.item
+    const link = source.tab === "rent" ? "#servers" : source.tab === "about" ? (source.item === "keys" ? "#servers" : "#menu")
+      : (source.place === "god" ? "#w/lagoon/setup/" : "#settings/") + source.tab + "/" + source.item
     assert.equal(info.link, link)
     const { rows } = await turn("Explain " + entry.id, explain(entry.id))
     readOnly(rows)
@@ -255,9 +256,9 @@ try {
     assert.ok(checked.has(id), id)
   for (const [text, link, reason] of [
     ["Enable notifications", "#settings/notifications/on", /browser permission/i],
-    ["Show What is new", "#settings/about/version", /read-only/i],
+    ["Show What is new", "#menu", /read-only/i],
     ["Promote Ada to project Owner", "#w/lagoon/setup/people/people", /global owner/i],
-    ["Change the rental key", "#w/lagoon/setup/rent/key", /keep it out of chat/i],
+    ["Change the rental key", "#servers", /keep it out of chat/i],
   ] as const) {
     const { rows } = await turn(text, { admin: { clarify: "Unknown" } })
     readOnly(rows)

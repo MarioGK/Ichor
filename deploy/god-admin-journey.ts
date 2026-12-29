@@ -68,7 +68,8 @@ async function browserJourney(width: number, rows: readonly JourneyCase[] = []) 
         void journeyStep(get("project", "lagoon"))
       }, 300)
     `)
-    const app = await startIchor({ cwd: join(root, "tree"), env: { ICHOR_OWNER: email },
+    const app = await startIchor({ cwd: join(root, "tree"), env: { ICHOR_OWNER: email,
+      ...(fixture.key === "setting.ichor.voice.words" && { SPEECH: JSON.stringify({ url: "http://127.0.0.1:1" }) }) },
       beforeStart: (home, ts) => {
         writeFileSync(join(home, "models.json"), JSON.stringify(fixture.catalog))
         ts.seedSession({ token, user: actor, email: actor + "@example.invalid", via: "ts", until: Date.now() + 900_000 })

@@ -101,11 +101,14 @@ export function sites(file: string, source: string): string[] {
     }
     if (inputs[file]) {
       // These orders parse the entire request instead of reading x.field.
-      if (((file === "orders/inbox-snooze.ts" && scope === "request") ||
+      const request = ((file === "orders/inbox-snooze.ts" && scope === "request") ||
           (file === "orders/watch.ts" && scope === "watchServers")) &&
           ts.isVariableDeclaration(n) && n.initializer && ts.isCallExpression(n.initializer) &&
-          compact(n.initializer.expression) === "strictObject") {
-        const shape = n.initializer.arguments[0]
+          compact(n.initializer.expression) === "strictObject" ? n.initializer
+        : file === "orders/project-delete.ts" && scope === "request" && ts.isCallExpression(n) &&
+          compact(n.expression) === "v.strictObject" ? n : undefined
+      if (request) {
+        const shape = request.arguments[0]
         if (!shape || !ts.isObjectLiteralExpression(shape)) throw Error("unresolved request shape " + file)
         for (const field of shape.properties) {
           if (!ts.isPropertyAssignment(field) || !ts.isIdentifier(field.name)) throw Error("unresolved order field " + file)
@@ -150,7 +153,6 @@ export function sites(file: string, source: string): string[] {
         if (body && ts.isObjectLiteralExpression(body))
           for (const p of body.properties) record("payload:" + compact(first) + "." + (p.name ? compact(p.name) : compact(p)))
       } else if (first && (live.has(name) || /^(fetch|setItem|removeItem|savePrefs|saveDevice|addEventListener|tell|move|dispatch|sendBeacon|requestSubmit)$/.test(name)
-        || (file === "web/settings/rent-controls.tsx" && name === "request")
         || (file === "web/settings/rent-console.tsx" && name === "run")
         || (file === "web/habits.tsx" && name === "act") || (file === "web/settings/rent-parts.tsx" && name === "send"))) {
         // Wrapper checks consume the first argument verbatim.

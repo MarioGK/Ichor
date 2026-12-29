@@ -37,8 +37,9 @@ for (const [k, field] of Object.entries(fields)) {
   const [tab, id] = k.split("/"), t = tabs.find(t => t.place === "god" && t.id === tab)!
   need((may(t.who, "member") && may(t.items[id!]!.who, "member")) === (SETTINGS as readonly string[]).includes(field), `A member is offered something else for ${field} than they may do.`)
 }
-need(ORDERS.rent.who === "owner" && !may(tabs.find(t => t.id === "rent")!.who, "member"), "A member sees what is spent.")
-need(["rent.of", "rent.key", "rent.key.gone", "rent.end"].every(o => ORDERS[o as keyof typeof ORDERS].who === "owner") && !may(tabs.find(t => t.place === "god" && t.id === "rent")!.who, "member"), "A member sees or changes what one God may rent.")
+need(!tabs.some(t => t.id === "about" || t.id === "rent"), "Retired Settings tabs still appear.")
+for (const name of Object.keys(ORDERS).filter(k => k === "rent" || k.startsWith("rent.")))
+  need(ORDERS[name as keyof typeof ORDERS].who === "owner", `A member can request ${name}.`)
 need(addressOf("ichor", undefined, "teach") === "settings/teach" && parseRoute("#settings/teach").id === "teach", "The address of Teach for all Gods is wrong.")
 need(addressOf("god", "x1", "teach") === "w/x1/setup/teach" && parseRoute("#w/x1/setup/teach").quest === "teach", "The address of Teach for one God is wrong.")
 
@@ -47,8 +48,10 @@ const seen = (role: Seen["role"]) => ({ role, live: { project: [], room: [], set
 const ids = (q: string, role: Seen["role"] = "owner") => find(tabs, q, seen(role)).map(h => `${h.tab.id}/${h.item?.id ?? ""}`)
 need(ids("loudness")[0] === "look/volume", "Loudness is not found.")
 need(ids("LÒUD")[0] === "look/volume", "Accents and capitals matter.")
-need(ids("budget month")[0] === "rent/month_usd", `Other words do not find it: ${ids("budget month")}`)
-need(ids("money day").includes("rent/day_usd") && !ids("money day", "member").length, "A member finds money.")
+for (const role of ["guest", "member", "owner"] as const) {
+  for (const search of ["budget month", "money day", "keys", "disk of each"])
+    need(!ids(search, role).some(id => /^(rent|about)\//.test(id)), `${role} found a retired tab by ${search}.`)
+}
 need(ids("branch")[0] === "general/branch" && !ids("main branch", "member").includes("general/branch"), "A member finds the branch.")
 need(!ids("xyzzy").length && !ids("  ").length, "Nothing is found as something.")
 need(ids("name", "guest").every(x => !x.startsWith("general/")), "A guest finds things of a God.")

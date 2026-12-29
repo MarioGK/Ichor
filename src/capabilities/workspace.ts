@@ -18,6 +18,7 @@ import type { OrderName } from "../rights.ts"
 import { hide, looksSecret } from "../secret.ts"
 import { GOD_HOME, worker, workerName } from "../server-role.ts"
 import { addressOf } from "../setting-metadata.ts"
+import { shownProjects } from "../project-trash.ts"
 import { all, get } from "../store.ts"
 import { rulesFor } from "../teach.ts"
 import type { Project, Tier } from "../types.ts"
@@ -382,9 +383,14 @@ define({
 define({
   setting: ["ichor", "archive", "back"], sources: [control("archive.restore")],
   read: () => {
-    const count = all("project").filter(p => p.archived).length
+    const count = shownProjects().filter(p => p.archived).length
     return known(count, count, "Read archived workspaces here or restore one without deleting its history.")
   },
+})
+define({
+  setting: ["ichor", "archive", "deleted"],
+  sources: [...order("project.delete"), ...order("project.delete", "what", "id", "name", "version"), control("archive.delete"), control("archive.putBack")],
+  read: () => unknown("Only the owner's Archive page shows deleted projects. Deleting hides an archived project and keeps all its data."),
 })
 define({
   setting: ["god", "general", "logo"], sources: [...order("logo"), ...order("logo", "pick", "file", "project")],

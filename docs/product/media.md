@@ -9,6 +9,14 @@
 - **Attach** adds up to 10 files to a draft. Each file can be up to 500 MB (524288000 bytes, inclusive). The [folder picker](../../src/web/folder.ts) still builds a ZIP of at most 50 MB. A ZIP you already have counts as a file.
 - **[Share to Ichor](#share-to-ichor)** brings text, links and files from another app into a draft.
 
+### Voice dictionary
+
+With speech enabled, the Ichor owner can open [**Settings → Voice**](../../src/web/settings/voice-page.tsx) to save up to 200 spellings for dictation across their Gods. Enter **Correct spelling** and, if needed, list what dictation gets wrong under **Heard as**, separated by commas. Each spelling can have 20 alternatives. Search either spelling or alternatives, edit the saved entry, or confirm **Remove word**. After a connection problem, check the saved list before retrying. Unfinished text stays in the open tab as you move between settings.
+
+In a private God chat, ask “Add VelaNova to my voice dictionary” or “Remember ‘São Paulo’ for dictation.” Review the exact spelling and confirm on the device that sent the request. The [God can add one new spelling](../../src/admin/voice-vocabulary.ts) per request. Use Voice to edit alternatives or remove a word. Members and workspace Owners without Ichor owner access cannot manage or read this dictionary.
+
+See [word editing checks](../../deploy/tests/voice-word-edits.ts), [private approval and dictation checks](../../deploy/tests/voice-vocabulary.ts), the [God chat journey](../../deploy/god-admin-cases.ts) and [Voice page checks](../../deploy/voice-page.ts).
+
 ## Share to Ichor
 
 Where your system offers the [installed app](../../src/web/app.webmanifest) as a share destination, choose Ichor. The [share worker](../../src/web/sw.js) accepts up to 10 files, each up to 500 MB (524288000 bytes, inclusive). Check the names and reasons under **Left out**.

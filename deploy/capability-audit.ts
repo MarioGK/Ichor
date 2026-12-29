@@ -5,6 +5,7 @@ import type { Entry, Exclusion, Source } from "../src/capabilities/types.ts"
 import { reviewed, controls, fields, permissionFields, operationLists, inputs } from "./capability-controls.ts"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { equalSets, sites } from "./capability-sites.ts"
+import { serverSettings } from "../src/server-settings.ts"
 import { obligations, excludedSources } from "./admin-inventory.ts"
 import { reviewDiff } from "./capability-diff.ts"
 export { sites, reviewDiff }
@@ -68,7 +69,6 @@ function differences(actual: Iterable<string>, expected: Iterable<string>, label
 const dynamic: Record<string, readonly [string, string, readonly string[]]> = {
   "web/habits.tsx": ["result/dynamic:name", "act", ["habit", "habit.gone", "schedule.run"]],
   "web/settings/rent-parts.tsx": ["a/dynamic:order", "send", ["rent.key", "rent.key.gone", "server.gone"]],
-  "web/settings/rent-controls.tsx": ['answer/dynamic:"rent." + action', "request", ["sleep", "wake"]],
 }
 
 export function checkSites(rows: ReadonlyMap<string, readonly string[]>, orders: ReadonlySet<string>) {
@@ -192,7 +192,8 @@ export async function discover(read: ReadSource = readSource) {
   errors.push(...fieldDiff(operationLists["orders/brainstorm.ts"]!, fields.brainstorm!, "orders/brainstorm.ts", "order.brainstorm variant"))
   const outside = validateSites(rows, orders, errors)
   const variants = Object.entries(fields).flatMap(([order, names]) => names.map(name => `order.${order}:${name}`))
-  const required = unique([...settings, ...[...orders].map(k => "order." + k), ...WHAT.map(k => "move." + k), ...outside, ...variants], "source")
+  const serverOnly = serverSettings.map(s => `setting.${s.place}.${s.tab}.${s.item}`)
+  const required = unique([...serverOnly, ...settings, ...[...orders].map(k => "order." + k), ...WHAT.map(k => "move." + k), ...outside, ...variants], "source")
   const totals = { tabs: tabs.length, settings: settings.length, orders: orders.size, moves: WHAT.length,
     controls: outside.size, variants: variants.length, sites: [...rows.values()].reduce((n, a) => n + a.length, 0) }
   return { required, totals, rows, orders }

@@ -157,7 +157,7 @@ try {
   try {
     for (const [words, link, reason] of [
       ["Enable notifications", "#settings/notifications/on", /protected/i],
-      ["Show What is new", "#settings/about/version", /read-only/i],
+      ["Show What is new", "#menu", /read-only/i],
       ["Promote Ada to project Owner", "#w/private/setup/people/people", /global owner/i],
     ] as const) {
       assert.ok(adminRequest(words), words)

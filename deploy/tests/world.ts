@@ -517,8 +517,8 @@ const firstScene = svgUrl(emptyScene("first-start"))
   need(serversHtml.includes("At work"), "Servers must list agents as beings on each machine")
   need(serversHtml.includes("Angel") && !/\bJudge\b|\bJudging\b/.test(serversHtml), "Servers must say Angel, never Judge/Judging")
   need(serversHtml.includes("Orders of today"), "Servers must show Orders of today")
-  need(serversHtml.includes("Stop and sleep all"), "Servers must keep Stop and sleep all")
-  need(serversHtml.includes("#settings/rent"), "Servers must lead to the limits of renting")
+  need(serversHtml.includes("Automatic rentals") && serversHtml.includes(">Stop<"), "Servers must keep the operator’s account stop")
+  need(!serversHtml.includes("#settings/rent") && serversHtml.includes("Usage &amp; connections"), "Servers must show usage without a retired Settings link")
 
   // 2f. Search local engine: moves ("pause quest 44", "open servers"), heroes ("Sable"), settings ("effects"), guest rules
   const navigated: string[] = []

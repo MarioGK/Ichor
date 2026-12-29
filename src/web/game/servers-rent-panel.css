@@ -1,0 +1,92 @@
+/* The account status sits above the grid. Recovery stays with its own machine. */
+.srp-panel,
+.srp-body,
+.srp-recovery,
+.srp-summary {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-1);
+  font-size: var(--size-2);
+  color: var(--dim);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.srp-panel {
+  border-bottom: 1px solid var(--seam);
+}
+
+.srp-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.srp-head > [role="alert"] { grid-column: 1 / -1 }
+.srp-panel h2 { color: var(--text) }
+.srp-panel h2 span {
+  margin-left: var(--space-1);
+  font: 550 var(--size-2)/1.4 var(--font-body);
+  color: var(--text-2);
+}
+
+.srp-costs, .srp-line, .srp-services, .srp-panel summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-half) var(--space-3);
+  min-width: 0;
+}
+
+.srp-line { justify-content: space-between }
+.srp-costs span { white-space: nowrap }
+.srp-panel strong { color: var(--text); font-weight: 650 }
+
+.srp-panel summary {
+  gap: var(--space-1);
+  min-height: var(--tap);
+  width: fit-content;
+  cursor: pointer;
+  color: var(--text-2);
+  list-style: none;
+}
+
+.srp-panel summary::-webkit-details-marker { display: none }
+.srp-panel details[open] summary > svg { transform: rotate(180deg) }
+.srp-body {
+  padding-bottom: var(--space-2);
+  gap: var(--space-2);
+}
+.srp-services, .srp-recovery {
+  border-top: 1px solid var(--seam);
+  padding-top: var(--space-2);
+}
+
+.srp-recovery { color: var(--text-2) }
+.srp-recovery .srp-line { gap: var(--space-1) }
+.srp-recovery .gk-btn { margin-left: auto }
+.srp-head .gk-btn[data-armed="true"] { max-width: calc(var(--tap) * 3) }
+.srp-head .gk-btn-label { white-space: normal }
+
+.srp-keys, .srp-keys label {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.srp-keys select {
+  width: 100%;
+  min-height: var(--tap);
+  min-width: 0;
+  font-size: var(--size-4);
+}
+.srp-keys .orders, .st-console .orders { display: flex; gap: var(--space-2); flex-wrap: wrap }
+.srp-keys .gk-btn-label, .st-console .gk-btn-label { white-space: normal; overflow-wrap: anywhere }
+.srp-keys [role="alert"] { color: var(--bad) }
+.st-console summary { cursor: pointer }
+.st-key { margin: 0 } .st-keyform { display: grid; gap: var(--space-2) } .st-keyform input { width: 100%; min-height: 44px; font-size: var(--size-4) }
+.st-console { grid-column: 1 / -1; min-width: 0; overflow-wrap: anywhere }
+.st-console .fold-sum { min-height: var(--tap); display: flex; align-items: center }
+.st-console textarea, .st-console pre { box-sizing: border-box; width: 100%; min-width: 0; background: var(--plate-2); color: var(--text); padding: var(--space-2); border: 1px solid var(--seam-2); font-family: var(--mono); font-size: var(--size-4) }
+.st-console pre { white-space: pre-wrap; max-height: 40vh; overflow: auto; font-size: var(--size-3) }
+.st-console .orders { margin-block: var(--space-2) }
