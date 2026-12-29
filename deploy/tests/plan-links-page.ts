@@ -78,9 +78,14 @@ try {
   for (const width of [360, 390, 1440]) {
     const page = await browser.newPage({ width, height: width === 360 ? 740 : 844, mobile: width < 760, isolated: true })
     const shot = async (name: string) => {
-      await wait(page, 'document.fonts.status === "loaded" && !document.getAnimations().some(a => a.id.startsWith("ichor-view-"))')
-      await Bun.sleep(180)
+      await wait(page, `document.fonts.status === "loaded" && !document.getAnimations().some(a =>
+        a.id.startsWith("ichor-view-") || (a.playState === "running" && a.effect?.getTiming().iterations !== Infinity &&
+          a.effect?.target?.closest(".gk-sheet-backdrop")))`)
       if (shots) await page.screenshot(`${shots}/${width}-${name}.png`)
+      if (width === 1440 && name === "menu") {
+        assert(await page.eval(`!!document.querySelector('main [data-plan-resume=library][data-plan-draft="${latest.id}"]')?.getClientRects().length`),
+          "The desktop directory must show the same draft as the rail")
+      }
       const issues = await page.eval<string[]>(`(() => {
         const list = []
         if (document.documentElement.scrollWidth > innerWidth + 1) list.push("document overflow")
@@ -99,7 +104,9 @@ try {
       await page.setCookie({ name: "ichor", value: owner.id, url: app.url })
       await page.goto(app.url + "/menu")
       await wait(page, 'document.querySelector(".mn-row[data-god=library]")?.clientWidth')
-      await page.waitFor(`!!${find(menu + " [data-plan-continue]", title)}`, "private directory", 2500).catch(() => {})
+      await wait(page, `!!${find(menu + " [data-plan-continue]", title)}`)
+      // The rail mounts first. Check the shared read only once the lazy directory has mounted too.
+      if (width === 1440) await wait(page, `!!${find("main [data-plan-resume=library]")}`)
       await shot("menu")
       assert(await page.eval(`!!${find(menu + " [data-plan-continue]", title)}`), "The Gods menu lost my unfinished brainstorm")
       assert.equal(await page.eval('window.requests.filter(r => r.action === "resume").length'), 1, "The menu and directory share one read")
