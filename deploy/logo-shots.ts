@@ -85,14 +85,29 @@ function collectT3Candidates(homes: Iterable<string>): string[] {
 function isWorkingChromium(bin: string): boolean {
   try {
     if (!statSync(bin).isFile()) return false
-    const r = Bun.spawnSync([bin, "--version"], { stdout: "pipe", stderr: "pipe" })
+    const r = Bun.spawnSync([bin, "--version"], { stdout: "pipe", stderr: "pipe", timeout: 5_000 })
     return r.exitCode === 0
   } catch {
     return false
   }
 }
 
+let cachedDefaultChrome: { key: string; bin: string; stamp: string } | undefined
+function executableStamp(path: string) {
+  try {
+    const info = statSync(path, { bigint: true })
+    return [info.ino, info.ctimeNs, info.size, info.mode].join(":")
+  } catch { return "" }
+}
+
 export function findChromium(opts?: FindChromiumOptions): string | undefined {
+  const defaultCacheKey = opts === undefined
+    ? `${process.env.ICHOR_CHROME ?? ""}\0${process.env.PLAYWRIGHT_BROWSERS_PATH ?? ""}\0${process.env.HOME ?? ""}`
+    : undefined
+  if (defaultCacheKey !== undefined && cachedDefaultChrome?.key === defaultCacheKey) {
+    if (cachedDefaultChrome.stamp && executableStamp(cachedDefaultChrome.bin) === cachedDefaultChrome.stamp) return cachedDefaultChrome.bin
+    cachedDefaultChrome = undefined
+  }
   const env = opts?.env ?? process.env
   const homes = new Set<string>()
   if (opts?.homes !== undefined) {
@@ -158,7 +173,10 @@ export function findChromium(opts?: FindChromiumOptions): string | undefined {
   for (const bin of collectT3Candidates(homes)) addCandidate(bin)
 
   for (const bin of candidates) {
-    if (isWorkingChromium(bin)) return bin
+    if (isWorkingChromium(bin)) {
+      if (defaultCacheKey !== undefined) cachedDefaultChrome = { key: defaultCacheKey, bin, stamp: executableStamp(bin) }
+      return bin
+    }
   }
 }
 
@@ -496,7 +514,6 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
     chromeProc = Bun.spawn([
       chromeBin,
       ...(isShell ? [] : ["--headless=new"]),
-      "--no-sandbox",
       "--disable-gpu",
       "--disable-dev-shm-usage",
       "--no-first-run",

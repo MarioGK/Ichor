@@ -3,6 +3,8 @@ import { Database } from "bun:sqlite"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { userInfo } from "node:os"
 import { join } from "node:path"
+import { killProc } from "./browser-harness.ts"
+import { ensureWebDist } from "./browser-bundles.ts"
 import { fakeTs } from "./fake-ts.ts"
 import { freePort } from "./side.ts"
 
@@ -18,7 +20,8 @@ export function python(): string | undefined {
 export async function startLive(extra: Record<string, unknown[]> = {}, anyAddress = false, env: Record<string, string> = {}) {
   const py = python()
   if (!py) return
-  const dir = mkdtempSync("/tmp/ichor-live-"), home = join(dir, "ichor"), t3 = join(dir, "t3"), port = await freePort(), url = `http://127.0.0.1:${port}`
+  const distDir = await ensureWebDist({ env })
+  const dir = mkdtempSync("/tmp/ichor-live-"), home = join(dir, "ichor"), t3 = join(dir, "t3"), port = Number(env.ICHOR_PORT) || await freePort(), url = `http://127.0.0.1:${port}`
   for (const d of [home, join(t3, "userdata"), join(dir, "home")]) mkdirSync(d, { recursive: true })
   writeFileSync(join(t3, "userdata/server-runtime.json"), JSON.stringify({ serverVersion: "test", startedAt: "one", port: 1 }))
   const t = new Database(join(t3, "userdata/statev2.sqlite"), { create: true })
@@ -46,13 +49,21 @@ export async function startLive(extra: Record<string, unknown[]> = {}, anyAddres
   for (const u of docs.user as { id: string; email: string }[]) ts.seedSession({ token: u.id, user: u.id, email: u.email, via: "ts", until: now + 3_600_000 })
   for (const [k, l] of Object.entries(docs)) for (const d of l as { id: string }[]) ts.seed(k, d)
   const app = Bun.spawn([process.execPath, "src/main.ts"], {
-    cwd: join(import.meta.dir, ".."), stdout: "ignore", stderr: "inherit",
-    env: { PATH: process.env.PATH!, HOME: join(dir, "home"), ICHOR_HOME: home, T3CODE_HOME: t3, ICHOR_PYTHON: py, ICHOR_PORT: `${port}`, ICHOR_HOST: "127.0.0.1", ...(!anyAddress && { ICHOR_ORIGIN: url }), ICHOR_OWNER: "o@example.invalid", ICHOR_EMPTY: "1", ICHOR_HEAR: "1", ICHOR_TEST: "1", ...ts.env, ...env },
+    cwd: join(import.meta.dir, ".."), stdout: "pipe", stderr: "inherit",
+    env: { PATH: process.env.PATH!, HOME: join(dir, "home"), ICHOR_HOME: home, T3CODE_HOME: t3, ICHOR_PYTHON: py, ICHOR_PORT: `${port}`, ICHOR_HOST: "127.0.0.1", ...(!anyAddress && { ICHOR_ORIGIN: url }), ICHOR_OWNER: "o@example.invalid", ICHOR_EMPTY: "1", ICHOR_HEAR: "1", ICHOR_TEST: "1", ...(distDir && { ICHOR_DIST: distDir }), ...ts.env, ...env },
   })
-  const close = async () => { app.kill(); await app.exited; t.close(); ts.close(); rmSync(dir, { recursive: true, force: true }) }
-  for (const end = Date.now() + 40_000; ; await Bun.sleep(50)) {
-    if (await fetch(`${url}/health`).then(r => r.ok, () => false)) break
-    if (Date.now() > end || app.exitCode !== null) { await close(); throw new Error("Ichor did not start.") }
+  const close = async () => { await killProc(app); t.close(); ts.close(); rmSync(dir, { recursive: true, force: true }) }
+  // A competing fixture can answer /health before our own child finishes binding.
+  let output = ""
+  const decoder = new TextDecoder()
+  void app.stdout.pipeTo(new WritableStream({
+    write(chunk) {
+      if (!output.includes(" listens on ")) output = (output + decoder.decode(chunk, { stream: true })).slice(-4096)
+    },
+  })).catch(() => {})
+  for (const end = Date.now() + 40_000; ; await Bun.sleep(25)) {
+    if (output.includes(" listens on ") && await fetch(`${url}/health`, { signal: AbortSignal.timeout(2_000) }).then(r => r.ok, () => false)) break
+    if (Date.now() > end || app.exitCode !== null || app.signalCode) { await close(); throw new Error("Ichor did not start.") }
   }
   /** A page without a browser: everything it is told, with the time. */
   const socket = (user: string, since?: string) => {

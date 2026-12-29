@@ -289,7 +289,8 @@ try {
 
   // 2b. Launch Chromium (fail with a plain sentence if Chromium cannot start)
   try {
-    page = await launchPage({ chromeBin, viewport: "phone", theme: "dark" })
+    // A private BrowserContext has a different storage quota. Exercise the real disk-backed 500 MB limit.
+    page = await launchPage({ chromeBin, viewport: "phone", theme: "dark", freshProfile: true })
   } catch (err) {
     console.error(`Chromium failed to start (${chromeBin}): ${err instanceof Error ? err.message : String(err)}`)
     throw err

@@ -66,11 +66,13 @@ type DistManifest = {
   version: string
   minify: boolean
   fingerprint: string
+  integrity?: string
   files: Array<{
     urlPath: string
     file: string
     cache: string
     type: string
+    size?: number
     isLazyChunk?: boolean
     etag?: string
     brFile?: string
@@ -196,37 +198,37 @@ async function saveDiffWorkerCache(
 
 function sourceFingerprint(): string {
   const h = new Bun.CryptoHasher("sha256")
+  h.update(JSON.stringify([Bun.version, Bun.revision, process.platform, process.arch, process.env.ICHOR_VERSION ?? ""]))
   const rows: string[] = []
   const addFile = (full: string) => {
     try {
-      const st = statSync(full)
-      if (st.isFile()) rows.push(`${relative(ROOT, full)}\0${st.size}\0${Math.trunc(st.mtimeMs)}\n`)
+      const st = statSync(full, { bigint: true })
+      if (st.isFile()) rows.push(`${relative(ROOT, full)}\0${st.ino}\0${st.size}\0${st.mtimeNs}\0${st.ctimeNs}\n`)
     } catch {}
   }
-  addFile(join(ROOT, "bun.lock"))
-  addFile(join(ROOT, "package.json"))
-  addFile(join(ROOT, "tsconfig.json"))
+  for (const top of ["bun.lock", "bun.lockb", "bunfig.toml", "package.json", "tsconfig.json"]) addFile(join(ROOT, top))
   const walk = (dir: string) => {
     let entries
     try { entries = readdirSync(dir, { withFileTypes: true }) } catch { return }
     for (const e of entries) {
       const full = join(dir, e.name)
       if (e.isDirectory()) walk(full)
-      else if (e.isFile()) {
-        try {
-          const st = statSync(full)
-          rows.push(`${relative(ROOT, full)}\0${st.size}\0${Math.trunc(st.mtimeMs)}\n`)
-        } catch {}
-      }
+      else if (e.isFile()) addFile(full)
     }
   }
   walk(join(ROOT, "src"))
+  if (existsSync(join(ROOT, "vendor"))) walk(join(ROOT, "vendor"))
   rows.sort()
   for (const r of rows) h.update(r)
   return h.digest("hex")
 }
 
-async function loadDistBundle(distDir: string, minify: boolean): Promise<Map<string, BundledFile> | undefined> {
+async function loadDistBundle(
+  distDir: string,
+  minify: boolean,
+  expectedFingerprint?: string,
+  verifyIntegrity = false,
+): Promise<Map<string, BundledFile> | undefined> {
   const manifestPath = join(distDir, "manifest.json")
   if (!existsSync(manifestPath)) return undefined
   try {
@@ -234,23 +236,36 @@ async function loadDistBundle(distDir: string, minify: boolean): Promise<Map<str
     if (manifest.minify !== minify || !Array.isArray(manifest.files) || manifest.files.length === 0) return undefined
     const currentVersion = process.env.ICHOR_VERSION ?? ""
     if (manifest.version && currentVersion && manifest.version !== currentVersion) return undefined
-    if (manifest.fingerprint !== sourceFingerprint()) return undefined
+    if (manifest.fingerprint !== (expectedFingerprint ?? sourceFingerprint())) return undefined
+    if (verifyIntegrity && (typeof manifest.integrity !== "string" || !/^[0-9a-f]{64}$/.test(manifest.integrity))) return undefined
 
     const files = new Map<string, BundledFile>()
     const lazyLoads: Promise<void>[] = []
+    const integrityHash = verifyIntegrity ? new Bun.CryptoHasher("sha256") : undefined
     for (const entry of manifest.files) {
       const diskPath = join(distDir, entry.file)
       const st = statSync(diskPath)
       if (!st.isFile() || st.size === 0) return undefined
+      if (entry.size !== undefined && st.size !== entry.size) return undefined
       let br: Uint8Array | undefined
       let gz: Uint8Array | undefined
       if (entry.brFile) {
         const brPath = join(distDir, entry.brFile)
-        if (existsSync(brPath)) br = new Uint8Array(readFileSync(brPath))
+        if (!existsSync(brPath)) { if (verifyIntegrity) return undefined }
+        else br = new Uint8Array(readFileSync(brPath))
       }
       if (entry.gzFile) {
         const gzPath = join(distDir, entry.gzFile)
-        if (existsSync(gzPath)) gz = new Uint8Array(readFileSync(gzPath))
+        if (!existsSync(gzPath)) { if (verifyIntegrity) return undefined }
+        else gz = new Uint8Array(readFileSync(gzPath))
+      }
+      if (integrityHash) {
+        const raw = new Uint8Array(readFileSync(diskPath))
+        integrityHash.update(entry.urlPath).update("\0").update(entry.file).update("\0").update(raw).update("\0")
+        if (br) integrityHash.update(br)
+        integrityHash.update("\0")
+        if (gz) integrityHash.update(gz)
+        integrityHash.update("\n")
       }
       const file: BundledFile = {
         body: Bun.file(diskPath),
@@ -265,10 +280,96 @@ async function loadDistBundle(distDir: string, minify: boolean): Promise<Map<str
         lazyLoads.push(Bun.file(diskPath).text().then(text => { file.lazyChunk = text }))
       }
     }
+    if (integrityHash && integrityHash.digest("hex") !== manifest.integrity) return undefined
     await Promise.all(lazyLoads)
     return files
   } catch {
     return undefined
+  }
+}
+
+async function persistDistBundle(
+  target: string,
+  built: Map<string, BundledFile>,
+  minify: boolean,
+  fingerprint: string,
+  allowConcurrentRace = false,
+): Promise<DistManifest> {
+  const parent = dirname(target)
+  mkdirSync(parent, { recursive: true })
+  const tmp = `${target}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  const old = `${target}.old-${process.pid}-${Date.now()}`
+  try {
+    mkdirSync(tmp, { recursive: true })
+    const manifest: DistManifest = {
+      version: process.env.ICHOR_VERSION ?? "",
+      minify,
+      fingerprint,
+      files: [],
+    }
+    const integrityHash = new Bun.CryptoHasher("sha256")
+    const entries = [...built.entries()].sort((a, b) => a[0].localeCompare(b[0]))
+    const writes: Promise<void>[] = []
+    for (const [urlPath, file] of entries) {
+      const rel = urlToDiskRel(urlPath)
+      const dest = join(tmp, rel)
+      mkdirSync(dirname(dest), { recursive: true })
+      const brFile = file.br ? `${rel}.br` : undefined
+      const gzFile = file.gz ? `${rel}.gz` : undefined
+      const raw = file.rawBytes !== undefined
+        ? file.rawBytes
+        : file.lazyChunk !== undefined
+          ? new TextEncoder().encode(file.lazyChunk)
+          : new Uint8Array(await file.body.arrayBuffer())
+      integrityHash.update(urlPath).update("\0").update(rel).update("\0").update(raw).update("\0")
+      if (file.br) integrityHash.update(file.br)
+      integrityHash.update("\0")
+      if (file.gz) integrityHash.update(file.gz)
+      integrityHash.update("\n")
+      writes.push((async () => {
+        await Bun.write(dest, raw)
+        if (file.br && brFile) await Bun.write(join(tmp, brFile), file.br)
+        if (file.gz && gzFile) await Bun.write(join(tmp, gzFile), file.gz)
+      })())
+      manifest.files.push({
+        urlPath,
+        file: rel,
+        cache: file.cache,
+        type: file.type ?? builtContentType(rel, file.body.type),
+        size: raw.byteLength,
+        ...(file.lazyChunk !== undefined ? { isLazyChunk: true } : {}),
+        ...(file.etag ? { etag: file.etag } : {}),
+        ...(brFile ? { brFile } : {}),
+        ...(gzFile ? { gzFile } : {}),
+      })
+    }
+    manifest.integrity = integrityHash.digest("hex")
+    await Promise.all(writes)
+    writeFileSync(join(tmp, "manifest.json"), JSON.stringify(manifest))
+
+    if (allowConcurrentRace) {
+      try {
+        renameSync(tmp, target)
+      } catch {
+        if (existsSync(target)) {
+          try { renameSync(target, old) } catch {}
+          try { renameSync(tmp, target) } catch {}
+          rmSync(old, { recursive: true, force: true })
+        }
+      }
+    } else {
+      if (existsSync(target)) renameSync(target, old)
+      try {
+        renameSync(tmp, target)
+      } catch (e) {
+        if (existsSync(old) && !existsSync(target)) renameSync(old, target)
+        throw e
+      }
+      rmSync(old, { recursive: true, force: true })
+    }
+    return manifest
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
   }
 }
 
@@ -282,60 +383,8 @@ export async function writeWebBundle(distDir?: string, options: BundleOptions = 
   const minify = options.minify ?? true
   const fingerprint = sourceFingerprint()
   const built = await bundleWeb({ ...options, dev: false, minify, distDir: target, fresh: true })
-
-  const parent = dirname(target)
-  mkdirSync(parent, { recursive: true })
-  const tmp = `${target}.tmp-${process.pid}-${Date.now()}`
-  const old = `${target}.old-${process.pid}-${Date.now()}`
-  try {
-    mkdirSync(tmp, { recursive: true })
-    const manifest: DistManifest = {
-      version: process.env.ICHOR_VERSION ?? "",
-      minify,
-      fingerprint,
-      files: [],
-    }
-    const writes: Promise<void>[] = []
-    for (const [urlPath, file] of built) {
-      const rel = urlToDiskRel(urlPath)
-      const dest = join(tmp, rel)
-      mkdirSync(dirname(dest), { recursive: true })
-      const brFile = file.br ? `${rel}.br` : undefined
-      const gzFile = file.gz ? `${rel}.gz` : undefined
-      writes.push((async () => {
-        if (file.rawBytes !== undefined) await Bun.write(dest, file.rawBytes)
-        else if (file.lazyChunk !== undefined) await Bun.write(dest, file.lazyChunk)
-        else await Bun.write(dest, new Uint8Array(await file.body.arrayBuffer()))
-        if (file.br && brFile) await Bun.write(join(tmp, brFile), file.br)
-        if (file.gz && gzFile) await Bun.write(join(tmp, gzFile), file.gz)
-      })())
-      manifest.files.push({
-        urlPath,
-        file: rel,
-        cache: file.cache,
-        type: file.type ?? builtContentType(rel, file.body.type),
-        ...(file.lazyChunk !== undefined ? { isLazyChunk: true } : {}),
-        ...(file.etag ? { etag: file.etag } : {}),
-        ...(brFile ? { brFile } : {}),
-        ...(gzFile ? { gzFile } : {}),
-      })
-    }
-    await Promise.all(writes)
-    writeFileSync(join(tmp, "manifest.json"), JSON.stringify(manifest))
-
-    if (existsSync(target)) renameSync(target, old)
-    try {
-      renameSync(tmp, target)
-    } catch (e) {
-      if (existsSync(old) && !existsSync(target)) renameSync(old, target)
-      throw e
-    }
-    rmSync(old, { recursive: true, force: true })
-    return { distDir: target, fileCount: manifest.files.length, manifest }
-  } catch (e) {
-    rmSync(tmp, { recursive: true, force: true })
-    throw e
-  }
+  const manifest = await persistDistBundle(target, built, minify, fingerprint, false)
+  return { distDir: target, fileCount: manifest.files.length, manifest }
 }
 
 function shikiLangsSource(): string {
@@ -408,6 +457,19 @@ export async function bundleWeb(options: BundleOptions = {}): Promise<Map<string
 
   if (!dev && isDefaultEntry && !options.fresh) {
     const cached = await loadDistBundle(distDir, minify)
+    if (cached) return cached
+  }
+
+  // In test runs without an explicit ICHOR_DIST/distDir, share an integrity-verified
+  // production bundle across test processes so direct src/main.ts and bundleWeb() tests
+  // avoid rebuilding all 270+ assets on every process start. Production and deploy/starts.ts
+  // (where ICHOR_TEST is unset) and explicit fresh:true checks are never affected.
+  const useTestCache = process.env.ICHOR_TEST === "1" && !dev && isDefaultEntry && !options.fresh && !options.distDir && !process.env.ICHOR_DIST
+  const testFp = useTestCache ? sourceFingerprint() : undefined
+  const testCacheBase = useTestCache ? join(cacheRoot(), "ichor-web-dist") : undefined
+  const testCacheDir = testCacheBase && testFp ? join(testCacheBase, `${minify ? "min" : "raw"}-${testFp}`) : undefined
+  if (testCacheDir && testFp) {
+    const cached = await loadDistBundle(testCacheDir, minify, testFp, true)
     if (cached) return cached
   }
 
@@ -499,6 +561,19 @@ export async function bundleWeb(options: BundleOptions = {}): Promise<Map<string
       })
     }
     await saveDiffWorkerCache(workerCache, toCache)
+  }
+
+  if (testCacheDir && testCacheBase && testFp && sourceFingerprint() === testFp) {
+    try {
+      await persistDistBundle(testCacheDir, files, minify, testFp, true)
+      for (const e of readdirSync(testCacheBase, { withFileTypes: true })) {
+        if (!e.isDirectory() || e.name === `${minify ? "min" : "raw"}-${testFp}` || !/^(?:min|raw)-[0-9a-f]{64}$/.test(e.name)) continue
+        const p = join(testCacheBase, e.name)
+        try { if (Date.now() - statSync(p).mtimeMs > 3 * 86_400_000) rmSync(p, { recursive: true, force: true }) } catch {}
+      }
+    } catch {
+      // Cache persistence is non-fatal; the freshly built in-memory bundle is still valid.
+    }
   }
 
   return files

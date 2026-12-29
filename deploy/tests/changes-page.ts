@@ -32,6 +32,7 @@ import {
   ChangesView,
   searchLoadedPatches,
 } from "../../src/web/changes.tsx"
+import { spawnSandboxedChrome } from "../browser-harness.ts"
 import { findChromium } from "../logo-shots.ts"
 
 const REPO = resolve(import.meta.dir, "../..")
@@ -53,7 +54,8 @@ if (!process.env.ICHOR_CHANGES_PAGE_ISOLATED) {
     if (next && !next.startsWith("-")) forwardedArgs[shotIdx + 1] = resolvedShots
     else forwardedArgs.splice(shotIdx + 1, 0, resolvedShots)
   }
-  const iso = mkdtempSync("/tmp/ichor-changes-page-iso-")
+  const iso = mkdtempSync(join(tmpdir(), "ichor-changes-page-iso-"))
+  let exit = 1
   try {
     const child = Bun.spawnSync([process.execPath, import.meta.path, ...forwardedArgs], {
       cwd: REPO,
@@ -62,17 +64,19 @@ if (!process.env.ICHOR_CHANGES_PAGE_ISOLATED) {
       env: {
         PATH: process.env.PATH!,
         HOME: iso,
+        TMPDIR: tmpdir(),
         ICHOR_HOME: `${iso}/ichor`,
         T3CODE_HOME: `${iso}/t3`,
+        ICHOR_CHANGES_PAGE_ISOLATED: "1",
         ...(process.env.ICHOR_CHROME && { ICHOR_CHROME: process.env.ICHOR_CHROME }),
         ...(process.env.PLAYWRIGHT_BROWSERS_PATH && { PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH }),
-        ICHOR_CHANGES_PAGE_ISOLATED: "1",
       },
     })
-    process.exit(child.exitCode ?? 1)
+    exit = child.exitCode ?? 1
   } finally {
     rmSync(iso, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   }
+  process.exit(exit)
 }
 
 // --- Minimal real PNG generator (for crisp Before/After pictures in the bare repo & screenshots) ---
@@ -538,7 +542,7 @@ async function checkInBrowser(writeShots: boolean, shotsDir: string) {
   if (writeShots) mkdirSync(shotsDir, { recursive: true })
 
   let server: ReturnType<typeof Bun.serve> | undefined
-  let chromeProc: ReturnType<typeof Bun.spawn> | undefined
+  let browser: Awaited<ReturnType<typeof spawnSandboxedChrome>> | undefined
 
   try {
     // 1. Create a real local bare repository with every file kind
@@ -742,24 +746,8 @@ async function checkInBrowser(writeShots: boolean, shotsDir: string) {
     })
 
     // 3. Launch headless Chromium & attach CDP
-    const cdpPort = await freePort()
-    const isShell = chromeBin.includes("headless-shell") || chromeBin.endsWith("headless_shell")
-    chromeProc = Bun.spawn([
-      chromeBin,
-      ...(isShell ? [] : ["--headless=new"]),
-      "--no-sandbox",
-      "--disable-gpu",
-      "--disable-dev-shm-usage",
-      "--no-first-run",
-      "--no-default-browser-check",
-      "--disable-background-networking",
-      "--disable-sync",
-      "--disable-extensions",
-      `--remote-debugging-port=${cdpPort}`,
-      `--user-data-dir=${join(tmp, "chrome-profile")}`,
-      "about:blank",
-    ], { stdout: "ignore", stderr: "ignore" })
-
+    browser = await spawnSandboxedChrome(chromeBin, "page")
+    const cdpPort = new URL(browser.wsUrl).port
     let wsUrl = ""
     const deadline = Date.now() + 15_000
     while (Date.now() < deadline) {
@@ -972,12 +960,17 @@ async function checkInBrowser(writeShots: boolean, shotsDir: string) {
     await cdp.eval(`document.querySelector('button[aria-label="Clear file filter"]').click()`)
     await waitFor(`document.querySelectorAll('.chg-tree-file').length >= 10`, "file tree restored")
 
-    // Copy path -> shows "Copied"
+    // Clipboard access requires an active document even with permission.
+    await cdp.send("Page.bringToFront")
+    await waitFor("document.hasFocus()", "foreground changes page before copying")
     await cdp.eval(`document.querySelector('[data-file-card="src/app.ts"] .chg-copy').click()`)
     await waitFor(
       `(document.querySelector('[data-file-card="src/app.ts"] .chg-copy')?.textContent || '').includes('Copied')`,
       "copy path feedback",
     )
+
+    need(await cdp.eval('navigator.clipboard.readText().then(text => text === "src/app.ts")'), "Copied a different path")
+    console.log("Focused Copy path put src/app.ts on the browser clipboard.")
 
     // Preferences remembered in localStorage (wrap & hide generated)
     await cdp.eval(`(() => {
@@ -1109,13 +1102,31 @@ async function checkInBrowser(writeShots: boolean, shotsDir: string) {
     if (writeShots) await cdp.shot(imagesCardPng)
 
     // 10. Switch view picker to open-2 ("Not saved yet") and verify banner + uncommitted diff
-    await cdp.eval(`window.__changesTest.setPlace("open-2")`)
+    await waitFor(`document.querySelector('.chg-pick option[value="open-2"]')`, "running task in the picker")
+    await cdp.eval(`(() => {
+      const picker = document.querySelector('select[aria-label="Choose which changes to show"]')
+      if (!picker || picker.disabled || picker.value !== "quest") throw new Error("Whole quest must be selected initially")
+      const options = [...picker.options].filter(o => o.value === "quest")
+      if (options.length !== 1 || options[0].disabled || options[0].label !== "Whole quest") throw new Error("Missing whole quest choice")
+      picker.value = "open-2"
+      picker.dispatchEvent(new Event("change", { bubbles: true }))
+    })()`)
     await waitFor(
       `Boolean(document.querySelector('.chg-open-banner')) && (document.querySelector('[data-file-card="src/wip.ts"] diffs-container')?.shadowRoot?.querySelectorAll('[data-line]').length ?? 0) >= 1`,
       "open-2 uncommitted view rendered",
     )
     const openPng = join(tmp, "open-uncommitted.png")
     if (writeShots) await cdp.shot(openPng)
+
+    await cdp.eval(`(() => {
+      const picker = document.querySelector(".chg-pick")
+      if (picker.value !== "open-2") throw new Error("Running task choice was lost")
+      picker.value = "quest"
+      picker.dispatchEvent(new Event("change", { bubbles: true }))
+    })()`)
+    await waitFor(`document.querySelector(".chg-pick")?.value === "quest" &&
+      !document.querySelector(".chg-open-banner") && document.querySelector('[data-file-card="src/app.ts"]')`, "whole quest restored")
+    console.log("The live picker switched from the whole quest to unsaved work and back.")
 
     // 11. Deep-link path & line + missing path notice
     await cdp.eval(`window.__changesTest.setPlace("quest", "src/renamed.ts", 3)`)
@@ -1203,8 +1214,8 @@ async function checkInBrowser(writeShots: boolean, shotsDir: string) {
     )
   } finally {
     try { server?.stop(true) } catch {}
-    try { chromeProc?.kill() } catch {}
-    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+    try { await browser?.close() }
+    finally { rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }) }
   }
 }
 

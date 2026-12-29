@@ -2,8 +2,8 @@
  * The real pages against a made-up live connection: a test, or a video, says what happens, and the page hears it as from Ichor.
  * No server of Ichor runs and nothing real is touched.
  */
-import { join } from "node:path"
 import { isPage } from "../src/address.ts"
+import { loadFakeLiveBundle } from "./browser-bundles.ts"
 import { freePort } from "./side.ts"
 
 type Doc = Record<string, unknown> & { id: string }
@@ -14,12 +14,8 @@ export const quest = (n: number, project: string, state: string, more: object = 
 export const part = (q: number, n: number, state: string, more: object = {}) => ({ id: `t${q}-${n}`, quest: `q${q}`, n, title: `Part ${n}`, brief: "b", after: [], tries: 0, state, ...more })
 export const leader = (id: string, project: string, more: object = {}) => ({ id, project, name: id, field: "pages", avatar: 3, xp: 0, level: 3, delivered: 2, memory: [], skills: [], at: 1, ...more })
 
-let built: Map<string, Blob> | undefined
 export async function fakeLive(docs: Docs, observe?: (path: string, asset?: Blob) => void) {
-  if (!built) {
-    const b = await Bun.build({ entrypoints: [join(import.meta.dir, "../src/web/index.html")], splitting: true, minify: true, publicPath: "/", define: { "process.env.NODE_ENV": '"production"' } })
-    built = new Map(b.outputs.map(o => [o.path.replace(/^\.?\/?/, "/"), o as Blob]))
-  }
+  const built = await loadFakeLiveBundle()
   const all: Docs = { user: [{ id: "me", name: "Olive", email: "o@example.invalid", role: "owner", at: 1, feast: 1 }], ...docs }
   const open = new Set<Bun.ServerWebSocket<unknown>>(), orders: Record<string, unknown>[] = [], port = await freePort()
   const hello = () => JSON.stringify({ hello: "one", me: all.user![0], docs: all, mark: "m1", store: { kind: "file", ok: true }, home: { state: "off", pending: 0 }, speech: false })
@@ -28,7 +24,7 @@ export async function fakeLive(docs: Docs, observe?: (path: string, asset?: Blob
     fetch(req, s) {
       const path = new URL(req.url).pathname
       if (path === "/live") return s.upgrade(req, { data: undefined }) ? undefined : new Response("no", { status: 400 })
-      const f = built!.get(isPage(path) ? "/index.html" : path)
+      const f = built.get(isPage(path) ? "/index.html" : path)
       observe?.(path, f)
       return f ? new Response(f) : new Response("not here", { status: 404 })
     },

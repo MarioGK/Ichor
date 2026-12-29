@@ -1,5 +1,5 @@
 /** Addresses in words, tried in a browser: opened, loaded again, back and forward, an old link, a click, a new name, signing in and a notification.
- *  In Chromium and, where it is there, in WebKit, at 390 and 1440 px. Harbor is shared with Mem, Quarry is the owner's alone. */
+ *  In Chromium and, where it is there, in WebKit, at 360, 390 and 1440 px. Harbor is shared with Mem, Quarry is the owner's alone. */
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -14,13 +14,17 @@ const now = Date.now(), port = freePort(), url = `http://127.0.0.1:${port}`
 let databaseUrl: string | undefined
 const fake = Bun.serve({
   hostname: "127.0.0.1", port: 0,
-  async fetch(r): Promise<Response> {
+  async fetch(r, proxy): Promise<Response> {
     const at = new URL(r.url)
     if (at.pathname === "/oauth/authorize") { const q = at.searchParams; return new Response(null, { status: 303, headers: { location: `${q.get("redirect_uri")}?code=${q.get("nonce")}&state=${q.get("state")}` } }) }
     if (at.pathname === "/oauth/userinfo") return Response.json({ sub: "boss", email: "owner@example.com", email_verified: true, name: "Boss" })
     if (at.pathname !== "/oauth/token") {
       if (!databaseUrl) return new Response("Test database is not ready", { status: 503 })
-      return fetch(new Request(new URL(at.pathname + at.search, databaseUrl), r))
+      const response = await fetch(new Request(new URL(at.pathname + at.search, databaseUrl), r))
+      // A quiet database subscription can legitimately wait between events.
+      // Preserve ordinary request deadlines, including sign-in and navigation.
+      if (response.headers.get("content-type")?.startsWith("text/event-stream")) proxy.timeout(r, 0)
+      return response
     }
     const claims = { iss: `http://127.0.0.1:${fake.port}`, aud: "ichor", exp: Date.now() / 1000 + 60, sub: "boss", nonce: new URLSearchParams(await r.text()).get("code") }
     return Response.json({ access_token: "token", id_token: `x.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.x` })
@@ -61,11 +65,25 @@ need(await rules("/") !== (await get("/")).headers.get("content-security-policy"
 need((await fetch(`${url}/quota`, { headers: { cookie: "ichor=mem" } })).headers.get("content-type")?.includes("json") && await (await get("/quota")).text() === app, "The quota is a page and an answer")
 for (const [path, accept] of [["/chunk-gone.js", undefined], ["/harbor", "*/*"], ["/agents/x", undefined], ["/api/state", undefined], ["/media/x", undefined], ["/live", undefined], ["/eta/seen", undefined]] as const) need((await get(path, accept)).status >= 400, `${path} gives the app`)
 
+// Chrome can discard a DOM read while the old document is being replaced.
+// Repeat only an observation, once within the same deadline. Never replay a
+// click, sign-in, history operation or navigation when its outcome is unknown.
+async function waitForDocument(page: PageHandle, expression: string, label: string) {
+  const end = Date.now() + 25_000
+  try { await page.waitFor(expression, label, 25_000) }
+  catch (error) {
+    const left = end - Date.now()
+    if (page.engine !== "chromium" || left <= 0 || !(error instanceof Error) ||
+        error.message !== "Inspected target navigated or closed") throw error
+    await page.waitFor(expression, label, left)
+  }
+}
+
 async function tryIt(name: string, page: PageHandle, width: number) {
   const said = (what: string) => `${name}, ${width} px: ${what}`
   const steps: string[] = []
   const at = async (path: string, shows = "true") => {
-    await page.waitFor(`location.pathname + location.search + location.hash === ${JSON.stringify(path)} && document.querySelector(".app") && (${shows})`, said(`${path} with ${shows}`))
+    await waitForDocument(page, `location.pathname + location.search + location.hash === ${JSON.stringify(path)} && document.querySelector(".app") && (${shows})`, said(`${path} with ${shows}`))
       .catch(async e => { throw new Error(`${(e as Error).message}, but the page is at ${await page.eval("location.href")} after ${steps.join(", ")}`) })
     steps.push(path)
   }
@@ -73,7 +91,7 @@ async function tryIt(name: string, page: PageHandle, width: number) {
   const open = async (to: string) => {
     await page.eval("window.before = true").catch(() => {})
     await page.navigate(to)
-    await page.waitFor(`!window.before && document.readyState === "complete"`, said(`opening ${to}`))
+    await waitForDocument(page, `!window.before && document.readyState === "complete"`, said(`opening ${to}`))
   }
   const QUEST = `document.querySelector(".gq-page, .questpage")?.textContent.includes("Paint the long pier")`
   const NOWHERE = `document.querySelector(".gt-inline-wrap, main.center")?.innerText`
@@ -88,7 +106,7 @@ async function tryIt(name: string, page: PageHandle, width: number) {
 
   // Loaded again in the middle of a quest, an old title, only the number.
   await page.eval("window.before = true; location.reload()")
-  await page.waitFor("!window.before", said("loading it again"))
+  await waitForDocument(page, "!window.before", said("loading it again"))
   await at("/harbor/83", QUEST)
   await open(`${url}/harbor/83`)
   await at("/harbor/83", QUEST)
@@ -99,7 +117,7 @@ async function tryIt(name: string, page: PageHandle, width: number) {
     await open(url + "/harbor/1-old-title")
     await at("/harbor/1", harborOne)
     await page.eval("window.before = true; location.reload()")
-    await page.waitFor("!window.before", said("reloading Harbor Q1"))
+    await waitForDocument(page, "!window.before", said("reloading Harbor Q1"))
     await at("/harbor/1", harborOne)
     await page.eval(owner ? `location.hash = "#w/${QUARRY}/quest/quarry-one"` : `location.hash = "#w/${HARBOR}/quest/q-83"`)
     await at(owner ? "/quarry/1" : "/harbor/83", owner ? quarryOne : QUEST)
@@ -215,13 +233,13 @@ try {
   const page = await b.newPage({ ignoreHttpErrors: true })
   await page.setViewport(390, 844, "dark"); await page.setCookie("ichor", "boss", url)
   await page.navigate(`${url}/harbor/board`)
-  await page.waitFor(`document.querySelector(".app")`, "the board")
+  await waitForDocument(page, `document.querySelector(".app")`, "the board")
   const ws = new WebSocket(`${url.replace("http", "ws")}/live`, { headers: { cookie: "ichor=boss", origin: url } } as never)
   await new Promise(r => { ws.onopen = r })
   ws.send(JSON.stringify({ order: "project", id: HARBOR, name: "Größe Bucht" }))
   await page.waitFor(`location.pathname === "/grosse-bucht/board"`, "the new name in the bar")
   await page.navigate(`${url}/harbor/83`)
-  await page.waitFor(`location.pathname === "/grosse-bucht/83"`, "the old name still leads there")
+  await waitForDocument(page, `location.pathname === "/grosse-bucht/83"`, "the old name still leads there")
   ws.close()
   console.log(`Addresses in words in ${webkit.bin ? "Chromium and WebKit" : "Chromium"}: opened, loaded again, back, old links, signing in, notifications, new name.`)
 } finally {

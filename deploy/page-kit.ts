@@ -4,8 +4,7 @@
  * Exports:
  * - `findChromium` (re-exported from `./logo-shots.ts`)
  * - `ichorCsp()`: reads Ichor's `content-security-policy` straight out of `src/main.ts` so it cannot drift.
- * - `launchPage(opts)` / `withPage(opts, fn)`: starts headless Chromium with a throwaway profile and closes
- *   everything cleanly (`withPage` always closes in `finally`).
+ * - `launchPage(opts)` / `withPage(opts, fn)`: opens a fresh isolated browser context and disposes it (`withPage` always closes in `finally`).
  * - `serveModule({ entry, extraFiles, fetch, ... })`: bundles a `.ts`/`.tsx` module with `Bun.build`
  *   (`target: "browser"`), serves a minimal CSP-compliant page (with Range support on extra files) under
  *   Ichor's exact CSP, and closes via `.close()`.
@@ -22,6 +21,8 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync,
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { dirname, extname, join, resolve } from "node:path"
+import { acquirePooledPage, killProc, waitUntil, type PooledPageSession } from "./browser-harness.ts"
+import { ensureWebDist } from "./browser-bundles.ts"
 import { fakeTs, type FakeTs } from "./fake-ts.ts"
 import { findChromium } from "./logo-shots.ts"
 
@@ -317,54 +318,90 @@ export async function startIchor(opts: {
     }
     if (opts.beforeStart) await opts.beforeStart(ichorHome, ts)
 
-    const port = Number(opts.env?.ICHOR_PORT) || await freePort()
-    const url = `http://127.0.0.1:${port}`
-    proc = Bun.spawn([process.execPath, "src/main.ts"], {
-      cwd: opts.cwd ? resolve(opts.cwd) : REPO,
-      env: {
-        PATH: process.env.PATH!,
-        HOME: tmp,
-        ICHOR_HOME: ichorHome,
-        T3CODE_HOME: join(tmp, "t3"),
-        ICHOR_EMPTY: "1",
-        ICHOR_PORT: String(port),
-        ICHOR_HOST: "127.0.0.1",
-        ...ts.env,
-        ...opts.env,
-      },
-      stdout: "pipe",
-      stderr: "pipe",
-    })
+    const distDir = await ensureWebDist({ cwd: opts.cwd, env: opts.env })
+    let port = Number(opts.env?.ICHOR_PORT) || await freePort()
+    let url = `http://127.0.0.1:${port}`
 
-    let errLog = ""
-    if (proc.stderr && typeof proc.stderr !== "number") {
-      const reader = proc.stderr.getReader()
-      const dec = new TextDecoder()
-      void (async () => {
-        try {
-          for (;;) {
-            const { value, done } = await reader.read()
-            if (done) break
-            if (errLog.length < 4000) errLog += dec.decode(value)
-          }
-        } catch {}
-      })()
+    const spawnAndWait = async () => {
+      const child = Bun.spawn([process.execPath, "src/main.ts"], {
+        cwd: opts.cwd ? resolve(opts.cwd) : REPO,
+        env: {
+          PATH: process.env.PATH!,
+          HOME: tmp,
+          ICHOR_HOME: ichorHome,
+          T3CODE_HOME: join(tmp, "t3"),
+          ICHOR_EMPTY: "1",
+          ICHOR_PORT: String(port),
+          ICHOR_HOST: "127.0.0.1",
+          ...(distDir ? { ICHOR_DIST: distDir } : {}),
+          ...ts.env,
+          ...opts.env,
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      })
+      proc = child
+
+      let outLog = ""
+      if (child.stdout && typeof child.stdout !== "number") {
+        const reader = child.stdout.getReader()
+        const dec = new TextDecoder()
+        void (async () => {
+          try {
+            for (;;) {
+              const { value, done } = await reader.read()
+              if (done) break
+              if (!outLog.includes(" listens on ")) outLog = (outLog + dec.decode(value, { stream: true })).slice(-4096)
+            }
+          } catch {}
+        })()
+      }
+
+      let errLog = ""
+      if (child.stderr && typeof child.stderr !== "number") {
+        const reader = child.stderr.getReader()
+        const dec = new TextDecoder()
+        void (async () => {
+          try {
+            for (;;) {
+              const { value, done } = await reader.read()
+              if (done) break
+              if (errLog.length < 4000) errLog += dec.decode(value)
+            }
+          } catch {}
+        })()
+      }
+
+      let healthy = false
+      for (const end = Date.now() + 45_000; Date.now() < end;) {
+        if (child.exitCode !== null || child.signalCode) break
+        if (outLog.includes(" listens on ")) {
+          try {
+            const r = await fetch(`${url}/health`, { signal: AbortSignal.timeout(2_000) })
+            if (r.ok) { healthy = true; break }
+          } catch {}
+        }
+        await Bun.sleep(15)
+      }
+      if (!healthy) {
+        await killProc(child)
+        throw new Error(`Ichor failed to start on ${url} (exit=${child.exitCode}): ${errLog.trim()}`)
+      }
     }
 
-    let healthy = false
-    for (let i = 0; i < 450; i++) {
-      if (proc.exitCode !== null) break
+    for (let attempt = 1; ; attempt++) {
       try {
-        const r = await fetch(`${url}/health`)
-        if (r.ok) { healthy = true; break }
-      } catch {}
-      await Bun.sleep(100)
+        await spawnAndWait()
+        break
+      } catch (e) {
+        if (attempt >= 3 || opts.env?.ICHOR_PORT || !(e instanceof Error) || !e.message.includes("EADDRINUSE")) throw e
+        port = await freePort()
+        url = `http://127.0.0.1:${port}`
+      }
     }
-    if (!healthy) {
-      throw new Error(`Ichor failed to start on ${url} (exit=${proc.exitCode}): ${errLog.trim()}`)
-    }
+
     const key = readFileSync(join(ichorHome, "key"), "utf8").trim()
-    const running = proc
+    const running = proc!
 
     return {
       url,
@@ -381,95 +418,26 @@ export async function startIchor(opts: {
         }
       },
       async close() {
-        try {
-          running.kill()
-          await Promise.race([running.exited, Bun.sleep(2000)])
-          if (running.exitCode === null) { running.kill(9); await running.exited }
-        } catch {}
+        await killProc(running)
         ts.close()
         rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
       },
     }
   } catch (e) {
-    try { proc?.kill(9) } catch {}
+    await killProc(proc)
     ts.close()
     rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     throw e
   }
 }
 
-class CDP {
-  private ws: WebSocket
-  private nextId = 1
-  private pending = new Map<number, { ok: (v: any) => void; fail: (e: Error) => void }>()
-  private listeners = new Map<string, Set<(params: any) => void>>()
-
-  constructor(wsUrl: string) {
-    this.ws = new WebSocket(wsUrl)
-    this.ws.onmessage = ev => {
-      const msg = JSON.parse(String(ev.data))
-      if (msg.id && this.pending.has(msg.id)) {
-        const p = this.pending.get(msg.id)!
-        this.pending.delete(msg.id)
-        if (msg.error) p.fail(new Error(`CDP ${msg.error.code}: ${msg.error.message}`))
-        else p.ok(msg.result)
-      } else if (msg.method) {
-        const set = this.listeners.get(msg.method)
-        if (set) for (const fn of [...set]) fn(msg.params)
-      }
-    }
-    this.ws.onclose = () => {
-      for (const p of this.pending.values()) p.fail(new Error("CDP socket closed"))
-      this.pending.clear()
-    }
-  }
-
-  async ready() {
-    if (this.ws.readyState === 1) return
-    await new Promise<void>((ok, fail) => {
-      this.ws.onopen = () => ok()
-      this.ws.onerror = () => fail(new Error("CDP WebSocket error"))
-    })
-  }
-
-  send(method: string, params: Record<string, unknown> = {}): Promise<any> {
-    const id = this.nextId++
-    return new Promise((ok, fail) => {
-      this.pending.set(id, { ok, fail })
-      this.ws.send(JSON.stringify({ id, method, params }))
-    })
-  }
-
-  waitEvent(event: string, timeoutMs = 15_000): { promise: Promise<any>; cancel: () => void } {
-    let cancel = () => {}
-    const promise = new Promise((ok, fail) => {
-      const timer = setTimeout(() => { off(); fail(new Error(`Timed out waiting for CDP event ${event}`)) }, timeoutMs)
-      const fn = (params: any) => { clearTimeout(timer); off(); ok(params) }
-      const set = this.listeners.get(event) ?? new Set()
-      set.add(fn)
-      this.listeners.set(event, set)
-      const off = () => set.delete(fn)
-      cancel = () => { clearTimeout(timer); off() }
-    })
-    return { promise, cancel }
-  }
-
-  close() {
-    try { this.ws.close() } catch {}
-  }
-}
-
 export class Page {
-  private cdpClient: CDP
-  private chromeProc: ReturnType<typeof Bun.spawn>
-  private profileDir: string
+  private cdpClient: PooledPageSession
   private closed = false
   private touchEmulated = false
 
-  constructor(cdp: CDP, chromeProc: ReturnType<typeof Bun.spawn>, profileDir: string) {
+  constructor(cdp: PooledPageSession) {
     this.cdpClient = cdp
-    this.chromeProc = chromeProc
-    this.profileDir = profileDir
   }
 
   cdp(method: string, params: Record<string, unknown> = {}): Promise<any> {
@@ -482,19 +450,22 @@ export class Page {
       : v === "desktop"
         ? { width: 1280, height: 800, scale: 2, mobile: false, touch: false }
         : { width: v.width, height: v.height, scale: v.scale ?? 1, mobile: v.mobile ?? false, touch: v.touch ?? (v.mobile ?? false) }
-    await this.cdp("Emulation.setDeviceMetricsOverride", {
-      width: cfg.width,
-      height: cfg.height,
-      deviceScaleFactor: cfg.scale,
-      mobile: cfg.mobile,
-    })
+    const ops: Promise<unknown>[] = [
+      this.cdp("Emulation.setDeviceMetricsOverride", {
+        width: cfg.width,
+        height: cfg.height,
+        deviceScaleFactor: cfg.scale,
+        mobile: cfg.mobile,
+      }),
+    ]
     if (cfg.touch || this.touchEmulated) {
       this.touchEmulated = cfg.touch
-      await this.cdp("Emulation.setTouchEmulationEnabled", {
+      ops.push(this.cdp("Emulation.setTouchEmulationEnabled", {
         enabled: cfg.touch,
         maxTouchPoints: cfg.touch ? 5 : 1,
-      })
+      }))
     }
+    await Promise.all(ops)
   }
 
   async setTheme(theme: Theme) {
@@ -534,14 +505,11 @@ export class Page {
   }
 
   async waitFor<T = unknown>(expression: string, opts: { timeout?: number; interval?: number; label?: string } = {}): Promise<T> {
-    const end = Date.now() + (opts.timeout ?? 10_000)
-    const interval = opts.interval ?? 60
-    while (Date.now() < end) {
-      const val = await this.eval<T>(expression)
-      if (val) return val
-      await Bun.sleep(interval)
-    }
-    throw new Error(`Timed out waiting for: ${opts.label ?? expression}`)
+    return await waitUntil(() => this.eval<T>(expression), {
+      timeout: opts.timeout,
+      interval: opts.interval,
+      label: opts.label ?? expression,
+    })
   }
 
   async tap(p: Point) {
@@ -739,13 +707,7 @@ export class Page {
   async close() {
     if (this.closed) return
     this.closed = true
-    this.cdpClient.close()
-    try {
-      this.chromeProc.kill()
-      await Promise.race([this.chromeProc.exited, Bun.sleep(2000)])
-      if (this.chromeProc.exitCode === null) { this.chromeProc.kill(9); await this.chromeProc.exited }
-    } catch {}
-    rmSync(this.profileDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+    await this.cdpClient.close()
   }
 
   [Symbol.asyncDispose]() {
@@ -757,79 +719,25 @@ export interface LaunchOpts {
   viewport?: Viewport
   theme?: Theme
   chromeBin?: string
+  /** A throwaway disk profile for tests of real browser storage quotas. */
+  freshProfile?: boolean
 }
 
-/** Starts headless Chromium with a throwaway profile and returns a `Page`. Always call `page.close()` in `finally` (or use `withPage`). */
+/** Acquires an isolated `BrowserContext` page from the sandboxed headless Chromium pool. Always call `page.close()` in `finally` (or use `withPage`). */
 export async function launchPage(opts: LaunchOpts = {}): Promise<Page> {
   const chromeBin = opts.chromeBin ?? findChromium()
   if (!chromeBin) throw new Error("Headless Chromium not found (checked ICHOR_CHROME and ~/.cache/ms-playwright)")
 
-  const profileDir = mkdtempSync(join(tmpdir(), "ichor-chrome-"))
-  const cdpPort = await freePort()
-  const isShell = chromeBin.includes("headless-shell") || chromeBin.endsWith("headless_shell")
-  const proc = Bun.spawn([
-    chromeBin,
-    ...(isShell ? [] : ["--headless=new"]),
-    "--no-sandbox",
-    "--disable-gpu",
-    "--disable-dev-shm-usage",
-    "--no-first-run",
-    "--no-default-browser-check",
-    "--disable-background-networking",
-    "--disable-sync",
-    "--mute-audio",
-    "--autoplay-policy=no-user-gesture-required",
-    "--blink-settings=primaryPointerType=4,primaryHoverType=2,availablePointerTypes=4,availableHoverTypes=2",
-    `--remote-debugging-port=${cdpPort}`,
-    `--user-data-dir=${profileDir}`,
-    "about:blank",
-  ], { stdout: "ignore", stderr: "pipe" })
-
-  let errLog = ""
-  if (proc.stderr && typeof proc.stderr !== "number") {
-    const reader = proc.stderr.getReader()
-    const dec = new TextDecoder()
-    void (async () => {
-      try {
-        for (;;) {
-          const { value, done } = await reader.read()
-          if (done) break
-          if (errLog.length < 4000) errLog += dec.decode(value)
-        }
-      } catch {}
-    })()
-  }
-
+  const session = await acquirePooledPage(chromeBin, opts.freshProfile)
+  const page = new Page(session)
   try {
-    let pageWs = ""
-    for (let i = 0; i < 120; i++) {
-      if (proc.exitCode !== null) break
-      try {
-        const list = await fetch(`http://127.0.0.1:${cdpPort}/json/list`).then(r => r.json()) as { type: string; webSocketDebuggerUrl?: string }[]
-        const target = list.find(t => t.type === "page" && t.webSocketDebuggerUrl)
-        if (target?.webSocketDebuggerUrl) { pageWs = target.webSocketDebuggerUrl; break }
-      } catch {}
-      await Bun.sleep(100)
-    }
-    if (!pageWs) throw new Error(`Could not connect to Chromium CDP (${chromeBin}): ${errLog.trim()}`)
-
-    const cdp = new CDP(pageWs)
-    await cdp.ready()
-    await cdp.send("Page.enable")
-    await cdp.send("Runtime.enable")
-    await cdp.send("DOM.enable")
-    await cdp.send("Network.enable")
-
-    // A fresh headless target can start behind Chrome’s initial tab. Activate
-    // it once so real blur and visibility transitions still reach the page.
-    await cdp.send("Page.bringToFront")
-    const page = new Page(cdp, proc, profileDir)
-    await page.setViewport(opts.viewport ?? "desktop")
-    if (opts.theme) await page.setTheme(opts.theme)
+    await Promise.all([
+      page.setViewport(opts.viewport ?? "desktop"),
+      ...(opts.theme ? [page.setTheme(opts.theme)] : []),
+    ])
     return page
   } catch (e) {
-    try { proc.kill(9) } catch {}
-    rmSync(profileDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+    await page.close()
     throw e
   }
 }

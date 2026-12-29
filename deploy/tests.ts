@@ -50,7 +50,7 @@ export function testParts(): RunPart[] {
     cwd: root,
     env: { PATH: file === "skill-rental-sync.ts" ? skillDiscoveryPath(tools)
       : /^ichor-(landing|takeback|typecheck|typecheck-batch)\.ts$/.test(file) ? tools : process.env.PATH!, ICHOR_TEST: "1",
-      ...(chrome && (file === "try-own.ts" || file === "tryout.ts") ? { ICHOR_CHROME: chrome } : {}),
+      ...(chrome && (file === "try-own.ts" || file === "tryout.ts" || file === "browser-harness.ts") ? { ICHOR_CHROME: chrome } : {}),
       ...(full && file === "browser-startup.ts" ? { ICHOR_CHROME: full } : {}) },
     mkTmp: () => mkdtempSync(join(tmpdir(), "ichor-test-")),
   }))

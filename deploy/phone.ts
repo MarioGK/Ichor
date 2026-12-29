@@ -14,6 +14,8 @@ import { homedir, userInfo } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { canSee, fillRoute, routes, type RouteDef } from "../src/web/routes.ts"
+import { chromeSocketEnv } from "./browser-harness.ts"
+import { ensureWebDist } from "./browser-bundles.ts"
 import { findChromium } from "./logo-shots.ts"
 import { seedPhoneDb, type SeededDb } from "./phone-data.ts"
 import {
@@ -115,6 +117,7 @@ export async function startIchor(opts: {
   seeded: SeededDb
 }, life = new PhoneLifecycle()): Promise<RunningIchor> {
   life.check()
+  const distDir = await ensureWebDist()
   const port = freePort()
   const proc = Bun.spawn([process.execPath, "src/main.ts"], {
     detached: true,
@@ -129,6 +132,7 @@ export async function startIchor(opts: {
       ICHOR_PORT: String(port),
       ICHOR_OWNER: opts.seeded.ownerEmail,
       ICHOR_EMPTY: "1",
+      ...(distDir ? { ICHOR_DIST: distDir } : {}),
       ...opts.seeded.ts.env,
       ...(opts.seeded.kind === "much" && { ICHOR_CGROUP: betaCgroup(opts.ichorHome) }),
       // No test asks the real quota page.
@@ -849,20 +853,25 @@ export class ChromiumBrowser {
     const profileDir = join(tmpDir, `chrome-${Math.random().toString(36).slice(2)}`)
     mkdirSync(profileDir, { recursive: true })
     let proc: Bun.ReadableSubprocess | undefined
+    let socket: ReturnType<typeof chromeSocketEnv> | undefined
     const stop = life.own(async () => {
-      if (proc) await terminate(proc.pid, proc.exited)
-      rmSync(profileDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+      try { if (proc) await terminate(proc.pid, proc.exited) }
+      finally {
+        socket?.close()
+        rmSync(profileDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+      }
     })
     try {
       const isHeadlessShell = basename(chromeBin).includes("headless")
+      socket = chromeSocketEnv(isHeadlessShell)
       proc = Bun.spawn([
         chromeBin,
         ...(isHeadlessShell ? [] : ["--headless=new"]),
         "--remote-debugging-port=0",
-        "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--hide-scrollbars",
+        "--disable-gpu", "--disable-dev-shm-usage", "--hide-scrollbars",
         "--no-first-run", "--no-default-browser-check",
         `--user-data-dir=${profileDir}`,
-      ], { detached: true, stdout: "pipe", stderr: "pipe" })
+      ], { env: socket.env, detached: true, stdout: "pipe", stderr: "pipe" })
       return await ChromiumBrowser.connect(proc, stop)
     } catch (error) {
       await stop()
