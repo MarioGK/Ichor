@@ -57,6 +57,13 @@ for (const prefix of ["/harbor", "/port", "/" + base, "#" + base, "/#" + base]) 
   assert.equal(spoken(bookmark, projects, quests), "/harbor/1")
   assert.equal(open(within(bookmark, projects, quests).to, false, true).questOpen, true)
   assert.equal(spoken(bookmark, [other], quests), bookmark)
+  for (const suffix of ["/quests", "/quests/"]) {
+    const alias = prefix + suffix
+    assert.equal(within(alias, projects, quests).to, base + "/board", alias)
+    assert.equal(spoken(alias, projects, quests), "/harbor/board", alias)
+    assert.equal(open(within(alias, projects, quests).to, false, true).activeRoute, "workspace-board", alias)
+  }
+  assert.equal(parseRoute(within(prefix + "/quests/bogus", projects, quests).to).matched, false, prefix + "/quests/bogus stays unmatched")
 }
 assert.equal(inner("/harbor-2/city/x/q%2F%3F%23", projects, quests).found, false)
 assert.equal(inner("/harbor-2/1", projects, quests).found, false)

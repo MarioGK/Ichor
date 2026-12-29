@@ -80,15 +80,18 @@ function policyQuery(parts: string[], query: string) {
   return id && /^[\w.-]{1,128}$/.test(id) ? "?policy=" + id : ""
 }
 
-/** Old workspace entries become chat links. City bookmarks carried an internal quest id. */
+/** Old workspace entries become chat links, bare /quests opens the board, and city bookmarks keep an accessible quest id. */
 export function workspaceDestination(path: string, projects: readonly Space[], quests: readonly Numbered[]): string | undefined {
   if (!path.startsWith("w/")) return
-  const [, ref, rawView = "", key, rawTarget, extra] = path.split("?", 1)[0]!.replace(/\/+$/, "").split("/")
+  const segs = path.split("?", 1)[0]!.replace(/\/+$/, "").split("/")
+  const [, ref, rawView = "", key, rawTarget, extra] = segs
   const view = decode(rawView)
-  if (!ref || (view && !["atlas", "map", "citadel", "city"].includes(view))) return
+  if (!ref) return
   const id = decode(ref)
   if (!projects.some(p => p.id === id)) return
   const base = "w/" + encodeURIComponent(id)
+  if (view.toLowerCase() === "quests" && segs.length === 3) return base + "/board"
+  if (view && !["atlas", "map", "citadel", "city"].includes(view)) return
   const target = view === "city" && key && rawTarget && extra === undefined ? decode(rawTarget) : undefined
   if (target && quests.some(q => q.project === id && q.id === target)) return base + "/quest/" + encodeURIComponent(target)
   return base + "/chat"

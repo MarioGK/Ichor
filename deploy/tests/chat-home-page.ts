@@ -260,13 +260,24 @@ async function exercise(page: PageHandle, width: number, height: number, serve: 
     assert.ok(live.orders.some(o => o.order === "look" && o.project === "beacon" && o.at === now), tag + " marked visible message read")
     assert.equal(await page.eval(`${select(chat)}.value`), "", "draft scoped to workspace")
 
+    await open("/harbor/quests", ".gb-row[data-quest=q1]")
+    await wait(`!location.hash && location.pathname === "/harbor/board"`, "owner /harbor/quests canonicalized")
+    await open("/harbor/quests/bogus", "main.center")
+    await wait(`location.pathname === "/harbor/quests/bogus" && document.body.innerText.includes("That place is not here")`, "owner /harbor/quests/bogus not concealed")
+
     for (const role of ["projectOwner", "member", "guest"]) {
       const owns = role === "projectOwner"
       live.quietly("user", "me", { role: role === "guest" ? "guest" : "member" })
       live.quietly("project", project, { projectOwner: owns })
       live.quietly("quest", "q1", { may: owns ? ["push"] : [] })
-      await open("/harbor/todo", role === "guest" ? "main.center" : chat)
-      assert.equal(await page.eval(`!!${select(".todo-root, [data-todo=private]")}`), false, role + " private list")
+      await open("/harbor/todo", "main.center")
+      assert.equal(await page.eval(`!!${select(".todo-root, [data-todo=private], .gchat, .app > aside")}`), false, role + " private list")
+      if (role !== "guest") {
+        await wait(`location.pathname === "/harbor/todo" && document.body.innerText.includes("That place is not here")`, role + " denied /harbor/todo")
+      }
+      await open("/harbor/quests", role === "guest" ? "main.center" : ".gb-row[data-quest=q1]")
+      if (role === "guest") assert.equal(await page.eval(`!!${select(".gb-row, .gchat")}`), false, "guest /harbor/quests denied")
+      else await wait(`!location.hash && location.pathname === "/harbor/board"`, role + " /harbor/quests canonicalized")
       await open("/harbor/1", role === "guest" ? "main.center" : ".gq-page[data-quest=q1]")
       if (owns) await ready(release)
       assert.equal(await page.eval(`!!${select(release)}`), owns, role + " release access")
@@ -274,9 +285,14 @@ async function exercise(page: PageHandle, width: number, height: number, serve: 
       if (owns) {
         await open("/inbox", ".ib-item[data-quest=q1] " + release)
       } else if (role === "member") {
+        await open("/inbox", "main.center")
+        await wait(`location.pathname === "/inbox" && document.body.innerText.includes("That place is not here")`, "member denied /inbox")
+        assert.equal(await page.eval(`!!${select(".ib-item, .gchat")}`), false, "member denied inbox")
         await open("/harbor/1/proof", proof)
         await open("/hidden/city/old", ".gt-inline-wrap, main.center")
         assert.equal(await page.eval(`!!${select(".gq-page,.todo-root,.gchat")}`), false, "denied bookmark")
+        await open("/hidden/quests", ".gt-inline-wrap, main.center")
+        assert.equal(await page.eval(`!!${select(".gq-page,.todo-root,.gchat,.gb-row")}`), false, "denied /hidden/quests")
       } else assert.equal(await page.eval(`!!${select(".gq-page,.gchat")}`), false)
     }
     await inspect()

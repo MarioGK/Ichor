@@ -88,6 +88,26 @@ async function look(page: Page, width: number) {
     await page.press("Escape")
     await wait(`location.pathname === "/" && !location.hash && !${heading(PLACE)}`, "Escape to All Gods")
   })
+  await check(`${px} owner quests alias and missing subpath`, async () => {
+    await page.goto("about:blank")
+    await page.goto(`${page_url}/harbor/quests`)
+    await wait(`location.pathname === "/harbor/board" && document.querySelector(".gb-topbar") && !${heading(PLACE)}`, "direct /harbor/quests opens board")
+    await page.goto("about:blank")
+    await page.goto(`${page_url}/harbor/quests/bogus`)
+    await wait(heading(PLACE), "/harbor/quests/bogus still says not here")
+    same(await page.eval(address), "/harbor/quests/bogus", "bogus quests subpath stays in bar")
+  })
+  await check(`${px} owner missing workspace layout and Escape`, async () => {
+    await page.goto("about:blank")
+    await page.goto(`${page_url}/never-was/quests`)
+    await wait(heading("That workspace is not here"), "missing workspace")
+    same(await page.eval(`document.querySelector(".app")?.dataset.page`), "missing", "missing workspace page attribute")
+    same(await page.eval(`document.querySelector(".app")?.dataset.view`), "page", "missing workspace view attribute")
+    await fits()
+    await shot("missing-workspace")
+    await page.press("Escape")
+    await wait(`location.pathname === "/" && !location.hash && !${heading("That workspace is not here")}`, "Escape leaves missing workspace")
+  })
   await check(`${px} old room`, async () => {
     await page.eval(`window.flashed = false; new MutationObserver(() => { if (${heading(PLACE)}) window.flashed = true }).observe(document.body, { childList: true, subtree: true })`)
     await go("r/old-room")
@@ -165,10 +185,19 @@ async function look(page: Page, width: number) {
   }
   await check(`${px} member, closed pages`, async () => {
     const never = await read("totally-unknown", PLACE)
-    for (const hash of ["w/harbor/todo", "skills", "schedules", "folder", "menu/agents", "inbox/ask"]) same(await read(hash, PLACE), never, hash)
+    for (const hash of ["w/harbor/todo", "skills", "schedules", "folder", "folder/god%2FINSTRUCTIONS.md", "menu/agents", "inbox/ask"]) same(await read(hash, PLACE), never, hash)
     await fits()
   })
   await shot("member-closed")
+  await check(`${px} member, Escape from denied pages`, async () => {
+    for (const hash of ["w/harbor/todo", "folder/god%2FINSTRUCTIONS.md"]) {
+      await page.goto("about:blank")
+      await page.goto(`${page_url}/#${hash}`)
+      await wait(heading(PLACE), `${hash} denied`)
+      await page.press("Escape")
+      await wait(`location.pathname === "/" && !location.hash && !${heading(PLACE)}`, `Escape leaves denied ${hash}`)
+    }
+  })
   await check(`${px} member, closed settings`, async () => {
     same(await read("settings/teach", SETTING), await read("settings/bogus", SETTING), "Teach models")
     same(await read("w/harbor/setup/live", SETTING), await read("w/harbor/setup/bogus", SETTING), "Going live")
@@ -177,20 +206,31 @@ async function look(page: Page, width: number) {
   await shot("member-setting")
   await check(`${px} member, somebody else's God`, async () => {
     const texts: string[] = []
-    for (const id of ["cinder", "never-was"]) for (const tail of ["", "/bogus", "/todo", "/setup/live"]) {
+    for (const id of ["cinder", "never-was"]) for (const tail of ["", "/bogus", "/todo", "/setup/live", "/quests", "/quests/bogus"]) {
       await page.goto("about:blank")
       await page.goto(`${page_url}/#w/${id}${tail}`)
       await wait(`/is not here/.test(document.querySelector("main h2")?.textContent)`, `${id}${tail}`)
       texts.push(await page.eval<string>(`document.querySelector("main").innerText`))
     }
-    same(texts.slice(0, 4), texts.slice(4), "a hidden God and none")
+    same(texts.slice(0, 6), texts.slice(6), "a hidden God and none")
     if (/cinder/i.test(texts.join())) throw new Error("names the hidden God")
+    for (const path of ["/cinder/quests", "/never-was/quests"]) {
+      await page.goto("about:blank")
+      await page.goto(`${page_url}${path}`)
+      await wait(heading("That workspace is not here"), path)
+      same(await page.eval(address), path, `${path} stays in bar`)
+      await page.press("Escape")
+      await wait(`location.pathname === "/" && !location.hash && !${heading("That workspace is not here")}`, `Escape leaves ${path}`)
+    }
   })
   await check(`${px} member, open pages`, async () => {
-    for (const [hash, shows] of [["w/harbor/board", ".gb-topbar"], ["w/harbor/setup/general", ".st-main[data-tab=general]"], ["settings/you", ".st-main[data-tab=you]"], ["servers", "main"]] as const) {
+    for (const [hash, shows] of [["w/harbor/board", ".gb-topbar"], ["w/harbor/quests", ".gb-topbar"], ["w/harbor/setup/general", ".st-main[data-tab=general]"], ["settings/you", ".st-main[data-tab=you]"], ["servers", "main"]] as const) {
       await go(hash)
       await wait(`document.querySelector(${JSON.stringify(shows)}) && !/is not here/.test(document.querySelector("main")?.innerText)`, hash)
     }
+    await page.goto("about:blank")
+    await page.goto(`${page_url}/harbor/quests`)
+    await wait(`location.pathname === "/harbor/board" && document.querySelector(".gb-topbar") && !/is not here/.test(document.querySelector("main")?.innerText)`, "member direct /harbor/quests")
   })
 }
 

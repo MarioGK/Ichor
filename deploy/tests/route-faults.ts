@@ -16,7 +16,7 @@ const member = { member: true }
 
 // Nothing in the table: no chat, no board and no remembered visit behind it.
 lastViews.set("w/harbor", "board")
-for (const path of ["totally-unknown", "w", "w/harbor/bogus", "w/harbor/quest", "w/harbor/setup/a/b/c", "servers/extra", "settings/a/b/c", "r/never", "%ZZ"]) {
+for (const path of ["totally-unknown", "w", "w/harbor/bogus", "w/harbor/quests/bogus", "w/harbor/quest", "w/harbor/setup/a/b/c", "servers/extra", "settings/a/b/c", "r/never", "%ZZ"]) {
   const view = open(path)
   assert.equal(view.gone, true, `${path} must say that it is not here`)
   assert.equal(view.page, "missing", path)
@@ -26,16 +26,28 @@ for (const path of ["totally-unknown", "w", "w/harbor/bogus", "w/harbor/quest", 
 }
 assert.equal(lastViews.get("w/harbor"), "board", "a broken address must not count as a visit to the chat")
 
-// What only the owner opens looks to a member exactly like what never was.
+// What only the owner opens looks to a member exactly like what never was, including Escape.
 const never = open("totally-unknown", member)
 for (const path of ["skills", "schedules", "folder", "folder/god%2FINSTRUCTIONS.md", "menu/agents", "inbox", "inbox/ask", "w/harbor/todo", "w/harbor/quest/q/agent/t", "w/harbor/god/12"]) {
   const view = open(path, member)
   assert.deepEqual([view.gone, view.page, view.view, view.showBoard], [never.gone, never.page, never.view, never.showBoard], path)
+  assert.equal(escapeTarget(parseRoute(path), false, "", view.gone), "", `${path}: Escape from denied page leads home`)
   assert.equal(open(path).gone, false, `${path} still opens for the owner`)
 }
 
+// A missing or hidden workspace uses the missing page layout and exits cleanly on Escape.
+for (const path of ["w/never-was", "w/never-was/board", "w/never-was/quests", "w/never-was/setup/people", "w/cinder/chat", "w/cinder/todo"]) {
+  for (const who of [{}, member]) {
+    const view = open(path, who)
+    assert.equal(view.page, "missing", `${path} uses missing page layout`)
+    assert.equal(view.view, "page", `${path} uses page view`)
+    assert.equal(view.showBoard, false, `${path} hides the board`)
+    assert.equal(escapeTarget(parseRoute(path), false, "", true), "", `${path}: Escape leaves missing workspace`)
+  }
+}
+
 // What still opens: notifications, roles, old addresses and the first moments before anything is known.
-for (const path of ["", "?share=1", "menu", "servers", "quota", "settings", "settings/you", "settings/effects", "w/harbor", "w/harbor/", "w/harbor/chat/m1", "w/harbor/board",
+for (const path of ["", "?share=1", "menu", "servers", "quota", "settings", "settings/you", "settings/effects", "w/harbor", "w/harbor/", "w/harbor/chat/m1", "w/harbor/board", "w/harbor/quests",
   "w/harbor/quest/q", "w/harbor/quest/q/changes/a/b.ts", "w/harbor/history/notes", "w/harbor/tavern/n", "w/harbor/map", "w/harbor/city/a/q", "w/harbor/setup/people/add"]) {
   assert.equal(open(path).gone, false, `owner ${path}`)
   assert.equal(open(path, member).gone, false, `member ${path}`)

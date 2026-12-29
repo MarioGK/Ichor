@@ -152,6 +152,18 @@ for (const view of ["%6dap", "%61tlas", "%63itadel", "%63ity/key/port"]) {
   same(within(address, gods, quests), { to: `w/${L}/chat`, found: true }, address)
   same(spoken(address, gods, quests), "/lantern/chat", address)
 }
+for (const alias of ["/lantern/quests", "/lantern/quests/", "/Lantern/Quests", `/#w/${L}/quests`, `/#w/${L}/%71uests/`]) {
+  same(within(alias, gods, quests), { to: `w/${L}/board`, found: true }, alias)
+  same(spoken(alias, gods, quests), "/lantern/board", alias)
+}
+same(words(`w/${L}/quests`, gods, quests), "/lantern/board", "w/ID/quests becomes /slug/board")
+for (const bogus of ["/lantern/quests/bogus", `/#w/${L}/quests/bogus`, `/#w/${L}/%2571uests`, `/#w/${L}/quests%2Fextra`]) {
+  same(parseRoute(within(bogus, gods, quests).to).matched, false, `Extra or double-encoded quests path stays unmatched: ${bogus}`)
+}
+for (const hidden of ["/lantern/quests", "/never-was/quests"]) {
+  same(inner(hidden, guest, []), { to: `w/${hidden.split("/")[1]}/quests`, found: false }, hidden)
+  same(spoken(hidden, guest, []), hidden, `Hidden or missing workspace quests alias stays unresolved: ${hidden}`)
+}
 const city = `#w/${L}/c%69ty/key%2Fone/%70ier`
 same(within(city, gods, quests), { to: `w/${L}/quest/pier`, found: true }, city)
 same(spoken(city, gods, quests), "/lantern/1", city)

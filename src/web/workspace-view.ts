@@ -63,8 +63,9 @@ export function resolveView({
   const activeRoute = resolveRouteName(route, guest, { project: !!project && project.id === route.id, scopedInbox }, member)
   const def = routeByName[activeRoute]
   const gone = seen && !guest && !moving && (!route.matched || !canSee(route.name, guest, member, scopedInbox))
+  const missingWorkspace = seen && !guest && !moving && route.at === "w" && !!route.id && (!project || project.id !== route.id)
   // The home page shows every God when there is more than one.
-  const page: AppPage = gone ? "missing" : route.at === "home" && activeRoute === "home" && world && !guest ? "world" : def.page
+  const page: AppPage = gone || missingWorkspace ? "missing" : route.at === "home" && activeRoute === "home" && world && !guest ? "world" : def.page
   const base = project ? `w/${encodeURIComponent(project.id)}` : ""
 
   if (seen && !gone && base && activeRoute === route.name) {
@@ -125,7 +126,8 @@ export function settingsPage(route: Route): "folder" | "skills" | "schedules" | 
 }
 
 /** Target hash when pressing Escape outside text inputs. */
-export function escapeTarget(route: Route, questOpen: boolean, backTo: string): string | undefined {
+export function escapeTarget(route: Route, questOpen: boolean, backTo: string, notFound = false): string | undefined {
+  if (notFound) return ""
   if (questOpen) return backTo
   if (!route.matched) return ""
   if (route.at === "folder") return route.id ? "folder" : ""

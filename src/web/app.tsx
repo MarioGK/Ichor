@@ -453,7 +453,10 @@ function App() {
         const p = shownProject(Number(e.code.slice(5)) - 1, liveSnapshot())
         if (p) { e.preventDefault(); go(godAt(p.id)) }
       } else if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("dialog[open]") && !(e.target as Element | null)?.closest?.("input, textarea, select")) {
-        if (agentOpen) go(agentBackTo)
+        if (!waitingNew && (missing || gone)) {
+          const dest = escapeTarget(route, false, "", true)
+          if (dest !== undefined) go(dest)
+        } else if (agentOpen) go(agentBackTo)
         else if (godRouteOpen) go(godBackTo)
         else if (agentsRouteOpen) go(agentsBackTo)
         else if (questOpen && place && (place.kind === "agents" || place.kind === "changes" || place.kind === "proof")) {
@@ -469,7 +472,7 @@ function App() {
     }
     addEventListener("keydown", keys)
     return () => removeEventListener("keydown", keys)
-  }, [route, questOpen, agentOpen, godRouteOpen, agentsRouteOpen, place, effectiveBackTo, agentBackTo, godBackTo, agentsBackTo])
+  }, [route, waitingNew, missing, gone, questOpen, agentOpen, godRouteOpen, agentsRouteOpen, place, effectiveBackTo, agentBackTo, godBackTo, agentsBackTo])
 
   useEffect(() => { if (seen) return loadRest([chatPage, boardPage, QuestPage, InboxPage, Servers, HistoryPage, SettingsPage, FolderPage, SchedulesPage]) }, [seen])
   useEffect(() => { if (seen) scheduleMediaPrefetch() }, [seen])

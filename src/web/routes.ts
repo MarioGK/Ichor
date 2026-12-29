@@ -167,6 +167,9 @@ export function parseRoute(hash: string): Route {
       // Only the address resolver has the accessible quests needed to retain a target.
       return { name: "workspace-home", at, id, view: "chat", quest: "", raw, matched: true }
     }
+    if (view.toLowerCase() === "quests" && segs.length === 3) {
+      return { name: "workspace-board", at, id, view: "board", quest: "", raw, matched: true }
+    }
     if (view === "chat" && segs.length <= 4) {
       const name = "workspace-chat" as RouteName
       if (name in routeByName) return { name, at, id, view: "chat", quest, raw, matched: true }
