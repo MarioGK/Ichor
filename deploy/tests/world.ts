@@ -1070,9 +1070,20 @@ createRoot(document.getElementById("app")!).render(<Harness />)
           check(rects.every(b => r.left >= b.right || r.right <= b.left || r.top >= b.bottom || r.bottom <= b.top), "overlap " + info)
           rects.push(r)
           const text = [...el.querySelectorAll("span")].find(span => span.textContent.toLowerCase() === el.dataset.nav.split("/").pop())
-          check(text?.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
-            text.scrollWidth <= text.clientWidth && text.scrollHeight <= text.clientHeight &&
-            inside(text.getBoundingClientRect(), r), "clipped label " + info)
+          check(text?.checkVisibility({ opacityProperty: true, visibilityProperty: true }), "missing label " + info)
+          const box = text.getBoundingClientRect()
+          check(inside(box, r), "label outside target " + info)
+          if (parent === bar) {
+            // The nowrap tab uses a fractional line height. Integer scroll metrics include font overhang.
+            const range = document.createRange()
+            range.selectNodeContents(text)
+            const width = range.getBoundingClientRect().width
+            const height = parseFloat(getComputedStyle(text).lineHeight)
+            check(width <= box.width + 1/64 && height <= box.height + 1/64,
+              "clipped " + info + " text " + width + "x" + height + " in " + box.width + "x" + box.height)
+          } else {
+            check(text.scrollWidth <= text.clientWidth && text.scrollHeight <= text.clientHeight, "clipped label " + info)
+          }
           return info
         }
         const result = buttons.map(el => measure(el, footer, el.dataset.nav))
