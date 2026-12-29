@@ -8,6 +8,8 @@ import { usable } from "../startup-memory.ts"
 import { angelProofMinutes, overdueAngelProof } from "../angel-proof-minutes.ts"
 import { joinedChecks, validAdminCoverage } from "../merged-checks.ts"
 import { missingReleaseChecks, nativeRelease, needsNativeRelease } from "../release-checks.ts"
+import { sharedChecks } from "../shared-checks.ts"
+import { proveShared } from "./shared-checks.ts"
 import { ICHOR_TSC_ID, needsIchorTypecheck, runIchorTypecheck, sameGitObjectFormat, validIchorTypecheck } from "../ichor-typecheck.ts"
 import { isLeftover } from "../leftovers.ts"
 import { comparisonMain } from "./comparison-main.ts"
@@ -248,7 +250,7 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
   show()
   const freshChecks = new Set(plans.flatMap(({ id, where }) => revised.has(id) ? where.filter((i): i is number => typeof i === "number") : []))
   if (native) {
-    fullMinutes.add(native.what.run)
+    for (const w of wants) if (w.run && native.timed(w)) fullMinutes.add(w.run)
     if (!quests.every(q => native.valid(q.proofs, j))) {
       for (const [i, what] of wants.entries()) if (native.key(what)) freshChecks.add(i)
     }
@@ -257,7 +259,10 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
     wants, bases, first, previous: quests.flatMap(q => q.proofs ?? []), ...(on && { on }),
     ...(!native && (!on || (!merged && group.every(q => q.small))) && { light: true }),
     most: TEST_MOST.seconds, fullMinutes, ...(j.main && { main: j.main, news }), onUpdate: show }
-  const planned = () => proveAcross(p, request, landWaits.size > 0 && !freeForTest(p))
+  // Before the Angel only what was asked for runs. Landing has its own release check.
+  const sharing = landing ? undefined : sharedChecks(repo ?? p, wants, bases)
+  const planned = () => sharing ? proveShared(p, request, sharing, j, landWaits.size > 0 && !freeForTest(p))
+    : proveAcross(p, request, landWaits.size > 0 && !freeForTest(p))
   // Both paths use isolated checkouts of this exact commit and the same
   // bounded command queue. Keep the workshop until both have settled.
   const worker = on && (get("server", on.id) ?? on)

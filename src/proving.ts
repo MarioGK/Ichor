@@ -1448,7 +1448,7 @@ done`, { END: attemptId === undefined ? `${repoId(p.id)}:${commit}` : afterOwner
   SCOPED: attemptId === undefined ? "0" : "1" }, "", 30_000).catch(() => undefined)
 
 /** Whether two runs failed with the same words. Numbers such as times and ports may differ. */
-async function sameFault(a: ProofRun, b: ProofRun): Promise<boolean> {
+export async function sameFault(a: ProofRun, b: ProofRun): Promise<boolean> {
   if (a.late || b.late) return !!a.late && !!b.late
   const text = async (run: ProofRun) => { const got = run.out ? await read(run.out).catch(() => undefined) : undefined; return got ? new TextDecoder().decode(got.bytes).split("\n\n").slice(1).join("\n\n") : "" }
   const words = async (run: ProofRun) => (failedLines(await text(run), 2_000) || run.last || "").replace(/\d+(?:\.\d+)?/g, "#").trim()

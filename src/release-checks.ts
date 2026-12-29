@@ -18,34 +18,142 @@ const journey = `${limited} dotnet run --project tests/Bryta.Journey -c Release`
 /** Bind to a canonical origin, never the display name, local path or a similarly named fork. */
 export const needsNativeRelease = (repo: Target) => repoKey(repo.url) === "github.com/bryta-tech/bryta"
 
-// Only fold an entire, known sequence of successful checks. A custom shell program, regression
-// comparison or expected nonzero exit still gets its own checkout, exit code and evidence.
-function brytaSteps(what: Prove) {
-  if (!what.run || what.before || what.exit || what.files?.length) return
-  const apps: string[] = []
-  let locked = false, compile = false
-  for (const part of what.run.trim().split(/\s*&&\s*/)) {
-    if (part === review) continue
-    compile = true
-    if (part === build) continue
-    if (part === build + " -p:RestoreLockedMode=true") { locked = true; continue }
-    const cmd = part.startsWith(limited + " ") ? part.slice(limited.length + 1) : part
-    if (cmd === startup + " --release" || cmd === startup + " --release --no-build" || part === start) continue
-    if (!part.startsWith(journey)) return
-    const app = /^(?: --no-build)? -- --app ([a-z0-9][a-z0-9_-]{0,63})(?: --no-build)?$/.exec(part.slice(journey.length))
-    if (!app) return
-    apps.push(app[1]!)
+const vouchers = "tests/Bryta.Journey/Chapters/LojaJourney.Vouchers.cs"
+const cleanup = "trap '.agents/skills/bryta-efficient-dev/scripts/mine.sh --stop' EXIT"
+/** Minutes above the build, startup and review. A chapter starts its own host and browser, a suite runs in process. */
+const MINUTES = { base: 15, chapter: 10, scenario: 5, suite: 2, most: 30 }
+
+export type Step = { build?: true; locked?: boolean; startup?: true; journey?: string; scenario?: string }
+
+/** The statements of a known wrapper. Only forms where every failed part fails the whole command are read. */
+function statements(run: string): string[] | undefined {
+  let rest = run.trim(), strict = false
+  for (;;) {
+    const set = /^set -(?:e|eu|euo pipefail)\s*[;\n]\s*/.exec(rest)
+    if (set) { strict = true; rest = rest.slice(set[0].length); continue }
+    // The runner ends every process of the checkout itself, and an EXIT trap keeps the exit code.
+    if (rest.startsWith(cleanup) && /^\s*[;\n]/.test(rest.slice(cleanup.length))) {
+      rest = rest.slice(cleanup.length).replace(/^\s*[;\n]\s*/, "")
+      continue
+    }
+    const named = /^([A-Z][A-Z0-9_]*)=(\S+?)\s*[;\n]\s*/.exec(rest)
+    if (!named || named[2] !== limited) break
+    rest = rest.slice(named[0].length).replace(new RegExp(`"\\$${named[1]}"|"\\$\\{${named[1]}\\}"|\\$${named[1]}(?!\\w)`, "g"), () => limited)
   }
-  return { apps, locked, compile }
+  const lines = rest.replace(/[;\s]+$/, "").split(/\s*[;\n]\s*/)
+  // Without set -e a failed line is ignored, and even with it one before && is.
+  if (lines.length > 1 && (!strict || lines.slice(0, -1).some(line => line.includes("&&")))) return
+  return lines.flatMap(line => line.split(/\s*&&\s*/))
+}
+
+/** The exact arguments after `--`, as plain words. An app chapter reuses the host that was built. */
+function journeyArgs(text: string) {
+  const words = text.split(" ")
+  if (words.length > 6 || !/^--[a-z]/.test(words[0]!) || words.includes("--help")
+      || !words.every(w => /^(?:--[a-z][a-z0-9-]{0,63}|[a-z0-9][a-z0-9_-]{0,63})$/.test(w))) return
+  return words[0] === "--app" ? [...words.filter(w => w !== "--no-build"), "--no-build"].join(" ") : text
+}
+
+// Only fold an entire, known sequence of successful checks. A custom shell program or an expected
+// nonzero exit still gets its own checkout, exit code and evidence.
+export function brytaSteps(what: Prove): Step[] | undefined {
+  if (!what.run || what.exit || (what.files?.length && !what.before)) return
+  const steps: Step[] = []
+  for (const raw of statements(what.run) ?? [""]) {
+    const scenario = /^BRYTA_JOURNEY_VOUCHERS=(ledger|payment|printing|recovery) /.exec(raw)
+    const part = raw.slice(scenario?.[0].length ?? 0).replace(/^bash (?=\.agents\/)/, "")
+    if (part.startsWith(journey)) {
+      const args = /^(?: --no-build)? -- (.+)$/.exec(part.slice(journey.length))?.[1]
+      const exact = args && journeyArgs(args)
+      if (!exact || (scenario && exact !== "--app loja --no-build")) return
+      steps.push({ journey: exact, ...(scenario && { scenario: scenario[1] }) })
+      continue
+    }
+    if (scenario) return
+    if (part === review) { steps.push({}); continue }
+    if (part === build) { steps.push({ build: true }); continue }
+    if (part === build + " -p:RestoreLockedMode=true") { steps.push({ build: true, locked: true }); continue }
+    const cmd = part.startsWith(limited + " ") ? part.slice(limited.length + 1) : part
+    if (cmd !== startup + " --release" && cmd !== startup + " --release --no-build" && part !== start) return
+    steps.push({ startup: true })
+  }
+  // A review says nothing about the old code, so such a comparison stays as it was asked for.
+  return what.before && !steps.some(compiles) ? undefined : steps
+}
+export const compiles = (s: Step) => !!(s.build || s.startup || s.journey)
+export { build as buildCommand, command as stepCommand, review as reviewCommand }
+const command = (s: Step) => s.startup ? start
+  : `${s.scenario ? `BRYTA_JOURNEY_VOUCHERS=${s.scenario} ` : ""}${journey} --no-build -- ${s.journey}`
+const unique = (list: string[]) => [...new Set(list)].sort()
+
+// The worker that admitted this check already set its share. Elsewhere four is the most.
+export const environment = `if [[ ! "\${ICHOR_BUILD_CPUS:-}" =~ ^[1-8]$ ]]; then
+  case "\${BRYTA_CPUS:-}" in 1|2|3|4) ;; *) export BRYTA_CPUS=4 ;; esac
+fi
+export BRYTA_HEAVY_SLOTS=1 MSBUILDDISABLENODEREUSE=1 DOTNET_CLI_UI_LANGUAGE=en
+unset BRYTA_JOURNEY_VOUCHERS`
+
+export const FULL_LOJA = "--app loja --no-build"
+/** This commit's full chapter fails unless all four voucher scenarios ran, and this run of it reached them. */
+export const VOUCHER_GUARD = `grep -qF 'if (executed.Count != 4)' ${vouchers}`
+export const VOUCHER_STEP = (log: string) => `grep -qE '^PASS loja / [0-9]+ voucher features and isolated register session are prepared ' ${log}`
+
+/** The time that these steps and one build need. */
+export function checkMinutes(steps: readonly Step[], fullCovers: boolean) {
+  const of = (want: (s: Step) => unknown) => new Set(steps.filter(s => s.journey && want(s)).map(command)).size
+  const covered = fullCovers && steps.some(s => s.journey === FULL_LOJA && !s.scenario)
+  return Math.min(MINUTES.most, MINUTES.base + of(s => !s.scenario && s.journey!.startsWith("--app ")) * MINUTES.chapter
+    + of(s => !s.journey!.startsWith("--app ")) * MINUTES.suite + (covered ? 0 : of(s => s.scenario) * MINUTES.scenario))
+}
+
+/** The old side of several regression checks, built once. Each one must fail there by itself: when one passes, the
+ * whole check passes on the old code, and the runner then refuses it. The current side is the release check's. */
+function comparison(wants: readonly Step[][]) {
+  const checks = wants.map(steps => {
+    const run = unique(steps.filter(s => s.startup || s.journey).map(command))
+    return run.length ? run.join(" && ") : "true"
+  })
+  return `set -uo pipefail
+if [ "\${ROLE:-}" != before ]; then
+  test "$(git rev-parse HEAD)" = "$CHECKOUT" || exit 1
+  printf '%s\\n' 'The combined Bryta release check runs these on the current code:' ${unique(checks).map(c => `'  ${c}'`).join(" ")}
+  exit 0
+fi
+${environment}
+if ! ${build}; then
+  printf '%s\\n' 'The old code does not build with these checks, so each of them fails there.'
+  exit 1
+fi
+passed=0
+${unique(checks).map(c => `if ${c}; then passed=1; printf '%s\\n' 'Passes on the old code: ${c}'; fi`).join("\n")}
+if [ "$passed" = 1 ]; then exit 0; fi
+printf '%s\\n' 'Every check fails on the old code.'
+exit 1`
 }
 
 /** One checkout is essential. Separate proofs do not share their build artifacts. */
 export function nativeRelease(repo: Target, requested: readonly Prove[]) {
   if (!needsNativeRelease(repo)) return
   const steps = requested.flatMap(what => brytaSteps(what) ?? [])
-  const apps = [...new Set(steps.flatMap(step => step.apps))].sort()
+  const journeys = steps.filter(s => s.journey && !s.scenario).map(s => s.journey!)
+  const suites = unique(journeys.filter(j => !j.startsWith("--app ")))
+  const chapters = unique(journeys.filter(j => j.startsWith("--app ")))
+  const scenarios = unique(steps.flatMap(s => s.scenario ?? []))
   const locked = steps.some(step => step.locked)
-  const compile = steps.some(step => step.compile)
+  const compile = steps.some(compiles)
+  const full = FULL_LOJA, covered = scenarios.length > 0 && chapters.includes(full)
+  const single = scenarios.map(scenario => command({ journey: full, scenario }))
+  const runs = [
+    ...suites.map(j => command({ journey: j })),
+    ...chapters.map(j => command({ journey: j }) + (covered && j === full ? ` | tee "$HOME/loja.log"` : "")),
+    // The full chapter runs every voucher scenario. Trust that only when this commit fails without all four
+    // and this run reached them. Otherwise each scenario runs by itself.
+    ...(covered ? [`if ${VOUCHER_GUARD} && ${VOUCHER_STEP('"$HOME/loja.log"')}; then
+    printf '%s\\n' 'The full Loja chapter ran the voucher scenarios: ${scenarios.join(", ")}.'
+  else
+    ${single.join("\n    ")}
+  fi`] : single),
+  ]
   const run = `set -euo pipefail
 verify_checkout() {
   test "$(git rev-parse HEAD)" = "$CHECKOUT"
@@ -61,8 +169,7 @@ changed() {
 verify_checkout
 ${review} "$COMPARISON_MAIN"
 if ${compile ? "true" : "changed . ':(exclude)docs/**' ':(exclude).agents/skills/**' ':(exclude)README.md'"}; then
-  case "\${BRYTA_CPUS:-}" in 1|2|3|4) ;; *) export BRYTA_CPUS=4 ;; esac
-  export BRYTA_HEAVY_SLOTS=1 MSBUILDDISABLENODEREUSE=1 DOTNET_CLI_UI_LANGUAGE=en
+${environment.replace(/^/gm, "  ")}
   flags=()
   if ${locked ? "true" : "changed '*.csproj' '*.props' '*.targets' '*packages.lock.json' ':(icase)*nuget.config' 'global.json'"}; then
     flags+=(-p:RestoreLockedMode=true)
@@ -74,18 +181,41 @@ if ${compile ? "true" : "changed . ':(exclude)docs/**' ':(exclude).agents/skills
   else
     ${start}
   fi
-${apps.map(app => `  ${journey} --no-build -- --app ${app} --no-build\n`).join("")}fi
+${runs.map(line => `  ${line}\n`).join("")}fi
 verify_checkout
 printf 'Verified Bryta %s on %s\\n' "$CHECKOUT" "$COMPARISON_MAIN"`
-  const what = { run, minutes: apps.length ? 20 : 15, why: "Verify the combined Bryta release." }
+  const minutes = checkMinutes(steps, true)
+  const what = { run, minutes, why: "Verify the combined Bryta release." }
   const key = (w: Prove) => w.run === run && !w.exit && !w.before ? "bryta-release" : undefined
+  const comparisons = new Set<string>()
   return {
     what, key,
+    /** It builds, so it needs its own time and not the short one of an ordinary check. */
+    timed: (w: Prove) => !!key(w) || (!!w.run && comparisons.has(w.run)),
     plan(plan: QuestProofPlan): QuestProofPlan {
-      const entries = plan.entries.filter(e => !brytaSteps(e.what) && !key(e.what))
-      const last = Math.max(0, ...plan.entries.map(e => Number(e.id.slice(1)) || 0))
-      entries.push({ id: `P${last + 1}`, what })
-      const runIndexes = entries.flatMap((e, i) => plan.runIds.includes(e.id) || e.what === what ? [i] : [])
+      const entries: QuestProofPlan["entries"] = []
+      // One old side for the checks of one part that copy the same files onto the same old code.
+      const groups = new Map<string, { entry: QuestProofPlan["entries"][number]; wants: Step[][] }>()
+      for (const e of plan.entries) {
+        const known = brytaSteps(e.what)
+        if (known && e.what.before && plan.runIds.includes(e.id)) {
+          const id = JSON.stringify([e.n, e.base, [...e.what.files ?? []].sort()])
+          const group = groups.get(id)
+          if (group) group.wants.push(known)
+          else groups.set(id, { entry: e, wants: [known] })
+        } else if (!known && !key(e.what)) entries.push(e)
+      }
+      let last = Math.max(0, ...plan.entries.map(e => Number(e.id.slice(1)) || 0))
+      const added = new Set<string>()
+      const add = (entry: QuestProofPlan["entries"][number]) => { entries.push(entry); added.add(entry.id) }
+      for (const { entry: { n, base, what: old }, wants } of groups.values()) {
+        const run = comparison(wants)
+        comparisons.add(run)
+        add({ id: `P${++last}`, ...(n !== undefined && { n }), base,
+          what: { run, before: true, ...(old.files?.length && { files: old.files }), minutes, why: "The old code fails each of these checks." } })
+      }
+      add({ id: `P${++last}`, what })
+      const runIndexes = entries.flatMap((e, i) => plan.runIds.includes(e.id) || added.has(e.id) ? [i] : [])
       const runs = runIndexes.map(i => entries[i]!)
       return { entries, runIndexes, runIds: runs.map(e => e.id), runBases: runs.map(e => e.base), runWants: runs.map(e => e.what) }
     },

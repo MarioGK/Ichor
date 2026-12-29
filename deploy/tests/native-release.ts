@@ -50,7 +50,7 @@ test "$1" = "$COMPARISON_MAIN" && test ! -f review-failure`)
   write(limited, `#!/bin/bash
 set -eu
 echo "$*" >> "${calls}"
-test "$BRYTA_CPUS" -le 4 && test "$BRYTA_HEAVY_SLOTS" = 1 || exit 8
+test "$BRYTA_CPUS" -le "\${ICHOR_BUILD_CPUS:-4}" && test "$BRYTA_HEAVY_SLOTS" = 1 || exit 8
 if [ "$1" = dotnet ] && [ "$2" = build ]; then
   if [ -f src/A.cs ] && [ -f src/B.cs ]; then echo 'src/B.cs(4,9): error CS0103: missing symbol'; exit 1; fi
   if [ -f dirty ]; then echo drift >> dirty; fi
@@ -58,7 +58,9 @@ if [ "$1" = dotnet ] && [ "$2" = build ]; then
   touch compiled
   printf '    0 Warning(s)\\n    0 Error(s)\\n'
 elif [ "$1" = dotnet ] && [ "$2" = run ]; then
-  test -f compiled && [[ "$*" == *" --no-build -- --app loja --no-build" ]] || exit 2
+  test -f compiled || exit 2
+  if [[ "$*" == *" --no-build -- --sale-cancellation core" ]]; then test -f src/Suite.cs; exit; fi
+  [[ "$*" == *" --no-build -- --app loja --no-build" ]] || exit 2
 else
   exec "$@"
 fi`)
@@ -204,6 +206,23 @@ test -f compiled && test "$1" = 180 && test "$2" = --release && test "$3" = --no
   assert(log()[2]?.includes("--no-build --seed-baseline "))
   assert(log()[3]?.includes("--no-build --upgrade-from "))
   console.log("Docs ran review only. A migration used one build and two startup checks.")
+
+  // Main moved on, so the old code is compared again: one build for each side, both with the time a build needs.
+  const compared = project("compared")
+  const suite = quest(compared, 213, "src/Suite.cs", [
+    { run: `${limited} dotnet run --project tests/Bryta.Journey -c Release -- --sale-cancellation core`, before: true, minutes: 5 },
+    { run: build },
+  ], base)
+  clear()
+  limits.length = 0
+  await land(compared)
+  const both = savedQuest(suite.id)?.proofs?.find(pr => pr.what.before)
+  assert.equal(savedQuest(suite.id)?.commit, main(), JSON.stringify(savedQuest(suite.id)))
+  assert.deepEqual([both?.state, both?.now?.code, both?.before?.code], ["ok", 0, 1], JSON.stringify(both))
+  assert.equal(log().filter(s => s.startsWith("dotnet build ")).length, 2)
+  assert(limits.length === 3 && limits.every(s => s === 17 * 60), limits.join())
+  console.log("A regression check joined with a newer main: the suite passed in the release build and failed on the old code.")
+  git("fetch", "-q", "origin")
 
   const normal = project("ordinary", bare)
   const ordinary = quest(normal, 209, "src/ordinary.cs", [], main())
