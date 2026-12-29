@@ -233,7 +233,8 @@ try {
       assert.equal(await selectedStyle(profile2), "flag", "flag must persist after reload")
 
       await profile2.goto(`${app.url}/#w/p1/chat`)
-      await profile2.waitFor(`document.querySelector('.gchat') !== null`, { label: "Alice god chat open" })
+      await profile2.cdp("Page.bringToFront")
+      await profile2.waitFor(`document.hasFocus() && !document.hidden && document.querySelector('.gchat') !== null`, { label: "Alice god chat open" })
       seedQuestUpdate(app, "judging")
       await profile2.waitFor(`document.querySelector('${FLAG_SELECTOR}') !== null`, {
         label: "real quest update renders Side flag for Alice",
@@ -364,7 +365,8 @@ try {
 
       // Bob sees Fold caption on a real workspace update.
       await profile1.goto(`${app.url}/#w/p1/chat`)
-      await profile1.waitFor(`document.querySelector('.gchat') !== null`, { label: "Bob god chat open" })
+      await profile1.cdp("Page.bringToFront")
+      await profile1.waitFor(`document.hasFocus() && !document.hidden && document.querySelector('.gchat') !== null`, { label: "Bob god chat open" })
       seedQuestUpdate(app, "working")
       seedQuestUpdate(app, "judging")
       await profile1.waitFor(`document.querySelector('${FOLD_SELECTOR}') !== null`, {
