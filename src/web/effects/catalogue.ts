@@ -57,7 +57,7 @@ export const MOMENT_FACTS: Record<MomentName, MomentFact> = {
   wound: { tells: "The Angel finds a problem in the work", where: CARD },
   healed: { tells: "A problem the Angel found is fixed", where: CARD },
   vein: { tells: "A part of a quest is finished", where: CARD, event: "done" },
-  live: { tells: "The quest on its page goes live, or delivers its report", where: "Only on its page", event: "delivered" },
+  live: { tells: "A release is confirmed live", where: "Only on its quest page", event: "delivered" },
   streak: { tells: "Several quests in a row pass the Angel on the first try", where: `${CARD}, else in the middle` },
 }
 

@@ -7,12 +7,12 @@ type Browser = {
   waitFor(expr: string, label: string, timeout?: number): Promise<void>
 }
 type Row = {
-  id: string; label: string; body: string; start: number; ms: number
+  id: string; label: string; headline?: string; body: string; start: number; ms: number
   placement?: string; contrast: number; lines: number; scrolled?: number; error?: string
 }
 type Scene = { name: string; id: string; still: boolean; at: number }
 type Batch = { rows: Row[]; scenes: Scene[]; duplicates: string[] }
-type Expected = [number, string, RegExp]
+type Expected = [number, string, RegExp, headline?: string]
 
 // Observe the app's additions and removals, including short-lived duplicates between screenshots.
 const observe = String.raw`(() => {
@@ -32,7 +32,7 @@ const observe = String.raw`(() => {
         if (r.target.closest?.(".effect-live-status") && el.textContent)
           probe.duplicates.push(el.textContent)
         if (!(el instanceof HTMLElement)) continue
-        if (el.matches(".effect-scene")) {
+        if (el.matches(".effect-scene, .quest-reaction-overlay")) {
           probe.scenes.push({ id: el.dataset.questId, name: el.dataset.name, still: !!el.dataset.still, at: performance.now() })
           for (const status of el.querySelectorAll("[role=status]"))
             if (!status.closest("[aria-hidden=true]")) probe.duplicates.push(status.textContent)
@@ -77,6 +77,9 @@ const observe = String.raw`(() => {
       const chat = notice.matches(".effect-live-status")
       const el = chat ? document.querySelector("[data-god-caption]") : notice
       if (chat) {
+        // The log updates synchronously. React can still show the previous
+        // folded card until its next commit. Never open that card for this row.
+        if (row.pendingDetails && el?.dataset.quest !== "q" + notice.textContent.match(/#(\d+)\b/)?.[1]) continue
         if (!el || document.querySelectorAll(selector).length !== 1) throw Error("Expected one chat update")
         if (!row.pendingDetails) {
           if (el.dataset.quest !== row.id) throw Error("Chat changed without an announcement")
@@ -113,7 +116,8 @@ const observe = String.raw`(() => {
         if (el.dataset.godCaption !== "details") throw Error("Missing chat details")
         row.pendingDetails = false
         row.id = el.dataset.quest
-        row.label = el.querySelector("[data-effect-state]").innerText.trim()
+        row.headline = el.querySelector("[data-effect-state]").innerText.trim()
+        row.label = notice.textContent.split(": ")[0]
         const prefix = row.label + ": "
         if (!notice.textContent.startsWith(prefix) || el.querySelector("[data-effect-text]")?.innerText !== notice.textContent)
           throw Error("Chat explanation differs from the announcement: " + notice.textContent)
@@ -131,7 +135,8 @@ const observe = String.raw`(() => {
             el.querySelector(".god-cap-body")?.closest("[aria-hidden=true]") ||
             el.querySelector(".god-cap-body [aria-hidden=true]") : el.querySelector("[aria-hidden=true]")))
         fail("live region")
-      if (heading.textContent.trim() !== row.label || !el.innerText.includes(row.label)) fail("stale or hidden heading")
+      const title = chat ? row.headline : row.label
+      if (!title || heading.textContent.trim() !== title || !el.innerText.includes(title)) fail("stale or hidden heading")
       const rect = el.getBoundingClientRect()
       if (rect.left < -1 || rect.top < -1 || rect.right > innerWidth+1 || rect.bottom > innerHeight+1 ||
           el.scrollWidth > el.clientWidth+1 || el.scrollHeight > el.clientHeight+1) fail("caption outside viewport")
@@ -230,7 +235,8 @@ export async function transitionProof(driver: Browser, tag: string, width: numbe
       for (const row of rows) {
         const item = expected.find(([n,label]) => row.id === "q"+n && row.label === label)
         if (!item || row.error) throw Error(tag + " " + scenario + " " + JSON.stringify(row))
-        const [n,label,reason] = item
+        const [n,label,reason,headline] = item
+        check(row.headline === headline, "unexpected headline " + JSON.stringify(row))
         const title = titles[n-1]!
         const explanation = row.body.replace(title,"").replace(/#\d+/g,"")
         check(row.body.split("#"+n).length === 2 && row.body.split(title).length === 2 &&
@@ -276,10 +282,10 @@ export async function transitionProof(driver: Browser, tag: string, width: numbe
     change(4, { questions: [{ id: "clarify", n: 1, who: "leader", server: "local", thread: "PRIVATE", at,
       state: "open", kind: "asked", about: "other", parts: [{ text: "Which lens?", choices: ["Blue","Clear"] }] }] })
     change(5, { wait: { n: 1, key: "room", cause: "room", at }, events: [{ at, what: "waits", cause: "room" }] })
-    await batch("chat", [[4,"Question requested",/answer|ask|question|reply|input/i], [5,"Waiting",/server|room|wait|available|continue|capacity/i]])
+    await batch("chat", [[4,"Question requested",/answer|ask|question|reply|input/i,"Question on #4"], [5,"Waiting",/server|room|wait|available|continue|capacity/i,"#5 is waiting"]])
     change(2, { state: "stuck", broke: { at, saw: ["PRIVATE trace"] }, events: [{ at, what: "stuck", cause: "live" }] })
     change(3, { state: "stuck", why: "PRIVATE diagnostic", events: [{ at, what: "stuck", cause: "merge" }] })
-    await batch("chat-failure", [[2,"Broken",/live|fail|broke|problem|check|repair|page/i], [3,"Stuck",/stuck|block|help|merge|join|stop|continue|attention|intervention/i]])
+    await batch("chat-failure", [[2,"Broken",/live|fail|broke|problem|check|repair|page/i,"#2 hit a failure"], [3,"Stuck",/stuck|block|help|merge|join|stop|continue|attention|intervention/i,"#3 is stuck"]])
     await open(true)
     change(6, { state: "asking", plan: { summary: "Trace the shore", assumed: [], risks: [] } })
     change(7, { state: "push?" })

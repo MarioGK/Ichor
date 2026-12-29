@@ -239,8 +239,6 @@ export function ChatView({
     if (committedDivider.current !== latestFreshId || resetDividerRef.current) {
       committedDivider.current = latestFreshId
       resetDividerRef.current = false
-      actions.setFocusedKey(undefined)
-      actions.setHoveredKey(undefined)
       actions.setRovingKey(undefined)
       jump.setFlashed(undefined)
       jump.setJumpFeedback(undefined)
@@ -287,15 +285,16 @@ export function ChatView({
 
   const renderEntry = useCallback((it: ChatStreamEntry) => renderChatEntry({
     it, MessageComponent, itemRefs, activeRovingKey,
-    hoveredKey: actions.hoveredKey, focusedKey: actions.focusedKey, heldKey: actions.heldKey,
-    setHoveredKey: actions.setHoveredKey, setFocusedKey: actions.setFocusedKey, setRovingKey: actions.setRovingKey,
-    entryInfo: actions.entryInfo, onItemKeyDown: actions.onItemKeyDown, startReply: actions.startReply, doCopy: actions.doCopy,
+    heldKey: actions.heldKey, resetKey: latestFreshId,
+    setRovingKey: actions.setRovingKey,
+    entryInfo: actions.entryInfo, onItemKeyDown: actions.onItemKeyDown, startReply: actions.startReply,
+    replyAskMessage: actions.replyAskMessage, doCopy: actions.doCopy,
     archived, visitLineKey: visit.visitLineKey, flashed: jump.flashed, activeJump, guest, owners,
     routines: slice.routine, todos: slice.todo, media: slice.media, wrong: slice.wrong,
     liveOpen: liveState === "open", allProjects, allQuests, allUsers, messages: data.messages,
     meId: me?.id, named, chat, target, sentWishes, onOpenReply: jump.onOpenReply, markOnDraft,
-    projectById: data.projectById, titleByProject: data.titleByProject, usualByProject: data.usualByProject, tasksByQuest: data.tasksByQuest,
-  }), [MessageComponent, actions, activeRovingKey, archived, visit.visitLineKey, data, jump, activeJump, guest, owners, slice.routine, slice.todo, slice.media, slice.wrong, allProjects, allQuests, allUsers, me?.id, named, chat, target, sentWishes, liveState, markOnDraft])
+    projectById: data.projectById, titleOfByProject: data.titleOfByProject, usualByProject: data.usualByProject, tasksByQuest: data.tasksByQuest,
+  }), [MessageComponent, actions.heldKey, actions.setRovingKey, actions.entryInfo, actions.onItemKeyDown, actions.startReply, actions.replyAskMessage, actions.doCopy, activeRovingKey, latestFreshId, archived, visit.visitLineKey, data.messages, data.projectById, data.titleOfByProject, data.usualByProject, data.tasksByQuest, jump.flashed, jump.onOpenReply, activeJump, guest, owners, slice.routine, slice.todo, slice.media, slice.wrong, allProjects, allQuests, allUsers, me?.id, named, chat, target, sentWishes, liveState, markOnDraft])
 
   const visitNew = useMemo(
     () => visit.unreadReady && !visit.unreadFailed

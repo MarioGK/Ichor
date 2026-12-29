@@ -5,6 +5,7 @@
 import { newsSince, questMoments, streakOf, taskMoments, tellsStreak } from "../../src/web/effects/happened.ts"
 import type { Quest, Task } from "../../src/types.ts"
 import { fakeLive, god, leader, part, quest } from "../fake-live.ts"
+import { verifiedRelease } from "../effect-release-fixture.ts"
 import { wayTo } from "../../src/web/game/pages.ts"
 import { findChromium, withPage, type Page } from "../page-kit.ts"
 
@@ -41,11 +42,13 @@ const chromeBin = findChromium() ?? Bun.which("google-chrome") ?? Bun.which("chr
 if (!chromeBin) throw Error("Moments requires Chrome or Chromium")
 
 const now = Date.now(), hours = 3600e3
+const site = "https://example.invalid/version"
+const released = (ended: number) => ({ state: "delivered", ...verifiedRelease(ended, site) })
 const live = await fakeLive({
   user: [{ id: "me", name: "Olive", email: "o@example.invalid", role: "owner", at: 1, feast: now - 2 * hours }],
-  project: [god("Lantern", { live: "https://example.invalid/version" }), god("Harbor")], leader: [leader("Sable", "Lantern")],
+  project: [god("Lantern", { live: site }), god("Harbor")], leader: [leader("Sable", "Lantern")],
   quest: [
-    quest(1, "Lantern", "delivered", { ended: now - 2, round: 2 }), quest(2, "Lantern", "delivered", { ended: now - 1, round: 2 }),
+    quest(1, "Lantern", "delivered", { ...verifiedRelease(now - 2, site), round: 2 }), quest(2, "Lantern", "delivered", { ...verifiedRelease(now - 1, site), round: 2 }),
     quest(3, "Lantern", "asking", { plan: { summary: "s", tests: [], risks: [], assumed: [] }, events: [{ at: now - 1 * hours, what: "planned" }] }),
     quest(4, "Lantern", "working", { hero: "Sable" }), quest(5, "Lantern", "judging"), quest(6, "Lantern", "pushing"), quest(7, "Lantern", "pushing"), quest(8, "Lantern", "pushing"),
     quest(20, "Harbor", "pushing"),
@@ -198,7 +201,7 @@ try {
     // Keep the Running source and the Live today destination in the same viewport.
     await page.setViewport({ width: 390, height: 1100, scale: 1, mobile: true, touch: true })
     await showRow("q6")
-    live.change("quest", "q6", { state: "delivered", ended: now })
+    live.change("quest", "q6", released(now))
     await page.waitFor(`!!document.querySelector('#effect[data-impact="2"][data-quest-id="q6"] canvas')`, { label: "the card on its way to the other group", timeout: 5000 })
     await page.waitFor(`window.__moves.some(m => String(m[0]).includes("gk-count"))`, { label: "a number that counts", timeout: 5000 })
     const went = await plays(page, "delivered", "q6")
@@ -208,10 +211,10 @@ try {
     await page.waitFor(`document.querySelector(".effect-offer")?.innerText.includes("Look and sound")`, { label: "the offer of sound", timeout: 5000 })
     need(await page.eval(`JSON.parse(localStorage.getItem("effects")).offered === true && JSON.parse(localStorage.getItem("effects")).sound === false`), "The offer would come again, or sound is on without a yes.")
     await showRow("q7")
-    live.change("quest", "q7", { state: "delivered", ended: now + 1 })
+    live.change("quest", "q7", released(now + 1))
     await plays(page, "delivered", "q7")
     await showRow("q8")
-    live.change("quest", "q8", { state: "delivered", ended: now + 2 })
+    live.change("quest", "q8", released(now + 2))
     await plays(page, "delivered", "q8"); await plays(page, "streak", "q8")
 
     // --- On the page of a quest each plays once. The page itself comes from the right. ---
@@ -225,7 +228,7 @@ try {
     await plays(page, "judge", "q4")
     await Bun.sleep(700)
     same((await played(page)).slice(n).map(p => p.name).join(), "judge", "What plays when the Angel comes")
-    live.change("quest", "q4", { state: "delivered", ended: now + 3, round: 2 })
+    live.change("quest", "q4", { ...released(now + 3), round: 2 })
     await plays(page, "live", "q4")
     await Bun.sleep(700)
     same((await played(page)).slice(n).map(p => p.name).join(), "judge,live", "What plays when it goes live")

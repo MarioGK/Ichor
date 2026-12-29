@@ -22,7 +22,7 @@ import { changesHref } from "../../places.ts"
 import { canOrderSmall, shortModel } from "../../promises.tsx"
 import { questAdditions, type QuestAddition } from "../../quest.tsx"
 import { busy, Icon, over, span } from "../../ui.tsx"
-import { Button, formatSince, Glyph, Tip, useClock, type Doing } from "../kit.tsx"
+import { Button, formatSince, Glyph, Tip, useElapsedClock, type Doing } from "../kit.tsx"
 import { questRepoEntries, repoCommitUrl } from "../repo-ui.ts"
 
 const EMPTY_MESSAGES: Message[] = []
@@ -76,7 +76,8 @@ export const LiveWorkers = memo(function LiveWorkers({
   items: readonly Doing[]
   now?: number
 }) {
-  const now = useClock(overrideNow)
+  const newestSince = items.length ? Math.max(...items.map(d => d.since)) : undefined
+  const now = useElapsedClock(newestSince, overrideNow)
   if (!items.length) return null
   return (
     <div className="gb-workers" aria-label="Active agents">
@@ -121,7 +122,8 @@ export const RunningPartySummary = memo(function RunningPartySummary({
   owner: boolean
   now?: number
 }) {
-  const now = useClock(overrideNow)
+  const oldestSince = workers.length ? Math.min(...workers.map(w => w.since)) : undefined
+  const now = useElapsedClock(owner ? oldestSince : undefined, overrideNow)
   const etaRef = useMemo(
     () => etaSeenRef(etaQuest, "short", etaQuest ? etaShort : undefined),
     [etaQuest, etaShort],
@@ -129,7 +131,6 @@ export const RunningPartySummary = memo(function RunningPartySummary({
   if (!owner) {
     return <span className="gb-row-why">{statusNow}</span>
   }
-  const oldestSince = workers.length ? Math.min(...workers.map(w => w.since)) : undefined
   const helpers = workers.filter(w => w.kind !== "leader")
   const partyNames = [
     hero?.name,
@@ -164,7 +165,7 @@ export const RunningPartySummary = memo(function RunningPartySummary({
 })
 
 export function CardAge({ q, now: overrideNow }: { q: Quest; now?: number }) {
-  const liveNow = useClock(over(q) && q.ended !== undefined ? q.ended : overrideNow)
+  const liveNow = useElapsedClock(q.at, over(q) && q.ended !== undefined ? q.ended : overrideNow)
   if (!q.at) return null
   const end = q.ended ?? liveNow
   return <small className="gb-age">{span(Math.max(0, end - q.at))}</small>

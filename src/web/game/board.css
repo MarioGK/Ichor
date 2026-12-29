@@ -851,8 +851,12 @@
 }
 
 .gb-row-percent {
+  display: inline-block;
+  min-width: 4ch;
+  text-align: right;
   font: 600 var(--size-1)/1.2 var(--mono);
   color: var(--silver);
+  contain: layout style;
 }
 
 .gb-row-recovery {

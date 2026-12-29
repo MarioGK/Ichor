@@ -17,7 +17,7 @@ import { fakeLive, god, leader, part, quest } from "../fake-live.ts"
 import { findChromium, withPage, type Page } from "../page-kit.ts"
 import { findWebKit, WebKitBrowser, type PageHandle } from "../phone.ts"
 import type { Quest, Task } from "../../src/types.ts"
-import { MOMENT_FACTS, MOVE_FACTS, MOTION_FACTS } from "../../src/web/effects/catalogue.ts"
+import { IMPACT_FACTS, MOMENT_FACTS, MOVE_FACTS, MOTION_FACTS } from "../../src/web/effects/catalogue.ts"
 import { taskMoments } from "../../src/web/effects/happened.ts"
 import { MOMENTS, MOVE_FEELS, wordsFor } from "../../src/web/effects/types.ts"
 
@@ -514,14 +514,17 @@ async function runScenario(
     await driver.waitFor(`!!document.querySelector(".fx-lists")`, `${tag} settings effects page`)
     await Bun.sleep(200)
     await checkLayout(driver, `${tag} settings/effects`, vp.mobile)
-    const counts = await driver.eval<{ moments: number; feels: number; motions: number }>(`(() => {
-      const secs = document.querySelectorAll(".fx-lists section");
+    const counts = await driver.eval<{ scenes: number; moments: number; feels: number; motions: number }>(`(() => {
+      const sections = [...document.querySelectorAll(".fx-lists section")]
+      const rows = name => sections.find(s => s.querySelector("h2")?.textContent.trim() === name)?.querySelectorAll(".fx-row").length ?? 0
       return {
-        moments: secs[0]?.querySelectorAll(".fx-row").length ?? 0,
-        feels: secs[1]?.querySelectorAll(".fx-row").length ?? 0,
-        motions: secs[2]?.querySelectorAll(".fx-row").length ?? 0,
+        scenes: rows("Contextual scenes"),
+        moments: rows("Moments"),
+        feels: rows("Answers to a tap"),
+        motions: rows("What moves on the pages"),
       };
     })()`)
+    need(counts.scenes === IMPACT_FACTS.length, `${tag} Settings/Effects scenes ${counts.scenes} !== ${IMPACT_FACTS.length}`)
     report.moments.foundInSettings = Math.max(report.moments.foundInSettings, counts.moments)
     report.moveFeels.foundInSettings = Math.max(report.moveFeels.foundInSettings, counts.feels)
     report.motions.foundInSettings = Math.max(report.motions.foundInSettings, counts.motions)

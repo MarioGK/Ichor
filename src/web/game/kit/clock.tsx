@@ -11,6 +11,10 @@ let clockNow = Date.now()
 let clockTimer: ReturnType<typeof setInterval> | undefined
 const clockListeners = new Set<() => void>()
 
+let slowNow = Math.floor(Date.now() / 30_000) * 30_000
+let slowTimer: ReturnType<typeof setInterval> | undefined
+const slowListeners = new Set<() => void>()
+
 function startClock() {
   if (clockTimer !== undefined || (typeof document !== "undefined" && document.hidden)) return
   clockTimer = setInterval(() => {
@@ -26,13 +30,40 @@ function stopClock() {
   }
 }
 
+function startSlowClock() {
+  if (slowTimer !== undefined || (typeof document !== "undefined" && document.hidden)) return
+  slowTimer = setInterval(() => {
+    const next = Math.floor(Date.now() / 30_000) * 30_000
+    if (next !== slowNow) {
+      slowNow = next
+      for (const f of slowListeners) f()
+    }
+  }, 30_000)
+}
+
+function stopSlowClock() {
+  if (slowTimer !== undefined) {
+    clearInterval(slowTimer)
+    slowTimer = undefined
+  }
+}
+
 if (typeof document !== "undefined") {
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) stopClock()
-    else if (clockListeners.size) {
-      clockNow = Date.now()
-      for (const f of clockListeners) f()
-      startClock()
+    if (document.hidden) {
+      stopClock()
+      stopSlowClock()
+    } else {
+      if (clockListeners.size) {
+        clockNow = Date.now()
+        for (const f of clockListeners) f()
+        startClock()
+      }
+      if (slowListeners.size) {
+        slowNow = Math.floor(Date.now() / 30_000) * 30_000
+        for (const f of slowListeners) f()
+        startSlowClock()
+      }
     }
   })
 }
@@ -43,6 +74,15 @@ function subscribeClock(fn: () => void) {
   return () => {
     clockListeners.delete(fn)
     if (!clockListeners.size) stopClock()
+  }
+}
+
+function subscribeSlowClock(fn: () => void) {
+  slowListeners.add(fn)
+  startSlowClock()
+  return () => {
+    slowListeners.delete(fn)
+    if (!slowListeners.size) stopSlowClock()
   }
 }
 
@@ -58,13 +98,28 @@ export function useClock(overrideNow?: number): number {
   return overrideNow ?? live
 }
 
-/** The time in steps of 30 seconds, for estimates: they must move, but not every second. */
+/** The time in steps of 30 seconds, for estimates: independent 30s timer, pauses while hidden. */
 export function useSlowClock(overrideNow?: number): number {
   const live = useSyncExternalStore(
-    overrideNow === undefined ? subscribeClock : noopSubscribe,
-    () => Math.floor(clockNow / 30_000) * 30_000,
-    () => Math.floor(clockNow / 30_000) * 30_000,
+    overrideNow === undefined ? subscribeSlowClock : noopSubscribe,
+    () => slowNow,
+    () => slowNow,
   )
+  return overrideNow ?? live
+}
+
+const FIVE_MINUTES_MS = 5 * 60_000
+
+/**
+ * Adaptive elapsed clock matching `formatMs` / `formatSince` precision:
+ * ticks every 1s only while elapsed < 5 min (when seconds are displayed),
+ * then switches to the 30s slow clock so idle boards with long-running quests do zero 1s re-renders.
+ */
+export function useElapsedClock(since?: number, overrideNow?: number): number {
+  const needsSeconds = overrideNow === undefined && since !== undefined && (Date.now() - since) < FIVE_MINUTES_MS
+  const subscribe = overrideNow !== undefined ? noopSubscribe : needsSeconds ? subscribeClock : subscribeSlowClock
+  const getSnap = needsSeconds ? () => clockNow : () => slowNow
+  const live = useSyncExternalStore(subscribe, getSnap, getSnap)
   return overrideNow ?? live
 }
 

@@ -1,4 +1,4 @@
-import { hasInbox, inboxNeeds } from "./decisions.ts"
+import { hasInbox } from "./decisions.ts"
 /** The frame of the page: which workspace is open, and what shows when there is nothing to show yet. */
 import { memo, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore, useTransition, type ReactNode } from "react"
 import { createRoot } from "react-dom/client"
@@ -15,7 +15,7 @@ import { Files } from "./file-host.tsx"
 import { Gate, NoGod, NotFound, Notices, Share, Welcome } from "./game/gate.tsx"
 import { Button, TipAnnouncer, ToastStack } from "./game/kit.tsx"
 import { later, loadRest, quiet } from "./game/later.tsx"
-import { Menu, PhoneBar } from "./game/menu.tsx"
+import { Menu, PhoneBar, useLiveInboxCount } from "./game/menu.tsx"
 import { useRouteMotion } from "./game/route-motion.ts"
 import { RejectQuestHost } from "./game/reject-quest.tsx"
 import { RetryPreviewLazyHost } from "./game/retry-preview-host.tsx"
@@ -218,14 +218,6 @@ const pageRenderers: Record<RouteName, (ctx: PageContext) => ReactNode> = {
   "settings-effects": () => <main><EffectsPage /></main>,
 }
 
-function useAskCount(): number {
-  const slice = useLiveSlice(s => ({
-    me: s.me, quest: s.quest, task: s.task, message: s.message,
-    project: s.project, user: s.user, settings: s.settings,
-  }))
-  return useMemo(() => inboxNeeds(slice.me, slice.project, liveNeeds(slice)).length, [slice.me?.id, slice.me?.role, slice.quest, slice.task, slice.message, slice.project, slice.user, slice.settings])
-}
-
 function GateHost() {
   return <Gate live={useLiveStore(s => s.snap)} />
 }
@@ -270,7 +262,7 @@ function NotifyHost({ route, page, view, project, chatShown = false }: { chatSho
 function PhoneBarHost({ route, view, project, inboxActive, onOpenInbox, agentsActive, onOpenAgents }: {
   route: Route; view: string; project?: Project; inboxActive: boolean; onOpenInbox?: () => void; agentsActive?: boolean; onOpenAgents?: () => void
 }) {
-  const asks = useAskCount()
+  const asks = useLiveInboxCount()
   return <PhoneBar route={route} view={view} project={project} onOpenInbox={onOpenInbox} inboxCount={asks} inboxActive={inboxActive} onOpenAgents={onOpenAgents} agentsActive={agentsActive} />
 }
 

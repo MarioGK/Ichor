@@ -61,8 +61,6 @@ export function useChatActions(opts: {
     titleOfByProject,
   } = opts
 
-  const [hoveredKey, setHoveredKey] = useState<string>()
-  const [focusedKey, setFocusedKey] = useState<string>()
   const [rovingKey, setRovingKey] = useState<string>()
   const [copyFeedback, setCopyFeedback] = useState<CopyFeedback>()
   const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -207,9 +205,20 @@ export function useChatActions(opts: {
     }, ok ? 1800 : 3500)
   }, [clearHold, guest, media, projectById, tasksByQuest, titleOfByProject])
 
+  const replyAskMessage = useCallback((m: { id: string; project: string; text: string; at: number; from: "you" | "god"; by?: string; media?: string[] }) => {
+    if (archived) {
+      focusChatComposer(chat)
+      return
+    }
+    if (m.project !== chat) return
+    clearHold()
+    const draft = draftReplyForMessage(m as Parameters<typeof draftReplyForMessage>[0], { users, projects, media, meId })
+    setReply(chat, draft)
+    focusChatComposer(chat)
+  }, [archived, chat, clearHold, users, projects, media, meId])
+
   const focusStreamItem = useCallback((key: string) => {
     setRovingKey(key)
-    setFocusedKey(key)
     const el = itemRefs.current.get(key)
     el?.focus()
     el?.scrollIntoView({ block: "nearest" })
@@ -303,15 +312,12 @@ export function useChatActions(opts: {
   return {
     heldKey,
     clearHold,
-    hoveredKey,
-    setHoveredKey,
-    focusedKey,
-    setFocusedKey,
     rovingKey,
     setRovingKey,
     copyFeedback,
     entryInfo,
     startReply,
+    replyAskMessage,
     doCopy,
     onItemKeyDown,
     touchCiteSel,

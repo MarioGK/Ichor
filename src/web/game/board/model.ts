@@ -26,7 +26,7 @@ import type {
 } from "../../../types.ts"
 import { counts, type AgentEntry } from "../../counts.ts"
 import { over } from "../../ui.tsx"
-import { confirmedDelivery } from "../delivery.ts"
+import { confirmedDelivery, deliveryLabel } from "../delivery.ts"
 import { questGlance, type EtaModel, passedFirstTry } from "../glance.ts"
 import {
   formatEta,
@@ -107,30 +107,61 @@ export function questToGlance(
     modelNames?: ModelNames
     usualMap?: Usual
     titleOf?: (n: number) => string | undefined
+    precomputedStatus?: Status
+    compact?: boolean
     owner: boolean
     locked?: boolean
     now: number
   },
 ): { glance: QuestGlance; status: Status; qSteps: QuestStep[]; parts: ProgressParts } {
-  const rawStatus = say(q, [...qTasks], {
-    modelNames: opts.modelNames,
-    guest: !opts.owner,
-    ask: opts.project ? opts.project.push === "ask" : undefined,
-    live: opts.project?.live,
-    archived: !!opts.locked,
-    title: opts.titleOf,
-    now: opts.now,
-  })
+  const rawStatus = (opts.precomputedStatus && !opts.modelNames)
+    ? opts.precomputedStatus
+    : say(q, [...qTasks], {
+        modelNames: opts.modelNames,
+        guest: !opts.owner,
+        ask: opts.project ? opts.project.push === "ask" : undefined,
+        live: opts.project?.live,
+        archived: !!opts.locked,
+        title: opts.titleOf,
+        now: opts.now,
+      })
   const status: Status = {
     ...rawStatus,
     now: angelWords(rawStatus.now),
     next: angelWords(rawStatus.next),
     you: angelWords(rawStatus.you),
   }
-  const qSteps = steps(q, [...qTasks], opts.now).map(s =>
-    s.step === "judge" ? { ...s, label: "Angel" } : s,
-  )
-  const { parts } = questProgress(q, qTasks, qSteps)
+  const doneCompact = opts.compact && (q.state === "delivered" || q.state === "stopped")
+  const qSteps = doneCompact
+    ? []
+    : steps(q, [...qTasks], opts.now).map(s =>
+        s.step === "judge" ? { ...s, label: "Angel" } : s,
+      )
+  const { parts } = doneCompact
+    ? { parts: { done: 1, active: 0, repair: 0, total: 1 } }
+    : questProgress(q, qTasks, qSteps)
+  const tone = toneFor(q, status, opts.owner)
+  if (doneCompact) {
+    return {
+      glance: {
+        id: q.id,
+        n: q.n,
+        title: q.title,
+        gets: angelWords(status.now),
+        state: q.state === "delivered" ? deliveryLabel(q, opts.project?.live)
+          : q.joined !== undefined ? "Joined" : q.undo ? "Taken back" : "Stopped",
+        tone,
+        progress: 1,
+        now: [],
+        done: [],
+        left: [],
+        stats: [],
+      },
+      status,
+      qSteps,
+      parts,
+    }
+  }
   const rawGlance = questGlance(q, {
     modelNames: opts.modelNames,
     tasks: qTasks,
@@ -142,7 +173,6 @@ export function questToGlance(
     now: opts.now,
     guest: !opts.owner,
   })
-  const tone = toneFor(q, status, opts.owner)
   const etaVal = opts.owner && status.group === "run" ? rawGlance.eta : undefined
   const glance: QuestGlance = {
     // A spread would build the full history and stats for every collapsed card.

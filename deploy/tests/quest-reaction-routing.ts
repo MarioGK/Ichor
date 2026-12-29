@@ -38,7 +38,7 @@ mock.module("../../src/web/live.ts", () => ({
 mock.module("../../src/web/where.ts", () => ({ where: () => route }))
 const places = await import("../../src/web/effects/places.ts")
 mock.module("../../src/web/effects/places.ts", () => ({
-  ...places, visibleBox: (n?: Node) => n?.area ? { area: n.area } : null,
+  ...places, visibleBox: (n?: Node) => n?.area ? { area: n.area, visible: { bottom: 800 } } : null,
   findPlace: () => assert.fail("generic fallback"),
 }))
 const starts: { d: MomentDetail; target: Node; notice: boolean; at: number }[] = []

@@ -201,12 +201,14 @@ export function mountCaptions(host: HTMLElement) {
   const obstacles = ".mn-phonebar, .tabbar, .gb-actions, .write, .toast, textarea, input:not([type=hidden]), " +
     ".help-answer, :is(.gq-page, .ib-page) :is(button, summary, select, a)"
   // Temporary update labels can move an existing answer field when they appear or expire.
-  const layoutChanges = obstacles + ", .gb-row-state-note, .gchat-item, .gb-row, .gb-win-item"
+  const layoutChanges = obstacles + ", .effect-offer, .gb-row-state-note, .gchat-item, .gb-row, .gb-win-item"
   const position = () => {
     if (!host.childElementCount || host.firstElementChild?.matches(".effect-live-status")) return
     const left = viewport?.offsetLeft ?? 0, top = viewport?.offsetTop ?? 0
     const width = viewport?.width ?? innerWidth
     let bottom = top + (viewport?.height ?? innerHeight)
+    const offer = document.querySelector(".effect-offer")?.getBoundingClientRect()
+    if (offer?.height) bottom = Math.min(bottom, offer.top)
     host.style.width = width + "px"
     host.style.left = left + "px"
     const notice = host.firstElementChild!

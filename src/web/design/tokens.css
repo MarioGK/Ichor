@@ -94,7 +94,7 @@
 
   /* Status indicators and highlights outlast an entrance. */
   --spin: 750ms linear;
-  --pulse: 2s ease-in-out;
+  --pulse: 2s steps(2, end);
   --sweep: 1.2s ease-in-out;
   --flow: 900ms linear;
   --flash: 1.4s ease-out;
@@ -104,11 +104,6 @@
   --hero-stance: 2.4s ease-in-out;
   --dot-delay: 180ms;
   --saving-delay: 350ms;
-}
-
-/* Pause CSS animations while the page is hidden so background tabs use zero style/paint CPU. */
-:root[data-page-hidden="true"] {
-  &, *, *::before, *::after { animation-play-state: paused !important }
 }
 
 /* None always wins, including when the device override was previously enabled. */

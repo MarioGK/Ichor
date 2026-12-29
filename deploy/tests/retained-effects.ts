@@ -3,6 +3,7 @@ import type { LiveHello } from "../../src/web/live.ts"
 /** The stage follows visible work, including a replaced card, without a scenery renderer. */
 import assert from "node:assert/strict"
 import { mock } from "bun:test"
+import { verifiedRelease } from "../effect-release-fixture.ts"
 import { captionParts } from "../../src/web/effects/captions.ts"
 import { MOMENT_FACTS, MOTION_FACTS } from "../../src/web/effects/catalogue.ts"
 import { findPlace } from "../../src/web/effects/places.ts"
@@ -111,9 +112,10 @@ let hello: ((h: LiveHello) => void) | undefined
 let moment!: (m: MomentDetail) => void
 let feast!: (n: number) => void
 let blocked = false
+const site = "https://example.invalid"
 mock.module("../../src/web/live.ts", () => ({
   liveSnapshot: () => ({ me: { id: "fixture" } }), projectHeard: (id: string) => id === "a",
-  projectLiveHeard: (id: string) => id === "a" ? "https://example.invalid" : undefined,
+  projectLiveHeard: (id: string) => id === "a" ? site : undefined,
   questHeard: (id: string) => quests.get(id), questsHeard: () => quests.values(),
   currentFeast: () => undefined, onHello: (f: typeof hello) => { hello ??= f; return () => {} },
   onMoment: (f: typeof moment) => { moment = f }, onFeastUpdate: (f: typeof feast) => { feast = f },
@@ -143,8 +145,11 @@ function visibility(hidden: boolean) {
   doc.dispatchEvent(new Event("visibilitychange"))
   win.dispatchEvent(new Event(hidden ? "blur" : "focus"))
 }
-function put(id: string, state: Quest["state"], ended?: number) {
-  const q: Quest = { id, state, ended, project: "a", n: 7, title: id, goal: id, events: [], round: 2, at: 1 }
+function put(id: string, state: Quest["state"], ended?: number, verified = state === "delivered") {
+  const q: Quest = {
+    id, state, ended, project: "a", n: 7, title: id, goal: id, events: [], round: 2, at: 1,
+    ...(verified && ended !== undefined ? verifiedRelease(ended, site) : {}),
+  }
   quests.set(id, q)
   return q
 }
@@ -204,4 +209,27 @@ for (let i = 0; i < 2; i++) {
 assert.deepEqual(played.slice(3).map(m => [m.questId, m.name]), [["waiting", "judge"], ["reconnected", "delivered"]])
 assert.equal(played.at(-1)?.impact?.confirmedLive, true, "reconnect must retain verified delivery for the stage")
 assert.deepEqual(receipts, [10, 60, 80])
+put("unverified", "working")
+const beforeUnverified = new Map(quests)
+const unverified = put("unverified", "delivered", 85, false)
+hello!({ reconnect: true, feast: 80, delivered: [unverified], newlyDelivered: [unverified], previous: beforeUnverified })
+now += 700
+visibility(false)
+visibility(true)
+assert.equal(played.at(-1)?.questId, "unverified")
+assert.equal(played.at(-1)?.impact?.confirmedLive, false, "unverified delivery without liveProof must not claim confirmedLive")
+assert.deepEqual(receipts, [10, 60, 80, 85])
+
+// A verified greeting cannot outlive the proof on the current quest.
+put("changed", "working")
+const beforeChange = new Map(quests)
+const changed = put("changed", "delivered", 90)
+hello!({ reconnect: true, feast: 85, delivered: [changed], newlyDelivered: [changed], newlyLive: new Set([changed.id]), previous: beforeChange })
+put("changed", "delivered", 90, false)
+now += 700
+visibility(false)
+visibility(true)
+assert.equal(played.at(-1)?.questId, "changed")
+assert.equal(played.at(-1)?.impact?.confirmedLive, false, "losing proof before replay must cancel Live")
+assert.deepEqual(receipts, [10, 60, 80, 85, 90])
 console.log("Silent replay, deferred and remote deliveries, discarded and retried launches, reconnect:", receipts)

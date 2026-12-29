@@ -710,13 +710,7 @@ function attachUnlock() {
 }
 
 function onGesture() {
-  gestureSeen = true
-  if (prefs().sound) {
-    ensureChain()
-    if (shared && !activeSounds.size && shared.ctx.state === "running") {
-      void shared.ctx.suspend().catch(() => {})
-    }
-  }
+  noteUserGesture()
   detachUnlock()
 }
 
@@ -728,6 +722,9 @@ function ensureChain(): (AudioChain & { ctx: AudioContext }) | undefined {
       ctx = new AudioContext()
       shared = createChain(ctx, prefs().volume) as AudioChain & { ctx: AudioContext }
       detachUnlock()
+      // The lazy loader can unlock on pointerdown before our pointerup listener.
+      // Let a cue claim the new context, then suspend an unused one either way.
+      queueMicrotask(suspendAudio)
     } catch {
       void ctx?.close().catch(() => {})
       return undefined

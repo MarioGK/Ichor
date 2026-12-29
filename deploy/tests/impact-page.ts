@@ -196,7 +196,8 @@ const title = "Keep reply drafts"
 const project = "Lantern"
 const settings = { live:"https://example.invalid/version" }
 const finding = { n:1, weight:"must", rounds:[1], open:true, text:"Keep the offline draft" }
-const livePatch = () => ({ state:"delivered", ended:Date.now(), built:"Drafts survive reload.", look:"https://example.invalid/drafts" })
+const release = before ? (ended: number) => ({ ended }) : (await import("../effect-release-fixture.ts")).verifiedRelease
+const livePatch = () => ({ state:"delivered", ...release(Date.now(), settings.live), built:"Drafts survive reload.", look:"https://example.invalid/drafts" })
 type Feed = Awaited<ReturnType<typeof fakeLive>>
 type HistoryLayout = {items:{id:string;box:{left:number;right:number;bottom:number;top:number}}[];visible:boolean;restored?:boolean}
 type Frame = {
@@ -225,8 +226,8 @@ async function open(page:Page, width:number, index:number, state?:string, repo=f
     user:[{id:"me",name:"Olive",email:"o@example.invalid",role:"owner",at:1,feast:index===2 ? Math.floor((earlier+now)/2) : now-30000}],
     project:[god(project,repo?{}:settings)],leader:[leader("Sable",project,{quest:"q42"})],
     quest:[quest(42,project,initial,{hero:"Sable",round:2,title,customers:"Keep drafts after reload.",at:Date.now()-2000}),
-      ...(index===2 ? [quest(37,project,"delivered",{title:"Earlier work",at:+yesterday-3600000,ended:+yesterday})] : []),
-      ...(index===2 && wins===2 ? [quest(38,project,"delivered",{title:"Earlier delivery",ended:earlier})] : []),
+      ...(index===2 ? [quest(37,project,"delivered",{title:"Earlier work",at:+yesterday-3600000,...release(+yesterday,settings.live)})] : []),
+      ...(index===2 && wins===2 ? [quest(38,project,"delivered",{title:"Earlier delivery",...release(earlier,settings.live)})] : []),
       ...Array.from({length:many?28:1},(_,i)=>quest(i+1,project,"working",{round:2, title:"Other work "+i,at:Date.now()-50000-i}))],
     message:chat ? [{id:"preceding",project,from:"god",text:"I’ll keep the draft on this device until you send it.",at:Date.now()-3000}] : [],
     task:[part(42,1,"done"),part(42,2,"running"),part(42,3,"waiting"),part(1,1,"running")],

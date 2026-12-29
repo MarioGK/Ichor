@@ -233,15 +233,42 @@ function getPainter(): Painter {
     ctx.globalAlpha = 1
   }
 
-  const glow: Painter["glow"] = (ctx, x, y, r, col, a) => {
-    if (a <= 0 || r <= 0 || typeof ctx.createRadialGradient !== "function") return
-    const g = ctx.createRadialGradient(x, y, 0, x, y, r)
+  const glowSprites = new Map<string, HTMLCanvasElement>()
+  const getGlowSprite = (col: string): HTMLCanvasElement | null => {
+    if (typeof document === "undefined") return null
+    const hit = glowSprites.get(col)
+    if (hit) return hit
+    const c = document.createElement("canvas")
+    c.width = c.height = 64
+    const gctx = c.getContext("2d")
+    if (!gctx || typeof gctx.createRadialGradient !== "function") return null
+    const g = gctx.createRadialGradient(32, 32, 0, 32, 32, 32)
     g.addColorStop(0, col)
     g.addColorStop(0.35, `${col}85`)
     g.addColorStop(1, `${col}00`)
+    gctx.fillStyle = g
+    gctx.fillRect(0, 0, 64, 64)
+    if (glowSprites.size >= 16) glowSprites.delete(glowSprites.keys().next().value!)
+    glowSprites.set(col, c)
+    return c
+  }
+
+  const glow: Painter["glow"] = (ctx, x, y, r, col, a) => {
+    if (a <= 0 || r <= 0) return
+    const sprite = getGlowSprite(col)
     const prev = ctx.globalCompositeOperation
     ctx.globalCompositeOperation = "lighter"
-    rect(ctx, x - r, y - r, r * 2, r * 2, g, a)
+    if (sprite && typeof ctx.drawImage === "function") {
+      ctx.globalAlpha = sat(a)
+      ctx.drawImage(sprite, round(x - r), round(y - r), round(r * 2), round(r * 2))
+      ctx.globalAlpha = 1
+    } else if (typeof ctx.createRadialGradient === "function") {
+      const g = ctx.createRadialGradient(x, y, 0, x, y, r)
+      g.addColorStop(0, col)
+      g.addColorStop(0.35, `${col}85`)
+      g.addColorStop(1, `${col}00`)
+      rect(ctx, x - r, y - r, r * 2, r * 2, g, a)
+    }
     ctx.globalCompositeOperation = prev
   }
 
@@ -286,8 +313,9 @@ function getPainter(): Painter {
     const v = ease(p)
     const r = max(1, size * v)
     const s = 1 - p
-    for (let i = 0; i < 110; i++) {
-      const a = (i * PI) / 55
+    const step = (PI * 2) / 56
+    for (let i = 0; i < 56; i++) {
+      const a = i * step
       const z = r * (1 + 0.03 * sin(a * 8))
       if (sin(a * 3 + p * 8) < p * 1.45 - 1) continue
       rect(ctx, x + cos(a) * z, y + sin(a) * z * sy, 2 + 2 * s, 2 + 2 * s, i % 4 === 0 ? COLORS.ivory : col, s ** 0.65)
@@ -536,22 +564,46 @@ function getPainter(): Painter {
   return cachedPainter
 }
 
-// --- Frame-scoped DOM mutation & rollback ---
+// --- Frame-diffing DOM mutation & rollback (avoids reset+rewrite style thrashing every frame) ---
+
+type TrackedProp = "translate" | "scale" | "filter" | "opacity"
 
 function createStyleTracker() {
-  const restores: Array<() => void> = []
+  type StyleEntry = { el: HTMLElement; prop: TrackedProp; orig: string; current: string; gen: number }
+  const styleEntries = new Map<HTMLElement, Map<TrackedProp, StyleEntry>>()
+  let gen = 0
+
   return {
-    put(el: HTMLElement | null | undefined, prop: "translate" | "scale" | "filter" | "opacity", val: string) {
-      if (!el?.style) return
-      const prev = el.style[prop]
-      restores.push(() => { el.style[prop] = prev })
-      el.style[prop] = val
+    beginFrame() {
+      gen++
     },
-    text(el: HTMLElement | null | undefined, val: string) {
-      if (!el) return
-      const prev = el.textContent
-      restores.push(() => { el.textContent = prev })
-      el.textContent = val
+    put(el: HTMLElement | null | undefined, prop: TrackedProp, val: string) {
+      if (!el?.style) return
+      let byProp = styleEntries.get(el)
+      if (!byProp) {
+        byProp = new Map()
+        styleEntries.set(el, byProp)
+      }
+      let entry = byProp.get(prop)
+      if (!entry) {
+        const orig = el.style[prop]
+        entry = { el, prop, orig, current: orig, gen }
+        byProp.set(prop, entry)
+      }
+      entry.gen = gen
+      if (entry.current !== val) {
+        el.style[prop] = val
+        entry.current = val
+      }
+    },
+    restoreProp(el: HTMLElement | null | undefined, prop: TrackedProp) {
+      if (!el?.style) return
+      const byProp = styleEntries.get(el)
+      const entry = byProp?.get(prop)
+      if (!entry) return
+      el.style[prop] = entry.orig
+      byProp!.delete(prop)
+      if (byProp!.size === 0) styleEntries.delete(el)
     },
     kick(el: HTMLElement | null | undefined, p: number, n: number, wild: boolean, axis: "x" | "y" = "y") {
       if (!el?.style || p <= 0 || p >= 1) return
@@ -565,16 +617,30 @@ function createStyleTracker() {
       this.put(el, "scale", String(s))
       this.put(el, "filter", `brightness(${1 + force * 0.4}) drop-shadow(0 0 ${force * 4}px ${col}99)`)
     },
+    endFrame() {
+      for (const [el, byProp] of styleEntries) {
+        for (const [prop, entry] of byProp) {
+          if (entry.gen !== gen) {
+            if (entry.current !== entry.orig) el.style[prop] = entry.orig
+            byProp.delete(prop)
+          }
+        }
+        if (byProp.size === 0) styleEntries.delete(el)
+      }
+    },
     restoreAll() {
-      while (restores.length) restores.pop()!()
+      for (const [el, byProp] of styleEntries) {
+        for (const [prop, entry] of byProp) {
+          if (entry.current !== entry.orig) el.style[prop] = entry.orig
+        }
+      }
+      styleEntries.clear()
     },
   }
 }
 
-function clearProtected(ctx: CanvasRenderingContext2D, el: Element | null | undefined, inset = 0) {
-  if (!el || typeof ctx.clearRect !== "function") return
-  const b = boxOf(el)
-  if (!b) return
+function clearProtectedBox(ctx: CanvasRenderingContext2D, b: RectBox | null | undefined, inset = 0) {
+  if (!b || typeof ctx.clearRect !== "function") return
   const w = b.w - inset * 2
   const h = b.h - inset * 2
   if (w > 0 && h > 0) ctx.clearRect(b.x + inset, b.y + inset, w, h)
@@ -613,23 +679,70 @@ function buildScene0(detail: DetailWithImpact, root: HTMLElement): ImpactScene |
 
   const tracker = createStyleTracker()
   const timing = BOARD_IMPACT_TIMING[0]
+  const resting = createStyleTracker()
+  const badgeEl = row.querySelector<HTMLElement>(".gb-being-badge")
+  // Keep React's text nodes (the board renders "%" separately). Change only
+  // whole steps and never roll back a newer live update during cleanup.
+  const pctEl = row.querySelector<HTMLElement>(".gb-row-percent")
+  const partyWhoEl = row.querySelector<HTMLElement>(".gb-row-party-who")
+  const digits = pctEl?.firstChild
+  const original = digits?.nodeValue
+  let shown = original
+  function count(value?: number) {
+    if (!digits || !original || digits.nodeValue !== shown) return
+    const next = value === undefined ? original : original.replace(/^\d+/, String(value))
+    if (next !== shown) digits.nodeValue = shown = next
+  }
+  let cached: { r: RectBox; m: RectBox; badge: RectBox | null; pct: RectBox | null; partyWho: RectBox | null } | null = null
 
   return {
     index: timing.index,
-    draw({ ctx, t, big, wild, clip, masks }) {
-      tracker.restoreAll()
-      if (t <= 0 || t >= 1) return
+    bounds(clip) {
+      const r = boxOf(row)
+      if (!r) return null
+      const padX = 48
+      const padY = 64
+      const left = max(clip.left, r.x - padX)
+      const top = max(clip.top, r.y - padY)
+      const right = min(clip.right, r.r + padX)
+      const bottom = min(clip.bottom, r.b + padY)
+      if (right <= left || bottom <= top) return null
+      return { left, top, right, bottom, width: right - left, height: bottom - top }
+    },
+    draw({ ctx, t, big, wild, clip, masks, cache }) {
+      if (t <= 0 || t >= 1) {
+        count()
+        tracker.restoreAll()
+        return
+      }
       const c = clipOf(clip)
-      const r = visibleRect(row, c)
-      const m = visibleRect(seg, c)
-      if (!r || !m) return
+      if (!cached || !cache || cache.isDirty()) {
+        const r = visibleRect(row, c)
+        const m = visibleRect(seg, c)
+        if (!r || !m) {
+          cached = null
+          count()
+          tracker.restoreAll()
+          return
+        }
+        cached = {
+          r,
+          m,
+          badge: visibleRect(badgeEl, c),
+          pct: visibleRect(pctEl, c),
+          partyWho: boxOf(partyWhoEl),
+        }
+      }
+      const { r, m, badge, pct, partyWho } = cached
 
+      // Retain a translation between recoil frames. Switching to and from
+      // "none" forces layout of the entire scroll pane at every measurement.
+      for (const el of [row, badgeEl]) if (el?.style && !el.style.translate) resting.put(el, "translate", "0 0")
+      tracker.beginFrame()
       const p = getPainter()
       const at = (a: number, b: number) => phase(t, a, b)
-      const badgeEl = row.querySelector<HTMLElement>(".gb-being-badge")
-      const pctEl = row.querySelector<HTMLElement>(".gb-row-percent")
-      const badge = visibleRect(badgeEl, c)
-      const pct = visibleRect(pctEl, c)
+      const countP = at(0.21, 0.66)
+      count(pct && countP > 0 && countP < 1 ? round(mix(fromPct, toPct, smooth(countP))) : undefined)
 
       clipDraw(ctx, c, () => {
         if (badge) {
@@ -642,10 +755,6 @@ function buildScene0(detail: DetailWithImpact, root: HTMLElement): ImpactScene |
         tracker.kick(row, at(0.52, 0.76), 6, wild)
 
         if (pct) {
-          const countP = at(0.21, 0.66)
-          if (countP > 0 && countP < 1 && pctEl) {
-            tracker.text(pctEl, `${round(mix(fromPct, toPct, smooth(countP)))}%`)
-          }
           p.homing(ctx, m.r, m.cy, pct.cx, pct.cy, at(0.49, 0.7), COLORS.red, 13)
           p.corners(ctx, pct, COLORS.pale, at(0.64, 0.99), 2)
         }
@@ -656,12 +765,16 @@ function buildScene0(detail: DetailWithImpact, root: HTMLElement): ImpactScene |
           if (spot) p.ribbon(ctx, spot.x, spot.y, tally, COLORS.pale, at(0.46, 1), 149, c, spot.scale)
         }
 
-        clearProtected(ctx, pctEl, 1)
-        clearProtected(ctx, row.querySelector(".gb-row-party-who"), 1)
+        clearProtectedBox(ctx, pct, 1)
+        clearProtectedBox(ctx, partyWho, 1)
       })
+      tracker.endFrame()
     },
     cleanup() {
+      count()
+      cached = null
       tracker.restoreAll()
+      resting.restoreAll()
     },
   }
 }
@@ -678,24 +791,50 @@ function buildScene1(detail: DetailWithImpact, root: HTMLElement): ImpactScene |
 
   const tracker = createStyleTracker()
   const timing = BOARD_IMPACT_TIMING[1]
+  const tagEl = row.querySelector<HTMLElement>(".gk-tag")
+  let cached: { r: RectBox; b: RectBox; a: RectBox } | null = null
 
   return {
     index: timing.index,
-    draw({ ctx, t, big, wild, clip }) {
-      tracker.restoreAll()
-      if (t <= 0 || t >= 1) return
+    bounds(clip) {
+      const r = boxOf(row)
+      const b = boxOf(btn)
+      const a = boxOf(youBadge)
+      if (!r || !b || !a) return null
+      const pad = 56
+      const left = max(clip.left, min(r.x, b.x, a.x) - pad)
+      const top = max(clip.top, min(r.y, b.y, a.y) - pad)
+      const right = min(clip.right, max(r.r, b.r, a.r) + pad)
+      const bottom = min(clip.bottom, max(r.b, b.b, a.b) + pad)
+      if (right <= left || bottom <= top) return null
+      return { left, top, right, bottom, width: right - left, height: bottom - top }
+    },
+    draw({ ctx, t, big, wild, clip, cache }) {
+      if (t <= 0 || t >= 1) {
+        tracker.restoreAll()
+        return
+      }
       const c = clipOf(clip)
-      const r = visibleRect(row, c)
-      const b = visibleRect(btn, c)
-      const a = visibleRect(youBadge, c)
-      if (!r || !b || !a) return
+      if (!cached || !cache || cache.isDirty()) {
+        const r = visibleRect(row, c)
+        const b = visibleRect(btn, c)
+        const a = visibleRect(youBadge, c)
+        if (!r || !b || !a) {
+          cached = null
+          tracker.restoreAll()
+          return
+        }
+        cached = { r, b, a }
+      }
+      const { r, b, a } = cached
 
+      tracker.beginFrame()
       const p = getPainter()
       const at = (x: number, y: number) => phase(t, x, y)
 
       clipDraw(ctx, c, () => {
         if (t < 0.2) {
-          tracker.pulse(row.querySelector<HTMLElement>(".gk-tag"), at(0, 0.2), COLORS.gold, 0.12)
+          tracker.pulse(tagEl, at(0, 0.2), COLORS.gold, 0.12)
           return
         }
 
@@ -722,10 +861,12 @@ function buildScene1(detail: DetailWithImpact, root: HTMLElement): ImpactScene |
           p.ribbon(ctx, b.x - 96, r.y - 18, "Release decision", COLORS.gold, at(0.42, 0.97), 150, c)
         }
 
-        clearProtected(ctx, btn, 6)
+        clearProtectedBox(ctx, b, 6)
       })
+      tracker.endFrame()
     },
     cleanup() {
+      cached = null
       tracker.restoreAll()
     },
   }
@@ -890,6 +1031,7 @@ function buildScene2(detail: DetailWithImpact, root: HTMLElement): ImpactScene |
   // Measure actual sibling shifts lazily when drawing closes the gap.
   const siblingDeltas = new Map<string, { el: HTMLElement; dx: number; dy: number }>()
   let deltasMeasured = false
+  let siblingsMoving = false
 
   const measureSiblingDeltas = () => {
     if (deltasMeasured) return
@@ -907,17 +1049,22 @@ function buildScene2(detail: DetailWithImpact, root: HTMLElement): ImpactScene |
     }
   }
 
+  const faceEl = tile.querySelector<HTMLElement>(".face, .gb-art-svg")
+  const winBodyEl = tile.querySelector<HTMLElement>(".gb-win-body")
+  const doneBadgeEl = root.querySelector<HTMLElement>('.gb-ftab[data-group="done"] .gb-ftab-n')
+
   return {
     index: timing.index,
-    draw({ ctx, t, big, wild, clip, masks }) {
-      tracker.restoreAll()
+    draw({ ctx, t, big, wild, clip, masks, cache }) {
       if (t <= 0 || t >= 1) {
+        tracker.restoreAll()
         restoreRowReserve()
         return
       }
       const c = clipOf(clip)
       const preDest = visibleRect(tile, c)
       if (!preDest) {
+        tracker.restoreAll()
         restoreRowReserve()
         return
       }
@@ -925,16 +1072,22 @@ function buildScene2(detail: DetailWithImpact, root: HTMLElement): ImpactScene |
       // Reserve the crest's space on the destination grid row before sampling
       // landing geometry and masks so lone, side-by-side and stacked rows all
       // keep clear room below without stretching sibling tiles.
-      if (big && t > .34) ensureRowReserve()
-      else restoreRowReserve()
+      const hadReserve = savedRowStyles.size > 0
+      if (big && t > .34) {
+        if (!hadReserve || !cache || cache.isDirty()) ensureRowReserve()
+      } else if (hadReserve) {
+        restoreRowReserve()
+      }
+      if (hadReserve !== (savedRowStyles.size > 0)) cache?.invalidate()
 
       const dest = visibleRect(tile, c)
       if (!dest) {
+        tracker.restoreAll()
         restoreRowReserve()
         return
       }
-      const faceEl = tile.querySelector<HTMLElement>(".face, .gb-art-svg")
       const destFace = visibleRect(faceEl, c) ?? dest
+      const winBodyBox = boxOf(winBodyEl)
       const srcRow = snap.row
       const srcSigil = snap.sigil ?? {
         x: srcRow.x,
@@ -947,6 +1100,7 @@ function buildScene2(detail: DetailWithImpact, root: HTMLElement): ImpactScene |
         cy: srcRow.y + min(36, srcRow.h) / 2,
       }
 
+      tracker.beginFrame()
       const p = getPainter()
       const at = (x: number, y: number) => phase(t, x, y)
 
@@ -966,6 +1120,16 @@ function buildScene2(detail: DetailWithImpact, root: HTMLElement): ImpactScene |
           for (const { el, dx, dy } of siblingDeltas.values()) {
             tracker.put(el, "translate", `${dx * left}px ${dy * left}px`)
           }
+          if (siblingDeltas.size > 0) {
+            siblingsMoving = true
+            cache?.invalidate()
+          }
+        } else if (siblingsMoving) {
+          siblingsMoving = false
+          for (const { el } of siblingDeltas.values()) {
+            tracker.restoreProp(el, "translate")
+          }
+          cache?.invalidate()
         }
 
         // Curved flight of the real captured sigil with up to 5 fading echoes.
@@ -1009,7 +1173,7 @@ function buildScene2(detail: DetailWithImpact, root: HTMLElement): ImpactScene |
         p.edge(ctx, dest, at(0.67, 0.99), COLORS.mint, wild, 0.18)
         tracker.kick(tile, at(0.7, 0.94), 7, wild)
         p.corners(ctx, dest, COLORS.mint, at(0.65, 1), 1)
-        tracker.pulse(root.querySelector<HTMLElement>('.gb-ftab[data-group="done"] .gb-ftab-n'), at(0.69, 1), COLORS.mint, 0.22)
+        tracker.pulse(doneBadgeEl, at(0.69, 1), COLORS.mint, 0.22)
 
         if (big && t > .61) {
           const lp = at(0.61, 1)
@@ -1027,8 +1191,9 @@ function buildScene2(detail: DetailWithImpact, root: HTMLElement): ImpactScene |
           }
         }
 
-        clearProtected(ctx, tile.querySelector(".gb-win-body"), 1)
+        clearProtectedBox(ctx, winBodyBox, 1)
       })
+      tracker.endFrame()
     },
     cleanup() {
       disposed = true

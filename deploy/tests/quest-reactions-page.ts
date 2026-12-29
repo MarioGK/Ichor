@@ -54,12 +54,18 @@ async function writer() {
         const { orders } = await import("../../src/orders/feast.ts")
         orders.feast({ at: x.feast }, { id: "boss", owner: true, session: "boss" })
       } else if (x.members) savePeople(project, x.members, [])
-      else if (x.task) save("task", x.task)
+      else if (x.task && !x.quest) save("task", x.task)
       else {
         const q = get("quest", id)!
         assert(q)
+        if (x.task) {
+          const old = get("task", x.task.id)
+          assert(q.state === "judging" && old?.quest === id && old.state === "done")
+        }
         if (x.quest) assert(move(q, { ...x.quest, planHold: undefined }))
         else save("quest", q)
+        // Restart the completed task in the same turn as the Angel return.
+        if (x.task) save("task", x.task)
       }
       process.send!({ id })
     } catch (error) { process.send!({ id, error: String(error) }) }
@@ -87,6 +93,9 @@ async function bounded<T>(p: Promise<T>, ms: number) {
 const observe = String.raw`
   window.visitURL=location.href
   window.feed=[]; window.hellos=0; window.starts=[]; window.notices=[]
+  window.activity=()=>({focused:document.hasFocus(),hidden:document.hidden,
+    modal:!!document.querySelector('dialog[open],[aria-modal="true"]'),
+    reduced:matchMedia("(prefers-reduced-motion: reduce)").matches})
   window.WebSocket=class extends WebSocket {
     send(data){
       super.send(data)
@@ -106,7 +115,7 @@ const observe = String.raw`
             delivered:(m.docs.quest||[]).filter(q=>q.state==="delivered").map(q=>q.id)})
         }
         if(["quest","task","project"].includes(m.kind))
-          feed.push({kind:m.kind,id:m.doc?.id||m.id||m.gone,created:!!m.created,state:m.doc?.state||m.set?.state,ended:m.doc?.ended??m.set?.ended,gone:!!m.gone,at:performance.now()})
+          feed.push({kind:m.kind,id:m.doc?.id||m.id||m.gone,created:!!m.created,state:m.doc?.state||m.set?.state,ended:m.doc?.ended??m.set?.ended,gone:!!m.gone,at:performance.now(),...activity()})
       })
     }
   }
@@ -258,7 +267,7 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
     const { offset, ready } = await page.eval<{ offset: number; ready: boolean }>(`(() => {
       if (!(${destination}) || document.hidden!==${hidden} || !document.hasFocus()) throw Error("Lost destination before write")
       window.beforeWrite={path:location.pathname,quest:findVisible(".gq-page")?.dataset.quest,
-        state:findVisible(".gq-page")?.dataset.state,focused:document.hasFocus(),hidden:document.hidden,
+        state:findVisible(".gq-page")?.dataset.state,...activity(),
         ready:__ichorEffects.stageReady,at:performance.now()}
       return {offset:feed.length,ready:beforeWrite.ready}
     })()`)
@@ -280,7 +289,9 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
   const contact = (id: string, scene = impacts.delivery!) => wait(`scenes().some(e=>e.dataset.questId==="${id}" &&
     e.dataset.name==="${scene.moment}" && e.dataset.impact==="${scene.index}" &&
     Number(e.dataset.progress)>=${scene.contact} && box(e.querySelector("canvas.impact-overlay")) &&
-    ("${scene.index}"!=="3" || reviewInk("${id}")>40))`)
+    ("${scene.index}"!=="3" || reviewInk("${id}")>40) &&
+    ("${scene.index}"!=="4" || (!document.hidden && document.hasFocus() &&
+      inkOn(findVisible('.gchat-qrow[data-quest="${id}"][data-state="working"]'),e.querySelector("canvas.impact-overlay"))>40)))`)
     .catch(() => check(false, "no visible Impact " + scene.index + " contact for " + id))
   async function capture(name: string, x: Write, label: string, offscreen = false) {
     log.step = width + "-" + name
@@ -295,13 +306,15 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
       await wait(`!!findVisible('${meter}')`)
     }
     const boardReview = name === "board-review"
+    const working = mode !== "before" && name === "working"
+    if (working) await wait(`!!findVisible('.gq-page[data-quest="${x.id}"][data-state="planning"]') && !activity().modal`)
     const pre = await frame(x.id, boardReview)
     const before = await shot("before")
     const id = await send(x)
     const baseline = mode === "before" && name !== "delivery"
     if (baseline) await wait(`!!notice("${id}") && (overlays().length || scenes().length)`, 700).catch(() => {})
     else if (scene) await contact(id, scene)
-    else await wait(`!!notice("${id}") && overlays().some(e=>box(e))`)
+    else if (!working) await wait(`!!notice("${id}") && overlays().some(e=>box(e))`)
       .catch(() => check(false, "no visible named reaction for " + id))
     const early = x.create ? await frame(id) : undefined
     // A counter PNG round trip or a fixed delay can outlast a compact
@@ -311,6 +324,10 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
       const target=${offscreen}?notice("${id}"):card("${id}")
       const kind=target?.dataset.reaction
       if (!kind || (${name === "waiting"} && (!target.matches(".gq-page") || kind!=="waiting"))) return
+      if (${working} && (!target.matches(".gq-page") || kind!=="status" ||
+          target.dataset.state!=="working" || target.dataset.reactionStill ||
+          !document.hasFocus() || document.hidden || activity().modal || activity().reduced ||
+          !box(notice("${id}")?.querySelector("[data-effect-state]")))) return
       const canvas=overlays().find(e=>e.dataset.reactionKind===kind && !!e.dataset.reactionNotice===${offscreen} &&
         (!e.dataset.questId || e.dataset.questId==="${id}"))
       const ink=inkOn(target,canvas)
@@ -320,11 +337,14 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
         const progress=inkOn(target.querySelector(".gb-row-bar"),canvas)
         return sigil>12 && progress>2 && {...snapshot("${id}",false),arrivalInk:{sigil,progress}}
       }
-      return {...snapshot("${id}",false),reactionInk:ink}
+      return {...snapshot("${id}",false),${working ? "workingInk" : name === "waiting" ? "waitingInk" : "reactionInk"}:ink}
     })()`, { timeout: 6500, interval: 35, label: log.step + " painted reaction on " + (offscreen ? "notice" : "card") })
       .catch(error => { check(false, String(error)); return frame(id) })
     const during = await shot("during")
     if (name === "chat-return") {
+      check(await page.eval(`feed.some((m,i)=>m.kind==="quest" && m.id==="${id}" && m.state==="working" &&
+        feed[i+1]?.kind==="task" && feed[i+1].id==="part1" && feed[i+1].state==="running")`),
+        "expected the task restart immediately after the Angel return")
       check(await page.eval('document.activeElement===editor && editor.value==="Keep this draft" && editor.selectionStart===5 && editor.selectionEnd===9'), "lost chat draft, focus or selection")
       await page.cdp("Input.insertText", { text: "my" })
     }
@@ -336,6 +356,12 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
     const counterPixels = x.create ? transient.count : undefined
     const end = await frame(id, boardReview)
     const trace = await page.eval(`({beforeWrite,feed,starts,notices,played:stats().played})`)
+    if (working) {
+      check(await page.eval(`beforeWrite.state==="planning" && !beforeWrite.modal && !beforeWrite.reduced &&
+        feed.some(m=>m.kind==="quest" && m.id==="${id}" && m.state==="working" &&
+          m.focused && !m.hidden && !m.modal && !m.reduced)`), "expected active Planning to Working socket transition")
+      console.log(log.step, JSON.stringify(trace))
+    }
 
     check(hit.readable && (!label || hit.label === label), "missing readable " + label + " state, saw " + hit.label)
     const target = offscreen ? "notice" : "card"
@@ -350,6 +376,10 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
       const kind = expected[name]
       if (kind) check(hit.reaction === kind || (kind === "blocking" && hit.reaction === "blocked"), "expected " + kind + ", got " + hit.reaction)
       check(await page.eval('starts.filter(s=>s.kind || s.impact!==undefined).length===1'), "missing or duplicate contextual artwork")
+    }
+    if (name === "chat-return") {
+      check(await page.eval(`starts.length===1 && starts[0].quest==="${id}" && starts[0].name==="back" && starts[0].impact==="4"`),
+        "expected exactly one Angel return on the restarted quest")
     }
     if (scene) check(hit.scenes.some(s=>s.quest===id && s.name===scene.moment && s.impact===scene.index),
       "expected Impact " + scene.index + " on " + id)
@@ -400,10 +430,14 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
   await board()
   await capture("board-review", change({ state: "judging" }), "Angel review")
   await chat()
+  await wait(`card("${id}")?.dataset.state==="judging"`)
   await page.eval('window.editor=findVisible(".gchat .write textarea"); editor.focus(); editor.select()')
   await page.cdp("Input.insertText", { text: "Keep this draft" })
   await page.eval("editor.setSelectionRange(5,9)")
-  await capture("chat-return", change({ state: "working" }), "Sable is fixing #42")
+  await capture("chat-return", {
+    ...task(1, "running"),
+    quest: { state: "working", findings: [{ n: 1, weight: "must", rounds: [1], open: true, text: "Keep the offline draft" }] },
+  }, "Sable is fixing #42")
   check(await page.eval('document.activeElement===editor && editor.value==="Keep my draft" && editor.selectionStart===7 && editor.selectionEnd===7'), "typing after return")
   await detail()
   await capture("waiting", change({ behind: [2] }), "Waiting")
@@ -451,13 +485,19 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
   await wait("__ichorEffects.stageReady", 15000)
   await shot("before")
   const fast = await send({ id: "", create: "rapid" })
-  await wait("starts.length>0", 3000).catch(() => check(false, "rapid post did not start"))
-  await Bun.sleep(250)
+  const arrival = await page.waitFor<Frame>(`(() => {
+    const row=boardRow("${fast}")
+    const canvas=overlays().find(e=>e.dataset.questId==="${fast}" && e.dataset.reactionKind==="arrival" && !e.dataset.reactionNotice)
+    if (row?.dataset.reaction!=="arrival" || document.hidden || !document.hasFocus()) return
+    const ink=inkOn(row,canvas)
+    return ink>20 && {...snapshot("${fast}",false),arrivalInk:ink}
+  })()`, { timeout: 3000, interval: 35, label: log.step + " painted arrival" })
+    .catch(error => { check(false, String(error)); return frame(fast) })
   await shot("during")
   await quiet()
   check(await page.eval(`feed.filter(m=>m.id==="${fast}").map(m=>m.state).slice(0,2).join()==="posted,planning" &&
     starts.filter(s=>s.kind==="arrival").length===1 && feed.filter(m=>m.created).length===1`), "immediate claim lost or duplicated arrival")
-  record(await page.eval<object>("({starts,notices,feed})"))
+  record({ arrival, ...await page.eval<object>("({beforeWrite,starts,notices,feed})") })
   log.step = width + "-delivery"
   await send({ id: fast, quest: { state: "going" } })
   await open("/harbor/43", `.gq-page[data-quest="${fast}"][data-state="going"]`)
@@ -543,25 +583,33 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
       constructor(...args){super(...args);window.deviceAudio=this}
     }`)
     await page.eval(`setting("${strength}",${sound},${anyway})`)
+    await wait(`document.documentElement.dataset.effects==="${strength}" &&
+      activity().reduced===${reduce} && (document.documentElement.dataset.motion==="anyway")===${anyway}`)
+    // Measure enabled preferences independently of the stage download, as for Working.
+    if (strength !== "none") await wait("__ichorEffects.stageReady", 15000)
     if (sound) {
-      await wait('document.documentElement.dataset.motion==="anyway" && matchMedia("(prefers-reduced-motion: reduce)").matches')
       await foreground()
       await page.press("ArrowLeft")
       await wait("stats().audio.created")
       await page.eval("void deviceAudio.resume()")
       await wait('stats().audio.state==="running"')
-      await wait("__ichorEffects.stageReady", 15000)
       await page.eval("__ichorEffects.resetStats()")
     }
     const state = strength === "none" || strength === "wild" || anyway ? "judging" : "working"
     await send({ id: posted, quest: { state } })
     previous = state
     if (strength === "none") await Bun.sleep(400)
-    else {
-      await wait(`notice("${posted}") && (overlays().length || scenes().length)`, 3000).catch(() => check(false, "enabled effect did not start"))
-      await Bun.sleep(160)
-    }
-    const hit = await frame(posted)
+    // Capture the readable state and its artwork in one poll before the still frame expires.
+    const hit = strength === "none" ? await frame(posted) : await page.waitFor<Frame>(`(() => {
+      const target=card("${posted}")
+      if (target?.dataset.state!=="${state}" || !document.hasFocus() || document.hidden) return
+      const canvas=overlays().find(e=>e.dataset.questId==="${posted}" && !e.dataset.reactionNotice)
+        ?? scenes().find(e=>e.dataset.questId==="${posted}")?.querySelector("canvas")
+      if (!box(notice("${posted}")?.querySelector("[data-effect-state]"))) return
+      const ink=inkOn(target,canvas)
+      return ink>20 && {...snapshot("${posted}",false),reactionInk:ink}
+    })()`, { timeout: 3000, interval: 35, label: log.step + " painted preference effect" })
+      .catch(error => { check(false, String(error)); return frame(posted) })
     if (strength === "none") check(await page.eval("!starts.length && !notices.length"), "None rendered effects")
     else {
       check(hit.readable && (hit.reaction || hit.scenes.length), "missing enabled effect")

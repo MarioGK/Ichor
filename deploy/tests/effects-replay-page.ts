@@ -62,6 +62,7 @@ const instrument = (firstRow: string) => `
   addEventListener("blur", gate)
   document.addEventListener("visibilitychange", gate)
   const mountedAt = new WeakMap()
+  const nextFrame = new WeakSet()
   // Timestamp the actual mount. Mutation observers run later, potentially
   // after layout and caption work that compresses the observed interval.
   const append = Element.prototype.append
@@ -72,6 +73,7 @@ const instrument = (firstRow: string) => `
       if (!(node instanceof Element) || !node.matches(".effect-scene, #effect, .quest-reaction-overlay")) continue
       const at = performance.now()
       mountedAt.set(node, at)
+      requestAnimationFrame(() => nextFrame.add(node))
       // Scrolling to the next row may move the current effect to its own
       // notice. Record that handoff separately from new replay launches.
       const previous = starts.at(-1)
@@ -98,7 +100,7 @@ const instrument = (firstRow: string) => `
         frame.left >= bounds.left - 1 && frame.top >= bounds.top - 1 &&
         frame.right <= bounds.right + 1 && frame.bottom <= bounds.bottom + 1
       const draw = { id: box.dataset.name + "/" + box.dataset.questId, name: box.dataset.name || "",
-        questId: box.dataset.questId || "", at, mountedAt: mountedAt.get(box),
+        questId: box.dataset.questId || "", at, mountedAt: mountedAt.get(box), immediate: !nextFrame.has(box),
         eligible: eligible(), still: !!box.dataset.still, notice, insideNotice,
         words: reaction ? document.querySelector('[data-reaction-still][data-quest="' + box.dataset.questId + '"]')?.innerText
           : box.querySelector('[role=status]')?.textContent }
@@ -117,15 +119,17 @@ const instrument = (firstRow: string) => `
   }
   const clear = CanvasRenderingContext2D.prototype.clearRect
   CanvasRenderingContext2D.prototype.clearRect = function(...args) {
-    if (!drawn.has(this.canvas) && !this.canvas.matches(".quest-reaction-overlay")) firstDraw(this.canvas, false)
+    if (!drawn.has(this.canvas) && !this.canvas.matches(".quest-reaction-overlay,.impact-overlay")) firstDraw(this.canvas, false)
     return clear.apply(this, args)
   }
-  // A reaction can clear its canvas without drawing a single visible pixel.
+  // Both kinds of card effects can clear a canvas without drawing any pixels.
   const fill = CanvasRenderingContext2D.prototype.fillRect
   CanvasRenderingContext2D.prototype.fillRect = function(...args) {
     const result = fill.apply(this, args)
-    if (!drawn.has(this.canvas) && this.globalAlpha > 0 && args[2] && args[3] &&
-        this.canvas.matches(".quest-reaction-overlay")) firstDraw(this.canvas, true)
+    if (!drawn.has(this.canvas) && this.globalAlpha > 0 && args[2] && args[3]) {
+      if (this.canvas.matches(".quest-reaction-overlay")) firstDraw(this.canvas, true)
+      else if (this.canvas.matches(".impact-overlay")) firstDraw(this.canvas, false)
+    }
     return result
   }
   function recordCard(node) {
@@ -167,7 +171,7 @@ const instrument = (firstRow: string) => `
   }).observe(document, {childList:true, subtree:true, characterData:true, attributeFilter:["data-quest"]})
 `
 
-type Start = { id: string; name: string; questId: string; at: number; mountedAt?: number; eligible: boolean; still: boolean; notice: boolean; insideNotice: boolean; words?: string }
+type Start = { id: string; name: string; questId: string; at: number; mountedAt?: number; immediate: boolean; eligible: boolean; still: boolean; notice: boolean; insideNotice: boolean; words?: string }
 type CaptionLog = { questId: string; moment: string; label: string; text: string; at: number }
 type AnnouncementLog = { text: string; at: number; source: string }
 type EditorState = {
@@ -361,7 +365,8 @@ async function run(page: Page, width: number, chat: boolean) {
       await showBoardQuest(1)
     }
     await quiet(0)
-    await snap("away")
+    // A hidden native tab has no rendered frame for Chrome to capture.
+    if (!await page.eval("document.visibilityState === 'hidden'")) await snap("away")
 
     // Return: q1 starts first (only ONE result for q1 despite 5 transitions)
     await resume(tab, 1)
@@ -458,10 +463,15 @@ async function run(page: Page, width: number, chat: boolean) {
       assert.equal(q3Starts.length, 1, `${label} expected 1 scene for q3`)
       assert.equal(q3Starts[0]?.name, "delivered")
       assert.deepEqual(starts.map(s => s.id), ["back/q1", "delivered/q2", "delivered/q3", "back/q4", "stuck/q5", "judge/q1", "judge/q4"])
-      assert.deepEqual(captions.slice(0, 2).map(c => [c.questId, c.label]), [["q1", "Working"], ["q2", "Delivered"]])
-      for (const c of captions.slice(0, 2)) {
+      for (const s of starts.slice(0, 6)) assert.ok(s.immediate, label + " replay waited for a refresh: " + s.id)
+      // Chat has a numbered headline. Its accessible announcement keeps the full state.
+      const states = ["Working", "Delivered"]
+      assert.deepEqual(captions.slice(0, 2).map(c => [c.questId, c.label]), chat
+        ? [["q1", "Sable is fixing #1"], ["q2", "#2 delivered"]]
+        : [["q1", "Working"], ["q2", "Delivered"]])
+      for (const [index, c] of captions.slice(0, 2).entries()) {
         const text = chat ? announcements.find(a => a.source === "chat-log" &&
-          a.text.startsWith(c.label + ": ") && a.text.includes("#" + c.questId.slice(1)))?.text : c.text
+          a.text.startsWith(states[index] + ": ") && a.text.includes("#" + c.questId.slice(1)))?.text : c.text
         assert.ok(text, label + " missing announcement " + c.questId)
         assert.equal(announcements.filter(a => a.text === text).length, 1, label + " duplicate announcement " + text)
       }

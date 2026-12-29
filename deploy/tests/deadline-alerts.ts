@@ -138,10 +138,37 @@ function privacy() {
   }
   console.log("Unauthorized initial and live views checked", readers.length)
 }
-function unchanged() {
+type QueuedWatch = { device: string; tag: string; payload: string; kind: string; due: number; tries: number }
+function assertQueuedDeadline(episode: number, deadlineAt: number) {
+  assert.deepEqual(app.ts.privateRows("push_told"), [], "push_told")
+  const queue = app.ts.privateRows<QueuedWatch>("push_queue")
+  const enabled = devices.find(d => JSON.parse(d.prefs).live)!
+  const disabled = devices.find(d => !JSON.parse(d.prefs).live)!
+  assert.equal(queue.length, 1, "push_queue")
+  const row = queue[0]!
+  assert.equal(row.device, enabled.id)
+  assert.notEqual(row.device, disabled.id)
+  assert.equal(row.kind, "watch")
+  assert.equal(row.tries, 0)
+  assert.match(row.tag, /^watch-[0-9a-f]{24}$/)
+  assert.ok(row.due > Date.now() && row.due - Date.now() <= 3 * 3_600_000, "quiet hours defer the deadline watch push")
+  assert.equal(new Date(row.due).getUTCMinutes(), 0)
+  assert.deepEqual(JSON.parse(row.payload), {
+    user: "owner", project: target.project, quest: target.id,
+    generation: JSON.stringify(["deadline", "owner", target.id, 1]),
+    what: "deadline", deadlineAt, episode,
+  })
+  assert.doesNotMatch(row.payload, /Release|Prepare|America\/Sao_Paulo/)
+  console.log("Deadline watch push queued once for the enabled quiet-hours device, episode", episode)
+}
+function unchanged(queued?: { episode: number; deadlineAt: number }) {
   assert.deepEqual(app.ts.privateRows("planning"), [draft])
   assert.deepEqual(app.ts.privateRows("push_devices").sort((a, b) => String(a.id).localeCompare(String(b.id))), devices)
-  for (const ns of ["push_queue", "push_told"]) assert.deepEqual(app.ts.privateRows(ns), [], ns)
+  if (queued) assertQueuedDeadline(queued.episode, queued.deadlineAt)
+  else {
+    assert.deepEqual(app.ts.privateRows("push_queue"), [], "push_queue")
+    assert.deepEqual(app.ts.privateRows("push_told"), [], "push_told")
+  }
   assert.deepEqual(app.ts.get("quest", other.id), other)
   assert.deepEqual(app.ts.get("task", task(target).id), task(target))
   const q = stored()
@@ -227,7 +254,7 @@ try {
   await connect("member")
   await forecast("restart", late)
   assert.deepEqual(count("restart", 1), [first])
-  unchanged()
+  unchanged({ episode: 1, deadlineAt: deadline.at })
   app.ts.seed("quest", { ...slow, state: "paused", before: "working" })
   await forecast("unavailable", e => !e.known)
   await phase("unknown keeps episode", true, false)

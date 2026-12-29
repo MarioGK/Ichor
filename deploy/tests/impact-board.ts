@@ -31,7 +31,9 @@ class FakeEl {
   tagName: string
   dataset: Record<string, string> = {}
   style: Record<string, string> = {}
-  textContent = ""
+  firstChild = { nodeValue: "" }
+  get textContent() { return this.firstChild.nodeValue }
+  set textContent(value: string) { this.firstChild = { nodeValue: value } }
   isConnected = true
   outerHTML = ""
   private attrs = new Map<string, string>()
@@ -313,15 +315,22 @@ assert.equal(isBoxVisible({ x: 500, y: 10, w: 50, h: 20, r: 550, b: 30, cx: 525,
   const scene = boardImpact(goodDetail, asEl(root))
   assert.ok(scene, "valid Scene 0 should be built")
   assert.equal(scene.index, 0)
+  assert.equal(row.style.translate ?? "", "", "building a sound-only scene leaves the board untouched")
 
   const { ctx, texts } = makeMockCtx()
+  const progressText = pct.firstChild
   scene.draw({ ctx, t: 0.435, big: true, wild: true, clip })
   assert.equal(pct.textContent, "50%", "percentage counts up from real old to new value")
+  assert.equal(pct.firstChild, progressText, "the percentage keeps its live text node")
   scene.draw({ ctx, t: 0.56, big: true, wild: true, clip })
   assert.ok(texts.includes("3/5 tasks done"), "ribbon shows real done/total tally")
   scene.cleanup()
   assert.equal(pct.textContent, "60%", "cleanup restores original percentage text")
   assert.equal(row.style.translate ?? "", "", "cleanup restores inline translate")
+  scene.draw({ ctx, t: 0.435, big: true, wild: true, clip })
+  progressText.nodeValue = "80%"
+  scene.cleanup()
+  assert.equal(pct.textContent, "80%", "cleanup preserves a newer live update")
 }
 
 // 4. Scene 1: strict release gating and non-mutating control targeting.

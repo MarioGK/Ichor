@@ -50,7 +50,8 @@ mock.module("../../src/web/live.ts", () => ({
   liveSnapshot: forbidden, questHeard: forbidden, projectHeard: forbidden, leaderHeard: forbidden, onLive: () => () => {},
 }))
 mock.module("../../src/web/where.ts", () => ({ where: () => "settings/effects" }))
-mock.module("../../src/web/effects/caption-queue.ts", () => ({ captionMoment() { notices++; return true } }))
+const { chatSceneAllowed } = await import("../../src/web/effects/caption-queue.ts")
+mock.module("../../src/web/effects/caption-queue.ts", () => ({ chatSceneAllowed, captionMoment() { notices++; return true } }))
 mock.module("../../src/web/effects/inbox-moment.ts", () => ({
   clearInboxMoments: forbidden, showInboxMoment: forbidden, illustrateInbox: forbidden,
 }))

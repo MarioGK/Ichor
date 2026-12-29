@@ -138,11 +138,12 @@ async function journey(page: BrowserPage, app: IchorServer, width: number) {
     editor.selectionStart === 5 && editor.selectionEnd === 9 && picker.value === "p0"`
   const incoming = quest(6, "p0", true)
   app.ts.seed("quest", incoming)
-  // The background count sees the new item while an answer is active; the page keeps its
-  // snapshot until the editor lets go, so its node, focus, selection and filters stay.
+  // Live counts update across the title, nav badges, picker and filter tabs while typing;
+  // held card rows keep incoming items out until the editor lets go, so its node, focus,
+  // selection and filter choice stay steady.
   await wait('document.title === "(6) Ichor"', "live count 6 behind the active editor")
-  await badge(5, true)
-  await items([1], mixed, 1)
+  await badge(6, true)
+  await items([1], [3, 2, 1], 1)
   await wait(steady, "live insertion preserves editor, focus and selection")
   await choose("p1")
   await items([3], mixed, 1)
@@ -156,9 +157,11 @@ async function journey(page: BrowserPage, app: IchorServer, width: number) {
   app.ts.seed("quest", { ...incoming, questions: incoming.questions!.map(q => ({
     ...q, state: "answered", answer: "Done", by: "owner", ended: Date.now(),
   })) })
+  // Hold positions, never authority: a remotely settled sibling leaves the list immediately
+  // while counts update live and the active editor keeps its node, focus and selection.
   await wait('document.title === "(5) Ichor"', "live resolution behind the active editor")
-  await badge(6, true)
-  await items([1, 6], [3, 2, 1], 1)
+  await badge(5, true)
+  await items([1], mixed, 1)
   await wait(steady, "live resolution preserves editor, focus and selection")
   await choose("p1")
   await items([3], mixed, 1)

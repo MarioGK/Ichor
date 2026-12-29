@@ -57,6 +57,7 @@ import {
   formatSince,
   useClock,
   useCountUp,
+  useElapsedClock,
   useSlowClock,
   type EtaWithMid,
 } from "./kit/clock.tsx"
@@ -160,6 +161,7 @@ export {
   toneToSigilState,
   useClock,
   useCountUp,
+  useElapsedClock,
   useKeys,
   useSlowClock,
   useThemeMode,

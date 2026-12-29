@@ -3,11 +3,16 @@
  * and reports whether it occupies more than two distinct rendered lines.
  * Unmeasured God replies (including SSR) default to ineligible so full text
  * renders without a premature toggle.
+ *
+ * Uses a single shared ResizeObserver, a single document.fonts listener, a single
+ * shared RAF read-then-write batch, and a safe fast-path height check to keep
+ * large conversations fast without changing fold eligibility.
  */
 import { useLayoutEffect, useRef, useState } from "react"
 
 const MAX_SHORT_LINES = 2
 const REPLACED_TAGS = new Set(["IMG", "VIDEO", "CANVAS", "IFRAME", "SVG", "HR"])
+const REPLACED_SELECTOR = "img, video, canvas, iframe, svg, hr"
 
 type LineBand = { top: number; bottom: number }
 
@@ -25,6 +30,16 @@ function addBand(bands: LineBand[], top: number, bottom: number) {
   bands.push({ top, bottom })
 }
 
+function isPlainParagraphStack(root: HTMLElement): boolean {
+  const count = root.childElementCount
+  if (count === 0) return true
+  for (let i = 0; i < count; i++) {
+    const child = root.children[i]!
+    if (child.tagName !== "P") return false
+  }
+  return true
+}
+
 function exceedsLineLimit(root: HTMLElement, maxLines = MAX_SHORT_LINES): boolean {
   const doc = root.ownerDocument
   if (!doc || typeof doc.createTreeWalker !== "function" || typeof doc.createRange !== "function") {
@@ -35,6 +50,17 @@ function exceedsLineLimit(root: HTMLElement, maxLines = MAX_SHORT_LINES): boolea
   const fontSize = style ? parseFloat(style.fontSize) || 14 : 14
   const rawLineHeight = style ? parseFloat(style.lineHeight) : NaN
   const lineHeight = Number.isFinite(rawLineHeight) && rawLineHeight > 0 ? rawLineHeight : fontSize * 1.48
+
+  // Fast path: check overall rendered height only when the full text is visible (not folded/hidden).
+  const hasReplaced = typeof root.querySelector === "function" && root.querySelector(REPLACED_SELECTOR) !== null
+  if (!hasReplaced && !root.hasAttribute("aria-hidden")) {
+    const rootRect = root.getBoundingClientRect()
+    if (rootRect.height <= 0.5) return false
+    if (rootRect.height <= lineHeight * 1.65) return false
+    if (rootRect.height > lineHeight * (maxLines + 0.85) && isPlainParagraphStack(root)) {
+      return true
+    }
+  }
 
   const rects: LineBand[] = []
   const range = doc.createRange()
@@ -74,6 +100,72 @@ function exceedsLineLimit(root: HTMLElement, maxLines = MAX_SHORT_LINES): boolea
   return false
 }
 
+// --- Shared ResizeObserver, font listener, and single-RAF read-then-write queue ---
+
+type FoldEntry = {
+  wrapEl: HTMLDivElement
+  textEl: HTMLDivElement
+  lastWidth: number
+  read: () => boolean | undefined
+  apply: (eligible: boolean) => void
+}
+
+const byWrap = new Map<Element, FoldEntry>()
+const pendingBatch = new Set<FoldEntry>()
+let batchRaf: number | undefined
+let sharedRo: ResizeObserver | undefined
+let fontsListening = false
+let fontsReadyFired = false
+
+function flushBatch() {
+  batchRaf = undefined
+  if (!pendingBatch.size) return
+  const entries = [...pendingBatch]
+  pendingBatch.clear()
+  // Read phase: measure all dirty messages in one layout pass before any React setState.
+  const results: Array<{ entry: FoldEntry; eligible: boolean }> = []
+  for (const entry of entries) {
+    const next = entry.read()
+    if (next !== undefined) results.push({ entry, eligible: next })
+  }
+  // Write phase: apply all state updates together.
+  for (const { entry, eligible } of results) entry.apply(eligible)
+}
+
+function scheduleEntry(entry: FoldEntry) {
+  pendingBatch.add(entry)
+  if (batchRaf === undefined && typeof requestAnimationFrame === "function") {
+    batchRaf = requestAnimationFrame(flushBatch)
+  }
+}
+
+function scheduleAll() {
+  for (const entry of byWrap.values()) scheduleEntry(entry)
+}
+
+function ensureSharedObservers(doc: Document) {
+  if (!sharedRo && typeof ResizeObserver !== "undefined") {
+    sharedRo = new ResizeObserver(entries => {
+      for (const roEntry of entries) {
+        const fold = byWrap.get(roEntry.target)
+        if (!fold) continue
+        const width = roEntry.contentRect?.width ?? fold.wrapEl.getBoundingClientRect().width
+        if (Math.abs(width - fold.lastWidth) > 0.5) scheduleEntry(fold)
+      }
+    })
+  }
+  if (!fontsListening && doc.fonts) {
+    fontsListening = true
+    doc.fonts.addEventListener?.("loadingdone", scheduleAll)
+    if (!fontsReadyFired) {
+      void doc.fonts.ready?.then(() => {
+        fontsReadyFired = true
+        scheduleAll()
+      })
+    }
+  }
+}
+
 export function useReplyFold({
   enabled,
   key,
@@ -97,58 +189,49 @@ export function useReplyFold({
     if (!wrapEl || !textEl) return
 
     let alive = true
-    let rafId: number | undefined
-    let lastWidth = -1
 
-    const measure = () => {
-      if (!alive) return
-      const width = wrapEl.getBoundingClientRect().width
-      if (width <= 0.5) return
-      lastWidth = width
-      const next = exceedsLineLimit(textEl, MAX_SHORT_LINES)
-      setMeasured(prev => (prev.key === key && prev.eligible === next ? prev : { key, eligible: next }))
+    const entry: FoldEntry = {
+      wrapEl,
+      textEl,
+      lastWidth: -1,
+      read() {
+        if (!alive) return undefined
+        const width = wrapEl.getBoundingClientRect().width
+        if (width <= 0.5) return undefined
+        entry.lastWidth = width
+        return exceedsLineLimit(textEl, MAX_SHORT_LINES)
+      },
+      apply(next) {
+        if (!alive) return
+        setMeasured(prev => (prev.key === key && prev.eligible === next ? prev : { key, eligible: next }))
+      },
     }
 
-    const schedule = () => {
-      if (!alive || rafId !== undefined) return
-      rafId = requestAnimationFrame(() => {
-        rafId = undefined
-        measure()
-      })
-    }
+    const initial = entry.read()
+    if (initial !== undefined) entry.apply(initial)
 
-    measure()
+    const doc = textEl.ownerDocument
+    if (doc) ensureSharedObservers(doc)
+    byWrap.set(wrapEl, entry)
+    sharedRo?.observe(wrapEl)
 
-    let ro: ResizeObserver | undefined
-    if (typeof ResizeObserver !== "undefined") {
-      ro = new ResizeObserver(entries => {
-        const entry = entries[0]
-        const width = entry?.contentRect?.width ?? wrapEl.getBoundingClientRect().width
-        if (Math.abs(width - lastWidth) > 0.5) schedule()
-      })
-      ro.observe(wrapEl)
-    }
+    const onSchedule = () => { if (alive) scheduleEntry(entry) }
 
     let mo: MutationObserver | undefined
     if (typeof MutationObserver !== "undefined") {
-      mo = new MutationObserver(schedule)
+      mo = new MutationObserver(onSchedule)
       mo.observe(textEl, { childList: true, subtree: true, characterData: true })
     }
 
-    textEl.addEventListener("load", schedule, true)
-    const fonts = textEl.ownerDocument?.fonts
-    fonts?.addEventListener?.("loadingdone", schedule)
-    void fonts?.ready?.then(() => {
-      if (alive) schedule()
-    })
+    textEl.addEventListener("load", onSchedule, true)
 
     return () => {
       alive = false
-      if (rafId !== undefined) cancelAnimationFrame(rafId)
-      ro?.disconnect()
+      pendingBatch.delete(entry)
+      byWrap.delete(wrapEl)
+      sharedRo?.unobserve(wrapEl)
       mo?.disconnect()
-      textEl.removeEventListener("load", schedule, true)
-      fonts?.removeEventListener?.("loadingdone", schedule)
+      textEl.removeEventListener("load", onSchedule, true)
     }
   }, [enabled, key, text])
 

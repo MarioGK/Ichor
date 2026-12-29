@@ -53,13 +53,26 @@ export const money = (n?: number) => n === undefined ? "unknown" : `$${n.toFixed
 export const size = (n: number) => n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`
 export const safeLink = (url?: string) => url && /^https?:\/\//i.test(url) ? url : undefined
 
-// One clock for every running time on the page.
+// One clock for every running time on the page; pauses while hidden so background tabs do zero work.
 let tick = Date.now(), timer: ReturnType<typeof setInterval> | undefined
 const ticking = new Set<() => void>()
+const startNowTimer = () => {
+  if (timer !== undefined || (typeof document !== "undefined" && document.hidden)) return
+  timer = setInterval(() => { tick = Date.now(); for (const g of ticking) g() }, 1000)
+}
+const stopNowTimer = () => {
+  if (timer !== undefined) { clearInterval(timer); timer = undefined }
+}
+if (typeof document !== "undefined") {
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) stopNowTimer()
+    else if (ticking.size) { tick = Date.now(); for (const g of ticking) g(); startNowTimer() }
+  })
+}
 const watch = (f: () => void) => {
   ticking.add(f)
-  timer ??= setInterval(() => { tick = Date.now(); for (const g of ticking) g() }, 1000)
-  return () => { ticking.delete(f); if (!ticking.size) { clearInterval(timer); timer = undefined } }
+  startNowTimer()
+  return () => { ticking.delete(f); if (!ticking.size) stopNowTimer() }
 }
 export const useNow = () => useSyncExternalStore(watch, () => tick, () => tick)
 

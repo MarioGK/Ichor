@@ -19,8 +19,11 @@ import { angel } from "./sigil/world.ts"
 import { LEVEL_TIERS } from "./sigil/levels.ts"
 import { RELIC_SHOWCASE } from "./sigil/relics.ts"
 import { injectStyleOnce } from "../style-once.ts"
+import chatCss from "./chat.css" with { type: "text" }
 import effectsPageCss from "./effects-page.css" with { type: "text" }
 
+// Thinking uses the actual chat dots even when Effects opens before the first chat.
+injectStyleOnce("chat", chatCss)
 injectStyleOnce("effects-page", effectsPageCss)
 
 const WHY: Record<Missed, string> = {

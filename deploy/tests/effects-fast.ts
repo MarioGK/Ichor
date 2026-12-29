@@ -354,51 +354,72 @@ async function runBatch(
       let nextReturn = 34
       let nextProgress = 15
       let nextDelivery = 19
+      // An ordinary delivery paints a local reaction. A confirmed release or
+      // progress impact owns the full stage. Measure the requested card only.
+      const painted = (name: string, n: number) => {
+        const id = `[data-name="${name}"][data-quest-id="q${n}"]`
+        return `document.querySelector('#effect${id} canvas, canvas.quest-reaction-overlay${id}:not([data-reaction-notice])')?.width`
+      }
+      const active = ".back-lights, .effect-scene, #effect, .quest-reaction-overlay"
+      const clear = `!document.querySelector("${active}")`
+      const settled = `!document.querySelector("${active}, .tap-answer")`
 
       const runReturnOnce = async (): Promise<RawSample> => {
-        await page.waitFor(`!document.querySelector(".back-lights, .effect-scene, #effect")`, { label: "clear before return" })
+        await page.waitFor(clear, { label: "clear before return" })
         const before = await page.eval<number>("window.__ichorEffects.met().moments.delivered?.seen ?? 0")
+        const returning = [nextReturn--, nextReturn--, nextReturn--]
         await away(true)
-        for (const q of [nextReturn--, nextReturn--, nextReturn--]) {
+        for (const q of returning) {
           live.change("quest", `q${q}`, { state: "delivered", ended: Date.now() })
         }
         await Bun.sleep(1500)
-        need(!await page.eval(`document.querySelector(".back-lights, .effect-scene, #effect")`), "Something plays while nobody looks.")
+        need(await page.eval(clear), "Something plays while nobody looks.")
         await page.eval(`document.querySelector('.gb-win-item')?.scrollIntoView({ block: "start" })`)
         await away(false)
         // The original revision used return lights for the same three hidden deliveries.
-        const first = await page.waitFor<string>(`document.querySelector('#effect[data-name="delivered"] canvas')?.width
+        const first = await page.waitFor<string>(`${painted("delivered", returning[0]!)}
           ? "replay" : ${mode === "compare"} && document.querySelectorAll(".back-light").length >= 2 && "lights"`, { label: "first replay" })
         // The board draws what is new once, with or without effects.
         await Bun.sleep(300)
         const sample = await captureWindow(page)
         if (first === "replay") await page.waitFor(`window.__ichorEffects.met().moments.delivered?.seen === ${before + 3}`, { label: "third replay" })
-        await page.waitFor(`!document.querySelector(".back-lights, .effect-scene, #effect")`, { label: "the end of replay" })
-        if (first === "replay") need(await page.eval(`window.__ichorEffects.met().moments.delivered.seen === ${before + 3}`), "Each missed delivery must play once.")
+        await page.waitFor(clear, { label: "the end of replay" })
+        if (first === "replay") {
+          need(await page.eval(`window.__ichorEffects.met().moments.delivered.seen === ${before + 3}`), "Each missed delivery must play once.")
+          const ids = await page.eval<string[]>(`window.__ichorEffects.status().played.slice(-3).map(p => p.questId)`)
+          need(ids.join() === returning.map(n => "q" + n).join(), "Wrong replay order: " + ids.join())
+        }
         return sample
       }
 
       const runProgressOnce = async (): Promise<RawSample> => {
-        await page.waitFor(`!document.querySelector("#effect")`, { label: "a free stage" })
+        await page.waitFor(clear, { label: "a free stage" })
         const q = nextProgress++
         await page.eval(`document.querySelector('.gb-row[data-quest="q${q}"]')?.scrollIntoView({ block: "center" })`)
         live.change("task", `t${q}-2`, { state: "done" })
-        await page.waitFor(`document.querySelector("#effect canvas")?.width`, { label: "the vein" })
+        await page.waitFor(painted("vein", q), { label: "the vein" })
+        const percent = `document.querySelector('.gb-row[data-quest="q${q}"] .gb-row-percent')`
+        await page.eval(`window.__percentNode = ${percent}.firstChild; true`)
         await Bun.sleep(300)
         const sample = await captureWindow(page)
-        await page.waitFor(`!document.querySelector("#effect")`, { label: "end of the vein" })
+        await page.waitFor(clear, { label: "end of the vein" })
+        need(await page.eval(`!!window.__percentNode && ${percent}.firstChild === window.__percentNode`),
+          "The count replaced the board's progress text node, so later live changes cannot update it.")
         return sample
       }
 
       const runDeliveryOnce = async (): Promise<RawSample> => {
-        await page.waitFor(`!document.querySelector("#effect")`, { label: "a free stage" })
+        await page.waitFor(clear, { label: "a free stage" })
         const q = nextDelivery++
         await page.eval(`document.querySelector('.gb-row[data-quest="q${q}"]')?.scrollIntoView({ block: "center" })`)
         live.change("quest", `q${q}`, { state: "delivered", ended: Date.now() })
-        await page.waitFor(`document.querySelector('#effect[data-name="delivered"]')`, { label: "going live" })
+        const tile = `document.querySelector('.gb-win-item[data-quest="q${q}"]')`
+        await page.waitFor(`!!${tile}`, { label: "delivery tile" })
+        await page.eval(`${tile}.scrollIntoView({ block: "nearest", behavior: "instant" })`)
+        await page.waitFor(painted("delivered", q), { label: "foreground delivery" })
         await Bun.sleep(300)
         const sample = await captureWindow(page)
-        await page.waitFor(`!document.querySelector("#effect")`, { label: "end of going live" })
+        await page.waitFor(clear, { label: "end of delivery" })
         return sample
       }
 
@@ -410,7 +431,7 @@ async function runBatch(
         })()`)
 
       const runInteractionOnce = async (): Promise<RawSample> => {
-        await page.waitFor(`!document.querySelector(".effect-scene, #effect, .back-lights, .tap-answer")`, { label: "clear before interaction" })
+        await page.waitFor(settled, { label: "clear before interaction" })
         await page.eval(`document.querySelector(".gb-head")?.scrollIntoView({ block: "start" })`)
         await Bun.sleep(100)
         const sample = await captureWindow(page, async () => {
@@ -452,7 +473,7 @@ async function runBatch(
       }
 
       // Over is over: no picture, no light, no answer is left behind.
-      await page.waitFor(`!document.querySelector(".effect-scene, #effect, .back-lights, .tap-answer")`, { label: "the end of it all" })
+      await page.waitFor(settled, { label: "the end of it all" })
       await page.eval(`window.__n = 0; { const r = window.requestAnimationFrame; window.requestAnimationFrame = f => { window.__n++; return r(f) } }`)
       await Bun.sleep(1500)
       const left = await page.eval<number>(`window.__n`)

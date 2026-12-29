@@ -20,9 +20,10 @@ export function confirmed(d: MomentDetail) {
 
 type Surface = "board" | "quest" | "chat"
 export type Destination = { surface: Surface; root: HTMLElement; pane: HTMLElement; card: HTMLElement; endpoint: Element }
+type Located = Destination & { clip: DOMRect }
 
 /** null means wait for the destination, undefined means keep the catalogue scene. */
-export function destination(d: MomentDetail): Destination | null | undefined {
+export function destination(d: MomentDetail): Located | null | undefined {
   if (!contextual(d) || !d.questId) return
   const delivery = d.name === "delivered" || d.name === "live"
   const q = questHeard(d.questId)
@@ -44,7 +45,7 @@ export function destination(d: MomentDetail): Destination | null | undefined {
 
   const cards = document.querySelectorAll<HTMLElement>(
     `[data-quest="${CSS.escape(d.questId)}"]:is(.gb-row,.gb-win-item,.gq-page,.gchat-qrow,.gchat-qcard)`)
-  let best: Destination | undefined, score = -1
+  let best: Located | undefined, score = -1
   for (const card of cards) {
     if (card.dataset.state !== q.state ||
       card.closest('[hidden],[inert],[aria-hidden=true],[data-hidden=true],[data-motion-caption],[data-effect-caption]')) continue
@@ -53,7 +54,10 @@ export function destination(d: MomentDetail): Destination | null | undefined {
     if (detail && route.view === "quest" && route.quest !== d.questId) continue
     const root = detail ? card : card.closest<HTMLElement>(board ? delivery ? ".gb-deck" : ".gb-root" : ".gchat")
     const pane = detail ? card.querySelector<HTMLElement>(".gq-scroll") : board ? card.closest<HTMLElement>(".gb-panel") : root
-    if (!root || !pane || !visibleBox(pane) || !visibleBox(card)) continue
+    if (!root || !pane) continue
+    // Measure the pane and its bottom controls once for this frame.
+    const clip = visibleBox(pane)?.visible
+    if (!clip || !visibleBox(card, clip.bottom)) continue
     let selector: string
     if (delivery) {
       if (!card.matches('.gb-win-item,.gq-page-live,.gchat-qrow[data-tier="live"]')) continue
@@ -71,12 +75,12 @@ export function destination(d: MomentDetail): Destination | null | undefined {
     for (const endpoint of card.querySelectorAll(selector)) {
       if (!pane.contains(endpoint) || endpoint.closest('[hidden],[inert],[data-hidden=true]')) continue
       if (release && endpoint.closest(':disabled,[aria-disabled=true],[aria-hidden=true]')) continue
-      const box = visibleBox(endpoint)
+      const box = visibleBox(endpoint, clip.bottom)
       if (!box) continue
       const priority = box.area + (route.view === surface ? 1e9 : 0)
       if (priority > score) {
         score = priority
-        best = { surface, root, pane, card, endpoint }
+        best = { surface, root, pane, card, endpoint, clip }
       }
     }
   }

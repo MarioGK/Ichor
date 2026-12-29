@@ -16,12 +16,12 @@ import { feel } from "../../effects/feel.ts"
 import { etaSeenRef } from "../../eta-seen.ts"
 import { useKeptText } from "../../kept-text.ts"
 import {
+  liveSnapshot,
   order,
-  useAllTasks,
   useLeader,
+  useLiveStore,
   useProject,
   useProjectArchived,
-  useQuests,
   useRole,
   useTasks,
 } from "../../live.ts"
@@ -513,6 +513,9 @@ export const QuestLineView = memo(function QuestLineView({
   )
 })
 
+const EMPTY_QUESTS: Quest[] = []
+const EMPTY_TASKS: Task[] = []
+
 /** Live-connected QuestLine wrapper matching old QuestCard ergonomics, using granular Zustand selectors. */
 export const QuestLine = memo(function QuestLine({
   q,
@@ -553,8 +556,11 @@ export const QuestLine = memo(function QuestLine({
   const tasks = useTasks(q.id)
   const hero = useLeader(q.hero)
   const projectFromStore = useProject(projectProp ? undefined : q.project)
-  const allQuests = useQuests()
-  const allTasks = useAllTasks()
+  // Avoid subscribing every QuestLine in Chat to global quest/task lists when the parent already passed usualMap & titleOf.
+  const needQuests = (!usualProp && owner) || !titleProp
+  const needTasks = !usualProp && owner
+  const allQuests = useLiveStore(s => (needQuests ? s.quest : EMPTY_QUESTS))
+  const allTasks = useLiveStore(s => (needTasks ? s.allTasks : EMPTY_TASKS))
   const project = projectProp ?? projectFromStore
   const usualMap = useMemo(
     () => usualProp ?? (owner ? usual(allQuests, allTasks, q.project, { live: !!project?.live }) : undefined),
@@ -568,9 +574,9 @@ export const QuestLine = memo(function QuestLine({
   }, [titleProp, allQuests, q.project])
   const tell = useCallback((what: string, text?: string) => order("quest", { id: q.id, what, text, ...reviewed(q, project) }), [q, project])
   const linkOf = useCallback((n: number) => {
-    const made = allQuests.find(x => x.project === q.project && x.n === n)
+    const made = liveSnapshot().quest.find(x => x.project === q.project && x.n === n)
     return made && `#${questPath(made)}`
-  }, [allQuests, q.project])
+  }, [q.project])
 
   return (
     <QuestLineView

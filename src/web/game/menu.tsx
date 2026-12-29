@@ -11,7 +11,7 @@ import { hasInbox, inboxNeeds } from "../decisions.ts"
  *   Skills, Schedules and God’s folder live in Settings, not as menu shortcuts.
  *   Servers, Quota, Settings, and Search live in the menu without duplicating the bottom bar.
  */
-import { useCallback, useEffect, useState, useTransition } from "react"
+import { useCallback, useMemo, useSyncExternalStore, useTransition } from "react"
 import { godAt } from "../device.ts"
 import { menuPlainSnippet } from "./menu-snippet.ts"
 import { spaceLine } from "../../status.ts"
@@ -22,29 +22,17 @@ import { openAdd } from "../add-state.ts"
 import dark from "../brand/wordmark.svg"
 import { agentsLabel, formatCountLine, liveCounts, needsLabel } from "../counts.ts"
 import { feel } from "../effects/feel.ts"
-import { useAllTasks, useLiveSlice, type State } from "../live.ts"
+import { liveSnapshot, onLive, useAllTasks, useLiveSlice, useLiveStore, type State } from "../live.ts"
 import { projectSummary, useRailOrder } from "../order.ts"
 import { go, Icon, short, WorkspaceLogo, type Route } from "../ui.tsx"
-import { Tag } from "./kit.tsx"
+import { Tag, useSlowClock } from "./kit.tsx"
 import { multiRepoCountLabel, repoSummaryTip } from "./repo-ui.ts"
 import { SearchTrigger } from "./search-trigger.tsx"
 import "./menu.css"
 
-/** Half-minute clock for "Delivered N min ago" lines without ticking every second. */
+/** Half-minute clock for "Delivered N min ago" lines; shares the pause-when-hidden 30s timer. */
 function useHalfMinute(override?: number): number {
-  const [now, setNow] = useState(() => override ?? Date.now())
-  useEffect(() => {
-    if (override !== undefined) return
-    const bump = () => setNow(Date.now())
-    const timer = setInterval(bump, 30_000)
-    const onVisible = () => { if (!document.hidden) bump() }
-    document.addEventListener("visibilitychange", onVisible)
-    return () => {
-      clearInterval(timer)
-      document.removeEventListener("visibilitychange", onVisible)
-    }
-  }, [override])
-  return override ?? now
+  return useSlowClock(override)
 }
 
 const latestMessage = (live: State, match: (m: State["message"][number]) => boolean) =>
@@ -91,6 +79,28 @@ function MenuWithTasks(props: MenuProps & { live: State }) {
   return <MenuView {...props} live={props.live} tasks={useAllTasks()} />
 }
 
+const onLiveTasks = (f: () => void) => useLiveStore.subscribe((s, prev) => {
+  if (s.allTasks !== prev.allTasks) f()
+})
+const readAllTasks = () => useLiveStore.getState().allTasks
+
+/** Live Inbox badge count from the authoritative store, matching Inbox's own live counts while typing. */
+export function useLiveInboxCount(): number {
+  const snap = useSyncExternalStore(onLive, liveSnapshot, liveSnapshot)
+  const tasks = useSyncExternalStore(onLiveTasks, readAllTasks, readAllTasks)
+  return useMemo(
+    () => inboxNeeds(snap.me, snap.project, liveCounts(snap, tasks).all.needs).length,
+    [snap.me?.id, snap.me?.role, snap.project, snap.quest, snap.message, snap.user, snap.settings, tasks],
+  )
+}
+
+function LiveInboxBadge() {
+  const count = useLiveInboxCount()
+  return count > 0
+    ? <span className="mn-badge mn-foot-badge" data-tone="you" aria-label={needsLabel(count)}>{count}</span>
+    : null
+}
+
 function MenuConnected(props: MenuProps) {
   const live = useLiveSlice(s => ({
     me: s.me, state: s.state, project: s.project, quest: s.quest, message: s.message,
@@ -98,7 +108,7 @@ function MenuConnected(props: MenuProps) {
     server: s.server, version: s.version,
   }))
   const tasksStore = useAllTasks()
-  return <MenuView {...props} live={live} tasks={props.tasks ?? tasksStore} />
+  return <MenuView {...props} live={live} tasks={props.tasks ?? tasksStore} liveInboxBadge />
 }
 
 function MenuView({
@@ -108,7 +118,8 @@ function MenuView({
   tasks,
   now: propNow,
   onGo,
-}: Omit<MenuProps, "live" | "tasks"> & { live: MenuLiveState; tasks: Task[] }) {
+  liveInboxBadge = false,
+}: Omit<MenuProps, "live" | "tasks"> & { live: MenuLiveState; tasks: Task[]; liveInboxBadge?: boolean }) {
   const now = useHalfMinute(propNow)
   const [, startTransition] = useTransition()
   const rawNav = onGo ?? go
@@ -153,7 +164,7 @@ function MenuView({
       {hasInbox(live.me, live.project) && <button type="button" className="mn-foot-btn mn-inbox" data-nav="inbox" aria-current={route.at === "inbox" ? "page" : undefined}
         onClick={() => { feel("switch"); nav("inbox") }}>
         <Icon name="inbox" size={18} /><span>Inbox</span>
-        {inboxCount > 0 && <span className="mn-badge mn-foot-badge" data-tone="you" aria-label={needsLabel(inboxCount)}>{inboxCount}</span>}
+        {liveInboxBadge ? <LiveInboxBadge /> : inboxCount > 0 && <span className="mn-badge mn-foot-badge" data-tone="you" aria-label={needsLabel(inboxCount)}>{inboxCount}</span>}
       </button>}
 
       <div className="mn-scroll" {...listProps}>

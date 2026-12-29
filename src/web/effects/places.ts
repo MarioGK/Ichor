@@ -9,7 +9,7 @@ export type VisibleBox = {
 }
 
 /** Visible rectangle, clipped card rectangle, and scroll-area clip box inside viewport and scrolling ancestors. */
-export function visibleBox(el: Element | null | undefined): VisibleBox | null {
+export function visibleBox(el: Element | null | undefined, paneBottom?: number): VisibleBox | null {
   if (!el || !el.isConnected) return null
   if (typeof el.checkVisibility === "function" && !el.checkVisibility({ visibilityProperty: true })) return null
   const r = el.getBoundingClientRect()
@@ -35,10 +35,12 @@ export function visibleBox(el: Element | null | undefined): VisibleBox | null {
     }
   }
   // Never paint over the mobile tab bar, even when the target is a full-pane element.
-  const bars = document.querySelectorAll(".mn-phonebar, .tabbar")
-  for (const tabbar of bars) {
-    const tr = tabbar.getBoundingClientRect()
-    if (tr.width > 0 && tr.height > 0) clipBottom = Math.min(clipBottom, tr.top)
+  if (paneBottom !== undefined) clipBottom = Math.min(clipBottom, paneBottom)
+  else {
+    for (const tabbar of document.querySelectorAll(".mn-phonebar, .tabbar")) {
+      const tr = tabbar.getBoundingClientRect()
+      if (tr.width > 0 && tr.height > 0) clipBottom = Math.min(clipBottom, tr.top)
+    }
   }
   // Keep the quest tabs outside the stage even when the whole page owns the target.
   if (el.matches(".questpage, .gq-page")) {

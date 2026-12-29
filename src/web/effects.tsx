@@ -494,9 +494,12 @@ export function Feast() {
         {ui.status?.text ?? ""}
       </div>
       {ui.offer && (
-        <aside className="effect-offer" aria-label="Sound for quest effects">
-          <p>Hear a deep sound when quests move?<small>You find it again under Settings, Look and sound.</small></p>
-          <div className="orders">
+        <section className="effect-offer" aria-label="Sound for quest effects">
+          <p>Hear quest sounds?<small>Settings → Look and sound</small></p>
+          <div className="orders" onMouseDown={e => {
+            // Blurring the editor brings the phone bar back between press and click.
+            if (document.activeElement?.matches("input, textarea, [contenteditable]")) e.preventDefault()
+          }}>
             <Button kind="main" feelKind={false}
               type="button"
               className="go"
@@ -518,7 +521,7 @@ export function Feast() {
               Not now
             </Button>
           </div>
-        </aside>
+        </section>
       )}
     </>
   )

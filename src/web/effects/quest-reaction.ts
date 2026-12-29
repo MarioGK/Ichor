@@ -895,31 +895,55 @@ export function startQuestReaction(
   overlay = canvas
   document.documentElement.append(canvas)
 
+  let lastLeft = ""
+  let lastTop = ""
+  let lastWidth = ""
+  let lastHeight = ""
   const syncCanvas = (clip: RectLike) => {
-    const dpr = min(2, typeof devicePixelRatio === "number" && devicePixelRatio > 0 ? devicePixelRatio : 1)
+    const dpr = 1
     const w = max(1, Math.ceil(clip.width))
     const h = max(1, Math.ceil(clip.height))
-    const pw = Math.ceil(w * dpr)
-    const ph = Math.ceil(h * dpr)
-    if (canvas.width !== pw || canvas.height !== ph) {
-      canvas.width = pw
-      canvas.height = ph
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w
+      canvas.height = h
     }
-    canvas.style.left = `${clip.left}px`
-    canvas.style.top = `${clip.top}px`
-    canvas.style.width = `${clip.width}px`
-    canvas.style.height = `${clip.height}px`
+    const nl = `${clip.left}px`, nt = `${clip.top}px`, nw = `${clip.width}px`, nh = `${clip.height}px`
+    if (nl !== lastLeft) { canvas.style.left = nl; lastLeft = nl }
+    if (nt !== lastTop) { canvas.style.top = nt; lastTop = nt }
+    if (nw !== lastWidth) { canvas.style.width = nw; lastWidth = nw }
+    if (nh !== lastHeight) { canvas.style.height = nh; lastHeight = nh }
     return dpr
   }
+
+  let geomDirty = true
+  let cachedGeom: {
+    clip: RectLike
+    rect: RectLike
+    sigil: RectLike | null
+    track: RectLike | null
+    masks: DOMRect[]
+  } | null = null
+  let lastKick = ""
 
   const renderAt = (t: number): boolean => {
     if (disposed || document.hidden || !target.isConnected) return false
     if (anchorQuestId !== null && anchorQuestIdOf(target) !== anchorQuestId) return false
     if (isHiddenOrInert(target) || isActiveEditor(target)) return false
-    const clip = resolveReactionClip(target)
-    if (!clip) return false
-    const rect = intersectRects(target.getBoundingClientRect(), clip)
-    if (!rect) return false
+    if (geomDirty || !cachedGeom) {
+      const clip = resolveReactionClip(target)
+      if (!clip) return false
+      const rect = intersectRects(target.getBoundingClientRect(), clip)
+      if (!rect) return false
+      cachedGeom = {
+        clip,
+        rect,
+        sigil: notice ? null : boxWithin(target, SIGIL_SELECTOR, clip),
+        track: notice ? null : boxWithin(target, PROGRESS_TRACK_SELECTOR, clip),
+        masks: typeof document.querySelectorAll === "function" ? writingRects() : [],
+      }
+      geomDirty = false
+    }
+    const { clip, rect, sigil, track, masks } = cachedGeom
 
     const dpr = syncCanvas(clip)
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
@@ -927,13 +951,10 @@ export function startQuestReaction(
     ctx.save()
     ctx.translate(-clip.left, -clip.top)
 
-    const sigil = notice ? null : boxWithin(target, SIGIL_SELECTOR, clip)
-    const track = notice ? null : boxWithin(target, PROGRESS_TRACK_SELECTOR, clip)
     drawQuestReactionFrame({ ctx, reaction, t, mode, rect, sigil, progressTrack: track, progressSpan, notice })
     ctx.restore()
 
     // Mask active editors / writing areas so typing is never covered.
-    const masks = typeof document.querySelectorAll === "function" ? writingRects() : []
     if (masks.length) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
       for (const m of masks) {
@@ -944,9 +965,13 @@ export function startQuestReaction(
     const kickVal = applyKick(target, spec, t, mode)
     if (kickVal) {
       if (!savedTranslates.has(target)) savedTranslates.set(target, target.style.translate)
-      target.style.translate = kickVal
-    } else if (savedTranslates.has(target)) {
+      if (kickVal !== lastKick) {
+        target.style.translate = kickVal
+        lastKick = kickVal
+      }
+    } else if (savedTranslates.has(target) && lastKick !== "") {
       target.style.translate = savedTranslates.get(target) ?? ""
+      lastKick = ""
     }
     return true
   }
@@ -959,6 +984,7 @@ export function startQuestReaction(
 
   const onReflow = () => {
     if (disposed) return
+    geomDirty = true
     if (mode.still) {
       if (!renderAt(1)) dispose()
     } else if (!resolveReactionClip(target) || (anchorQuestId !== null && anchorQuestIdOf(target) !== anchorQuestId)) {

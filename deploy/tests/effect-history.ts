@@ -46,7 +46,7 @@ const observe = `
   const start = OscillatorNode.prototype.start
   OscillatorNode.prototype.start = function(...args) {
     start.apply(this, args)
-    sounds.push({ state: this.context.state, volume: window.output?.gain.value })
+    sounds.push({ type: this.type, state: this.context.state, volume: window.output?.gain.value })
   }
   const connect = AudioNode.prototype.connect
   AudioNode.prototype.connect = function(...args) {
@@ -64,7 +64,7 @@ const observe = `
   }
   new MutationObserver(records => {
     for (const record of records) for (const node of record.addedNodes) {
-      if (node.id === "effect") scenes.push(node.dataset.name)
+      if (node.matches?.("#effect, .quest-reaction-overlay")) scenes.push(node.dataset.name)
       if (node.className === "back-lights") scenes.push("return lights")
     }
   }).observe(document, { childList: true, subtree: true })
@@ -72,7 +72,7 @@ const observe = `
 const idle = (p: Page) => p.waitFor(`(() => {
   const s = window.__ichorEffects.status()
   return !s.playing && !s.queued && !s.audio.active && s.audio.state !== "running" &&
-    !document.querySelector("#effect, .back-lights")
+    !document.querySelector("#effect, .quest-reaction-overlay, .back-lights")
 })()`, { timeout: 15000, label: "no canvas, queue or active audio" })
 
 async function check(p: Page, expression: string, label: string) {
@@ -133,13 +133,14 @@ async function audio(p: Page) {
   await p.waitFor('window.__ichorEffects.status().audio.state === "running"')
   await change("judging", "judge")
   await idle(p)
-  // One sub and three tones in the Angel sound, even with a second visible card.
-  await check(p, `sounds.length === 4 && sounds.every(s => s.state === "running" && Math.abs(s.volume - .35 ** 1.6) < .0001)
+  // Board review plays the contextual Angel cue (scene 3): swipe, impact and two high tones.
+  await check(p, `sounds.map(s => s.type).join() === "triangle,sine,triangle,sine,sine" &&
+    sounds.every(s => s.state === "running" && Math.abs(s.volume - .35 ** 1.6) < .0001)
     && window.__ichorEffects.status().audio.played === 1`, "Two cards schedule one Angel sound at the chosen loudness")
   await p.eval("window.afterQuest = () => setSound(false)")
   await change("working", "back")
   await idle(p)
-  await check(p, "sounds.length === 4", "Disabling sound before playback is respected")
+  await check(p, "sounds.length === 5 && window.__ichorEffects.status().audio.played === 1", "Disabling sound before playback is respected")
 }
 
 async function history(p: Page) {
@@ -155,7 +156,7 @@ async function history(p: Page) {
   await p.waitFor('received.some(m => m.kind === "quest" && m.doc.id === "q5")')
   await check(p, "!scenes.length && !sounds.length", "Hidden updates stay quiet")
   await p.eval('delete document.hidden; document.dispatchEvent(new Event("visibilitychange"))')
-  await p.waitFor('document.querySelector("#effect[data-still]")?.dataset.questId === "q5"')
+  await p.waitFor('document.querySelector("canvas.quest-reaction-overlay[data-still][data-name=delivered][data-quest-id=q5]")?.width')
   await idle(p)
   const count = await p.eval<number>("received.filter(m => m.hello).length")
   live.cut()

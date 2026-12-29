@@ -236,8 +236,8 @@
 }
 
 /* Keep the unread / "To the end" controls above the hold bar so the hold bar never lies under them. */
-.scroller:has(.hold-bar) .fresh-controls,
-.scroller:has(.hold-bar) .fresh {
+.scroller:has(> .hold-bar) .fresh-controls,
+.scroller:has(> .hold-bar) .fresh {
   bottom: calc(106px + var(--vv-bottom, 0px));
 }
 
@@ -488,12 +488,12 @@
   border-color: color-mix(in srgb, var(--blood) 65%, var(--seam-2));
 }
 
-.scroller:has(.fresh-controls) .jump-notice,
-.scroller:has(.fresh) .jump-notice {
+.scroller:has(> .fresh-controls) .jump-notice,
+.scroller:has(> .fresh) .jump-notice {
   bottom: calc(58px + var(--vv-bottom, 0px));
 }
 
-.scroller:has(.hold-bar) .jump-notice {
+.scroller:has(> .hold-bar) .jump-notice {
   bottom: 106px;
 }
 
@@ -741,8 +741,8 @@
     font-size: var(--size-3);
   }
 
-  .scroller:has(.fresh-controls) .jump-notice,
-  .scroller:has(.fresh) .jump-notice {
+  .scroller:has(> .fresh-controls) .jump-notice,
+  .scroller:has(> .fresh) .jump-notice {
     bottom: calc(60px + var(--vv-bottom, 0px));
   }
 }

@@ -1,6 +1,7 @@
 /** Exercise the real hello, pending delivery and replay handlers with a controlled foreground. */
 import assert from "node:assert/strict"
 import { mock } from "bun:test"
+import { verifiedRelease } from "../effect-release-fixture.ts"
 import type { Quest } from "../../src/types.ts"
 import type { LiveHello } from "../../src/web/live.ts"
 import type { MomentDetail } from "../../src/web/effects/types.ts"
@@ -18,6 +19,7 @@ let now = 0
 Object.defineProperty(performance, "now", { configurable: true, value: () => now })
 const quests = new Map<string, Quest>()
 const receipts: number[] = [], shown: MomentDetail[] = [], claimed: string[] = []
+const site = "https://example.invalid"
 let live = true, access = true
 let hello: ((h: LiveHello) => void) | undefined
 let moment!: (m: MomentDetail) => void
@@ -25,7 +27,7 @@ let feast!: (at: number) => void
 mock.module("../../src/web/live.ts", () => ({
   liveSnapshot: () => ({}), currentFeast: () => undefined,
   projectHeard: (id: string) => access && id === "a",
-  projectLiveHeard: (id: string) => access && live && id === "a" ? "https://example.invalid" : undefined,
+  projectLiveHeard: (id: string) => access && live && id === "a" ? site : undefined,
   questHeard: (id: string) => quests.get(id), questsHeard: () => quests.values(),
   onHello: (f: typeof hello) => { hello ??= f; return () => {} },
   onMoment: (f: typeof moment) => { moment = f }, onFeastUpdate: (f: typeof feast) => { feast = f },
@@ -49,8 +51,9 @@ mock.module("../../src/web/effects/stage.ts", () => ({
 const effects = await import("../../src/web/effects.tsx")
 await effects.loadStage()
 
-function delivery(id: string, ended?: number): Quest {
+function delivery(id: string, ended?: number, verified = live): Quest {
   const q: Quest = { id, ended, state: "delivered", project: "a", n: 7, title: id, goal: id, events: [], round: 1, at: 1 }
+  if (ended !== undefined && verified) Object.assign(q, verifiedRelease(ended, site))
   quests.set(id, q)
   return q
 }
@@ -124,6 +127,7 @@ for (const [id, change] of [
   ["report", { report: { short: "Report", text: "Details", suggests: [] } }],
   ["undo", { undo: { state: "taken", at: 1 } }],
   ["broken", { broke: { at: 1, saw: [] } }],
+  ["unverified", { liveProof: undefined }],
   ["disabled", {}],
 ] as const) {
   const item = delivery(id, 50 + shown.length)
@@ -144,4 +148,8 @@ live = true
 resume()
 assert.equal(shown.at(-1)?.questId, "push-only")
 assert.equal(shown.at(-1)?.impact?.confirmedLive, false)
+reconnect(delivery("unverified-reconnect", 81, false))
+resume()
+assert.equal(shown.at(-1)?.questId, "unverified-reconnect")
+assert.equal(shown.at(-1)?.impact?.confirmedLive, false, "missing liveProof must stay unconfirmed even with live URL")
 console.log("Silent reconnect results", shown.map(m => [m.questId, m.impact?.confirmedLive]), "receipts", receipts)

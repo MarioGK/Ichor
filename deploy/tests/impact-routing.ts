@@ -18,9 +18,13 @@ mock.module("../../src/web/live.ts", () => ({
   leaderHeard: () => undefined, onLive: () => () => {},
 }))
 mock.module("../../src/web/where.ts", () => ({ where: () => route }))
+let chatAllowed = true
 const notices: string[] = []
+const queuedCaptions: string[] = []
 mock.module("../../src/web/effects/caption-queue.ts", () => ({
   captionMoment(d: MomentDetail) { notices.push(d.name); return true },
+  chatSceneAllowed: () => chatAllowed,
+  queueGodCaption(d: MomentDetail) { queuedCaptions.push(d.name); return d },
 }))
 const places = await import("../../src/web/effects/places.ts")
 mock.module("../../src/web/effects/places.ts", () => ({
@@ -206,4 +210,12 @@ triggerMoment(reviewing)
 assert.equal(hosts, 0, "renewed review cancels the obsolete repair immediately")
 triggerMoment(running)
 assert.deepEqual(takeWaiting(), [reviewing], "task status preserves the current review")
+const noticesBeforeGate = notices.length
+const queuedBeforeGate = queuedCaptions.length
+chatAllowed = false
+assert.equal(playReplay(reviewing), true, "blocked chat scene completes without launching")
+assert.equal(hosts, 0, "blocked chat scene must not mount an impact host")
+assert.equal(notices.length, noticesBeforeGate, "blocked chat scene must not emit a caption notice")
+assert.equal(queuedCaptions.length, queuedBeforeGate, "blocked chat scene must not queue a God caption")
+chatAllowed = true
 console.log("Impact routing passed for detail progress, board review, chat repair, release controls, local delivery and cancellation")

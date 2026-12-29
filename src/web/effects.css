@@ -94,52 +94,44 @@
   pointer-events: none;
 }
 
-/* One-time sound offer after the first delivery bloom. */
+/* Reserve a row above the phone bar so even an unanswered invitation
+   leaves the page scrollable and all its actions reachable. */
 .effect-offer {
-  position: fixed;
-  z-index: 42;
-  bottom: 16px;
-  right: 16px;
-  width: min(320px, calc(100vw - 24px));
-  display: grid;
+  grid-column: 1 / -1;
+  grid-row: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   gap: var(--space-2);
-  padding: var(--space-3);
+  padding: var(--space-1) max(var(--space-2), env(safe-area-inset-right))
+    var(--space-1) max(var(--space-2), env(safe-area-inset-left));
   background: var(--plate);
-  border: 1px solid color-mix(in srgb, var(--blood) 55%, var(--seam-2));
-  box-shadow: 0 4px 0 var(--shadow);
+  border-top: 1px solid var(--seam-2);
   color: var(--text);
 }
 
-@media (max-width: 759px) {
-  .effect-offer {
-    top: auto;
-    left: 12px;
-    right: 12px;
-    bottom: calc(66px + env(safe-area-inset-bottom));
-    width: auto;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
-  }
-  /* The box to write in stays free. */
-  .app:has(.say) .effect-offer { bottom: calc(140px + env(safe-area-inset-bottom)) }
+.tabbar:has(~ .effect-offer) { grid-row: 3 }
+
+/* Without the phone bar, the invitation itself borders the home indicator. */
+@media (min-width: 760px) {
+  .effect-offer { padding-bottom: max(var(--space-1), env(safe-area-inset-bottom)) }
+}
+.app:has(:is(input, textarea, [contenteditable]):focus) .effect-offer {
+  padding-bottom: max(var(--space-1), env(safe-area-inset-bottom));
 }
 
 .effect-offer p {
   font-size: var(--size-3);
   font-weight: 550;
-  line-height: 1.35;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
 }
 
-.effect-offer p small { display: block; margin-top: 2px; font-weight: 400; font-size: var(--size-2); color: var(--dim) }
-
-.effect-offer .orders {
-  justify-content: flex-end;
-}
+.effect-offer p small { display: block; font-weight: 400; font-size: var(--size-1); color: var(--dim) }
+.effect-offer .orders { flex: none }
 
 .effect-offer button {
-  min-height: 44px;
-  padding: var(--space-1) var(--space-3);
+  padding: var(--space-1) var(--space-2);
   font-size: var(--size-2);
 }
 

@@ -87,6 +87,8 @@ export {
 } from "./board/reviews.ts"
 
 const DONE_PAGE = 6
+const EMPTY_TASKS: Task[] = []
+const EMPTY_MESSAGES: Message[] = []
 
 export const BOARD_TABS = [
   { id: "board", label: "Quests" },
@@ -308,13 +310,19 @@ export const QuestsView = memo(function QuestsView({
     <Button size="sm" feelKind={false} type="button" className="gb-history-link board-history" onClick={onHistory}>History</Button>
   ) : null
 
+  const handleSelectQuest = useCallback((item: Quest) => setSelectedId(item.id), [])
+  const handleAnswerQuest = useCallback(
+    (questId: string, questionId: string, text: string) =>
+      onAnswer ? onAnswer(questId, questionId, text) : order("answer", { quest: questId, question: questionId, text }),
+    [onAnswer],
+  )
+
   const canSeePrivate = owner && !!me && isOwner(me)
   const rowNode = (q: Quest) => {
     const p = data.projectById.get(q.project)
-    const tMap = data.titleByProject.get(q.project)
-    const titleOf = (n: number) => tMap?.get(n)
+    const titleOf = data.titleOfByProject.get(q.project)
     const usualMap = data.usualByProject.get(q.project)
-    if (renderCard) return renderCard(q, { project: p, usualMap, titleOf })
+    if (renderCard) return renderCard(q, { project: p, usualMap, titleOf: titleOf ?? (() => undefined) })
     const deliveryRecoveryHref = canSeePrivate && p && !p.archived && classifyStuckRecovery(q) === "delivery"
       ? questHref({ at: "w", id: q.project }, q.id)
       : undefined
@@ -322,7 +330,7 @@ export const QuestsView = memo(function QuestsView({
       <QuestCardView
         key={q.id}
         q={q}
-        tasks={data.tasksByQuest.get(q.id) ?? []}
+        tasks={data.tasksByQuest.get(q.id) ?? EMPTY_TASKS}
         hero={q.hero ? data.leaderById.get(q.hero) : undefined}
         project={p}
         allQuests={allQuests ?? quests}
@@ -334,6 +342,8 @@ export const QuestsView = memo(function QuestsView({
         locked={!!p?.archived}
         deliveryRecoveryHref={deliveryRecoveryHref}
         groupOverride={data.allGrouped.groupById.get(q.id)}
+        activeFirst={data.activeFirst}
+        precomputedStatus={data.allGrouped.statusById.get(q.id)}
         full
         expandable
         defaultExpanded={q.id === chosen || shownQuestions(q, overrideNow).length > 0}
@@ -343,10 +353,10 @@ export const QuestsView = memo(function QuestsView({
         partDone={partDoneIds.has(q.id)}
         connected={connected}
         wrong={wrong}
-        tell={(what, text) => handleTell(q.id, what, text)}
-        onAnswer={(questionId, text) => (onAnswer ? onAnswer(q.id, questionId, text) : order("answer", { quest: q.id, question: questionId, text }))}
+        onTell={handleTell}
+        onAnswerQuest={handleAnswerQuest}
         now={overrideNow}
-        onSelect={item => setSelectedId(item.id)}
+        onSelect={handleSelectQuest}
       />
     )
   }
@@ -580,18 +590,30 @@ export function Board({ project, view, quest, live: propLive, tasks: propTasks, 
 
   const allCounts = liveCounts({ ...live, task: allTasks }, allTasks, propNow)
 
-  const notes = useMemo(() => live.message
-    .filter(m => m.from === "you" && m.note === "open" && !m.wake && (owner || !m.todo) && m.project === projectId)
-    .sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)), [live.message, projectId, owner])
+  const notes = useMemo(() => {
+    const list = live.message
+      .filter(m => m.from === "you" && m.note === "open" && !m.wake && (owner || !m.todo) && m.project === projectId)
+      .sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))
+    return list.length ? list : EMPTY_MESSAGES
+  }, [live.message, projectId, owner])
 
   const dueTodosCount = useMemo(() => (!owner || !projectId ? 0 : dueCount(live.todo.filter(t => t.project === projectId))), [live.todo, owner, projectId])
   const boardTabs = useMemo(() => visibleTabs.map(t =>
     t.id === "todo" ? { ...t, count: dueTodosCount > 0 ? dueTodosCount : undefined, tone: "run" as const } : t,
   ), [visibleTabs, dueTodosCount])
 
-  const suggestions = useMemo(() => (guest ? [] : live.message.filter(m => m.project === projectId && m.suggest?.state === "open").sort((a, b) => b.at - a.at)), [live.message, guest, projectId])
+  const suggestions = useMemo(() => {
+    if (guest) return EMPTY_MESSAGES
+    const list = live.message.filter(m => m.project === projectId && m.suggest?.state === "open").sort((a, b) => b.at - a.at)
+    return list.length ? list : EMPTY_MESSAGES
+  }, [live.message, guest, projectId])
   const boardQuests = useMemo(() => live.quest.filter(q => q.project === projectId), [live.quest, projectId])
   const boardLeaders = useMemo(() => (projectId ? live.leader.filter(l => l.project === projectId) : live.leader), [live.leader, projectId])
+  const handleHistory = useMemo(
+    () => (projectId ? () => startTabTransition(() => nav(`w/${projectId}/history`)) : undefined),
+    [projectId, nav, startTabTransition],
+  )
+  const handleOpenQuest = useCallback((q: Quest) => nav(questPath(q)), [nav])
 
   return (
     <div className="gb-shell">
@@ -661,8 +683,8 @@ export function Board({ project, view, quest, live: propLive, tasks: propTasks, 
               wrong={live.wrong}
               now={propNow}
               onGo={nav}
-              onHistory={project ? () => startTabTransition(() => nav(`w/${project.id}/history`)) : undefined}
-              onOpenQuest={q => nav(questPath(q))}
+              onHistory={handleHistory}
+              onOpenQuest={handleOpenQuest}
             />}
       </div>
 
