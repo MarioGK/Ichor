@@ -15,7 +15,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.3",
     "@pierre/diffs": "1.7.3",
-    "@terrascale/sdk": "./vendor/terrascale-sdk-2a7f396f8e03f8df.tgz",
+    "@terrascale/sdk": "./vendor/terrascale-sdk-2ca6b4f1e20f7555.tgz",
     "ajv": "8.21.0",
     "fast-xml-parser": "^5.12.2",
     "fflate": "^0.8.4",
