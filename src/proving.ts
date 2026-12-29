@@ -120,7 +120,7 @@ type BuildGuard = {
   earlier?: { on: Server; started: number }[]
   follow?: (server: string) => void
   failed?: (run: ProofRun) => Promise<boolean>
-  sourceFailure?: { quest: string; record: (run: ProofRun, log: string) => void; previous: () => ProofRun | undefined }
+  sourceFailure?: { quest: string; record: (run: ProofRun, log: string) => void; previous: () => ProofRun | undefined; certain: (run: ProofRun) => boolean }
 }
 type QueueWait = BuildGuard & { lowSince?: number }
 type ServerSlot = { active: number; compiling: Set<CompilerHold>; queue: ProofQueue<BuildAdmission> }
@@ -1280,6 +1280,7 @@ async function executeRun(
     const cached = await followBuildReceipt(spec.key, !!same && spec.role === "now", current, () =>
       run(server, readBuildReceipt, {
         READ_PROOF: spec.key, ROLE: spec.role, SAME_ATTEMPT: same ? "1" : "0",
+        ...(same && spec.bounded && { READ_LIMIT: String(spec.limitSec) }),
       }, "", 25_000, recheck).catch(() => undefined))
     if (!current()) return { wait: WAIT_SHOP, cause: "room" }
     if (cached?.ok && !cached.lost) {
@@ -1287,9 +1288,11 @@ async function executeRun(
       ignoreCache = !!cached.out
       if (buildReceiptMatches(cached.out, spec, same?.started)) {
         const result = await parseAnswer(server, p, spec, cached)
-        if ("run" in result && !result.failure && result.run.out && canReuseCachedRun(result.run,
+        // The same attempt already used up its time there. It stays unproven, exactly as if the reply had arrived.
+        const cutoff = "run" in result && spec.role === "now" && !!same && !!spec.bounded && !!result.run.late
+        if ("run" in result && !result.failure && result.run.out && (cutoff || canReuseCachedRun(result.run,
             { role: spec.role, tree: spec.tree, files: spec.fileManifest, expectedExit: spec.expectedExit }) &&
-            (spec.role === "before" || result.run.code === 0 || await guard.failed?.(result.run))) {
+            (spec.role === "before" || result.run.code === 0 || await guard.failed?.(result.run)))) {
           if (!current()) return { wait: WAIT_SHOP, cause: "room" }
           console.info("Recovered worker build", server.id, spec.checkout.slice(0, 10), spec.role, "exit", result.run.code, "ms", result.run.ms)
           return result
@@ -1332,7 +1335,7 @@ async function executeRun(
   return withServerSlot(server.id, async hold => {
     const issued = release?.start(server)
     if (release && !issued) return { wait: WAIT_SHOP, cause: "room" }
-    const source = !!(guard?.sourceFailure && candidate && spec.role === "now" && !server.rented && !anew && !spec.afterAttempt)
+    const source = !!(guard?.sourceFailure && candidate && spec.role === "now" && !anew && !spec.afterAttempt)
     const env: Record<string, string> = {
       ...(source && { EXPECTED_TREE: spec.tree }),
       ID: repoId(target.id),
@@ -1530,7 +1533,7 @@ async function parseAnswer(server: Server, p: Project, spec: RunSpec, r: Awaited
       last: outputError || lastNonEmptyLine(outputText),
       ...(outId ? { out: outId } : {}),
     }
-    if (spec.guard?.sourceFailure && spec.role === "now" && !server.rented && !r.lost && !fromServerCache &&
+    if (spec.guard?.sourceFailure && spec.role === "now" && !r.lost && !fromServerCache &&
         !failure && outId && rawAll && ms < spec.limitSec * 1000 && assignedBuild(p, server)) {
       // The ordinary parser tolerates legacy headers. A portable failure needs
       // the complete direct reply and the actual observed checkout.
@@ -1554,9 +1557,12 @@ function runOrReuse(
   // Compare the key produced by executionKey after preparation. A compiler
   // failure is never a successful cache hit or a substitute for the old side.
   if (spec.guard?.sourceFailure && spec.role === "now" && !spec.comparisonBuild && !spec.afterAttempt &&
-      !server.rented && !spec.expectedExit && spec.guard.current() && assignedBuild(p, server)) {
+      !spec.expectedExit && spec.guard.current() && assignedBuild(p, server)) {
     const run = spec.guard.sourceFailure.previous()
-    if (run?.code === 1 && run.key === spec.key && run.commit === spec.checkout && run.requested === spec.requested &&
+    // What a rental said counts only there. Another worker has other tools and compiles it itself.
+    const source = run && get("server", run.server)
+    if (run?.code === 1 && source?.on && (source.id === server.id || (!server.rented && !source.rented)) &&
+        run.key === spec.key && run.commit === spec.checkout && run.requested === spec.requested &&
         run.tree === spec.tree && run.comparisonMain === spec.comparisonMain && run.ms < spec.limitSec * 1000) {
       return Promise.resolve({ run: cloneProofRun(run, { reused: true, cache: "store", cacheFrom: `quest:${spec.guard.sourceFailure.quest}:shared-0` }) })
     }
@@ -2058,6 +2064,16 @@ export async function prove(
     const spare = canConfirmOwn && prior?.code === 1 && prior.cache === "server" && x.guard?.current()
       ? takeAgain(p, s => buildSlots(s) > 0) : undefined
     const onOwn = spare ? retries : canConfirmOwn ? retries.filter(r => slow(r) && (!alike || extended(r.what))) : []
+    // A matching rental would only compile the same tracked source errors again.
+    // Everything less certain, and what an own server has to confirm, keeps its retry.
+    const certain = x.guard?.sourceFailure?.certain
+    if (server.rented && alike && !spare && certain) retries = retries.filter(r => {
+      const proof = proofs[r.index]!
+      if (onOwn.includes(r) || !proof.now || proof.now.server !== server.id || !certain(proof.now)) return true
+      console.info("Kept rental compiler failure", server.id, proof.now.commit.slice(0, 10), "ms", proof.now.ms)
+      publish(r.index, proof)
+      return false
+    })
     const asksMain = (r: RetrySpec, tree: string | undefined) => !!main && !!tree && !r.what.before && !x.news?.includes(r.index)
     const onMain = (at: Server, tree: string, r: RetrySpec, beside: boolean) => {
       const mainSha = prep.baseShas.get(main!) ?? main!

@@ -80,7 +80,14 @@ export async function sharedProgress(units: SharedRun[], j: Candidate, logOf: (r
     }
     if (changed) save()
   }
+  // The saved run is copied when it is used again. Its log identifies it.
+  const certain = (run: ProofRun) => {
+    if (run.cache === "store") return !!run.out && prior?.()?.out === run.out
+    const unit = units[0], log = observed.get(run), codes = unit && complete(unit, run, j)
+    return !!log && !!codes && !!compileFailure(unit, run, codes, log, origin?.(run.server))
+  }
   const sourceFailure = origin && {
+    certain,
     record: (run: ProofRun, log: string) => { observed.set(run, log) },
     previous: () => prior?.(),
   }

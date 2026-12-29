@@ -61,6 +61,26 @@ try {
       got.replace("@proof-done", ""), got + "@proof-done\n", got.replace("@tree", "@code 0\n@tree")])
     assert(!buildReceiptMatches(changed, spec, started), changed)
 
+  // A saved cutoff is a finished answer only for the same attempt and the same limit. It is never a pass.
+  const timed = raw.replace("@code 1\n@late 0", "@code \n@late 1"), capped = { ...spec, bounded: true, limitSec: 480 }
+  const limited = (same = true, limit = "480") => {
+    const child = Bun.spawnSync(["bash", "-c", readBuildReceipt], { env: { HOME: home, PATH: process.env.PATH!,
+      READ_PROOF: key, ROLE: "now", SAME_ATTEMPT: same ? "1" : "0", READ_LIMIT: limit } })
+    assert.equal(child.exitCode, 0, child.stderr.toString())
+    return child.stdout.toString()
+  }
+  writeFileSync(file + ".480", timed)
+  const cut = limited()
+  assert(buildReceiptMatches(cut, capped, started), cut)
+  assert.equal(limited(false), "")
+  assert.equal(limited(true, "600"), "")
+  assert.equal(limited(true, "../x"), "")
+  for (const [changed, want, since] of [[cut, spec, started], [cut, { ...capped, limitSec: 600 }, started], [cut, { ...capped, role: "before" as const }, started],
+      [cut, capped, undefined], [cut, capped, Date.now() - 1000], [cut.replace("@late 1", "@late 0"), capped, started],
+      [cut.replace("@code ", "@code 0"), capped, started], [cut.replace(tree, main), capped, started]] as const)
+    assert(!buildReceiptMatches(changed, want, since), changed)
+  rmSync(file + ".480")
+
   const held = 'exec 9<"$BASE.lock"; flock -n 9\n'
   assert.equal(read(held + readBuildReceipt.replace("-w 18", "-w 0.1")), "@running " + key + "\n")
   assert.equal(read(held + "(sleep 0.2; flock -u 9) &\n" + readBuildReceipt), got)

@@ -64,7 +64,13 @@ source_pattern='${SOURCE.source}'
 observed=
 if clean_checkout --ignored; then observed=1; fi`
 
-export type Origin = { quest: string; round: number; started: number; ssh: string | null }
+export type Origin = {
+  quest: string
+  round: number
+  started: number
+  ssh: string | null
+  rental?: { instance: string; made: number; image: string }
+}
 
 /** Bind the worker observation to the exact document and original dispatch.
  * A partial write, duplicate entry, missing origin or changed log fails closed. */

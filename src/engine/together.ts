@@ -281,11 +281,19 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
   const sharing = landing ? undefined : sharedChecks(repo ?? p, wants, bases)
   const solo = sharing && !repo && group.length === 1
   const checkpoint = sharing && !repo ? {
-    origin: solo && on && !on.rented ? (server: string) => {
+    origin: solo && on ? (server: string) => {
       const q = fresh(firstQuest), s = get("server", server), project = get("project", p.id)
-      if (!current() || !q || !project || project.archived || !s?.on || s.rented || !takes(project, s)) return
+      if (!current() || !q || !project || project.archived || !s?.on || !takes(project, s)) return
+      // A rental answers only for itself, and only while it is still the same machine.
+      if (on.rented ? server !== on.id || s.rented?.instance !== on.rented.instance : s.rented) return
       const started = interruptedStarts(q, j)?.get(server)
-      if (started) return { quest: q.id, round: q.round, started, ssh: s.ssh }
+      if (!started) return
+      if (!s.rented) return { quest: q.id, round: q.round, started, ssh: s.ssh }
+      const { instance, state, made, from: image } = s.rented
+      if (!instance || state !== "awake" || !image || image === "agent37-base" ||
+          !Number.isSafeInteger(made) || made <= 0 || made > started || made !== on.rented?.made ||
+          image !== on.rented.from || s.ssh !== on.ssh || s.rented.key !== on.rented.key) return
+      return { quest: q.id, round: q.round, started, ssh: s.ssh, rental: { instance, made, image } }
     } : undefined,
     previous: fresh(firstQuest)?.sharedProgress,
     save: (receipts?: Kept["sharedProgress"]) => {

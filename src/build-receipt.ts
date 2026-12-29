@@ -54,7 +54,9 @@ flock -s -w ${LOCK_SECONDS} -E 42 8 || {
 case "$ROLE" in
   now)
     f="$base.e0"
-    if [ "$SAME_ATTEMPT" = 1 ] && [ "$base.e1" -nt "$f" ]; then f="$base.e1"; fi ;;
+    if [ "$SAME_ATTEMPT" = 1 ] && [ "$base.e1" -nt "$f" ]; then f="$base.e1"; fi
+    # A run cut off at this same limit is finished too. Reading that needs no compiler.
+    if [ "$SAME_ATTEMPT" = 1 ] && [[ "\${READ_LIMIT:-}" =~ ^[1-9][0-9]*$ ]] && [ "$base.$READ_LIMIT" -nt "$f" ]; then f="$base.$READ_LIMIT"; fi ;;
   before) f="$base" ;;
   *) exit 1 ;;
 esac
@@ -73,23 +75,24 @@ done
 printf '@receipt %s %s\\n@cached 1\\n' "\${f##*/}" "$stamp"
 cat "$f"`
 
-type PreparedBuild = { key: string; role: "now" | "before"; checkout: string; tree: string; fileManifest: ProofFile[] }
+type PreparedBuild = { key: string; role: "now" | "before"; checkout: string; tree: string; fileManifest: ProofFile[]; bounded?: boolean; limitSec?: number }
 
 /** Check all fields before the ordinary parser can fill in missing checkout or file details.
- * A prior failure must have started after the saved dispatch, even on the same revision. */
+ * A prior failure or cutoff must have started after the saved dispatch, even on the same revision. */
 export function buildReceiptMatches(out: string, spec: PreparedBuild, started?: number) {
   const label = /^@receipt (\S+) (\d+\.\d+)\n/.exec(out)
   if (!label) return false
   const failed = spec.role === "now" && label[1] === spec.key + ".e1"
-  if (!failed && label[1] !== spec.key + (spec.role === "now" ? ".e0" : "")) return false
+  const late = spec.role === "now" && !!spec.bounded && !!spec.limitSec && label[1] === `${spec.key}.${spec.limitSec}`
+  if (!failed && !late && label[1] !== spec.key + (spec.role === "now" ? ".e0" : "")) return false
   const header = label[0] + `@cached 1\n@prov 3\n@commit ${spec.checkout}\n@tree ${spec.tree}\n`
     + spec.fileManifest.map(f => `@copied ${f.blob} ${f.path}\n`).join("")
-    + `@code ${spec.role === "before" || failed ? 1 : 0}\n@late 0\n`
+    + (late ? "@code \n@late 1\n" : `@code ${spec.role === "before" || failed ? 1 : 0}\n@late 0\n`)
   if (!out.startsWith(header) || spec.fileManifest.some(f => !f.blob)) return false
   const m = /^@ms (\d+)\n@size (\d+)\n(?:@all (\S*)|@omitted (\d+)\n@head (\S*)\n@tail (\S*))\n@proof-done\n?$/.exec(out.slice(header.length))
   if (!m || !Number.isSafeInteger(Number(m[1]))) return false
   const ended = Math.floor(Number(label[2]) * 1000)
-  if (!Number.isSafeInteger(ended) || ended > Date.now() || (failed && (!started || ended - Number(m[1]) < started))) return false
+  if (!Number.isSafeInteger(ended) || ended > Date.now() || ((failed || late) && (!started || ended - Number(m[1]) < started))) return false
   let size = Number(m[4] ?? 0)
   for (const text of [m[3], m[5], m[6]]) {
     if (text === undefined) continue
