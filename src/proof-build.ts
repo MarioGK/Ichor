@@ -46,7 +46,9 @@ export const startupLock = `if [[ "\${ICHOR_DOTNET_CANDIDATE:-}" =~ ^[0-9a-f]{64
 fi
 if [ "\${ICHOR_BRYTA_STARTUP:-}" = 1 ]; then
   exec 6>"$shop/bryta-startup.lock"
-  flock -n 6 || { echo "@busy-reason startup" >&2; echo @busy; exit 0; }
+  # A previous checkout can be finishing its cleanup after a restart.
+  # Avoid losing a full release turn over this short handoff.
+  flock -w 5 6 || { echo "@busy-reason startup" >&2; echo @busy; exit 0; }
 fi`
 
 /** A separate process group can include the compiler, MSBuild and its

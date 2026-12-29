@@ -52,6 +52,9 @@ exec "$@"`, { mode: 0o755 })
   assert.equal(shell(report, { ICHOR_BUILD_CPUS: "5;exit 9" }), "none 0 0 0 hash")
   const attempt = startupLock + "\necho started"
   const held = 'exec 8>"$shop/bryta-startup.lock"; flock -n 8\n'
+  // An earlier checkout closes its lock while the new one is waiting.
+  const handoff = held + '(sleep 0.3; flock -u 8) &\n'
+  assert.equal(shell(handoff + attempt), "started")
   assert.equal(shell(held + attempt), "@busy")
   assert.equal(shell(held + attempt, { ICHOR_BRYTA_STARTUP: "" }), "started")
   assert.equal(shell(attempt), "started")
