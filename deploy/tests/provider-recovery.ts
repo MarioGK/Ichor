@@ -606,6 +606,13 @@ try {
   save("server", { ...draining, on: true, rented: undefined, agent: undefined })
   assert.equal((await checkQuota()).state, "waiting")
   assert.equal(copies, 1)
+  save("quest", { ...q, words: ["original", "Keep the new requirement"] })
+  const owned = await checkQuota()
+  assert.equal(owned.state, "waiting", "owned worker must preserve a terminal quota turn with pending instructions")
+  assert.equal(owned.run?.heard, 1)
+  assert.equal(quest().words?.at(-1), "Keep the new requirement")
+  assert.equal(copies, 1)
+  console.log("Owned worker saved the terminal turn once and left the new instruction unread.")
   console.log("A completed quota-only turn on a connected draining worker was saved and requeued once. Changed answers, pending work and disconnects stayed protected.")
 } finally {
   byAgent.run = undefined

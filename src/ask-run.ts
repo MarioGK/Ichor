@@ -34,6 +34,7 @@ import {
 import { cancelRepair, deliverRepair, systemPending } from "./engine/repair-delivery.ts"
 import { isApprovalRequest } from "./pending.ts"
 import { TranscriptUnavailable } from "./transcript-unavailable.ts"
+import { allowed } from "./server-role.ts"
 import { reserveAnswer } from "./servers.ts"
 import { limitHit } from "./models.ts"
 import * as prompts from "./prompts.ts"
@@ -140,7 +141,12 @@ export function effectiveHeard(t: AskEngineTask | undefined, run: Run): Run {
 export function canCarryWords(q: Quest, t: AskEngineTask, r: Run) {
   const server = get("server", r.server)
   const heard = effectiveHeard(t, r).heard
-  return t3.rentalTask(r, server) && server?.rented?.project === q.project && server.rented.state === "awake" &&
+  const project = get("project", q.project)
+  const eligible = server?.rented
+    ? t3.rentalTask(r, server) && server.rented.project === q.project && server.rented.state === "awake"
+    : !!server && !!project && allowed(project, server) && t.role === "builder" && !t.merge &&
+      !!r.branch && new RegExp(`^ichor/q${q.n}-${t.n}-[a-z0-9]+$`).test(r.branch)
+  return eligible &&
     heard !== undefined && heard >= (q.wordsCut ?? 0) && !r.toolAsking && r.asked?.state !== "sending" &&
     !(q.help?.pending?.do === "owner" && q.help.case?.thread === r.thread)
 }
