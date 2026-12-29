@@ -226,9 +226,11 @@ const agains = new Map<string, number>()
  * of its own: when it waited for the workshop of an own server, the rented machine stood locked and idle for up to 20 minutes, and on
  * 25 December 2026 all five did while 13 quests waited.
  */
-export function takeAgain(p: Project): Shop | undefined {
+export function takeAgain(p: Project, spare?: (s: Server) => boolean): Shop | undefined {
+  const held = spare && reserved()
   const n = (s: Server) => agains.get(s.id) ?? 0
-  const server = shopServers(p).filter(s => !s.rented && n(s) < AGAIN_MOST).sort((a, b) => n(a) - n(b) || idle(b) - idle(a))[0]
+  const server = shopServers(p).filter(s => !s.rented && n(s) < AGAIN_MOST
+    && (!spare || (!held?.has(s.id) && open(s) && !hot(s) && spare(s)))).sort((a, b) => n(a) - n(b) || idle(b) - idle(a))[0]
   if (!server) return
   agains.set(server.id, n(server) + 1)
   let left = false

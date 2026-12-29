@@ -45,6 +45,7 @@ echo "$ROLE $*" >> ${calls}
 if [ "$1" != dotnet ]; then exec "$@"; fi
 if [ "$2" = build ] || [[ "$*" != *" --no-build -- "* ]]; then
   echo "$ROLE BUILD" >> ${calls}
+  if [ -f src/rental-only ] && [ "\${ICHOR_RENTED:-}" = 1 ]; then echo "FAIL Required chromium not found"; exit 1; fi
   if [ -f src/broken ]; then echo "src/A.cs(4,9): error CS0103: missing symbol"; exit 1; fi
   sleep 0.12
   touch built
@@ -66,7 +67,11 @@ echo "PASS $name: 12 checks passed."`)
   }) as Project
   let stop = "", worker = home, probes = 0, launches = 0
   const disk = new Map<string, string>()
-  byAgent.run = async (_, script, vars) => {
+  let assignments: string[] | undefined
+  byAgent.run = async (on, script, vars) => {
+    if (assignments && vars.ICHOR_BUILD_CPUS) assignments.push(on.id + (vars.CHECKOUT === base ? "/main" : vars.AGAIN ? "/fresh" : "/new"))
+    const here = assignments ? join(home, "pool", on.id) : worker
+    if (assignments) mkdirSync(here, { recursive: true })
     if (vars.READ_PROOF) probes++
     if (vars.ICHOR_BUILD_CPUS) launches++
     if (stop === "prep" && vars.COMMIT) return { ok: false, out: "", err: "Worker unavailable" }
@@ -76,11 +81,11 @@ echo "PASS $name: 12 checks passed."`)
       return { ok: true, out: "@busy\n", err: "" }
     }
     if (vars.URL === url) vars.URL = bare
-    const child = Bun.spawn(["bash", "-c", script], { env: { ...env, HOME: worker, ...vars }, stdout: "pipe", stderr: "pipe" })
+    const child = Bun.spawn(["bash", "-c", script], { env: { ...env, HOME: here, ...vars }, stdout: "pipe", stderr: "pipe" })
     const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])
     if (stop === "lost" && vars.ICHOR_BUILD_CPUS) {
       assert(code === 0 && out.includes("@proof-done"))
-      disk.set(vars.ROLE!, join(worker, "ichor/proofs/done", vars.KEY! + (vars.ROLE === "now" ? out.includes("@code 1\n") ? ".e1" : ".e0" : "")))
+      disk.set(vars.ROLE!, join(here, "ichor/proofs/done", vars.KEY! + (vars.ROLE === "now" ? out.includes("@code 1\n") ? ".e1" : ".e0" : "")))
       return { ok: false, out: "", err: "Connection dropped after the check finished" }
     }
     return { ok: code === 0, out, err }
@@ -134,6 +139,40 @@ echo "PASS $name: 12 checks passed."`)
       }
     }
     return ms
+  }
+  if (!process.argv.includes("--benchmark")) {
+    const { sift } = await import("../../src/engine/together.ts")
+    const { remove } = await import("../../src/store.ts")
+    const { takeOwnShop } = await import("../../src/shop.ts")
+    const rental = save("server", { id: "rental", ssh: null, on: true, load: { ...load, at: Date.now() },
+      rented: { instance: "test", from: "gold", state: "awake", made: Date.now() - 10_000, project: p.id, shop: true } })
+    for (const [i, mode] of ["broken", "tools", "busy", "restricted"].entries()) {
+      const tools = mode === "tools", own = tools || mode === "broken"
+      const q = quest(p, 56 + i, { [tools ? "src/rental-only" : "src/broken"]: String(i) }, [{ run: build }])
+      assignments = []
+      writeFileSync(calls, "")
+      stop = "lost"
+      await sift(p, rental, [fresh(q)])
+      assert.equal(fresh(q).trying?.server, rental.id)
+      const active = mode === "restricted" ? save("project", { ...p, rule: "only", servers: [rental.id] }) : p
+      save("server", { ...server, load: { ...load, at: Date.now() } })
+      const held = mode === "busy" ? takeOwnShop(p, "Other release") : undefined
+      if (mode === "busy") assert(held)
+      stop = ""
+      try { await sift(active, rental, [fresh(q)]) } finally { held?.leave() }
+      const proof = fresh(q).proofs?.[0]
+      console.log("Rental confirmation", { mode, assignments, state: fresh(q).state, checked: proof?.now?.server })
+      assert.equal(fresh(q).state, tools ? "judging" : "working")
+      assert.equal(fresh(q).provedCommit, tools ? q.commit : undefined)
+      assert.equal(proof?.state, tools ? "ok" : "bad")
+      assert.equal(proof?.now?.code, tools ? 0 : 1)
+      assert.equal(proof?.now?.cache, "fresh")
+      assert.equal(proof?.now?.server, own ? server.id : rental.id)
+      assert.deepEqual(assignments.filter(a => !a.endsWith("/main")), ["rental/new", (own ? "own" : "rental") + "/fresh"])
+      assignments = undefined
+    }
+    save("project", p)
+    remove("server", rental.id)
   }
   if (!process.argv.includes("--benchmark")) {
     // Drop only the reply. The worker already wrote its complete failure.

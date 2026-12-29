@@ -1740,6 +1740,8 @@ export async function prove(
         const comparisonBuild = x.comparisons?.get(cmd)
         const nowSpec: RunSpec = {
           role: "now", comparisonBuild,
+          // A fresh retry still belongs to this quest and must respect an active key lock.
+          guard: x.guard && { current: x.guard.current, resume: x.guard.resume },
           comparisonMain,
           key: attemptKey || nowKey,
           afterAttempt: attempt,
@@ -1937,7 +1939,13 @@ export async function prove(
     // On another one what ran for long is not run a second time: with four slow trials that failed, one test took half an hour (quest 14).
     // A matching image does not imply matching memory. Q36 spent 23 minutes
     // compiling before csc was killed. Confirm a slow Angel retry elsewhere.
-    const onOwn = canConfirmOwn ? retries.filter(r => slow(r) && (!alike || extended(r.what))) : []
+    // A recovered failure on a rental already consumed a whole shared build.
+    // Confirm it on a free owned compiler when one can start without waiting.
+    const prior = retries.length === 1 && x.guard?.attempt?.server === server.id && x.guard.resume
+      ? proofs[retries[0]!.index]?.now : undefined
+    const spare = canConfirmOwn && prior?.code === 1 && prior.cache === "server" && x.guard?.current()
+      ? takeAgain(p, s => buildSlots(s) > 0) : undefined
+    const onOwn = spare ? retries : canConfirmOwn ? retries.filter(r => slow(r) && (!alike || extended(r.what))) : []
     const asksMain = (r: RetrySpec, tree: string | undefined) => !!main && !!tree && !r.what.before && !x.news?.includes(r.index)
     const onMain = (at: Server, tree: string, r: RetrySpec, beside: boolean) => {
       const mainSha = prep.baseShas.get(main!) ?? main!
@@ -1985,7 +1993,7 @@ export async function prove(
     const judged = canConfirmOwn
     // An own server may be busy for long. Until it has an answer the place here is free for other tests.
     const finish = async (): Promise<{ wait: string; cause?: WaitCause } | undefined> => {
-    const again = judged ? await shopFor(p, qn ? `Quest ${qn}, once more` : "proof, once more", true) : undefined
+    const again = spare ?? (judged ? await shopFor(p, qn ? `Quest ${qn}, once more` : "proof, once more", true) : undefined)
     if (again && "wait" in again) return again
     const second = again?.server ?? server
     try {
