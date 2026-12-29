@@ -91,6 +91,9 @@ try {
   assert.equal(shopWait(flexible).wait, "A release check goes live first.")
   assert.equal(ownShopCandidate(flexible), undefined)
   assert.equal(takeOwnShop(flexible, "Stale probe", undefined, gamma.id), undefined)
+  const { agentWorkshop } = await import("../../src/agent-workshop.ts")
+  const blockedProof = await agentWorkshop(flexible, "Agent proof")
+  assert.deepEqual(blockedProof, { wait: "A release check goes live first.", cause: "room" })
   const one = takeReleaseShop(flexible, "First")!
   const two = takeReleaseShop(onlyDelta, "Second")!
   assert.deepEqual([one.server.id, two.server.id], [gamma.id, delta.id])

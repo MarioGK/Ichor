@@ -229,15 +229,22 @@ export function takeAgain(p: Project): Shop | undefined {
 export const shopFree = (p: Project) => landWaits.has(p.id)
   ? [...reserved().values()].includes(p.id) : freeForTest(p)
 
+/** When all remaining eligible workshops are reserved, a release is
+ * the reason for the wait, including on an owned-only runtime probe. */
+export function releaseWait(eligible: readonly Server[]) {
+  if (!landWaits.size) return
+  const free = eligible.filter(shopOpen)
+  if (!free.length) return
+  const held = reserved()
+  if (free.every(s => held.has(s.id))) return { wait: WAIT_RELEASE_SHOP, cause: "room" as const }
+}
+
 /** Why no workshop is free. */
 export function shopWait(p: Project): { wait: string; cause: WaitCause; owner?: boolean } {
   const on = may(p)
   const now = Date.now()
-  if (landWaits.size) {
-    const held = reserved()
-    const free = on.filter(shopOpen)
-    if (free.length && free.every(s => held.has(s.id))) return { wait: WAIT_RELEASE_SHOP, cause: "room" }
-  }
+  const priority = releaseWait(on)
+  if (priority) return priority
   if (on.some(s => at(s.id).length)) return { wait: WAIT_SHOP, cause: "room" }
   const active = on.filter(s => !s.rented?.drain)
   if (!active.length && on.length) return { wait: "Waiting for a free workshop server.", cause: "room" }

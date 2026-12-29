@@ -157,22 +157,29 @@ try {
     clearFirstClaim()
 
     // startup-memory: single rejected/delayed sample preserves settled history
-    const id = "mem-outlier-srv"
-    const t0 = Date.now()
-    const s1 = { at: t0 - 3_000, online: true, cores: 4, load1: 0.5, freeGb: 8, totalGb: 16, diskGb: 100 }
-    assert.equal(observe(id, undefined, s1, true), true)
-    await Bun.sleep(2_100)
-    const t1 = Date.now()
-    const s2 = { at: t1 - 100, online: true, cores: 4, load1: 0.5, freeGb: 8, totalGb: 16, diskGb: 100 }
-    assert.equal(observe(id, s1, s2, true), true)
-    const started = s1.at - 12_000
-    assert.equal(measured(id, s2, started, t1), true, "baseline settled before outlier")
-    const delayed = { at: t1 - 10_000, online: true, cores: 4, load1: 0.5, freeGb: 8, totalGb: 16, diskGb: 100 }
-    assert.equal(observe(id, s2, delayed, true), false, "outlier rejected")
-    assert.equal(measured(id, s2, started, Date.now()), true, "history preserved after single rejected outlier")
-    const s3 = { at: Date.now() - 50, online: true, cores: 4, load1: 0.5, freeGb: 8, totalGb: 16, diskGb: 100 }
-    assert.equal(observe(id, s2, s3, true), true, "next valid sample accepted")
-    assert.equal(measured(id, s3, started, Date.now()), true, "settled window continues across outlier")
+    const realNow = Date.now
+    let clock = realNow()
+    try {
+      Date.now = () => clock
+      const id = "mem-outlier-srv"
+      const t0 = Date.now()
+      const s1 = { at: t0 - 3_000, online: true, cores: 4, load1: 0.5, freeGb: 8, totalGb: 16, diskGb: 100 }
+      assert.equal(observe(id, undefined, s1, true), true)
+      clock += 2_100
+      const t1 = Date.now()
+      const s2 = { at: t1 - 100, online: true, cores: 4, load1: 0.5, freeGb: 8, totalGb: 16, diskGb: 100 }
+      clock++ // The report can arrive a millisecond after the sample.
+      assert.equal(observe(id, s1, s2, true), true)
+      const started = s1.at - 12_000
+      assert.equal(measured(id, s2, started, t1), false, "receipt is newer than the sample clock")
+      assert.equal(measured(id, s2, started, Date.now()), true, "baseline settled before outlier")
+      const delayed = { at: t1 - 10_000, online: true, cores: 4, load1: 0.5, freeGb: 8, totalGb: 16, diskGb: 100 }
+      assert.equal(observe(id, s2, delayed, true), false, "outlier rejected")
+      assert.equal(measured(id, s2, started, Date.now()), true, "history preserved after single rejected outlier")
+      const s3 = { at: Date.now() - 50, online: true, cores: 4, load1: 0.5, freeGb: 8, totalGb: 16, diskGb: 100 }
+      assert.equal(observe(id, s2, s3, true), true, "next valid sample accepted")
+      assert.equal(measured(id, s3, started, Date.now()), true, "settled window continues across outlier")
+    } finally { Date.now = realNow }
 
     // run(): non-timed-out exit 137 must NOT claim "It took too long."
     const localSrv: Server = { id: "local", ssh: null, on: true }

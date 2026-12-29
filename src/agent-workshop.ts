@@ -1,7 +1,7 @@
 /** Finds and reserves an eligible own workshop whose T3 Code runtime and matching CLI executable are reachable. */
 import { hide } from "./secret.ts"
 import { run, shopFits, takes, type Ran } from "./servers.ts"
-import { ownShopCandidate, shopOpen, takeOwnShop, type Shop } from "./shop.ts"
+import { ownShopCandidate, releaseWait, shopOpen, takeOwnShop, type Shop } from "./shop.ts"
 import { WAIT_SHOP } from "./status.ts"
 import { all, get } from "./store.ts"
 import type { Project, Server } from "./types.ts"
@@ -449,6 +449,8 @@ function noWorkshopWait(
 ): { wait: string; cause: "room" } {
   const ownMay = all("server").filter(s => !s.rented && s.on && takes(p, s))
   const remaining = ownMay.filter(s => !skip.has(s.id))
+  const priority = releaseWait(remaining)
+  if (priority) return priority
   const hasBusy = remaining.some(s => shopFits(s) && !shopOpen(s))
   const hasUnmeasured = remaining.some(s => !s.load || (s.load.online && Date.now() - s.load.at > STALE_LOAD_MS))
 
