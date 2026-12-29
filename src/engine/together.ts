@@ -258,7 +258,7 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
     }
   }
   show()
-  const request = { resumed: quests, freshChecks, freshRun, quest: group[0]!.id, ...(repo && { repo }), commit: j.head,
+  const request = { resumed: quests, comparisons: native?.comparisons, freshChecks, freshRun, quest: group[0]!.id, ...(repo && { repo }), commit: j.head,
     wants, bases, first, previous: quests.flatMap(q => q.proofs ?? []), ...(on && { on }),
     ...(!native && (!on || (!merged && group.every(q => q.small))) && { light: true }),
     most: TEST_MOST.seconds, fullMinutes, ...(j.main && { main: j.main, news }), onUpdate: show }

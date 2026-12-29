@@ -2,6 +2,19 @@ import type { Load } from "./types.ts"
 
 export type Build = "independent" | "typescript" | "dotnet" | "bryta-startup" | "phone"
 
+/** Only the planner can identify a generated old-side script. Its current
+ * side just verifies HEAD. Every arbitrary command keeps ordinary detection. */
+export type ComparisonBuild = "dotnet" | "bryta-startup"
+
+export function busyProof(server: string, report: string) {
+  const reason = /^@busy-reason (candidate|startup|job|preempted)$/m.exec(report)?.[1]
+  const wait = reason === "candidate" ? `Server ${server} is already compiling this revision.`
+    : reason === "startup" ? `Waiting for the Bryta host startup check on ${server} to finish.`
+    : reason === "preempted" ? `The check on ${server} was interrupted. Waiting to retry.`
+    : `Server ${server} is finishing another job.`
+  return { wait, cause: "room" as const, ...(reason && { reason }) }
+}
+
 /** Scheduling hints only. Keep the original program, result and proof key intact. */
 export function plannedBuild(command: string): Build | undefined {
   // This script compiles the host and opens 127.0.0.1:5188 in each checkout.
@@ -29,11 +42,11 @@ export const startupLock = `if [[ "\${ICHOR_DOTNET_CANDIDATE:-}" =~ ^[0-9a-f]{64
   # A fresh controller can see a quiet CPU reading before the first build
   # spins up. Give that checkout five seconds, then return an ordinary wait.
   exec 5>"$root/done/dotnet-$ICHOR_DOTNET_CANDIDATE.lock"
-  flock -w 5 5 || { echo @busy; exit 0; }
+  flock -w 5 5 || { echo "@busy-reason candidate" >&2; echo @busy; exit 0; }
 fi
 if [ "\${ICHOR_BRYTA_STARTUP:-}" = 1 ]; then
   exec 6>"$shop/bryta-startup.lock"
-  flock -n 6 || { echo @busy; exit 0; }
+  flock -n 6 || { echo "@busy-reason startup" >&2; echo @busy; exit 0; }
 fi`
 
 /** A separate process group can include the compiler, MSBuild and its

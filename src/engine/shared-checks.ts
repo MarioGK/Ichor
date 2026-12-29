@@ -42,11 +42,12 @@ export async function proveShared(p: Project, x: Request, runs: SharedRun[], j: 
   if ("wait" in progress) return progress
   const resumed = progress.proofs.length && x.quest ? [{ id: x.quest, proofs: progress.proofs }, ...x.resumed ?? []] : x.resumed
   const wants = runs.map(r => ({ ...r.what, minutes }))
+  const comparisons = new Map(olds.map(o => [o.what.run!, o.parts.some(part => part.name === "startup") ? "bryta-startup" : "dotnet"] as const))
   const [others, together] = await Promise.allSettled([
     own.length ? proveAcross(p, { ...x, wants: own.map(i => x.wants[i]!), ids: own.map(i => x.ids?.[i] ?? `P${i + 1}`), bases: own.map(i => x.bases?.[i]),
       first: pick(x.first), news: pick(x.news), freshChecks: new Set(pick(x.freshChecks)),
       onUpdate: proofs => { place(proofs); x.onUpdate?.(all.slice()) } }, releaseWaiting) : { proofs: [] },
-    proveAcross(p, { ...shared, resumed, onUpdate: progress.onUpdate, wants, ids: undefined, bases: runs.map(r => r.base), news: wants.map((_, i) => i),
+    proveAcross(p, { ...shared, resumed, comparisons, onUpdate: progress.onUpdate, wants, ids: undefined, bases: runs.map(r => r.base), news: wants.map((_, i) => i),
       freshChecks: new Set(fresh ? wants.keys() : []) }, releaseWaiting),
   ])
   for (const r of [others, together]) if (r.status === "rejected") throw r.reason

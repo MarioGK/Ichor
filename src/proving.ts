@@ -22,7 +22,7 @@ import { worker } from "./server-role.ts"
 import { hide } from "./secret.ts"
 import { pressured, PRESSURE_WAIT } from "./proof-pressure.ts"
 import { compilerFits } from "./compiler-capacity.ts"
-import { buildBudget, buildScope, plannedBuild, startupLock, type Build } from "./proof-build.ts"
+import { buildBudget, buildScope, busyProof, plannedBuild, startupLock, type Build, type ComparisonBuild } from "./proof-build.ts"
 import { measured } from "./startup-memory.ts"
 import { compilerHeadroom, run, takes } from "./servers.ts"
 import { ProofQueue } from "./proof-queue.ts"
@@ -230,6 +230,7 @@ type RunSpec = {
   afterAttempt?: AfterAttempt
   bounded?: boolean
   coverage?: string
+  comparisonBuild?: ComparisonBuild
   comparisonMain?: string
 }
 
@@ -529,7 +530,7 @@ fi
 printf '@prep-ok\\n'`
 
 /** Runs one command in its own fresh detached worktree with timeout, ICHOR_PROOF cleanup, and capped output. */
-const RUN_SCRIPT = (agent: boolean, strict = false) => `set -e
+const RUN_SCRIPT = (agent: boolean, strict = false, checkHead = false) => `set -e
 ${GIT_ENV}
 root="$HOME/ichor/proofs"
 mkdir -p "$root"
@@ -621,7 +622,7 @@ while [ "$JOB" != light ]; do
       fi
     done
   fi
-  if [ "$waited" -gt 120 ]; then rm -f -- "$out" "$rcf" "$hf" "$tf" "$tf2"; rmdir "$wt"; echo "@busy"; exit 0; fi
+  if [ "$waited" -gt 120 ]; then rm -f -- "$out" "$rcf" "$hf" "$tf" "$tf2"; rmdir "$wt"; echo "@busy-reason job" >&2; echo "@busy"; exit 0; fi
   sleep 1
 done
 
@@ -794,7 +795,7 @@ case "$info" in
   *) exit 1 ;;
 esac
 cd - >/dev/null
-printf '@prepared %s\\n' "$KEY"` : '( cd "$wt" && packages ) || true'}
+printf '@prepared %s\\n' "$KEY"` : checkHead ? '' : '( cd "$wt" && packages ) || true'}
 
 # A home of its own for each run: nothing of another run is read there, and nothing is written into the real one. Tools and what they have
 # fetched are still found where they are.
@@ -830,6 +831,7 @@ ksafe=\${KEY//[^A-Za-z0-9._:-]/_}
 report_early_kill() {
   if [ -e "$shop/preempt-$$" ] || { [ -e "$shop/preempt-key-$ksafe" ] && [ "$shop/preempt-key-$ksafe" -nt "$out" ]; }; then
     rm -f -- "$shop/preempt-$$" "$shop/preempt-key-$ksafe" 2>/dev/null || true
+    echo "@busy-reason preempted" >&2
     echo "@busy"
   else
     echo "@killed 137"
@@ -1159,7 +1161,11 @@ async function executeRun(
 ): Promise<RunResult> {
   // Explicit standalone runners have no fleet telemetry. Every held workshop
   // and every independent compiler shares the registered worker's budget.
-  const build = spec.coverage ? "independent" : server.load || get("server", server.id) ? plannedBuild(spec.cmd) : undefined
+  // The generated comparison includes both branches and may define an
+  // unused startup helper. Reserve for what this checkout actually runs.
+  const checkHead = !!spec.comparisonBuild && spec.role === "now"
+  const build = spec.coverage ? "independent" : checkHead || !(server.load || get("server", server.id)) ? undefined
+    : spec.comparisonBuild ?? plannedBuild(spec.cmd)
   const target = repoTarget(p, repo)
   const candidate = build === "dotnet" || build === "bryta-startup"
     ? sha256(JSON.stringify([target.id, spec.checkout])) : undefined
@@ -1190,7 +1196,7 @@ async function executeRun(
       ...(spec.files.length ? { FILES: spec.files.join("\n") } : {}),
     }
     const outerMs = spec.limitSec * 1000 + 300_000
-    const script = RUN_SCRIPT(!!agentProof(p, spec.cmd), !!spec.coverage)
+    const script = RUN_SCRIPT(!!agentProof(p, spec.cmd), !!spec.coverage, checkHead)
     const r = await run(server, spec.afterAttempt ? afterWorker(script) : script, env, "", outerMs).catch(e => ({ ok: false, out: "", err: String(e) }))
     if (spec.afterAttempt && (!r.ok || ("lost" in r && r.lost) || afterTree(r.out, spec.key, spec.checkout) !== spec.tree))
       return { wait: "Waiting for the worker's post-release result.", cause: "room" }
@@ -1214,7 +1220,7 @@ async function parseAnswer(server: Server, p: Project, spec: RunSpec, r: Awaited
     if (/^@killed 137$/m.test(r.out)) {
       return { wait: `Server ${server.id} killed the command (SIGKILL / possible OOM).`, cause: "room", ...(spec.coverage && { reason: "bad-exit:137" }) }
     }
-    if (/^@busy$/m.test(r.out)) return { wait: `Server ${server.id} still ends its last job.`, cause: "room" }
+    if (/^@busy$/m.test(r.out)) return busyProof(server.id, r.err)
     if (!r.ok || !/^@proof-done$/m.test(r.out)) {
       const badExit = spec.coverage ? /^@bad-exit (\d+)$/m.exec(r.out)?.[1] : undefined
       const detail = r.err || "The connection ended before the command finished."
@@ -1481,7 +1487,7 @@ async function shopFor(p: Project, what: string, own = false): Promise<Shop | { 
  */
 export async function prove(
   p: Project,
-  x: { afterAttempt?: AfterAttempt; resumed?: readonly Pick<Quest, "id" | "proofs">[]; freshChecks?: ReadonlySet<number>; freshRun?: string; quest?: string; repo?: string | WorkspaceRepo; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; previous?: readonly Proof[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; /** Longer than this many seconds no command holds up the quest: then it is not proven, and no fault. */ most?: number; /** Explicit limits for checks the Angel needs on a solo retry. */ fullMinutes?: ReadonlySet<string>; /** The version of the main branch. What fails there in the same way is no fault of this one. */ main?: string; /** Those of `wants` that show something new. They fail on the main branch by nature, so that excuses nothing. */ news?: number[]; /** What fails on a rented machine is tried again there, not on an own server. */ stay?: boolean; /** After delivery the first completed result counts, even if a retry would pass. */ noRetry?: boolean; onUpdate?: (proofs: Proof[]) => void },
+  x: { comparisons?: ReadonlyMap<string, ComparisonBuild>; afterAttempt?: AfterAttempt; resumed?: readonly Pick<Quest, "id" | "proofs">[]; freshChecks?: ReadonlySet<number>; freshRun?: string; quest?: string; repo?: string | WorkspaceRepo; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; previous?: readonly Proof[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; /** Longer than this many seconds no command holds up the quest: then it is not proven, and no fault. */ most?: number; /** Explicit limits for checks the Angel needs on a solo retry. */ fullMinutes?: ReadonlySet<string>; /** The version of the main branch. What fails there in the same way is no fault of this one. */ main?: string; /** Those of `wants` that show something new. They fail on the main branch by nature, so that excuses nothing. */ news?: number[]; /** What fails on a rented machine is tried again there, not on an own server. */ stay?: boolean; /** After delivery the first completed result counts, even if a retry would pass. */ noRetry?: boolean; onUpdate?: (proofs: Proof[]) => void },
 ): Promise<ProofWait | { proofs: Proof[] }> {
   const wants = x.wants ?? []
   const rTarget = repoTarget(p, x.repo)
@@ -1653,8 +1659,9 @@ export async function prove(
         const recheck = !!attempt || x.freshChecks?.has(i) || x.freshRun === cmd
         const check = (spec: RunSpec) => recheck ? executeRun(target.server, p, spec, job, true, false, x.repo) : runOrReuse(target.server, p, spec, job, x.resumed, x.repo)
         const nowKey = executionKey(["now", rTarget.id, prep.commitTree], cmd, limitSeconds(w), comparisonKey(p, prep.commitSha, comparisonMain, x.repo))
+        const comparisonBuild = x.comparisons?.get(cmd)
         const nowSpec: RunSpec = {
-          role: "now",
+          role: "now", comparisonBuild,
           comparisonMain,
           key: attemptKey || nowKey,
           afterAttempt: attempt,
@@ -1744,7 +1751,7 @@ export async function prove(
           // Earlier store and server entries may hide a trial timeout behind its summary.
           const beforeKey = executionKey(["before-v2", rTarget.id, baseTree, fileEntries], cmd, lim, comparisonKey(p, actualBase, comparisonMain, x.repo))
           const beforeSpec: RunSpec = {
-            role: "before",
+            role: "before", comparisonBuild,
             comparisonMain,
             key: beforeKey,
             checkout: actualBase,

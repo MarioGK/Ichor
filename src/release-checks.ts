@@ -1,6 +1,7 @@
 /** Repository-specific release requirements. The engine plans them, a workshop runs them at the joined commit. */
 import { sameGitObjectFormat } from "./git-object-format.ts"
 import { repoKey } from "./ichor-repo.ts"
+import type { ComparisonBuild } from "./proof-build.ts"
 import type { ProveAllPlan, QuestProofPlan } from "./proof-comparison.ts"
 import type { Proof, Prove } from "./types.ts"
 
@@ -197,9 +198,9 @@ printf 'Verified Bryta %s on %s\\n' "$CHECKOUT" "$COMPARISON_MAIN"`
   const minutes = checkMinutes(steps, true)
   const what = { run, minutes, why: "Verify the combined Bryta release." }
   const key = (w: Prove) => w.run === run && !w.exit && !w.before ? "bryta-release" : undefined
-  const comparisons = new Set<string>()
+  const comparisons = new Map<string, ComparisonBuild>()
   return {
-    what, key,
+    what, key, comparisons,
     /** It builds, so it needs its own time and not the short one of an ordinary check. */
     timed: (w: Prove) => !!key(w) || (!!w.run && comparisons.has(w.run)),
     plan(plan: QuestProofPlan): QuestProofPlan {
@@ -220,7 +221,7 @@ printf 'Verified Bryta %s on %s\\n' "$CHECKOUT" "$COMPARISON_MAIN"`
       const add = (entry: QuestProofPlan["entries"][number]) => { entries.push(entry); added.add(entry.id) }
       for (const { entry: { n, base, what: old }, wants } of groups.values()) {
         const run = comparison(wants)
-        comparisons.add(run)
+        comparisons.set(run, wants.some(steps => steps.some(s => s.startup)) ? "bryta-startup" : "dotnet")
         add({ id: `P${++last}`, ...(n !== undefined && { n }), base,
           what: { run, before: true, ...(old.files?.length && { files: old.files }), minutes, why: "The old code fails each of these checks." } })
       }
