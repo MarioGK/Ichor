@@ -1,6 +1,7 @@
 /**
  * Entry point for executing the God's decision on a wake note.
  */
+import { checkRepairQuestion } from "./check-repair.ts"
 import { technicalRecovery } from "./technical.ts"
 import { tasksOf } from "../engine/kept.ts"
 import { isFlash } from "../model-sets.ts"
@@ -75,7 +76,9 @@ export function applyWakeAnswer(
 
   const question = typeof fix.text === "string" ? fix.text.trim() : ""
   const sameQuestion = !question || !replyRaw.trim() || question === replyRaw.trim()
-  if (fix.do === "ask" && sameQuestion
+  const checkAsk = q.left && fix.do === "ask" && Object.keys(fix).every(k => k === "do" || k === "text")
+    && checkRepairQuestion(q, question || replyRaw) && (sameQuestion || checkRepairQuestion(q, replyRaw))
+  if (fix.do === "ask" && (q.left ? checkAsk : sameQuestion)
     && technicalRecovery(q, question || replyRaw)) return { ok: true }
 
   if (hCase) {
@@ -142,6 +145,8 @@ export function applyWakeAnswer(
     const nextHelp: QuestHelp = {
       ...q.help!,
       state: "asked",
+      // The short card and two-line mirror can omit part of a mixed request.
+      ...(q.left && !checkAsk && { mustAsk: true }),
       question,
       blocked: undefined,
       after: undefined,

@@ -1,5 +1,7 @@
 /** A missing verdict and checking a timed-out writer are engine work. Never turn
  * the question into instructions, an owner answer or permission to skip a check. */
+import { checkRepairQuestion, checkRepairAllowed, verifiedCheckRepair } from "./check-repair.ts"
+import { clearReposTransient } from "../engine/quest-repos.ts"
 import { missingMainRetry } from "./missing-main.ts"
 import { nextHour } from "../clock.ts"
 import { buildOnBlockers } from "../engine/builds-on.ts"
@@ -80,7 +82,7 @@ export function technicalRecovery(q: Kept, text?: string, capacity = false): boo
   if (!p || p.archived || get("quest", q.id) !== q || !h || h.state === "waiting" || (text !== undefined && !text)
     || (h.state === "asked" && (!text || h.question !== text)) || h.mustAsk || h.total >= TOTAL_MAX_TRIES
     || h.pending || h.blocked || h.after !== undefined || h.afterId || h.forIchor || h.until || h.then
-    || q.undo || q.broke || q.pushed || q.landing || q.passed || q.short || q.workerStart || q.wants
+    || q.undo || q.broke || q.pushed || q.landing || q.short || q.workerStart || q.wants
     || q.questions?.some(x => x.state === "open" || (x.state === "answered" && !x.sent) || (x.correction && !x.correction.sent))) return false
 
   const c = h.case
@@ -93,9 +95,12 @@ export function technicalRecovery(q: Kept, text?: string, capacity = false): boo
   const cause = c ? "answer" : inferStuckCause(q)
   const proof = !c && cause === "rounds" && !unfinished.length && tasks.length > 0 &&
     !!q.left && leftRepair(q).tested && leftProblems(q).length > 0
-  if (q.left && !proof) return false
+  if ((q.left || q.passed) && !proof) return false
+  if (proof && !checkRepairAllowed(q, tasks)) return false
+  const checked = proof && verifiedCheckRepair(q)
   if (proof) {
-    if (text !== undefined && !capacity) return false
+    if (!checked && (q.passed || q.left?.tested && q.proofs?.length)) return false
+    if (text !== undefined && !capacity && (!checked || !checkRepairQuestion(q, text))) return false
   } else if (worker) {
     if (c || cause !== "plans" || unfinished.length !== 1 || worker.state !== "stuck" || worker.why !== "Not done in time."
       || !worker.run?.ended || !worker.run.branch || worker.parked || worker.commit || worker.check) return false
@@ -106,19 +111,21 @@ export function technicalRecovery(q: Kept, text?: string, capacity = false): boo
       || (q.flashFailures?.commit === q.commit && q.flashFailures.stop)) return false
   }
   const resume = !!c && !!text && resumeReview(q, text)
-  if (text !== undefined && !capacity && !resume && !technicalQuestion(text, worker)) return false
+  if (!proof && text !== undefined && !capacity && !resume && !technicalQuestion(text, worker)) return false
   const key = c ? caseReasonKey(c) : reasonKey(q, cause, tasks)
   if (h.reasons.some(r => sameReason(r.key, key, cause) && r.tries >= REASON_MAX_TRIES)) return false
 
   const id = wakeNoteId(q.id, h.n), wake = get("message", id)
-  if (text === undefined && (wake || get("message", fixChatId(q.id, h.n)))) return false
+  if (text === undefined && wake && (!checked || wake.note !== "open" || p.reading?.includes(id))) return false
   if (wake && !matchesWake(wake, q, h.n)) return false
   const chat = get("message", fixChatId(q.id, h.n))
-  if (chat && !capacity && !(resume && resumeReview(q, chat.text)) && (!text || !chat.text.endsWith(text) || !technicalQuestion(chat.text, worker))) return false
+  if (chat && (text === undefined || proof && (chat.answers || chat.options || chat.suggestion || chat.multi || chat.question))) return false
+  if (proof && chat && !capacity && !checkRepairQuestion(q, chat.text)) return false
+  if (!proof && chat && !capacity && !(resume && resumeReview(q, chat.text)) && (!text || !chat.text.endsWith(text) || !technicalQuestion(chat.text, worker))) return false
   if (chat && (chat.project !== p.id || chat.quest !== q.id || chat.from !== "god" || !chat.asks || chat.to
     || all("message").some(m => m.project === p.id && m.from === "you" && (m.projectAnswerTo === chat.id || m.re?.message === chat.id)))) return false
 
-  const retry = proof && missingMainRetry(q, tasks, p.branch)
+  const retry = proof && !q.passed && missingMainRetry(q, tasks, p.branch)
   const reason = retry ? "Run the proof again with the original main revision." : proof ? "Repair the failing command and run the checks again." : worker ? "Check the original worker and preserve its edits before retrying." : "Retry the mandatory Flash review with the checked work."
   const help: QuestHelp = {
     ...clearedCaseHelp(h)!, reasons: bumpReasons(h.reasons, key, cause), total: h.total + 1,
@@ -131,7 +138,13 @@ export function technicalRecovery(q: Kept, text?: string, capacity = false): boo
   } else if (worker || proof) {
     // Normal retry keeps the exact thread and branch. Dispatch verifies the
     // original writer and saves its work before allowing a replacement.
-    reopenQuest(p, q, { parkStuck: true, keepReplanned: true, help })
+    // The repaired revision needs fresh proof and a new Angel pass.
+    const source = checked ? writeQuest(q, {
+      passed: undefined, provedCommit: undefined, tested: undefined, trying: undefined, reviewCheckpoint: undefined,
+      repos: clearReposTransient(q.repos, ["passed", "provedCommit", "tested"]),
+    }) : q
+    if (get("quest", q.id) !== source) return true
+    reopenQuest(p, source, { parkStuck: true, keepReplanned: true, help })
   } else {
     writeQuest(q, {
       state: "judging", help, judge: undefined, why: undefined,

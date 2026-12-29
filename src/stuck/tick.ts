@@ -227,8 +227,8 @@ export function stuckTick(q: Quest): void {
     const wake = help.n
     const id = wakeNoteId(cur.id, wake)
     const note = get("message", id)
+    if ((!note || cur.left) && !repairBlocked(cur) && technicalRecovery(cur)) return
     if (!note) {
-      if (!repairBlocked(cur) && technicalRecovery(cur)) return
       // A crash can leave the investigation saved without its wake note.
       if (help.tried?.some(t => t.n === wake && t.do === "investigate")) {
         openInvestigation(cur)
