@@ -97,7 +97,13 @@ async function click(page: PageHandle, selector: string, label: string) {
   await page.eval(`(() => {
     const b = ${button};
     const r = b.getBoundingClientRect();
-    if (!b.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2))) throw Error(${JSON.stringify(label + " is covered")});
+    const hit = () => b.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2));
+    if (!hit()) throw Error(${JSON.stringify(label + " is covered")});
+    // A DOM click skips WebKit's focus transfer between touchend and click.
+    if (b.closest(".folder-editor")) {
+      b.focus({ preventScroll: true });
+      if (!hit()) throw Error("Folder action moved during tap: " + b.textContent);
+    }
     b.click();
   })()`)
 }
