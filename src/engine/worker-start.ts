@@ -1,3 +1,4 @@
+import { ownedMergeReady, proveOwnedMerge } from "./owned-merge.ts"
 import { currentRepair } from "./unsent-repair.ts"
 import { queueCollision, verifyCollision } from "./collision-retry.ts"
 import { interruptScoutCheck, missingScout } from "./scout-recovery.ts"
@@ -102,7 +103,7 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
       if (t?.parked) {
         const now = quest()
         if (!now || wordsTotal(now) !== wordsTotal(q) || !pickupAllowed(now, t) ||
-            ((repairReceipt(t) || t.parked.siblingMerge) && pickupHold(now, t))) return false
+            ((repairReceipt(t) || t.parked.siblingMerge || t.parked.ownedMerge) && pickupHold(now, t))) return false
       }
       if (t?.collisionRetry && t.parked) {
         const now = quest(), part = task()
@@ -148,6 +149,10 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
     }
     async function beforeLookup() {
       const part = task()
+      if (part?.parked?.ownedMerge) {
+        const now = quest()
+        if (!now || !ownedMergeReady(p, now, part)) throw new t3.SendCancelled("The completed repair history changed.")
+      }
       if (part?.parked?.siblingMerge) {
         const now = quest()
         if (!now) throw new t3.SendCancelled("The worker assignment changed.")
@@ -211,6 +216,13 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
           .catch(() => ({ why: "Could not verify the saved repair history and remote branches." }))
         if ("why" in result) throw new t3.SendCancelled(result.why)
         sibling = result
+      }
+      if (t?.parked?.ownedMerge) {
+        const part = task()
+        if (!part || !owns() || !guard()) throw new t3.SendCancelled("The confirmed repair assignment changed.")
+        const proof = await proveOwnedMerge(p, quest()!, part, record).catch(() => undefined)
+        if (!proof || !proof.current()) throw new t3.SendCancelled("Check the original worker and completed repairs before starting.")
+        stillClear = proof.current
       }
       if (t?.parked?.verifyTerminal) {
         const revision = await terminalRevision(p, t, true)
@@ -301,6 +313,8 @@ export async function recoverWorker(p: Project, q: Kept, record: WorkerStart, t?
     }
     return wait
   }
+  if (t?.parked?.ownedMerge && run && saved.phase !== "submit")
+    return { wait: "An existing launch cannot belong to this unsent repair.", cause: "owner", owner: true }
   // A replacement intent is adoption-only, even if its lookup is empty.
   if (t?.collisionRetry && (saved.phase !== "submit" || !run)) {
     if (run === undefined) recordProbeBackoff(q, saved, repairs, Date.now())

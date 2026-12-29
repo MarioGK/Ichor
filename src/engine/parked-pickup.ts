@@ -95,6 +95,11 @@ export async function preparePickup(p: Project, q: Kept, t: KeptTask, branch: st
   if (!current()) return changed
   const hold = pickupHold(q, t)
   if (hold) return hold
+  // This receipt names a complete join with no parked work. A generic
+  // pickup could publish or retire an unexpected save between our checks.
+  // Submission re-reads the exact remote join and terminal checkout.
+  if (old.ownedMerge) return branch === taskBranch(B, q, t)
+    ? { base: "origin/" + B, parked: false } : previousWorkerWait
   // The original pickup returned @none. Never run PICKUP (which can
   // publish a merge) for a collision retry. Both submission probes verify
   // the remote tips and absence of saves again before transport.

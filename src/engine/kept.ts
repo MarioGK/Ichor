@@ -215,6 +215,8 @@ export type KeptTask = Task & Preference & {
   handoffs?: { thread: string; server: string; branch: string; started: number; commit: string }[]
   /** Previous run whose unfinished work may be parked, after a limit or lost server. */
   parked?: {
+    /** Earlier completed turns were on an owned checkout. No pickup may publish over them. */
+    ownedMerge?: { tip: string; offered: number; stamp: string }
     /** Revalidate the exact sibling join and sleeping author before sending the first repair. */
     siblingMerge?: { tip: string; owner: string; offered: number; copy: NonNullable<KeptTask["sleepCopy"]>; stamp: string }
     thread: string; branch?: string; snapshot?: string; /** sendBack never submitted the repair to this earlier worker. */ unsentRepair?: true; /** A timeout may leave turns queued on the original worker. */ verifyTerminal?: boolean; /** The server it left, why, and its last words, for the one who goes on. */ from?: string; why?: string; said?: string }

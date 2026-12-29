@@ -17,13 +17,14 @@ import { eligibleBuilder } from "./builder-dispatch.ts"
 import { branchOf, fresh, hash, tasksOf, type Kept, type KeptTask } from "./kept.ts"
 import { originOf } from "./legacy-start.ts"
 import { verifyRetiredSibling } from "./retired-sibling.ts"
+import { proveOwnedMerge } from "./owned-merge.ts"
 import { exactSiblingMerge } from "./sibling-merge.ts"
 import type { WorkerStart } from "./worker-start.ts"
 import { removedRentalHistory } from "./removed-rental-repair.ts"
 import { taskWaits, updateQuestWait } from "./waits.ts"
 import { readableWorker, terminalRevision } from "./worker-terminal.ts"
 
-function borrowedFrom(q: Kept, t: KeptTask, dispatch = false, retired = false) {
+function borrowedFrom(q: Kept, t: KeptTask, dispatch = false, retired = false, owned = false) {
   const r = t.run, parked = t.parked, recovery = t.providerRecovery
   if (!r?.ended || !r.thread || !r.branch || !q.commit || t.role !== "repair" || !t.together || t.tries !== 0 ||
       t.retryRun || t.retryMerge || t.retryProof || t.workerStart || t.commit || t.proofTarget || (t.sleepCopy && !parked?.unsentRepair) ||
@@ -64,7 +65,7 @@ function borrowedFrom(q: Kept, t: KeptTask, dispatch = false, retired = false) {
     const first = peers.find(x => x.n === agent.n)
     if (!parked.unsentRepair || peers.length !== 2 || !first?.run?.ended || first.n >= owner.n ||
         first.run.started !== agent.started || first.run.ended !== agent.ended || first.run.ended > owner.run.started ||
-        first.commit !== owner.commit || first.proved !== first.commit || owner.proved !== owner.commit ||
+        (!owned && first.commit !== owner.commit) || first.proved !== first.commit || owner.proved !== owner.commit ||
         owner.role !== "repair" || r.seenCount !== 1 || !r.seen || (!retired && !get("server", r.server))) return
   }
   // Only these paths in sendBack precede tellRun. An exception during a
@@ -215,8 +216,21 @@ export async function validateSiblingStart(p: Project, q: Kept, t: KeptTask, int
 }
 
 export async function detachBorrowedRun(p: Project, q: Kept, t: KeptTask) {
+  if (t.parked?.siblingMerge || t.parked?.ownedMerge) return false
   const receipt = borrowedFrom(q, t)
-  if (!receipt || t.parked?.siblingMerge) return false
+  // The first builder and a later repair can have different proved commits
+  // on the same thread. Only a fresh owned checkout can prove that advance.
+  if (!receipt && t.parked?.unsentRepair && !t.sleepCopy && borrowedFrom(q, t, false, false, true)) {
+    const checked = await proveOwnedMerge(p, q, t).catch(() => undefined)
+    if (!checked?.current()) return false
+    save("task", { ...t, parked: { ...t.parked, ownedMerge: checked.receipt },
+      run: undefined, together: undefined, providerRecovery: undefined } as KeptTask)
+    await confirmWrite("task", t.id)
+    taskWaits.delete(t.id)
+    updateQuestWait(p, q)
+    return true
+  }
+  if (!receipt) return false
   const { owner, history } = receipt
   const r = t.run!, s = get("server", r.server)
   const siblings = completedSiblings(q, t)

@@ -34,21 +34,23 @@ export function detachedRepair(t: KeptTask) {
     !t.notes?.length && !t.shots?.length && !t.tried?.length && !t.result && !t.summary
 }
 
-function claimed(p: Project, q: Kept, t: KeptTask, owner: KeptTask) {
+export function repairSourceClaimed(p: Project, q: Kept, t: KeptTask, owner: KeptTask, first?: KeptTask) {
   const { thread, branch } = t.parked!
   const quests = all("quest") as Kept[], tasks = all("task") as KeptTask[]
-  // Remove precisely the three expected links to the completed source.
+  // Omit the candidate and exact completed source turns. For an unsent
+  // borrowed offer the run and zero-attempt claim are copies of the owner.
   const index = collectStoreThreads({ projects: all("project"), routines: all("routine"),
     quests: quests.map(a => a !== q ? a : { ...a, threads: a.threads?.filter(id => id !== thread),
       agents: a.agents?.filter(r => r.thread !== thread) }),
-    tasks: tasks.map(a => a === t ? { ...a, parked: undefined } : a === owner ? { ...a, run: undefined } : a) })
+    tasks: tasks.map(a => a === t ? { ...a, parked: undefined, ...(first && { run: undefined, providerRecovery: undefined }) }
+      : a === owner || a === first ? { ...a, run: undefined } : a) })
   const projects = new Map(quests.map(a => [a.id, a.project]))
   return index.knownIds.has(thread) || index.blocked.has(thread) ||
     index.activeBranchesByProject.get(p.id)?.has(branch!) || index.unknownActiveBranchProjects.has(p.id) ||
     quests.some(a => openQuestionForThread(a, thread) || unsentAnswerForThread(a, thread) ||
       unsentCorrectionForThread(a, thread) || a.voiceLaunch?.run.thread === thread ||
       (a.project === p.id && a.agents?.some(r => r.branch === branch && r.thread !== thread))) ||
-    tasks.some(a => a !== t && a !== owner && [a.run, a.check, a.parked, a.providerRecovery, a.sleepCopy].some(r =>
+    tasks.some(a => a !== t && a !== owner && a !== first && [a.run, a.check, a.parked, a.providerRecovery, a.sleepCopy].some(r =>
       r?.thread === thread || (r?.branch === branch && (!projects.has(a.quest) || projects.get(a.quest) === p.id))))
 }
 
@@ -102,7 +104,7 @@ function source(p: Project, q: Kept, t: KeptTask, x: WorkerStart) {
       siblings.some(other => other.n === t.n || other.state !== "done" || other.workerStart ||
         (other.run && !other.run.ended) || (other.check && !other.check.ended)) ||
       q.agents?.some(other => other.n === t.n || other.state === "running") || q.lostTasks?.some(l => l.n === t.n) ||
-      q.events?.some(e => e.n === t.n && ["begun", "again", "lost"].includes(e.what)) || claimed(p, q, t, owner)) return
+      q.events?.some(e => e.n === t.n && ["begun", "again", "lost"].includes(e.what)) || repairSourceClaimed(p, q, t, owner)) return
 
   // Queue writes change the attempt key, count and wait explanation only.
   const { workerStart, workerRepairs, collisionRetry, branchRetry, modelWhy, ...inputs } = t

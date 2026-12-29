@@ -615,6 +615,8 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
       hold(); hold = undefined
       const r = await starting
       // A pre-existing match on the replacement branch belongs to someone else.
+      if (x.task?.parked?.ownedMerge && !submission?.submitted())
+        throw new t3.SendCancelled("An existing launch cannot belong to this unsent repair.")
       if (x.task?.collisionRetry && !submission?.submitted()) return checking(s.id)
       if (submission && !submission.valid()) return checking(s.id)
       if (slot && initial) clearLaunchBackoff(attemptKey(initial, x.task))

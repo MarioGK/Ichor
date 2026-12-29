@@ -376,6 +376,12 @@ The [final launch guard](../../src/engine/worker-start.ts) rechecks the merge an
 
 If an old repair offer was created during the original worker’s current sleep, it could never have run before that sleep. Ichor checks the saved refusal before submission, the order of completion, sleep and return for repair, the proved commit on the merged branch and the absence of competing work. The original author’s record is preserved. For an explicitly unsent repair already present at sleep, a [verified sleep copy](../../src/worker-backup.ts) must match the proved builder commit, its parked Git reference and the same uninterrupted sleep. An unrelated repair branch with a different suffix can be excluded only when the local fetch history records that exact remote tip before the wish. The intended destination always stays protected. After a rental is removed, [a chain of completed turns](../../src/engine/removed-rental-repair.ts) can account for a single agent record ending partway through the work. Ichor checks the ordered receipts and Git ancestry, including any [later builder tip and completed sibling](../../deploy/tests/removed-rental-repair.ts).
 
+### A repair waits on a completed builder
+
+When the first repair advanced an owned worker’s branch, a later unsent offer can [continue from the quest branch](../../src/engine/owned-merge.ts) after the builder and repair both have proof. Ichor checks the two completed turns, clean checkout and original branch. Git must show that the repair includes the builder’s work and the failed comparison includes the repair.
+
+Ichor checks the [exact merge](../../src/engine/sibling-merge.ts) of any parallel repairs, including their branches, parents and resulting files. It repeats the checks after saving the launch intent. Pending turns, unsaved work, another claim, a changed branch or an unexpected parked save prevent a new start. The [recovery test](../../deploy/tests/owned-merge.ts) also checks that two simultaneous dispatches start only one repair. The usual proof, Angel and release checks still apply.
+
 ### Detached unsent repairs after rental retirement
 
 When an explicitly unsent repair detaches, the [handoff](../../src/engine/borrowed-run.ts) keeps the saved copy in `parked.siblingMerge` and clears the borrowed run. If the rental retires, the [historical verifier](../../src/engine/retired-sibling.ts) needs independent evidence to reproduce the original stamp. A submitted turn that failed before dependency resume follows separate failed-turn checks.
