@@ -8,6 +8,9 @@
  */
 
 import { renderSvg, type Shape, type SigilOpts } from "./icons.ts"
+import waiting from "./portraits/angel-waiting.png" with { type: "dataurl" }
+import reviewing from "./portraits/angel-reviewing.png" with { type: "dataurl" }
+import passed from "./portraits/angel-passed.png" with { type: "dataurl" }
 
 export type { AngelState, JudgeState, SigilOpts, SigilTone } from "./icons.ts"
 export { angelSign, judgeSign } from "./icons.ts"
@@ -103,9 +106,21 @@ const JUDGE_256_SHAPES: Record<"waiting" | "fighting" | "beaten", readonly Shape
   ],
 }
 
-/** Renders the full 256x256 Angel of Judgement master illustration (waiting, fighting, or beaten). */
+// One 128px master at both sizes. Keep the vector silhouettes for print, mono and
+// server rendering where an unbundled asset import is a path instead of image data.
+const portraits = { waiting, fighting: reviewing, beaten: passed }
+function angelPortrait(state: keyof typeof portraits, size: 128 | 256, opts?: SigilOpts) {
+  const data = portraits[state]
+  if ((opts?.tone && opts.tone !== "dark") || !data.startsWith("data:image/png;base64,")) return
+  const frame = renderSvg(`0 0 ${size} ${size}`, [], opts)
+  const dim = opts?.active === false ? ' style="filter:grayscale(1)"' : ""
+  const sampling = opts?.size && opts.size < 128 ? "" : ' image-rendering="pixelated"'
+  return frame.replace("</svg>", `<image width="${size}" height="${size}"${sampling}${dim} href="${data}"/></svg>`)
+}
+
+/** Renders the large Angel of Judgement illustration (waiting, fighting, or beaten). */
 export function judge256(state: "waiting" | "fighting" | "beaten", opts?: SigilOpts): string {
-  return renderSvg("0 0 256 256", JUDGE_256_SHAPES[state], opts)
+  return angelPortrait(state, 256, opts) ?? renderSvg("0 0 256 256", JUDGE_256_SHAPES[state], opts)
 }
 
 /** Alias of `judge256` for the Angel of Judgement. */
@@ -127,7 +142,7 @@ const JUDGE_128_SHAPES: Record<"waiting" | "fighting" | "beaten", readonly Shape
 
 /** Renders the 128x128 Angel of Judgement encounter art (waiting, fighting, or beaten). */
 export function judge(state: "waiting" | "fighting" | "beaten", opts?: SigilOpts): string {
-  return renderSvg("0 0 128 128", JUDGE_128_SHAPES[state], opts)
+  return angelPortrait(state, 128, opts) ?? renderSvg("0 0 128 128", JUDGE_128_SHAPES[state], opts)
 }
 
 /** Alias of `judge` for the Angel of Judgement. */

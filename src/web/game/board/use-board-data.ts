@@ -228,6 +228,7 @@ export function useBoardData(input: UseBoardDataInput) {
       quests: scopedQuests,
       tasksByQuest,
       project,
+      projectById,
       notes,
       usualMap: project ? usualByProject.get(project.id) : undefined,
       model: project ? etaModelByProject.get(project.id) : undefined,
@@ -236,7 +237,7 @@ export function useBoardData(input: UseBoardDataInput) {
       routines,
       now: refNow,
     })
-  }, [guest, quests, tasksByQuest, project, notes, usualByProject, etaModelByProject, scope.agents, scope.runningQuests, routines, refNow])
+  }, [guest, quests, tasksByQuest, project, projectById, notes, usualByProject, etaModelByProject, scope.agents, scope.runningQuests, routines, refNow])
 
   const leaderOptions = useMemo(() => {
     if (guest) return []

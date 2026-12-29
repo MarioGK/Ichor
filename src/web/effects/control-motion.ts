@@ -119,13 +119,13 @@ function edge(el: Element, phase: Phase, shape: Shape, kind?: MoveFeel): Stop {
   if (!kind) departures.get(slot)?.()
 
   const calm = power < 1, wild = power > 1
-  const distance = calm ? 4 : wild ? 24 : 16
-  const stroke = calm ? 1 : wild ? 4 : 3
+  const distance = calm ? 2 : wild ? 16 : 8
+  const stroke = calm ? 1 : wild ? 3 : 2
   const style = getComputedStyle(el)
   // Bundled CSS can express the same duration as 160ms or .16s.
   const time = style.getPropertyValue("--move").trim().split(/\s+/, 1)[0] ?? ""
   const base = parseFloat(time) * (time.endsWith("ms") ? 1 : 1000)
-  const duration = Math.max(100, Math.min(240, (base || 160) + (calm ? -40 : wild ? 75 : 25)))
+  const duration = Math.max(100, Math.min(240, (base || 160) + (calm ? -60 : wild ? 40 : -20)))
   const color = phase === "success" ? "var(--done)" : phase === "failure" ? "var(--bad)"
     : phase === "pending" || phase === "off" || leaving || kind === "close" ? "var(--silver)" : "var(--bright)"
   const node = document.createElement("div")
@@ -160,8 +160,8 @@ function edge(el: Element, phase: Phase, shape: Shape, kind?: MoveFeel): Stop {
     || (shape === "drawer" && x + width / 2 < innerWidth / 2) ? -1 : 1
   const travel = (n: number) => "translate" + (horizontal ? "X" : "Y") + "(" + sign * n + "px)"
   const contact = { transform: travel(0), opacity: calm ? .52 : 1 }
-  const away = { transform: travel(line ? Math.min(width, distance * 5) : distance), opacity: leaving || kind === "close" ? 0 : .35 }
-  const rebound = { transform: travel(calm ? 0 : wild ? -5 : -3), opacity: .75 }
+  const away = { transform: travel(line ? Math.min(width, distance * 3) : distance), opacity: leaving || kind === "close" ? 0 : .35 }
+  const rebound = { transform: travel(calm ? 0 : wild ? -3 : -1), opacity: .75 }
   const frames = leaving || kind === "close" ? [contact, rebound, away] : [away, contact, rebound, { ...contact, opacity: 0 }]
   const animation = rim.animate(frames, { duration, fill: "both", easing: calm ? "ease-out" : "steps(9, end)" })
   return trackMotion(el, animation, duration, node, leaving ? slot : undefined)

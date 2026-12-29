@@ -1,19 +1,10 @@
 /** Shared pixel motion, overlay runner, cue clock and drawing primitives for Ichor Impact effects. */
+import { IMPACT_COLORS } from "./palette.ts"
 import { prefs, reducedMotion } from "./prefs.ts"
 import { cardMasks } from "./stage-space.ts"
 import type { Strength } from "./types.ts"
 
-export const IMPACT_COLORS = {
-  rose: "#ff6987",
-  pale: "#ffb7c3",
-  crimson: "#ff5066",
-  mint: "#83f9cc",
-  gold: "#ffd189",
-  ivory: "#fff5ec",
-  silver: "#bcddff",
-  cyan: "#86eeff",
-  black: "#100d15",
-} as const
+export { IMPACT_COLORS }
 
 /** Reference order 0–8 durations in ms: board (0–2), quest detail (3–5), God chat (6–8). */
 export const IMPACT_DURATIONS: readonly number[] = [

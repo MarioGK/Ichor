@@ -823,11 +823,15 @@ function SearchPanelBody({
     const cur = liveRef.current
     if (!canAccessHit(hit, cur, scopeRef.current)) return ""
     if (hit.kind === "message") {
-      return `w/${hit.project}/chat/${hit.id}`
+      const loadedMsg = cur.message.find(m => m.id === hit.id && m.project === hit.project)
+      if (loadedMsg?.questChat) {
+        return `w/${hit.project}/quest/${encodeURIComponent(loadedMsg.questChat)}/chat/${encodeURIComponent(hit.id)}`
+      }
+      return `w/${hit.project}/chat/${encodeURIComponent(hit.id)}`
     }
     if (hit.kind === "quest" || hit.kind === "task" || hit.kind === "result") {
       const qid = hit.quest ?? hit.id
-      const q = cur.quest.find(x => x.id === qid)
+      const q = cur.quest.find(x => x.id === qid && x.project === hit.project)
       const base = q ? questPath(q) : `w/${hit.project}/quest/${qid}`
       if (hit.kind === "task") return `${base}/task/${encodeURIComponent(hit.id)}`
       if (hit.kind === "result") {

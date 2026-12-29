@@ -579,6 +579,10 @@ function memberDoc(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undef
       const answer = conversationAnswerOf(m)
       const ask = answer && m.re?.message && get("message", m.re.message)
       let shown = base
+      // The attempt number belongs only to this sender. Never cache it on a shared projection.
+      if (m.by === s.me.id && s.owned?.has(m.project) && m.from === "you" && m.note === "open" && m.state === "failed"
+        && !m.habit && !m.todo && !m.wake && !m.hops && !m.back && !m.other && !m.ownerOnly && !m.questChat)
+        shown = { ...shown, retrySeq: m.retrySeq ?? 0 }
       if (answer && ask && visibleConversationEntry(s, ask)) {
         const name = withoutCopiedTitles(m.project, unname(s, clean(answer.name)))
         shown = { ...shown, conversationAnswer: { name, role: answer.role } }

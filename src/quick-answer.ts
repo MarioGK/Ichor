@@ -38,6 +38,17 @@ export function quickAnswers(raw: unknown, maxLen = MAX_ANSWER_LABEL): string[] 
   return [...choices]
 }
 
+/** The words with every choice that got no button, so that none is lost in silence. A plain yes or no needs no list. */
+export function withLostChoices(text: string, raw: { answers?: unknown; options?: unknown }, shown: readonly string[] = []): string {
+  const source = Array.isArray(raw.answers) && raw.answers.length ? raw.answers : raw.options
+  if (!Array.isArray(source)) return text
+  const labels = [...new Set(source.flatMap(x => labelOf(x)?.replace(/\s+/g, " ").trim() || []))]
+    .filter(label => label.length <= 1_000 && !looksSecret(label))
+  const lost = labels.filter(label => !shown.includes(label) && !text.includes(label))
+  if (labels.length < 2 || !lost.length || labels.every(label => bare.has(label.toLowerCase().replace(/\p{P}/gu, "")))) return text
+  return `${text}\n\n${labels.map(label => `- ${label}`).join("\n")}`
+}
+
 // Keep the previous two-choice behaviour on protected decisions, including legacy records.
 export function godChoices(
   text: string,

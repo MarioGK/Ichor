@@ -386,9 +386,12 @@ function resolveUrl(raw) {
 async function openTarget(raw) {
   const target = resolveUrl(raw)
   const windows = await clients.matchAll({ type: "window", includeUncontrolled: true })
-  const page = windows.find(w => {
+  const pages = windows.filter(w => {
     try { return isPage(new URL(w.url).pathname) } catch { return false }
   })
+  const page = pages.find(w => w.focused)
+    ?? pages.find(w => w.visibilityState === "visible")
+    ?? pages[0]
   if (page) {
     try { await page.focus() } catch {}
     page.postMessage({ go: target.href })

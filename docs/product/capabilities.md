@@ -1969,9 +1969,9 @@ Rank this project in your private Inbox across devices.
 <a id="order.note.retry"></a>
 ### Retry failed note
 
-- **Where** `#w/:workspace/chat` · workspace · global owner
+- **Where** `#w/:workspace/chat` · workspace · project Owner
 - **Choices** No fixed list
-- **Effect** Requeue a failed direct owner note in place without duplicating it.
+- **Effect** Retry a failed direct message in place, preserving its author and completed work.
 - **Risk** protected · **Reversibility** none · **Policy eligible** no
 - **Sources** `order.note.retry`
 
@@ -2727,6 +2727,21 @@ Internal steps serve Ichor itself. Protected steps stay in their original interf
 
 <a id="excluded-control.answer.recommended"></a>
 **`control.answer.recommended`** (protected-ui) — A suggestion is only a draft until the person chooses it.
+
+<a id="excluded-control.answer.choose"></a>
+**`control.answer.choose`** (protected-ui) — Choose an option on the open question. A single choice can send the answer immediately.
+
+<a id="excluded-control.answer.inspect"></a>
+**`control.answer.inspect`** (protected-ui) — Inspect opens an option’s picture on this device without submitting an answer.
+
+<a id="excluded-control.output.view"></a>
+**`control.output.view`** (protected-ui) — Preview and Source switch views for the open reply or report on this device.
+
+<a id="excluded-control.output.expand"></a>
+**`control.output.expand`** (protected-ui) — Expand opens a larger view of the selected output on this device.
+
+<a id="excluded-control.output.copy"></a>
+**`control.output.copy`** (protected-ui) — Copy source writes the selected output to this device’s clipboard.
 
 <a id="excluded-control.chat.reply"></a>
 **`control.chat.reply`** (protected-ui) — Select the visible message on the active composer before sending.

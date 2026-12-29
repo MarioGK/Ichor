@@ -283,7 +283,7 @@ export const QuestCardView = memo(function QuestCardView({
 
       <div className="gb-row-top">
         <div className="gb-row-art">
-          <QuestArt q={q} size={rowKind === "run" ? 36 : 34} />
+          <QuestArt q={q} live={project?.live} size={rowKind === "run" ? 36 : 34} />
           {owner && rowKind === "run" && !q.small && (
             <span className="gb-being-badge" title={hero ? `${hero.name} (Lv ${hero.level})` : "Leader at work"}>
               <BeingArt hero={hero} state={beingStateForQuest(q)} size={22} />

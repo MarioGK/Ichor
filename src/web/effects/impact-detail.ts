@@ -7,6 +7,7 @@
  */
 import { svgUrl } from "../game/art.tsx"
 import { judge } from "../game/sigil/world.ts"
+import { IMPACT_COLORS } from "./palette.ts"
 import type { MomentDetail } from "./types.ts"
 
 export type DetailImpactFrame = {
@@ -54,12 +55,7 @@ export const DETAIL_IMPACT_TIMING = {
   5: { duration: 2150, sounds: [0.31, 0.49, 0.64], contact: 0.52 },
 } as const
 
-const ICE = "#bcddff"
-const RED = "#ff5066"
-const RED_RIBBON = "#ff9ca7"
-const MINT = "#83f9cc"
-const WHITE = "#fff5ec"
-const BLACK = "#100d15"
+const { silver: ICE, crimson: RED, pale: RED_RIBBON, mint: MINT, ivory: WHITE, black: BLACK } = IMPACT_COLORS
 
 const { abs, min, max, round, sin, cos, PI } = Math
 const sat = (x: number) => min(1, max(0, x))

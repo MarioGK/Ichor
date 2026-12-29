@@ -3,8 +3,12 @@
  */
 
 import type { BeingPack } from "../types.ts"
+import maris from "../portraits/maris.png" with { type: "dataurl" }
+import vault from "../portraits/vault.png" with { type: "dataurl" }
+import abbot from "../portraits/abbot.png" with { type: "dataurl" }
 
 export const PACK_P13: BeingPack = {
+  portraits: { maris, vault, abbot },
   specs: [
     {"id":"maris","name":"Maris","archetype":"Wave-Crest Siren","world":"sea-depth","group":"human","finish":"silver","mood":"calm","role":"seer","pack":"p13","line":"Breaking crest of silver sea-foam arching over a serene drowned brow; reads tides hours ahead."},
     {"id":"vault","name":"Vault","archetype":"Lancet Saint","world":"stone-ruin","group":"human","finish":"silver","mood":"wise","role":"mason","pack":"p13","line":"Pointed cathedral gable with a pierced rose-window brow; raises stone arches that never sag."},

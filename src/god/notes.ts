@@ -1,6 +1,7 @@
 import { policyCandidate } from "./admin-policy-intent.ts"
 import { applySettledCorrection, hideSecretReply, isOwnerNote } from "../decide.ts"
 import { consumeDeletion } from "./delete-quest.ts"
+import { recoverAddition } from "./coverage-recovery.ts"
 import { validSource } from "./targets.ts"
 import { reviewAddition } from "./pending-refinement.ts"
 import { separateRequest } from "./refinement.ts"
@@ -8,7 +9,7 @@ import { routeReviewEvidence } from "./review-evidence.ts"
 import { directStatus } from "../direct-status.ts"
 import { chatQuest, requireChatQuest } from "./quest-chat.ts"
 import { freshNote } from "../fresh-notes.ts"
-import { stageQuestWish } from "../todos.ts"
+import { releaseWishes, stageQuestWish } from "../todos.ts"
 import { wakeEngine } from "../hear.ts"
 import { ownerOnlyMessage } from "../member.ts"
 import { bindOwnerNote } from "../owner-action.ts"
@@ -231,7 +232,11 @@ function clarifyLostReply(p: Project, m: Note) {
 
 // A crash can leave several campaign parts saved before the note closes.
 function closeLinked(m: Note) {
-  if (m.coverage) return false
+  if (m.coverage) {
+    if (!recoverAddition(m)) return false
+    releaseWishes(m.project, new Set([m.id]))
+    return true
+  }
   const [first, ...rest] = all("quest").filter(q => q.project === m.project && q.notes?.includes(m.id))
   // A saved item proves only its own write. A retry still has to reconcile
   // the rest of this open request before either closing it or falling back.

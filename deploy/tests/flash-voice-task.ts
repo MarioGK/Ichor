@@ -42,7 +42,7 @@ try {
     title: "Horários", goal: transcript, media: [voice.id], by: voice.by, began: now }
   const q = save("quest", started)
   const task = save("task", { id: "hours-1", quest: q.id, n: 1, title: "Atualize os horários",
-    brief: "Ajuste o texto. Conferir novamente a versão antes da gravação. Na etapa autorizada de produção, usar o registro aprovado.",
+    brief: "Ajuste o texto. Conferir novamente a versão antes da gravação. Se a configuração já estiver correta, dispensar a gravação. Na etapa autorizada de produção, usar o registro aprovado.",
     role: "builder", files: ["src/Hours.cs"], after: [], state: "waiting", tries: 0 })
   const submissions: string[] = [], transfers: string[] = []
   const servers = await import("../../src/servers.ts")

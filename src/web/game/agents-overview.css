@@ -659,4 +659,8 @@
     padding-left: var(--space-3);
     padding-right: var(--space-3);
   }
+
+  .ao-filter-row .ao-filter-select {
+    padding-inline: var(--space-1);
+  }
 }

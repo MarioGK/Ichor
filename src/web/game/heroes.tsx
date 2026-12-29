@@ -101,9 +101,9 @@ export function beingStateFor(leader: Leader, activeQuest: Quest | undefined, ta
 }
 
 export function nextVisualMilestone(level: number): { target: number; label: string } | null {
-  if (level < 5) return { target: 5, label: "Level 5: first crown spire & lit eye core" }
-  if (level < 10) return { target: 10, label: "Level 10: three-spire crown & neck gorget" }
-  if (level < 20) return { target: 20, label: "Level 20: sovereign shoulder mantles" }
+  if (level < 5) return { target: 5, label: "Level 5 lights the ruby clasp" }
+  if (level < 10) return { target: 10, label: "Level 10 adds silver shoulder guards" }
+  if (level < 20) return { target: 20, label: "Level 20 adds a winged mantle" }
   return null
 }
 

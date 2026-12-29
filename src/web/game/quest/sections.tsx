@@ -83,7 +83,7 @@ export function QuestPlanSection({
             className="gq-plan-summary"
             {...questCiteAttr(q, { part: "plan", where: `${qBase}, plan`, disabled: citeDisabled })}
           >
-            <Markdown text={plan.summary} place={place} />
+            <Markdown output text={plan.summary} place={place} />
           </div>
         )}
         {!!plan.assumed?.length && (

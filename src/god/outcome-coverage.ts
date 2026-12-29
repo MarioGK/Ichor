@@ -1,8 +1,11 @@
 import { isOwnerNote } from "../decide.ts"
+import { ownerOnlyMessage } from "../member.ts"
+import { projectOwnerAuthor } from "../note-author.ts"
 import { hide } from "../secret.ts"
-import { get } from "../store.ts"
-import type { Project } from "../types.ts"
+import { all, get } from "../store.ts"
+import type { Project, TurnDone } from "../types.ts"
 import { preparedText } from "../view.ts"
+import { explicitRefs } from "./refinement.ts"
 import { guest, otherGodNote, type Note } from "./shared.ts"
 
 export type OutcomeResult = {
@@ -12,6 +15,7 @@ export type OutcomeResult = {
   state: "created" | "reused" | "pending" | "refused"
   questId?: string
   reason?: string
+  addition?: true
 }
 
 export type Evidence = {
@@ -45,6 +49,74 @@ export function authorizedOutcomeSource(workspace: Project | undefined, m: Note)
     || !(isOwnerNote(m) || (guest(m) && workspace.members?.includes(m.by!)))) return
   const saved = get("message", m.id)
   return saved?.project === workspace.id && saved.by === m.by && saved.text === m.text && saved.retrySeq === m.retrySeq ? saved : undefined
+}
+
+// Turn guards can be copied to every open note. Only the exact source of a
+// saved addition can claim its receipt, never a matching key or similar words.
+export function acceptedAddition(m: Note, done = m.done, evidence?: Evidence) {
+  const steers = done?.steers?.filter(s => s.notes.includes(m.id))
+  const steer = steers?.[0]
+  if (!steer || steers?.length !== 1 || steer.do !== "add" || steer.notes.length !== 1
+    || !steer.questId || steer.resultId !== steer.questId || steer.text !== m.text
+    || done?.quests?.some(q => q.notes.includes(m.id)) || done?.answers?.some(a => a.note === m.id)) return
+  const workspace = get("project", m.project)
+  const saved: Note | undefined = authorizedOutcomeSource(workspace, m)
+  if (!workspace || !saved || saved.note !== "open" || !saved.by || !get("user", saved.by)
+    || !(isOwnerNote(saved) || projectOwnerAuthor(workspace.id, [saved]))
+    || saved.inferredSender || saved.questChat || saved.about || saved.quest || saved.became
+    || saved.re || saved.projectAnswerTo || saved.conversationAnswer || saved.cites?.length || saved.media?.length
+    || saved.soundFailed || saved.soundUnknown || saved.transcriptFailedAtRetry !== undefined
+    || ownerOnlyMessage(saved) || saved.text.includes("(hidden)") || hide(saved.text) !== saved.text
+    || saved.at < (workspace.fresh?.at(-1)?.at ?? 0)) return
+
+  const ledger = saved.coverage, row = ledger?.items[0]
+  if (!ledger || !row || ledger.items.length !== 1 || ledger.remaining.length || ledger.unlisted?.length
+    || row.state !== "pending" || row.questId !== undefined
+    || (row.reason !== "No persisted quest" && row.reason !== "No quest proposed")) return
+  // On restart, run the original source checks again (including ambiguity,
+  // negation and word boundaries). The checkpoint alone grants no authority.
+  const source = evidence ?? inventory(m.project, [saved], id => id === m.id ? saved : undefined,
+    { items: [{ key: row.key, quote: row.quote, note: m.id }] }).available.get(row.key)
+  if (!source || source.source.id !== m.id || source.quote !== row.quote || source.result.key !== row.key
+    || source.result.state !== "pending" || source.result.reason !== "No quest proposed") return
+
+  const q = get("quest", steer.questId)
+  if (!q || q.project !== workspace.id || q.n !== steer.quest || q.by !== saved.by || q.state === "stopped"
+    || q.joined || !q.words?.includes(saved.text) || explicitRefs(saved.text).some(r => r.numbers.some(n => n !== q.n))) return
+  const changes = q.better?.filter(b => b.notes?.includes(m.id))
+  const change = changes?.[0]
+  if (!change || changes?.length !== 1 || change.notes?.length !== 1 || change.by !== saved.by
+    || change.from || change.words !== saved.text || !(change.at >= Math.max(q.at, saved.at))) return
+  if (all("quest").some(other => other.project === q.project && other.id !== q.id && (other.n === q.n
+    || other.notes?.includes(m.id) || other.better?.some(b => b.notes?.includes(m.id))
+    || other.sourceItems?.some(item => item.note === m.id)))) return
+  return q
+}
+
+export function linkAddition(m: Note, done: TurnDone, available: Map<string, Evidence>) {
+  const items = [...available.values()].filter(e => e.source === m)
+  if (items.length !== 1) return
+  const item = items[0]!
+  const q = acceptedAddition(m, done, item)
+  if (!q) return
+  disposition([item.result], "reused", undefined, q.id)
+  item.result.addition = true
+}
+
+// A single outcome cannot route to two different edits. A retry can also
+// arrive between the quest write and the guard write. In that case hold it,
+// even if the proposed title and goal have changed beyond recognition.
+export function reserveAddition(m: Note, done: TurnDone, available: Map<string, Evidence>, targets: number[]) {
+  if (new Set(targets).size > 1 && get("message", m.id)?.coverage?.items.length === 1) {
+    disposition([...available.values()].filter(e => e.source === m).map(e => e.result),
+      "refused", "Choose one quest for this change")
+    return true
+  }
+  if (m.coverage?.items.length !== 1) return false
+  if (!done.steers?.some(s => s.do === "add" && s.notes.includes(m.id))
+    && !all("quest").some(q => q.project === m.project && q.better?.some(b => b.notes?.includes(m.id)))) return false
+  linkAddition(m, done, available)
+  return true
 }
 
 // A tag is resolved by the caller against the original turn, before any notes were consumed.

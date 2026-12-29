@@ -340,6 +340,25 @@ if (!captureOnly) {
   need(!telemText.includes("srv") && !telemText.includes("MEDIAN") && !telemText.includes("1ST TRY"),
     `Telemetry must use plain words, not jargon: ${telemText}`)
 
+  const mixed: Quest[] = [
+    todayWin,
+    { ...todayWin, id: "answer", report: { short: "Answer", text: "No change requested", suggests: [] } },
+    { ...todayWin, id: "unconfirmed", ended: undefined },
+    { ...todayWin, id: "broken", broke: { saw: ["Wrong revision"], at: NOW } },
+    { ...todayWin, id: "undo", undo: { state: "taken", at: NOW } },
+    { ...todayWin, id: "repository", project: "repository" },
+  ]
+  const global = computeBoardTelemetry({
+    quests: mixed, tasksByQuest: tasksByQ, notes: [], now: NOW,
+    projectById: new Map([[project.id, project], ["repository", { ...project, id: "repository", live: undefined }]]),
+  })
+  need(global.todayLiveCount === 1, "Only the confirmed release should count as Live across workspaces")
+  const repository = computeBoardTelemetry({
+    quests: [todayWin], tasksByQuest: tasksByQ, notes: [], now: NOW,
+    project: { ...project, live: undefined },
+  })
+  need(repository.todayLiveCount === 0, "Repository delivery cannot count as Live")
+
   const openSuggestion: Message = {
     id: "m-sug-1",
     project: project.id,

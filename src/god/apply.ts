@@ -11,7 +11,7 @@ import { onlyOf, ownerOnlyMessage } from "../member.ts"
 import { questFormatter } from "../quest-text.ts"
 import { clean, list, tellChat } from "../quests.ts"
 import { writtenAsk } from "../god-suggestion.ts"
-import { godChoices } from "../quick-answer.ts"
+import { godChoices, withLostChoices } from "../quick-answer.ts"
 import { runNow, SCHEDULE_IDS, setSchedule } from "../schedules.ts"
 import { hide, looksSecret } from "../secret.ts"
 import { all, get, newId, save } from "../store.ts"
@@ -757,7 +757,7 @@ export function applyStep(
   const isPrivate = privateTurn(notePool)
   const privOpt = (todoTurn || isPrivate) ? { ...(todoTurn && { todoOnly: true }), ...(isPrivate && { ownerOnly: true }) } : undefined
   const replyId = delivering?.id ?? previousQuestion?.id ?? `reply-${first.id}-${receipt ? run.started : turn.started}`
-  const [head = "", ...continuation] = replyParts(finalReply)
+  const [head = "", ...continuation] = replyParts(allowChoices && !delivering ? withLostChoices(finalReply, a, choices.answers) : finalReply)
   if ((finalReply || savedWithState.length || mediaIds?.length) && !get("message", replyId)) {
     const savedReply = save("message", {
       id: replyId,

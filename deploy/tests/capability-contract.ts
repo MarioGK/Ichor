@@ -59,4 +59,11 @@ reject({ policyEligible: true, adapter: { ...entry.adapter, intent: { kind: "pro
 assert.ok(registry.length)
 assert.deepEqual(buildRegistry(registry, exclusions), registry)
 for (const item of registry) assert.ok(!("execute" in item.adapter))
+// These actions belong to the active question, preview or local clipboard.
+// No generated action may automate one from a different conversation.
+for (const id of ["answer.choose", "answer.inspect", "output.view", "output.expand", "output.copy"]) {
+  const key = "control." + id
+  assert.equal(exclusions.find(e => sourceKey(e.source) === key)?.kind, "protected-ui", key)
+  assert.ok(!registry.some(e => e.sources.some(s => sourceKey(s) === key)), key)
+}
 console.log(`Checked ${registry.length} capabilities and ${exclusions.length} exclusions. Missing, duplicate and raw definitions rejected.`)

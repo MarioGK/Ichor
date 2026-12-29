@@ -24,7 +24,7 @@ import { clock, day, go, money, questPath, span } from "../ui.tsx"
 import { BeingArt } from "./art.tsx"
 import { useArtTone } from "./gate.tsx"
 import { serverGlance } from "./glance.ts"
-import { Button, formatSince, Meter, Tabs, useClock } from "./kit.tsx"
+import { Button, formatSince, Meter, SigilFrame, Tabs, useClock } from "./kit.tsx"
 import { OwnServerCard } from "./own-server.tsx"
 import { OrdersToday } from "./server-orders.tsx"
 import { testsByServer, testsLabel, type MachineTest } from "./server-work.ts"
@@ -866,8 +866,8 @@ function ForgeCard({
   const owner = isOwner(live.me), other = s.other ?? 0
   const turns = up ? agents.length + tests.length + other : 0
   const work = [
-    ...tests.map(t => ({ key: t.key, who: "Test", being: "Tester", wearer: t.key, level: 1, at: t.project, does: t.does, here: undefined as string | undefined, since: t.since, href: t.href })),
-    ...agents.map(a => ({ key: a.key, who: a.who, being: a.sigil ?? a.who, wearer: a.wearer, level: a.level ?? 1, at: a.projectName, does: a.does, here: a.here, since: a.since, href: a.href })),
+    ...tests.map(t => ({ key: t.key, who: "Test", angel: false, being: "Tester", wearer: t.key, level: 1, at: t.project, does: t.does, here: undefined as string | undefined, since: t.since, href: t.href })),
+    ...agents.map(a => ({ key: a.key, who: a.who, angel: a.kind === "judge", being: a.sigil ?? a.who, wearer: a.wearer, level: a.level ?? 1, at: a.projectName, does: a.does, here: a.here, since: a.since, href: a.href })),
   ]
   const shown = expandAgents ? work : work.slice(0, SHOWN)
 
@@ -1002,7 +1002,9 @@ function ForgeCard({
               <span
                 className="sv-being"
                 aria-hidden="true"
-                ><BeingArt being={a.being} wearer={a.wearer} level={a.level} state={up ? "working" : "resting"} theme={tone === "light" ? "light" : "dark"} size={26} /></span>
+                >{a.angel
+                  ? <SigilFrame kind="angel" judgeState={up ? "fighting" : "waiting"} size={26} />
+                  : <BeingArt being={a.being} wearer={a.wearer} level={a.level} state={up ? "working" : "resting"} theme={tone === "light" ? "light" : "dark"} size={26} />}</span>
               <span className="sv-m-agent-body">
                 <span className="sv-m-agent-who">{a.who} · {a.at}</span>
                 <span className="sv-m-agent-does">{a.does}</span>

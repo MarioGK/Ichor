@@ -4,8 +4,12 @@
  */
 
 import type { BeingPack } from "../types.ts"
+import sutur from "../portraits/sutur.png" with { type: "dataurl" }
+import pierrot from "../portraits/pierrot.png" with { type: "dataurl" }
+import rivet from "../portraits/rivet.png" with { type: "dataurl" }
 
 export const PACK_P3: BeingPack = {
+  portraits: { sutur, pierrot, rivet },
   specs: [
     // 6 HUMAN
     { id: "dredge", name: "Dredge", archetype: "Diving Bell", world: "sea-depth", group: "human", finish: "crimson", mood: "grim", role: "warden", pack: "p3", line: "Bolted abyssal diving dome with a caged porthole; drags sunken bugs back to light." },

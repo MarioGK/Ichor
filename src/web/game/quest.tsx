@@ -30,6 +30,8 @@ import { fetchQuestSummary, getQuestSummary } from "../changes/cache-store.ts"
 import { CiteGoneBanner, type CiteOpenRequest, type CiteTarget } from "../cite.tsx"
 import { useKeptText } from "../kept-text.ts"
 import {
+  liveSnapshot,
+  loadOlderQuests,
   loadQuestById,
   order,
   useAllTasks,
@@ -45,6 +47,7 @@ import {
   useTasks,
   useUsers,
 } from "../live.ts"
+import { OLDER_QUESTS_MAX } from "../../quest-window.ts"
 import { markQuest } from "../mark-quest.ts"
 import { useLimitNames } from "../model-places.tsx"
 import { agentsHref, changesHref, makePlacer, proofHref, questHref, type PlaceFn, type PlaceScope } from "../places.ts"
@@ -166,13 +169,21 @@ export function QuestPageView({
     connected,
     reconnectKey,
   })
-  const [chatOpen, setChatOpen] = useState<boolean>(() => canQuestChat && target === "chat")
+  const wantsChatTarget = target === "chat" || Boolean(target?.startsWith("chat/"))
+  const chatFocus = useMemo(() => {
+    if (!target?.startsWith("chat/")) return undefined
+    const raw = target.slice(5).split("?", 1)[0] ?? ""
+    if (!raw) return undefined
+    try { return decodeURIComponent(raw) } catch { return raw }
+  }, [target])
+  const [localChatOpen, setLocalChatOpen] = useState<boolean>(() => canQuestChat && wantsChatTarget)
+  const chatOpen = onGo ? (canQuestChat && wantsChatTarget) : (canQuestChat && localChatOpen)
 
   useEffect(() => {
-    if (!canQuestChat) { setChatOpen(false); return }
-    if (target === "chat") setChatOpen(true)
-    else if (target) setChatOpen(false)
-  }, [canQuestChat, target, jumpSeq, q?.id])
+    if (!canQuestChat) { setLocalChatOpen(false); return }
+    if (wantsChatTarget) setLocalChatOpen(true)
+    else if (target || onGo) setLocalChatOpen(false)
+  }, [canQuestChat, wantsChatTarget, target, onGo, jumpSeq, q?.id])
 
   useLocalViewMotion({
     scope: `quest-tabs:${effectiveQuestId}`,
@@ -465,12 +476,14 @@ export function QuestPageView({
         questEta={questEta}
         locked={locked}
         narrow={narrow}
-        onBackToQuest={() => { setChatOpen(false); navigate(questHref(here, q.id)) }}
+        focus={chatFocus}
+        jumpSeq={jumpSeq}
+        onBackToQuest={() => { setLocalChatOpen(false); navigate(questHref(here, q.id)) }}
       />
     )
   }
 
-  const openChat = canQuestChat ? () => { setChatOpen(true); navigate(questChatHref(here, q.id)) } : undefined
+  const openChat = canQuestChat ? () => { setLocalChatOpen(true); navigate(questChatHref(here, q.id)) } : undefined
 
   if (isLive) {
     return (
@@ -543,7 +556,10 @@ export function QuestPage({ project, questId, target, backTo, backLabel, backSho
   const hellos = useLiveStore(s => s.hellos)
   const wrong = useLiveStore(s => s.wrong)
   const me = useLiveStore(s => (guest ? undefined : s.me))
-  const q = useLiveStore(s => s.quest.find(x => x.id === questId && x.project === project?.id))
+  const numericQuestN = /^\d+$/.test(questId) ? Number(questId) : undefined
+  const q = useLiveStore(s => s.quest.find(x =>
+    x.project === project?.id && (x.id === questId || (numericQuestN !== undefined && x.n === numericQuestN)),
+  ))
   const [loadingQuest, setLoadingQuest] = useState(false)
   const fetchedQuestRef = useRef("")
   useEffect(() => {
@@ -553,9 +569,27 @@ export function QuestPage({ project, questId, target, backTo, backLabel, backSho
     fetchedQuestRef.current = key
     let alive = true
     setLoadingQuest(true)
-    void loadQuestById(questId, project?.id).finally(() => { if (alive) setLoadingQuest(false) })
+    const fetchMissing = async () => {
+      if (numericQuestN !== undefined && project?.id) {
+        let safety = 0
+        while (alive && safety < 20) {
+          safety++
+          const snap = liveSnapshot()
+          if (snap.quest.some(x => x.project === project.id && (x.id === questId || x.n === numericQuestN))) break
+          const remaining = snap.moreQuests?.[project.id] ?? 0
+          if (remaining <= 0) break
+          const res = await loadOlderQuests({ project: project.id, limit: OLDER_QUESTS_MAX })
+          if (!res.ok) break
+          const after = liveSnapshot().moreQuests?.[project.id] ?? 0
+          if (after >= remaining) break
+        }
+        return
+      }
+      await loadQuestById(questId, project?.id)
+    }
+    void fetchMissing().finally(() => { if (alive) setLoadingQuest(false) })
     return () => { alive = false }
-  }, [q, connState, questId, project?.id, hellos])
+  }, [q, connState, questId, numericQuestN, project?.id, hellos])
   const locked = useProjectArchived(q?.project)
   const hero = useLeader(q?.hero)
   const fallbackProject = useProject(project ? undefined : q?.project)

@@ -69,6 +69,8 @@ See the [Hero selection and draft browser checks](../../deploy/tests/skill-draft
 
 ## Bookmarks and Back
 
+Tap a notification to open the related question, message or quest. Ichor prefers the active tab and [keeps the address while it loads your workspaces](../../src/web/where.ts). A second tap brings the target back into view. An old link never grants access to another project. See [notification navigation checks](../../deploy/tests/redirect-question-navigation.ts).
+
 Both `/lantern` and `/lantern/chat` open Lantern’s conversation. Explicit links to Quests, History, settings and individual quests keep their destination. Old map, Atlas and Citadel bookmarks open the same workspace’s chat. A city bookmark with an accessible quest in that workspace opens the quest. Otherwise it opens that workspace’s chat. A link grants no access and never selects another project’s quest by number.
 
 This also works for [encoded bookmarks](../../deploy/tests/address.ts). Once the updated [service worker](../../src/web/sw.js) controls the page, [retired images](../../deploy/tests/sw-retired-images.ts) return 404 even if a browser cached them. Ichor replaces the old address so Back skips the redirect. An old start preference is ignored without clearing other preferences. See [routes](../../src/web/routes.ts), [view and Escape behavior](../../src/web/workspace-view.ts) and [bookmark checks](../../deploy/tests/workspace-home.ts).
@@ -115,6 +117,8 @@ In the Inbox, a finding, return for repair or stalled quest shows one [illustrat
 Right-click a quest to open it, view proof or copy its link. [Actions](../../src/web/game/context-menu.tsx) depend on the item and your access. Hold a quest or navigation item on a phone, or press Shift+F10 on a focused item. Enter activates the focused menu item. Shift+right-click keeps the browser menu. [Text selections and input fields](../../deploy/tests/context-menu.ts) keep their usual menus. Overlay owners animate their own menu open and close transitions without duplicating disclosure feedback. The [icon guide](../sigils/icons.md) lists the [tested command icons](../../deploy/tests/icons.ts).
 
 ## Effects
+
+The [black canvas and crimson accents](../../src/web/design/tokens.css) keep text and status labels legible. Heroes keep their identities in [128 × 128 pixel portraits](../../src/web/game/sigil/pixel-being.ts), and the Angel’s poses distinguish waiting, reviewing and passed work. [Page motion](../../src/web/effects/view-motion.ts) settles when you start answering. [Hidden tabs](../../src/web/effects/page-activity.ts) pause repeating effects. Check [portraits](../../deploy/tests/hero-wardrobe.ts), [contrast](../../deploy/tests/workspace-legibility.ts) and [answer stability](../../deploy/tests/answer-stability.ts).
 
 Follow the quest number to see what changed. A gold release prompt means the Angel passed the work and a decision is still needed. Only [confirmed delivery](delivery.md#release) gets the mint **Live** celebration. A finished report stays a report.
 

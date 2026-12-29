@@ -4,8 +4,12 @@
  */
 
 import type { BeingPack } from "../types.ts"
+import fenris from "../portraits/fenris.png" with { type: "dataurl" }
+import bramble from "../portraits/bramble.png" with { type: "dataurl" }
+import viper from "../portraits/viper.png" with { type: "dataurl" }
 
 export const PACK_P2: BeingPack = {
+  portraits: { fenris, bramble, viper },
   specs: [
     { id: "fenris", name: "Fenris", archetype: "Wolf Hunter", world: "hunters-wood", group: "monster", finish: "split", mood: "grim", role: "scout", pack: "p2", line: "War-painted lupine snout and narrow hunter gaze; tracks root causes fast." },
     { id: "bramble", name: "Bramble", archetype: "Stag Sovereign", world: "hunters-wood", group: "monster", finish: "silver", mood: "wise", role: "healer", pack: "p2", line: "Towering stag rack above a stitched bone veil; regrows whatever was torn down." },

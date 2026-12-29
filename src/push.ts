@@ -13,7 +13,9 @@ import { MAX_PUSH_ANSWER_LABEL, quickAnswers } from "./quick-answer.ts"
 import { belongs, godsOf } from "./access.ts"
 import { seen } from "./member.ts"
 import { can } from "./rights.ts"
-import { names, partOf, resolveReply, view } from "./shared.ts"
+import { acceptConversationReply } from "./conversation-answer.ts"
+import { acceptProjectReply } from "./project-answer.ts"
+import { checkQuestChat, names, partOf, resolveReply, view } from "./shared.ts"
 import { say } from "./status.ts"
 import { all, get, listen } from "./store.ts"
 import type { Change, Docs, Kind, Message, Project, Quest, QuestState } from "./types.ts"
@@ -943,7 +945,17 @@ export function answer(me: Me, x: { endpoint: string; key: string; action: strin
         !quickAnswers(question.answers, MAX_PUSH_ANSWER_LABEL).includes(chosen.text)) return { ok: false, url: need.url }
     const msgId = sha(`push-answer:${need.key}`).slice(0, 24)
     if (get("message", msgId)) return { ok: false, url: need.url }
-    wish(p, { id: msgId, text: chosen.text, by: me.id, re: resolveReply(me, { message: question.id }, p.id) })
+    // The same target, right and settlement as a reply in the chat. Whatever changed since the alert opens the question instead.
+    try {
+      const { questChat } = question
+      checkQuestChat(me, p.id, questChat)
+      const re = resolveReply(me, { message: question.id }, p.id, questChat)
+      const answer = acceptConversationReply(me, question, acceptProjectReply(me, p.id, question.id, chosen.text, msgId))
+      wish(p, { id: msgId, ...answer, questChat, text: chosen.text, by: me.id, re })
+    } catch (e) {
+      console.error("A choice of a notification was not taken:", e instanceof Error ? e.message : e)
+      return { ok: false, url: need.url }
+    }
     return { ok: true }
   }
   return { ok: false, url: need.url }

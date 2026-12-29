@@ -28,7 +28,7 @@ import { liveNeeds, useNotify } from "./notify.tsx"
 import { shownProject } from "./order.ts"
 import { Pictures } from "./picture-host.tsx"
 import { agentsHref, parsePlace, questHref, type ParsedPlace, type PlaceScope } from "./places.ts"
-import { oldLink, resolveNoteRoute, type RouteName } from "./routes.ts"
+import { canSee, oldLink, parseRoute, resolveNoteRoute, type RouteName } from "./routes.ts"
 import { go, Icon, mark, questPath, Tile, useNow, useRoute, WorkspaceLogo, type Route } from "./ui.tsx"
 import { godAt } from "./device.ts"
 import { IchorRouter, where } from "./where.ts"
@@ -42,6 +42,8 @@ if (typeof FontFace !== "undefined") {
 
 // Remember where the person came from before opening a quest page, per workspace.
 const lastViews = new Map<string, string>()
+// Remember non-workspace return origins (Inbox, Agents, All Gods) per quest so Back returns to the exact origin.
+const questOrigin = new Map<string, { account?: string; from: string }>()
 // Remember the previous hash when opening an agent page or God's turn so Back returns to the exact origin.
 const backOrigin = new Map<string, string>()
 
@@ -76,7 +78,9 @@ const World = later(async () => (await import("./game/world.tsx")).World, "div")
 
 function labelForBack(to: string, quests: readonly Quest[]): string {
   const clean = to.startsWith("#") ? to.slice(1) : to
-  if (!clean) return "Back"
+  if (!clean) return "Back to All Gods"
+  if (clean === "inbox" || clean.startsWith("inbox/")) return "Back to Inbox"
+  if (clean === "menu/agents") return "Back to Agents"
   const p = parsePlace(clean)
   if (p?.kind === "agents") return "Back to Agents"
   if (p?.kind === "changes") return "Back to Changes"
@@ -94,6 +98,25 @@ function labelForBack(to: string, quests: readonly Quest[]): string {
   if (segs[2] === "history" || segs[2] === "tavern") return "Back to History"
   if (segs[0] === "w") return "Back to the God"
   return "Back"
+}
+
+function questBackFromOrigin(
+  saved: { account?: string; from: string } | undefined,
+  opts: { account?: string; guest: boolean; member: boolean; scopedInbox: boolean; world: boolean },
+): { backTo: string; backLabel: string; backShort: string } | undefined {
+  if (!saved || saved.account !== opts.account) return undefined
+  const origin = parseRoute(saved.from)
+  if (!origin.matched || !canSee(origin.name, opts.guest, opts.member, opts.scopedInbox)) return undefined
+  if (origin.at === "inbox") {
+    return { backTo: saved.from, backLabel: "Back to Inbox", backShort: "Inbox" }
+  }
+  if (origin.name === "agents-overview") {
+    return { backTo: "menu/agents", backLabel: "Back to Agents", backShort: "Agents" }
+  }
+  if (origin.at === "home" && opts.world && !opts.guest) {
+    return { backTo: "", backLabel: "Back to All Gods", backShort: "Gods" }
+  }
+  return undefined
 }
 
 const ContextMenu = quiet(async () => (await import("./game/context-menu.tsx")).ContextMenu)
@@ -270,22 +293,47 @@ function App() {
   const place = !guest ? parsePlace(rawHash) : undefined
   // An address that names a God that is not there says so, instead of showing another one.
   const missing = seen && route.at === "w" && !!route.id && !project && !guest
+  const scopedInbox = hasInbox(me, projects)
+  const world = projects.filter(p => !p.archived).length > 1
   const { id, activeRoute, page, questOpen, agentOpen, godOpen: godRouteOpen, view, showBoard, backTo, backLabel, backShort } = resolveView({
-    route: viewRoute, seen, guest, member, scopedInbox: hasInbox(me, projects), project, lastViews,
-    world: projects.filter(p => !p.archived).length > 1,
+    route: viewRoute, seen, guest, member, scopedInbox, project, lastViews,
+    world,
   })
-  // Track previous route for Back navigation on agent and God-turn pages.
-  const prevRawRef = useRef<string>("")
-  if (seen && rawHash !== prevRawRef.current) {
-    const fromRaw = prevRawRef.current
-    prevRawRef.current = rawHash
-    if ((agentOpen || godRouteOpen) && fromRaw && fromRaw !== rawHash) {
-      const fromPlace = parsePlace(fromRaw)
-      if (fromPlace?.kind !== "agent" && fromPlace?.kind !== "god") {
-        backOrigin.set(rawHash, fromRaw)
+  // Track previous route for Back navigation on quest, agent, and God-turn pages.
+  const prevRawRef = useRef<string | undefined>(undefined)
+  const questKey = questOpen && route.id && route.quest ? `${route.id}:${route.quest}` : ""
+  if (seen) {
+    if (prevRawRef.current === undefined) {
+      prevRawRef.current = rawHash
+    } else if (rawHash !== prevRawRef.current) {
+      const fromRaw = prevRawRef.current
+      prevRawRef.current = rawHash
+      if ((agentOpen || godRouteOpen) && fromRaw && fromRaw !== rawHash) {
+        const fromPlace = parsePlace(fromRaw)
+        if (fromPlace?.kind !== "agent" && fromPlace?.kind !== "god") {
+          backOrigin.set(rawHash, fromRaw)
+        }
+      }
+      if (questKey) {
+        const fromRoute = parseRoute(fromRaw)
+        const sameQuest = fromRoute.at === "w" && fromRoute.id === route.id && fromRoute.view === "quest" && fromRoute.quest === route.quest
+        if (!sameQuest) {
+          if (fromRoute.at === "inbox" || fromRoute.name === "agents-overview" || (fromRoute.at === "home" && world && !guest)) {
+            questOrigin.set(questKey, { account: me?.id, from: fromRaw })
+          } else {
+            questOrigin.delete(questKey)
+          }
+        }
       }
     }
   }
+
+  const questOriginBack = questKey
+    ? questBackFromOrigin(questOrigin.get(questKey), { account: me?.id, guest, member, scopedInbox, world })
+    : undefined
+  const effectiveBackTo = questOriginBack?.backTo ?? backTo
+  const effectiveBackLabel = questOriginBack?.backLabel ?? backLabel
+  const effectiveBackShort = questOriginBack?.backShort ?? backShort
 
   const agentDefaultBack = place?.kind === "agent"
     ? agentsHref(place.scope, place.questId).slice(1)
@@ -373,16 +421,18 @@ function App() {
         else if (godRouteOpen) go(godBackTo)
         else if (questOpen && place && (place.kind === "agents" || place.kind === "changes" || place.kind === "proof")) {
           go(questHref(place.scope, place.questId).slice(1))
+        } else if (questOpen && route.id && route.quest && (route.target === "chat" || route.target?.startsWith("chat/"))) {
+          go(questHref({ at: "w", id: route.id }, route.quest).slice(1))
         } else {
           const start = route.at === "skills" || route.at === "schedules" ? settingsReturn(route.at) : undefined
-          const dest = start ?? escapeTarget(route, questOpen, backTo)
+          const dest = start ?? escapeTarget(route, questOpen, effectiveBackTo)
           if (dest !== undefined) go(dest)
         }
       }
     }
     addEventListener("keydown", keys)
     return () => removeEventListener("keydown", keys)
-  }, [route, questOpen, agentOpen, godRouteOpen, place, backTo, agentBackTo, godBackTo])
+  }, [route, questOpen, agentOpen, godRouteOpen, place, effectiveBackTo, agentBackTo, godBackTo])
 
   useEffect(() => { if (seen) return loadRest([chatPage, boardPage, QuestPage, InboxPage, Servers, HistoryPage, SettingsPage, FolderPage, SchedulesPage]) }, [seen])
   useEffect(() => { if (seen) scheduleMediaPrefetch() }, [seen])
@@ -392,7 +442,7 @@ function App() {
   const mainContent = waitingNew ? <main className="center"><div className="hello"><img src={mark} alt="" width={88} height={88} /><p role="status">Opening your new workspace…</p></div></main>
     : missing ? <main className="center"><NotFound kind="workspace" onSearch={openSearch} /></main>
     : redirectingNoteToQuest ? null
-    : pageRenderers[activeRoute]({ projects, route: viewRoute, guest, owner, project, id, page, view, backTo, backLabel, backShort, place, agentBackTo, agentBackLabel, godBackTo, godBackLabel })
+    : pageRenderers[activeRoute]({ projects, route: viewRoute, guest, owner, project, id, page, view, backTo: effectiveBackTo, backLabel: effectiveBackLabel, backShort: effectiveBackShort, place, agentBackTo, agentBackLabel, godBackTo, godBackLabel })
 
   return <>
   <NoticesHost />

@@ -23,7 +23,7 @@ import { inside, isMember, member, roleOf, seen, type Seen } from "./member.ts"
 import type { OwnUse } from "./own-use.ts"
 import { isPureServerTelemetry, telemetryMoved } from "./servers.ts"
 import { acceptConversationReply } from "./conversation-answer.ts"
-import { acceptProjectReply } from "./project-answer.ts"
+import { acceptProjectReply, answerAgentQuestion } from "./project-answer.ts"
 import { pendingPrompts } from "./project-prompts.ts"
 import { previewDoc } from "./report-preview.ts"
 import { matchesProof } from "./proof-passages.ts"
@@ -426,8 +426,9 @@ function memberFeed(me: Me, send: (text: string) => void, parts: boolean, onDemo
   const reach = (s: Seen) => JSON.stringify([me.id, [...s.gods].map(id => [id, get("project", id)?.members]), [...(s.owned ?? [])], [...s.people], s.unnamed?.source])
   let previous = seen(me), had = reach(previous), role = roleOf(me)
   return {
-    // A page can hold a promotion received after its last mark, even if demoted before returning.
-    sees: () => had + role + JSON.stringify([[...previous.gods].map(id => [get("project", id)?.peopleRev ?? 0, answerRevision(id)]), [...cards.keys()].sort()]),
+    // A page can hold a promotion received after its last mark, even if demoted or taken out before returning. A God that
+    // they left is not in `gods`, so every change of people counts. The page gets only a hash of it.
+    sees: () => had + role + JSON.stringify([all("project").flatMap(p => p.peopleRev ? [[p.id, p.peopleRev]] : []).sort(), [...previous.gods].map(id => answerRevision(id)), [...cards.keys()].sort()]),
     scan(messages: Message[]) {
       for (const m of messages) {
         if (m.question) rememberCard(m)
@@ -1134,6 +1135,10 @@ export async function say(me: Me, x: { id?: string; questChat?: string; project:
     const latest = get("message", original.id)
     if (latest !== original && (original.asks || latest?.asks)) throw new Error(BAD_REPLY)
     resolveReply(me, x.re, p.id, x.questChat)
+  }
+  if (original && re && answerAgentQuestion(me, original, { id, text: x.text, re, extras: !!x.media.length || !!cites?.length })) {
+    if (typed.delete(`${p.id} ${me.id}`)) here(p.id)
+    return
   }
   const target = original && acceptProjectReply(me, p.id, original.id, x.text, id)
   const answer = original && acceptConversationReply(me, original, target)

@@ -85,6 +85,8 @@ Your [settings](../../src/quest-watch.ts) stay out of shared history and other p
 
 ## Project ownership
 
+The [God checks the author’s current workspace role](../../src/note-author.ts) even in a conversation that began before a role change. A project Owner can choose **Try again** on their own failed, open God chat message in that project. The [server checks the sender, project and attempt](../../src/note-retry.ts) again when tapped. The global owner can also recover an eligible project Owner’s direct message in place. The original author stays responsible for the request. Check [both workspaces, demotion and denial cases](../../deploy/tests/project-owner-note-page.ts).
+
 Several people can be Owners of the same project. Only the permanent global owner can grant or revoke that role. The global owner always has access and cannot be demoted or removed, so every project keeps at least one Owner. Project ownership gives no authority over other workspaces, credentials, infrastructure or global administration.
 
 In **Settings → People**, the compact summary above the roster says Owners answer all questions including sensitive ones, approve releases and manage Members. Expand **Role details** (closed initially) for shared history, Member access, project boundaries, invitation powers, global-only role changes and permanent protection.
@@ -99,9 +101,11 @@ Check the person, project and intended access, then confirm with **Make owner**,
 
 If the list changes while you’re confirming, the dialog can close. Review the updated list. If the server rejects a stale change, refresh **People** and check the saved role or pending invitation again. Someone may already have joined. Choose and confirm the change again only if it’s still needed.
 
-The global owner approved Member management and [release approval](delivery.md#release) within each owned project. For Bryta, the global owner explicitly approved Rafael answering **all** Bryta questions alongside the global owner, including sensitive approvals. Q32 handles the account assignments. Access follows the saved project role, never an email exception.
+The global owner approved Member management and [release approval](delivery.md#release) within each owned project. For Bryta and Ichor the global owner approved Rafael as a project Owner, including sending wishes and answering all project questions there, even sensitive approvals. Q32 covers the original Bryta assignment. Access follows the saved project role, never an email exception.
 
-Promotion makes [pending and new questions](recovery.md#work-needs-a-person) available immediately. Demotion removes the extra controls and scoped Inbox access for that project while keeping Member access. Removal ends workspace access. These changes apply across open pages. After a reconnect or server restart, current saved roles determine access. The server refuses replies and release approvals sent with revoked permissions.
+Promotion makes [pending and new questions](recovery.md#work-needs-a-person) available immediately. Demotion removes the extra controls and scoped Inbox access for that project while keeping Member access. Removal ends workspace access. These changes apply across open pages. After a reconnect or server restart, current saved roles determine access. A page that was away during a promotion and a later removal drops that workspace when it returns. The server refuses replies and release approvals sent with revoked permissions.
+
+The God uses the same saved role. On every turn in a shared chat it is told whether the writer is a project Owner or a Member of this workspace now, so a long conversation follows a promotion or demotion with the next message. It never treats a project Owner as “not the owner” of the project, and it still keeps global controls with the global owner. Each project Owner’s messages get a turn of their own, separate from other people’s. See the [author’s role](../../src/note-author.ts) and [God role checks](../../deploy/tests/project-owner-god.ts).
 
 Reinviting a former Owner defaults to Member. To restore ownership, the global owner must choose Owner again. To change a pending role, cancel the invitation and invite the person again. If they have already joined, change their role in People.
 

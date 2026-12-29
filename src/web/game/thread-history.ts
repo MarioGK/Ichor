@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import type { FullThreadPage } from "../../full-thread.ts"
+import { type LiveStore, useLiveStore } from "../live.ts"
 
 type Request = { tools: boolean; before?: number; refresh?: boolean }
 type History = FullThreadPage & { calls?: { before?: number; last?: number }; markTools: boolean }
@@ -65,6 +66,31 @@ async function updates(url: string, tools: boolean, prev: History, signal: Abort
   return next
 }
 
+/** The reader stays mounted when a later turn reuses the same thread. */
+function watchResumption(url: string, wake: () => void) {
+  const [, , kind, key, ref] = new URL(url, location.origin).pathname.split("/")
+  if (!key || !ref) return
+  const id = decodeURIComponent(key), thread = decodeURIComponent(ref)
+  const questRun = (state: LiveStore) => {
+    const q = state.quest.find(q => q.id === id)
+    for (const r of [q?.leader, q?.judge, q?.short?.by]) if (r?.thread === thread) return r
+    for (const t of state.tasksByQuest.get(id) ?? []) {
+      if (t.run?.thread === thread) return t.run
+      if (t.check?.thread === thread) return t.check
+    }
+  }
+  return useLiveStore.subscribe((next, prev) => {
+    if (next.hellos !== prev.hellos) return wake()
+    if (kind === "god") {
+      // The URL identifies the original turn by its start time. A later turn
+      // on that thread has another start time and the same workspace.
+      const p = next.projectById.get(id), old = prev.projectById.get(id)
+      if (p?.god !== old?.god || p?.memberGod !== old?.memberGod) wake()
+    } else if (kind === "quest" && (next.quest !== prev.quest ||
+        next.tasksByQuest.get(id) !== prev.tasksByQuest.get(id)) && questRun(next) !== questRun(prev)) wake()
+  })
+}
+
 export function useThreadHistory(url: string, remember: (live?: boolean) => void) {
   const [request, setRequest] = useState<Request>({ tools: false })
   const [tools, setTools] = useState(false)
@@ -100,8 +126,10 @@ export function useThreadHistory(url: string, remember: (live?: boolean) => void
 
   const running = page?.running
   useEffect(() => {
-    if (!running || loading || error) return
-    let delay = 2000
+    if (running === undefined || loading || error) return
+    // Idle readers also recover from missed events and child-only activity.
+    const interval = running ? 2000 : 30_000
+    let delay = interval, queued = false
     let timer: ReturnType<typeof setTimeout> | undefined
     let active: AbortController | undefined
 
@@ -111,13 +139,14 @@ export function useThreadHistory(url: string, remember: (live?: boolean) => void
       timer = setTimeout(poll, ms)
     }
     async function poll() {
-      if (!current.current || active) return
+      if (!current.current || active || document.hidden) return
+      queued = false
       const controller = active = new AbortController()
       try {
         const next = await updates(url, tools, current.current, controller.signal)
         if (controller.signal.aborted) return
         setDisconnected(false)
-        delay = 2000
+        delay = interval
         if (next) {
           position.current(true)
           setPage(prev => merge(prev, next, { tools }))
@@ -129,7 +158,7 @@ export function useThreadHistory(url: string, remember: (live?: boolean) => void
       } finally {
         if (!controller.signal.aborted) {
           active = undefined
-          schedule(delay)
+          schedule(queued ? 400 : delay)
         }
       }
     }
@@ -138,12 +167,18 @@ export function useThreadHistory(url: string, remember: (live?: boolean) => void
       active = undefined
       schedule(0)
     }
+    const off = running ? undefined : watchResumption(url, () => {
+      if (queued || document.hidden) return
+      queued = true
+      if (!active) schedule(400)
+    })
     schedule(delay)
     document.addEventListener("visibilitychange", resume)
     window.addEventListener("online", resume)
     return () => {
       clearTimeout(timer)
       active?.abort()
+      off?.()
       document.removeEventListener("visibilitychange", resume)
       window.removeEventListener("online", resume)
     }

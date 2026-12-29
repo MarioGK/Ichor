@@ -1,3 +1,4 @@
+import { activeAnswer, subscribeAnswer } from "../answer-session.ts"
 import { cancelControlMotion } from "./control-motion.ts"
 import { prefs, reducedMotion, subscribePrefs, watchDevice } from "./prefs.ts"
 export { routeDirection } from "./route-direction.ts"
@@ -34,7 +35,16 @@ function stopAll() {
   for (const run of running) stop(run)
 }
 
+function holdsAnswer(target: HTMLElement) {
+  const answer = activeAnswer()
+  return !!answer && target.contains(answer.root)
+}
+
 if (typeof document !== "undefined") {
+  // An editor can open before the page finishes sliding. Settle only its pane.
+  subscribeAnswer(() => {
+    for (const run of running) if (run.part === "content" && holdsAnswer(run.target)) stop(run)
+  })
   subscribePrefs(stopAll)
   watchDevice(stopAll)
   document.addEventListener("visibilitychange", () => { if (document.hidden) stopAll() })
@@ -43,6 +53,7 @@ if (typeof document !== "undefined") {
 
 function play(scope: string, part: Part, target: HTMLElement, frames: Keyframe[], duration: number) {
   if (!target.isConnected || !target.animate) return
+  if (part === "content" && holdsAnswer(target)) return
   // A pane and its nested panel may commit in either order. Move the outer
   // surface once, while independent siblings can both enter.
   for (const run of running) {
@@ -64,9 +75,9 @@ function play(scope: string, part: Part, target: HTMLElement, frames: Keyframe[]
 }
 
 const travel = {
-  calm: [4, 2, 1, 0],
-  strong: [16, 10, 6, 3, 1, 0],
-  wild: [24, 16, 10, 6, 4, 2, 1, 0],
+  calm: [2, 1, 0],
+  strong: [8, 5, 3, 1, 0],
+  wild: [16, 10, 6, 3, 1, 0],
 }
 
 /** Called on a committed change, never on initial render or a live refresh. */

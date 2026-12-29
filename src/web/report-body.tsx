@@ -98,7 +98,7 @@ function Content({ body, place }: { body: ReturnType<typeof useBody>; place?: Pl
   const r = body.result
   if (!r) return null
   return <div className="report-body" data-read={r.status}>
-    {r.status === "ready" ? <Markdown text={r.text} place={place} />
+    {r.status === "ready" ? <Markdown output text={r.text} place={place} />
       : r.status === "retry" ? <div role="alert">Could not load this report. <Button onClick={() => body.open()}>Retry</Button></div>
       : <p role="status">{r.status === "loading" ? "Loading report…" : "This report is no longer available."}</p>}
   </div>
@@ -146,7 +146,7 @@ function TaskBody({ read, place }: { read: Body; place?: PlaceFn }) {
 }
 
 export function ScoutNote({ task, place }: { task: Task; place?: PlaceFn }) {
-  if (task.summary) return <Markdown text={task.summary} place={place} />
+  if (task.summary) return <Markdown output text={task.summary} place={place} />
   if (!task.summaryRef) return null
   const read: Body = { quest: task.quest, source: "task", task: task.id, ref: task.summaryRef }
   return <TaskBody key={JSON.stringify(read)} read={read} place={place} />

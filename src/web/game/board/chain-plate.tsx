@@ -70,7 +70,7 @@ export const ChainPlate = memo(function ChainPlate({
   return (
     <section className="gb-chain" data-chain={chain.blockerN}>
       <div className="gb-chain-head">
-        {bq && <QuestArt q={bq} size={28} />}
+        {bq && <QuestArt q={bq} live={projectById?.get(bq.project)?.live} size={28} />}
         <div className="gb-chain-main">
           <div className="gb-chain-title">
             <Icon name="queue" size={14} />

@@ -3,7 +3,7 @@
    - Phone head: single compact row (~56px); dev stats in Sheet on tap.
    - Desktop head: dense single-row HUD with inline model, server, counts, ETA.
    - NeedsBar: appears only when a gold question/quest is off-screen.
-   - Live quests: single <=56px row, glowing arterial crimson (green = proof only).
+   - Delivered quests: single <=56px row with the result. Mint identifies Live.
    - Running quests: compact living row + thin 3px progress line + ETA.
    - Needs-you quests: gold forged card with buttons.
    - Zero clip-path/box-shadow/blur on scrolling rows; windowed stream -> 55+ fps @ 4x CPU.
@@ -108,7 +108,7 @@
   color: var(--text);
 }
 
-.gchat-icon-btn:active {
+:root:not([data-effects="none"]) .gchat-icon-btn:active {
   transform: scale(0.97);
 }
 
@@ -533,6 +533,8 @@
 .gchat-needs-badge-short {
   display: none;
 }
+
+.gchat-needs-badge .gk-art-img, .gchat-needs-btn .gk-art-img { filter: brightness(0) }
 
 @media (max-width: 319px) {
   .gchat-needs-badge:has(.gchat-needs-badge-short) .gchat-needs-badge-full { display: none }
@@ -977,11 +979,10 @@ a.gchat-sign:hover {
   color: var(--blood-bright);
 }
 
-/* Live glows arterial red (never green) */
 .gchat-sign[data-live="true"] {
-  border-color: var(--blood);
-  background: var(--blood-soft);
-  color: var(--blood-bright);
+  border-color: var(--done-border);
+  background: var(--done-soft);
+  color: var(--done-ink);
 }
 
 .gchat-sign[data-tone="you"] {
@@ -1073,15 +1074,14 @@ a.gchat-sign:hover {
   color: var(--bad-bright);
 }
 
-/* Live/done state line glows arterial red */
 .gchat-sline[data-kind="done"] {
-  border-color: var(--blood-border);
-  border-left-color: var(--blood);
-  background: var(--blood-soft);
+  border-color: var(--done-border);
+  border-left-color: var(--done);
+  background: var(--done-soft);
 }
 
 .gchat-sline[data-kind="done"] .state-icon {
-  color: var(--blood-bright);
+  color: var(--done-ink);
 }
 
 .gchat-sline-body {
@@ -1120,7 +1120,7 @@ a.gchat-sline-text {
 
 /* ==========================================================================
    8. QUEST LINE — 3 lightweight tiers (no clip-path/shadow on live/running rows)
-      Tier 1 (Live): single row <= 56px, glowing red "Live" + age, tap opens quest
+      Tier 1 (Delivered): single row <= 56px, result + age, tap opens quest
       Tier 2 (Running/Wait): compact row + 1-line status + thin 3px bar + ETA
       Tier 3 (Needs you): gold forged card with action buttons
    ========================================================================== */
@@ -1140,10 +1140,9 @@ a.gchat-sline-text {
   overflow: hidden;
 }
 
-/* Live glows arterial red */
 .gchat-qrow[data-tier="live"] {
-  border-color: var(--blood-border);
-  border-left: 2px solid var(--blood);
+  border-color: var(--done-border);
+  border-left: 2px solid var(--done);
 }
 
 .gchat-qrow[data-tier="run"] {
@@ -1183,13 +1182,6 @@ a.gchat-sline-text {
   gap: var(--space-2);
   min-width: 0;
   min-height: var(--tap);
-}
-
-.gchat-qrow[data-tier="live"][data-expanded="true"] .gchat-qrow-title {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
 }
 
 .gchat-qrow-hit {
@@ -1242,10 +1234,13 @@ a .gchat-qtitle-text {
   overflow-wrap: anywhere;
 }
 
-.gchat-qrow[data-expanded="false"] .gchat-qrow-title {
-  white-space: nowrap;
+/* Two title lines fit the same 44px target, including the status and fold arrow. */
+.gchat-qrow:is([data-expanded="false"], [data-tier="live"], [data-tier="done"]) .gchat-qrow-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
+  text-wrap: pretty;
 }
 
 .gchat-qrow-num {
@@ -1272,23 +1267,24 @@ a .gchat-qtitle-text {
   padding-right: 2px;
 }
 
-/* Live badge: glows arterial red */
-.gchat-live-mark {
+.gchat-live-mark, .gchat-done-mark {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
   font-size: var(--size-1);
   font-weight: 700;
   letter-spacing: 0.02em;
-  color: var(--blood-bright);
+  color: var(--done-ink);
   white-space: nowrap;
 }
+
+.gchat-done-mark { color: var(--text-2); }
 
 .gchat-live-dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--blood-bright);
+  background: currentColor;
   flex: none;
 }
 
@@ -1648,11 +1644,11 @@ a .gchat-qtitle-text {
   height: 5px;
   background: var(--blood-bright);
   transform: rotate(45deg);
-  animation: gchat-pulse 1.3s ease-in-out infinite;
+  animation: gchat-pulse var(--pulse) infinite;
 }
 
-.gchat-working-dots i:nth-child(2) { animation-delay: 0.18s; }
-.gchat-working-dots i:nth-child(3) { animation-delay: 0.36s; }
+.gchat-working-dots i:nth-child(2) { animation-delay: var(--dot-delay); }
+.gchat-working-dots i:nth-child(3) { animation-delay: calc(2 * var(--dot-delay)); }
 
 .gchat-working-text {
   flex: 1;
@@ -1688,7 +1684,7 @@ a .gchat-qtitle-text {
 }
 
 @keyframes gchat-pulse {
-  0%, 100% { opacity: 0.32; }
+  0%, 100% { opacity: 0.62; }
   50% { opacity: 1; }
 }
 
@@ -1882,6 +1878,7 @@ a .gchat-qtitle-text {
     .gchat-chev-icon {
       transition: none !important;
     }
+    .gchat-icon-btn:active { transform: none !important; }
   }
 }
 

@@ -48,28 +48,28 @@ const pixelSvg = (body: string) =>
 // Crisp 32x36 pixel-art opening focal point: stepped forged-silver gateway
 // with recessed chamber, luminous crimson ichor drop, and threshold reflection.
 const OPENING_GATE_SVG = pixelSvg(
-  `<path fill="#19151e" d="M13 8h6v1h-6zM12 9h8v1h-8zM11 10h10v1h-10zM10 11h12v16h-12z"/>` +
-  `<path fill="#594453" d="M5 7h22v1h-22zM6 8h6v1h-6zM20 8h6v1h-6zM12 8h1v1h-1zM19 8h1v1h-1zM11 9h1v1h-1zM20 9h1v1h-1zM10 10h1v1h-1zM21 10h1v1h-1zM5 10h1v17h-1zM26 10h1v17h-1zM9 11h1v16h-1zM22 11h1v16h-1zM5 15h4v1h-4zM23 15h4v1h-4zM5 21h4v1h-4zM23 21h4v1h-4zM1 31h30v1h-30zM2 32h28v1h-28zM4 33h24v1h-24z"/>` +
-  `<path fill="#b9aaba" d="M12 3h8v1h-8zM9 4h14v1h-14zM6 5h20v1h-20zM4 6h24v1h-24zM3 7h2v1h-2zM27 7h2v1h-2zM6 9h4v18h-4zM22 9h4v18h-4zM10 9h1v1h-1zM21 9h1v1h-1zM4 22h1v6h-1zM27 22h1v6h-1zM3 26h1v3h-1zM28 26h1v3h-1zM3 27h26v1h-26zM2 28h28v1h-28zM1 29h30v2h-30z"/>` +
-  `<path fill="#dfced7" d="M14 2h4v1h-4zM12 3h5v1h-5zM9 4h9v1h-9zM6 5h14v1h-14zM4 6h18v1h-18zM6 10h2v5h-2zM6 16h2v5h-2zM6 22h2v5h-2zM23 10h1v5h-1zM23 16h1v5h-1zM23 22h1v5h-1zM5 14h5v1h-5zM22 14h5v1h-5zM5 20h5v1h-5zM22 20h5v1h-5zM3 27h26v1h-26zM2 28h10v1h-10zM20 28h10v1h-10zM10 26h12v1h-12z"/>` +
-  `<path fill="#fff4ee" d="M15 1h2v1h-2zM14 2h2v1h-2zM12 3h3v1h-3zM9 4h4v1h-4zM6 5h5v1h-5zM4 6h4v1h-4zM6 10h1v4h-1zM6 16h1v4h-1zM6 22h1v4h-1zM5 14h2v1h-2zM5 20h2v1h-2zM3 27h7v1h-7zM22 27h7v1h-7zM1 29h7v1h-7zM24 29h7v1h-7z"/>` +
-  `<path fill="#100d15" d="M7 11h1v2h-1zM24 11h1v2h-1zM7 17h1v2h-1zM24 17h1v2h-1zM12 27h8v2h-8z"/>`,
+  `<path fill="#0c0c0e" d="M13 8h6v1h-6zM12 9h8v1h-8zM11 10h10v1h-10zM10 11h12v16h-12z"/>` +
+  `<path fill="#48484f" d="M5 7h22v1h-22zM6 8h6v1h-6zM20 8h6v1h-6zM12 8h1v1h-1zM19 8h1v1h-1zM11 9h1v1h-1zM20 9h1v1h-1zM10 10h1v1h-1zM21 10h1v1h-1zM5 10h1v17h-1zM26 10h1v17h-1zM9 11h1v16h-1zM22 11h1v16h-1zM5 15h4v1h-4zM23 15h4v1h-4zM5 21h4v1h-4zM23 21h4v1h-4zM1 31h30v1h-30zM2 32h28v1h-28zM4 33h24v1h-24z"/>` +
+  `<path fill="#adadb6" d="M12 3h8v1h-8zM9 4h14v1h-14zM6 5h20v1h-20zM4 6h24v1h-24zM3 7h2v1h-2zM27 7h2v1h-2zM6 9h4v18h-4zM22 9h4v18h-4zM10 9h1v1h-1zM21 9h1v1h-1zM4 22h1v6h-1zM27 22h1v6h-1zM3 26h1v3h-1zM28 26h1v3h-1zM3 27h26v1h-26zM2 28h28v1h-28zM1 29h30v2h-30z"/>` +
+  `<path fill="#d6d5d7" d="M14 2h4v1h-4zM12 3h5v1h-5zM9 4h9v1h-9zM6 5h14v1h-14zM4 6h18v1h-18zM6 10h2v5h-2zM6 16h2v5h-2zM6 22h2v5h-2zM23 10h1v5h-1zM23 16h1v5h-1zM23 22h1v5h-1zM5 14h5v1h-5zM22 14h5v1h-5zM5 20h5v1h-5zM22 20h5v1h-5zM3 27h26v1h-26zM2 28h10v1h-10zM20 28h10v1h-10zM10 26h12v1h-12z"/>` +
+  `<path fill="#faf8f6" d="M15 1h2v1h-2zM14 2h2v1h-2zM12 3h3v1h-3zM9 4h4v1h-4zM6 5h5v1h-5zM4 6h4v1h-4zM6 10h1v4h-1zM6 16h1v4h-1zM6 22h1v4h-1zM5 14h2v1h-2zM5 20h2v1h-2zM3 27h7v1h-7zM22 27h7v1h-7zM1 29h7v1h-7zM24 29h7v1h-7z"/>` +
+  `<path fill="#000000" d="M7 11h1v2h-1zM24 11h1v2h-1zM7 17h1v2h-1zM24 17h1v2h-1zM12 27h8v2h-8z"/>`,
 )
 
 const OPENING_AURA_SVG = pixelSvg(
-  `<path fill="#540e23" d="M12 10h8v1h-8zM11 11h10v2h-10zM10 13h12v10h-12zM11 23h10v3h-10zM13 29h6v1h-6zM14 30h4v1h-4z"/>` +
-  `<path fill="#861730" d="M13 11h6v1h-6zM12 12h8v2h-8zM11 14h10v7h-10zM12 21h8v3h-8zM14 24h4v1h-4zM12 28h8v1h-8zM11 16h1v1h-1zM20 16h1v1h-1z"/>` +
-  `<path fill="#a71d3a" d="M13 27h6v1h-6zM15 25h2v1h-2z"/>` +
-  `<path fill="#e44360" d="M15 27h2v1h-2zM15 5h2v1h-2z"/>`,
+  `<path fill="#500a10" d="M12 10h8v1h-8zM11 11h10v2h-10zM10 13h12v10h-12zM11 23h10v3h-10zM13 29h6v1h-6zM14 30h4v1h-4z"/>` +
+  `<path fill="#96121b" d="M13 11h6v1h-6zM12 12h8v2h-8zM11 14h10v7h-10zM12 21h8v3h-8zM14 24h4v1h-4zM12 28h8v1h-8zM11 16h1v1h-1zM20 16h1v1h-1z"/>` +
+  `<path fill="#cf1420" d="M13 27h6v1h-6zM15 25h2v1h-2z"/>` +
+  `<path fill="#f52a35" d="M15 27h2v1h-2zM15 5h2v1h-2z"/>`,
 )
 
 const OPENING_DROP_SVG = pixelSvg(
-  `<path fill="#540e23" d="M14 22h4v1h-4z"/>` +
-  `<path fill="#861730" d="M18 17h1v3h-1zM13 20h6v1h-6zM13 21h6v1h-6zM14 22h2v1h-2z"/>` +
-  `<path fill="#a71d3a" d="M15 11h2v1h-2zM14 12h4v2h-4zM13 14h6v6h-6zM14 20h4v1h-4z"/>` +
-  `<path fill="#e44360" d="M15 11h2v2h-2zM14 13h4v1h-4zM13 15h1v5h-1zM18 15h1v2h-1zM12 16h1v3h-1zM19 16h1v3h-1zM14 21h4v1h-4zM15 23h2v1h-2z"/>` +
-  `<path fill="#ff8094" d="M15 13h2v2h-2zM14 15h2v3h-2zM14 18h1v1h-1zM15 16h1v1h-1z"/>` +
-  `<path fill="#fff4ee" d="M14 15h1v1h-1z"/>`,
+  `<path fill="#500a10" d="M14 22h4v1h-4z"/>` +
+  `<path fill="#96121b" d="M18 17h1v3h-1zM13 20h6v1h-6zM13 21h6v1h-6zM14 22h2v1h-2z"/>` +
+  `<path fill="#cf1420" d="M15 11h2v1h-2zM14 12h4v2h-4zM13 14h6v6h-6zM14 20h4v1h-4z"/>` +
+  `<path fill="#f52a35" d="M15 11h2v2h-2zM14 13h4v1h-4zM13 15h1v5h-1zM18 15h1v2h-1zM12 16h1v3h-1zM19 16h1v3h-1zM14 21h4v1h-4zM15 23h2v1h-2z"/>` +
+  `<path fill="#ff5050" d="M15 13h2v2h-2zM14 15h2v3h-2zM14 18h1v1h-1zM15 16h1v1h-1z"/>` +
+  `<path fill="#faf8f6" d="M14 15h1v1h-1z"/>`,
 )
 
 const subscribeHidden = (cb: () => void) => {

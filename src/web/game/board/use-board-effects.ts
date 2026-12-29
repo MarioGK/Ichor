@@ -1,29 +1,24 @@
-/**
- * Tracks real-event quest transitions for localized board flash, part-done bar fill,
- * and live-victory highlights.
- */
+/** Short-lived board feedback for real changes, independent of unrelated feed updates. */
 import { useEffect, useRef, useState } from "react"
-import type { Quest, Task } from "../../../types.ts"
+import type { Project, Quest, Task } from "../../../types.ts"
+import { confirmedDelivery } from "../delivery.ts"
+
+type Snapshot = { state: Quest["state"]; doneTasks: number; fp: string }
+type Marks = Map<string, number>
+const empty = () => ({ changedIds: new Map<string, number>(), partDoneIds: new Map<string, number>(), justLiveIds: new Map<string, number>() })
 
 export function useQuestChangeMarks(
   quests: readonly Quest[],
   tasksByQuest: ReadonlyMap<string, Task[]>,
-): {
-  changedIds: Record<string, true>
-  partDoneIds: Record<string, true>
-  justLiveIds: Record<string, true>
-} {
-  const prevStateRef = useRef<Map<string, { state: Quest["state"]; doneTasks: number; fp: string }>>(new Map())
-  const [changedIds, setChangedIds] = useState<Record<string, true>>({})
-  const [partDoneIds, setPartDoneIds] = useState<Record<string, true>>({})
-  const [justLiveIds, setJustLiveIds] = useState<Record<string, true>>({})
+  projectById: ReadonlyMap<string, Project>,
+) {
+  const prevStateRef = useRef(new Map<string, Snapshot>())
+  const [marks, setMarks] = useState(empty)
 
   useEffect(() => {
-    const next = new Map<string, { state: Quest["state"]; doneTasks: number; fp: string }>()
-    const newlyChanged: string[] = []
-    const newlyPartDone: string[] = []
-    const newlyLive: string[] = []
-
+    const next = new Map<string, Snapshot>()
+    const updates = empty()
+    const expires = performance.now() + 2000
     for (const q of quests) {
       const qTasks = tasksByQuest.get(q.id) ?? []
       const doneT = qTasks.filter(t => t.state === "done").length
@@ -32,60 +27,38 @@ export function useQuestChangeMarks(
       next.set(q.id, { state: q.state, doneTasks: doneT, fp })
       const prev = prevStateRef.current.get(q.id)
       if (!prev) continue
-      const becameLive = prev.state !== "delivered" && q.state === "delivered"
-      if (becameLive) newlyLive.push(q.id)
-      else if (prev.fp !== fp) newlyChanged.push(q.id)
-      if (!becameLive && doneT > prev.doneTasks) newlyPartDone.push(q.id)
+      if (prev.state !== "delivered" && q.state === "delivered") {
+        if (confirmedDelivery(q, projectById.get(q.project)?.live)) updates.justLiveIds.set(q.id, expires)
+        continue
+      }
+      if (prev.fp !== fp) updates.changedIds.set(q.id, expires)
+      if (doneT > prev.doneTasks) updates.partDoneIds.set(q.id, expires)
     }
     prevStateRef.current = next
+    if (!Object.values(updates).some(map => map.size)) return
+    setMarks(current => ({
+      changedIds: new Map([...current.changedIds, ...updates.changedIds]),
+      partDoneIds: new Map([...current.partDoneIds, ...updates.partDoneIds]),
+      justLiveIds: new Map([...current.justLiveIds, ...updates.justLiveIds]),
+    }))
+  }, [quests, tasksByQuest, projectById])
 
-    if (newlyLive.length) {
-      setJustLiveIds(cur => {
-        const copy = { ...cur }
-        for (const id of newlyLive) copy[id] = true
-        return copy
-      })
-    } else if (newlyPartDone.length) {
-      setPartDoneIds(cur => {
-        const copy = { ...cur }
-        for (const id of newlyPartDone) copy[id] = true
-        return copy
-      })
-    }
-
-    if (!newlyChanged.length && !newlyPartDone.length && !newlyLive.length) return
-    if (newlyChanged.length) {
-      setChangedIds(cur => {
-        const copy = { ...cur }
-        for (const id of newlyChanged) copy[id] = true
-        return copy
-      })
-    }
+  // One timer for the next deadline. New marks may extend their own deadline only.
+  useEffect(() => {
+    let first = Infinity
+    for (const map of Object.values(marks)) for (const end of map.values()) first = Math.min(first, end)
+    if (!Number.isFinite(first)) return
     const timer = setTimeout(() => {
-      if (newlyChanged.length) {
-        setChangedIds(cur => {
-          const copy = { ...cur }
-          for (const id of newlyChanged) delete copy[id]
-          return copy
-        })
-      }
-      if (newlyPartDone.length) {
-        setPartDoneIds(cur => {
-          const copy = { ...cur }
-          for (const id of newlyPartDone) delete copy[id]
-          return copy
-        })
-      }
-      if (newlyLive.length) {
-        setJustLiveIds(cur => {
-          const copy = { ...cur }
-          for (const id of newlyLive) delete copy[id]
-          return copy
-        })
-      }
-    }, 2000)
+      const now = performance.now()
+      const active = (map: Marks) => new Map([...map].filter(([, end]) => end > now))
+      setMarks(current => ({
+        changedIds: active(current.changedIds),
+        partDoneIds: active(current.partDoneIds),
+        justLiveIds: active(current.justLiveIds),
+      }))
+    }, Math.ceil(first - performance.now()))
     return () => clearTimeout(timer)
-  }, [quests, tasksByQuest])
+  }, [marks])
 
-  return { changedIds, partDoneIds, justLiveIds }
+  return marks
 }

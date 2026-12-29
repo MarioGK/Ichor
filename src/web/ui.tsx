@@ -4,13 +4,14 @@ import { badge, needsYou } from "../status.ts"
 import type { Leader, Quest } from "../types.ts"
 import mark from "./brand/icon.svg"
 import { frames, frameStyle, type FrameKind } from "./frames.ts"
+import { BeingArt } from "./game/art.tsx"
 import { Button } from "./game/kit.tsx"
 import { Icon, StateIcon } from "./icons.tsx"
 import { useProjectLogoId } from "./live.ts"
 import { cachedPlate, cacheKey, measureLogoPlate, resolveGround, useTheme, type PlateKind, type Surface } from "./plate.ts"
 import { isBehind } from "./promises.tsx"
 import { folderHref, parseRoute, type Route } from "./routes.ts"
-import { sigil, sigils, vacant } from "./sigils.ts"
+import { sigils, vacant } from "./sigils.ts"
 import { go, onWhere, where } from "./where.ts"
 
 export { folderHref, Icon, mark, parseRoute, StateIcon }
@@ -146,7 +147,9 @@ export const Tile = ({ id, size = 40, surface }: { kind?: "workspace"; id: strin
 export const Person = ({ id, size = 32 }: { id?: string; size?: number }) =>
   <Sigil kind="person" src={pick(id ?? "")} size={size} />
 export const Face = ({ leader, size = 36 }: { leader?: Leader; size?: number }) =>
-  <Sigil kind="leader" src={leader ? sigil(leader.avatar) : vacant} size={size} dashed={!leader} />
+  leader
+    ? <BeingArt being={leader.avatar} wearer={leader.id} level={leader.level} size={size} theme="dark" />
+    : <Sigil kind="leader" src={vacant} size={size} dashed />
 
 /** For what cannot be taken back: the first click asks, the second does it. */
 export function Sure({ children, ask, onYes, className }: { children: ReactNode; ask: string; onYes: () => void; className?: string }) {

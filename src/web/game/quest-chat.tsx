@@ -80,6 +80,8 @@ export type QuestChatViewProps = {
   wrong?: string
   narrow?: boolean
   hasOlder?: boolean
+  focus?: string
+  jumpSeq?: number
   onLoadOlder?: () => void
   onBackToQuest: () => void
   onRestore?: () => void
@@ -107,6 +109,8 @@ export function QuestChatView({
   wrong,
   narrow = false,
   hasOlder = false,
+  focus,
+  jumpSeq = 0,
   onLoadOlder,
   onBackToQuest,
   onRestore,
@@ -116,6 +120,21 @@ export function QuestChatView({
   const headingRef = useRef<HTMLHeadingElement>(null)
   const summaryId = useId()
   const [summaryOpen, setSummaryOpen] = useState(() => !narrow)
+  const [flashed, setFlashed] = useState<string>()
+  const flashTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const nextFocusSeq = useRef(focus ? 1 : 0)
+  const [prevFocus, setPrevFocus] = useState({ focus, jumpSeq })
+  const [focusSeq, setFocusSeq] = useState(() => (focus ? 1 : 0))
+  if (focus !== prevFocus.focus || jumpSeq !== prevFocus.jumpSeq) {
+    setPrevFocus({ focus, jumpSeq })
+    setFocusSeq(focus ? ++nextFocusSeq.current : 0)
+  }
+  useEffect(() => () => clearTimeout(flashTimer.current), [])
+  const onReachedFocus = useCallback((id: string) => {
+    clearTimeout(flashTimer.current)
+    setFlashed(id)
+    flashTimer.current = setTimeout(() => setFlashed(prev => (prev === id ? undefined : prev)), 2500)
+  }, [])
   const chat = questChatKey(person ?? meId ?? "", q.project, q.id)
   const target = useCallback((): Target => questChatTarget(q.project, q.id), [q.project, q.id])
   const markOnDraft = useCallback(
@@ -210,6 +229,9 @@ export function QuestChatView({
             count={scoped.length + scopedSpeaking.length}
             first={scoped[0]?.id}
             last={scopedSpeaking.at(-1)?.key ?? scoped.at(-1)?.id}
+            focus={focus}
+            focusSeq={focusSeq}
+            onReached={onReachedFocus}
             hasItems={scoped.length > 0 || scopedSpeaking.length > 0}
             older={hasOlder ? onLoadOlder : undefined}
           >
@@ -224,7 +246,7 @@ export function QuestChatView({
               const prev = scoped[i - 1]
               const follows = !!prev && prev.from === m.from && prev.by === m.by && m.at - prev.at < 5 * 60_000
               return (
-                <div key={m.id} className={`gchat-item gchat-item-msg${m.from === "you" ? " gchat-item-me" : ""}${follows ? " gchat-item-follows" : ""}`} data-msg={m.id}>
+                <div key={m.id} className={`gchat-item gchat-item-msg${m.from === "you" ? " gchat-item-me" : ""}${follows ? " gchat-item-follows" : ""}`} data-item={m.id} data-msg={m.id} data-flash={flashed === m.id ? "true" : undefined}>
                   <Message
                     m={m}
                     users={users}
@@ -239,6 +261,7 @@ export function QuestChatView({
                     target={target}
                     connected={open}
                     wrong={wrong}
+                    focused={flashed === m.id || focus === m.id}
                     needsAnswer={!locked && openAsks.has(m.id)}
                     onReplyAsk={replyToAsk}
                     onAnswerQuestion={onAnswerQuestion}
@@ -301,6 +324,8 @@ export function QuestChat({
   questEta,
   locked,
   narrow,
+  focus,
+  jumpSeq,
   onBackToQuest,
 }: {
   q: Quest
@@ -311,6 +336,8 @@ export function QuestChat({
   questEta?: QuestEta
   locked?: boolean
   narrow?: boolean
+  focus?: string
+  jumpSeq?: number
   onBackToQuest: () => void
 }) {
   const me = useMe()
@@ -336,6 +363,15 @@ export function QuestChat({
     }
   }, [connState, me?.role, q.project, q.id, slice.first, slice.start])
   const scoped = useMemo(() => filterQuestChatMessages(rawMessages, q.project, q.id), [rawMessages, q.project, q.id])
+  const fetchedFocusRef = useRef("")
+  useEffect(() => {
+    if (!focus || connState !== "open" || me?.role !== "owner" || slice.first) return
+    if (scoped.some(m => m.id === focus)) return
+    const key = `${q.project}:${q.id}:${focus}`
+    if (fetchedFocusRef.current === key) return
+    fetchedFocusRef.current = key
+    order("older", { project: q.project, questChat: q.id, before: slice.start ?? Number.MAX_SAFE_INTEGER, to: focus })
+  }, [focus, connState, me?.role, slice.first, slice.start, q.project, q.id, scoped])
   const speaking = useSaying()
   const hasOlder = !slice.first && slice.start !== undefined && scoped.length >= CHAT_PAGE
   const onLoadOlder = useCallback(() => {
@@ -368,6 +404,8 @@ export function QuestChat({
       wrong={slice.wrong}
       narrow={narrow}
       hasOlder={hasOlder}
+      focus={focus}
+      jumpSeq={jumpSeq}
       onLoadOlder={onLoadOlder}
       onBackToQuest={onBackToQuest}
       onAnswerQuestion={onAnswerQuestion}

@@ -250,7 +250,7 @@ export const QuestsView = memo(function QuestsView({
     routines, settings, countsProp, users, me, guest, owner, isOwnerHere, project,
     overrideNow, refNow, query, stateFilter, leaderFilter, repoFilter,
   })
-  const { changedIds, partDoneIds, justLiveIds } = useQuestChangeMarks(quests, data.tasksByQuest)
+  const { changedIds, partDoneIds, justLiveIds } = useQuestChangeMarks(quests, data.tasksByQuest, data.projectById)
   useGlide(deckRef, data.groupOf)
   useLocalViewMotion({
     scope: `board-filters:${project?.id ?? "all"}`,
@@ -339,8 +339,8 @@ export const QuestsView = memo(function QuestsView({
         defaultExpanded={q.id === chosen || shownQuestions(q, overrideNow).length > 0}
         chosen={q.id === chosen}
         selected={q.id === selectedId}
-        changed={!!changedIds[q.id]}
-        partDone={!!partDoneIds[q.id]}
+        changed={changedIds.has(q.id)}
+        partDone={partDoneIds.has(q.id)}
         connected={connected}
         wrong={wrong}
         tell={(what, text) => handleTell(q.id, what, text)}
@@ -511,6 +511,7 @@ export const QuestsView = memo(function QuestsView({
               />
               <LiveTodaySection
                 todayWins={data.todayWins}
+                projectById={data.projectById}
                 owner={owner}
                 chosen={chosen}
                 selectedId={selectedId}

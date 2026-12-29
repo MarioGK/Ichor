@@ -5,7 +5,7 @@ import { clean } from "../quest-text.ts"
 import { get, save } from "../store.ts"
 import type { Message, Project, Quest } from "../types.ts"
 import { preparedText } from "../view.ts"
-import type { OutcomeResult } from "./outcome-coverage.ts"
+import { acceptedAddition, type OutcomeResult } from "./outcome-coverage.ts"
 import { refinement } from "./refinement.ts"
 import { close, ofMembers, otherGodNote, type Answer, type Note } from "./shared.ts"
 
@@ -62,12 +62,12 @@ export function checkpoint(notes: Note[], a: Answer, resolve: (id: unknown) => N
     const proposed = new Set(proposals.filter(q => object(q) && (Array.isArray(q.notes)
       ? q.notes.some(id => resolve(id)?.id === m.id) : sources.length === 1)))
     const claims = Array.isArray(a.notes) && a.notes.some(x => resolve(x?.id)?.id === m.id && x?.became === "quest")
-    // An attachment on a legacy correction belongs to the existing quest.
-    // Keep its proposal available for applyRefinement to verify and settle.
+    // An attachment on a legacy correction belongs to the existing quest, and one that does not say which quest needs a question.
+    // Keep its proposal available for applyRefinement to verify and settle, or to ask.
     if (m.media?.length && sections.length < 2 && m.text.length <= 8000 && isOwnerNote(m)
       && !m.coverage && raw === undefined && !errors.length && proposals.length <= QUEST_BATCH
       && ![...proposed].some(q => q.items !== undefined)
-      && refinement(m.text, []).kind === "target") continue
+      && refinement(m.text, []).kind !== "new") continue
     const structured = sections.length > 1 || m.text.length > 8000 || !!m.media?.length
     const missing = !a.asks && !a.steer && !a.answer && !a.read && !a.save && !a.todo && !a.schedule && !a.routines
       && (sections.length > 1 || m.text.length > 8000 && !m.text.trimEnd().endsWith("?") || unavailable.length > 0)
@@ -136,8 +136,23 @@ export function checkpoint(notes: Note[], a: Answer, resolve: (id: unknown) => N
 }
 
 function persisted(project: string, row: Row) {
+  if (row.state !== "created" && row.state !== "reused") return
   const q = row.questId && get("quest", row.questId)
   return q && q.project === project && q.state !== "stopped" ? q : undefined
+}
+
+// Save the link and clear the failed checkpoint together. Never edit the
+// quest or repeat the addition while repairing a missing acknowledgement.
+function closeAddition(m: Note, q: Quest) {
+  save("message", { ...m, note: "done", state: undefined, coverage: undefined, quest: q.id,
+    became: { kind: "steer", quest: q.id } })
+}
+
+export function recoverAddition(m: Note) {
+  const target = acceptedAddition(m)
+  if (!target) return false
+  closeAddition(m, target)
+  return true
 }
 
 export function reconcile(p: Project, batch: Batch, results: OutcomeResult[], closed: Set<string>, failure?: string) {
@@ -151,6 +166,7 @@ export function reconcile(p: Project, batch: Batch, results: OutcomeResult[], cl
     if (!m || m.project !== p.id || m.note !== "open" || m.coverage?.started !== ledger.started) continue
     notes.push(m)
     const linked = new Map<string, Quest>()
+    let addition: Quest | undefined
     if (failure) ledger.remaining.push(failure)
     const prefix = batch.size > 1 ? `Message ${notes.length} · ` : ""
     for (const row of ledger.items) {
@@ -164,6 +180,7 @@ export function reconcile(p: Project, batch: Batch, results: OutcomeResult[], cl
       }
       const q = persisted(p.id, row)
       if (q) {
+        if (r?.addition && r.questId === q.id && ledger.items.length === 1) addition = q
         linked.set(q.id, q)
         const status = q.state === "judging" ? "Angel review" : q.state
         const excerpt = (q.sourceItems?.length ?? 0) > 1 ? " · " + clean(row.quote, 120).replace(/\s+/g, " ") : ""
@@ -182,8 +199,11 @@ export function reconcile(p: Project, batch: Batch, results: OutcomeResult[], cl
     gaps.push(...ledger.remaining.map(g => prefix + g))
     const [first, ...others] = linked.values()
     if (first && !ledger.remaining.length && ledger.items.every(i => !!i.questId)) {
-      close(m, "quest", first, undefined, undefined, others)
-      save("message", { ...get("message", id)!, coverage: undefined })
+      if (addition) closeAddition(m, addition)
+      else {
+        close(m, "quest", first, undefined, undefined, others)
+        save("message", { ...get("message", id)!, coverage: undefined })
+      }
       closed.add(id)
     } else {
       save("message", { ...m, coverage: ledger })

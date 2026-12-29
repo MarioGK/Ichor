@@ -320,6 +320,11 @@ control.quest.rejectDelete protected-ui
 control.answer.secret protected-ui
 control.answer.correct protected-ui
 control.answer.recommended protected-ui
+control.answer.choose protected-ui
+control.answer.inspect protected-ui
+control.output.view protected-ui
+control.output.expand protected-ui
+control.output.copy protected-ui
 control.chat.reply protected-ui
 control.chat.cite protected-ui
 control.chat.copy protected-ui

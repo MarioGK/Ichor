@@ -12,6 +12,7 @@ import { memo, useEffect, useId, useMemo, useRef, useState, type RefObject } fro
 import type { Finding, Project, Quest, Run, Shot, Task } from "../../types.ts"
 import { feel } from "../effects/feel.ts"
 import { provenCount, provenRows } from "../../proven.ts"
+import { outputLead } from "../../output-format.ts"
 import { snippet } from "../../reply.ts"
 import { questCiteAttr } from "../cite.tsx"
 import { Markdown } from "../markdown.tsx"
@@ -639,7 +640,7 @@ export function ProofEntry({ text, passed, place }: { text: string; passed?: boo
     <div className="jf-proof-text" data-passed={passed || undefined}>
       {passed && <Glyph name="check" size={13} className="jf-proof-ok" />}
       <div className="jf-proof-md">
-        <Markdown text={text} place={place} />
+        <Markdown output text={text} place={place} />
       </div>
     </div>
   )
@@ -706,7 +707,7 @@ export const VictoryHero = memo(function VictoryHero({
   const evidenceList = q.evidence?.filter(Boolean) ?? []
   const shotList = otherShots(q, tasks)
   const proven = ichorProved(q, tasks)
-  const result = snippet(summary, 240)
+  const result = snippet(outputLead(summary), 240)
   const builtCite = questCiteAttr(q, { part: "built", where: `${qBase}, what was built`, disabled: citeDisabled })
   const healedWounds = wounds.filter(w => w.state === "healed" && (!guest || w.weight === "must"))
 
@@ -777,7 +778,7 @@ export const VictoryHero = memo(function VictoryHero({
       <QuestFindings quest={q} wounds={guest ? wounds.filter(w => w.weight === "must") : wounds} />
       {(summary !== result || q.look || shotList.length > 0 || evidenceList.length > 0 || rounds.length > 0 || healedWounds.length > 0 || (!guest && laterWounds.length > 0)) &&
         <QuestDetails label="Verification details" open={!!citeOpen || /^(?:evidence|later|rounds)$/.test(flashed ?? "")} reveal={citeOpen?.seq}>
-          {summary !== result && <div className="jf-v-new" {...builtCite}><Markdown text={summary} place={place} /></div>}
+          {summary !== result && <div className="jf-v-new" {...builtCite}><Markdown output text={summary} place={place} /></div>}
           {healedWounds.length > 0 && <ul className="jf-later-list" aria-label="Cleared problems">
             {healedWounds.map(w => <li key={w.key} data-finding={w.n}><Markdown text={w.text} place={place} /></li>)}
           </ul>}

@@ -128,7 +128,7 @@ export const REACTION_SPECS: Record<QuestReactionKind, ReactionSpec> = {
   },
   progress: {
     kind: "progress",
-    color: IMPACT_COLORS.rose,
+    color: IMPACT_COLORS.red,
     accent: IMPACT_COLORS.pale,
     shape: "streak",
     direction: "right",
@@ -687,7 +687,7 @@ export function drawQuestReactionFrame(input: ReactionDrawInput): void {
     }
 
     case "streak": {
-      // Rose streak strictly bounded to the committed progress span when known.
+      // Red streak strictly bounded to the committed progress span when known.
       if (progressTrack && progressSpan && progressSpan.to > progressSpan.from) {
         const x0 = progressTrack.left + (progressTrack.width * progressSpan.from) / 100
         const x1 = progressTrack.left + (progressTrack.width * progressSpan.to) / 100
@@ -696,7 +696,7 @@ export function drawQuestReactionFrame(input: ReactionDrawInput): void {
         drawPx(ctx, tail, progressTrack.top, max(2, head - tail), max(2, progressTrack.height), color, env)
         drawPx(ctx, head - 2, progressTrack.top - 1, 4, max(4, progressTrack.height + 2), accent, env)
       } else {
-        // No fabricated filled bar: show a small rose tick on the leading edge instead.
+        // No fabricated filled bar: show a small red tick on the leading edge instead.
         const sx = mix(inset.left, inset.right - 12, smooth(phase(t, 0, 0.8)))
         drawPx(ctx, sx, inset.bottom - 2, 12, 2, color, env * 0.8)
       }

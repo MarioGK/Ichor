@@ -20,7 +20,7 @@ No file names, branches, "merge", "helper check" above the details. Short senten
 
 ## Look
 
-The Ichor palette and pixel art carry through every page. Use `var(--…)` from `src/web/design/tokens.css` for every shared value. Keep sharp edges, straight seams and single-colour sigils. No emoji or decorative gradients.
+Use OLED black for the canvas, neutral charcoal for surfaces and crimson red for active work. Keep the pixel art across every page. Use `var(--…)` from `src/web/design/tokens.css` for every shared value. Keep sharp edges, straight seams and single-colour sigils. No emoji or decorative gradients.
 
 Use [Icon](../src/web/icons.tsx) for the [shared gamifiedUI and Ichor artwork](sigils/icons.md). Edit the scoped [Tailwind v4 rules](../deploy/icon-styles.css) for icons and disclosure controls, then run `bun deploy/icon-styles.ts` and commit the resulting [icons.css](../src/web/icons.css). The [stylesheet check](../deploy/tests/icon-styles.ts) catches stale output. Only the selected utilities ship. Preflight and the Tailwind compiler stay out of the page.
 
@@ -28,6 +28,7 @@ Use [Icon](../src/web/icons.tsx) for the [shared gamifiedUI and Ichor artwork](s
 - Use `--text` for the main line, `--text-2` for supporting words and `--dim` for metadata. Use the locally bundled `--pixel` for short display titles, `--font-head` for buttons and longer headings, `--font-body` for reading and fields, and `--mono` for code and IDs. Keep numbers tabular. Use `--size-1` and `--size-2` for labels, `--size-3` for compact rows, `--size-4` for reading and as the minimum for fields, and `--size-5` and `--size-6` for titles.
 - **Gold means only what waits for the owner.** Use `--gold` or `--ask` on `--gold-soft`, with `--gold-border`. A solid gold button takes `--gold-ink`. Work waiting in a queue takes `--wait`.
 - Running work takes `--blood-bright` on `--blood-soft`. Reserve `--live` for thin lines and bars, never behind text. Use `--text` on solid `--blood` buttons. Faults take `--bad-bright`, delivered results take `--done-ink`, and ordinary status takes `--calm`. Pair each with its matching `-soft` background and `-border` edge.
+- Share [release labels](../src/web/game/delivery.ts) between Quests, chat and effects. An answer reads **Answered**, a repository change reads **Delivered** and a confirmed release reads **Live**. Only confirmed releases light the crest. Keep short task summaries readable at 360 px. See the [workspace checks](../deploy/tests/workspace-legibility.ts).
 - Use `--space-1` through `--space-6` for gaps and padding, from related labels to separate sections. Use `--space-half` and `--space-hair` for fine spacing inside compact indicators. Keep phone targets at least `--tap` high. Use `--move-fast` for tap feedback and `--move` for entrances. Use the shared status timings such as `--pulse`, `--spin` and `--highlight` for longer signals. Reduced motion shows the final state immediately.
 
 Take shared parts from `src/web/game/kit.tsx`. Group content in **Plate** and **List**, show state with **Tag**, and use **Button**, **Field** and **Tabs** for interaction. Open details in **Sheet** and decisions in **Dialog**. Use **Empty** for no results, **Skeleton** while loading and **Toast** for brief feedback.
@@ -39,7 +40,8 @@ Use kit parts for actions, tabs and panels. Keep page layout in its CSS. `MOVED`
 - Every move answers within 100 ms: it can be seen, heard (when sound is on) and, where the phone can do it, felt.
 - Effects tell something: a part done fills a vein, a wound that heals closes, a quest going live lights up and stays lit. What happens often is small, what is rare is big. Never more than one big thing at once, never over something one reads or taps.
 - Sound: short, dark, forged; the present sounds in `src/web/effects/sound.ts` are the family. Ambient only when asked for. Off means silent.
-- Strength None, Calm, Strong, Wild from the settings counts for all of it. With reduced motion nothing moves and nothing is lost.
+- Strength None, Calm, Strong, Wild from the settings counts for all of it. None stops CSS pulses and transitions even with the device override enabled. With reduced motion nothing moves and nothing is lost.
+- The default [page transition](../src/web/effects/view-motion.ts) travels 8 px over 140 ms. A [slow page](../src/web/game/route-motion.ts) moves once when it opens. The loading message and navigation shell stay still. See the [delayed page check](../deploy/tests/navigation-motion-page.ts).
 - 60 frames on a normal phone with 60 quests; only `transform` and `opacity` move; no big blur; nothing runs while the page is hidden.
 
 In the writing box, the same dictation button stays directly to the left of Send throughout recording. Anything that appears or disappears goes above the row, and pressing a button there keeps focus where it was.
@@ -81,13 +83,13 @@ The [stage](../src/web/effects/stage.ts) selects one visible instance of the que
 
 | Reference frame and surface | Motion on the real component | Reference duration |
 | --- | --- | ---: |
-| 0 · [Quests](../src/web/effects/impact-board.ts) | Charge the builder badge, streak rose sparks through the completed segment, kick the row locally, count up the percentage and pop the task tally. | 1750 ms |
+| 0 · [Quests](../src/web/effects/impact-board.ts) | Charge the builder badge, streak red sparks through the completed segment, kick the row locally, count up the percentage and pop the task tally. | 1750 ms |
 | 1 · Quests | Route gold from the Needs you count to the quest’s release button and ping it. | 2050 ms |
 | 2 · Quests | Trail the actual sigil from Running to its Live today tile as rows close the gap. Land with a mint burst and winged Live. | 2400 ms |
 | 3 · [Quest detail](../src/web/effects/impact-detail.ts) | Show the Ichor Angel at the sigil, sweep silver down the summary and spread wings at Angel. | 1900 ms |
 | 4 · Quest detail | Slash crimson at Angel, recoil along the track to Build, show the known fix count and highlight the blocker. | 2300 ms |
 | 5 · Quest detail | Fill the last stage to 100%, raise a winged Live crest and burst mint at the sigil and available Try it link. | 2150 ms |
-| 6 · [God chat](../src/web/effects/impact-chat.ts) | Streak rose along the changed span of the thin quest bar and show the task tally. | 1580 ms |
+| 6 · [God chat](../src/web/effects/impact-chat.ts) | Streak red along the changed span of the thin quest bar and show the task tally. | 1580 ms |
 | 7 · God chat | Open the gold decision from the quest, trace its controls and ping the Inbox badge. | 2410 ms |
 | 8 · God chat | Finish the thin bar and light the quest sigil and Live label with mint wings. | 1900 ms |
 

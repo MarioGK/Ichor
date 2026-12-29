@@ -115,7 +115,7 @@ export function renderSculpt(
 
   const [fullLo, fullMid, fullHi, fullRed, fullVoids, fullEye, fullSpark] = sculptPlanes(sc, level, state)
   const sizeAttr = options.size ? ` width="${options.size}" height="${options.size}"` : ""
-  const titleEl = options.title ? `<title>${options.title}</title>` : ""
+  const titleEl = options.title ? `<title>${options.title.replaceAll("&", "&amp;").replaceAll("<", "&lt;")}</title>` : ""
 
   const paths: string[] = []
   if (fullLo) paths.push(`<path class="ib-lo" fill="${pal.lo}" d="${fullLo}"/>`)

@@ -1572,7 +1572,7 @@ export const HistoryView = memo(function HistoryView({
           </>
         )}
         {moreOnServer > 0 && onLoadMore && (
-          <div className="hist-more" style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", marginTop: 12 }}>
+          <div className="hist-more" style={{ display: "flex", flexWrap: "wrap", gap: "var(--space-2)", alignItems: "center", marginTop: "var(--space-3)" }}>
             <Button kind="quiet" size="sm" disabled={loadingMore} onClick={onLoadMore}>
               {loadingMore ? "Loading older…" : `Load older quests (${moreOnServer} more)`}
             </Button>

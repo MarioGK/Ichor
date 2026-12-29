@@ -441,7 +441,18 @@ async function exercise(page: Page, width: number, live: Awaited<ReturnType<type
   await evaluate(`q(${js(look)}).scrollIntoView({block:"center",behavior:"instant"})`)
   await frames()
   await step("look-and-sound",look,".st-main[data-tab=look]",1)
-  await step("effects",'.st-main a[href$="/effects"]',".fx-page",1,{body:".fx-page"})
+  const effects = '.st-main a[href$="/effects"]'
+  await step("effects",width !== 360 ? effects : async () => {
+    // Hold the lazy chunk beyond the ordinary target lookup window. Only
+    // the real page may animate, and only when it finally replaces Opening.
+    await page.cdp("Fetch.enable",{patterns:[{resourceType:"Script"}]})
+    try {
+      await click(effects)
+      await wait('!!q(".gk-later[role=status]")')
+      await Bun.sleep(1400)
+      assert.ok(await evaluate('!!q(".gk-later[role=status]") && !runs.length'),"motion during lazy load")
+    } finally { await page.cdp("Fetch.disable") }
+  },".fx-page",1,{body:".fx-page"})
   await step("effects-back",()=>evaluate("history.back()"),".st-main[data-tab=look]",-1)
   if (phone) await step("look-list",".st-back",".st-side",-1)
   const workspace = '.st-whose[href*="lantern"]'

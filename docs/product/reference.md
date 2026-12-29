@@ -131,7 +131,7 @@ The [Plan first review acknowledgement](capabilities.md#order.brainstorm.reviewe
 | `model.hear` | owner |  |  |
 | `model.star` | owner |  |  |
 | `news` | all |  |  |
-| `note.retry` | owner |  |  |
+| `note.retry` | projectOwner | project | `project`, `id`, `retrySeq` |
 | `older` | all |  |  |
 | `people.add` | projectOwner | project | `project`, `email`, `role`, `peopleRev` |
 | `people.inviteOwner` | owner |  |  |
@@ -140,7 +140,7 @@ The [Plan first review acknowledgement](capabilities.md#order.brainstorm.reviewe
 | `people.unadd` | projectOwner | project | `project`, `email`, `peopleRev` |
 | `project` | member | project | `id`, `name`, `rule`, `servers`, `models`, `voiceDelivery`, `allowed`, `fallback` |
 | `push.look` | all |  |  |
-| `quest` | member | quest | `id`, `what`, `text`, `confirmation` |
+| `quest` | member | quest | `id`, `what`, `text`, `confirmation`, `clientId` |
 | `quest.deadline` | owner |  |  |
 | `quest.model` | owner |  |  |
 | `quest.retryPreview` | member | quest | `id`, `what`, `ticket` |
@@ -172,7 +172,7 @@ The [Plan first review acknowledgement](capabilities.md#order.brainstorm.reviewe
 | `skills.take` | owner |  |  |
 | `skills.text` | owner |  |  |
 | `suggestion` | owner |  |  |
-| `tavern` | member | project | `project`, `text` |
+| `tavern` | member | project | `project`, `text`, `clientId` |
 | `teach` | owner |  |  |
 | `teach.allow` | owner |  |  |
 | `teach.try` | owner |  |  |

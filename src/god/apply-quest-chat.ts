@@ -3,7 +3,7 @@ import { separateRequest } from "./refinement.ts"
 import { isOwnerNote } from "../decide.ts"
 import { clean } from "../quest-text.ts"
 import { writtenAsk } from "../god-suggestion.ts"
-import { godChoices } from "../quick-answer.ts"
+import { godChoices, withLostChoices } from "../quick-answer.ts"
 import { refinementStage, tryImprove } from "../same.ts"
 import { all, get, save } from "../store.ts"
 import type { Project, Quest, Run, RunTurn } from "../types.ts"
@@ -50,7 +50,7 @@ export function applyQuestChat(p: Project, notes: Note[], a: Answer, run: Run, t
     const media = attachVisuals && visuals?.mediaIds.length ? visuals.mediaIds : undefined
     if (!previous && !get("message", id)) save("message", {
       id, project: p.id, from: "god", questChat: m.questChat, ownerOnly: true,
-      text, ...(media && { media }), asks, ...choices, ...(suggestion && { suggestion }),
+      text: asks && offered ? withLostChoices(text, offered, choices.answers) : text, ...(media && { media }), asks, ...choices, ...(suggestion && { suggestion }),
       turn: run.started, at: Math.max(Date.now(), m.at),
     })
     close(m, target ? target.id === selected?.id ? "steer" : "quest" : "answer", target)

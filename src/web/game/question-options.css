@@ -47,7 +47,6 @@
   border-radius: var(--round);
   background: var(--plate-2);
   overflow: hidden;
-  transition: border-color var(--move-fast), background var(--move-fast);
 }
 
 .gqopt-card[data-selected="true"] {
@@ -55,7 +54,7 @@
   background: var(--gold-soft);
 }
 
-.gqopt-card[data-recommended="true"]:not([data-selected="true"]) {
+.brain-round :is(.gqopt-card, .gqopt-item, .gqopt-btn)[data-recommended="true"]:not([data-selected]) {
   border-color: var(--gold-border);
 }
 
@@ -74,8 +73,8 @@
   transition: opacity var(--move-fast);
 }
 
-.gqopt-preview:hover {
-  opacity: 0.94;
+.gqopt-preview:active {
+  opacity: 0.8;
 }
 
 .gqopt-preview:focus-visible {
@@ -88,8 +87,7 @@
   width: 100%;
   height: auto;
   max-height: 280px;
-  object-fit: cover;
-  object-position: top center;
+  object-fit: contain;
   background: var(--ground);
 }
 
@@ -146,6 +144,7 @@
 }
 
 .gqopt-item {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
@@ -161,10 +160,6 @@
 .gqopt-item[data-selected="true"] {
   border-color: var(--gold);
   background: var(--gold-soft);
-}
-
-.gqopt-item[data-recommended="true"]:not([data-selected="true"]) {
-  border-color: var(--gold-border);
 }
 
 .gqopt-compare-cells {
@@ -201,7 +196,8 @@
   text-align: left;
   cursor: pointer;
   overflow-wrap: anywhere;
-  transition: background var(--move-fast), border-color var(--move-fast), color var(--move-fast);
+  touch-action: manipulation;
+  transition: opacity var(--move-fast);
 }
 
 .gqopt-btn > .gqopt-swatch {
@@ -218,7 +214,38 @@
   align-items: center;
   justify-content: center;
   color: var(--gold);
-  margin-top: 0;
+}
+
+.gask .gqopt-btn {
+  --gqopt-check-w: var(--space-4);
+  align-content: center;
+}
+
+.gask .gqopt-btn > .gqopt-check {
+  height: var(--gqopt-check-w);
+  min-height: 0;
+  box-sizing: border-box;
+  margin-top: var(--space-hair);
+  border: 1px solid var(--road);
+  border-radius: var(--round);
+  background: var(--ground);
+}
+
+.gask .gqopt[data-immediate] .gqopt-check:not([data-checked]) {
+  background: transparent;
+  border-color: transparent;
+  color: var(--dim);
+}
+
+.gask .gqopt-btn > .gqopt-check[data-checked] {
+  background: var(--gold);
+  color: var(--gold-ink);
+  border-color: var(--gold);
+}
+
+.gask .gqopt .gask-recommended {
+  color: var(--gold);
+  font-weight: 650;
 }
 
 .gqopt-btn > .gk-btn-label {
@@ -268,14 +295,27 @@
   background: transparent;
 }
 
-.gqopt-btn:hover:not(:disabled) {
-  background: var(--raise);
-  border-color: var(--gold-border);
+/* The comparison is one choice. Its explanation shares the same tap target.
+   Image previews stay separate so Inspect cannot send an answer. */
+.gask .gqopt-item > .gqopt-btn::after {
+  content: "";
+  position: absolute;
+  inset: 0;
 }
+
+@media (hover: hover) {
+  .gqopt-btn:hover:not(:disabled, [aria-pressed="true"]),
+  .gask .gqopt-item:has(.gqopt-btn:hover:enabled):not([data-selected]) {
+    background: var(--raise);
+    border-color: var(--gold-border);
+  }
+}
+
+.gqopt-btn:active:not(:disabled) { opacity: 0.76; }
 
 .gqopt-btn:focus-visible {
   outline: 2px solid var(--gold);
-  outline-offset: 2px;
+  outline-offset: -3px;
 }
 
 .gqopt-btn:disabled {
@@ -283,24 +323,13 @@
   cursor: not-allowed;
 }
 
-.gqopt-btn[aria-pressed="true"] {
+.gqopt-btn[data-selected="true"] {
   border-color: var(--gold);
   background: var(--gold-soft);
   color: var(--gold);
 }
 
-.gqopt-item[data-selected="true"] > .gqopt-btn[aria-pressed="true"] {
-  border-color: transparent;
-  background: transparent;
-}
-
-.gqopt-btn[data-recommended="true"]:not([aria-pressed="true"]) {
-  border-color: var(--gold-border);
-  background: var(--plate-2);
-  color: var(--text);
-}
-
-.gqopt-item[data-recommended="true"]:not([data-selected="true"]) > .gqopt-btn[data-recommended="true"] {
+.gqopt-item[data-selected="true"] > .gqopt-btn[data-selected="true"] {
   border-color: transparent;
   background: transparent;
 }
@@ -370,6 +399,12 @@
   .gqopt[data-density="compact"] .gqopt-list,
   .gqopt[data-density="compact"] .gqopt-gallery {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container qopt (min-width: 260px) and (max-width: 479px) {
+  .gask .gqopt[data-density="compact"] .gqopt-list > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
   }
 }
 

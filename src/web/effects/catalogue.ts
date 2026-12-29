@@ -16,13 +16,13 @@ export type ImpactFact = {
 }
 
 export const IMPACT_FACTS: readonly ImpactFact[] = [
-  { index: 0, surface: "board", label: "Task done", tells: "Builder badge charges, rose sparks sweep the finished part and the tally pops", where: "Quests board" },
+  { index: 0, surface: "board", label: "Task done", tells: "Builder badge charges, red sparks sweep the finished part and the tally pops", where: "Quests board" },
   { index: 1, surface: "board", label: "Release ready", tells: "Gold routes from Needs you to the quest's release button and pings it", where: "Quests board" },
   { index: 2, surface: "board", label: "Live delivery", tells: "Quest sigil flies from Running to Live today and lands with a mint burst", where: "Quests board" },
   { index: 3, surface: "quest", label: "Angel review", tells: "Ichor Angel appears at the sigil, silver scans the summary and wings mark Angel", where: "Quest detail" },
   { index: 4, surface: "quest", label: "Sent back", tells: "Crimson slashes at Angel, recoils to Build and highlights the blocker", where: "Quest detail" },
   { index: 5, surface: "quest", label: "Quest Live", tells: "Last stage hits 100%, a winged Live crest rises and mint sparks mark Try it", where: "Quest detail" },
-  { index: 6, surface: "chat", label: "Chat progress", tells: "Rose streaks along the changed part of the thin quest bar with its tally", where: "God chat" },
+  { index: 6, surface: "chat", label: "Chat progress", tells: "Red streaks along the changed part of the thin quest bar with its tally", where: "God chat" },
   { index: 7, surface: "chat", label: "Chat release", tells: "Gold release decision opens from the quest, traces controls and pings Inbox", where: "God chat" },
   { index: 8, surface: "chat", label: "Chat Live", tells: "Thin bar finishes and mint wings light up the quest sigil and Live label", where: "God chat" },
 ] as const

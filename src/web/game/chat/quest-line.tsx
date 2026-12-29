@@ -1,7 +1,7 @@
 import { reviewed } from "../../../quest-confirmation.ts"
 /**
  * Living QuestLine (3 tiers):
- *  - Live / Stopped: single compact <=56px row with glowing arterial red marker
+ *  - Delivered / Stopped: single compact <=56px row with the result
  *  - Running / Waiting: compact row + thin 3px bar + ETA
  *  - Needs you: delegated to QuestGoldCard (GoLiveCard / gold Plate)
  * Live-connected `QuestLine` wrapper uses granular Zustand selectors so unrelated store changes do not re-render rows.
@@ -29,6 +29,7 @@ import { useLimitNames } from "../../model-places.tsx"
 import { isBehind } from "../../promises.tsx"
 import { ReportView } from "../../report.tsx"
 import { isShortCheck, needs, over, questPath } from "../../ui.tsx"
+import { deliveryLabel } from "../delivery.ts"
 import { questGlance, type EtaModel } from "../glance.ts"
 import {
   Button,
@@ -158,6 +159,10 @@ export const QuestLineView = memo(function QuestLineView({
   const isUnfolded = unfolded || hasFocusedHistory
 
   const isLiveRow = !(canAct && needs(q)) && (q.state === "delivered" || q.state === "stopped")
+  const result = q.state === "stopped"
+    ? (q.joined !== undefined ? "Joined" : q.undo ? "Taken back" : "Stopped")
+    : deliveryLabel(q, project?.live)
+  const resultTone: Tone = q.state === "stopped" ? "wait" : result === "Live" ? "done" : "calm"
 
   const modelNames = useLimitNames(q, canAct)
   // Skip say() completely on collapsed Tier-1 live/stopped rows so 60 live quests cost zero CPU during scroll.
@@ -323,13 +328,13 @@ export const QuestLineView = memo(function QuestLineView({
       n: q.n,
       title: q.title,
       sigil: q.plan?.sigil,
-      tone: (isGoldCard ? "you" : isLiveRow ? (q.state === "stopped" ? "wait" : "done") : isWaitRow ? "wait" : "run") as Tone,
-      state: isLiveRow ? (q.state === "stopped" ? (q.joined !== undefined ? "Joined" : q.undo ? "Taken back" : "Stopped") : q.report ? "Answered" : "Live") : (resolvedGlance?.state ?? badge(q, { guest: !owner })),
+      tone: (isGoldCard ? "you" : isLiveRow ? resultTone : isWaitRow ? "wait" : "run") as Tone,
+      state: isLiveRow ? (result === "Live" ? "live" : "planned") : (resolvedGlance?.state ?? badge(q, { guest: !owner })),
     }),
-    [q.id, q.n, q.title, q.plan?.sigil, q.state, isGoldCard, isLiveRow, isWaitRow, resolvedGlance?.state, owner],
+    [q.id, q.n, q.title, q.plan?.sigil, q.state, isGoldCard, isLiveRow, isWaitRow, result, resultTone, resolvedGlance?.state, owner],
   )
 
-  // --- TIER 1: LIVE / STOPPED QUEST -> One compact row <= 56px, glowing arterial red ---
+  // --- TIER 1: DELIVERED / STOPPED QUEST -> One compact row <= 56px ---
   if (isLiveRow) {
     const isStopped = q.state === "stopped"
     const rowContent = (
@@ -337,8 +342,8 @@ export const QuestLineView = memo(function QuestLineView({
         <SigilFrame
           kind="quest"
           quest={questSigilProp}
-          tone={isStopped ? "wait" : "done"}
-          glow={!isStopped}
+          tone={resultTone}
+          glow={result === "Live"}
           size={30}
         />
         <span className="gchat-qrow-main">
@@ -349,13 +354,13 @@ export const QuestLineView = memo(function QuestLineView({
         </span>
         <span className="gchat-qrow-end">
           {isStopped ? (
-            <span className="gchat-qrow-age">{q.joined !== undefined ? (owner ? `Joined with #${q.joined}` : "Joined") : q.undo ? "Taken back" : "Stopped"}</span>
-          ) : (
+            <span className="gchat-qrow-age">{q.joined !== undefined && owner ? `Joined with #${q.joined}` : result}</span>
+          ) : result === "Live" ? (
             <span className="gchat-live-mark">
               <span className="gchat-live-dot" aria-hidden="true" />
-              <span>{q.report ? "Answered" : "Live"}</span>
+              <span>{result}</span>
             </span>
-          )}
+          ) : <span className="gchat-done-mark">{result}</span>}
           {owner && <QuestAge q={q} now={overrideNow} />}
         </span>
       </>
@@ -365,7 +370,7 @@ export const QuestLineView = memo(function QuestLineView({
       <article
         className="gchat-qrow"
         data-expanded={isUnfolded}
-        data-tier={isStopped ? "wait" : "live"}
+        data-tier={isStopped ? "wait" : result === "Live" ? "live" : "done"}
         data-quest={q.id}
         data-state={q.state}
         data-guest={!owner || undefined}

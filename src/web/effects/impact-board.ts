@@ -1,6 +1,6 @@
 /**
  * Quests board impact scenes (indices 0–2) ported from the approved Ichor-Impact reference.
- * - Scene 0 (1750ms): Task finished on a Running row (badge charge, completed segment sweep, rose sparks, count-up, tally ribbon).
+ * - Scene 0 (1750ms): Task finished on a Running row (badge charge, completed segment sweep, red sparks, count-up, tally ribbon).
  * - Scene 1 (2050ms): Angel approved release decision (gold hit on Needs you count, clear-gutter trace, bracket & ping on real release control).
  * - Scene 2 (2400ms): Confirmed delivery (mint charge on departed Running row, curved real sigil flight with fading echoes, measured sibling gap close, mint burst & winged LIVE).
  *
@@ -9,6 +9,7 @@
  */
 import { measureDeparture, readGlide, type RectBox } from "../game/glide.ts"
 import { ribbonSpace } from "./impact-space.ts"
+import { IMPACT_COLORS as COLORS } from "./palette.ts"
 import type { ImpactScene } from "./impact.ts"
 import type { MomentDetail } from "./types.ts"
 
@@ -34,15 +35,6 @@ export const BOARD_IMPACT_TIMING: Record<0 | 1 | 2, BoardSceneTiming> = {
   1: { index: 1, duration: 2050, sounds: [0.21, 0.64], contact: 0.65 },
   2: { index: 2, duration: 2400, sounds: [0.32, 0.71], contact: 0.74 },
 }
-
-const COLORS = {
-  rose: "#ff6987",
-  pale: "#ffb7c3",
-  gold: "#ffd189",
-  mint: "#83f9cc",
-  white: "#fff5ec",
-  black: "#100d15",
-} as const
 
 const { abs, min, max, round, sin, cos, PI } = Math
 const sat = (x: number) => min(1, max(0, x))
@@ -286,7 +278,7 @@ function getPainter(): Painter {
       poly(ctx, [x, y - 3, x + s * r * 1.3, y, x, y + 3], col, a)
       poly(ctx, [x - 3, y, x, y + s * r, x + 3, y], col, a)
     }
-    gem(ctx, x, y, r * 0.3, r * 0.42, COLORS.white, a)
+    gem(ctx, x, y, r * 0.3, r * 0.42, COLORS.ivory, a)
   }
 
   const wave: Painter["wave"] = (ctx, x, y, p, col, size, sy = 1) => {
@@ -298,7 +290,7 @@ function getPainter(): Painter {
       const a = (i * PI) / 55
       const z = r * (1 + 0.03 * sin(a * 8))
       if (sin(a * 3 + p * 8) < p * 1.45 - 1) continue
-      rect(ctx, x + cos(a) * z, y + sin(a) * z * sy, 2 + 2 * s, 2 + 2 * s, i % 4 === 0 ? COLORS.white : col, s ** 0.65)
+      rect(ctx, x + cos(a) * z, y + sin(a) * z * sy, 2 + 2 * s, 2 + 2 * s, i % 4 === 0 ? COLORS.ivory : col, s ** 0.65)
     }
   }
 
@@ -321,7 +313,7 @@ function getPainter(): Painter {
       const w = y + dy * dist * ys + scaled * 0.32 * p * p
       const a = sat((1 - p - 0.25 * noise(i + 100)) * 2.1)
       const h = sat(1 - p * 2.1) * l * 0.58
-      const c = i % 4 ? col : COLORS.white
+      const c = i % 4 ? col : COLORS.ivory
       if (i % 3 === 0 && h > 1) {
         poly(ctx, [u, w, u - dx * h - dy * 3, w - dy * h * ys + dx * 3, u - dx * h + dy * 3, w - dy * h * ys - dx * 3], c, a)
       } else if (i % 8 === 1) {
@@ -330,7 +322,7 @@ function getPainter(): Painter {
         rect(ctx, u, w, i % 3 ? 2 : 4, i % 3 ? 4 : 2, c, a)
       }
     }
-    flare(ctx, x, y, 18 * (1 - v), COLORS.white, fade)
+    flare(ctx, x, y, 18 * (1 - v), COLORS.ivory, fade)
   }
 
   const corners: Painter["corners"] = (ctx, b, col, p, spread = 4) => {
@@ -359,9 +351,9 @@ function getPainter(): Painter {
       const x = s < 0 ? b.x : b.r - w
       rect(ctx, b.cx - (b.w * f) / 2, y, b.w * f, w, col, a)
       rect(ctx, x, b.cy - (b.h * f) / 2, w, b.h * f, col, a)
-      rect(ctx, x + (s < 0 ? 4 : -4), b.y + 5, 1, max(0, b.h - 10), COLORS.white, 0.6 * a)
+      rect(ctx, x + (s < 0 ? 4 : -4), b.y + 5, 1, max(0, b.h - 10), COLORS.ivory, 0.6 * a)
       const l = b.x + b.w * (s < 0 ? p : 1 - p)
-      rect(ctx, l - 13, y, 26, w, COLORS.white, a)
+      rect(ctx, l - 13, y, 26, w, COLORS.ivory, a)
       glow(ctx, l, y, 14, col, a * 0.55)
     }
     corners(ctx, b, col, phase(p, 0, 0.75), 1)
@@ -376,7 +368,7 @@ function getPainter(): Painter {
       const l = (1 - k * k) * r
       const X = x + l * cos(a)
       const Y = y + l * sin(a)
-      rect(ctx, X, Y, 3, 3, i % 4 ? col : COLORS.white, bell(k))
+      rect(ctx, X, Y, 3, 3, i % 4 ? col : COLORS.ivory, bell(k))
       rect(ctx, X + cos(a) * 4, Y + sin(a) * 4, 2, 2, col, bell(k) * 0.55)
     }
     glow(ctx, x, y, 22, col, p * 0.55)
@@ -390,7 +382,7 @@ function getPainter(): Painter {
       for (let i = 0; i <= 18; i++) {
         const angle = j * PI * 0.5 + 5 * p + 0.055 * i
         const R = r * (0.8 + 0.2 * bell(p))
-        rect(ctx, x + R * cos(angle) - 1, y + R * sin(angle) - 1, 3, 3, i > 15 ? COLORS.white : col, (0.2 + i / 24) * a)
+        rect(ctx, x + R * cos(angle) - 1, y + R * sin(angle) - 1, 3, 3, i > 15 ? COLORS.ivory : col, (0.2 + i / 24) * a)
       }
     }
   }
@@ -418,7 +410,7 @@ function getPainter(): Painter {
     poly(ctx, [-r - 4, 11, -r + 3, -13, r + 6, -13, r, 12, -r - 4, 12], COLORS.black, f)
     poly(ctx, [-r - 2, 9, -r + 4, -12, r + 4, -12, r - 2, 9], col, f)
     poly(ctx, [-r + 1, 7, -r + 6, -10, r + 2, -10, r - 3, 7], COLORS.black, f)
-    rect(ctx, -r + 4, -12, w - 6, 1, COLORS.white, f)
+    rect(ctx, -r + 4, -12, w - 6, 1, COLORS.ivory, f)
     ctx.globalAlpha = f
     ctx.fillStyle = col
     ctx.font = '600 17px "Pixelify Sans", ui-sans-serif, system-ui, sans-serif'
@@ -442,7 +434,7 @@ function getPainter(): Painter {
         const pts = [start, sy, tip * 0.74, -high + 4, tip, -high - 3, tip - 6, -high + 4, tip - 14, -high + 8, start, sy + 6]
         const T = pts.map((v, j) => (j % 2 ? y + v : x + v * side))
         poly(ctx, T, COLORS.black, a)
-        poly(ctx, T.map((v, j) => (j % 2 ? v - 2 : v)), i % 2 ? col : COLORS.white, a * (0.95 - i * 0.095))
+        poly(ctx, T.map((v, j) => (j % 2 ? v - 2 : v)), i % 2 ? col : COLORS.ivory, a * (0.95 - i * 0.095))
         beam(ctx, x + side * (start + 1), y + sy + 1, x + side * (tip - 6), y - high, 2, col, a * 0.88)
       }
       flare(ctx, x + w * side * f, y - 19 * f, 7, col, s)
@@ -459,7 +451,7 @@ function getPainter(): Painter {
       const h = bell(q)
       const a = h * (i % 4 ? 0.48 : 0.9)
       if (i % 7 === 0) flare(ctx, x, y, h * 6, col, a)
-      else rect(ctx, x, y, i % 3 ? 2 : 4, 2 + 4 * noise(i), i % 3 ? col : COLORS.white, a)
+      else rect(ctx, x, y, i % 3 ? 2 : 4, 2 + 4 * noise(i), i % 3 ? col : COLORS.ivory, a)
     }
   }
 
@@ -470,7 +462,7 @@ function getPainter(): Painter {
       const [u, v] = at(sat(p - j * 0.015))
       const a = (1 - j / 15) * span(p, 0.06, 0.93)
       rect(ctx, u - 2, v - 2, 5, 5, col, a)
-      if (j % 4 === 0) rect(ctx, u + 3 * sin(j * 46 + p * 4), v + 5 * cos(j + p * 13), 3, 3, COLORS.white, a)
+      if (j % 4 === 0) rect(ctx, u + 3 * sin(j * 46 + p * 4), v + 5 * cos(j + p * 13), 3, 3, COLORS.ivory, a)
     }
     const [u, v] = at(p)
     flare(ctx, u, v, 10, col, span(p))
@@ -482,7 +474,7 @@ function getPainter(): Painter {
     for (let i = 0; i < 16; i++) {
       const distance = 20 + noise(i) * 37
       const y1 = y + round((noise(i + 43) - 0.5) * 14)
-      rect(ctx, x + f * w - distance * noise(i + 13), y1, distance, 1 + (i % 2), i % 3 ? col : COLORS.white, bell(p) * 0.75)
+      rect(ctx, x + f * w - distance * noise(i + 13), y1, distance, 1 + (i % 2), i % 3 ? col : COLORS.ivory, bell(p) * 0.75)
     }
     flare(ctx, x + f * w, y, 14, col, bell(p))
   }
@@ -528,7 +520,7 @@ function getPainter(): Painter {
     const a = min(1, p * 12, (1 - p) * 12)
     for (let i = 0; i < len && i < head; i++) {
       const [x, y] = pointAt(head - i)
-      rect(ctx, x - 1, y - 1, 3, 3, i < 5 ? COLORS.white : col, (1 - i / len) * a)
+      rect(ctx, x - 1, y - 1, 3, 3, i < 5 ? COLORS.ivory : col, (1 - i / len) * a)
       if (big && i % 7 === 0) {
         rect(ctx, x + sin(i * 9 + p * 12) * i * 0.12, y + cos(i * 2 + p * 9) * i * 0.15, 2, 2, col, (1 - i / len) * 0.8)
       }
@@ -641,12 +633,12 @@ function buildScene0(detail: DetailWithImpact, root: HTMLElement): ImpactScene |
 
       clipDraw(ctx, c, () => {
         if (badge) {
-          p.charge(ctx, badge.cx, badge.cy, at(0.01, 0.21), COLORS.rose, 27, wild)
+          p.charge(ctx, badge.cx, badge.cy, at(0.01, 0.21), COLORS.red, 27, wild)
           tracker.kick(badgeEl, at(0.17, 0.45), 7, wild)
         }
-        p.streak(ctx, m.x, m.cy, at(0.21, 0.54), COLORS.rose, m.w)
-        p.edge(ctx, r, at(0.46, 0.93), COLORS.rose, wild, 0.1)
-        p.hit(ctx, m.r, m.cy, at(0.51, 0.9), COLORS.rose, 43, wild, 0.6, -1)
+        p.streak(ctx, m.x, m.cy, at(0.21, 0.54), COLORS.red, m.w)
+        p.edge(ctx, r, at(0.46, 0.93), COLORS.red, wild, 0.1)
+        p.hit(ctx, m.r, m.cy, at(0.51, 0.9), COLORS.red, 43, wild, 0.6, -1)
         tracker.kick(row, at(0.52, 0.76), 6, wild)
 
         if (pct) {
@@ -654,7 +646,7 @@ function buildScene0(detail: DetailWithImpact, root: HTMLElement): ImpactScene |
           if (countP > 0 && countP < 1 && pctEl) {
             tracker.text(pctEl, `${round(mix(fromPct, toPct, smooth(countP)))}%`)
           }
-          p.homing(ctx, m.r, m.cy, pct.cx, pct.cy, at(0.49, 0.7), COLORS.rose, 13)
+          p.homing(ctx, m.r, m.cy, pct.cx, pct.cy, at(0.49, 0.7), COLORS.red, 13)
           p.corners(ctx, pct, COLORS.pale, at(0.64, 0.99), 2)
         }
 

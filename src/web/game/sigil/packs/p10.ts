@@ -3,8 +3,13 @@
  */
 
 import type { BeingPack } from "../types.ts"
+import raja from "../portraits/raja.png" with { type: "dataurl" }
+import tyrant from "../portraits/tyrant.png" with { type: "dataurl" }
+import vulcan from "../portraits/vulcan.png" with { type: "dataurl" }
+import glaive from "../portraits/glaive.png" with { type: "dataurl" }
 
 export const PACK_P10: BeingPack = {
+  portraits: { raja, tyrant, vulcan, glaive },
   specs: [
     {"id":"raja","name":"Raja","archetype":"Plumed-Turban Sovereign","world":"kings-queens","group":"human","finish":"split","mood":"proud","role":"healer","pack":"p10","line":"Wrapped imperial turban crowned with a sweeping crimson aigrette; restores order without raising his voice."},
     {"id":"tyrant","name":"Tyrant","archetype":"Sword-Crown King","world":"kings-queens","group":"human","finish":"silver","mood":"grim","role":"mason","pack":"p10","line":"Three upturned forged sword-hilts welded into a brutal crown; enforces strict architecture by decree."},

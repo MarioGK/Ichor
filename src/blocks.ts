@@ -1,6 +1,7 @@
 /** Pure reading of rich chat forms (quest cards, pictures, workspace logo, tables and charts) and plain-text summaries.
  *  Has no page or React imports so both the server and the page share one definition. */
 import { Lexer, type Token, type Tokens } from "marked"
+import { outputLabel } from "./output-format.ts"
 
 export const FORMS = ["quest", "pictures", "logo", "table", "chart"] as const
 export type FormName = (typeof FORMS)[number]
@@ -152,7 +153,7 @@ function toTableBlock(tok: Tokens.Table): TableBlock | undefined {
   return { kind: "table", headers, align, rows, raw, totalCols, totalRows }
 }
 
-function isClosedFence(raw: string): boolean {
+export function isClosedFence(raw: string): boolean {
   const lines = raw.replace(/\n+$/, "").split("\n")
   if (lines.length < 2) return false
   const open = /^ {0,3}(`{3,}|~{3,})/.exec(lines[0]!)
@@ -357,6 +358,8 @@ export function plain(text: string, opts?: PlainOptions): string {
         parts.push(b.title)
         break
       case "code": {
+        const label = brackets && outputLabel(b.lang)
+        if (label) { parts.push(label); break }
         const cleaned = b.code.replace(/\s+/g, " ").trim()
         if (cleaned) parts.push(cleaned)
         break

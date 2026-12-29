@@ -25,6 +25,27 @@ must(!view("Approve the paid export?\nRecommended: Export as Markdown").includes
 must(!view("Which export format?\nRecommended: Export as PDF").includes('>Recommended</span>'), "An unavailable choice cannot be recommended.")
 must(!view("Please paste your API key.").includes("<textarea"), "Credential questions must go to Settings.")
 must(view("Which export format?", false).includes("Your draft is kept"), "A disconnected question must explain its behavior.")
+const optionsOnly: Message = {
+  ...note, text: "Which edition?", answers: undefined,
+  options: [{ label: "Short (Recommended)", detail: "Includes a summary" },
+    { label: "Short", detail: "Headings only" }, { label: "Long" }],
+}
+function optionButtons(message: Message) {
+  const markup = renderToStaticMarkup(createElement(GodQuestionView, {
+    note: message, connected: true, projects: [], quests: [], reply: replyToGod,
+  }))
+  return [...markup.matchAll(/data-option-btn="([^"]+)"[^>]*>(.*?)<\/button>/gs)]
+    .map(m => [m[1], m[2]] as const)
+}
+const editions = optionButtons(optionsOnly)
+assert.deepEqual(editions.map(([label]) => label), ["Short (Recommended)", "Short", "Long"])
+assert.match(editions[0]![1]!, /Includes a summary/)
+assert.match(editions[1]![1]!, /Headings only/)
+assert.doesNotMatch(editions[1]![1]!, /Recommended|Includes a summary/)
+assert.deepEqual(optionButtons({ ...optionsOnly, answers: ["Long"] }).map(([label]) => label), ["Long"])
+assert.deepEqual(optionButtons({ ...optionsOnly, answers: [] }), [])
+assert.deepEqual(optionButtons({ ...optionsOnly, text: "Should I buy a paid exporter?" }), [])
+assert.deepEqual(optionButtons({ ...optionsOnly, options: [{ label: "Yes" }, { label: "No" }] }), [])
 console.log("God questions render the recommended choice, preserve exact answers and protect credentials and spending decisions.")
 
 const home = mkdtempSync("/tmp/ichor-written-god-")

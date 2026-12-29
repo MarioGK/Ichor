@@ -413,11 +413,11 @@ export function counts(input: CountsInput): Counts {
     for (let i = 0; i < projects.length; i++) {
       const p = projects[i]!
       if (p.archived) continue
-      const pSigil = godSigil(p.id)
+      // Chat and the active-agent views resolve a God's portrait from its
+      // workspace name. A numbered sigil here would override that identity.
       addAgent(p.god, `god:${p.id}`, () => ({
         key: `god:${p.id}`,
         who: p.name,
-        sigil: pSigil,
         kind: "ichor",
         does: `${p.name}'s God is answering`,
         since: p.god!.started,
@@ -432,7 +432,6 @@ export function counts(input: CountsInput): Counts {
       addAgent(p.memberGod, `god:${p.id}:members`, () => ({
         key: `god:${p.id}:members`,
         who: p.name,
-        sigil: pSigil,
         kind: "ichor",
         does: `${p.name}'s God is answering`,
         since: p.memberGod!.started,

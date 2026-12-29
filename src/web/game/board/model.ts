@@ -26,6 +26,7 @@ import type {
 } from "../../../types.ts"
 import { counts, type AgentEntry } from "../../counts.ts"
 import { over } from "../../ui.tsx"
+import { confirmedDelivery } from "../delivery.ts"
 import { questGlance, type EtaModel, passedFirstTry } from "../glance.ts"
 import {
   formatEta,
@@ -367,6 +368,7 @@ export function computeBoardTelemetry({
   quests,
   tasksByQuest,
   project,
+  projectById,
   notes,
   usualMap,
   agents,
@@ -378,6 +380,7 @@ export function computeBoardTelemetry({
   tasksByQuest: ReadonlyMap<string, Task[]>
   servers?: readonly Server[]
   project?: Project
+  projectById?: ReadonlyMap<string, Project>
   notes: readonly Message[]
   usualMap?: Usual
   model?: EtaModel
@@ -417,7 +420,8 @@ export function computeBoardTelemetry({
   const capacityWaiting = scopedQuests.some(capacityDelayed)
 
   const delivered = scopedQuests.filter(q => q.state === "delivered")
-  const todayDelivered = delivered.filter(q => isSameDay(q.ended ?? q.at, now))
+  const todayDelivered = delivered.filter(q =>
+    confirmedDelivery(q, (project ?? projectById?.get(q.project))?.live) && isSameDay(q.ended!, now))
   const todayText = `${todayDelivered.length} live today`
   const todayTip = todayDelivered.length
     ? `Went live today: ${todayDelivered.slice(0, 6).map(q => `#${q.n} ${q.title}`).join(", ")}${todayDelivered.length > 6 ? ` (+${todayDelivered.length - 6} more)` : ""}`
@@ -439,7 +443,7 @@ export function computeBoardTelemetry({
     ? `usually ${medianMin < 60 ? `${medianMin} min` : formatMs(medianMs!)}`
     : "time unknown"
   const medianTip = medianMs !== undefined
-    ? `Median time from wish to live across ${durations.length} delivered quests.`
+    ? `Median time from wish to completion across ${durations.length} delivered quests.`
     : "Not enough delivered quests to measure usual time."
 
   // The estimator floors remaining time at one minute, even for malformed live samples.
@@ -462,7 +466,7 @@ export function computeBoardTelemetry({
   const issueParts: string[] = []
   if (stuck > 0) issueParts.push(`${stuck} stuck`)
   if (modelLimits > 0) issueParts.push(`${modelLimits} at model limit`)
-  if (failedNotes > 0) issueParts.push(`${failedNotes} note unanswered`)
+  if (failedNotes > 0) issueParts.push(`${failedNotes} ${failedNotes === 1 ? "note" : "notes"} unanswered`)
 
   const items: TelemetryItem[] = [
     { key: "agents", text: agentsText, title: "Agents at work", tip: agentsTip, tone: activeAgents > 0 ? "run" : "calm" },

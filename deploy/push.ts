@@ -97,7 +97,7 @@ try {
 
   const pkg = JSON.parse(readFileSync(`${import.meta.dir}/../package.json`, "utf8")) as { dependencies: Record<string, string> }
   const expectedDeps = [
-    "@pierre/diffs", "@terrascale/sdk", "fast-xml-parser",
+    "@modelcontextprotocol/sdk", "@pierre/diffs", "@terrascale/sdk", "ajv", "fast-xml-parser",
     "fflate", "file-type", "image-size", "libheif-js", "marked", "pdfjs-dist",
     "react", "react-dom", "valibot", "wouter", "zustand",
   ].sort().join(",")

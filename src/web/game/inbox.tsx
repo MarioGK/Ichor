@@ -18,7 +18,7 @@ import { InboxSnoozeControl } from "./inbox-snooze-control.tsx"
 import { splitSnoozes, useSnoozeNow } from "./inbox-snooze-state.ts"
 import { InboxDecision } from "./inbox-decision.tsx"
 import { Button, Empty, Plate, Tabs, useSlowClock } from "./kit.tsx"
-import { clearQuestionDraft, getStoredPicks, questionDraftKey, QuestionCard } from "./question.tsx"
+import { clearQuestionDraft, getStoredPicks, questionDraftKey, scopedQuestionDraftKey, QuestionCard } from "./question.tsx"
 import { GodQuestionView, replyToGod } from "./god-question.tsx"
 import { hasHelpAnswer, HelpAnswer } from "./help-answer.tsx"
 import { useJumpSeq } from "./search-state.ts"
@@ -207,20 +207,22 @@ function OwnerInbox(props: Props & {
   const [filter, setFilter] = useState("all")
   const connected = live.state === "open"
   const { projects, quests, messages, eligible } = queue
-  const last = useRef({ queue, active: [] as Need[], snoozed: [] as Need[] })
-  const isHelp = (n: Need) => {
-    const q = n.quest ? quests.get(n.quest) : undefined
-    return !!q && !n.question && (n.kind === "stuck" || n.kind === "question") && hasHelpAnswer(q)
+  const last = useRef({ queue, active: [] as Need[], snoozed: [] as Need[], mixed: false, selected: "all" })
+  const helpQuest = (n: Need, source = queue) => {
+    const q = n.quest ? source.quests.get(n.quest) : undefined
+    return q && !n.question && !n.message && (n.kind === "stuck" || n.kind === "question") && hasHelpAnswer(q) ? q : undefined
   }
-  const isQuestion = (n: Need) => n.kind === "question" || isHelp(n)
+  const isQuestion = (n: Need) => n.kind === "question" || !!helpQuest(n)
   // Defer a new route while typing. Once revealed, a link yields to manual filters.
   const focus = guarded ? link.focus : routeFocus
   // A second notification tap can target the same URL after a manual filter change.
   const sameLink = link.focus === focus && (guarded || jumpSeq === lastJump.current)
   const reveal = !guarded && !!focus && (!sameLink || !link.handled)
-  const { preferred, project, needs, questions, decisions, mixed, selected, visible, target } =
-    selectInbox(queue, sameLink && link.showAll ? "" : preference, filter, isQuestion, focus, reveal,
-      isOwner(live.me) ? priorities : undefined)
+  const selection = selectInbox(queue, sameLink && link.showAll ? "" : preference, filter, isQuestion, focus, reveal,
+    isOwner(live.me) ? priorities : undefined)
+  const { preferred, project, needs, questions, decisions, visible, target } = selection
+  // Adding or removing the filter bar shifts the editor. Keep it with the held rows, but count live needs.
+  const { mixed, selected } = guarded ? last.current : selection
   const arriving = reveal && !!target
   const tabs = [
     { id: "all", label: "All", count: needs.length },
@@ -244,7 +246,9 @@ function OwnerInbox(props: Props & {
   function retain(n: Need) {
     if (current.has(identity(n))) return true
     if (entry(n) !== editing || !n.project || !projects.has(n.project)) return false
-    if (n.question && n.quest) return quests.get(n.quest)?.project === n.project
+    if (n.quest && (n.question || (isOwner(live.me) && helpQuest(n, last.current.queue)))) {
+      return quests.get(n.quest)?.project === n.project
+    }
     const note = n.message && messages.get(n.message)
     const original = n.message && last.current.queue.messages.get(n.message)
     return !!note && !!original && note.project === n.project && !note.wake &&
@@ -255,13 +259,12 @@ function OwnerInbox(props: Props & {
   const later = guarded ? last.current.snoozed.filter(retain) : groups.snoozed.slice(0, laterLimit)
   const shown = [...first, ...later]
   useLayoutEffect(() => {
-    if (!guarded) last.current = { queue, active: first, snoozed: later }
+    if (!guarded) last.current = { queue, active: first, snoozed: later, mixed, selected }
   })
   const shownKeys = JSON.stringify(shown.map(identity))
   const runAct = act ?? (() => false)
 
   useEffect(() => {
-    lastJump.current = jumpSeq
     const root = page.current
     const session = activeAnswer()
     if (session && root?.contains(session.root)) {
@@ -269,6 +272,7 @@ function OwnerInbox(props: Props & {
       deferred.current = true
       return
     }
+    lastJump.current = jumpSeq
     if (!sameLink || arriving) setLink({ focus, handled: arriving, showAll: arriving && project !== preferred })
     if (arriving || !mixed) setFilter("all")
     const catchingUp = deferred.current
@@ -281,7 +285,9 @@ function OwnerInbox(props: Props & {
     const gone = before.needs.filter(n => !open.has(entry(n)))
     if (connected && isOwner(live.me)) {
       for (const n of gone) {
-        const dk = questionDraftKey(draftKey(n), live.me?.id)
+        const dk = n.question || n.message
+          ? scopedQuestionDraftKey(draftKey(n), live.me?.id, n.project, n.question ? n.quest : undefined)
+          : questionDraftKey(draftKey(n), live.me?.id)
         if (protectedKey && (protectedKey === dk || protectedKey === entry(n))) continue
         // A missing God question alone cannot confirm this reader’s selection.
         if (n.message && !n.question && (getStoredPicks(dk)[0]?.length || live.message.find(m => m.id === n.message)?.multi)) continue
@@ -360,12 +366,15 @@ function OwnerInbox(props: Props & {
     const quest = n.quest ? quests.get(n.quest) : undefined
     const project = projects.get(quest?.project ?? n.project ?? "")
     if (!isOwner(live.me) && (!quest || quest.project !== n.project || quest.state !== "push?" || !quest.may?.includes("push"))) return null
-    if (quest && isHelp(n)) return <Plate as="article" tone="you" cut="md" pad="sm" className="ib-decision">
+    // HelpAnswer validates against live state. Keep its original generation
+    // mounted so a replacement can disable Send without losing the draft.
+    const help = helpQuest(n, source)
+    if (help && isOwner(live.me) && quest?.project === help.project) return <Plate as="article" tone="you" cut="md" pad="sm" className="ib-decision">
       <div className="ib-dhead">
         <div className="ib-dmeta"><span>{project?.name ?? "Ichor"}</span><span>{since}</span></div>
         <h3 className="ib-dtitle" tabIndex={-1}>#{quest.n} · {quest.title}</h3>
       </div>
-      <HelpAnswer quest={quest} />
+      <HelpAnswer quest={help} />
       <a className="gk-btn" data-kind="quiet" href={"#" + questPath(quest)}>Open quest</a>
     </Plate>
     return <InboxDecision need={n} draftKey={questionDraftKey(draftKey(n), live.me?.id)} quest={quest} project={project}

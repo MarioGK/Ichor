@@ -20,7 +20,7 @@ import { HistoryPage, HistoryTable } from "../../src/web/game/history.tsx"
 import { Menu, PhoneBar } from "../../src/web/game/menu.tsx"
 import { QuestPageView } from "../../src/web/game/quest.tsx"
 import { Servers } from "../../src/web/game/servers.tsx"
-import { loadAllBeings } from "../../src/web/game/sigil/being.ts"
+import { loadAllBeings, resolveBeingId } from "../../src/web/game/sigil/being.ts"
 import { projectGodGlance, World } from "../../src/web/game/world.tsx"
 import type { State } from "../../src/web/live.ts"
 import { liveNeeds } from "../../src/web/notify.tsx"
@@ -836,6 +836,11 @@ const forgeBoardHtml = renderGodBoard(live, tasks, forge)
 
 const { counts, liveCounts } = await import("../../src/web/counts.ts")
 const sharedCounts = liveCounts(live, tasks, NOW)
+const answering = sharedCounts.forProject(lantern.id).agents.filter(a => a.kind === "ichor" && !a.routineId)
+need(answering.length === 2, "Expected both the owner and member God to be answering")
+for (const a of answering) {
+  need(resolveBeingId(a.sigil ?? a.who) === resolveBeingId(lantern.name), "The God changed face between Chat and the work list")
+}
 
 // Chat heads + gold bars (Lantern God, Forge God) — rendered without thinking so status line shows counts directly
 const lanternMsgs = live.message.filter(m => m.project === lantern.id)

@@ -18,6 +18,7 @@ import { order, useAllTasks, useLiveSlice, useLiveStore, type State } from "../l
 import { planRequest } from "../planning.ts"
 import { orderProjects } from "../order.ts"
 import { go, Icon, questPath, WorkspaceLogo } from "../ui.tsx"
+import { innerOf } from "../where.ts"
 import { Planner, PlanOpen } from "./brainstorm-open.tsx"
 import { BeingArt, SvgArt } from "./art.tsx"
 import { NoGod, useArtTone, Welcome } from "./gate.tsx"
@@ -27,6 +28,7 @@ import {
   Button,
   formatSince,
   pushToast,
+  SigilFrame,
   useClock,
   type GodGlance,
   type Move,
@@ -218,7 +220,7 @@ function cleanNeedTitle(title: string, godName: string): string {
 
 function needRoutePath(url: string): string {
   const hash = url.indexOf("#")
-  return hash >= 0 ? url.slice(hash + 1) : url.replace(/^\/+/, "")
+  return hash >= 0 ? url.slice(hash + 1) : innerOf(url)
 }
 
 export function World({
@@ -436,7 +438,7 @@ export function World({
     if (gods.length === 1) {
       const only = gods[0]!
       if (onOpenGod) onOpenGod(only)
-      else go(`w/${only.id}`)
+      else go(`w/${only.id}`, true)
     }
   }, [autoRedirectSingle, guest, gods, onOpenGod])
 
@@ -852,7 +854,9 @@ export function World({
                     <span
                       className="wd-being-svg"
                       aria-hidden="true"
-                      ><BeingArt being={a.sigil ?? a.who} wearer={a.wearer} level={a.level ?? 1} state={"working"} theme={tone === "light" ? "light" : "dark"} size={28} /></span>
+                      >{a.kind === "judge"
+                        ? <SigilFrame kind="angel" size={28} />
+                        : <BeingArt being={a.sigil ?? a.who} wearer={a.wearer} level={a.level ?? 1} state={"working"} theme={tone === "light" ? "light" : "dark"} size={28} />}</span>
                     <span className="wd-being-text">
                       <span className="wd-being-who">{a.who} · {a.projectName}</span>
                       <span className="wd-being-does">{a.does}</span>

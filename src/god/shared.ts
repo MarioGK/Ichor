@@ -2,6 +2,7 @@ import { adminCandidate } from "./admin-discovery.ts"
 import { localReference } from "../conversation-target.ts"
 import { citePreview } from "../cite.ts"
 import { isOwnerNote } from "../decide.ts"
+import { NOTE_ROLE, noteRole } from "../note-author.ts"
 import { HOPS } from "../engine/requesters.ts"
 import * as home from "../home.ts"
 import { ownerOnlyMessage, publicQuest, safeQuestTitle } from "../member.ts"
@@ -18,7 +19,7 @@ export const MAX_SAVE_RETRIES = 1
 export const TURN_MS = 20 * 60_000
 export const NOTES_CHARS = 50_000
 export const GOD_ASKS = 2
-export const OWNER_ONLY_FIRST = "Only the owner can put a quest first."
+export const OWNER_ONLY_FIRST = "Only an Owner can put a quest first."
 
 /** Timings for settling old God threads after a fresh start; replaceable in trials. */
 export const freshTiming = { retryMs: 10 * 60_000, giveUpMs: 24 * 60 * 60_000 }
@@ -113,8 +114,8 @@ export const otherGodNote = (m: Note) => !!(m.by && project(m.by)) || !!m.back
 export const isGodTidy = (m: Message) => !!m.habit && m.tidyOnly === true
 export const isAdminNote = (m: Note) =>
   !m.habit && !m.todo && !m.wake && !m.other && !m.questChat && !m.about && !m.hops && !m.back && !otherGodNote(m) && adminCandidate(m.text)
-/** Notes of members, of the owner, of another God, of a routine, admin candidates and wake notes get turns of their own, and never share one. */
-export const noteLane = (m: Note) => m.routineModel !== undefined || isGodTidy(m) ? `habit:${m.id}` : m.questChat ? `quest-chat:${m.questChat}:${m.id}` : m.wake ? `wake:${m.id}` : m.todo ? `todo:${m.id}` : m.habit ? `habit:${m.id}` : otherGodNote(m) ? "god" : isAdminNote(m) ? `admin:${m.id}` : guest(m) ? "member" : m.ownerOnly ? "owner-private" : isOwnerNote(m) ? "owner" : "member"
+/** Notes of members, of each project Owner, of the owner, of another God, of a routine, admin candidates and wake notes get turns of their own, and never share one. */
+export const noteLane = (m: Note) => m.routineModel !== undefined || isGodTidy(m) ? `habit:${m.id}` : m.questChat ? `quest-chat:${m.questChat}:${m.id}` : m.wake ? `wake:${m.id}` : m.todo ? `todo:${m.id}` : m.habit ? `habit:${m.id}` : otherGodNote(m) ? "god" : isAdminNote(m) ? `admin:${m.id}` : guest(m) ? (noteRole(m) === "project" ? `project-owner:${m.by}` : "member") : m.ownerOnly ? "owner-private" : isOwnerNote(m) ? "owner" : "member"
 export const privateNote = (m: Note) => !!m.ownerOnly || ownerOnlyMessage(m)
 export const privateTurn = (notes: readonly Note[]) => notes.some(privateNote)
 export const missedId = (m: Note) => (m.retrySeq ?? 0) > 0 ? `missed-${m.id}-${m.retrySeq}` : `missed-${m.id}`
@@ -257,14 +258,15 @@ export const setTurn = (p: Project, theirs: boolean, run: Run | undefined, readi
   save("project", { ...now, ...(theirs ? { memberGod: run } : { god: run }), reading, turns })
 }
 
-/** Who wrote it. Where several people write, also whether that is the owner. */
+/** Who wrote it. Where several people write, also their role in this project now. */
 export function who(m: Message): string {
   if (m.wake || m.todo) return "Ichor"
   if (m.from === "god") return "You"
   const user = get("user", m.by ?? ""), other = m.by ? project(m.by) : undefined
   if (other) return `The God of ${other.name}`
   const name = user?.name || "Person"
-  return project(m.project)?.members?.length ? `${name} (${user?.role === "guest" ? "member" : "the owner"})` : name
+  const role = noteRole(m)
+  return role && project(m.project)?.members?.length ? `${name} (${NOTE_ROLE[role]})` : name
 }
 export const stamp = (at?: number) => at ? `${new Date(at).toISOString().replace("T", " ").slice(0, 16)} UTC` : undefined
 

@@ -4,8 +4,19 @@
  */
 
 import type { BeingPack } from "../types.ts"
+import sable from "../portraits/sable.png" with { type: "dataurl" }
+import vesper from "../portraits/vesper.png" with { type: "dataurl" }
+import cowl from "../portraits/cowl.png" with { type: "dataurl" }
+import kabuto from "../portraits/kabuto.png" with { type: "dataurl" }
+import kestrel from "../portraits/kestrel.png" with { type: "dataurl" }
+import corvus from "../portraits/corvus.png" with { type: "dataurl" }
+import trick from "../portraits/trick.png" with { type: "dataurl" }
+import ash from "../portraits/ash.png" with { type: "dataurl" }
+import baba from "../portraits/baba.png" with { type: "dataurl" }
+import porcelain from "../portraits/porcelain.png" with { type: "dataurl" }
 
 export const PACK_P1: BeingPack = {
+  portraits: { sable, vesper, cowl, kabuto, kestrel, corvus, trick, ash, baba, porcelain },
   specs: [
     { id: "sable", name: "Sable", archetype: "Warrior Mask", world: "knights-wardens", group: "human", finish: "split", mood: "proud", role: "smith", pack: "p1", line: "Burned-steel visor and ember cheek-plates; turns rough specs into tempered iron." },
     { id: "vesper", name: "Vesper", archetype: "Blood Queen", world: "kings-queens", group: "human", finish: "split", mood: "proud", role: "mason", pack: "p1", line: "Cathedral spires over a weeping ivory mask; builds monuments that outlive every rewrite." },

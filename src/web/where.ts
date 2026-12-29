@@ -3,6 +3,7 @@
 import { createElement, useSyncExternalStore } from "react"
 import { Router, type BaseLocationHook, type RouterProps } from "wouter"
 import { isPage, within, words, workspaceDestination } from "../address.ts"
+import { emitJump } from "./game/search-state.ts"
 import { settingsEntry } from "./settings/origin.ts"
 import { routeSound } from "./effects/feel.ts"
 import { recordTraversal } from "./effects/route-direction.ts"
@@ -55,14 +56,20 @@ export function where(): string {
 
 const inWords = (to: string) => words(to, liveSnapshot().project, liveSnapshot().quest)
 /** Puts the words into the bar when they are not there yet: after an old link, a new name, or a quest that has just come. */
-function tidy() {
+function tidy(notify = false) {
   if (!liveSnapshot().seen) return
+  const beforeAt = at
   const to = where(), url = to ? inWords(to) : "/"
-  if (!sure || !url || (!location.href.includes("#") && (location.pathname + location.search === url || (!to && location.pathname === "/")))) return
+  const changed = to !== beforeAt
+  if (!sure || !url || (!location.href.includes("#") && (location.pathname + location.search === url || (!to && location.pathname === "/")))) {
+    if (notify && changed) tell()
+    return
+  }
   const before = location.href
-  try { history.replaceState(history.state, "", url) } catch { return }
+  try { history.replaceState(history.state, "", url) } catch { if (notify && changed) tell(); return }
   from = location.href
   if (told === before) told = from
+  if (notify && changed) tell()
 }
 const tell = () => dispatchEvent(new HashChangeEvent("hashchange"))
 
@@ -74,11 +81,43 @@ export function go(to: string, instead = false) {
   const previous = where()
   if (to === previous && sure) return tidy()
   // A place without words, such as a workspace that was made a moment ago, gets them as soon as they are known.
-  const url = to ? inWords(to) ?? `/#${to}` : "/"
+  const spokenUrl = to ? inWords(to) : "/"
+  const url = spokenUrl ?? `/#${to}`
   writeAddress(url, instead, settingsEntry(previous, to, instead))
   if (!instead) routeSound(previous, to)
-  at = to; from = location.href; sure = true
+  at = to; from = location.href; sure = live.seen && Boolean(spokenUrl)
   tell()
+}
+
+/** Navigates to any in-app URL or hash while preserving unresolved URLs until live data can resolve them. */
+export function goAddress(address: string, instead = false): boolean {
+  if (!browser) return false
+  const trimmed = address.trim()
+  const live = liveSnapshot()
+  const read = within(trimmed, live.project, live.quest)
+  const previous = where()
+  const previousHref = location.href
+  if (live.seen && read.found) {
+    const same = read.to === previous && sure
+    go(read.to, instead)
+    return same
+  }
+  const dest = trimmed.startsWith("#")
+    ? (trimmed === "#" ? "/" : `/${trimmed}`)
+    : trimmed.startsWith("/")
+      ? trimmed
+      : trimmed ? `/#${trimmed}` : "/"
+  const resolvedHref = new URL(dest, location.origin).href
+  if (resolvedHref === previousHref && read.to === previous) {
+    return true
+  }
+  writeAddress(dest, instead, settingsEntry(previous, read.to, instead))
+  if (!instead) routeSound(previous, read.to)
+  at = read.to
+  from = location.href
+  sure = false
+  tell()
+  return false
 }
 
 /** Hears of every change of the place. */
@@ -160,16 +199,24 @@ export function IchorRouter({ children, ...props }: Omit<RouterProps, "hook"> & 
 }
 
 if (browser) {
-  addEventListener("hashchange", () => { tidy(); told = location.href }, true)
-  // Back and forward between two addresses in words. With a "#" the browser says so itself.
+  addEventListener("hashchange", () => { tidy(false); told = location.href }, true)
+  // Back and forward between two addresses. A hashchange only fires natively when pathname and search stay equal.
   addEventListener("popstate", () => {
     const next = position()
+    const sameDocument = (() => {
+      try {
+        const prev = new URL(told)
+        return prev.pathname === location.pathname && prev.search === location.search
+      } catch {
+        return false
+      }
+    })()
     if (location.href !== told) {
       const previous = at
       recordTraversal(previous, where(), next === undefined ? 0 : next - cursor)
     }
     if (next !== undefined) cursor = next
-    if (location.href.includes("#") || location.href === told) return
+    if (location.href === told || (sameDocument && location.href.includes("#"))) return
     tell()
   }, true)
   let projects: unknown, quests: unknown
@@ -177,7 +224,7 @@ if (browser) {
     const live = liveSnapshot()
     if (!live.seen || (projects === live.project && quests === live.quest)) return
     projects = live.project; quests = live.quest
-    tidy()
+    tidy(true)
   })
 
   // A link that one opens in a new tab or copies has its words, too. A plain click takes the inner address again.
@@ -200,7 +247,7 @@ if (browser) {
     if (!a || !href || e.defaultPrevented || !plain(e) || a.hasAttribute("download") || !["", "_self", null].includes(a.getAttribute("target"))) return
     if (!href.startsWith("#") && !(href.startsWith("/") && isPage(href.split(/[?#]/)[0]!))) return
     e.preventDefault()
-    go(innerOf(href))
+    if (goAddress(href)) emitJump()
   })
 }
 

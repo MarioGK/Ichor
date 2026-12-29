@@ -261,6 +261,27 @@ try {
   await owner.until("The owner's order was lost", m => m.doc?.id === "q1" && m.doc.state === "paused")
   owner.send("quest", { id: "h1", what: "resume" })
   await mem.until("A change in their God is not told", m => m.doc?.id === "h1" && m.doc.state === "asking")
+  const clientId = "chat1234retry5678"
+  await mem.refused("quest", { id: "h1", what: "pause", clientId }, ONLY)
+  await mem.refused("quest", { id: "q1", what: "say", clientId, text: "Denied" }, "There is no such quest.")
+  for (const [order, fields] of [
+    ["tavern", { project: "harbor", text: "Harbor note from the same tab" }],
+    ["quest", { id: "h1", what: "say", text: "Clarify the pier finish" }],
+  ] as const) {
+    for (const copy of [0, 1]) {
+      const ack = order + copy
+      mem.send(order, { ...fields, clientId, ack })
+      const result = await mem.until("No " + ack, m => m.ack === ack && m)
+      need(!result.wrong, "Member's " + order + " was refused: " + result.wrong)
+    }
+  }
+  const follow = live("owner")
+  const afterSend = await follow.until("No snapshot after chat", m => m.docs)
+  follow.close()
+  need(afterSend.tavern.filter((x: any) => x.project === "harbor" && x.from === "mem" && x.text === "Harbor note from the same tab").length === 1, "Duplicate or missing History note")
+  const edit = afterSend.quest.find((q: any) => q.id === "h1")
+  need(edit.words.filter((word: string) => word === "Clarify the pier finish").length === 1, "Duplicate or missing quest update")
+  need(edit.events.filter((e: any) => e.what === "added" && e.decision?.actor?.name === "Mem" && e.decision.actor.role === "member" && e.why === "Clarify the pier finish").length === 1, "Missing quest actor")
   need(!mem.told.some(m => m.doc?.id === "q1"), "A member received a Quarry Q1 update")
   quiet("A change", mem.told); need(!mem.told.some(m => /^(quarry|q1|vq)$/.test(m.gone ?? "")), "A member hears of a God that is not theirs")
 

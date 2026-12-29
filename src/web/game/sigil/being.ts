@@ -53,7 +53,8 @@ export function registerBeingPack(pack: BeingPack): void {
   for (const spec of pack.specs) {
     SPEC_CACHE.set(spec.id, spec)
     const sc = pack.sculpts[spec.id]
-    if (sc) SCULPT_CACHE.set(spec.id, sc)
+    const portrait = pack.portraits?.[spec.id]
+    if (sc) SCULPT_CACHE.set(spec.id, portrait ? { ...sc, portrait } : sc)
   }
 }
 

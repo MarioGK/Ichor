@@ -102,9 +102,11 @@ After a disconnect or restart, reconnect and check **Snoozed** before retrying a
 
 See the [Snooze controls](../../src/web/game/inbox-snooze-control.tsx), [linked quest choices](../../src/inbox-snooze-targets.ts), [reminder storage](../../src/inbox-snooze-store.ts), [linked question display checks](../../deploy/tests/inbox-snooze-quest-view.tsx), [save and reconnect checks](../../deploy/tests/inbox-snooze-quest-state.ts) and [multi-device recovery checks](../../deploy/tests/inbox-snooze-live.ts).
 
-Opening a notification brings the linked card to the top, temporarily showing **All projects** and **All** as needed. Open Inbox normally to return to your saved project, or choose another project to save it immediately. See the [Inbox browser checks](../../deploy/tests/inbox-projects-page.ts).
+Opening an Inbox notification brings the linked card to the top, temporarily showing **All projects** and **All** as needed. Open Inbox normally to return to your saved project, or choose another project to save it immediately. See the [Inbox browser checks](../../deploy/tests/inbox-projects-page.ts).
 
 When you ask for [3–9 alternatives](conversation.md#asking-for-choices), including seven or eight, you can also answer the resulting ordinary question in Inbox or on a quest when it appears there. The [question card](../../src/web/game/question.tsx) shows a list, gallery or comparison automatically. Markdown and safe HTML can explain a choice. Check its plain answer label before sending. Previews stay in the question, and notification and access rules still apply. Sensitive decisions and approvals keep their existing controls.
+
+You can keep typing while another question arrives. The [draft belongs to your account, workspace, quest and question](../../src/web/question-draft-scope.ts). Two workspaces with the same question number keep separate drafts. When a notification offers an answer, Ichor [checks the original conversation and the current choices](../../src/push.ts) before accepting it. If the request has changed, open it to review the latest version. See [notification reply checks](../../deploy/tests/push-question-target.ts) and [draft isolation](../../deploy/tests/redirect-question-unit.ts).
 
 Each card fits its available panel according to the number and length of choices. Short choices and examples can share a row. Short pros and cons sit side by side when they fit. Long labels wrap and longer examples can stack, even on a desktop with a narrow pane.
 

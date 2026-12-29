@@ -69,6 +69,8 @@ export type GrowthStep = {
 
 /** Hand-sculpted 64×64 vector mask with wandering upper-left planes and bespoke level growth. */
 export type Sculpt = {
+  /** Native 128px face painted for this character and bundled only with its pack. */
+  portrait?: string
   lo: string
   mid: string
   hi: string
@@ -85,6 +87,7 @@ export type Sculpt = {
 export type BeingPack = {
   specs: readonly BeingSpec[]
   sculpts: Readonly<Record<string, Sculpt>>
+  portraits?: Readonly<Record<string, string>>
 }
 
 export const WORLDS: Readonly<Record<WorldId, string>> = {

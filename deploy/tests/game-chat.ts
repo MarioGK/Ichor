@@ -1287,9 +1287,12 @@ createRoot(document.getElementById("app")!).render(<Harness />)
     await openPage(p, `${baseUrl}/?mode=god-expand&e=${engine}&w=${w}`)
     if (desktopWebKit) await p.setViewport(w, h, "dark", false, mobile)
     await p.waitFor(`Boolean(document.querySelector('[data-msg="m-god-long-a"] .gchat-fold-btn') && document.querySelector('.say textarea') && document.querySelector('.gask textarea'))`, `${label} ready`)
-    await p.waitFor(`innerWidth === ${w} && innerHeight === ${h} &&
-      document.querySelector(".app")?.clientHeight === ${h} && document.querySelector(".chat")?.clientHeight > 0`,
-      `${label} visible chat at ${w}x${h}`)
+    const visibleAt = (width: number, height: number) => p.waitFor(
+      `innerWidth === ${width} && innerHeight === ${height} &&
+        Math.round(visualViewport.width) === ${width} && Math.round(visualViewport.height) === ${height} &&
+        document.querySelector(".app")?.clientHeight === ${height} && document.querySelector(".chat")?.clientHeight > 0`,
+      `${label} visible chat at ${width}x${height}`)
+    await visibleAt(w, h)
 
     // Measure visible text fragments independently of the app's folding logic.
     // Inline emphasis can split one line into several overlapping rectangles.
@@ -1523,8 +1526,11 @@ createRoot(document.getElementById("app")!).render(<Harness />)
     const narrow = mobile ? w : 390
     const resize = async (width: number) => {
       const height = width === w ? h : width === 1440 ? 900 : 844
-      await p.setViewport(width, height, "dark", false, width < 820)
-      await p.waitFor(`innerWidth === ${width} && innerHeight === ${height}`, label + " resize " + width)
+      // WPE freezes the visual viewport in fixed layout, and re-enabling it
+      // after a desktop resize zeros 100dvh. Keep this document fluid through
+      // the round trip. Each new phone page still starts with touch emulation.
+      await p.setViewport(width, height, "dark", false, engine !== "webkit" && width < 820)
+      await visibleAt(width, height)
       await settle()
     }
     const wrap = "m-god-wrap"

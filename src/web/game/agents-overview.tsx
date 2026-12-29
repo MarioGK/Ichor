@@ -8,7 +8,7 @@ import type { AgentOverview } from "../../agents/overview.ts"
 import { isOwner } from "../../rights.ts"
 import type { Project, Quest, Task } from "../../types.ts"
 import { Icon } from "../icons.tsx"
-import { onLive, useLiveStore, useShallow } from "../live.ts"
+import { useLiveStore, useShallow } from "../live.ts"
 import { agentsHref, proofHref, questHref } from "../places.ts"
 import {
   DEFAULT_FILTERS,
@@ -82,7 +82,7 @@ function isBrowserOffline(): boolean {
   return typeof navigator !== "undefined" && navigator.onLine === false
 }
 
-function useOverviewData(identityKey: string, allowed: boolean, connState: string, hellos: number) {
+function useOverviewData(identityKey: string, allowed: boolean) {
   const [snapshot, setSnapshot] = useState<AgentOverview | null>(null)
   const [loading, setLoading] = useState<boolean>(allowed)
   const [error, setError] = useState<string>("")
@@ -93,9 +93,9 @@ function useOverviewData(identityKey: string, allowed: boolean, connState: strin
   const seqRef = useRef(0)
   const abortRef = useRef<AbortController | null>(null)
   const coalesceRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const queuedRef = useRef(false)
   const hadDataRef = useRef(false)
   const prevIdentityRef = useRef(identityKey)
-  const prevHellosRef = useRef(hellos)
 
   const abortInFlight = useCallback(() => {
     if (coalesceRef.current !== undefined) {
@@ -104,10 +104,11 @@ function useOverviewData(identityKey: string, allowed: boolean, connState: strin
     }
     abortRef.current?.abort()
     abortRef.current = null
+    queuedRef.current = false
     seqRef.current += 1
   }, [])
 
-  const fetchNow = useCallback(async (opts?: { reconnect?: boolean }) => {
+  const fetchNow = useCallback(async (opts?: { reconnect?: boolean }): Promise<void> => {
     if (!allowed) return
     if (typeof document !== "undefined" && document.hidden) return
     if (isBrowserOffline()) {
@@ -115,10 +116,14 @@ function useOverviewData(identityKey: string, allowed: boolean, connState: strin
       setLoading(false)
       return
     }
-    // Prevent overlapping or stale responses by aborting any prior attempt.
-    abortRef.current?.abort()
+    // A slow snapshot must make progress even if new patches keep arriving.
+    if (abortRef.current) {
+      queuedRef.current = true
+      return
+    }
     const controller = new AbortController()
     abortRef.current = controller
+    const timeout = setTimeout(() => controller.abort(), POLL_INTERVAL_MS)
     const seq = ++seqRef.current
     if (!hadDataRef.current) setLoading(true)
     if (opts?.reconnect) setReconnecting(true)
@@ -151,18 +156,25 @@ function useOverviewData(identityKey: string, allowed: boolean, connState: strin
       setLastUpdated(typeof data.at === "number" && Number.isFinite(data.at) ? data.at : Date.now())
       setError("")
     } catch (err) {
-      if (controller.signal.aborted || seq !== seqRef.current) return
+      if (seq !== seqRef.current) return
       if (isBrowserOffline()) {
         setOffline(true)
+      } else if (controller.signal.aborted) {
+        setError("The Agents overview took too long to load.")
       } else {
         const msg = err instanceof Error && err.message ? err.message : "Could not load agent overview."
         setError(msg)
       }
     } finally {
+      clearTimeout(timeout)
       if (seq === seqRef.current) {
         abortRef.current = null
         setLoading(false)
         setReconnecting(false)
+        if (queuedRef.current) {
+          queuedRef.current = false
+          void fetchNow()
+        }
       }
     }
   }, [allowed])
@@ -170,7 +182,7 @@ function useOverviewData(identityKey: string, allowed: boolean, connState: strin
   const scheduleRefresh = useCallback((opts?: { reconnect?: boolean }) => {
     if (!allowed) return
     if (typeof document !== "undefined" && document.hidden) return
-    if (coalesceRef.current !== undefined) clearTimeout(coalesceRef.current)
+    if (coalesceRef.current !== undefined) return
     coalesceRef.current = setTimeout(() => {
       coalesceRef.current = undefined
       void fetchNow(opts)
@@ -196,8 +208,11 @@ function useOverviewData(identityKey: string, allowed: boolean, connState: strin
     if (!allowed) return
     void fetchNow()
 
-    const offLive = onLive(() => {
-      scheduleRefresh()
+    const offLive = useLiveStore.subscribe((next, prev) => {
+      // Task-only batches deliberately leave the coarse snapshot unchanged.
+      if (next.hellos !== prev.hellos) scheduleRefresh({ reconnect: true })
+      else if (next.allTasks !== prev.allTasks || next.quest !== prev.quest ||
+          next.project !== prev.project || next.server !== prev.server) scheduleRefresh()
     })
     const onVisibility = () => {
       if (!document.hidden) scheduleRefresh({ reconnect: true })
@@ -226,15 +241,6 @@ function useOverviewData(identityKey: string, allowed: boolean, connState: strin
     }
   }, [allowed, identityKey, fetchNow, scheduleRefresh, abortInFlight])
 
-  // Reconnect refresh when the socket completes a new hello.
-  useEffect(() => {
-    if (!allowed) return
-    if (hellos > prevHellosRef.current) {
-      prevHellosRef.current = hellos
-      scheduleRefresh({ reconnect: connState === "open" })
-    }
-  }, [allowed, hellos, connState, scheduleRefresh])
-
   return {
     snapshot,
     loading,
@@ -242,7 +248,7 @@ function useOverviewData(identityKey: string, allowed: boolean, connState: strin
     offline,
     reconnecting,
     lastUpdated,
-    refresh: () => void fetchNow({ reconnect: true }),
+    refresh: () => { abortInFlight(); void fetchNow({ reconnect: true }) },
   }
 }
 
@@ -327,7 +333,6 @@ export function AgentsOverview() {
     tasks: s.allTasks,
     connState: s.state,
     outage: s.outage,
-    hellos: s.hellos,
   })))
 
   const allowed = isOwner(live.me)
@@ -337,12 +342,7 @@ export function AgentsOverview() {
   const now = useClock()
   const scrollRef = useRef<HTMLDivElement>(null)
 
-  const { snapshot, loading, error, offline, reconnecting, lastUpdated, refresh } = useOverviewData(
-    identityKey,
-    allowed,
-    live.connState,
-    live.hellos,
-  )
+  const { snapshot, loading, error, offline, reconnecting, lastUpdated, refresh } = useOverviewData(identityKey, allowed)
 
   const projectById = useMemo(() => {
     const map = new Map<string, Project>()
@@ -364,8 +364,9 @@ export function AgentsOverview() {
 
   const summary = useMemo(() => {
     if (!snapshot) return null
-    return summarizeOverview(snapshot, filters, now)
-  }, [snapshot, filters, now])
+    // A just-ended run can be newer than the last one-second clock tick.
+    return summarizeOverview(snapshot, filters, Math.max(now, lastUpdated ?? now))
+  }, [snapshot, filters, now, lastUpdated])
 
   const hasActiveFilters =
     filters.project !== "" ||

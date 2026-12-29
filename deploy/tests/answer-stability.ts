@@ -69,7 +69,7 @@ function captureJs(cardSel: string, inputSel: string, scrollerSel: string, detai
       selStart: input.selectionStart,
       selEnd: input.selectionEnd,
       selDir: input.selectionDirection,
-      choices: card.querySelectorAll('.gask-choice[aria-pressed="true"]').length,
+      choices: card.querySelectorAll('[data-option-btn][aria-pressed="true"]').length,
       detailsOpen: det ? Boolean(det.open) : false,
       rect: { left: r.left, top: r.top, width: r.width, height: r.height },
       scrollTop: scroller ? scroller.scrollTop : 0,
@@ -96,7 +96,7 @@ function verifyJs(cardSel: string, inputSel: string, scrollerSel: string, detail
       selStart: input.selectionStart,
       selEnd: input.selectionEnd,
       selDir: input.selectionDirection,
-      choices: card.querySelectorAll('.gask-choice[aria-pressed="true"]').length,
+      choices: card.querySelectorAll('[data-option-btn][aria-pressed="true"]').length,
       detailsOpen: det ? Boolean(det.open) : false,
       rect: { left: r.left, top: r.top, width: r.width, height: r.height },
       scrollTop: scroller ? scroller.scrollTop : 0,
@@ -324,7 +324,7 @@ async function showInbox(page: EnginePage, origin: string, entry: string) {
   await page.gotoHash(origin, "inbox/" + entry)
   await page.waitFor(`!!${el(`.ib-item[data-entry="${entry}"]`)}`, "Inbox entry " + entry)
   // Earlier widths and engines can leave enough open questions to paginate the Inbox.
-  await page.eval('document.querySelector(".ib-body > button")?.click()')
+  await page.eval('document.querySelector(".ib-list > .ib-more")?.click()')
 }
 
 async function checkProtected(page: EnginePage, scope: string, questions: Question[], label: string) {
@@ -429,7 +429,7 @@ async function runMatrixForEngine(
     await checkProtected(page, ".ib-page", seed.protectedQs, label)
     // Each tap must reach a visible choice. Later widths can restore saved picks.
     for (const part of [1, 2]) {
-      const choice = `document.querySelector(${JSON.stringify(`${qCard} .gask-part:nth-child(${part}) .gask-choice:first-child`)})`
+      const choice = `document.querySelector(${JSON.stringify(`${qCard} .gask-part:nth-child(${part}) [data-option-btn]`)})`
       await page.eval(`${choice}.scrollIntoView({ block: "center", behavior: "instant" })`)
       await page.waitFor(`(() => {
         const button = ${choice}
@@ -445,7 +445,7 @@ async function runMatrixForEngine(
     assert.ok(await page.eval(`!!${el(qCard + " .gask-recommended")}`), label)
     assert.equal(stored(seed.multiQ.id)?.state, "open", label)
     await simulateInputAndComposition(page, qInput, draft, 5, 19, "backward")
-    await page.waitFor(`document.querySelector(${JSON.stringify(qCard)})?.querySelectorAll('.gask-choice[aria-pressed="true"]').length === 2`, `${label} Inbox choices selected`)
+    await page.waitFor(`document.querySelector(${JSON.stringify(qCard)})?.querySelectorAll('[data-option-btn][aria-pressed="true"]').length === 2`, `${label} Inbox choices selected`)
     const beforeInbox = await page.eval<Snapshot>(captureJs(qCard, qInput, ".ib-page"))
     if (vp.mobile) assert.ok(beforeInbox.scrollTop > 0, `${label} Inbox must be scrolled before testing reconnect`)
     if (SHOTS && engine === "chromium" && vp.width === 390) {
@@ -558,9 +558,12 @@ async function runMatrixForEngine(
     // 5. CHAT: Composer reply targeting a God question retains reply target during simulated dictation & incoming messages
     await page.gotoHash(origin, `w/${seed.project.id}/chat`)
     await page.waitFor(`!!document.querySelector(".say textarea")`, `${label} Chat composer`)
-    await page.waitFor(`!!document.querySelector(".gchat-ask-reply")`, `${label} Reply button`)
-    await page.eval(`document.querySelector(".gchat-ask-reply").click()`)
-    await page.waitFor(`!!document.querySelector(".say .composer-reply")`, `${label} Reply target`)
+    // Choice questions have an inline card. Use the message's Reply shortcut
+    // and verify the exact target instead of clicking the first unrelated banner.
+    const ask = el(`.gchat-item[data-msg="${seed.askMsg.id}"]`)
+    await page.waitFor(`${ask}?.querySelectorAll("[data-option-btn]").length === 2`, `${label} God choices`)
+    await page.eval(`${ask}.dispatchEvent(new KeyboardEvent("keydown", { key: "r", bubbles: true, cancelable: true }))`)
+    await page.waitFor(`document.querySelector(".say .composer-reply-text")?.textContent === ${JSON.stringify(seed.askMsg.text)}`, `${label} Reply target`)
     await simulateInputAndComposition(page, ".say textarea", "Answer main branch", 7, 11, "forward")
     const beforeChat = await page.eval<Snapshot>(captureJs(".say", ".say textarea", ".chat"))
     await runStorm(app, seed, vp.width + 5)

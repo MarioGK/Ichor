@@ -6,7 +6,7 @@ import { projectFirstAuthor, mayPrioritize, readPriority, setPriority } from "./
 import { openQuestions } from "../ask.ts"
 import { singleQuest } from "../campaign.ts"
 import { overAt } from "../clock.ts"
-import { applyAnswers, applyOwnerDecision, applySettledCorrection, isOwnerDecision, isOwnerNote, isOwnerTurn, OWNER_ONLY, parseAnswers } from "../decide.ts"
+import { applyAnswers, applyOwnerDecision, applySettledCorrection, isOwnerDecision, isOwnerNote, isOwnerTurn, OWNER_ONLY, parseAnswers, refusal } from "../decide.ts"
 import { canMarkFirst, directDeps, isOpenDep } from "../first.ts"
 import { alike } from "../leaders.ts"
 import { canCopyQuest, ownerOnlyMessage, publicQuest } from "../member.ts"
@@ -30,7 +30,7 @@ import {
 } from "./shared.ts"
 import { FINDINGS_MAX } from "../engine/kept.ts"
 import { groupingProblem } from "./outcome-grouping.ts"
-import { authorizedOutcomeSource, disposition, inventory, legacyExcerpt, overlaps, type Evidence, type OutcomeResult } from "./outcome-coverage.ts"
+import { authorizedOutcomeSource, disposition, inventory, legacyExcerpt, linkAddition, overlaps, reserveAddition, type Evidence, type OutcomeResult } from "./outcome-coverage.ts"
 
 export type SaidEntry = { m: Note; kind: string; quest: number; why: string }
 export type FirstResult = { ok: boolean; text: string; quest?: number }
@@ -279,6 +279,10 @@ export function applyQuestsAndSteers(x: {
     const entries = said.filter(s => s.m === m)
     const forNote = actions.filter(a => a?.note ? noteOf(a.note) === m : entries.some(s => s.kind === "steer" && s.quest === Number(a?.quest)))
     const canAdd = forNote.length ? forNote.some(a => a.do === "add") : !unmatchedPriority
+    if (reserveAddition(m, turn.done, available, canAdd ? entries.filter(e => e.kind === "steer").map(e => e.quest) : [])) {
+      resolved.add(m.id)
+      continue
+    }
     const proposed = proposals.has(m.id) && (!entries.length || entries.some(s => s.kind === "quest"))
       || entries.some(s => s.kind === "quest" && turn.held?.some(h => h.notes.includes(m.id)))
       || entries.some(s => s.kind === "same" || (s.kind === "steer" && canAdd))
@@ -751,7 +755,7 @@ export function applyQuestsAndSteers(x: {
         }
         if (!isOwnerDecision(s.do)) continue
         decideRefused = true
-        addDecideNotice(!ownerTurn ? OWNER_ONLY : "There is no such quest.")
+        addDecideNotice(!ownerTurn ? refusal(p.id, notePool) : "There is no such quest.")
         const targetNotes = s.hasNote ? (noteOf(s.note) ? [noteOf(s.note)!] : []) : said.filter(x => x.kind === "steer" && x.quest === n).map(x => x.m)
         if (!ownerTurn) for (const m of targetNotes) doneNote(m, "answer")
       }
@@ -861,7 +865,7 @@ export function applyQuestsAndSteers(x: {
           chatDecision(now, "priority", from, turn.done, turn.notes, decision.priority)?.decision)
         if (!updated) {
           decideRefused = true
-          addDecideNotice(canPrioritize ? "Priority unchanged. Give a valid level and a short public reason." : "Only the owner can change quest priority.")
+          addDecideNotice(canPrioritize ? "Priority unchanged. Give a valid level and a short public reason." : "Only the global owner can change quest priority.")
           for (const m of from) doneNote(m, "answer")
           continue
         }
@@ -909,7 +913,10 @@ export function applyQuestsAndSteers(x: {
         otherAccepted = true
       }
     }
-    if (ranBasicSteer) for (const m of from) doneNote(m, "steer", now)
+    if (ranBasicSteer) for (const m of from) {
+      if (available.size) linkAddition(m, turn.done, available)
+      doneNote(m, "steer", now)
+    }
     else if (firstResults.some(r => !r.ok && r.quest === n)) for (const m of from) doneNote(m, "answer")
   }
 

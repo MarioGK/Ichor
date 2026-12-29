@@ -1,7 +1,8 @@
 import { questionVersion } from "../question-version.ts"
 import type { Message, Project, User } from "../types.ts"
+import { PICKS_PREFIX, questionScope, writeSessionDraft } from "./question-draft-scope.ts"
 
-export const PICKS_PREFIX = "ichor:qpicks:"
+export { PICKS_PREFIX }
 export const picksStore = new Map<string, Record<number, string[]>>()
 
 // The chat row can disappear before its editor sees the authenticated reply.
@@ -37,13 +38,14 @@ export function confirmGodPicks(me: User | undefined, projects: ReadonlyMap<stri
   for (const [draft, entry] of pending) {
     if (entry.person !== me.id) continue
     const id = "god:" + entry.question
-    if (draft !== JSON.stringify([me.id, id]) && !(me.id === "owner" && draft === id)) continue
     const sent = messages.get(entry.reply)
     const note = messages.get(entry.question)
     const project = note && projects.get(note.project)
     if (!sent || sent.from !== "you" || sent.by !== me.id || sent.re?.message !== entry.question ||
       !note?.multi || note.from !== "god" || note.project !== sent.project || note.questChat !== sent.questChat ||
       questionVersion(note) !== entry.version || !project || project.archived) continue
+    const scope = questionScope(me.id, note.project, undefined, id)
+    if (draft !== scope && draft !== JSON.stringify([me.id, id]) && !(me.id === "owner" && draft === id)) continue
 
     forgetSubmission(draft)
     const storageKey = PICKS_PREFIX + draft
@@ -56,6 +58,12 @@ export function confirmGodPicks(me: User | undefined, projects: ReadonlyMap<stri
     if (!saved || !Array.isArray(saved[0]) || Object.keys(saved).length !== 1 ||
       saved[0].join(", ").trim() !== sent.text || (raw && raw !== JSON.stringify(saved))) continue
     picksStore.delete(draft)
-    try { sessionStorage.removeItem(storageKey) } catch {}
+    writeSessionDraft(PICKS_PREFIX, draft)
+    // Another tab may already have changed the durable draft. A receipt only
+    // acknowledges the selection that actually reached this question.
+    try {
+      const durable = PICKS_PREFIX + scope
+      if (localStorage.getItem(durable) === JSON.stringify(saved)) localStorage.removeItem(durable)
+    } catch {}
   }
 }

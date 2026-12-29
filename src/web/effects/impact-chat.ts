@@ -3,7 +3,7 @@
  *
  * Ports the approved Ichor-Impact choreography onto real God chat DOM rows:
  *   - Scene 6 (1580 ms, sounds .18/.61, contact .65): Task update on `.gchat-qrow`
- *     thin bar, rose charge on the quest face, old-to-new streak, pixel burst,
+ *     thin bar, red charge on the quest face, old-to-new streak, pixel burst,
  *     subtle face kick, and actual `done/total` ribbon above the row.
  *   - Scene 7 (2410 ms, sounds .44/.66/.88, contact .63): Release-only gold
  *     decision entrance from that quest, perimeter light, trace to `.gl-moves`,
@@ -19,6 +19,7 @@
  * when a target is offscreen or missing instead of playing a center blast.
  */
 import { fx as impactFx } from "./impact.ts"
+import { IMPACT_COLORS } from "./palette.ts"
 import { ribbonSpace } from "./impact-space.ts"
 import type { MomentDetail } from "./types.ts"
 
@@ -628,7 +629,7 @@ function showNamedNotice(detail: ChatMomentDetail, index: ChatImpactIndex, root:
   el.setAttribute("role", "status")
   el.setAttribute("aria-live", "polite")
   el.textContent = text
-  const accent = index === 6 ? "#ff4d6d" : index === 7 ? "#f4c453" : "#34f5a3"
+  const accent = index === 6 ? IMPACT_COLORS.red : index === 7 ? "#f4c453" : "#34f5a3"
   Object.assign(el.style, {
     position: "fixed",
     top: "calc(env(safe-area-inset-top, 0px) + 60px)",
@@ -830,12 +831,12 @@ function buildScene6(detail: ChatMomentDetail, root: HTMLElement, initialEl: Ele
       ctx.rect(c.left, c.top, c.width, c.height)
       ctx.clip()
 
-      // .01–.24 Rose charge on the quest face
+      // .01–.24 Red charge on the quest face
       const charge = phase(t, 0.01, 0.24)
       if (charge > 0 && charge < 1) {
         const r = lerp(24, 14, out3(charge)) + (wild ? 4 : 0)
-        fx.halo(ctx, faceX, faceY, 26 + (big ? 4 : 0), "#ff4d6d", 0.38 * Math.sin(charge * Math.PI))
-        fx.ring(ctx, faceX, faceY, r, "#ff8fa3", big ? 2.5 : 2, 0.9 * Math.sin(charge * Math.PI))
+        fx.halo(ctx, faceX, faceY, 26 + (big ? 4 : 0), IMPACT_COLORS.red, 0.38 * Math.sin(charge * Math.PI))
+        fx.ring(ctx, faceX, faceY, r, IMPACT_COLORS.pale, big ? 2.5 : 2, 0.9 * Math.sin(charge * Math.PI))
       }
 
       // .18–.67 Thin-bar streak over the real old-to-new interval
@@ -850,26 +851,26 @@ function buildScene6(detail: ChatMomentDetail, root: HTMLElement, initialEl: Ele
         const by = (bar.top + bar.bottom) / 2
         if (streakK > 0 && streakK < 1) {
           ctx.save()
-          ctx.fillStyle = "#ff4d6d"
+          ctx.fillStyle = IMPACT_COLORS.red
           ctx.globalAlpha = 0.85
           ctx.fillRect(sx, bar.top - 1, Math.max(3, curX - sx), bar.height + 2)
-          ctx.fillStyle = "#fff1f4"
+          ctx.fillStyle = IMPACT_COLORS.ivory
           ctx.fillRect(curX - 6, bar.top - 2, 8, bar.height + 4)
           ctx.restore()
-          fx.halo(ctx, curX, by, 14 + (wild ? 4 : 0), "#ff4d6d", 0.5)
+          fx.halo(ctx, curX, by, 14 + (wild ? 4 : 0), IMPACT_COLORS.red, 0.5)
         }
 
         // .60–.99 Punchy pixel burst at the new tip + contact hit pulse
         const burstK = phase(t, 0.6, 0.99)
         if (burstK > 0) {
           const pulse = hitPulse(t, 0.65, 0.07)
-          fx.halo(ctx, ex, by, 22 + pulse * 10, "#ff4d6d", 0.45 * (1 - burstK) + 0.25 * pulse)
+          fx.halo(ctx, ex, by, 22 + pulse * 10, IMPACT_COLORS.red, 0.45 * (1 - burstK) + 0.25 * pulse)
           fx.pixelBurst(ctx, ex, by, burstK, {
             seed,
             count: wild ? 22 : big ? 16 : 12,
             spread: wild ? 48 : big ? 38 : 30,
             size: wild ? 5 : 4,
-            colors: ["#fff1f4", "#ff8fa3", "#ff4d6d", "#d41328"],
+            colors: [IMPACT_COLORS.ivory, IMPACT_COLORS.pale, IMPACT_COLORS.red, "#d41328"],
             gravity: 34,
             upward: 14,
           })
@@ -902,7 +903,7 @@ function buildScene6(detail: ChatMomentDetail, root: HTMLElement, initialEl: Ele
         const spot = ribbonSpace(c, avoid, x, rowBox.raw.top - 14, width, 18, 36, [1, .9, .8, .75])
         if (spot) fx.ribbon(
           ctx, spot.x, spot.y, label,
-          { bg: "rgba(22, 14, 18, 0.94)", border: "#ff4d6d", text: "#fff1f4" },
+          { bg: "rgba(12, 12, 14, 0.94)", border: IMPACT_COLORS.red, text: IMPACT_COLORS.ivory },
           alpha, Math.min(1, outBack(ribIn)) * spot.scale,
         )
       }
@@ -1007,7 +1008,7 @@ function buildScene7(detail: ChatMomentDetail, root: HTMLElement, initialEl: Ele
           ctx.scale(spot.scale, spot.scale)
           // Clamp the bounce within the footprint already checked against text.
           impactFx({ ctx, t, big, wild: !!wild, clip: new DOMRect(-112, -18, 224, 36) })
-            .ribbon(0, 0, "Release decision", "#ffd189", ribbon, width)
+            .ribbon(0, 0, "Release decision", IMPACT_COLORS.gold, ribbon, width)
           ctx.restore()
         }
       }

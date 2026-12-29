@@ -13,9 +13,14 @@ import css from "./question-options.css" with { type: "text" }
 
 injectStyleOnce("question-options", css)
 
+// Some older provider requests mark the recommendation in the option label.
+export const RECOMMENDATION_SUFFIX = /\s*(?:\(recommended\)|\[recommended\])$/i
+
 export type QuestionOptionsProps = {
   options: QuestionOption[]
   multi: boolean
+  immediate?: boolean
+  labelledBy?: string
   selected: string[]
   recommended?: string
   disabled: boolean
@@ -155,14 +160,17 @@ function optionKey(label: string, index: number, counts: Map<string, number>): s
   return (counts.get(label) ?? 0) > 1 ? `${label}::${index}` : label
 }
 
-function OptionFace({ label, detail, swatch, sample, isSelected, isRecommended }: {
+function OptionFace({ label, detail, swatch, sample, isSelected, isRecommended, immediate }: {
   label: string
   detail?: string
   swatch?: string
   sample?: string
   isSelected: boolean
   isRecommended: boolean
+  immediate?: boolean
 }) {
+  // Only a collision with another answer can leave the marker in the label.
+  const name = isRecommended ? label.replace(RECOMMENDATION_SUFFIX, "") || label : label
   return <>{swatch && (
     <span
       className="gqopt-swatch"
@@ -170,11 +178,11 @@ function OptionFace({ label, detail, swatch, sample, isSelected, isRecommended }
       aria-hidden="true"
       style={{ backgroundColor: swatch }}
     />
-  )}<span className="gk-btn-label">{isRecommended && <span className="gask-recommended">Recommended</span>}{label}</span><span
+  )}<span className="gk-btn-label">{isRecommended && <span className="gask-recommended">Recommended</span>}{name}</span><span
     className="gqopt-check"
     data-checked={isSelected || undefined}
     aria-hidden="true"
-  >{isSelected ? <Icon name="check" size={14} /> : null}</span>{detail && (
+  >{isSelected ? <Icon name="check" size={14} /> : immediate ? <Icon name="send" size={14} /> : null}</span>{detail && (
     <span className="gqopt-detail">
       <QuestionContent text={detail} />
     </span>
@@ -185,7 +193,7 @@ function OptionFace({ label, detail, swatch, sample, isSelected, isRecommended }
   )}</>
 }
 
-export function QuestionOptions({ options, multi, selected, recommended, disabled, onPick }: QuestionOptionsProps) {
+export function QuestionOptions({ options, multi, immediate, labelledBy, selected, recommended, disabled, onPick }: QuestionOptionsProps) {
   if (options.length === 0) return null
   const layout = questionLayout(options)
   const hints = optionHints(options, layout, recommended)
@@ -199,10 +207,12 @@ export function QuestionOptions({ options, multi, selected, recommended, disable
   const rootAttrs = {
     className: "gqopt",
     role: "group" as const,
-    "aria-label": "Answer choices",
+    "aria-label": labelledBy ? undefined : "Answer choices",
+    "aria-labelledby": labelledBy,
     "data-question-options": "",
     "data-layout": layout,
     "data-multi": multi || undefined,
+    "data-immediate": immediate || undefined,
     "data-density": hints.density,
     "data-count": options.length,
     "data-has-detail": hints.hasDetail || undefined,
@@ -234,7 +244,7 @@ export function QuestionOptions({ options, multi, selected, recommended, disable
                 <button
                   type="button"
                   className="gqopt-btn"
-                  aria-pressed={isSelected}
+                  aria-pressed={immediate ? undefined : isSelected}
                   data-kind={isSelected || isRecommended ? "you" : "quiet"}
                   data-option-btn={option.label}
                   data-selected={isSelected || undefined}
@@ -244,6 +254,7 @@ export function QuestionOptions({ options, multi, selected, recommended, disable
                 >
                   <OptionFace
                     label={option.label}
+                    immediate={immediate}
                     detail={option.detail}
                     isSelected={isSelected}
                     isRecommended={isRecommended}
@@ -297,7 +308,7 @@ export function QuestionOptions({ options, multi, selected, recommended, disable
                 <button
                   type="button"
                   className="gqopt-btn"
-                  aria-pressed={isSelected}
+                  aria-pressed={immediate ? undefined : isSelected}
                   data-kind={isSelected || isRecommended ? "you" : "quiet"}
                   data-option-btn={option.label}
                   data-selected={isSelected || undefined}
@@ -307,6 +318,7 @@ export function QuestionOptions({ options, multi, selected, recommended, disable
                 >
                   <OptionFace
                     label={option.label}
+                    immediate={immediate}
                     detail={option.detail}
                     isSelected={isSelected}
                     isRecommended={isRecommended}
@@ -332,7 +344,7 @@ export function QuestionOptions({ options, multi, selected, recommended, disable
               key={optionKey(option.label, index, counts)}
               type="button"
               className="gqopt-btn"
-              aria-pressed={isSelected}
+              aria-pressed={immediate ? undefined : isSelected}
               data-kind={isSelected || isRecommended ? "you" : "quiet"}
               data-option-btn={option.label}
               data-selected={isSelected || undefined}
@@ -342,6 +354,7 @@ export function QuestionOptions({ options, multi, selected, recommended, disable
             >
               <OptionFace
                 label={option.label}
+                immediate={immediate}
                 detail={option.detail}
                 swatch={layout === "gallery" && isValidSwatch(option.preview) ? option.preview : undefined}
                 sample={layout === "gallery" ? option.sample : undefined}

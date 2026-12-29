@@ -690,7 +690,8 @@
  * vertical padding back to the stream. Long drafts scroll inside the field. */
 @media (max-width: 759px) {
   .gchat[data-chat-viewport] > .scroller:not(:has(> .hold-bar)) > .fresh-controls {
-    padding-block: clamp(0px, var(--gchat-viewport-height) - 400px, var(--space-2));
+    --draft-height-threshold: 400px;
+    padding-block: clamp(0px, var(--gchat-viewport-height) - var(--draft-height-threshold), var(--space-2));
   }
 
   /* Reserve a tappable row for messages even when the progress list,
