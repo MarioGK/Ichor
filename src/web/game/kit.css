@@ -323,8 +323,8 @@ button.gk-line, button.gk-now-row, button.gk-stat, .gk-done-toggle {
   z-index: 70;
   display: flex;
   justify-content: flex-end;
+  /* The edge animates separately. Fading this parent blends the sheet's text with the page below. */
   background: color-mix(in srgb, var(--ground) 86%, transparent);
-  animation: gkFadeIn var(--move);
 }
 .gk-sheet {
   display: flex;

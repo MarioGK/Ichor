@@ -999,6 +999,8 @@
 }
 
 a.gchat-sign {
+  min-width: var(--tap);
+  min-height: var(--tap);
   background: var(--plate);
   border-color: var(--seam);
   color: var(--text-2);
@@ -1861,7 +1863,6 @@ a .gchat-qtitle-text {
   }
 
   .gchat-sign > span:not(.gchat-sign-dot) { min-width: 0 }
-  a.gchat-sign { min-width: var(--tap); min-height: var(--tap) }
 
   .gchat-msg:has(.md-table-wrap, .md-chart) { width: 100% }
   .gchat-msg-body:has(.md-table-wrap, .md-chart) { width: 100% }
@@ -1978,10 +1979,6 @@ a .gchat-qtitle-text {
 
 /* A quest that waits is calm, not red. */
 .gchat-qrow-eta[data-wait] { color: var(--dim) }
-
-@media (max-width: 759px), (pointer: coarse) {
-  a.gchat-sign { min-height: var(--tap) }
-}
 
 /* First wishes under a new God's hello message */
 

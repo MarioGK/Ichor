@@ -230,6 +230,36 @@ export function TipAnnouncer() {
 const FOCUSABLE =
   'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
 
+// Sheets are portals. aria-modal describes the dialog but does not stop
+// focus from reaching chat, or an older sheet underneath a confirmation.
+const sheets: HTMLElement[] = []
+const blocked = new Set<HTMLElement>()
+let savedOverflow = ""
+
+function updateSheets() {
+  const top = sheets.at(-1)
+  const background = new Set<HTMLElement>()
+  const app = document.getElementById("app")
+  if (top) {
+    if (app && !app.contains(top)) background.add(app)
+    for (const sheet of sheets) if (!sheet.contains(top)) background.add(sheet)
+    // A sheet can also open inside a native dialog, which already locks
+    // the rest of the page. Leave the dialog itself available to the sheet.
+    const host = top.parentElement
+    if (host && host !== document.body) {
+      for (const el of host.children) if (el instanceof HTMLElement && el !== top) background.add(el)
+    }
+  }
+  for (const el of blocked) if (!background.has(el)) {
+    el.inert = false
+    blocked.delete(el)
+  }
+  for (const el of background) if (!el.inert) {
+    el.inert = true
+    blocked.add(el)
+  }
+}
+
 export type SheetProps = {
   open: boolean
   onClose: () => void
@@ -288,16 +318,19 @@ function OverlayFrame({ open, onClose, title, subtitle, tone = "calm", headerExt
     }
   }, [open, motionKind, captureExit])
 
-  useEffect(() => {
-    if (!open) return
+  useLayoutEffect(() => {
+    const backdrop = sheetRef.current?.parentElement
+    if (!open || !backdrop) return
     const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null
     feel("open")
-    const prevOverflow = document.body.style.overflow
+    if (!sheets.length) savedOverflow = document.body.style.overflow
+    sheets.push(backdrop)
+    updateSheets()
     document.body.style.overflow = "hidden"
 
     const focusInside = () => {
       const box = sheetRef.current
-      if (!box || box.contains(document.activeElement)) return
+      if (sheets.at(-1) !== backdrop || !box || box.contains(document.activeElement)) return
       const first = box.querySelector<HTMLElement>(FOCUSABLE)
       ;(first ?? box).focus({ preventScroll: true })
     }
@@ -305,6 +338,7 @@ function OverlayFrame({ open, onClose, title, subtitle, tone = "calm", headerExt
     const raf = requestAnimationFrame(focusInside)
 
     const onKey = (e: KeyboardEvent) => {
+      if (sheets.at(-1) !== backdrop) return
       if (e.key === "Escape") {
         e.preventDefault()
         e.stopPropagation()
@@ -344,14 +378,17 @@ function OverlayFrame({ open, onClose, title, subtitle, tone = "calm", headerExt
 
     return () => {
       cancelAnimationFrame(raf)
-      document.body.style.overflow = prevOverflow
+      const wasTop = sheets.at(-1) === backdrop
+      sheets.splice(sheets.indexOf(backdrop), 1)
+      updateSheets()
+      if (!sheets.length) document.body.style.overflow = savedOverflow
       window.visualViewport?.removeEventListener("resize", updateViewport)
       window.visualViewport?.removeEventListener("scroll", updateViewport)
       window.removeEventListener("keydown", onKey, true)
       setDragY(0)
-      if (trigger?.isConnected) trigger.focus({ preventScroll: true })
+      if (wasTop && trigger?.isConnected) trigger.focus({ preventScroll: true })
     }
-  }, [open])
+  }, [open, portalTarget, closeNow])
 
   if (!open || (!centered && typeof document === "undefined")) return null
 

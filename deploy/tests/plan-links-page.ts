@@ -30,6 +30,8 @@ const personal = draft("1", "My reading list", reader.id, { ...ask, question: "W
 const users = [owner, reader]
 const app = await startIchor({
   docs: [
+    { kind: "quest", doc: { id: "q-books", project: library.id, n: 17, title: "Keep bookmarks", goal: "Share progress", state: "delivered", round: 1, at: updated - 2, ended: updated - 1 } },
+    { kind: "message", doc: { id: "m-books", project: library.id, from: "you", by: owner.id, text: "Keep my place.", note: "done", became: { kind: "quest", quest: "q-books" }, at: updated - 3 } },
     ...users.map(doc => ({ kind: "user", doc })),
     ...[library, music].map(doc => ({ kind: "project", doc })),
     ...[personal, earlier, latest].map(v => ({ kind: "private_kv", doc: { id: "planning__k_" + v.id, ns: "planning", k: v.id, v } })),
@@ -56,6 +58,22 @@ async function tap(page: BrowserPage, selector: string, text = "", scroll = true
 }
 
 const probe = `(() => {
+  // A parent fading in also fades the dialog and lets chat text show
+  // through. Observe insertion so a finished animation cannot hide the bug.
+  window.planFrames = []
+  new MutationObserver(() => {
+    const sheet = document.querySelector(".brainstorm")?.closest(".gk-sheet")
+    if (!sheet || window.planSheet === sheet) return
+    window.planSheet = sheet
+    const sample = () => {
+      if (!sheet.isConnected) return
+      let opacity = 1
+      for (let e = sheet; e; e = e.parentElement) opacity *= Number(getComputedStyle(e).opacity)
+      window.planFrames.push(opacity)
+    }
+    sample()
+    requestAnimationFrame(sample)
+  }).observe(document, { childList: true, subtree: true })
   window.requests = []
   const send = WebSocket.prototype.send
   WebSocket.prototype.send = function(data) {
@@ -89,7 +107,7 @@ try {
       const issues = await page.eval<string[]>(`(() => {
         const list = []
         if (document.documentElement.scrollWidth > innerWidth + 1) list.push("document overflow")
-        for (const el of document.querySelectorAll(".plan-shortcuts, .plan-list, :is(.plan-shortcuts,.plan-list) button")) {
+        for (const el of document.querySelectorAll(".plan-shortcuts, .plan-list, :is(.plan-shortcuts,.plan-list,.gk-sheet) button, .fresh-head-btn")) {
           const r = el.getBoundingClientRect()
           if (!r.width) continue
           if (r.x < -1 || r.right > innerWidth + 1 || el.scrollWidth > el.clientWidth + 1) list.push(el.className + " overflow")
@@ -113,7 +131,15 @@ try {
       await tap(page, menu + " [data-plan-continue]")
       await wait(page, `location.search === ${query} && ${body}?.includes(${JSON.stringify(ask.question)})`)
       assert(await page.eval(`window.requests.some(r => r.action === "get" && r.id === "${latest.id}" && r.project === "library")`))
+      const opacity = await page.eval<number[]>("window.planFrames")
+      assert.ok(opacity.length && opacity.every(n => n === 1), `${width}px Plan opened over visible chat text: ${opacity.join(", ")}`)
       await tap(page, ".brainstorm textarea")
+      assert(await page.eval(`(() => {
+        const draft = document.activeElement
+        const chat = ${chat}
+        chat?.focus({ preventScroll: true })
+        return !!chat?.closest("[inert]") && draft === ${field} && draft === document.activeElement
+      })()`), "Chat must not take focus from the open Plan")
       await page.type(unsent)
       const restored = `${field}?.value === "${unsent}"`
       await wait(page, restored)
@@ -127,6 +153,14 @@ try {
       await tap(page, ".brainstorm button", "Save for later")
       await wait(page, `!location.search && !${field} && !!${find(row + " [data-plan-continue]", title)}`)
       await shot("chat")
+      const links = await page.eval<number>(`(() => {
+        const targets = [...document.querySelectorAll('[data-msg="m-books"] a.gchat-sign')]
+        return targets.filter(e => {
+          const r = e.getBoundingClientRect()
+          return r.width >= 44 && r.height >= 44 && !e.closest("[inert]")
+        }).length
+      })()`)
+      assert.equal(links, 2, "The quest and status links must each be at least 44px after Plan closes")
       await tap(page, ".gchat .write textarea")
       await page.type("Ordinary wish")
       await tap(page, row + " [data-plan-new]")
@@ -195,7 +229,8 @@ try {
         await wait(page, `!${field} && !document.body.textContent.includes("My reading list")`)
         console.log("Wrong workspace, duplicate query, stale reply, account change and live revocation refused without leaking a conversation.")
       }
-      assert.equal(app.ts.docs("quest").length + app.ts.docs("message").length, 0)
+      assert.deepEqual(app.ts.docs("quest").map(q => q.id), ["q-books"])
+      assert.deepEqual(app.ts.docs("message").map(m => m.id), ["m-books"])
     } catch (error) {
       if (shots) await page.screenshot(`${shots}/${width}-failure.png`).catch(() => {})
       throw error

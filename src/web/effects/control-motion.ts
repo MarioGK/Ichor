@@ -32,7 +32,7 @@ if (typeof window !== "undefined") {
 }
 
 export function motionPower(el: Element | null | undefined) {
-  return el?.isConnected && typeof el.animate === "function" && !document.hidden && !reducedMotion()
+  return el?.isConnected && typeof el.animate === "function" && !document.hidden && !reducedMotion() && !el.closest("[inert]")
     ? POWER[prefs().strength] : 0
 }
 
@@ -52,7 +52,7 @@ export function trackMotion(el: Element, animation: Animation, duration: number,
     node?.remove()
   }
   const check = () => {
-    if (!el.isConnected || el.checkVisibility?.({ visibilityProperty: true }) === false) stop()
+    if (!el.isConnected || el.closest("[inert]") || el.checkVisibility?.({ visibilityProperty: true }) === false) stop()
     else frame = requestAnimationFrame(check)
   }
   if (el.closest(".fx-lists")) {
