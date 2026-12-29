@@ -5,6 +5,7 @@ import { FLASH_BRANCH, FLASH_REVIEW_MINUTES, FLASH_REVIEW_NOW, canResumeReview }
 import { currentGroup, discoverGroup, prepareEvidence, refreshGroup, type Refresh } from "./review-checkpoint.ts"
 import { candidate, currentReview } from "../ichor-review-proof.ts"
 import { needsIchorTypecheck } from "../ichor-typecheck.ts"
+import { checkSoloConflict, soloConflict } from "./solo-conflict.ts"
 import { pendingRefinement } from "../god/pending-refinement.ts"
 import { git } from "../git.ts"
 import { wakeEngine } from "../hear.ts"
@@ -143,6 +144,10 @@ git push -q -f origin "$BEFORE:refs/heads/$B"`, { B: branchOf(q), BEFORE: q.unjo
   }
   const early = !!q.clash
   if (testing.has(q.id) || (early && q.passed)) return
+  if (soloConflict(p, q)) {
+    if (!stepIsHeld(q, "judge")) await checkSoloConflict(p, q)
+    return
+  }
   let prepared: Refresh | undefined
   let intact = () => true
   const protectedReview = () => !prepared || (intact() && !!currentGroup(prepared, true) &&
