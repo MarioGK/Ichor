@@ -82,6 +82,23 @@ try {
     assert(!flashMediaCompatible({ ...task, why }, q), why)
     assert.equal(route({ why }).model, m.neon, why)
   }
+  // Q106 had no attachments. Its failing proof contained the POS transaction
+  // key and a quoted wait message. In Portuguese a stand-alone print can be a screenshot.
+  const configured = { ...p, partyOrder: "configured" as const }
+  const repair = { role: "repair" as const, title: "Repair failing proof", files: ["src/Bryta.Pos/JourneyMode.cs"],
+    brief: `- $ grep -F 'IsBusy("transfer-print-" + conditionalId.ToString("N"))' src/Bryta.Pos/JourneyMode.cs
+Old log:
+WaitFor(() => !Register()!.Session.Calls.IsBusy("transfer-print-" + conditionalId.ToString("N")), "the transfer receipt print call to finish");` }
+  const resumed = dispatchTask(configured, repair, q)
+  console.log("Receipt call in comparison log", resumed)
+  assert("model" in resumed && resumed.model === saved, JSON.stringify(resumed))
+  for (const brief of ["Use print(value) for the log.", "Check receipt-print-job.", "Fix the print function.", "Corrija transfer-print- no caixa."])
+    assert(flashMediaCompatible({ ...repair, brief }, q), brief)
+  for (const why of ["Confira o print.", "Analisar prints da tela", "Inspect the receipt image", "Veja o print do transfer-print-job.", "Check print.png", "Ver o print (anexo)."]) {
+    assert(!flashMediaCompatible({ ...repair, why }, q), why)
+    assert("wait" in dispatchTask(configured, { ...repair, why }, q), why)
+  }
+  assert(!flashMediaCompatible(repair, { ...q, media: ["photo"] }))
   const attached = { ...q, media: ["photo"] }
   assert(!flashMediaCompatible(task, attached))
   assert.equal(route({}, attached).model, m.neon)

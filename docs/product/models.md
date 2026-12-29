@@ -46,6 +46,8 @@ As the global owner, open the project’s **Settings → Models → Party**. Cho
 - **Auto** is the default, including for projects with no saved mode. Ichor considers the task, eligible Teach cards and workspace choices. A focused C# request in Portuguese such as “Corrija a formatação em Relatorio.cs” can qualify for Flash. The language and `.cs` extension alone do not require a switch to Neon. Scope, sensitive paths and media still matter.
 - **Configured order** uses the exact saved Party account, model and thinking effort unless the quest overrides them. Teach cards and automatic task matching cannot redirect the worker. DeepSeek V4.1 Flash can take compatible text work even outside Auto’s routine category.
 
+A [receipt printing command](../../deploy/tests/party-order-csharp.ts) in a compiler or test log is text. In either mode, a worker can repair a call such as `transfer-print-` without asking you to remove an attachment. An actual screenshot, a request to inspect a print in Portuguese or another media requirement still needs a compatible model.
+
 ### Check a selection or recover a wait
 
 Read the task’s [dispatch explanation](../../src/engine/part.ts) alongside the recorded model. Check the quest choice first, then the project mode and account. A stand-in’s reason identifies the limit or overload behind the switch. The saved primary stays in place.

@@ -14,6 +14,10 @@ const fold = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "")
 // In Portuguese, gravação also means a database write. Match just the
 // unambiguous save phrase so a separate request to inspect media still wins.
 const dataWritePt = /\b(?:dispensar a gravacao(?=[.,;:!?\n]|$)|versao antes da gravacao(?=[.,;:!?\n]|$)|gravacao (?:n[oa]|d[oa]s?) (?:banco de dados|registros?|dados|alteracoes|tabelas?))\b/gi
+// “Print” can mean a screenshot in Portuguese. A code identifier, function
+// call or print operation in a proof log needs no image. Ignore only that
+// token, so a second request to inspect an actual screenshot still wins.
+const printOperation = /(?<=[a-z0-9_]-)print(?=-)|\bprint(?=\(|\s+(?:call|function)\b)/gi
 const mediaPt = /\b(?:imagem|imagens|capturas? (?:de |da )?(?:tela|ecra)|prints?|fotos?|fotografias?|audios?|gravac(?:ao|oes)|videos?|filmes?|binari[oa]s?|visuais|visualmente|midias?|nao[- ]textua(?:l|is)|ouvir|ouca|escut(?:e|ar))\b/i
 const broadPt = /\b(?:tod[oa]s? (?:[oa]s? )?(?:codigo|arquivos?|ficheiros?|modulos?|componentes?|pacotes?|repositorios?|projetos?|sistemas?|classes?|pastas?|soluc(?:ao|oes)|base de codigo)|(?:codigo|repositorio|projeto|sistema|solucao|base de codigo) (?:inteir[oa]|complet[oa])|base de codigo|em massa|sem limites?|tudo)\b/i
 const difficultPt = /\b(?:complex[oa]s?|dific(?:il|eis)|arquitetura|redesenh\w*|reescrev\w*|reescrita|concorr\w*|condic(?:ao|oes) de corrida|persistencia|migr\w*|seguranca|sensiv(?:el|eis)|controle de acesso|banco de dados|autentic\w*|autoriz\w*|permiss(?:ao|oes)|segredos?|senhas?|chaves?|credencia(?:l|is)|cobrancas?|faturamento|pagamentos?|implantac(?:ao|oes)|producao|conflitos? de mesclagem|layout responsivo|navegacao (?:por|com o) teclado)\b/i
@@ -32,7 +36,7 @@ export function flashMediaCompatible(t: Partial<Task>, q: Partial<Quest>): boole
   if (q.media?.length || t.files?.some(path => /\.(?:png|jpe?g|webp|gif|pdf|wav|mp[34]|webm|mov|m4a|ogg)$/i.test(path))) return false
   const scope = [t.title, t.brief, t.done_means].filter(Boolean).join("\n") || [q.title, q.goal].join("\n")
   const work = fold([scope, t.why].join("\n")).replace(angelProof, "").replace(dataWritePt, "")
-  return !media.test(work) && !mediaPt.test(work)
+  return !media.test(work) && !mediaPt.test(work.replace(printOperation, ""))
 }
 
 export function textWork(t: Partial<Task>, q: Partial<Quest>): boolean {
