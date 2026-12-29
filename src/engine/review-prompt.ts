@@ -30,12 +30,12 @@ export async function reviewProofs(p: Project, q: Kept, flash: boolean): Promise
   return all.join("\n") || undefined
 }
 
-export function reviewPrompt(p: Project, q: Kept, x: { model: string; files: string; proofs?: string; scope?: string; quick?: boolean }): string {
+export function reviewPrompt(p: Project, q: Kept, x: { model: string; files: string; proofs?: string; scope?: string; quick?: boolean; seraph?: boolean }): string {
   if (q.small) return prompts.look(p, q, { model: x.model, files: x.files, proofs: x.proofs, scope: x.scope })
   const flash = isFlash(x.model)
   return prompts.judge(p, q, {
     ...x, godNote: q.godNote?.step === "judge" ? q.godNote.text : undefined,
-    multiRepo: multiRepoJudgeContext(p, q, tasksOf(q)), tasks: flash ? [] : tasksOf(q),
+    multiRepo: multiRepoJudgeContext(p, q, tasksOf(q), x.seraph), tasks: flash ? [] : tasksOf(q),
     ...(!flash && { known: known(p, q, { noLeaderNotes: true }), knows: knows(q) }),
     siblings: campaignSiblings(q), with: q.tested?.ref ? q.tested.with.filter(n => n !== q.n) : undefined,
     passed: q.passed, early: !!q.clash, cars: riding(q).map(car), righted: q.testsRighted,

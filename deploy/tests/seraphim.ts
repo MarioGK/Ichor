@@ -18,7 +18,7 @@ try {
   const { get, save } = await import("../../src/store.ts")
   await import("../../src/quests.ts")
   const { areaOf, readNumstat, risks } = await import("../../src/review-risk.ts")
-  const { answersCheck, checkEvidence, leadText, openInVerdict, plan, readCheck, seraphText, verdictText, CHECKS_MOST } = await import("../../src/engine/seraph-plan.ts")
+  const { answersCheck, checkEvidence, leadText, openInVerdict, verdictNeedsCorrection, plan, readCheck, seraphText, verdictText, CHECKS_MOST } = await import("../../src/engine/seraph-plan.ts")
   const { blockerWaits, lateBlocker, leadStep, liveReview, reviewCounts, reviewKey, seenIn, stepReview, stopReview } = await import("../../src/engine/seraphim.ts")
   const { angelPlace } = await import("../../src/engine/angel-place.ts")
   const { running, reserve } = await import("../../src/servers.ts")
@@ -67,6 +67,16 @@ try {
     assert.ok(risks([f("src/store.ts", 100_000)]).worth[0]!.weight <= 2_000, "One huge file pushed all others aside")
   })
 
+  await check("guides are distinct from app routes and deployment scripts carry release risk", () => {
+    for (const path of ["app/docs/page.tsx", "pages/docs/[slug].tsx", "src/web/docs/Guide.tsx"]) assert.equal(areaOf(path), "page", path)
+    assert.equal(areaOf("docs/a.html"), undefined)
+    for (const path of ["deploy/ship.ts", "deploy/starts.ts", "deploy/ichor.ts", "scripts/starts.sh"]) {
+      assert.equal(areaOf(path), "release", path)
+      assert.equal(risks([f(path, 10)]).worth[0]?.area, "release")
+    }
+    for (const path of ["deploy/tests/ship.ts", "deploy/tests/starts.ts", "scripts/starts.test.ts", "deploy/trials/starts.ts"]) assert.equal(areaOf(path), "tests", path)
+  })
+
   const c = (over: Partial<Check> = {}): Check => ({ id: "S1", kind: "risk", what: "saved data", wishes: [], areas: ["data"], files: ["src/store.ts"], weight: 50, state: "waiting", tries: 0, ...over })
   const answer = (over: object = {}) => readCheck({ passed: true, evidence: [], asked: [], findings: [], tried: [{ did: "bun save.ts twice", saw: "one row, as before" }], ...over })!
   await check("a pass needs a real attempt and every wish", () => {
@@ -75,6 +85,7 @@ try {
     const w = c({ wishes: [2, 3], areas: [] }), row = (of: number, saw = "The button is 48 px high") => ({ of, there: true, saw })
     assert.ok(answersCheck(w, answer({ asked: [row(2), row(3)] })))
     assert.ok(!answersCheck(w, answer({ asked: [row(2)] })) && !answersCheck(w, answer({ asked: [row(2), row(2), row(3)] })) && !answersCheck(w, answer({ asked: [row(2), row(3, "passed")] })))
+    assert.ok(!answersCheck(w, answer({ asked: [row(2), row(3, "The page was not tested.")] })))
     assert.equal(readCheck({ passed: "true" }), undefined)
     assert.equal(readCheck({ passed: true, evidence: [], asked: [{ saw: "x".repeat(70_000) }] }), undefined)
     assert.deepEqual(answer({ unsure: ["none", "", "Safari was not there"] }).unsure, ["Safari was not there"])
@@ -90,13 +101,23 @@ try {
     const whole = { passed: true, commit, asked, checks }
     assert.equal(openInVerdict(whole, r, ws), undefined)
     const bad: Record<string, object> = {
+      "a plausible prefix": { commit: commit.slice(0, 7) }, "a long prefix": { commit: commit.slice(0, -1) },
+      "no observation": { asked: [asked[0], { of: 2, there: true, saw: "The page was not tested." }] },
+      "explicitly missing": { asked: [asked[0], { of: 2, there: false, saw: "Missing on mobile" }] },
       "another commit": { commit: other }, "no commit": { commit: "" }, "a short guess": { commit: "aaa" }, "a wish left out": { asked: asked.slice(1) }, "a wish twice": { asked: [...asked, asked[0]] },
       "a wish unseen": { asked: [asked[0], { of: 2, there: true, saw: "not verified" }] }, "a check left out": { checks: checks.slice(1) }, "a check it does not trust": { checks: [{ ...checks[0], holds: false }, ...checks.slice(1)] },
       "a lost check waved through": { checks: [checks[0], { id: "S2", holds: true, saw: "" }, checks[2]] }, "an unsure check waved through": { checks: [checks[0], checks[1], { id: "S3", holds: true, saw: "ok" }] },
       "no checks at all": { checks: undefined }, "checks of another review": { checks: checks.map(x => ({ ...x, id: "X" + x.id })) },
     }
     for (const [why, over] of Object.entries(bad)) assert.ok(openInVerdict({ ...whole, ...over }, r, ws), `${why} passed`)
+    for (const answer of [undefined, { ...r.checks[0]!.answer!, passed: false }]) {
+      const incomplete = review([{ ...r.checks[0]!, answer }, ...r.checks.slice(1)])
+      assert.ok(openInVerdict(whole, incomplete, ws), "A failed check needs a fresh observation from the Angel")
+    }
     assert.equal(openInVerdict({ passed: false }, r, ws), undefined, "A blocker needs no complete list")
+    assert.equal(verdictNeedsCorrection({ ...whole, ...bad["explicitly missing"] }, r, ws), undefined, "The observed fault must go to repair")
+    assert.ok(verdictNeedsCorrection({ ...whole, ...bad["no observation"] }, r, ws), "A gap in evidence needs a correction")
+    assert.equal(openInVerdict({ ...whole, asked: [asked[0], { of: 2, there: false, live: true, saw: "The report requires a first real order" }] }, r, ws), undefined)
     const text = verdictText(r, ws)
     assert.ok(text.includes(commit) && text.includes("bun save.ts twice -> one row, as before") && text.includes("NOT CHECKED (The Seraph is gone.)") && text.includes("UNSURE, settle it yourself: Is the old row kept?"), text)
     const said = checkEvidence(r, whole)
@@ -180,6 +201,28 @@ try {
     const s = seenIn(q, q.review!)!
     assert.deepEqual(s.areas, ["data"])
     assert.deepEqual(s.seen.map(x => x.saw), [row.saw])
+  })
+
+  await check("an uncertain or failed lead, or a late lead check, cannot spare the next review", async () => {
+    const { narrowReview, reviewScope } = await import("../../src/engine/review-scope.ts")
+    const asked = [{ of: 1, there: true, saw: "Desktop shows the button." }]
+    for (const over of [{ unsure: ["The phone was not tested."] }, { passed: false }]) {
+      const part = { ...answer({ asked, ...over }), thread: "lead", started: base.judge!.started }
+      const q = set([c({ kind: "lead", state: "done", answer: answer({ asked }), run: run("a", 1) }),
+        c({ id: "S2", state: "done", answer: answer({ passed: false }), run: run("b", 1) })], {}, { part })
+      const seen = seenIn(q, q.review!)!
+      assert.deepEqual(seen.seen, [])
+      assert.deepEqual(seen.areas, [])
+      const next = { ...q, reviewed: seen, commit: other }
+      assert.ok(!narrowReview(next, wishes(1)))
+      assert.ok(!reviewScope(next, wishesOf(q))!.includes("Desktop shows the button."))
+    }
+    for (const over of [{ unsure: ["The phone was not tested."] }, { passed: false }]) {
+      const q = set([], {}, { part: { ...answer({ asked, ...over }), thread: "lead", started: base.judge!.started } })
+      assert.deepEqual(seenIn(q, q.review!)?.seen, [])
+    }
+    const q = set([c({ kind: "wish", wishes: [1], areas: [], state: "done", answer: answer({ asked: [{ ...asked[0], proof: ["P404"] }] }), run: run("a", 1) })])
+    assert.deepEqual(seenIn(q, q.review!)?.seen, [], "A missing proof ID became a standalone observation")
   })
 
   await check("a Seraph never takes the last place", async () => {

@@ -2,12 +2,20 @@ import { readGone, readMissingAsked, readRawFindings } from "./findings.ts"
 import type { Finding } from "../types.ts"
 import { clean, FINDINGS_MAX, list, texts } from "./kept.ts"
 
-/** "Could not verify the page" says what was not seen. With a result after it, it is an observation like any other. */
-const GAP = /^(?:i\s+)?(?:could not|couldn't|unable to|did not|didn't|not|was not|wasn't)\s+(?:be\s+)?(?:verify|verified|test|tested|checked|inspect|inspected|reviewed)\b(?!.*(?:[;:,\d]|\b(?:but|because|since|and|is|are|was|were|has|returns?|shows?|shown|fails?|failed|errors?|crash\w*|lost|loses|missing|broken)\b))/i
+/** Distinguish missing proof from a real failure described after it, such as "the page returned 500". */
+const GAP = /^(?:i\s+)?(?:(?:could not|couldn't|cannot|can't|unable to|did not|didn't|have not|haven't|had not|hadn't|not|was not|wasn't)\s+(?:(?:yet|be|been)\s+)*(?:verify|verified|test(?:ed)?|check(?:ed)?|inspect(?:ed)?|review(?:ed)?|confirm(?:ed)?)\b|(?:no (?:test )?evidence|pending (?:verification|testing|review)|unverified)\b)/i
+const PASSIVE_GAP = /\b(?:(?:was|were|is|are|has|have|had)(?: not|n't)(?: yet)?(?: (?:been|being))? (?:verified|tested|checked|inspected|reviewed|confirmed)|(?:still )?(?:needs?|requires?|pending) (?:verification|testing|review)|(?:remains?|is|are) (?:untested|unverified))\b/i
+const OBSERVED = /\b(?:returns?|returned|shows?|shown|showed|fails?|failed|errors?|crash\w*|lost|loses|missing|broken|expired|timed out)\b|[;:,]\s*.+\b(?:is|are|was|were|has|had|got|HTTP \d{3})\b/i
+
+function missingEvidence(value: string) {
+  const s = value.trim().replace(/[’]/g, "'").replace(/\s+/g, " ")
+  const gap = GAP.exec(s) ?? PASSIVE_GAP.exec(s)
+  return !!gap && !OBSERVED.test(s.slice(gap.index + gap[0].length))
+}
 
 // A saved screenshot is an attachment. The review still needs an observation.
 export function flashObservation(value: string): boolean {
-  if (GAP.test(value.trim().replace(/\s+/g, " "))) return false
+  if (missingEvidence(value)) return false
   // Ignore link labels too. A caption such as "phone after" describes the attachment.
   const remaining = value
     .replace(/^\s*\d+[.)]\s+/gm, " ")

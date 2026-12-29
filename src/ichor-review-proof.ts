@@ -6,6 +6,7 @@ import { isFlash } from "./model-sets.ts"
 import { read } from "./media.ts"
 import { readRunBody } from "./proof-evidence.ts"
 import { clean } from "./quest-text.ts"
+import { reviewCommits } from "./seraphim.ts"
 import { get } from "./store.ts"
 import type { Finding, Proof, Run } from "./types.ts"
 
@@ -18,7 +19,8 @@ export function candidate(q: Kept) {
       !sameGitObjectFormat(q.commit, t.commit, t.tree) ||
       !validIchorTypecheck(q.proofs, t.commit, t.tree) || (q.reviewCheckpoint && !matchesReviewGroup(q))) return
   const receipt = q.proofs!.find(p => p.id === ICHOR_TSC_ID)!.now!.key
-  return JSON.stringify([q.id, q.round, !!q.small, q.commit, t.commit, t.tree, t.ref, t.base, t.with, receipt, q.reviewTask, q.reviewCheckpoint?.local])
+  const commits = reviewCommits(q)
+  return JSON.stringify([q.id, q.round, !!q.small, q.commit, t.commit, t.tree, t.ref, t.base, t.with, receipt, q.reviewTask, q.reviewCheckpoint?.local, ...(commits ? [commits] : [])])
 }
 
 export function currentReview(q: Kept, expected: Run | undefined = q.judge) {

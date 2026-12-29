@@ -64,7 +64,7 @@ try {
       need(forbiddenSmall(files([...q190, path]), true)?.includes("Touches"), `In Ichor ${path} must leave the lane`)
     }
     eq(forbiddenSmall(files(["src/label.ts"])), undefined, "another project keeps its own src/ in the lane")
-    for (const [path, page] of [["src/web/a.css", true], ["app/Card.vue", true], ["src/a.tsx", true], ["src/a.ts", false], ["README.md", false], ["deploy/tests/page.tsx", false], ["src/card.test.tsx", false], ["docs/a.html", false]] as const) {
+    for (const [path, page] of [["src/web/a.css", true], ["app/Card.vue", true], ["src/a.tsx", true], ["src/a.ts", false], ["README.md", false], ["deploy/tests/page.tsx", false], ["src/card.test.tsx", false], ["docs/a.html", false], ["app/docs/page.tsx", true], ["pages/docs/[slug].tsx", true], ["src/web/docs/Guide.tsx", true], ["app/docs/Guide.test.tsx", false]] as const) {
       eq(changesPage(files([path])), page, `${path} ${page ? "shows" : "does not show"} on a page`)
     }
   }

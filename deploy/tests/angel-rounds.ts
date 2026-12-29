@@ -65,10 +65,15 @@ try {
   })
 
   await check("a statement that nothing was checked is no observation", () => {
-    for (const gap of ["Could not verify the save on mobile.", "Not tested in Safari", "Unable to verify the page", "I did not test the reload"])
+    for (const gap of ["Could not verify the save on mobile.", "Not tested in Safari", "Unable to verify the page", "I did not test the reload",
+      "The page was not tested.", "The reload was not verified.", "I haven't verified the page.", "I have not checked the phone layout.",
+      "This was not tested on mobile.", "No evidence was collected.", "Pending verification.", "The screen hasn’t been checked.",
+      "The page was not tested at 390px.", "No evidence was collected for P2.", "I didn't check the phone layout.",
+      "The screen remains unverified.", "The upload still needs testing."])
       assert.equal(flashObservation(gap), false, gap)
     for (const fact of ["Could not check out: the button returns 500", "Could not verify the email, the page returns 500",
-      "Cannot save on mobile", "Not tested rows are shown in grey", "Users could not verify a code because it expired"])
+      "Cannot save on mobile", "Not tested rows are shown in grey", "Users could not verify a code because it expired",
+      "The page was not tested on iOS, but the Android button returns 500.", "The button has not been disabled.", "The page was not tested: Chrome crashed on startup."])
       assert.ok(flashObservation(fact), fact)
   })
 
@@ -140,6 +145,10 @@ try {
     const reused = { ...next, proofs: [{ ...fresh, what: { run: "bun deploy/tests/other.ts" } }] }
     assert.ok(!reviewScope(reused, wishes)!.includes("[P1]"), "P1 changed meaning")
     assert.ok(!reviewScope({ ...next, proofs: [fresh, fresh] }, wishes)!.includes("[P1]"))
+    const partial = { ...next, reviewed: { ...kept, seen: kept.seen.map(s => ({ ...s, proofs: ["P1", "P2"], checks: [...(s.checks ?? []), "missing"] })) } }
+    assert.ok(!reviewScope(partial, wishes)!.includes("The Save button is 48 px high"), "A missing previously verified check was waived")
+    const swapped = { ...next, reviewed: { ...kept, seen: kept.seen.map(s => ({ ...s, checks: ["changed"] })) } }
+    assert.ok(!reviewScope(swapped, wishes)!.includes("The Save button is 48 px high"))
     const text = reviewScope(next, wishes)!
     assert.ok(text.includes(`git diff ${first}..${second}`), text)
     assert.ok(text.includes("Wish 2: The Save button is 48 px high [P1]") && !text.includes("P9"), text)

@@ -9,20 +9,20 @@ import { isFlash } from "../model-sets.ts"
 import { limitHit } from "../models.ts"
 import * as prompts from "../prompts.ts"
 import { isMultiRepoQuest, questTouchedRepos } from "../repos.ts"
-import { areaOf, type Changed, readNumstat } from "../review-risk.ts"
-import { type Check, type CheckAnswer, type Review, reviewOf } from "../seraphim.ts"
+import { areaOf, readNumstat } from "../review-risk.ts"
+import { type Check, type CheckAnswer, type Review, reviewCommits, reviewOf } from "../seraphim.ts"
 import { all, get, save } from "../store.ts"
 import * as t3 from "../t3.ts"
 import type { Project, Quest, Run } from "../types.ts"
 import { applyFindings, readMissingAsked, readRawFindings } from "./findings.ts"
 import { flashAnswered, flashFindings } from "./flash-verdict.ts"
-import { type Kept, branchOf, clean, fresh, hash, message, tasksOf } from "./kept.ts"
+import { type Kept, branchOf, clean, fresh, message, tasksOf } from "./kept.ts"
 import { FETCH_COMMIT } from "./part-join.ts"
 import { repoStateOf } from "./quest-repos.ts"
 import { withThread } from "./record.ts"
 import { addLate, sendBack } from "./review-back.ts"
 import { reviewBase, reviewPrompt, reviewProofs } from "./review-prompt.ts"
-import { reviewed, reviewScope, type Reviewed } from "./review-scope.ts"
+import { reviewed, reviewScope, verifiedObservations, type Reviewed } from "./review-scope.ts"
 import { answersCheck, CHECKS_MOST, leadText, nextText, plan, readCheck, seraphText, verdictText } from "./seraph-plan.ts"
 import { agent, halt, over, patientAnswer, runSince, tellRun } from "./threads.ts"
 
@@ -37,7 +37,7 @@ export const seraphLimit = { most: CHECKS_MOST, againMs: 5_000 }
 export function reviewKey(p: Project, q: Kept): string | undefined {
   if (!q.commit) return
   if (needsIchorTypecheck(p)) return candidate(q)
-  return JSON.stringify([q.id, q.round, q.commit, q.reviewTask, q.repos && Object.entries(q.repos).map(([id, r]) => [id, r.commit]).sort()])
+  return JSON.stringify([q.id, q.round, q.commit, q.reviewTask, reviewCommits(q)])
 }
 
 /** The review of exactly this version, with at least one check beside the Angel. */
@@ -51,50 +51,50 @@ export function reviewCounts(p: Project, q: Kept, r: Review): boolean {
   if (p.archived || r.over || r.reviewTask !== q.reviewTask) return false
   if (q.state === "judging") return r.key === reviewKey(p, q)
   return q.state === "working" && q.round === r.round + 1 && q.reviewed?.commit === r.commit
+    && JSON.stringify(reviewCommits(q)) === JSON.stringify(r.commits)
 }
 
 // --- The plan ---
 
 /** What changed since the base, and since the last review when that is still part of the branch. */
-async function measure(p: Project, q: Kept): Promise<{ full: Changed[]; since?: Changed[] }> {
+async function measure(p: Project, q: Kept) {
   const multi = isMultiRepoQuest(p, tasksOf(q), q)
   const repos = multi ? questTouchedRepos(p, tasksOf(q), q) : [undefined]
-  const got = await Promise.all(repos.map(async r => {
+  const results = await Promise.allSettled(repos.map(async r => {
     const COMMIT = r ? repoStateOf(q, r).commit : q.commit
     if (!COMMIT) return
     const LAST = !multi && q.reviewed && q.reviewed.commit !== q.commit ? q.reviewed.commit : ""
     const g = await git(p, `${FETCH_COMMIT}
 base=$(git merge-base "origin/$MAIN" "$COMMIT") || exit 3
 printf '@full\\0'
-git diff --numstat -z --no-renames "$base" "$COMMIT"
+git diff --numstat -z --no-renames "$base" "$COMMIT" || exit 4
 if [ -n "$LAST" ] && git merge-base --is-ancestor "$LAST" "$COMMIT" 2>/dev/null; then
   printf '@since\\0'
-  git diff --numstat -z --no-renames "$LAST" "$COMMIT"
+  git diff --numstat -z --no-renames "$LAST" "$COMMIT" || exit 5
 fi
 printf '@end'`, { COMMIT, LAST }, false, r)
-    if (!g.ready || !g.ok) return
-    const [full = "", since] = (g.out.split("@full\0")[1] ?? "").split("@end")[0]!.split("@since\0")
+    const marker = "@full\0", start = g.out.indexOf(marker)
+    if (!g.ready || !g.ok || start < 0 || !g.out.endsWith("\0@end")) return
+    const [full = "", since] = g.out.slice(start + marker.length, -4).split(/(?:^|(?<=\0))@since\0/)
     return { full: readNumstat(full, r?.id), since: since === undefined ? undefined : readNumstat(since, r?.id) }
   }))
-  return { full: got.flatMap(g => g?.full ?? []), since: !multi ? got[0]?.since : undefined }
+  const got = results.map(result => result.status === "fulfilled" ? result.value : undefined)
+  const missing = got.flatMap((g, i) => g ? [] : [repos[i]?.id ?? "the primary repository"])
+  return { full: got.flatMap(g => g?.full ?? []), since: !multi ? got[0]?.since : undefined, missing }
 }
 
 /** Makes the plan of this review once and keeps it, also when the Angel is replaced. A short look and a look at a join have none. */
 export async function openReview(p: Project, q: Kept): Promise<{ lead?: string }> {
   const key = reviewKey(p, q), had = liveReview(p, q)
-  if (had) return { lead: leadText(had, []) }
+  if (had) return { lead: leadText(had, had.notes ?? []) }
   stopReview(q)
   if (!key || q.small || q.passed || q.voiceLaunch || q.turn?.with?.length || seraphLimit.most < 1) return {}
   refused.delete(q.id)
-  const { full, since } = await measure(p, q).catch(e => {
-    // Unknown is not harmless, and it is said to the Angel.
-    console.warn(`Quest ${q.n}: the change could not be measured:`, message(e))
-    return { full: [] as Changed[], since: undefined }
-  })
+  const { full, since, missing } = await measure(p, q)
   const now = fresh(q)
   if (!now || now.state !== "judging" || now.judge || reviewKey(p, now) !== key) return {}
   const multi = isMultiRepoQuest(p, tasksOf(now), now), wishes = prompts.wishesOf(now), last = since && now.reviewed
-  const known = new Set(last ? wishes.filter(w => last.seen.some(s => s.wish === hash(w.text))).map(w => w.n) : [])
+  const known = new Set<number>(last ? verifiedObservations(now, wishes).keys() : [])
   const done = new Set(last?.areas), fresh_ = new Set(since?.map(f => f.path))
   const made = plan({
     wishes, known, changed: since ?? full, most: seraphLimit.most,
@@ -103,13 +103,19 @@ export async function openReview(p: Project, q: Kept): Promise<{ lead?: string }
     repos: multi ? questTouchedRepos(p, tasksOf(now), now).sort((a, b) => Number(!!b.primary) - Number(!!a.primary)).map(r => r.id) : [],
   })
   const before = reviewOf(now)
+  const notes = [...made.notes]
+  if (missing.length) {
+    const note = `files that Ichor could not measure in ${missing.join(", ")}`
+    notes.push(note)
+    console.warn(`Quest ${q.n}: ${note}`)
+  }
   save("quest", { ...now, review: {
     key, commit: now.commit!, round: now.round, ...(now.reviewTask !== undefined && { reviewTask: now.reviewTask }), mine: made.mine,
+    commits: reviewCommits(now), notes,
     // Never a number that an older review used: its thread would be found again with its old answer.
     first: Math.max(((now.starts ?? 0) + 1) * 100, (before?.first ?? 0) + 100),
     started: Date.now(), files: made.files, lines: made.lines, checks: made.checks,
   } } as Kept)
-  const notes = full.length ? made.notes : [...made.notes, "files that Ichor could not measure"]
   return { lead: leadText(made, notes) }
 }
 
@@ -145,13 +151,21 @@ export const blockerWaits = (p: Project, q: Kept) => { const r = liveReview(p, q
 /** The repairs are done, but a blocker that came in last has no task yet. */
 export const lateBlocker = (p: Project, q: Kept) => { const r = reviewOf(q); return !!r && reviewCounts(p, q, r) && blocked(r) }
 
+function references(raw: unknown): string[] {
+  if (raw == null) return []
+  return Array.isArray(raw) && raw.every(id => typeof id === "string") ? raw : [""]
+}
+
 /** What was seen in this review, for the Angel that looks at the next version. */
 export function seenIn(q: Kept, r: Review): Reviewed | undefined {
-  const wishes = prompts.wishesOf(q), good = r.checks.filter(c => c.state === "done" && c.answer && !c.answer.unsure.length && !c.repo && !musts(c).length)
-  const rows = [r.part, ...good.map(c => c.answer!)].flatMap(a => a?.asked ?? []) as { of?: unknown; there?: unknown; saw?: unknown; proof?: unknown }[]
+  const wishes = prompts.wishesOf(q)
+  const good = r.checks.filter(c => c.kind !== "lead" && !c.repo && c.state === "done" && c.answer?.passed === true &&
+    !c.answer.unsure.length && answersCheck(c, c.answer) && !musts(c).length)
+  const lead = r.part?.passed === true && !r.part.unsure.length ? r.part.asked : []
+  const rows = [...lead, ...good.flatMap(c => c.answer!.asked)] as { of?: unknown; there?: unknown; saw?: unknown; proof?: unknown; proofs?: unknown }[]
   const asked = rows.filter(x => x?.there === true && typeof x.of === "number").map(x => ({
     of: x.of as number, what: "", there: true, saw: clean(x.saw, 1_000),
-    proofs: Array.isArray(x.proof) ? x.proof.filter((id): id is string => typeof id === "string" && !!q.proofs?.some(pr => pr.id === id)) : [],
+    proofs: references(x.proof ?? x.proofs),
   }))
   const now = reviewed({ ...q, commit: r.commit, round: r.round }, wishes, asked)
   if (!now) return
@@ -180,8 +194,8 @@ async function begin(p: Project, q: Kept, r: Review, c: Check) {
       const flash = isFlash(model), proofs = await reviewProofs(p, q, flash)
       // Kept before it is sent: after a crash the same branch finds the thread again.
       putCheck(q.id, key, c.id, x => ({ launch: (x.launch ?? 0) + 1 }))
-      const scope = [seraphText(c, r.commit), reviewScope(q, prompts.wishesOf(q), isMultiRepoQuest(p, tasksOf(q), q))].filter(Boolean).join("\n")
-      return { branch: `${branchOf(q)}${flash ? FLASH_BRANCH : "-judge-"}${r.first + Number(c.id.slice(1)) * 10 + c.tries}`, message: files => reviewPrompt(p, q, { model, files, proofs, scope }) }
+      const scope = [seraphText(c, r.commit, r.commits), reviewScope(q, prompts.wishesOf(q), isMultiRepoQuest(p, tasksOf(q), q))].filter(Boolean).join("\n")
+      return { branch: `${branchOf(q)}${flash ? FLASH_BRANCH : "-judge-"}${r.first + Number(c.id.slice(1)) * 10 + c.tries}`, message: files => reviewPrompt(p, q, { model, files, proofs, scope, seraph: true }) }
     },
   })
   // No room says nothing about an earlier start.
@@ -199,7 +213,7 @@ async function goOn(p: Project, id: string, key: string, run: Run) {
   const current = () => { const now = fresh(q), live = now && reviewOf(now); return !!now && !!live && live.key === key && !live.verdict && reviewCounts(p, now, live) && live.checks.find(x => x.id === c.id)?.state === "waiting" }
   starting.add(name)
   try {
-    await tellRun({ ...run, ended: undefined, asked: undefined }, () => nextText(c, r.commit), next => {
+    await tellRun({ ...run, ended: undefined, asked: undefined }, () => nextText(c, r.commit, r.commits), next => {
       if (!current() || !putCheck(id, key, c.id, { state: "busy", run: next })) void halt(next)
     }, { guard: current })
   } catch (e) {

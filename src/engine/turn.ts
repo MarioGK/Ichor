@@ -7,7 +7,7 @@ import { openBlockers } from "../angel-blockers.ts"
 import { isFlash } from "../model-sets.ts"
 import { flashAnswered } from "./flash-verdict.ts"
 import { liveReview, verdictOf } from "./seraphim.ts"
-import { openInVerdict, VERDICT_AGAIN } from "./seraph-plan.ts"
+import { verdictNeedsCorrection, VERDICT_AGAIN } from "./seraph-plan.ts"
 import * as prompts from "../prompts.ts"
 import { hasUnreadAsk, hear } from "../ask.ts"
 import { createAskRunner, type AttendTarget } from "../ask-run.ts"
@@ -108,7 +108,7 @@ export function attendLook(r: KeptRun, target: AttendTarget): Promise<Seen> {
         const q = quest(), p = q && get("project", q.project), r = q && p ? liveReview(p, q) : undefined
         // Its own part only. Earlier blockers and the rest belong to the verdict.
         if (r && r.verdict?.thread !== run.thread) return flash ? flashAnswered(a, false) : typeof a.passed === "boolean"
-        if (q && r && openInVerdict(a, r, prompts.wishesOf(q))) return false
+        if (q && r && verdictNeedsCorrection(a, r, prompts.wishesOf(q))) return false
       }
       if (flash) return flashAnswered(a, !!quest()?.small, openBlockers(quest() ?? {}))
       if (target.who === "leader") return "tasks" in a || "waits" in a || !!hasSplit(a)

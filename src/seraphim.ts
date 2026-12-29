@@ -21,6 +21,8 @@ export type Check = {
   areas: string[]
   files: string[]
   repo?: string
+  /** The individual repositories of a folded check. repo remains the first. */
+  repos?: string[]
   /** How much there is to look at. The heaviest begins first. */
   weight: number
   state: "waiting" | "busy" | "done" | "lost"
@@ -40,6 +42,9 @@ export type Review = {
   /** Exactly what is reviewed. For anything else every answer is worthless. */
   key: string
   commit: string
+  /** Exact repository versions, including unavailable commits. Never substitute the primary. */
+  commits?: Record<string, string | null>
+  notes?: string[]
   round: number
   reviewTask?: number
   /** The wishes that the Angel of the quest looks at itself. */
@@ -58,6 +63,11 @@ export type Review = {
 }
 
 export const reviewOf = (q: Quest): Review | undefined => (q as Quest & { review?: Review }).review
+/** Stable under changes in object insertion order, including after a restart. */
+export function reviewCommits(q: Pick<Quest, "repos">): Review["commits"] {
+  const ids = Object.keys(q.repos ?? {}).sort()
+  if (ids.length) return Object.fromEntries(ids.map(id => [id, q.repos![id]?.commit ?? null]))
+}
 export const seraphRuns = (q: Quest): Run[] => {
   // One Seraph can do several checks in the same thread. It is one agent, as it was last seen.
   const last = new Map<string, Run>()

@@ -19,8 +19,10 @@ export function reviewed(q: Kept, wishes: Wishes, asked: Quest["asked"]): Review
     const rows = asked?.filter(a => a.of === w.n) ?? []
     const saw = clean(rows[0]?.saw, 400)
     if (rows.length !== 1 || !rows[0]!.there || !flashObservation(saw)) continue
-    const proofs = rows[0]!.proofs ?? []
-    seen.push({ wish: hash(w.text), saw, proofs, checks: proofs.flatMap(id => checked.get(id) ?? []) })
+    const cited = rows[0]!.proofs ?? []
+    const proofs = [...new Set(cited.filter(id => checked.has(id)))]
+    if (cited.length && (!proofs.length || cited.some(id => !checked.has(id) && q.proofs?.some(p => p.id === id)))) continue
+    seen.push({ wish: hash(w.text), saw, proofs, checks: proofs.map(id => checked.get(id)!) })
     if (seen.length === SEEN_MAX) break
   }
   return { commit: q.commit, round: q.round, seen }
@@ -30,27 +32,35 @@ export function reviewed(q: Kept, wishes: Wishes, asked: Quest["asked"]): Review
 export function narrowReview(q: Kept, wishes: Wishes, multiRepo = false): boolean {
   const last = q.reviewed
   if (!last || multiRepo || !q.commit || last.commit === q.commit || !COMMIT.test(last.commit) || !COMMIT.test(q.commit)) return false
-  const passing = verifiedChecks(q)
+  const known = verifiedObservations(q, wishes)
   const blocked = new Set(q.findings?.filter(f => f.open && f.weight === "must").flatMap(f => f.wishes ?? []))
-  return !!wishes.length && wishes.every(w => blocked.has(w.n) || last.seen.some(s =>
-    s.wish === hash(w.text) && (!s.proofs.length || currentIds(s, passing).length > 0)))
+  return !!wishes.length && wishes.every(w => blocked.has(w.n) || known.has(w.n))
 }
 
-function currentIds(seen: Reviewed["seen"][number], passing: Map<string, string>) {
-  return seen.proofs.filter(id => passing.has(id) && seen.checks?.includes(passing.get(id)!))
+/** Planning, scope and timing all use the same evidence. A single surviving ID cannot stand for several checks. */
+export function verifiedObservations(q: Kept, wishes: Wishes) {
+  const known = new Map<number, Reviewed["seen"][number]>()
+  if (!q.reviewed || !COMMIT.test(q.reviewed.commit)) return known
+  const passing = verifiedChecks(q)
+  for (const w of wishes) {
+    const key = hash(w.text)
+    const s = q.reviewed.seen.find(x => x.wish === key && flashObservation(x.saw) &&
+      x.proofs.every((id, i) => passing.has(id) && x.checks?.[i] === passing.get(id)))
+    if (s) known.set(w.n, s)
+  }
+  return known
 }
 
 /** Points the next Angel at what changed since. With several repositories one commit says too little, so all is reviewed. */
 export function reviewScope(q: Kept, wishes: Wishes, multiRepo = false): string | undefined {
   const last = q.reviewed
   if (!last || multiRepo || !COMMIT.test(last.commit) || !q.commit || !COMMIT.test(q.commit)) return
-  const passing = verifiedChecks(q)
+  const observed = verifiedObservations(q, wishes)
   const known: string[] = [], full: number[] = []
   for (const w of wishes) {
-    const s = last.seen.find(x => x.wish === hash(w.text))
+    const s = observed.get(w.n)
     if (!s) { full.push(w.n); continue }
-    const ids = currentIds(s, passing)
-    if (s.proofs.length && !ids.length) { full.push(w.n); continue }
+    const ids = s.proofs
     known.push(`- Wish ${w.n}: ${s.saw}${ids.length ? ` [${ids.join(", ")}]` : ""}`)
   }
   return [

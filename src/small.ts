@@ -367,7 +367,7 @@ export function ichorPathReason(rawPath: string): string | undefined {
 }
 
 const VISIBLE = /\.(?:css|scss|sass|less|styl|[jt]sx|vue|svelte|astro|html?|svg)$/i
-const NOT_SHOWN = /(?:^|\/)(?:tests?|__tests__|specs?|e2e|fixtures?|trials?|docs?)\/|\.(?:test|spec|stories)\.[^/]+$/i
+const NOT_SHOWN = /(?:^|\/)(?:tests?|__tests__|specs?|e2e|fixtures?|trials?)\/|^docs?\/|\.(?:test|spec|stories)\.[^/]+$/i
 
 /** True when a changed file draws a page. Tests and guides draw nothing. */
 export const changesPage = (files: readonly ChangedFile[]): boolean =>

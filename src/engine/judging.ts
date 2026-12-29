@@ -41,7 +41,7 @@ import { narrowReview, reviewed, reviewScope } from "./review-scope.ts"
 import { sendBack } from "./review-back.ts"
 import { askVerdict, blockerWaits, checkFindings, leadStep, liveReview, openReview, partDone, seenIn, verdictOf } from "./seraphim.ts"
 import { reviewOf } from "../seraphim.ts"
-import { checkEvidence, openInVerdict } from "./seraph-plan.ts"
+import { checkEvidence, verdictNeedsCorrection } from "./seraph-plan.ts"
 import { reviewBase, reviewPrompt, reviewProofs } from "./review-prompt.ts"
 import { scrubEngineText } from "../engine-text.ts"
 import { hide } from "../secret.ts"
@@ -452,7 +452,7 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     // A blocker is repaired at once. Anything else is only its part.
     if (a.passed && own && !own.some(f => f.weight === "must")) return void partDone(p, now, r, a)
   }
-  const open = final && openInVerdict(a, final, prompts.wishesOf(now))
+  const open = final && verdictNeedsCorrection(a, final, prompts.wishesOf(now))
   if (open) return unusable(now, "judge", r, l, `The Angel gave no complete verdict: ${open}`)
   const gone = readGone(a.gone)
   let rawFindings = flash ? flashFindings(a) : [...readRawFindings(a), ...readMissingAsked(a.asked)]

@@ -13,7 +13,7 @@ export const AREAS: readonly Area[] = [
     how: "Try zero, the limit, one above it and a repeated request. Nothing may be paid twice or without a limit." },
   { area: "faults", name: "faults and timing", times: 3, path: /(?:^|[/_.-])(?:engine|workers?|queues?|jobs?|schedul\w*|sync|retry|servers?|socket|stream|fetch|git|lock|tick|turn|land)(?=[/_.-]|$)/i,
     how: "Inject faults: a lost reply, a timeout, a restart in the middle, the same event twice and two at once. It must recover once and without a false success." },
-  { area: "release", name: "build and release", times: 4, path: /(?:^|\/)(?:Dockerfile|docker-compose[^/]*|package\.json|[^/]*\.lockb?|[^/]*-lock\.\w+|tsconfig[^/]*|Makefile|Caddyfile)$|(?:^|\/)(?:\.github|infra|terraform|k8s)\/|\.(?:tf|ya?ml|toml)$/i,
+  { area: "release", name: "build and release", times: 4, path: /(?:^|\/)(?:Dockerfile|docker-compose[^/]*|package\.json|[^/]*\.lockb?|[^/]*-lock\.\w+|tsconfig[^/]*|Makefile|Caddyfile)$|(?:^|\/)(?:\.github|infra|terraform|k8s)\/|(?:^|\/)(?:scripts|deploy)\/(?:ship|deploy|release|start[s]?|ichor|build|verify)\.(?:[cm]?[jt]s|sh|bash|ps1|py)$|\.(?:tf|ya?ml|toml)$/i,
     how: "Check that a clean start, an update of what runs now and the way back still work with this configuration." },
   { area: "page", name: "the page", times: 1.5, path: /\.(?:tsx|jsx|css|scss|html|vue|svelte)$/i,
     how: "Open the changed place at 360 and 390 px with touch and at 1440 px. Measure overflow and tap targets, and try long text, nothing and very much." },
@@ -26,15 +26,16 @@ export const howTo = (areas: readonly string[]) => AREAS.filter(a => areas.inclu
 
 /** From here on an area gets a look of its own. About eight changed lines where access or saved data is at stake, forty elsewhere. */
 export const WORTH = 40
-const DOCS = /\.(?:md|mdx|txt|rst|adoc)$|(?:^|\/)docs\//i
+const DOCS = /\.(?:md|mdx|txt|rst|adoc)$|^docs?\//i
 const MADE = /(?:^|\/)(?:dist|build|vendor|node_modules|generated)\/|\.(?:min\.\w+|generated\.\w+|snap|map|lockb?)$/i
 
 /** The most dangerous area of a file. A test about access is still a test: the file that it tests counts for access. */
 export function areaOf(path: string): string | undefined {
   const at = (area: string) => AREAS.find(a => a.area === area)!
   if (DOCS.test(path) || (MADE.test(path) && !at("release").path.test(path))) return
+  if (at("tests").path.test(path)) return "tests"
   if (at("release").path.test(path)) return "release"
-  return at("tests").path.test(path) ? "tests" : AREAS.find(a => a.path.test(path))?.area
+  return AREAS.find(a => a.path.test(path))?.area
 }
 
 /** Each file counts once, for the most dangerous area that it belongs to. What is worth no look of its own is named to the Angel. */
@@ -56,7 +57,7 @@ export function risks(changed: readonly Changed[]): { worth: Risk[]; rest: Risk[
 /** `git diff --numstat -z`. A binary file has no lines and still counts. */
 export function readNumstat(raw: string, repo?: string): Changed[] {
   return raw.split("\0").flatMap(row => {
-    const m = /^\s*(\d+|-)\t(\d+|-)\t([^\n]+)$/.exec(row)
+    const m = /^\s*(\d+|-)\t(\d+|-)\t([\s\S]+)$/.exec(row)
     if (!m) return []
     const lines = m[1] === "-" ? 20 : Number(m[1]) + Number(m[2])
     return [{ path: m[3]!, lines, ...(repo && { repo }) }]

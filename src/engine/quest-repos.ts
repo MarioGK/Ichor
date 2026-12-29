@@ -178,7 +178,7 @@ printf '@onto %s\\n@head %s\\n' "$onto" "$(git rev-parse HEAD)"`, { B }, false, 
 }
 
 /** Builds a concise multi-repo review context block for the Angel prompt. */
-export function multiRepoJudgeContext(p: Project, q: Kept, tasks: readonly Task[]): string | undefined {
+export function multiRepoJudgeContext(p: Project, q: Kept, tasks: readonly Task[], seraph = false): string | undefined {
   if (!isMultiRepoQuest(p, tasks, q)) return undefined
   const touched = questTouchedRepos(p, tasks, q)
   const B = branchOf(q)
@@ -188,7 +188,11 @@ export function multiRepoJudgeContext(p: Project, q: Kept, tasks: readonly Task[
     const ref = st.commit ?? `origin/${B}`
     return `- ${r.id}${r.primary ? " (primary)" : ""} (${r.url}, main: ${r.branch}, quest branch: origin/${B}, commit: ${st.commit ?? "pending"}):\n  Diff: git -C ${dir} diff origin/${r.branch}...${ref}`
   })
-  return `This quest spans ${touched.length === 1 ? `repository "${touched[0]!.id}"` : `${touched.length} repositories`}. Inspect EVERY touched repository below before passing:\n${lines.join("\n")}\nWhen reporting a finding, name the repository id (e.g. [${touched[0]!.id}]) so repairs route to the right repository.`
+  // Keep every diff available for the next check in the same thread.
+  const instruction = seraph
+    ? "Use the diffs needed for your assigned check. The lead Angel checks how the repositories work together."
+    : "Inspect EVERY touched repository below before passing:"
+  return `This quest spans ${touched.length === 1 ? `repository "${touched[0]!.id}"` : `${touched.length} repositories`}. ${instruction}\n${lines.join("\n")}\nWhen reporting a finding, name the repository id (e.g. [${touched[0]!.id}]) so repairs route to the right repository.`
 }
 
 /** Drops quest branches and parked refs across every touched repository. */

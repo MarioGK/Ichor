@@ -2,7 +2,7 @@
 import { howTo, type Changed, risks } from "../review-risk.ts"
 import type { Check, CheckAnswer, Review } from "../seraphim.ts"
 import type { wishesOf } from "../prompts.ts"
-import { flashObservation } from "./flash-verdict.ts"
+import { flashFindings, flashObservation } from "./flash-verdict.ts"
 import { clean, FINDINGS_MAX, list, texts } from "./kept.ts"
 
 type Wishes = ReturnType<typeof wishesOf>
@@ -10,6 +10,7 @@ type Wishes = ReturnType<typeof wishesOf>
 export const CHECKS_MOST = 7
 type Draft = Omit<Check, "id" | "state" | "tries">
 const names = (ns: readonly number[]) => `${ns.length === 1 ? "wish" : "wishes"} ${ns.join(", ")}`
+const repoIds = (c: Pick<Check, "repo" | "repos">) => c.repos ?? (c.repo ? [c.repo] : [])
 
 export type Plan = { mine: number[]; checks: Check[]; notes: string[]; files: number; lines: number }
 
@@ -33,9 +34,10 @@ export function plan(x: { wishes: Wishes; known: ReadonlySet<number>; changed: C
   // Too many: the two lightest of a kind are done by one. None is dropped.
   while (drafts.length > most && drafts.length > 1) {
     drafts.sort((a, b) => b.weight - a.weight)
-    const b = drafts.pop()!, i = drafts.findLastIndex(d => d.kind === b.kind && d.repo === b.repo), a = drafts.splice(i < 0 ? drafts.length - 1 : i, 1)[0]!
+    const b = drafts.pop()!, i = drafts.findLastIndex(d => d.kind === b.kind), a = drafts.splice(i < 0 ? drafts.length - 1 : i, 1)[0]!
+    const repos = [...repoIds(a), ...repoIds(b)]
     drafts.push({ kind: a.kind === b.kind ? a.kind : "wish", what: `${a.what} and ${b.what}`, wishes: [...new Set([...a.wishes, ...b.wishes])].sort((m, n) => m - n),
-      areas: [...a.areas, ...b.areas], files: [...a.files, ...b.files].slice(0, 16), weight: a.weight + b.weight, ...((a.repo ?? b.repo) && { repo: [a.repo, b.repo].filter(Boolean).join(", ") }) })
+      areas: [...a.areas, ...b.areas], files: [...a.files, ...b.files].slice(0, 16), weight: a.weight + b.weight, ...(repos.length && { repo: repos[0], repos }) })
   }
   const kept = most ? drafts : []
   const given = new Set(x.repos && x.repos.length > 1 ? [] : kept.flatMap(d => d.wishes))
@@ -48,17 +50,26 @@ export function plan(x: { wishes: Wishes; known: ReadonlySet<number>; changed: C
 
 const scopeOf = (c: Check) => [
   c.wishes.length && !c.repo ? `Check ${names(c.wishes)}: is it really there, the way the owner uses it?` : "",
-  c.repo ? `Check only the repository ${c.repo}: read its diff and what each wish needs from it. If a wish needs nothing from it, give "there":true and say so.` : "",
+  c.repo ? `For each of ${repoIds(c).join(", ")}, read its diff and check what each wish needs from it. Identify the repository in each observation. If a wish needs nothing from it, give "there":true and say so.` : "",
   c.areas.length ? `Try to break ${c.kind === "risk" ? c.what : "what is at risk"}${c.files.length ? ` in ${c.files.join(", ")}` : ""}. ${howTo(c.areas).join(" ")}` : "",
 ].filter(Boolean).join(" ")
 const answerOf = (c: Check) => `${c.wishes.length ? `give "asked" only for ${names(c.wishes)}, each with what you saw` : 'leave "asked":[]'}. Add "tried":[{"did":"the exact command or step","saw":"what really happened"}] with at least one real attempt, and "unsure":[""] for what you could not settle and why.`
 
+/** A check folded with a risk or a wish can span the whole change. */
+function target(c: Check, commit: string, commits?: Review["commits"]) {
+  const ids = c.kind === "repo" ? repoIds(c) : [...new Set([...repoIds(c), ...Object.keys(commits ?? {})])]
+  if (!ids.length) return `Review commit ${commit}.`
+  return ids.map(id => commits && Object.hasOwn(commits, id) && commits[id]
+    ? `Review commit ${commits[id]} in repository ${id}.`
+    : `The commit for repository ${id} is unavailable. Put it in "unsure". Never substitute another commit.`).join(" ")
+}
+
 /** To a Seraph that begins. */
-export const seraphText = (c: Check, commit: string) => `You are the Seraph for check ${c.id}, one of several independent ones. The Angel leads and gives the verdict. ${scopeOf(c)}
-Review commit ${commit}. Use only scratch copies, made-up data and short focused runs. Never touch live data, other workspaces or this branch. Report every blocker that you see, wherever it is. The Angel answers for previous blockers. Do not ask questions: put what you cannot decide in "unsure". "shots" stays [].
+export const seraphText = (c: Check, commit: string, commits?: Review["commits"]) => `You are the Seraph for check ${c.id}, one of several independent ones. The Angel leads and gives the verdict. ${scopeOf(c)}
+${target(c, commit, commits)} Use only scratch copies, made-up data and short focused runs. Never touch live data, other workspaces or this branch. Report every blocker that you see, wherever it is. The Angel answers for previous blockers. Do not ask questions: put what you cannot decide in "unsure". "shots" stays [].
 This replaces "per wish" below: ${answerOf(c)}`
 /** To a Seraph that is done and takes the next check. */
-export const nextText = (c: Check, commit: string) => `Your check is saved. Take one more of the same review, for the same commit ${commit} and with the same rules: check ${c.id}. ${scopeOf(c)}
+export const nextText = (c: Check, commit: string, commits?: Review["commits"]) => `Your check is saved. Take one more turn in this review for check ${c.id}. ${target(c, commit, commits)} ${scopeOf(c)}
 Look at it anew and report only what you see now. Answer with the same JSON: ${answerOf(c)}`
 
 /** To the Angel when it begins. */
@@ -120,17 +131,24 @@ export function openInVerdict(a: Record<string, unknown>, r: Review, wishes: Wis
   // A blocker needs no complete list. It goes to repair.
   if (a.passed !== true) return
   const commit = typeof a.commit === "string" ? a.commit.trim().toLowerCase() : ""
-  if (commit.length < 7 || !r.commit.startsWith(commit)) return "it does not name the version that was checked"
+  if (!commit || commit !== r.commit) return "it does not name the version that was checked"
   const rows = rowsOf(a.asked)
-  const wish = wishes.find(w => { const mine = rows.filter(x => x?.of === w.n); return mine.length !== 1 || typeof mine[0]!.there !== "boolean" || !flashObservation(saw(mine[0]!.saw)) })
+  const wish = wishes.find(w => { const mine = rows.filter(x => x?.of === w.n); return mine.length !== 1 || (mine[0]!.there !== true && !(mine[0]!.there === false && mine[0]!.live === true)) || !flashObservation(saw(mine[0]!.saw)) })
   if (wish) return `wish ${wish.n} has no observation`
   const said = list(a.checks, 40) as { id?: unknown; holds?: unknown; saw?: unknown }[]
   for (const c of r.checks) if (c.kind !== "lead") {
     const mine = said.filter(x => x?.id === c.id)
     if (mine.length !== 1 || mine[0]!.holds !== true) return `check ${c.id} (${c.what}) does not hold`
     // Where a Seraph has seen it, the Angel may stand on that. What was open needs its own eyes.
-    if ((c.state !== "done" || c.answer?.unsure.length) && !flashObservation(saw(mine[0]!.saw))) return `check ${c.id} (${c.what}) is still open`
+    if ((c.state !== "done" || !c.answer?.passed || c.answer.unsure.length || !answersCheck(c, c.answer)) && !flashObservation(saw(mine[0]!.saw))) return `check ${c.id} (${c.what}) is still open`
   }
+}
+
+/** Send a concrete blocker to repair even if the verdict also claims to pass. */
+export function verdictNeedsCorrection(a: Record<string, unknown>, r: Review, wishes: Wishes): string | undefined {
+  const open = openInVerdict(a, r, wishes)
+  if (open && flashFindings(a)?.some(f => f.weight === "must")) return
+  return open
 }
 
 /** One line for each check, as the owner can read it. */
@@ -138,7 +156,7 @@ export function checkEvidence(r: Review, a: Record<string, unknown>): string[] {
   const said = list(a.checks, 40) as { id?: unknown; saw?: unknown }[]
   return r.checks.filter(c => c.kind !== "lead").map(c => {
     const own = saw(said.find(x => x?.id === c.id)?.saw), t = c.answer?.tried.find(x => flashObservation(x.saw))
-    const seen = c.state === "done" && !c.answer?.unsure.length
+    const seen = c.state === "done" && c.answer?.passed && !c.answer.unsure.length && answersCheck(c, c.answer)
       ? t ? `${t.did}: ${t.saw}` : saw(rowsOf(c.answer?.asked)[0]?.saw) || c.answer?.evidence[0] || own
       : `${own} (looked at by the Angel itself)`
     return clean(`Check ${c.id}, ${c.what}: ${seen}`, 500)
