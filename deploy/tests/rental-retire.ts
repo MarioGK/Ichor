@@ -73,7 +73,7 @@ try {
   const refused = async (what: string, why: RegExp, x: object = exact, me: object = owner) => {
     const before = others(), doc = JSON.stringify(get("server", names.old))
     await assert.rejects(() => retire(x, me), why, what)
-    assert.deepEqual(calls, [], `${what}: nothing may reach the provider`)
+    assert.deepEqual([...calls], [], `${what}: nothing may reach the provider`)
     assert.equal(JSON.stringify(get("server", names.old)), doc, `${what}: the record changed`)
     assert.equal(others(), before, `${what}: another machine changed`)
   }
@@ -91,7 +91,7 @@ try {
     let error: unknown
     try { await orders["rent.end"]!(x as never, owner) } catch (e) { error = e }
     await Bun.sleep(150)
-    assert.deepEqual(calls, [], `rent.end with ${JSON.stringify(x)} reached the provider for the whole fleet`)
+    assert.deepEqual([...calls], [], `rent.end with ${JSON.stringify(x)} reached the provider for the whole fleet`)
     assert.ok(error)
     assert.equal(others(), before)
     assert.equal(get("settings", "main")?.rent_state?.halted, undefined)
@@ -142,7 +142,7 @@ try {
   reset()
   onList = () => { quest(); task({ parked }) }
   await assert.rejects(retire(), /parked or unproven/)
-  assert.deepEqual(calls, [])
+  assert.deepEqual([...calls], [])
   assert.equal(get("server", names.old)?.rented?.retire, undefined)
 
   reset()
