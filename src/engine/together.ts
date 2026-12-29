@@ -24,7 +24,8 @@ import { git } from "../git.ts"
 import { cleanPath } from "../leaders.ts"
 import { isMultiRepoQuest, primaryRepo, questTouchedRepos, scopedFile, taskRepo, type WorkspaceRepo } from "../repos.ts"
 import type { Wait } from "../models.ts"
-import { checksAll, collectQuestProofs, lightServers, mergeQuestProofs, OLD_MAIN, planProveAll, proofText, proveKey } from "../proving.ts"
+import { repairAssignments, type RepairItem } from "./shared-build-repairs.ts"
+import { collectQuestProofs, lightServers, mergeQuestProofs, OLD_MAIN, planProveAll, proofText, proveKey } from "../proving.ts"
 import { required } from "../proof-scope.ts"
 import { type Shop, began, freeForTest, hot, landWaits, shopServers, shopWait, resumeShop, takeShop, waits as shopWaits } from "../shop.ts"
 import { takes } from "../servers.ts"
@@ -92,7 +93,7 @@ export async function partFiles(p: Project, q: Kept): Promise<Map<number, string
 export type Fix = { problems: string[]; files?: string[]; repo?: string; owner?: KeptTask }
 
 /** Gives each failure to the one who wrote that part. They all repair at the same time. After two rounds new eyes look at it. */
-export function shareOut(q: Kept, items: { text: string; n?: number; repo?: string; output?: boolean; sharedCompiler?: boolean }[], parts: Map<number, string[]>): Fix[] {
+export function shareOut(q: Kept, items: RepairItem[], parts: Map<number, string[]>): Fix[] {
   const done = (tasksOf(q) as KeptTask[]).filter(t => t.state === "done" && t.role !== "scout" && t.run && !t.merge)
   // One thread may have written several parts: its newest one stands for all.
   const newest = new Map<string, KeptTask>(), files = new Map<string, Set<string>>()
@@ -116,7 +117,13 @@ export function shareOut(q: Kept, items: { text: string; n?: number; repo?: stri
     const owners: Owner[] = scoped.length ? scoped : allOwners
     const biggest = biggestOf(scoped.length ? scoped : allOwners)
     if (!x.output) { give((bestOwner(x.text, owners) ?? biggest).n, x.text); continue }
-    const lines = blame(x.text, owners)
+    // Complete source diagnostics can exceed the general excerpt limits. Use
+    // their paths directly so a long line or a CA/RZ error keeps its owner.
+    const lines = x.diagnostics ? new Map<number, string[]>() : blame(x.text, owners)
+    for (const line of x.diagnostics ?? []) {
+      const who = bestOwner(line.slice(0, line.indexOf("(")), owners)?.n ?? 0
+      lines.set(who, [...lines.get(who) ?? [], line])
+    }
     const named = [...lines.keys()].filter(n => n)
     // A compiler error outside every task's files needs a fresh repair, not the largest task's thread.
     if (!named.length && x.sharedCompiler) { give(0, x.text); continue }
@@ -399,8 +406,7 @@ export function tellParts(q: Kept, proofs: Proof[]) {
 
 export async function testFailed(p: Project, q: Kept, proofs: Proof[], landing: boolean, newer = false, current = () => true, repo?: WorkspaceRepo) {
   const bad = proofs.filter(pr => pr.state === "bad")
-  const budget = Math.max(400, Math.floor(6_000 / bad.length))
-  const texts_ = await Promise.all(bad.map(async pr => await proofText(pr, pr.id === ICHOR_TSC_ID ? 6_000 : budget) || pr.why || "Proof failed."))
+  const { texts: texts_, items } = await repairAssignments(p, q.commit, bad, repo && !repo.primary ? repo.id : undefined)
   const [parts, files] = await Promise.all([partFiles(p, q), changedFiles(p, q, branchOf(q), repo)])
   const now = fresh(q)
   if (!current() || get("project", p.id)?.archived || now?.state !== q.state || now.reviewTask !== q.reviewTask || now.commit !== q.commit || (!landing && now.judge && needsIchorTypecheck(p))) return
@@ -417,11 +423,7 @@ export async function testFailed(p: Project, q: Kept, proofs: Proof[], landing: 
     findingNums: applied.musts.map(m => m.n),
     allNew: applied.musts.every(m => m.isNew),
     tested: true,
-    fixes: shareOut(kept, bad.map((pr, i) => ({
-      text: texts_[i]!, output: true, sharedCompiler: pr.id === ICHOR_TSC_ID,
-      ...(repo && !repo.primary ? { repo: repo.id } : pr.repo ? { repo: pr.repo } : {}),
-      n: pr.id === ICHOR_TSC_ID || checksAll(pr.what.run ?? "") ? undefined : pr.n,
-    })), parts),
+    fixes: shareOut(kept, items, parts),
   })
 }
 

@@ -46,12 +46,12 @@ export const evidenceWait = { wait: proofWaitSentences["workshop:output"], cause
 
 /** A temporary storage failure is different from a missing or torn log.
  * The same raw output may serve several checks, so fetch it only once. */
-export function proofLogs(project: string) {
+export function proofLogs(project: string, readFile = read) {
   const logs = new Map<string, Promise<string | undefined>>()
   return (run?: ProofRun) => {
     const id = run?.out
     if (!id) return Promise.resolve("")
-    if (!logs.has(id)) logs.set(id, read(id).then(file => {
+    if (!logs.has(id)) logs.set(id, readFile(id).then(file => {
       if (!file || file.doc.id !== id || file.doc.project !== project || file.doc.by !== "ichor" ||
           file.bytes.length !== file.doc.size) return ""
       return new TextDecoder().decode(file.bytes)
