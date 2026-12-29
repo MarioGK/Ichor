@@ -12,6 +12,7 @@ import { worker } from "../server-role.ts"
 import { all, confirmWrite, get } from "../store.ts"
 import * as t3 from "../t3.ts"
 import { checkQuiet, collectStoreThreads } from "../threads.ts"
+import { competingLostTasks } from "./replanned-worker.ts"
 import type { Project, Server } from "../types.ts"
 import type { Kept, KeptTask } from "./kept.ts"
 import { settledHistory } from "./settled-history.ts"
@@ -117,7 +118,8 @@ function protectedElsewhere(p: Project, q: Kept, t: KeptTask, item: Candidate, a
   // Cleanup reserves even lost agents. Exclude only this attempt's own history
   // from the competing-claims lookup, leaving the stored cleanup evidence intact.
   const quests = all("quest").map(other => other.id !== q.id ? other : {
-    ...other, agents: other.agents?.filter(a => {
+    ...other, lostTasks: ownPark ? competingLostTasks(other, t) : other.lostTasks,
+    agents: other.agents?.filter(a => {
       if (a.n !== t.n || a.role !== (t.role ?? "builder") || a.thread !== item.thread ||
           a.server !== item.server || a.branch !== item.branch) return true
       if (t.run?.thread === item.thread && a.started === item.started &&
