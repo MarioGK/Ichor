@@ -277,6 +277,7 @@ async function seedChat(page: Page, width: number, height: number, mobile: boole
     ],
   })
   await page.setViewport({ width, height, mobile, touch: mobile, scale: 1 })
+  await page.cdp("Page.bringToFront")
   await page.goto(`${live.url}/#w/Lantern`)
   await page.waitFor('!!document.querySelector(".gchat .write textarea")', { label: `${width}px chat mounted`, timeout: 25_000 })
   await page.waitFor('!!document.querySelector(".gchat .gask[data-question=ask1][data-state=open]")', { label: `${width}px pending decision` })

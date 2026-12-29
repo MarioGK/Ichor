@@ -1012,6 +1012,7 @@ async function main() {
   }
 
   await withPage(async page => {
+    await page.cdp("Page.bringToFront")
     await page.cdp("Page.addScriptToEvaluateOnNewDocument", {
       source: 'localStorage.setItem("effects", JSON.stringify({strength:"strong", offered:true, sound:false}))',
     })

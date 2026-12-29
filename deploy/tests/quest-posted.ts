@@ -23,6 +23,7 @@ if (findChromium()) {
     try {
       await withPage({}, async page => {
         await page.setViewport({ width, height: width === 360 ? 740 : 844, mobile: width < 500, touch: true, scale: 1 })
+        await page.cdp("Page.bringToFront")
         await page.goto(live.url + "/#w/Lantern" + (board ? "/board" : "/chat"))
         const ready = board ? '[data-quest="q1"]' : '.gchat [data-quest="q1"]'
         await page.waitFor(`!!document.querySelector('${ready}')`)
