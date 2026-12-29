@@ -145,6 +145,7 @@ a.st-hit:hover, a.st-hit:focus-visible { border-color: var(--seam-2); background
 
 /* What was drawn for other pages gets the same measures here. */
 .st-page :is(button, .button) { min-height: 44px; min-width: 44px } .st-page :is(.orders, .known, .joined, .st-list) :is(button, .button) { white-space: nowrap } .st-page :is(.moment-grid, .logo-upload-bar) button { white-space: normal } .st-page .people-section button[data-armed] { white-space: normal; text-align: center; max-width: 100%; overflow-wrap: anywhere }
+.st-page .known li > button { flex-shrink: 0 }
 .st-page .habit > .orders button { min-height: 44px; padding-inline: var(--space-3) }
 .st-page .habit-day { min-width: 0; padding: 0 } .st-page .icon-button { width: 44px; height: 44px } .st-page .habit-toggle { min-width: 44px; min-height: 44px; justify-content: flex-end }
 .st-main :is(button, .button, .boxed, .habit, .sample-plate, .logo-choice, .logo-choice-own, .joined input) { border-radius: var(--round) }

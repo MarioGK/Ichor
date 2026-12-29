@@ -353,6 +353,14 @@ const fits = () => withPage({}, async page => {
       if (user === "mem" && /folder|archive|god-live|long|teach|voice|skills|schedules|routines/.test(name)) continue
       await page.eval(`location.hash = ${q(hash)}`)
       await waitForSetting(page, hash, w, `${name} at ${w} for ${user}`)
+      if (user === "owner" && name === "god-memory") {
+        const lines = await page.eval<number[]>(`[...document.querySelectorAll(".known li > button .gk-btn-label")].map(label => {
+          const range = document.createRange()
+          range.selectNodeContents(label)
+          return range.getClientRects().length
+        })`)
+        need(lines.length > 0 && lines.every(n => n === 1), `Forget wraps inside a word at ${w} px: ${lines.join(", ")}`)
+      }
       if (user === "mem" && name === "god-people") {
         need(await page.eval(`!!document.querySelector('[data-person="mem"]') && !${row("add")} &&
           !document.querySelector('[data-invite], [data-person] button[aria-pressed]') &&
