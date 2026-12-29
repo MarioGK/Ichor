@@ -1,6 +1,7 @@
 /** Bryta checks before the Angel: one build of the candidate, one of the old code, and still one result for each check.
  * Decides and reads only. `engine/shared-checks.ts` runs it. */
 import { createHash } from "node:crypto"
+import { onlyShared, zeroWarnings } from "./bryta-pos-checks.ts"
 import { brytaSteps, buildCommand, checkMinutes, compiles, environment, FULL_LOJA, journeyBuild, needsNativeRelease, reviewCommand, stepCommand, VOUCHER_GUARD, VOUCHER_STEP, type Step } from "./release-checks.ts"
 import { faultOf, readSections, sectionShell, unclear } from "./shared-check-log.ts"
 import type { ProofRun, Prove } from "./types.ts"
@@ -11,7 +12,7 @@ type Part = { name: string; run: string }
 export type SharedCheck = { at: number; what: Prove; parts: string[] }
 export type SharedRun = { what: Prove; role: "now" | "before"; base?: string; digest: string; parts: Part[]; checks: SharedCheck[] }
 
-const order = (s: Step) => s.build ? 1 : s.startup ? 2 : !s.journey ? 0 : s.scenario ? 5 : s.journey.startsWith("--app ") ? 4 : 3
+const order = (s: Step) => s.build ? 1 : s.clean ? 1.5 : s.startup ? 2 : s.pos ? 6 : !s.journey ? 0 : s.scenario ? 5 : s.journey.startsWith("--app ") ? 4 : 3
 
 function sharedRun(role: SharedRun["role"], wants: { at: number; what: Prove; steps: Step[] }[], files?: string[], base?: string): SharedRun {
   const locked = wants.some(w => w.steps.some(s => s.locked))
@@ -21,7 +22,7 @@ function sharedRun(role: SharedRun["role"], wants: { at: number; what: Prove; st
   for (const s of [{ build: true } as Step, ...wants.flatMap(w => w.steps)]) steps.set(runOf(s), s)
   const names = new Map<string, string>()
   const parts = [...steps].sort(([a, x], [b, y]) => order(x) - order(y) || (a < b ? -1 : 1)).map(([run, s]) => {
-    const plain = ["review", "build", "startup"][order(s)] ?? (s.scenario ? `voucher-${s.scenario}`
+    const plain = s.clean ? "warnings" : s.pos ? `pos-${s.pos}` : ["review", "build", "startup"][order(s)] ?? (s.scenario ? `voucher-${s.scenario}`
       : s.journey!.replace(/ --no-build$/, "").replace(/^--/, "").replace(/ /g, "-"))
     const name = [...names.values()].includes(plain) ? `${plain}-${names.size}` : plain
     names.set(run, name)
@@ -91,7 +92,7 @@ alone() {
   printf 'The full Loja chapter ran this scenario.\\n' >"$HOME/$1.log"
   show "$1"
 }
-printf '%s\\n' 'Bryta start ${digest}'
+${parts.some(p => p.name === "warnings") ? zeroWarnings + "\n" : ""}printf '%s\\n' 'Bryta start ${digest}'
 ${lines.join("\n")}
 end=0
 ${role === "now" ? `git diff --quiet HEAD -- && test "$(git rev-parse HEAD)" = "$CHECKOUT" || exit 3
@@ -104,14 +105,14 @@ exit "$end"`
 }
 
 /** What can share a build. The rest, and every other repository, keeps its own check. Undefined when nothing needs a build. */
-export function sharedChecks(repo: { url: string }, wants: readonly Prove[], bases: readonly (string | undefined)[]): SharedRun[] | undefined {
+export function sharedChecks(repo: { url: string }, wants: readonly Prove[], bases: readonly (string | undefined)[], alone = false): SharedRun[] | undefined {
   if (!needsNativeRelease(repo)) return
   const known = wants.flatMap((what, at) => {
     const steps = brytaSteps(what)
     // Without a verified old version the runner has to say so itself.
     return steps?.some(compiles) && (!what.before || bases[at]) ? [{ at, what, steps }] : []
   })
-  if (!known.length) return
+  if (!known.length || (!alone && known.length === 1 && onlyShared(known[0]!.steps))) return
   const old = new Map<string, typeof known>()
   for (const w of known) if (w.what.before) {
     // A locked restore can fail where the plain one does not, so those have a build of their own.
@@ -121,9 +122,9 @@ export function sharedChecks(repo: { url: string }, wants: readonly Prove[], bas
   return [sharedRun("now", known), ...[...old.values()].map(list => sharedRun("before", list, list[0]!.what.files, bases[list[0]!.at]))]
 }
 
-/** The same checks once more, only those at these places. */
+/** The same checks once more, only those at these places. One that is left alone still runs as it ran with the others. */
 export const again = (repo: { url: string }, run: SharedRun, places: readonly number[]) =>
-  sharedChecks(repo, run.checks.filter(c => places.includes(c.at)).map(({ what: { before: _b, files: _f, ...what } }) => what), [])![0]!
+  sharedChecks(repo, run.checks.filter(c => places.includes(c.at)).map(({ what: { before: _b, files: _f, ...what } }) => what), [], true)![0]!
 
 type Where = { commit: string; tree?: string; main?: string; from?: string }
 /** The exit code of each step, in the order that the digest names, as the runner keeps only 200 characters of the line. Only from a finished run of

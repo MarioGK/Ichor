@@ -1,4 +1,5 @@
 /** Repository-specific release requirements. The engine plans them, a workshop runs them at the joined commit. */
+import { posCommand, posSteps, startupCommand, zeroWarnings, type PosProfile } from "./bryta-pos-checks.ts"
 import { sameGitObjectFormat } from "./git-object-format.ts"
 import { repoKey } from "./ichor-repo.ts"
 import type { ComparisonBuild } from "./proof-build.ts"
@@ -23,10 +24,11 @@ export const needsNativeRelease = (repo: Target) => repoKey(repo.url) === "githu
 
 const vouchers = "tests/Bryta.Journey/Chapters/LojaJourney.Vouchers.cs"
 const cleanup = "trap '.agents/skills/bryta-efficient-dev/scripts/mine.sh --stop' EXIT"
-/** Minutes above the build, startup and review. A chapter starts its own host and browser, a suite runs in process. */
-const MINUTES = { base: 15, chapter: 10, scenario: 5, suite: 2, most: 30 }
+/** Minutes above the build, startup and review. A chapter starts its own host and browser, a suite runs in process.
+ * A POS profile starts its own host too. `wait` is what a startup of 300 seconds may take longer. */
+const MINUTES = { base: 15, chapter: 10, scenario: 5, pos: 5, suite: 2, wait: 2, most: 30 }
 
-export type Step = { build?: true; locked?: boolean; startup?: true; journey?: string; scenario?: string }
+export type Step = { build?: true; locked?: boolean; startup?: true; seconds?: 300; clean?: true; pos?: PosProfile; journey?: string; scenario?: string }
 
 /** The statements of a known wrapper. Only forms where every failed part fails the whole command are read. */
 function statements(run: string): string[] | undefined {
@@ -61,6 +63,9 @@ function journeyArgs(text: string) {
 // nonzero exit still gets its own checkout, exit code and evidence.
 export function brytaSteps(what: Prove): Step[] | undefined {
   if (!what.run || what.exit || (what.files?.length && !what.before)) return
+  // On the old code these keep a run of their own: there each project has to fail by itself.
+  const pos = posSteps(what.run)
+  if (pos) return what.before ? undefined : pos
   const steps: Step[] = []
   for (const raw of statements(what.run) ?? [""]) {
     const scenario = /^BRYTA_JOURNEY_VOUCHERS=(ledger|payment|printing|recovery) /.exec(raw)
@@ -83,9 +88,9 @@ export function brytaSteps(what: Prove): Step[] | undefined {
   // A review says nothing about the old code, so such a comparison stays as it was asked for.
   return what.before && !steps.some(compiles) ? undefined : steps
 }
-export const compiles = (s: Step) => !!(s.build || s.startup || s.journey)
+export const compiles = (s: Step) => !!(s.build || s.startup || s.journey || s.clean || s.pos)
 export { build as buildCommand, command as stepCommand, review as reviewCommand }
-const command = (s: Step) => s.startup ? start
+const command = (s: Step) => s.clean ? "zero_warnings" : s.pos ? posCommand(s.pos) : s.startup ? s.seconds ? startupCommand : start
   : `${s.scenario ? `BRYTA_JOURNEY_VOUCHERS=${s.scenario} ` : ""}${journey} --no-build -- ${s.journey}`
 const unique = (list: string[]) => [...new Set(list)].sort()
 
@@ -106,6 +111,7 @@ export function checkMinutes(steps: readonly Step[], fullCovers: boolean) {
   const of = (want: (s: Step) => unknown) => new Set(steps.filter(s => s.journey && want(s)).map(command)).size
   const covered = fullCovers && steps.some(s => s.journey === FULL_LOJA && !s.scenario)
   return Math.min(MINUTES.most, MINUTES.base + of(s => !s.scenario && s.journey!.startsWith("--app ")) * MINUTES.chapter
+    + new Set(steps.flatMap(s => s.pos ?? [])).size * MINUTES.pos + (steps.some(s => s.seconds) ? MINUTES.wait : 0)
     + of(s => !s.journey!.startsWith("--app ")) * MINUTES.suite + (covered ? 0 : of(s => s.scenario) * MINUTES.scenario))
 }
 
@@ -150,8 +156,9 @@ export function nativeRelease(repo: Target, requested: readonly Prove[]) {
   const suites = unique(journeys.filter(j => !j.startsWith("--app ")))
   const chapters = unique(journeys.filter(j => j.startsWith("--app ")))
   const scenarios = unique(steps.flatMap(s => s.scenario ?? []))
-  const locked = steps.some(step => step.locked)
+  const locked = steps.some(step => step.locked), clean = steps.some(s => s.clean)
   const compile = steps.some(compiles)
+  // The release always starts the host within 180 seconds. That also answers a check that would wait for 300.
   const full = FULL_LOJA, covered = scenarios.length > 0 && chapters.includes(full)
   const single = scenarios.map(scenario => command({ journey: full, scenario }))
   const runs = [
@@ -164,6 +171,7 @@ export function nativeRelease(repo: Target, requested: readonly Prove[]) {
   else
     ${single.join("\n    ")}
   fi`] : single),
+    ...unique(steps.flatMap(s => s.pos ?? [])).map(profile => `${posCommand(profile as PosProfile)} 2>&1 | tee "$HOME/pos-${profile}.log"`),
   ]
   const run = `set -euo pipefail
 verify_checkout() {
@@ -185,7 +193,7 @@ ${environment.replace(/^/gm, "  ")}
   if ${locked ? "true" : "changed '*.csproj' '*.props' '*.targets' '*packages.lock.json' ':(icase)*nuget.config' 'global.json'"}; then
     flags+=(-p:RestoreLockedMode=true)
   fi
-  ${build} -warnaserror "\${flags[@]}"
+  ${clean ? `${zeroWarnings}\n  ` : ""}${build} -warnaserror "\${flags[@]}"${clean ? ' 2>&1 | tee "$HOME/build.log"\n  zero_warnings' : ""}
   if changed ':(icase)**/Migrations/**' ':(icase)**/Schema/**'; then
     ${start} --seed-baseline "$HOME/upgrade-baseline"
     ${start} --upgrade-from "$HOME/upgrade-baseline"
