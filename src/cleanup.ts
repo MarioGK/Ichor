@@ -8,6 +8,8 @@ import { inspectHost, settleMember, sweepFolders } from "./cleanup-capacity.ts"
 import { settleQuestThread, withQuestThread } from "./thread-pending.ts"
 import { hasLiveDescendant, liveSnapshot, poolLimit } from "./threads.ts"
 import { retainedWork } from "./worker-backup.ts"
+import { holdsBranch } from "./delivery-retention.ts"
+import type { Kept } from "./engine/kept.ts"
 import { threadGitSafety } from "./thread-safety.ts"
 import { hide } from "./secret.ts"
 import { run, type Ran } from "./servers.ts"
@@ -486,6 +488,7 @@ export async function sweepQuestServers(p: Project, n: number, valid: () => bool
   const outcomes = new Map<string, RepairOutcome>()
   for (const id of repairs.keys()) outcomes.set(id, { kind: "deferred" })
   const cleared = new Map<string, string>()
+  const retainedIds = new Set<string>()
   const held = () => quest && retainedWork(get("quest", quest.id) ?? quest)
   const prefix = `[Q${n}]`
   const results = await Promise.all([...hosts].map(async ([host, aliases]) => {
@@ -557,7 +560,11 @@ export async function sweepQuestServers(p: Project, n: number, valid: () => bool
       if (!current()) return
       const id = t.threadId
       const retained = held()
-      if (retained?.threads.has(id) || retained?.titles.has(t.title)) return
+      if (retained?.threads.has(id)) return
+      if (retained?.titles.has(t.title) || holdsBranch(retained?.branches, "branch" in t && t.branch)) {
+        retainedIds.add(id)
+        return
+      }
       let worktreePath = "worktreePath" in t && typeof t.worktreePath === "string" ? t.worktreePath : undefined
       const res = await withQuestThread(s.id, id, async (): Promise<t3.Settled> => {
         if (!current()) return { ok: false }
@@ -568,6 +575,12 @@ export async function sweepQuestServers(p: Project, n: number, valid: () => bool
         const info = await t3.threadInfo(s, id, true)
         if (!info.ok) return { ok: info.gone }
         const shown = info.thread
+        // Some inventories omit the branch. Even a thread without a stored
+        // claim can point at the retained worktree on the final read.
+        if (holdsBranch(held()?.branches, shown.branch)) {
+          retainedIds.add(id)
+          return { ok: true }
+        }
         if (shown.worktreePath) worktreePath = shown.worktreePath
         const change = shown.threadId !== id ? "threadId"
           : (shown.title !== undefined && shown.title !== t.title) ? "title"
@@ -627,9 +640,11 @@ export async function sweepQuestServers(p: Project, n: number, valid: () => bool
       if (!current()) return
       const snap = liveSnapshot()
       if (snap.unknownActiveBranchProjects.has(p.id)) return
+      const reserved = held()?.branches ?? []
+      const repairBranches = [...repairs.values(), ...snap.repairReuses.values()].filter(r => r.project === p.id && r.quest === quest?.id).map(r => r.branch)
       return cleanFolders(s, p.id, { mode: "quest", questN: n,
-        skipRepairs: [...repairs.values(), ...snap.repairReuses.values()].filter(r => r.project === p.id && r.quest === quest?.id).map(r => r.branch),
-        unsettled: [...held()?.branches ?? [], ...snap.activeBranchesByProject.get(p.id) ?? [], ...unsettled] })
+        skipRepairs: [...repairBranches, ...reserved],
+        unsettled: [...reserved, ...snap.activeBranchesByProject.get(p.id) ?? [], ...unsettled] })
     }))
     if (!valid()) return left
     if (!result?.ok) left.push({ kind: "server", server: s.id, why: result?.err || "server changed during cleanup" })
@@ -644,6 +659,13 @@ export async function sweepQuestServers(p: Project, n: number, valid: () => bool
     return left
   }))
   if (!valid()) return
+  // A newly observed alias can also have its own parked ref in the quest history.
+  const latest = quest && get("quest", quest.id) as Kept | undefined
+  const prior = latest?.retainedCheckouts
+  if (latest && prior && retainedIds.size) {
+    const threads = [...new Set([...prior.threads, ...retainedIds])]
+    if (threads.length !== prior.threads.length) save("quest", { ...latest, retainedCheckouts: { ...prior, threads } } as Kept)
+  }
   const left = results.flat()
   const retained: string[] = []
   for (const proof of repairs.values()) if (!cleared.has(proof.thread)) {
@@ -709,6 +731,8 @@ export function recoverTerminalThreads(q: Quest, ids: Set<string>) {
           const claim = snap.claims.get(item.thread)
           if (!valid() || snap.blocked.has(item.thread) || snap.activeRunIds.has(item.thread) ||
               snap.repairReuses.has(item.thread) || hold.threads.has(item.thread) ||
+              hold.titles.has(row.title) || holdsBranch(hold.branches, shown.branch) ||
+              holdsBranch(hold.branches, "branch" in row && row.branch) ||
               get("schedule", "threads")?.keep?.includes(item.thread) ||
               hasLiveDescendant(item.thread, rows, snap, Date.now(), { questId: start.id }) ||
               (claim && (claim.project !== p.id || claim.quest !== start.id))) return "held" as const

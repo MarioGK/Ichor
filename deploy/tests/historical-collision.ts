@@ -45,9 +45,11 @@ try {
   const t: KeptTask = { ...task, workerStart: x }
   save("task", t)
   const ended = "2026-12-26T06:03:00.000Z"
-  const row = { parentThreadId: null, pinned: false, snoozed: false, itemCount: 16, projectId: "checkout", threadId: "old", title: x.title, settled: true, status: "completed",
+  // The live-process check also matches CLI flags ending in "=" plus the thread id.
+  const priorId = "fixture-worker-" + crypto.randomUUID()
+  const row = { parentThreadId: null, pinned: false, snoozed: false, itemCount: 16, projectId: "checkout", threadId: priorId, title: x.title, settled: true, status: "completed",
     createdAt: "2026-12-26T05:00:00.000Z", updatedAt: ended, settledAt: ended, waitingForInput: false,
-    pendingBackgroundTasks: [], blockedOnThreadWait: false, latestRunId: "run:thread:old:ordinal:1" }
+    pendingBackgroundTasks: [], blockedOnThreadWait: false, latestRunId: "run:thread:" + priorId + ":ordinal:1" }
   const { waitingForInput, pendingBackgroundTasks, blockedOnThreadWait, ...common } = row
   const detail = { ...common, archived: false, activeRunId: null, runCount: 1, pendingRequestCount: 0, branch: x.branch,
     worktreePath: t3 + "/worktrees/p/" + x.branch.replace("/", "-") + "-a2546c28f3da4373" }
@@ -62,13 +64,13 @@ try {
     CREATE TABLE orchestration_v2_effect_outbox(thread_id,status);
     CREATE TABLE orchestration_v2_projection_runtime_requests(thread_id,status);`)
   db.run("INSERT INTO projection_projects VALUES ('checkout',?,NULL,NULL)", [root])
-  db.run("INSERT INTO orchestration_v2_projection_threads(project_id,thread_id,title,deleted_at,archived_at,payload_json) VALUES ('checkout','old',?,NULL,NULL,?)",
-    [x.title, JSON.stringify({ ...detail, id: "old", pinnedAt: null, snoozedAt: null,
+  db.run("INSERT INTO orchestration_v2_projection_threads(project_id,thread_id,title,deleted_at,archived_at,payload_json) VALUES ('checkout',?,?,NULL,NULL,?)",
+    [priorId, x.title, JSON.stringify({ ...detail, id: priorId, pinnedAt: null, snoozedAt: null,
       archivedAt: null, deletedAt: null, lineage: { parentThreadId: null } })])
   const provider = seedActivity(db, row.threadId, row.latestRunId, row.createdAt, ended)
   const messages = ["start", "working", "done"].map((text, i) => ({ role: i ? "assistant" : "user", text, runId: row.latestRunId }))
-  for (const m of messages) db.run("INSERT INTO orchestration_v2_projection_messages VALUES ('old',?,?,0,?,?,?)",
-    [m.runId, m.role, row.createdAt, ended, JSON.stringify({ ...m, threadId: "old", streaming: false, createdAt: row.createdAt, updatedAt: ended })])
+  for (const m of messages) db.run("INSERT INTO orchestration_v2_projection_messages VALUES (?,?,?,0,?,?,?)",
+    [priorId, m.runId, m.role, row.createdAt, ended, JSON.stringify({ ...m, threadId: priorId, streaming: false, createdAt: row.createdAt, updatedAt: ended })])
   const said = JSON.stringify({ done: true, result: "saved" })
   const source = { thread: "delta-worker", branch: "ichor/q49-3-source", server: "delta", model: x.model,
     started: q.at + 1, ended: q.at + 500, link: "delta" }
@@ -88,7 +90,7 @@ try {
     if (host.id !== s.id) unexpected.push(host.id)
     if (invalidate && script.includes(invalidate)) current = false
     if (script.includes("thread list")) return reply(listing)
-    if (script.includes("thread show") && env.ID === "old" && ["1", "100"].includes(env.N!))
+    if (script.includes("thread show") && env.ID === priorId && ["1", "100"].includes(env.N!))
       return reply({ error: null, thread: { ...detail, ...shown }, messages: [
         ...(env.N === "100" && !truncated ? messages.slice(0, -1) : []), { role: "assistant", text: message, runId: last }] })
     if (!script.includes("@history")) {
@@ -130,7 +132,7 @@ try {
   for (const sql of [
     `UPDATE ${P}provider_threads SET status='active'`,
     `DELETE FROM ${P}provider_threads`,
-    `INSERT INTO ${P}provider_threads SELECT 'other','old','codex','codex','another',NULL,'active',updated_at,1,1,
+    `INSERT INTO ${P}provider_threads SELECT 'other','${priorId}','codex','codex','another',NULL,'active',updated_at,1,1,
       json_set(payload_json,'$.id','other','$.providerSessionId','another','$.status','active') FROM ${P}provider_threads`,
     `UPDATE ${P}provider_threads SET thread_id='other'`,
     `UPDATE ${P}threads SET active_provider_thread_id='other'`,
@@ -140,14 +142,14 @@ try {
     `UPDATE ${P}run_attempts SET provider_thread_id='other'`,
     `UPDATE ${P}metadata SET last_sequence=0 WHERE projection_name='thread-projections'`,
     `UPDATE ${P}metadata SET last_sequence=3 WHERE projection_name='event-log-pruned-through'`,
-    `INSERT INTO ${P}subagents VALUES ('old',NULL,NULL,'running')`,
+    `INSERT INTO ${P}subagents VALUES ('${priorId}',NULL,NULL,'running')`,
     `INSERT INTO ${P}subagents VALUES ('foreign','provider',NULL,'running')`,
-    `INSERT INTO ${P}provider_session_bindings VALUES ('session','old')`,
+    `INSERT INTO ${P}provider_session_bindings VALUES ('session','${priorId}')`,
     `DELETE FROM ${P}provider_sessions`,
     `UPDATE ${P}provider_sessions SET status='running'`,
     `UPDATE ${P}provider_sessions SET payload_json=json_set(payload_json,'$.capabilities.sessions.supportsMultipleProviderThreadsPerSession',json('false'))`,
     `UPDATE ${P}runs SET payload_json=json_set(payload_json,'$.restartContinuationOfRunId','prior')`,
-    "INSERT INTO provider_session_runtime VALUES ('old')",
+    `INSERT INTO provider_session_runtime VALUES ('${priorId}')`,
     `UPDATE ${P}turn_items SET payload_json=json_set(payload_json,'$.status','running') WHERE ordinal=1`,
     `UPDATE ${P}turn_items SET status='running' WHERE ordinal=1`,
     `INSERT INTO ${P}turn_items(thread_id,provider_thread_id,status) VALUES ('foreign','provider','running')`,
@@ -199,8 +201,8 @@ try {
     assert.equal(await check(part), undefined)
   }
   save("task", t)
-  for (const other of [{ ...q, threads: ["old"] }, { ...q, wished: Date.parse(ended) },
-    { ...q, lostTasks: [{ n: 1, title: "lost", brief: "", reasons: [], run: { thread: "old", link: "", server: s.id, model: x.model, started: 1 } }] } as Kept]) {
+  for (const other of [{ ...q, threads: [priorId] }, { ...q, wished: Date.parse(ended) },
+    { ...q, lostTasks: [{ n: 1, title: "lost", brief: "", reasons: [], run: { thread: priorId, link: "", server: s.id, model: x.model, started: 1 } }] } as Kept]) {
     save("quest", other)
     assert.equal(await check(t, other), undefined)
   }
@@ -211,7 +213,7 @@ try {
   await blocked("offline worker")
   save("server", s)
   const sibling = { ...task, id: "second", n: 2 }
-  for (const claim of [{ workerStart: x }, { parked: { thread: "old" } }, { parked: { thread: "other", branch: x.branch } }]) {
+  for (const claim of [{ workerStart: x }, { parked: { thread: priorId } }, { parked: { thread: "other", branch: x.branch } }]) {
     save("task", { ...sibling, ...claim })
     await blocked("competing claim")
   }
@@ -226,7 +228,7 @@ try {
     "UPDATE projection_projects SET workspace_root='elsewhere'",
     "INSERT INTO projection_projects SELECT * FROM projection_projects",
     "UPDATE orchestration_v2_projection_runs SET status='queued'",
-    "INSERT INTO orchestration_v2_projection_runtime_requests VALUES ('old','pending')",
+    `INSERT INTO orchestration_v2_projection_runtime_requests VALUES ('${priorId}','pending')`,
     `INSERT INTO orchestration_v2_thread_launch_workflows(title,branch) VALUES(NULL,'${x.branch}')`,
     "INSERT INTO orchestration_v2_projection_threads(project_id,thread_id,title,deleted_at,archived_at,payload_json) SELECT project_id,'extra','other',NULL,NULL,json_set(payload_json,'$.id','extra','$.title','other','$.branch','different') FROM orchestration_v2_projection_threads",
   ]) {
@@ -246,14 +248,14 @@ try {
     "UPDATE orchestration_v2_projection_messages SET streaming=1",
     "DELETE FROM orchestration_v2_projection_turn_items WHERE ordinal=1",
     "UPDATE orchestration_v2_projection_run_attempts SET status='running'",
-    "INSERT INTO orchestration_v2_effect_outbox VALUES ('old','pending')",
-    "INSERT INTO workflow_steps VALUES ('old')",
-    "INSERT INTO pending_settle_scripts VALUES ('old')",
+    `INSERT INTO orchestration_v2_effect_outbox VALUES ('${priorId}','pending')`,
+    `INSERT INTO workflow_steps VALUES ('${priorId}')`,
+    `INSERT INTO pending_settle_scripts VALUES ('${priorId}')`,
   ]) {
     db.exec(sql)
     await blocked(sql)
     db.exec("UPDATE orchestration_v2_projection_runs SET ordinal=1; UPDATE orchestration_v2_projection_messages SET streaming=0; UPDATE orchestration_v2_projection_run_attempts SET status='completed'; DELETE FROM orchestration_v2_effect_outbox; DELETE FROM workflow_steps; DELETE FROM pending_settle_scripts")
-    if (sql.includes("turn_items")) seedItem(db, "old", row.latestRunId, 1, ended)
+    if (sql.includes("turn_items")) seedItem(db, priorId, row.latestRunId, 1, ended)
   }
   // This CLI omits provider-created subagents without runs. The probe must
   // account for each missing row through a direct, independent show.
@@ -293,7 +295,7 @@ try {
   renameSync(url, url + ".offline")
   await blocked("remote error is not absence")
   renameSync(url + ".offline", url)
-  for (const ref of ["refs/heads/" + x.branch, "refs/heads/" + x.branch + "-parked", parkedRef({ thread: "old" })]) {
+  for (const ref of ["refs/heads/" + x.branch, "refs/heads/" + x.branch + "-parked", parkedRef({ thread: priorId })]) {
     git("push", "-q", url, "HEAD:" + ref)
     await blocked(ref)
     git("push", "-q", url, ":" + ref)
@@ -367,7 +369,7 @@ try {
   for (const line of reports) for (const secret of [x.token, x.title, said, "private-task", "private-change", "appThreadId"])
     assert.ok(!line.includes(secret))
   db.exec(`DELETE FROM ${P}turn_items WHERE ordinal=1`)
-  seedItem(db, "old", row.latestRunId, 1, ended)
+  seedItem(db, priorId, row.latestRunId, 1, ended)
   db.close()
   assert.equal(await inspect(), retained)
   writeFileSync(log, history.replace("1798263667", "1798263666"))
@@ -408,7 +410,7 @@ try {
     assert.equal(await inspect(), undefined)
     rmSync(residual, { recursive: true })
   }
-  save("task", { ...author, parked: { thread: "old" } } as KeptTask)
+  save("task", { ...author, parked: { thread: priorId } } as KeptTask)
   assert.equal(await inspect(), undefined)
   save("task", author)
   assert.equal(await inspect(), retained)

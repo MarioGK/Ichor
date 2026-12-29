@@ -463,7 +463,9 @@ if (phase === "seed") {
   }
   await flush()
 } else if (phase === "launch") {
+  const { clearLaunchBackoff } = await import("../../src/engine/launch-backoff.ts")
   const queued = read()
+  const key = attemptKey(q, queued)
   const pristine = readFileSync(projection)
   const held = async () => {
     await step()
@@ -473,6 +475,9 @@ if (phase === "seed") {
     assert.deepEqual(read().collisionRetry, queued.collisionRetry)
     assert.deepEqual(read().workerRepairs, queued.workerRepairs)
     assert.deepEqual(read().parked, queued.parked)
+    // Each mutation is a separate case. Reusing the prior cancellation counter
+    // would skip the next ownership probe before it reaches the transport guard.
+    clearLaunchBackoff(key)
   }
   save("quest", { ...q, threads: [delta, old] } as Kept)
   await held()

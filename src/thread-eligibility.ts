@@ -87,6 +87,7 @@ export function eligibility(docs: {
       if (protect) blocked.add(id)
     }
     for (const id of q.threads ?? []) link(id)
+    for (const id of q.retainedCheckouts?.threads ?? []) blocked.add(id)
     for (const r of [q.leader, q.judge, q.short?.by]) if (r) link(r.thread, r)
     const seenAgents = immediate ? new Set<string>() : undefined
     for (const a of q.agents ?? []) {

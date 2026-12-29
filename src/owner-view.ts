@@ -231,7 +231,7 @@ export function forOwner<K extends Kind>(kind: K, doc: Docs[K], viewer?: string)
     }
     case "quest": {
       const q = ownerDecisionView(stripInternalProvenance(doc as Docs["quest"]))
-      const { agents: _, ...rest } = q
+      const { agents: _, retainedCheckouts: _held, ...rest } = q as Kept
       const out: Docs["quest"] = { ...rest }
       if (q.leader) out.leader = stripRun(q.leader)
       if (q.judge) out.judge = stripRun(q.judge)

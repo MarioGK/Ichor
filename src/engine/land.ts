@@ -9,6 +9,7 @@ import type { After } from "../after.ts"
 import { acceptAfter, completeAfter, currentAfter, interruptedAfter } from "./after-result.ts"
 import { closeQuestions } from "../ask.ts"
 import { handDeliveryHold, retainedWork } from "../worker-backup.ts"
+import { reserveCheckouts, uncertainCheckout } from "../delivery-retention.ts"
 import { cleanQuest, due } from "../cleanup.ts"
 import { git } from "../git.ts"
 import { needsIchorTypecheck, validIchorTypecheck } from "../ichor-typecheck.ts"
@@ -555,15 +556,21 @@ export async function byHand(quest: Quest, commit: string, gets = ""): Promise<v
   goingState.delete(q.id)
   const qNow = fresh(q) ?? q
   const done = (r: Run | undefined) => { if (r && !r.ended) void halt(r); return r && (r.ended ? r : over(r)) }
-  for (const t of tasksOf(qNow)) if (t.state !== "done") {
+  const tasks = tasksOf(qNow) as KeptTask[], pending: KeptTask[] = []
+  for (const t of tasks) if (t.state !== "done") {
     taskWaits.delete(t.id)
     const retainedRental = handDeliveryHold(qNow, t)
-    save("task", { ...t, ...(retainedRental && { retainedRental }), state: "done", why: undefined, commit: full, summary: "Finished by hand, together with the rest.", run: done(t.run), check: done(t.check) })
+    const uncertain = !retainedRental && uncertainCheckout(t)
+    if (uncertain) pending.push(t)
+    save("task", { ...t, ...(retainedRental && { retainedRental }), state: "done", why: undefined, commit: uncertain ? t.commit : full,
+      summary: "Finished by hand, together with the rest.", run: done(t.run), check: done(t.check) })
   }
+  const retainedCheckouts = reserveCheckouts(qNow, pending, tasks)
   // What was still being tried is tried no more. It is not said to run for ever.
   const quiet = (list: Proof[] | undefined) => list?.map(pr => pr.state === "runs" || pr.state === "waits" ? { ...pr, state: "none" as const, why: "Not tried by Ichor: it was put live by hand." } : pr)
   for (const t of tasksOf(q)) if (t.proofs?.some(pr => pr.state === "runs" || pr.state === "waits")) save("task", { ...t, proofs: quiet(t.proofs) })
   writeQuest(qNow, {
+    ...(retainedCheckouts && { retainedCheckouts }),
     ...(qNow.proofs && { proofs: quiet(qNow.proofs) }),
     state: "going", commit: full, pushed: Date.now(), leader: done(qNow.leader), judge: done(qNow.judge), short: undefined, moved: undefined, left: undefined,
     before: undefined, behind: undefined, behindStuck: undefined, behindOwner: undefined, behindStopped: undefined, help: undefined, advice: undefined, ended: undefined, why: undefined, closed: false, cleaned: false, cleanup: undefined, train: undefined,
@@ -613,7 +620,10 @@ export async function finish(q: Kept) {
     ])]
     const held = retainedWork(now)
     for (const branch of retained) held.branches.add(branch)
-    const parked = threadIds.filter(thread => !held.threads.has(thread)).map(thread => t3.parkedRef({ thread })).join(" ")
+    // Distinct thread IDs and branch fallbacks can map to the very same Git ref.
+    const reserved = new Set([...held.threads, ...held.branches, ...[...held.snapshots].map(sha => "writer-" + sha)]
+      .map(thread => t3.parkedRef({ thread })))
+    const parked = threadIds.map(thread => t3.parkedRef({ thread })).filter(ref => !reserved.has(ref)).join(" ")
     const drop = `if [ -n "$KEEP" ]; then
   refs=$(while read -r ref; do
     if grep -Fxq -- "$ref" <<< "$KEEP"; then continue; else [ "$?" = 1 ] || exit 1; fi

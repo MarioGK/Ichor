@@ -68,6 +68,8 @@ export type Kept = Quest & {
   waited?: number[]
   /** Every thread ever started for this quest, so parked refs go away at the end. */
   threads?: string[]
+  /** Independent delivery left a recovery checkout whose terminal evidence is incomplete. */
+  retainedCheckouts?: import("../delivery-retention.ts").RetainedCheckouts
   /** Main moved while this quest was open; merged early in working(). */
   moved?: { at: number; by?: string }
   /** Left from the time of the short helper check. A quest that still has it goes on to the test before going live. */

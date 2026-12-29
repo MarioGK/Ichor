@@ -5,6 +5,7 @@
 import { checkpoint, completed } from "./thread-progress.ts"
 import { sending } from "./thread-sending.ts"
 import { eligibility, type Lifecycle } from "./thread-eligibility.ts"
+import { holdsBranch } from "./delivery-retention.ts"
 import { checkSavedThread } from "./thread-safety.ts"
 import { runWorktreeCleanup } from "./cleanup.ts"
 import { fastProjectThreads } from "./thread-inventory-fast.ts"
@@ -117,6 +118,9 @@ export function collectStoreThreads(docs: {
     questById.set(q.id, q)
     const ended = q.state === "delivered" || q.state === "stopped"
     const uncleaned = ended && q.cleaned !== true
+    for (const id of q.retainedCheckouts?.threads ?? []) knownIds.add(id)
+    for (const title of q.retainedCheckouts?.titles ?? []) addMapSet(pendingTitles, q.project, title)
+    for (const branch of q.retainedCheckouts?.branches ?? []) addMapSet(activeBranchesByProject, q.project, branch)
     if (q.workerStart) {
       addMapSet(pendingTitles, q.project, q.workerStart.title)
       addMapSet(activeBranchesByProject, q.project, q.workerStart.branch)
@@ -456,7 +460,7 @@ export function chooseIchorThread(
     return { action: "skip", why: "task is still reserved for work or lacks saved completion evidence" }
   }
   if (ctx.snapshot.pendingTitles.get(ctx.project.id)?.has(t.title) ||
-      (branchName && ctx.snapshot.activeBranchesByProject.get(ctx.project.id)?.has(branchName))) {
+      holdsBranch(ctx.snapshot.activeBranchesByProject.get(ctx.project.id), branchName)) {
     return { action: "skip", why: "worker launch or branch still in use" }
   }
   const claim = ctx.snapshot.claims.get(t.threadId)
@@ -1328,7 +1332,7 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
                 freshInfo.thread.projectId !== t.projectId || freshInfo.thread.activeRunId ||
                 (isIchorTitle(t.title) && (freshInfo.thread.branch === undefined || freshInfo.thread.branch?.startsWith("ichor/"))) ||
                 [...freshSnap.pendingTitles.values()].some(titles => titles.has(t.title)) ||
-                [...freshSnap.activeBranchesByProject.values()].some(branches => branches.has(freshInfo.thread.branch ?? "")) ||
+                [...freshSnap.activeBranchesByProject.values()].some(branches => holdsBranch(branches, freshInfo.thread.branch)) ||
                 hasLiveDescendant(t.threadId, currentList, freshSnap, now) ||
                 hasLiveDescendant(t.threadId, combined, freshSnap, now)) continue
             const merged = mergeListAndShow(t, freshInfo.thread)

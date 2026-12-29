@@ -174,6 +174,8 @@ If the [push response is lost](../../deploy/tests/reconcile-delivery.ts), Ichor 
 
 If Git cannot identify the running version yet, Ichor retries the lookup even when the host reports the same version. For Ichor’s own deployment, a later successful signed-in browser check can [resolve a delivery timeout](../../src/engine/reconcile-live.ts) when Git confirms the earlier push is included. The quest keeps its original commit and failure history. Active repairs and requested rollbacks stay untouched. See the [shared release regression](../../deploy/tests/reconcile-live.ts).
 
+[Delivery recovery](../../src/engine/reconcile-live.ts) waits for a complete Git result even if a disconnected worker already printed a matching revision. A later verified reply can resume eligible work. Earlier page warnings, pending rollbacks and owner decisions stay in force. See [lost replies and rollback checks](../../deploy/tests/reconcile-live.ts).
+
 For older shared releases missing the push event, [recovery](../../src/engine/delivery-recovery.ts) requires a recorded send failure, a matching reviewed commit, membership in the tested release and completed tasks. The [shared release check](../../deploy/tests/reconcile-release.ts) covers a later main commit and a quest paused during verification.
 
 ## Measure whether a release helped
@@ -218,3 +220,5 @@ See the [confirmation controls](../../deploy/tests/takeback-page.ts), [proof com
 ## Multi-repo delivery and take-back
 
 When a quest touches multiple repositories, [landing](../../src/engine/land.ts) joins and verifies every unpushed repository before pushing any of them. Each repository’s push state is persisted as it lands so retries reconcile already-pushed repositories without pushing them twice. Branch cleanup deletes quest branches and parked refs across every touched repository, and **Take it back** ([`undo.ts`](../../src/engine/undo.ts)) reverses each touched repository idempotently. See the [multi-repo checks](../../deploy/tests/multi-repo.ts).
+
+For an [independent hand delivery](../../src/engine/land.ts), [cleanup](../../src/cleanup.ts) leaves unresolved repair branches and parked copies intact in every touched repository. The quest records the delivered commit separately from the unfinished repair. The [regression test](../../deploy/tests/retained-hand-delivery.ts) compares protected work with an unrelated completed task through terminal cleanup and a later sweep.

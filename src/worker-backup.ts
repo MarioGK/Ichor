@@ -1,5 +1,6 @@
 /** A saved launch or unresolved timeout still owns its disk. Never wake a rental for this check. */
 import type { Kept, KeptTask } from "./engine/kept.ts"
+import { checkoutReservations } from "./delivery-retention.ts"
 import { all, get, save } from "./store.ts"
 import type { Project, Quest, Server } from "./types.ts"
 
@@ -31,8 +32,8 @@ export function holdsRental(s: Server) {
   return (all("task") as KeptTask[]).some(t => retainedOn(t, s))
 }
 
-export function retainedWork(q: Quest) {
-  const branches = new Set<string>(), threads = new Set<string>(), titles = new Set<string>()
+export function retainedWork(q: Kept) {
+  const { branches, threads, titles, snapshots } = checkoutReservations(q.retainedCheckouts)
   for (const t of all("task") as KeptTask[]) {
     if (t.quest !== q.id || !t.retainedRental || !t.parked) continue
     threads.add(t.parked.thread)
@@ -47,7 +48,7 @@ export function retainedWork(q: Quest) {
     }
   }
   for (const a of q.agents ?? []) if (a.branch && branches.has(a.branch)) threads.add(a.thread)
-  return { branches, threads, titles }
+  return { branches, threads, titles, snapshots }
 }
 
 export function protectedDisk(id: string) {
