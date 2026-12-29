@@ -51,6 +51,7 @@ type Props = GatewayProps & {
   backLabel: string
   onBack: () => void
   onLeave: () => void
+  takeOpen?: string
   alerts: ReactNode
   detail: (row: SkillRow) => ReactNode
   comparison: ReactNode
@@ -123,6 +124,50 @@ export function SkillInventory(props: Props) {
     show({ name: row.name, review: inbox.includes(row) })
   }
 
+  function moveDecision(step: number) {
+    if (pending && inbox.length > 1) pick(inbox[(index + step + inbox.length) % inbox.length]!)
+  }
+
+  // Browsing must never accept, dismiss, or interrupt a confirmation. Scope the
+  // gesture to this decision and leave text selection, scrolling and pinching alone.
+  function listenForSwipes(el: HTMLDivElement | null) {
+    if (!el || !pending || inbox.length < 2) return
+    let start: Touch | undefined
+    const cancel = () => { start = undefined }
+    function begin(e: TouchEvent) {
+      cancel()
+      if (e.touches.length !== 1 || !(e.target as Element).closest("h2, .si-source, .sk-desc, .sk-waiting-meta")) return
+      const t = e.touches[0]!
+      if (t.clientX >= 24 && t.clientX <= innerWidth - 24) start = t
+    }
+    function move(e: TouchEvent) {
+      const t = e.touches[0]
+      if (!start || !t || e.touches.length !== 1 || window.getSelection()?.isCollapsed === false) return cancel()
+      const dx = Math.abs(t.clientX - start.clientX), dy = Math.abs(t.clientY - start.clientY)
+      if (dy > 8 && dy >= dx) return cancel()
+      // Chrome otherwise interprets the next tap as stopping an inertial scroll.
+      if (e.cancelable && dx > 6 && dx > dy * 2) e.preventDefault()
+    }
+    function end(e: TouchEvent) {
+      const from = start, t = e.changedTouches[0]
+      cancel()
+      if (!from || !t || from.identifier !== t.identifier || e.touches.length || props.takeOpen) return
+      if (window.getSelection()?.isCollapsed === false) return
+      const dx = t.clientX - from.clientX
+      if (Math.abs(dx) >= 56 && Math.abs(dx) > Math.abs(t.clientY - from.clientY) * 2) moveDecision(dx < 0 ? 1 : -1)
+    }
+    el.addEventListener("touchstart", begin, { passive: true })
+    el.addEventListener("touchmove", move, { passive: false })
+    el.addEventListener("touchend", end, { passive: true })
+    el.addEventListener("touchcancel", cancel)
+    return () => {
+      el.removeEventListener("touchstart", begin)
+      el.removeEventListener("touchmove", move)
+      el.removeEventListener("touchend", end)
+      el.removeEventListener("touchcancel", cancel)
+    }
+  }
+
   function changeFilter(value: string, nextTab: string) {
     onLeave()
     setPicked(undefined)
@@ -176,12 +221,14 @@ export function SkillInventory(props: Props) {
                   {title}{title === "Inbox" && <span>{inboxCount}</span>}
                   <Icon name={folded ? "down" : "up"} size={14} />
                 </Button>
-                {!folded && pending && inbox.length > 1 && <Button aria-label="Next decision" icon={<Icon name="next" size={16} />}
-                  onClick={() => pick(inbox[(index + 1) % inbox.length]!)}>{null}</Button>}
+                {!folded && pending && inbox.length > 1 && <>
+                  <Button aria-label="Previous decision" className="si-previous" icon={<Icon name="next" size={16} />} onClick={() => moveDecision(-1)}>{null}</Button>
+                  <Button aria-label="Next decision" icon={<Icon name="next" size={16} />} onClick={() => moveDecision(1)}>{null}</Button>
+                </>}
                 {!folded && !pending && (active || mcp) && <Button aria-label="Return to inbox" icon={<Icon name="back" size={16} />}
                   onClick={() => inbox[0] ? pick(inbox[0]) : show()}>{null}</Button>}
               </div>
-              {!folded && <div className="si-content" key={active?.name}>
+              {!folded && <div className="si-content" key={active?.name} ref={listenForSwipes}>
                 {mcp ? <Gateway {...props} tool={mcp.tool} /> : active ? <>
                   <h2><Icon name={shelf(active).icon} size={26} />{active.name}</h2>
                   {detail(active)}

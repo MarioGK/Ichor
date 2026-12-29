@@ -1,5 +1,5 @@
 /** Owner-only skill reviews, inventory and optional worker comparison. */
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react"
+import { useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
 import type { SkillOn, SkillRow, SkillsView } from "../skills.ts"
 import { isOwner } from "../rights.ts"
 import { feel } from "./effects/feel.ts"
@@ -379,6 +379,33 @@ export type SkillsContentProps = GatewayProps & {
   onBack?: () => void
 }
 
+/** Only fold descriptions that actually take more than three lines at this width. */
+function SkillDescription({ text }: { text: string }) {
+  const id = useId()
+  const body = useRef<HTMLParagraphElement>(null)
+  const [long, setLong] = useState(false)
+  const [open, setOpen] = useState(false)
+  useLayoutEffect(() => {
+    const el = body.current!
+    const measure = () => setLong(el.scrollHeight > 3 * parseFloat(getComputedStyle(el).lineHeight) + 1)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [text])
+  function toggle() {
+    if (open) body.current?.closest(".si-focus")?.querySelector(".si-bar")?.scrollIntoView({ block: "nearest" })
+    setOpen(!open)
+  }
+  return <div className="si-description">
+    <p className="sk-desc" ref={body} id={id} data-folded={long && !open || undefined}>{text}</p>
+    {long && <Button className="si-description-toggle" size="sm" kind="quiet" aria-controls={id} aria-expanded={open}
+      icon={<Icon name={open ? "up" : "down"} size={14} />} onClick={toggle}>
+      {open ? "Show less" : "Read full description"}
+    </Button>}
+  </div>
+}
+
 function SkillDetail({ row, view, texts, onRead, textLoading, offline, onAccept, acceptBusy, takeOpen, takeErrors, takeBusy, onConfirmTake, onOpenTake, onCloseTake }: SkillsContentProps & { row: SkillRow; view: SkillsView }) {
   const waiting = row.waiting
   const doc = texts?.[row.name]
@@ -395,7 +422,8 @@ function SkillDetail({ row, view, texts, onRead, textLoading, offline, onAccept,
       {waiting.at ? " · " + short(waiting.at) : ""}
       {waiting.why && <span>{waiting.why}</span>}
     </p>}
-    {!waiting && row.description && <p className="sk-desc">{row.description}</p>}
+    {!waiting && !row.bad && <p className="si-source">{status(row, view.servers)}</p>}
+    {!waiting && row.description && <SkillDescription key={row.description} text={row.description} />}
     {row.bad && <p role="alert" className="sk-error">{row.bad}</p>}
     {row.library && !row.bad && <>
       {stale && <p role="status" className="sk-waiting-note">This skill changed. Read the latest version before accepting.</p>}

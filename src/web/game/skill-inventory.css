@@ -43,6 +43,7 @@
   color: var(--gk-accent-text);
 }
 .si-bar .gk-btn:first-child { flex: 1; justify-content: start }
+.si-bar .si-previous svg { transform: rotate(180deg) }
 .si-bar .gk-btn-label {
   display: flex;
   align-items: center;
@@ -64,6 +65,22 @@
   font: 680 var(--size-5)/1.25 var(--font-body);
 }
 .si-content h2 svg { flex: none }
+.si-content :is(h2, .si-source, .sk-desc, .sk-waiting-meta) { touch-action: pan-y pinch-zoom }
+.si-source { color: var(--dim); font-size: var(--size-2) }
+.si-description .sk-desc { font-size: var(--size-3); line-height: 1.45 }
+.si-description .sk-desc[data-folded] {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.si-description .si-description-toggle {
+  min-height: var(--tap);
+  border-color: transparent;
+  background: transparent;
+  color: var(--text);
+  margin-inline-start: calc(-1 * var(--space-2));
+}
 .si-content .gk-btn-label, .si-compare .gk-btn-label { white-space: normal }
 .si-content .sk-reader-files { max-height: 180px; overflow: auto }
 .si-content .sk-code { max-height: none; overflow: visible; font-family: var(--font-body) }

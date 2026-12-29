@@ -148,7 +148,9 @@ function makeRichSkillsView(count = 36): SkillsView {
     const n = String(i + 1).padStart(2, "0")
     skills.push({
       name: `terrascale-helper-${n}`,
-      description: `Helper skill ${n} kept by TerraScale/workspace on gamma.`,
+      description: n === "36"
+        ? "Use this helper for a change in the workspace. Check the current task and read the relevant guide. ".repeat(12) + "End of description."
+        : `Helper skill ${n} kept by TerraScale/workspace on gamma.`,
       library: false,
       accepted: false,
       on: [
@@ -1109,6 +1111,30 @@ try {
     await hit('[data-skill="terrascale-helper-36"]', width, "last skill tile")
     await waitFor(`${q(".si-content h2")}?.textContent === "terrascale-helper-36" &&
       ${q(tab("skills"))}.scrollTop === 0 && document.activeElement === ${q(".si-bar button")}`, "Selected skill and keyboard focus returned to the inspector")
+    const description = ".si-content .sk-desc"
+    const expand = ".si-description-toggle"
+    const lines = () => evalPage<number>(`Math.round(${q(description)}.clientHeight / parseFloat(getComputedStyle(${q(description)}).lineHeight))`)
+    need(await lines() === 3, `${width}px long description must leave the actions in view`)
+    await hit(expand, width)
+    await waitFor(`${q(expand)}.getAttribute("aria-expanded") === "true" && ${q(description)}.innerText.endsWith("End of description.")`, "Read the full description")
+    need(await lines() > 3, "Description expanded")
+    await hit(expand, width)
+    await waitFor(`${q(expand)}.getAttribute("aria-expanded") === "false"`, "Fold the description")
+    if (mobile) {
+      const { x, y } = await evalPage<{ x: number; y: number }>(`(() => {
+        const r = ${q(".si-content h2")}.getBoundingClientRect()
+        return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+      })()`)
+      const point = (offset: number) => [{ x: x - offset, y, id: 0, radiusX: 10, radiusY: 10, force: 1 }]
+      await cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: point(0) })
+      for (const offset of [16, 40, 72, 96]) {
+        await cdp("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: point(offset) })
+      }
+      await cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+    } else await hit('[aria-label="Next decision"]', width)
+    await waitFor(`${q(".si-content h2")}?.textContent === "terrascale-ts-sdk" && !${q(expand)}`, "Short description needs no disclosure")
+    await hit('[aria-label="Previous decision"]', width)
+    await waitFor(`${q(".si-content h2")}?.textContent === "terrascale-helper-36" && ${q(expand)}?.getAttribute("aria-expanded") === "false"`, "Return without deciding")
     await hit(".si-content .sk-take button", width)
     await waitFor(`!!${q(".sk-take-confirm")}`, "Review a server copy without accepting")
     await evalPage("history.back()")
@@ -1530,8 +1556,9 @@ try {
     }
     for (const hash of ["skills", "schedules"]) {
       await open(`f-${hash}`, hash)
-      await waitFor(`!!document.querySelector('.app[data-page="chat"]:not([data-pending]) main')`,
-        `${width}px ${role} direct ${hash} returns to chat`)
+      await waitFor(`document.querySelector("main h2.gt-subtitle")?.textContent === "That place is not here" &&
+        document.querySelector("main").innerText.includes("Back to All Gods") && !document.querySelector(".gchat")`,
+        `${width}px ${role} sees the unavailable page for direct ${hash}`)
       need(!(await evalPage<boolean>(restricted)), `${width}px ${role} opened ${hash} directly`)
     }
     await open("memory", "w/harbor/setup/memory")

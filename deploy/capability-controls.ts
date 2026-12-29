@@ -2699,7 +2699,8 @@ export const reviewed: Record<string, readonly string[]> = {
     "SkillInventory/Button.onClick:data-tone=\"done\" data-tool={tool.key} onClick={() => show({ gateway: true, tool })}",
     "SkillInventory/Button.onClick:onClick={() => changeFilter(\"\", \"all\")}",
     "SkillInventory/Button.onClick:onClick={() => inbox[0] ? pick(inbox[0]): show()}",
-    "SkillInventory/Button.onClick:onClick={() => pick(inbox[(index + 1) % inbox.length] !)}",
+    "SkillInventory/Button.onClick:onClick={() => moveDecision(-1)}",
+    "SkillInventory/Button.onClick:onClick={() => moveDecision(1)}",
     "SkillInventory/Button.onClick:onClick={() => pick(row)}",
     "SkillInventory/Button.onClick:onClick={() => { changeFilter(\"\", tab); search.current?.focus() }}",
     "SkillInventory/Button.onClick:onClick={() => { if (folded && inbox[0]) pick(inbox[0]) else setFolded(!folded) }}",
@@ -2710,6 +2711,10 @@ export const reviewed: Record<string, readonly string[]> = {
     "SkillInventory/div.data-setting:data-setting={setting}",
     "SkillInventory/input.onChange,onKeyDown:onChange={e => changeFilter(e.target.value, tab)} onKeyDown={e => { if (e.key !== \"Enter\" || e.nativeEvent.isComposing || query !== filter) return; if (first) pick(first) else if (firstTool) show({ gateway: true, tool: firstTool }) else return; search.current?.blur() }} type=\"search\" value={filter}",
     "SkillInventory/summary.:",
+    "listenForSwipes/addEventListener:\"touchcancel\", cancel @ el",
+    "listenForSwipes/addEventListener:\"touchend\", end, { passive: true } @ el",
+    "listenForSwipes/addEventListener:\"touchmove\", move, { passive: false } @ el",
+    "listenForSwipes/addEventListener:\"touchstart\", begin, { passive: true } @ el",
     "gateway/Button.onClick:data-tone={health === \"MCP ready\" ? \"done\": health === \"MCP issue\" ? \"bad\": \"calm\"} onClick={() => show({ gateway: true })}",
   ],
   "web/game/skill-shelf.ts": [
@@ -3792,6 +3797,7 @@ export const reviewed: Record<string, readonly string[]> = {
     "save/payload:\"word.add\".word",
   ],
   "web/skills.tsx": [
+    "SkillDescription/Button.onClick:onClick={toggle}",
     "SkillCard/TakeControl.onClose,onConfirm,onOpen:disabled={disabled} onClose={onCloseTake} onConfirm={onConfirmTake} onOpen={onOpenTake}",
     "SkillComparison/summary.:",
     "SkillDetail/Button.onClick:disabled={disabled || !!acceptBusy || loading || !doc || !!stale} onClick={() => doc && onAccept?.(row.name, doc.hash)}",
