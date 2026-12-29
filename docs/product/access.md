@@ -26,6 +26,8 @@ See [connection identity](../../src/admin/origin.ts), [control access](../../src
 
 ## Sharing a workspace
 
+In **Settings → You → Signed in as**, [your account](../../src/web/settings/tabs/you.tsx) lists the active workspaces where you’re a **Project Owner**. **Global owner** applies across Ichor. A promotion or demotion [updates this list while it’s open](../../deploy/tests/settings-priority.ts).
+
 Open the workspace you want to share, then go to **Settings → People**. The global owner and project Owners can invite people here. Everyone who joins can read the shared chat from the first message.
 
 1. Enter the email address the person uses to sign in. Invitations default to **Member**. Only the global owner can choose **Owner** to give someone responsibility for this project.

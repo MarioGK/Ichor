@@ -1,6 +1,6 @@
 /** Settings keeps frequent controls visible and puts other preferences behind a disclosure. */
 import { findChromium, withPage } from "../page-kit.ts"
-import { enter, start } from "../settings-kit.ts"
+import { enter, start, stored } from "../settings-kit.ts"
 import { size } from "../settings-shots.ts"
 
 if (!findChromium()) {
@@ -199,6 +199,18 @@ try {
       if (hitsRestricted) throw new Error(`Non-owner must not find restricted owner destinations through search for "${query}".`)
     }
     console.log("Non-owner cannot see or search God’s folder, Skills or Schedules in Settings.")
+
+    await page.eval('location.hash = "settings/you"')
+    const account = `${tag(".st-main [data-setting=account] .st-grow")}?.innerText`
+    const member = `${account}?.includes("Member") && !${account}?.includes("Owner")`
+    await page.waitFor(member, { label: "Member account" })
+    const harbor = stored(ichor.home, "project", "harbor")
+    ichor.ts.seed("project", { ...harbor, owners: ["mem"], peopleRev: 1 })
+    await page.waitFor(`${account}?.includes("Project Owner · Harbor") && !${account}?.includes("Global owner")`,
+      { label: "Signed in as lists a promotion in Harbor only" })
+    ichor.ts.seed("project", { ...harbor, owners: [], peopleRev: 2 })
+    await page.waitFor(member, { label: "Demotion clears the project name and Owner label" })
+    console.log("The account follows project promotion and demotion without reloading.")
   })
 } finally {
   await ichor.close()

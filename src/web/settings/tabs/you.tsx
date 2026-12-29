@@ -1,5 +1,5 @@
 import { Button } from "../../game/kit.tsx"
-import { useMe } from "../../live.ts"
+import { useLiveSlice } from "../../live.ts"
 import { Person } from "../../ui.tsx"
 import { saveDevice, useDevice, usualDevice, type Device } from "../../device.ts"
 import { Choice, Own, Section } from "../row.tsx"
@@ -21,7 +21,11 @@ const S = items({
 })
 const keep = (change: Partial<Device>) => { let there = false; return onDevice(() => { there = saveDevice(change) }, () => there) }
 function View() {
-  const d = useDevice(), me = useMe(), role = me?.role === "guest" ? "Guest" : me?.role === "member" ? "Member" : "Owner"
+  const d = useDevice()
+  const { me, projects } = useLiveSlice(s => ({ me: s.me, projects: s.project }))
+  const owned = me?.role === "member" ? projects.filter(p => p.projectOwner && !p.archived).map(p => p.name) : []
+  const role = me?.role === "owner" ? "Global owner" : me?.role === "guest" ? "Guest"
+    : owned.length ? `Project Owner · ${owned.join(", ")}` : "Member"
   const captionStyle: GodCaptionStyle = (me as { godCaptionStyle?: GodCaptionStyle } | undefined)?.godCaptionStyle === "flag" ? "flag" : "fold"
   return <>
   <Section title="How you work" note="Only this device">
@@ -29,7 +33,14 @@ function View() {
   </Section>
   <Section title="Your account" note="All your devices">
     <Choice s={S.godCaptionStyle} value={captionStyle} usual="fold" options={captionStyles} save={style => change("god.captionStyle", { style })} />
-    <Own s={S.account}>{me && <ul className="st-list"><li><Person id={me.id} /><span className="st-grow"><b>{me.name || "The owner"}</b><small>{me.email ? `${me.email} · ` : ""}{role}</small></span></li></ul>}</Own>
+    <Own s={S.account}>{me && <ul className="st-list"><li>
+      <Person id={me.id} />
+      <span className="st-grow">
+        <b>{me.name || (me.role === "owner" ? "The owner" : "You")}</b>
+        {me.email && <small>{me.email}</small>}
+        <small>{role}</small>
+      </span>
+    </li></ul>}</Own>
     <Own s={S.out}><form method="post" action="/auth/logout"><Button type="submit">Sign out</Button></form></Own>
     <Own s={S.data}><p><a className="button" href="/about/data" download>Download</a></p></Own>
   </Section></>
