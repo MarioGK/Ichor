@@ -55,4 +55,27 @@ try {
     if (!intact || calls !== 1 || !wait) failures.push(test)
   }
   assert.deepEqual(failures, [])
+
+  // A suspended shell can wake after its flock helper got the key on time.
+  // Delay the handoff after a real flock, before this checkout could start.
+  const worker = join(home, "suspended")
+  mkdirSync(worker)
+  const rental = save("server", { ...on, id: "rental",
+    rented: { state: "awake", project: project.id, shop: true, made: Date.now(), instance: "fixture" } })
+  let paused = false
+  byAgent.run = async (_target, script, vars) => {
+    if (!vars.CMD) return { ok: true, out: `@commit-sha ${salt}\n@commit-tree ${salt}\n@prep-ok\n`, err: "" }
+    assert(vars.ICHOR_RENTED && vars.ICHOR_DOTNET_CANDIDATE)
+    const delay = 'flock() { command flock "$@" || return $?; if [ "${!#}" = 8 ]; then touch "$HOME/held"; sleep 1.2; fi; }\n'
+    const child = Bun.spawn(["bash", "-c", delay + script], {
+      env: { ...vars, HOME: worker, PATH: process.env.PATH! }, stdout: "pipe", stderr: "pipe",
+    })
+    const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])
+    paused = existsSync(join(worker, "held"))
+    return { ok: code === 0, out, err }
+  }
+  const delayed = await prove(project, { on: rental, commit: salt, wants: [{ run: "dotnet build Example" }], noRetry: true })
+  const deferred = "wait" in delayed && delayed.wait === "Server rental is finishing another job."
+  console.log("Suspended shell", { paused, deferred })
+  assert(paused && deferred, "an expired detached submission continued into checkout")
 } finally { rmSync(home, { recursive: true, force: true }) }

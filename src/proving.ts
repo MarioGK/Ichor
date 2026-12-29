@@ -615,6 +615,10 @@ defer_job() {
   echo "@busy-reason $1" >&2; echo @busy; exit 0
 }
 handoff=5
+handoff_at=
+if [ -n "\${ICHOR_RENTED:-}" ] && [ -n "\${ICHOR_DOTNET_CANDIDATE:-}" ] && [ -z "\${AFTER_CHECK:-}" ]; then
+  handoff_at=${workerMilliseconds}
+fi
 [ "$LIMIT" -ge "$handoff" ] || handoff="$LIMIT"
 if [ -z "\${AFTER_CHECK:-}" ]; then
 exec 8>"$root/done/$KEY.lock"
@@ -705,6 +709,12 @@ cleanup() {
 }
 trap cleanup EXIT
 ${startupLock}
+# A suspended rental can resume after flock granted the lock. Bound the
+# whole admission by elapsed wall time, before checkout or any build starts.
+if [ -n "$handoff_at" ] && [ $((${workerMilliseconds} - handoff_at)) -gt $((handoff * 1000)) ]; then
+  cleaned_procs=1
+  defer_job job
+fi
 
 checkout() {
   if [ -z "$COMPARISON_MAIN" ]; then
