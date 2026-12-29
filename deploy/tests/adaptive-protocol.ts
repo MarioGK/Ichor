@@ -127,8 +127,9 @@ try {
   const next = { ...draft, turns: [{ text: draft.turns[0]!.text, reply: read(valid) }, { text: "Shade 1, Shade 2" }] }
   assert.equal(read(research, next)?.tradeoff, research.tradeoff)
   const history = prompt(next)
-  for (const term of ["focused short question", "principal benefit and cost", a.preview, "Shade 1, Shade 2", '"multi":true', '"recommended":true'])
+  for (const term of ["focused short questions", '"questions":[{"question":"first independent question"', "principal benefit and cost", a.preview, "Shade 1, Shade 2", '"multi":true', '"recommended":true'])
     assert.ok(history.includes(term), term)
+  assert.ok(!history.includes("Ask one focused short question"))
   const review = { phase: "review", text: "Ready", proof: "Compare samples", briefs: [
     { project: "lake", title: "Compare", goal: "Study tones", proof: "Samples", reviewOnly: true, after: [] },
   ] }

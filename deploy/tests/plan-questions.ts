@@ -35,8 +35,17 @@ try {
   assert.deepEqual(parse({ ...group, questions: [multi] }, draft, false)?.questions, [multi])
   assert.equal(parse({ ...group, phase: "research" }), undefined)
   const prompt = planningPrompt(draft, [project], true, [], "")
-  assert.match(prompt, /"question":"one focused question"/)
-  assert.doesNotMatch(prompt, /"questions":/)
+  assert.match(prompt, /"questions":\[\{"question":"first independent question"/)
+  assert.match(prompt, /"question":"second independent question"/)
+  assert.match(prompt, /no question count cap/)
+  assert.match(prompt, /Defer genuine dependencies/)
+  assert.match(prompt, /Retain scoped decisions and never repeat an answered question or a rejected recommendation/)
+  assert.match(prompt, /Only reopen changed or genuinely missing details/)
+  assert.match(prompt, /ordered JSON array of \{"number":1,"question":"exact question","selected":\["chosen labels"\],"text":/)
+  assert.match(prompt, /"multi":true only when choices are compatible/)
+  assert.match(prompt, /never beside the questions array/)
+  assert.doesNotMatch(prompt, /"question":"one focused question"/)
+  assert.doesNotMatch(prompt, /reply-level "multi"/)
 
   for (const extra of [{ question: "Other?" }, { choices: [] }, { multi: false }, { suggestion: title.suggestion },
     { tradeoff: "" }, { questions: null }, { questions: [] }, { briefs: [] }, { proof: "Early" }])
@@ -78,6 +87,13 @@ try {
 
   const answers = "Grid | Author, Page | My shelf | Back to the last page"
   const answered = { ...draft, turns: [{ text: wish, reply }, { text: answers }] }
+  const researchPrompt = planningPrompt(answered, [project], true, [], "")
+  assert.match(researchPrompt, /Next phase: research/)
+  assert.match(researchPrompt, /"questions":\[\{"question":"first independent question","tradeoff":"principal benefit and cost"/)
+  assert.match(researchPrompt, /"question":"second independent question","tradeoff":"its principal benefit and cost"/)
+  assert.match(researchPrompt, /focused short questions/)
+  const lookupPrompt = planningPrompt(answered, [project], true, [], "", [{ title: "Docs", finding: "Finding", url: "https://example.com/docs" }])
+  assert.match(lookupPrompt, /normal grouped phase JSON/)
   const follow = { ...single, question: "How large should the grid covers be?", tradeoff: "Larger covers fit fewer books.",
     choices: [{ label: "Large", detail: "More detail", preview: "bad" }, { label: "Small", detail: "More books" }] }
   const next = parse({ ...shared, phase: "research", questions: [follow] }, answered)
@@ -97,6 +113,13 @@ try {
   assert.ok(parse(review, ready))
   for (const fields of [{ questions }, { questions: [] }, { question: "" }, { choices: [] }, { suggestion: null },
     { tradeoff: null }, { multi: false }]) assert.equal(parse({ ...review, ...fields }, ready), undefined)
+  const reviewPrompt = planningPrompt(ready, [project], true, [], "")
+  assert.match(reviewPrompt, /Next phase: review/)
+  assert.match(reviewPrompt, /Otherwise ask all currently unresolved material questions together in their earlier phase/)
+  assert.match(reviewPrompt, /reopening only changed or genuinely missing details and never repeating retained decisions/)
+  assert.match(reviewPrompt, /"phase":"proof".*"questions":/)
+  assert.match(reviewPrompt, /Show no pending question on review/)
+  assert.doesNotMatch(reviewPrompt, /"tradeoff"/)
 
   // A valid large turn fits the wire budget but forces a compact history row.
   const filler = "Long example ".repeat(26)
