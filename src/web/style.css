@@ -611,7 +611,7 @@ button.send:enabled { color: var(--bright) }
   .tabbar .count { position: absolute; top: 3px; left: calc(50% + 6px) }
   .tabbar .tab-dot { position: absolute; top: 8px; left: calc(50% + 10px); width: 7px; height: 7px; rotate: 45deg; background: var(--ask); box-shadow: 0 0 8px color-mix(in srgb, var(--ask) 70%, transparent) }
   /* WebKit can report zero or the pre-keyboard height for 100dvh while typing. */
-  .app:has(.gchat textarea:focus) { height: var(--vv-height, 100dvh) }
+  .app:has(.gchat textarea:focus) { height: var(--vv-height, 100dvh); max-height: 100% }
   /* The folder editor fits the visible rectangle, including Safari's pan.
      Keep its outer page sized to the layout viewport throughout the edit. */
   .app:has(.folder-editor) { height: 100% }
