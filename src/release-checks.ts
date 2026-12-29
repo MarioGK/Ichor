@@ -115,14 +115,29 @@ export function checkMinutes(steps: readonly Step[], fullCovers: boolean) {
     + of(s => !s.journey!.startsWith("--app ")) * MINUTES.suite + (covered ? 0 : of(s => s.scenario) * MINUTES.scenario))
 }
 
+/** Keep the same lock as older workers, inside the proof deadline. The
+ * host cannot pass the descriptor to a build daemon. A lock error must
+ * never be taken for the expected failure on the old code. */
+const startupGuard = `run_startup() {
+  if [ -z "\${ICHOR_BRYTA_STARTUP_LOCK:-}" ]; then "$@"; return; fi
+  local status=0
+  exec 6>>"$ICHOR_BRYTA_STARTUP_LOCK" || exit 126
+  flock -x 6 || exit 126
+  "$@" 6>&- || status=$?
+  exec 6>&-
+  return "$status"
+}`
+
 /** The old side of several regression checks, built once. Each one must fail there by itself: when one passes, the
  * whole check passes on the old code, and the runner then refuses it. The current side is the release check's. */
 function comparison(wants: readonly Step[][]) {
   const lone = (steps: Step[]) => !steps.some(s => s.build)
+  const guard = wants.some(steps => steps.some(s => s.startup)) ? "run_startup " : ""
   const checks = wants.map(steps => {
     const run = unique(steps.filter(s => s.startup || s.journey).map(command))
     // One that asked for the whole build fails with it. Another one gets the part that it needs.
-    const parts = lone(steps) ? run.map(c => c === start ? "startup" : `journeys && ${c}`) : ['[ "$built" = 1 ]', ...run]
+    const parts = lone(steps) ? run.map(c => c === start ? "startup" : `journeys && ${c}`)
+      : ['[ "$built" = 1 ]', ...run.map(c => c === start ? guard + c : c)]
     return { told: run.join(" && ") || "true", run: parts.join(" && ") }
   })
   return `set -uo pipefail
@@ -134,7 +149,7 @@ fi
 ${environment}
 built=1 journeys=
 ${build} || built=0
-startup() { if [ "$built" = 1 ]; then ${start}; else ${start.replace(/ --no-build$/, "")}; fi; }
+${guard ? startupGuard + "\n" : ""}startup() { if [ "$built" = 1 ]; then ${guard}${start}; else ${guard}${start.replace(/ --no-build$/, "")}; fi; }
 journeys() {
   if [ "$built" = 1 ]; then return; fi
   if [ -z "$journeys" ]; then journeys=0; ${journeyBuild} || journeys=1; fi
@@ -195,6 +210,7 @@ changed() {
 }
 verify_checkout
 ${review} "$COMPARISON_MAIN"
+${startupGuard}
 if ${compile ? "true" : "changed . ':(exclude)docs/**' ':(exclude).agents/skills/**' ':(exclude)README.md'"}; then
 ${environment.replace(/^/gm, "  ")}
   flags=()
@@ -203,10 +219,10 @@ ${environment.replace(/^/gm, "  ")}
   fi
   ${clean ? `${zeroWarnings}\n  ` : ""}${build} -warnaserror "\${flags[@]}"${clean ? ' 2>&1 | tee "$HOME/build.log"\n  zero_warnings' : ""}
   if changed ':(icase)**/Migrations/**' ':(icase)**/Schema/**'; then
-    ${start} --seed-baseline "$HOME/upgrade-baseline"
-    ${start} --upgrade-from "$HOME/upgrade-baseline"
+    run_startup ${start} --seed-baseline "$HOME/upgrade-baseline"
+    run_startup ${start} --upgrade-from "$HOME/upgrade-baseline"
   else
-    ${start}
+    run_startup ${start}
   fi
 ${runs.map(line => `  ${line}\n`).join("")}fi
 verify_checkout

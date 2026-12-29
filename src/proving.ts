@@ -1263,6 +1263,9 @@ async function executeRun(
   // and caches the run. Reading it needs no compiler, even under pressure.
   const request = spec.guard
   const release = candidate ? request?.dispatch?.(spec) : undefined
+  // Only the exact generated release scripts acquire the shared port at
+  // each host start. Unknown commands still hold it for the whole run.
+  const stagedStartup = !!release && build === "bryta-startup"
   const guard = candidate && (request || server.rented || get("project", p.id)) ? { ...request,
     current: () => (release ? release.active() : !request || request.current()) && assignedBuild(p, server),
   } : request
@@ -1339,7 +1342,7 @@ async function executeRun(
       COMPARISON_MAIN: spec.comparisonMain ?? "",
       MAIN_BRANCH: target.branch,
       ...(hold?.candidate && { ICHOR_BUILD_CPUS: String(hold.cpus), ICHOR_DOTNET_CANDIDATE: hold.candidate }),
-      ...(hold?.build === "bryta-startup" && { ICHOR_BRYTA_STARTUP: "1" }),
+      ...(build === "bryta-startup" && { ICHOR_BRYTA_STARTUP: stagedStartup ? "step" : "1" }),
       ...(spec.coverage && { COVERAGE: spec.coverage, EXPECTED_TREE: spec.tree, FILES: "", NODE_OPTIONS: "--max-old-space-size=4096" }),
       CHECKOUT: spec.checkout,
       NEW_COMMIT: spec.newCommit,
@@ -1365,7 +1368,7 @@ async function executeRun(
     if (spec.afterAttempt && (!r.ok || ("lost" in r && r.lost) || afterTree(r.out, spec.key, spec.checkout) !== spec.tree))
       return { wait: "Waiting for the worker's post-release result.", cause: "room" }
     return parseAnswer(server, p, spec, r)
-  }, job === "light", build, candidate, guard)
+  }, job === "light", stagedStartup ? "dotnet" : build, candidate, guard)
 }
 
 async function parseAnswer(server: Server, p: Project, spec: RunSpec, r: Awaited<ReturnType<typeof run>>): Promise<RunResult> {

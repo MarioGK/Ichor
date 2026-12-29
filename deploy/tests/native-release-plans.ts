@@ -107,6 +107,18 @@ test -f ${home}/built && [[ "$*" == *" --no-build -- "* ]] || exit 9
   assert.deepEqual(parts.runWants.map(w => w.files?.[0]), [files[0], "other.cs", undefined], "Files of one part reached the old code of another")
   console.log("The old code is built once for the same files. One suite that passes there is not hidden by those that fail.")
 
+  // A lock fault is inconclusive, even inside a conditional on the old
+  // checkout or its fallback when building the whole solution failed.
+  for (const run of [`${startup} --release`, `${build} && ${startup} --release`]) {
+    const [comparison] = planned([task(1, [{ run, before: true }])]).plan.runWants
+    const oldHost = { ROLE: "before", ICHOR_BRYTA_STARTUP_LOCK: home, FAIL: run.startsWith(build) ? "" : "build" }
+    assert.equal(execute(comparison!.run!, oldHost).code, 126)
+    const locked = execute(comparison!.run!, { ...oldHost, ICHOR_BRYTA_STARTUP_LOCK: join(home, "port.lock") })
+    assert.equal(locked.code, 0, locked.out)
+    assert(locked.log.includes("startup"))
+  }
+  console.log("A broken startup lock cannot certify a failure on the old checkout.")
+
   const loja = planned([task(1, [...["ledger", "recovery"].map(v => ({ run: voucher(v) })), { run: `${journey} -- --app loja` }])]).native.what
   const scenarios = (log: string[]) => log.filter(line => line.includes("vouchers=")).length
   const full = execute(loja.run, { BRYTA_JOURNEY_VOUCHERS: "ledger" })

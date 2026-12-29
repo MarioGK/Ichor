@@ -17,7 +17,7 @@ export function busyProof(server: string, report: string) {
 
 /** Scheduling hints only. Keep the original program, result and proof key intact. */
 export function plannedBuild(command: string): Build | undefined {
-  // This script compiles the host and opens 127.0.0.1:5188 in each checkout.
+  // Older hosts and explicitly pinned ports share a local listener.
   if (/\bbryta-debugging\/scripts\/host-startup\.sh\b/.test(command)) return "bryta-startup"
   if (/(?:^|[\s/;&|("'=])dotnet\s+(?:build|run|test|publish|msbuild|pack|watch)\b/i.test(command)) return "dotnet"
   if (/(?:^|[\s/;&|("'=])(?:tsc|tsgo)(?:\.js)?(?:\s|$|[;&|)"'])/.test(command)) return "typescript"
@@ -44,7 +44,10 @@ export const startupLock = `if [[ "\${ICHOR_DOTNET_CANDIDATE:-}" =~ ^[0-9a-f]{64
   exec 5>"$root/done/dotnet-$ICHOR_DOTNET_CANDIDATE.lock"
   flock -w 5 5 || { echo "@busy-reason candidate" >&2; echo @busy; exit 0; }
 fi
-if [ "\${ICHOR_BRYTA_STARTUP:-}" = 1 ]; then
+unset ICHOR_BRYTA_STARTUP_LOCK
+if [ "\${ICHOR_BRYTA_STARTUP:-}" = step ]; then
+  export ICHOR_BRYTA_STARTUP_LOCK="$shop/bryta-startup.lock"
+elif [ "\${ICHOR_BRYTA_STARTUP:-}" = 1 ]; then
   exec 6>"$shop/bryta-startup.lock"
   # A previous checkout can be finishing its cleanup after a restart.
   # Avoid losing a full release turn over this short handoff.

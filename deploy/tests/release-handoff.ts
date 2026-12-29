@@ -34,7 +34,12 @@ try {
   mkdirSync(work)
   git("init", "-q", "--bare", "-b", "main", bare); git("init", "-q", "-b", "main"); git("remote", "add", "origin", bare)
   write(review, `#!/bin/bash\necho review >> ${calls}`)
-  write(startup, `#!/bin/bash\necho "start $ROLE" >> ${calls}\necho Healthy`)
+  write(startup, `#!/bin/bash
+# The generated command must own the same lock as an older, pinned host.
+exec 9>>"$PORT_LOCK"
+if flock -n 9; then echo unlocked >> ${calls}; exit 1; fi
+echo "start $ROLE" >> ${calls}
+echo Healthy`)
   write(limited, `#!/bin/bash
 if [ "$1" != dotnet ]; then exec "$@"; fi
 if [ "$2" = build ]; then echo "$ROLE BUILD" >> ${calls}; exit 0; fi
@@ -64,6 +69,7 @@ echo "PASS Loja"`)
   const load = { at: now, online: true, cores: 56, load1: 0, freeGb: 24, totalGb: 32, diskGb: 100 }
   const original = save("server", { id: "former", on: true, ssh: null, load })
   const probes: string[] = [], launches: string[] = []
+  let active = 0, peak = 0
   let mode = "lost"
   const disk = new Map<string, string>()
   byAgent.run = async (on, script, vars) => {
@@ -77,9 +83,14 @@ echo "PASS Loja"`)
         script = 'exec 9<"$HOME/ichor/proofs/done/$READ_PROOF.lock"; flock -n 9 || exit 1\n' + script.replace("-w 18", "-w 0.1")
       }
     }
-    if (vars.ICHOR_BUILD_CPUS) launches.push(on.id + "/" + vars.ROLE)
-    const child = Bun.spawn(["bash", "-c", script], { env: { ...env, HOME: root, ...vars }, stdout: "pipe", stderr: "pipe" })
+    if (vars.ICHOR_BUILD_CPUS) {
+      launches.push(on.id + "/" + vars.ROLE)
+      peak = Math.max(peak, ++active)
+    }
+    const varsOnWorker = { ...env, HOME: root, PORT_LOCK: join(root, "ichor/proofs/shop/bryta-startup.lock"), ...vars }
+    const child = Bun.spawn(["bash", "-c", script], { env: varsOnWorker, stdout: "pipe", stderr: "pipe" })
     const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])
+    if (vars.ICHOR_BUILD_CPUS) active--
     if (mode === "lost" && vars.ICHOR_BUILD_CPUS) {
       disk.set(vars.ROLE!, join(root, "ichor/proofs/done", vars.KEY! + (vars.ROLE === "now" ? ".e0" : "")))
       return { ok: false, out: "", err: "Disconnected after the worker published its result." }
@@ -88,17 +99,20 @@ echo "PASS Loja"`)
   }
   const tick = async () => {
     const current = save("quest", structuredClone(fresh())) as Kept
-    probes.length = launches.length = 0
+    probes.length = launches.length = peak = 0
     writeFileSync(calls, "")
     const ok = await testLanding(p, [current], j, () => fresh().state === "pushing" && fresh().commit === tip)
     const ids = fresh().proofs?.map(pr => pr.id)
-    console.log(JSON.stringify({ mode, ok, launches, probes, builds: count("BUILD"), ids, wait: fresh().why }))
+    console.log(JSON.stringify({ mode, ok, launches, probes, peak, builds: count("BUILD"), starts: count("start "), ids, wait: fresh().why }))
     return { ok, ids }
   }
   const seed = await tick()
   assert(!seed.ok)
   assert.deepEqual(launches.sort(), ["former/before", "former/now"])
   assert.equal(count("BUILD"), 2)
+  assert.equal(peak, 2, "the two release builds should overlap on a capable worker")
+  assert.equal(count("start "), 2)
+  assert.equal(count("unlocked"), 0)
   const interrupted = structuredClone(fresh())
   const { forOwner, forOwnerApi } = await import("../../src/owner-view.ts")
   for (const view of [forOwner("quest", interrupted), forOwnerApi("quest", interrupted)]) assert(!("releaseBuilds" in view))
