@@ -161,7 +161,7 @@ try {
     await page.waitFor(`document.querySelector('[data-effect-caption][data-quest="q4"][data-moment="task"]')?.textContent.includes('quest #4 "Quest 4"')`,
       { label: "named notice for the offscreen completion" })
     await page.waitFor(`document.querySelector('[data-effect-caption][data-quest="q4"][data-moment="task"][data-reaction="progress"]') &&
-      document.querySelector('canvas[data-reaction-notice][data-reaction-kind="progress"]')?.width`,
+      document.querySelector('canvas[data-reaction-notice][data-reaction-kind="progress"][data-quest-id=q4][data-name=task]')?.width`,
       { label: "offscreen progress on the named notice" })
     await page.waitFor(`!__ichorEffects.status().queued && !__ichorEffects.status().playing`, { label: "offscreen lookup finished" })
     same(await page.eval(`(__offscreenObserver.disconnect(), __offscreenScenes.join())`), "", "Scenes outside the notice")
@@ -191,7 +191,7 @@ try {
       { label: "selection on the tapped filter", timeout: 3000 })
     await page.waitFor(`__answer.playState === "finished"`, { label: "the end of the answer", timeout: 2000 })
     await page.tap(at)
-    await Bun.sleep(400)
+    await page.waitFor(`document.querySelector('.gb-ftab[data-group="all"]').ariaPressed === "true"`)
 
     // The card moves to another group, and the effect goes with it to its end. The numbers count, and the card is seen moving.
     await page.eval(`window.__moves = []; { const a = Element.prototype.animate; Element.prototype.animate = function (k, o) { window.__moves.push([this.dataset?.quest ?? this.className, Object.keys(k[0] ?? {}).join()]); return a.call(this, k, o) } }`)
@@ -204,6 +204,9 @@ try {
     const went = await plays(page, "delivered", "q6")
     need(went.seen > 1500, `Going live is cut off after ${went.seen} ms.`)
     console.log(`Going live followed the moving card for ${went.seen} ms.`)
+    // The invitation expires independently of later deliveries and the streak.
+    await page.waitFor(`document.querySelector(".effect-offer")?.innerText.includes("Look and sound")`, { label: "the offer of sound", timeout: 5000 })
+    need(await page.eval(`JSON.parse(localStorage.getItem("effects")).offered === true && JSON.parse(localStorage.getItem("effects")).sound === false`), "The offer would come again, or sound is on without a yes.")
     await showRow("q7")
     live.change("quest", "q7", { state: "delivered", ended: now + 1 })
     await plays(page, "delivered", "q7")
@@ -211,9 +214,6 @@ try {
     live.change("quest", "q8", { state: "delivered", ended: now + 2 })
     await plays(page, "delivered", "q8"); await plays(page, "streak", "q8")
 
-    // The one offer of sound: after the first that went live, kept as offered at once, with the way to the switch.
-    await page.waitFor(`document.querySelector(".effect-offer")?.innerText.includes("Look and sound")`, { label: "the offer of sound", timeout: 5000 })
-    need(await page.eval(`JSON.parse(localStorage.getItem("effects")).offered === true && JSON.parse(localStorage.getItem("effects")).sound === false`), "The offer would come again, or sound is on without a yes.")
     // --- On the page of a quest each plays once. The page itself comes from the right. ---
     await page.eval(`window.__moves.length = 0; location.hash = "w/Lantern/quest/q4"`)
     await page.waitFor(`document.querySelector('.gq-page[data-quest="q4"] .gq-scroll')?.offsetWidth &&
@@ -239,7 +239,7 @@ try {
     live.change("quest", "q20", { state: "delivered", ended: now + 4 })
     const notice = `document.querySelector('[data-effect-caption][data-quest="q20"][data-moment="delivered"]')`
     await page.waitFor(`document.querySelector('[data-quest="q20"][data-reaction="delivery"]') &&
-      ${notice}?.querySelector("[data-god-caption-toggle]") && document.querySelector('canvas[data-reaction-kind="delivery"]')?.width`,
+      ${notice}?.querySelector("[data-god-caption-toggle]") && document.querySelector('canvas[data-reaction-kind="delivery"][data-quest-id=q20][data-name=delivered]')?.width`,
       { label: "repository delivery reaction and caption on Quest 20" })
     same(await page.eval(`${notice}.querySelector("[data-effect-state]").textContent`), "Delivered", "Delivery in chat")
     need(await page.eval(`${notice}.querySelector("[data-god-caption-toggle]").ariaLabel.includes("Quest 20") && !document.querySelector("[data-impact]")`),

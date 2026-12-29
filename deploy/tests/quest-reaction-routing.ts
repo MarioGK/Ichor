@@ -78,6 +78,9 @@ assert.equal(starts[0]!.target, board)
 assert.equal(starts[0]!.d.reaction, "arrival")
 assert.equal(sounds, 1)
 assert.equal(captions.length, 1)
+// The first delivery writes this receipt synchronously, before the first frame.
+savePrefs({ offered: true })
+assert.equal(cancelled, 0, "recording the sound offer cancelled the active reaction")
 route = "w/p/chat"
 win.dispatchEvent(new Event("hashchange"))
 assert.equal(cancelled, 1)

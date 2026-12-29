@@ -876,6 +876,10 @@ export function startQuestReaction(
   const canvas = document.createElement("canvas")
   canvas.className = "quest-reaction-overlay"
   canvas.setAttribute("aria-hidden", "true")
+  // Match stage scene identity even when several reactions overlap.
+  canvas.setAttribute("data-name", detail.name)
+  if (anchorQuestId) canvas.setAttribute("data-quest-id", anchorQuestId)
+  if (mode.still) canvas.setAttribute("data-still", "true")
   canvas.setAttribute("data-reaction-kind", reaction)
   if (notice) canvas.setAttribute("data-reaction-notice", "true")
   canvas.style.position = "fixed"

@@ -223,7 +223,15 @@ export async function interactions(opts: Options, route: string, audit: Audit) {
     // A preceding field audit can leave a simulated height over WPE's native viewport.
     if (page.engine === "webkit") await page.setFakeVisualViewport?.(null)
     await keyboard(() => check("folder-keyboard"))
-    if (page.setFakeVisualViewport) await keyboard(() => check("folder-visualViewport"), true)
+    if (page.setFakeVisualViewport) {
+      // A matching innerHeight alone can hide a collapsed 100dvh shell. Check
+      // layout after the visual-only resize forces WebKit to recalculate CSS.
+      await keyboard(async () => {
+        await page.waitFor(`innerHeight === ${height} && document.querySelector(".app")?.clientHeight === ${height}`,
+          "full folder layout behind the visual keyboard", 4000)
+        await check("folder-visualViewport")
+      }, true)
+    }
     await retained(page, edit, draft)
     await click(page, ".folder-editor button[type=button]", "Cancel")
     await page.waitFor('!document.querySelector(".folder-editor") && document.querySelector(".folder-card")', "folder edit cancelled")

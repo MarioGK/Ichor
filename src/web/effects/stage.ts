@@ -29,7 +29,14 @@ const TAU = Math.PI * 2
 const R = (a = 1, b?: number) => (b === undefined ? Math.random() * a : a + Math.random() * (b - a))
 
 const scenes = new Set<Stage>()
+let stagePrefs = prefs()
 subscribePrefs(() => {
+  const previous = stagePrefs
+  stagePrefs = prefs()
+  // Recording the one-time sound offer can happen between mounting a delivery
+  // and its first frame. Only playback settings should interrupt that frame.
+  if (previous.strength === stagePrefs.strength && previous.anyway === stagePrefs.anyway &&
+      previous.sound === stagePrefs.sound && previous.volume === stagePrefs.volume) return
   cancelReactions()
   impact?.end(true)
   if (POWER[prefs().strength] === 0) {

@@ -67,7 +67,7 @@ const instrument = (firstRow: string) => `
     append.apply(this, nodes)
     if (this !== document.documentElement) return
     for (const node of nodes) {
-      if (!(node instanceof Element) || !node.matches(".effect-scene, #effect")) continue
+      if (!(node instanceof Element) || !node.matches(".effect-scene, #effect, .quest-reaction-overlay")) continue
       const at = performance.now()
       mountedAt.set(node, at)
       const index = mounted.length
@@ -77,19 +77,25 @@ const instrument = (firstRow: string) => `
   const drawn = new WeakSet()
   const clear = CanvasRenderingContext2D.prototype.clearRect
   CanvasRenderingContext2D.prototype.clearRect = function(...args) {
-    const box = this.canvas.parentElement
-    if (box?.matches(".effect-scene, #effect") && box.isConnected && !drawn.has(this.canvas)) {
+    const reaction = this.canvas.matches(".quest-reaction-overlay")
+    const box = reaction ? this.canvas : this.canvas.parentElement
+    if (box?.matches(".effect-scene, #effect, .quest-reaction-overlay") && box.isConnected && !drawn.has(this.canvas)) {
       drawn.add(this.canvas)
+      const notice = !!box.dataset.reactionNotice
+      const caption = notice && document.querySelector('[data-effect-caption][data-reaction][data-quest="' + box.dataset.questId + '"][data-moment="' + box.dataset.name + '"]')
+      const frame = box.getBoundingClientRect(), bounds = caption && caption.getBoundingClientRect()
+      const insideNotice = !!bounds && frame.width > 0 && frame.height > 0 &&
+        frame.left >= bounds.left - 1 && frame.top >= bounds.top - 1 &&
+        frame.right <= bounds.right + 1 && frame.bottom <= bounds.bottom + 1
       starts.push({ id: box.dataset.name + "/" + box.dataset.questId, name: box.dataset.name || "",
         questId: box.dataset.questId || "", at: performance.now(), mountedAt: mountedAt.get(box),
-        eligible: eligible(), still: !!box.dataset.still, words: box.querySelector('[role=status]')?.textContent })
-      // Mirror the two uninterrupted stretches with ordinary browser timers.
-      // The second includes q5's caption-only slot, so chain two wake-ups.
-      if (starts.length === 1 || starts.length === 4) {
-        const slots = starts.length === 1 ? 1 : 2
-        const from = performance.now()
-        const finish = () => { controlGaps[slots - 1] = performance.now() - from }
-        setTimeout(slots === 1 ? finish : () => setTimeout(finish, 700), 700)
+        eligible: eligible(), still: !!box.dataset.still, notice, insideNotice,
+        words: reaction ? document.querySelector('[data-reaction-still][data-quest="' + box.dataset.questId + '"]')?.innerText
+          : box.querySelector('[role=status]')?.textContent })
+      // Time each uninterrupted interval against an independent browser timer.
+      if ([1, 4, 5].includes(starts.length)) {
+        const index = starts.length - 1, from = performance.now()
+        setTimeout(() => { controlGaps[index] = performance.now() - from }, 700)
       }
       dispatchEvent(new Event("replay-draw"))
     }
@@ -113,6 +119,7 @@ const instrument = (firstRow: string) => `
       }
       for (const node of r.addedNodes) {
         if (node.className === "back-lights") lights++
+        if (node.matches?.(".quest-reaction-overlay")) mounted.push(node)
         if (node.id === "effect" || node.className === "effect-scene") mounted.push(node.querySelector("canvas"))
         // God chat reuses its visible card. Only the shared log announces its full text.
         if (node instanceof HTMLElement && node.matches(".effect-captions > .effect-live-status")) {
@@ -130,13 +137,13 @@ const instrument = (firstRow: string) => `
   }).observe(document, {childList:true, subtree:true, characterData:true, attributeFilter:["data-quest"]})
 `
 
-type Start = { id: string; name: string; questId: string; at: number; mountedAt?: number; eligible: boolean; still: boolean; words?: string }
+type Start = { id: string; name: string; questId: string; at: number; mountedAt?: number; eligible: boolean; still: boolean; notice: boolean; insideNotice: boolean; words?: string }
 type CaptionLog = { questId: string; moment: string; label: string; text: string; at: number }
 type AnnouncementLog = { text: string; at: number; source: string }
 type EditorState = {
   value: string; focused: boolean; selectionStart: number | null; selectionEnd: number | null; scrollTop: number
 }
-const idle = `!document.querySelector(".effect-scene,#effect,.back-lights") &&
+const idle = `!document.querySelector(".effect-scene,#effect,.quest-reaction-overlay,.back-lights") &&
   !__ichorEffects.status().playing && !__ichorEffects.status().queued && !__ichorEffects.status().audio.active`
 const notify = `document.dispatchEvent(new Event("visibilitychange")); dispatchEvent(new Event("focus"))`
 
@@ -229,7 +236,7 @@ async function run(page: Page, width: number, chat: boolean) {
     await Bun.sleep(850)
     check(await page.eval<number>("starts.length") === n, label + " played while away")
     check(await page.eval<number>("mounted.length") === n, label + " mounted while away")
-    check(await page.eval('!document.querySelector(".effect-scene,#effect,.back-lights")'), label + " effect visible while away")
+    check(await page.eval('!document.querySelector(".effect-scene,#effect,.quest-reaction-overlay,.back-lights")'), label + " effect visible while away")
   }
   const readEditor = () => page.eval<EditorState | null>(`(() => {
     const ed = document.querySelector(".gchat .write textarea")
@@ -359,8 +366,10 @@ async function run(page: Page, width: number, chat: boolean) {
     if (!chat) await showBoardQuest(4)
     await quiet(3)
     await resume(tabAgain, 4)
-    if (!chat) await showBoardQuest(1)
+    if (!chat) await showBoardQuest(5)
     await count(5)
+    if (!chat) await showBoardQuest(1)
+    await count(6)
     await page.waitFor(idle, { timeout: 12_000 })
 
     // Unlike replay, a live review needs a visible card. On phones the row
@@ -384,8 +393,8 @@ async function run(page: Page, width: number, chat: boolean) {
     const historyAfterQ1 = ((live.get("quest", "q1") as Quest).events ?? []).length
     const decisionsAfterQ1 = ((live.get("quest", "q1") as Quest).questions ?? []).map(q => q.id)
 
-    // Exclude both pauses. Between q4 and q1, q5 takes one caption-only slot.
-    const intervals = [1, 4].filter(i => starts[i])
+    // Exclude both pauses. The waiting reaction on q5 occupies its own slot.
+    const intervals = [1, 4, 5].filter(i => starts[i])
     const drawGaps = intervals.map(i => starts[i]!.at - starts[i - 1]!.at)
     const mountGaps = intervals.map(i => starts[i]!.mountedAt! - starts[i - 1]!.mountedAt!)
     const controlGaps = await page.eval<number[]>("controlGaps")
@@ -417,7 +426,7 @@ async function run(page: Page, width: number, chat: boolean) {
       const q3Starts = starts.filter(s => s.questId === "q3")
       assert.equal(q3Starts.length, 1, `${label} expected 1 scene for q3`)
       assert.equal(q3Starts[0]?.name, "delivered")
-      assert.deepEqual(starts.map(s => s.id), ["back/q1", "delivered/q2", "delivered/q3", "back/q4", "judge/q1", "judge/q4"])
+      assert.deepEqual(starts.map(s => s.id), ["back/q1", "delivered/q2", "delivered/q3", "back/q4", "stuck/q5", "judge/q1", "judge/q4"])
       assert.deepEqual(captions.slice(0, 2).map(c => [c.questId, c.label]), [["q1", "Working"], ["q2", "Delivered"]])
       for (const c of captions.slice(0, 2)) {
         const text = chat ? announcements.find(a => a.source === "chat-log" &&
@@ -425,7 +434,7 @@ async function run(page: Page, width: number, chat: boolean) {
         assert.ok(text, label + " missing announcement " + c.questId)
         assert.equal(announcements.filter(a => a.text === text).length, 1, label + " duplicate announcement " + text)
       }
-      assert.ok(starts.every(s => s.eligible && !s.still))
+      assert.ok(starts.every(s => s.eligible && !s.still && !s.notice))
       assert.equal(await page.eval("lights"), 0, "return lights duplicated a scene")
       // History and open decision identities preserved
       assert.equal(historyAfterQ1, historyBeforeQ1 + q1States.length, `${label} history lost events`)
@@ -442,19 +451,18 @@ async function run(page: Page, width: number, chat: boolean) {
       }
       let lateTimer: LateBrowserTimer | undefined
       for (const gaps of [mountGaps, drawGaps]) for (const [i, ms] of gaps.entries()) {
-        const slots = i + 1
-        const control = controlGaps[i] ?? 0
+        const control = controlGaps[intervals[i]! - 1] ?? 0
         const turn = mountTurnMs[intervals[i]! - 1] ?? 0
         const mount = mountGaps[i]!
         const message = `${label} inter-quest cadence out of range: ${ms}ms, control ${control}ms, mount ${mount}ms, first turn ${turn}ms`
         // Replay schedules from launch. A stalled first draw can compress the
         // draw interval even when launches are a full 700 ms apart. Require
         // the independent zero-delay timer to corroborate the entire deficit.
-        const stalledDraw = gaps === drawGaps && ms < 620 * slots &&
-          mount >= 700 * slots && mount <= 820 * slots && turn >= 700 * slots - ms
-        if (stalledDraw || (ms > 820 * slots && control > 820 * slots && Math.abs(ms - control) <= 120)) {
+        const stalledDraw = gaps === drawGaps && ms < 620 &&
+          mount >= 700 && mount <= 820 && turn >= 700 - ms
+        if (stalledDraw || (ms > 820 && control > 820 && Math.abs(ms - control) <= 120)) {
           lateTimer = new LateBrowserTimer(message)
-        } else assert.ok(ms >= 620 * slots && ms <= 820 * slots, message)
+        } else assert.ok(ms >= 620 && ms <= 820, message)
       }
       if (lateTimer) throw lateTimer
     }
@@ -511,8 +519,13 @@ async function run(page: Page, width: number, chat: boolean) {
       assert.deepEqual([notice.questId, notice.moment, notice.label], ["q4", "back", "Working"])
       assert.ok(notice.text.includes("#4") && notice.text.includes("Quest 4"))
       assert.ok(await page.eval('document.querySelector("[data-effect-caption][data-quest=q4]")?.checkVisibility()'))
-      await Bun.sleep(850)
-      assert.ok(await page.eval(`starts.length === ${beforeStill + 1} && mounted.length === ${beforeStill + 1} && ${idle}`), label + " offscreen burst")
+      const afterNotice = beforeStill + 2
+      await count(afterNotice)
+      await page.waitFor(idle)
+      assert.ok(await page.eval(`starts.length === ${afterNotice} && mounted.length === ${afterNotice}`), label + " offscreen burst")
+      const fallback = await page.eval<Start>("starts.at(-1)")
+      assert.ok(fallback.id === "back/q4" && fallback.eligible && fallback.notice && fallback.insideNotice,
+        label + " reaction must stay on the named notice")
       assert.equal(await page.eval("captions.length"), index + 1)
       assert.ok(await page.eval("!__ichorEffects.met().moments.back.hidden && __ichorEffects.met().moments.back.away === 1"))
 
@@ -522,10 +535,10 @@ async function run(page: Page, width: number, chat: boolean) {
       change(4, "judging")
       change(4, "working")
       await centerReview()
-      await quiet(beforeStill + 1)
-      await resume(back, beforeStill + 2)
+      await quiet(afterNotice)
+      await resume(back, afterNotice + 1)
       await page.waitFor(idle)
-      assert.deepEqual(await page.eval(`starts.slice(${beforeStill + 1}).map(s => s.id)`), ["back/q4"])
+      assert.deepEqual(await page.eval(`starts.slice(${afterNotice}).map(s => [s.id, s.notice])`), [["back/q4", false]])
       assert.ok(await page.eval("!__ichorEffects.met().moments.back.hidden && __ichorEffects.met().moments.back.away === 1"))
     }
   } finally { live.close() }
