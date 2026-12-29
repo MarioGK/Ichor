@@ -27,6 +27,7 @@ function rejects(label: string, run: () => unknown) {
 // Remove a single source, even when multiple settings share an adapter.
 for (const key of [
   "setting.ichor.skills.library", "setting.ichor.schedules.schedules", "setting.god.routines.schedules",
+  "setting.ichor.about.keys", "setting.ichor.rent.on", "setting.god.rent.key",
   "order.project:partyOrder", "control.models.partyOrder", "order.quests.older", "order.watch.servers",
   "order.inbox.snooze", "control.quest.releaseGoal", "control.nav.agents", "setting.god.general.repos",
   "setting.god.models.fallback", "order.project", "order.skills.gateway", "move.pause", "control.voice.speed", "control.effects.offered",

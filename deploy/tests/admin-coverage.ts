@@ -9,6 +9,8 @@ try {
   const { registry, exclusions, sourceKey } = await import("../../src/capabilities/registry.ts")
   const { obligations, excludedSources } = await import("../admin-inventory.ts")
   const { tabs } = await import("../../src/web/settings/tabs.ts")
+  const { serverSettings } = await import("../../src/server-settings.ts")
+  const { settingSource } = await import("../../src/capabilities/settings.generated.ts")
   const { writers } = await import("../../src/admin/writers.ts")
   const { catalogFor, describeControl, hasChangeSchema } = await import("../../src/admin/mcp-catalog.ts")
   const { writerHints } = await import("../../src/god/admin-catalog.ts")
@@ -29,11 +31,20 @@ try {
   exact("exclusion", excluded, exclusions.map(x => sourceKey(x.source) + " " + x.kind))
   const sources = [...reviewed.flatMap(line => line.split(" ").slice(4)), ...excluded.map(line => line.split(" ")[0]!)]
   exact("source", sources, [...registry.flatMap(e => e.sources.map(sourceKey)), ...exclusions.map(x => sourceKey(x.source))])
-  const settings = tabs.flatMap(tab => Object.entries(tab.items).map(([name, item]) => {
+  const inBrowser = tabs.flatMap(tab => Object.entries(tab.items).map(([name, item]) => {
     const id = ["setting", tab.place, tab.id, name].join(".")
     assert.equal(item.id, name, id)
     return id
   }))
+  // Rental and account metadata remain addressable by the server after their
+  // tabs retired. Every source must be present exactly once across both lists.
+  const serverOnly = serverSettings.map(row => {
+    const id = ["setting", row.place, row.tab, row.item].join(".")
+    assert.ok(row.item && !tabs.some(t => t.place === row.place && t.id === row.tab), id)
+    assert.equal(settingSource(row.place, row.tab, row.item), row, id)
+    return id
+  })
+  const settings = [...inBrowser, ...serverOnly]
   const declared = sources.filter(s => s.startsWith("setting."))
   exact("Settings", declared, settings)
 
@@ -150,6 +161,12 @@ try {
   function rejects(id: string, run: () => void) {
     assert.throws(run, error => error instanceof Error && error.message.includes(id), "Guard missed " + id)
   }
+  for (const id of ["setting.ichor.rent.on", "setting.god.rent.key", "setting.ichor.about.keys"]) {
+    assert.ok(serverOnly.includes(id), id)
+    rejects(id, () => exact("Settings", declared, settings.filter(key => key !== id)))
+    rejects(id, () => exact("Settings", declared, [...settings, id]))
+  }
+  rejects("setting.ichor.rent.extra", () => exact("Settings", declared, [...settings, "setting.ichor.rent.extra"]))
   for (const [label, wanted, actual] of [
     ["Settings", declared, settings], ["writer", required, writerIds], ["schema", required, schemas], ["case", required, caseIds],
   ] as const) {
@@ -186,6 +203,7 @@ try {
   f.sessions.del(f.member.session)
   assert.deepEqual(catalogFor(member), [])
   assert.deepEqual(writerHints(member, mute), [])
-  console.log("Settings", settings.length, "registry", ids.length, "exclusions", excluded.length,
+  console.log("Settings", settings.length, "browser", inBrowser.length, "server only", serverOnly.length,
+    "registry", ids.length, "exclusions", excluded.length,
     "writers/schemas/cases/hints", seen.size, "owner visible", base.rows.length, "omission and isolation probes passed")
 } finally { f.close() }

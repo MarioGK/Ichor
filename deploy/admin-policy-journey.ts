@@ -65,8 +65,12 @@ function instrument(src: string, effect: Effect) {
   assert.ok(registration && /polic/i.test(registration), "Missing automatic policy job in main")
   const scheduler = join(src, "policies/scheduler.ts")
   const loop = readFileSync(scheduler, "utf8")
-  assert.ok(loop.includes("Bun.sleep(15_000)"), "Expected scheduler clock")
-  writeFileSync(scheduler, loop.replace("Bun.sleep(15_000)", "globalThis.journeySleep()"))
+  // Replace only this loop's clock in the copy. Keep the shutdown signal in
+  // the race, and leave every other user's timeout and the real scheduler intact.
+  const clock = 'import { waitUpTo } from "../wait-up-to.ts"'
+  assert.ok(loop.includes(clock), "Expected scheduler clock")
+  writeFileSync(scheduler, loop.replace(clock,
+    "const waitUpTo = (shutdown, ms) => Promise.race([shutdown, globalThis.journeySleep(ms)])"))
   appendFileSync(main, `
     {
       const { privateTable } = await import("./private-store.ts")
@@ -118,7 +122,10 @@ function instrument(src: string, effect: Effect) {
       const { recordPartyQuota } = await import("./policies/quota.ts")
       const { policyTick } = await import("./policies/scheduler.ts")
       let slept = Promise.withResolvers(), wake
-      globalThis.journeySleep = () => new Promise(resolve => { wake = resolve; slept.resolve() })
+      globalThis.journeySleep = ms => {
+        if (ms !== 15_000) throw Error("Unexpected policy interval " + ms)
+        return new Promise(resolve => { wake = resolve; slept.resolve() })
+      }
       if (registered.length) {
         void registered[0]()
         await slept.promise

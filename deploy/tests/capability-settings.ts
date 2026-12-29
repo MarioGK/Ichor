@@ -9,6 +9,7 @@ const link = browserAddress("god", "a/b", "models", "fallback")
 assert.equal(parseRoute("#" + link).id, "a/b", "A Settings link must preserve the whole workspace ID")
 
 const { generatedSettings, metadata } = await import("../capability-settings.ts")
+const { serverSettings } = await import("../../src/server-settings.ts")
 const { settings, settingSource } = await import("../../src/capabilities/settings.generated.ts")
 const { addressOf, seesSetting } = await import("../../src/setting-metadata.ts")
 assert.equal(addressOf, browserAddress)
@@ -57,6 +58,11 @@ assert.equal(settingSource("ichor", "about", "keys").who, "owner")
 for (const role of ["guest", "member", "owner"] as const) for (const projectOwner of [false, true]) {
   for (const speech of [false, true]) for (const archived of [false, true]) {
     const s = { role, p: { projectOwner }, live: { speech, project: archived ? [{}, { archived: 1 }] : [{}] } } as unknown as Seen
+    for (const row of serverSettings) {
+      const resolved = settingSource(row.place, row.tab, row.item)
+      const publicInfo = row.place === "ichor" && row.tab === "about" && (row.item === "version" || row.item === "data")
+      assert.equal(seesSetting(resolved, s), publicInfo || role === "owner", JSON.stringify({ row, role, projectOwner }))
+    }
     for (const tab of tabs) {
       const visible = seesTab(tab, s)
       assert.equal(seesSetting(settingSource(tab.place, tab.id), s), visible)
@@ -72,4 +78,4 @@ for (const role of ["guest", "member", "owner"] as const) for (const projectOwne
     assert.equal(seesSetting(settingSource("god", "people", "add"), s), role === "owner" || (role === "member" && projectOwner))
   }
 }
-console.log(`Settings match ${tabs.length} tabs and ${settings.length - tabs.length} named items across roles, speech and archive states.`)
+console.log(`Settings match ${tabs.length} tabs, ${settings.length - tabs.length} named items and ${serverSettings.length} server-only items across roles, speech and archive states.`)
