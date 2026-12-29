@@ -231,7 +231,7 @@ export function fakeTs(opts: FakeTsOptions = {}): FakeTs {
         txs++
         const body = await req.json() as {
           returnDocuments?: boolean
-          operations: Array<{ op: string; collection: string; id: string; data?: Record<string, unknown> }>
+          operations: Array<{ op: string; collection: string; id: string; ifUpdatedAt?: string; data?: Record<string, unknown> }>
         }
         for (const op of body.operations) {
           if (op.op !== "Create" || !opts.beforeCreate) continue
@@ -242,19 +242,27 @@ export function fakeTs(opts: FakeTsOptions = {}): FakeTs {
         const present = new Map<string, boolean>()
         for (const op of body.operations) {
           const key = JSON.stringify([op.collection, op.id])
+          if (op.ifUpdatedAt !== undefined) {
+            const current = col(op.collection).get(op.id)
+            if (!current || version(current) !== op.ifUpdatedAt) {
+              return Response.json({ error: { code: "conflict", message: "revision changed" } }, { status: 412 })
+            }
+          }
           if (op.op === "Create" && (present.get(key) ?? col(op.collection).has(op.id))) {
             return Response.json({ error: { code: "conflict", message: "Document already exists" } }, { status: 409 })
           }
           present.set(key, op.op !== "Delete")
         }
-        const results = body.operations.map(({ op, collection, id, data }) => {
+        const stored = body.operations.map(op => structuredClone(op.data ?? {}))
+        const results = body.operations.map(({ op, collection, id }, i) => {
+          const data = stored[i]!
           const now = new Date().toISOString()
           return op === "Delete" || body.returnDocuments === false ? { op, collection, id }
-            : { op, collection, id, document: { id, collection, data, createdAt: now, updatedAt: now } }
+            : { op, collection, id, document: { id, collection, data, createdAt: now, updatedAt: version(data) } }
         })
-        for (const op of body.operations) {
+        for (const [i, op] of body.operations.entries()) {
           if (op.op === "Upsert" || op.op === "Create" || op.op === "Update") {
-            const copy = structuredClone(op.data ?? {})
+            const copy = stored[i]!
             col(op.collection).set(op.id, copy)
             recordMutation("upsert", op.collection, op.id, "transaction", txs)
             broadcast("upsert", op.collection, op.id, copy)

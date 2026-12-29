@@ -1,3 +1,4 @@
+import { resetDetail, retryHeaders, writeRoute, type WriteRoute } from "./write-recovery.ts"
 import { writeHistory, type Recovery } from "./write-history.ts"
 import { isDeepStrictEqual } from "node:util"
 import type { DatabaseClient, SdkError, TransactionResponse } from "@terrascale/sdk"
@@ -24,19 +25,20 @@ type Slot = {
   cause?: string
   busy: boolean
   failures: number
+  resets?: number
   due: number
   verifyAt?: number
   split?: symbol
   after?: Slot[]
   changed?: boolean
 }
-type Failure = Pick<SdkError, "kind" | "status" | "retryable" | "outcomeUnknown" | "retryAfterSeconds" | "cause">
+type Failure = Pick<SdkError, "kind" | "status" | "retryable" | "outcomeUnknown" | "retryAfterSeconds" | "cause" | "elapsedMs" | "responseHeadersReceived" | "originHost">
 type Remote = { data: Record<string, unknown>; updatedAt: string } | null
 export type Storage = {
   version?(key: string, base: number): string | undefined
   seedVersion?(key: string, rev: number, updatedAt: string): void
   read(row: Write): Promise<{ value: Remote } | { error: Failure }>
-  send(rows: Write[], guard?: string | null): Promise<Failure | undefined>
+  send(rows: Write[], guard?: string | null, route?: WriteRoute): Promise<Failure | undefined>
 }
 const readRequest = { timeoutMs: 5000, maxAttempts: 1 }
 const writeRequest = { timeoutMs: 10_000, maxAttempts: 1 }
@@ -121,18 +123,32 @@ export function terraStorage(db: DatabaseClient): Storage {
       if (r.data.id !== row.id || !r.data.updatedAt || !r.data.data) return { error: unknown }
       return { value: r.data }
     },
-    async send(rows, guard) {
+    async send(rows, guard, route = "direct") {
+      const headers = retryHeaders(route)
+      const request = headers ? { ...writeRequest, headers } : writeRequest
       const first = rows[0]!
       const collection = db.collection(first.collection)
       if (first.json === null) {
         if (!guard) return conflict
         versions.delete(first.key)
-        const r = await collection.delete(first.id, { ...writeRequest, expectedUpdatedAt: guard })
+        const r = await collection.delete(first.id, { ...request, expectedUpdatedAt: guard })
         if (!r.ok) return missing(r.error) ? undefined : r.error
         return r.data.deleted && r.data.id === first.id ? undefined : unknown
       }
       if (typeof guard === "string") {
-        const r = await collection.upsert(first.id, JSON.parse(first.json), { ...writeRequest, expectedUpdatedAt: guard })
+        if (route === "transaction") {
+          if (!guard || rows.length !== 1) return conflict
+          const r = await db.runTransaction({
+            operations: [{ op: "Upsert", collection: first.collection, id: first.id, ifUpdatedAt: guard, data: JSON.parse(first.json) }],
+            returnDocuments: true,
+          }, request)
+          if (!r.ok) return r.error
+          const doc = r.data?.results?.[0]?.document
+          if (!confirmed(r.data, rows, "Upsert") || doc?.id !== first.id || !doc.updatedAt || !matches(first, doc)) return unknown
+          setVersion(first.key, first.rev, doc.updatedAt)
+          return undefined
+        }
+        const r = await collection.upsert(first.id, JSON.parse(first.json), { ...request, expectedUpdatedAt: guard })
         if (!r.ok) return r.error
         if (r.data.id !== first.id || !matches(first, r.data)) return unknown
         if (r.data.updatedAt) setVersion(first.key, first.rev, r.data.updatedAt)
@@ -142,7 +158,7 @@ export function terraStorage(db: DatabaseClient): Storage {
         for (const row of rows) {
           tx.create(row.collection, JSON.parse(row.json!), { id: row.id })
         }
-      }, { ...writeRequest, returnDocuments: false })
+      }, { ...request, returnDocuments: false })
       if (!r.ok) return r.error
       return confirmed(r.data, rows, "Create") ? undefined : unknown
     },
@@ -247,6 +263,7 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
   }
 
   function acknowledged(slot: Slot, row: Write) {
+    slot.resets = 0
     slot.base = row.json === null ? undefined : row.rev
     // An earlier delete cannot explain a row that goes missing after this.
     slot.sent = slot.sent.filter(s => s.json !== null)
@@ -339,6 +356,7 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
         // a later edit waits. Seeing the same one again keeps the backoff.
         if (base !== slot.base && slot.sent.some(s => matches(s, remote))) {
           slot.failures = 0
+          slot.resets = 0
           slot.cause = undefined
           slot.since = time.now()
           // As after a receipt: an earlier delete cannot explain a later absence.
@@ -351,9 +369,14 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
     }
 
     const began = time.now()
-    const error = await io!.send(rows, guard).catch(() => unknown)
-    history.request(rows[0]!.json === null ? "delete" : typeof guard === "string" ? "replace" : "create",
-      began, time.now(), slots.size, slot.failures + 1, error && failureClass(error))
+    const phase = rows[0]!.json === null ? "delete" : typeof guard === "string" ? "replace" : "create"
+    const route = writeRoute(slot.resets ?? 0, phase === "replace")
+    const error = await io!.send(rows, guard, route).catch(() => unknown)
+    const failure = error && failureClass(error)
+    const reset = failure === "network_reset"
+    history.request(phase, began, time.now(), slots.size, slot.failures + 1, failure, route,
+      reset && error ? resetDetail(error, rows.reduce((n, row) => n + Buffer.byteLength(row.json ?? ""), 0), route) : undefined)
+    for (const s of batch) s.resets = reset ? (s.resets ?? 0) + 1 : 0
     if (!error) {
       batch.forEach((s, i) => acknowledged(s, rows[i]!))
       return
