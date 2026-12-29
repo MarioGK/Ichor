@@ -2,7 +2,7 @@
 import { WAIT_SHOP } from "../status.ts"
 import { independentChecks } from "./independent-checks.ts"
 import { keep } from "../media.ts"
-import { verdict } from "../proof-evidence.ts"
+import { MISSING_JOURNEY_TOOL, verdict } from "../proof-evidence.ts"
 import type { prove } from "../proving.ts"
 import { interruptedFailures, readSections } from "../shared-check-log.ts"
 import { repoTarget } from "../repos.ts"
@@ -55,7 +55,8 @@ export async function proveShared(p: Project, x: Request, runs: SharedRun[], j: 
     const codes = stepCodes(now, run, { commit: j.head, tree: j.tree, main: j.main })
     if (!codes || run.code !== 1) return false
     const log = await logOf(run)
-    return !!log && log.includes(`\nBryta start ${now.digest}\n`) && log.trimEnd().endsWith("\n" + run.last) &&
+    // Let this attempt retry with the installed browser before asking for code repairs.
+    return !!log && (!shared.noRetry || !new RegExp(MISSING_JOURNEY_TOOL, "i").test(log)) && log.includes(`\nBryta start ${now.digest}\n`) && log.trimEnd().endsWith("\n" + run.last) &&
       readSections(log, codes).size === codes.size
   }
   const comparisons = new Map(olds.map(o => [o.what.run!, o.parts.some(part => part.name === "startup") ? "bryta-startup" : "dotnet"] as const))

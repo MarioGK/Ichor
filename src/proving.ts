@@ -6,6 +6,7 @@ import { agentWorkshop } from "./agent-workshop.ts"
 import { agentFailure, agentFinish, agentProof, agentSetup, agentWait, providerWait } from "./agent-proof.ts"
 import { sameGitObjectFormat } from "./git-object-format.ts"
 import { keep, read } from "./media.ts"
+import { journeyTools, usesJourney } from "./journey-tools.ts"
 import { checksAll, parseTrialFilter, proveKey, readScenarioName, resolveBeforeFiles, type TrialCandidate } from "./proof-comparison.ts"
 import {
   canReuseCachedRun,
@@ -848,7 +849,7 @@ set_if() { [ -n "\${!1:-}" ] || [ ! -e "$2" ] || keep+=("$1=$2"); }
 set_if MISE_DATA_DIR "$real/.local/share/mise"; set_if MISE_CONFIG_DIR "$real/.config/mise"; set_if MISE_CACHE_DIR "$real/.cache/mise"; set_if MISE_STATE_DIR "$real/.local/state/mise"
 set_if PLAYWRIGHT_BROWSERS_PATH "$real/.cache/ms-playwright"; set_if BUN_INSTALL_CACHE_DIR "$real/.bun/install/cache"; set_if npm_config_cache "$real/.npm"
 set_if NUGET_PACKAGES "$real/.nuget/packages"; set_if CARGO_HOME "$real/.cargo"; set_if RUSTUP_HOME "$real/.rustup"; set_if GOMODCACHE "$real/go/pkg/mod"
-${agent ? agentSetup : 'set_if GIT_CONFIG_GLOBAL "$real/.gitconfig"'}
+${agent ? agentSetup : 'set_if GIT_CONFIG_GLOBAL "$real/.gitconfig"\n' + journeyTools}
 if [ -n "\${AFTER_CHECK:-}" ]; then
   [ "$head_sha" = "$CHECKOUT" ] && [ "$head_tree" = "$EXPECTED_TREE" ] || exit 1
   [ ! -e "$root/after/$PROOF_OF.cancel" ] || exit 1
@@ -1253,6 +1254,7 @@ async function executeRun(
       CHECKOUT: spec.checkout,
       NEW_COMMIT: spec.newCommit,
       CMD: proofShell(spec.cmd),
+      ...(usesJourney(target, spec.cmd) && { ICHOR_JOURNEY: "1" }),
       KEY: spec.key,
       LIMIT: String(spec.limitSec),
       EXPECT: String(spec.expectedExit ?? 0),

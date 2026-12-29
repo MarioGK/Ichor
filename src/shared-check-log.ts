@@ -1,6 +1,6 @@
 /** The log of a shared Bryta run: how each step writes its own section, and how it is read again. Decides and reads only.
  * A step is judged in the shell over its whole log, because only a part of that fits into what the runner keeps. */
-import { classifyBeforeOutputFailure } from "./proof-evidence.ts"
+import { classifyBeforeOutputFailure, MISSING_JOURNEY_TOOL } from "./proof-evidence.ts"
 
 /** The runner keeps 8,000 characters and cuts the middle out of more. Every section together stays below that. */
 const ALL = 7_400
@@ -9,7 +9,7 @@ const quoted = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`
 const FAILS = String.raw`^[[:space:]]*(FAIL|FAILED|Failed|Error|error|ERROR|fatal|panic|Traceback|AssertionError|TypeError|ReferenceError|SyntaxError|Uncaught|not ok)\b|^[[:space:]]*(✗|✖|✘|×)|\berror [A-Z]{2,3}[0-9]+|: error:|\b(ERROR|FATAL)\b|\bTimed out\b|\bdid not (arrive|start)\b`
 const FINE = String.raw`^[[:space:]]*(PASS|ok)\b|^[[:space:]]*(✓|✔)|\b0 (failed|failures|errors)\b|^[[:space:]]*(FAIL|Failed)[[:space:]]*:?[[:space:]]*0\b|SyntaxError:.*JSON`
 const LATE = String.raw`^[[:space:]]*(FAIL[[:space:]]+.*:[[:space:]]*|error:[[:space:]]*)?Timed out waiting for:`
-const UNCLEAR = String.raw`Cannot find (module|package)|ERR_MODULE_NOT_FOUND|ERR_PACKAGE_PATH_NOT_EXPORTED|ModuleNotFound|ImportError|Module not found|Failed to resolve import|Could not resolve|Script not found|Export named .* not found in module|No matching export in .* for import|does not provide an export named|Cannot use import statement|error TS(2307|2305|2724):|SyntaxError: (Export named|Import\b|The requested module|Unexpected (token|identifier|keyword|end of input)|Expected\b)|could not be checked out|is not in the new commit|no base commit was given|invalid test file path|command not found|mise ERROR|No space left on device|Cannot allocate memory|No scenario matched|fatal: *(pathspec|bad revision|reference is not a tree|invalid reference|not a git repository)|error: *pathspec|git +(checkout|worktree) +failed|^[[:space:]]*(bash|sh|zsh): .*: (No such file or directory|not found|Permission denied)`
+const UNCLEAR = String.raw`${MISSING_JOURNEY_TOOL}|Cannot find (module|package)|ERR_MODULE_NOT_FOUND|ERR_PACKAGE_PATH_NOT_EXPORTED|ModuleNotFound|ImportError|Module not found|Failed to resolve import|Could not resolve|Script not found|Export named .* not found in module|No matching export in .* for import|does not provide an export named|Cannot use import statement|error TS(2307|2305|2724):|SyntaxError: (Export named|Import\b|The requested module|Unexpected (token|identifier|keyword|end of input)|Expected\b)|could not be checked out|is not in the new commit|no base commit was given|invalid test file path|command not found|mise ERROR|No space left on device|Cannot allocate memory|No scenario matched|fatal: *(pathspec|bad revision|reference is not a tree|invalid reference|not a git repository)|error: *pathspec|git +(checkout|worktree) +failed|^[[:space:]]*(bash|sh|zsh): .*: (No such file or directory|not found|Permission denied)`
 /** Main fails here too, but because it does not have this check yet. */
 const ABSENT = "not found|no such file|no scenario"
 
