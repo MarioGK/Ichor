@@ -275,8 +275,18 @@ async function runKeep() {
       env,
     })
 
-    let exitedCode: number | undefined
-    const exitP = child.exited.then(c => { exitedCode = c; return c })
+    let exitedCode: number | undefined, notifyExit: (() => void) | undefined
+    const exitP = child.exited.then(c => { exitedCode = c; notifyExit?.(); return c })
+    // Only one welcome check is active. A new race on exitP every 50 ms
+    // retains each completed poll until this long-lived worker finally exits.
+    async function waitForExit(ms: number) {
+      if (exitedCode === undefined) await new Promise<void>(resolve => {
+        const timer = setTimeout(resolve, ms)
+        notifyExit = () => { clearTimeout(timer); resolve() }
+      })
+      notifyExit = undefined
+      return exitedCode
+    }
 
     if (testing) {
       let welcomed = false
@@ -291,14 +301,14 @@ async function runKeep() {
         if (Date.now() >= deadline) {
           timedOut = true
           try { child.kill("SIGTERM") } catch {}
-          const done = await Promise.race([exitP, Bun.sleep(1_500).then(() => undefined)])
+          const done = await waitForExit(1_500)
           if (done === undefined) {
             try { child.kill("SIGKILL") } catch {}
             await exitP
           }
           break
         }
-        await Promise.race([exitP, Bun.sleep(50)])
+        await waitForExit(50)
       }
 
       if (stopping) break
@@ -413,7 +423,11 @@ function drain(stream: ReadableStream<Uint8Array>) {
     }
   })().catch(() => {})
   return async () => {
-    await Promise.race([done, Bun.sleep(2_000)])
+    // The agent ships as one file. Release both pipe timers when a command ends.
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const limit = new Promise<void>(resolve => { timer = setTimeout(resolve, 2_000) })
+    try { await Promise.race([done, limit]) }
+    finally { clearTimeout(timer) }
     reader.cancel().catch(() => {})
     return text
   }
