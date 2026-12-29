@@ -43,7 +43,9 @@ try {
   const { sift } = await import("../../src/engine/together.ts")
   const { byAgent } = await import("../../src/servers.ts")
   const { get, save } = await import("../../src/store.ts")
-  const { proofText } = await import("../../src/proving.ts")
+  const { proofText, timing } = await import("../../src/proving.ts")
+  // This isolated runner has no load monitor. A missing workshop is a fixture fault, not a twenty-minute queue.
+  timing.shopWaitMs = 2_000
   const { sharedChecks, stepCodes } = await import("../../src/shared-checks.ts")
   const { nativeRelease } = await import("../../src/release-checks.ts")
   const { collectQuestProofs } = await import("../../src/proof-comparison.ts")
@@ -86,7 +88,7 @@ if [ ! -f "src/$name" ]; then echo "Unknown suite $name"; exit 2; fi
   base = commit("base")
   git("push", "-q", "origin", "main")
   const load = { at: Date.now(), online: true, cores: 12, load1: 0, freeGb: 8, totalGb: 16, diskGb: 100 }
-  const server = save("server", { id: "own", ssh: null, on: true, load })
+  const workshop = () => save("server", { id: "own", ssh: null, on: true, load: { ...load, at: Date.now() } })
   const project = (id: string, address = url, more: Partial<Project> = {}) => save("project", {
     id, name: "Any name", url: address, branch: "main", rule: "any", servers: [], push: "alone",
     models: { god: "", leader: "", party: "", judge: "", helper: "" }, ...more,
@@ -113,7 +115,8 @@ if [ ! -f "src/$name" ]; then echo "Unknown suite $name"; exit 2; fi
   }
   const test = async (q: Kept) => {
     writeFileSync(calls, "")
-    await sift(get("project", q.project) as Project, server, [get("quest", q.id) as Kept])
+    // On a busy runner the earlier cases can outlive the one-minute server measurement.
+    await sift(get("project", q.project) as Project, workshop(), [get("quest", q.id) as Kept])
     const now = get("quest", q.id) as Kept
     return { now, by: now.proofs ?? [], states: (now.proofs ?? []).map(pr => pr.state) }
   }
@@ -225,7 +228,6 @@ if [ ! -f "src/$name" ]; then echo "Unknown suite $name"; exit 2; fi
   })
 
   await check("cutoff: a finished failure stays red while a later check times out", async () => {
-    const { timing } = await import("../../src/proving.ts")
     const seconds = timing.seconds
     try {
       timing.seconds = 2
