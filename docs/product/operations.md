@@ -348,6 +348,25 @@ Wait with `bun deploy/ichor.ts live COMMIT` using the full commit ID. Check heal
 
 The [full check](../../deploy/check.ts) discovers [the handbook check](../../deploy/tests/product-docs.ts). Run it directly as `bun deploy/tests/product-docs.ts` when editing these pages. See the [handbook workflow](README.md) for handling concurrent changes.
 
+### Reproduce release browser failures
+
+Use a disposable checkout on the affected worker with the release job’s `HOME`, `ICHOR_PROOF`, browser cache and dependencies. Keep the same browser and worker count for both revisions. For the `3578113a` comparison, copy [the runner](../../deploy/browser-release-check.ts), [the observer](../../deploy/browser-startup-probe.ts) and [the socket check](../../deploy/tests/browser-startup.ts) to the same paths in that checkout. Leave its application, [test sandboxes](../../deploy/tests.ts) and [worker limit](../../deploy/side.ts) intact.
+
+| Command | Evidence to keep |
+| --- | --- |
+| `bun deploy/browser-release-check.ts baseline` on the old revision | First exit and result for each test alone and under load. A zero exit with a browser skip fails verification. |
+| `bun deploy/browser-release-check.ts diagnostic` on both revisions | One isolated and one loaded pass. Keep the JSON lines by test, mode, attempt and launch, plus any `FAIL` lines with the failure category and source line numbers. |
+| `bun deploy/tests/browser-startup.ts` on both revisions | Two names for the same private directory, the same full Chromium executable and a real page and text check. On Linux compare the live socket lengths. The candidate must also reject setup, early exit and timeout faults and remove its profiles, aliases and processes. |
+| `bun deploy/browser-release-check.ts isolated` and `bun deploy/browser-release-check.ts loaded` on the candidate | Three clean rounds each, with no replacement of a failed attempt. [Read-only checks](../../deploy/tests/try-own.ts) require HTTP and WebSocket write denial, sign-in, revocation and a signed-out fault. [Page checks](../../deploy/tests/tryout.ts) require deliberate failures, redaction and recovery after HTTP 503. |
+
+The suite keeps private worker homes. For the browser checks it passes only the executable selected from `ICHOR_CHROME` or the Playwright cache, including the [rental image](../../deploy/rent/Dockerfile). The [launcher](../../src/tryout.ts) checks the version and can fall back to another installed browser. If `rejectedVersion` is `library`, check the rejected executable’s runtime dependencies. A working headless shell can verify pages but cannot establish a full Chromium singleton socket fault.
+
+Compare the original exit, signal, stderr category, writable directories and resource measurements with DevTools startup and connection times. Times are milliseconds, memory is in MiB and `null` means unavailable. A successful diagnostic requires both DevTools connections for the read-only test and all nine for page checks. Keep raw browser output, paths, cookies and environment values private. [Observer fixtures](../../deploy/tests/browser-startup-probe.ts) and [runner fixtures](../../deploy/tests/browser-release-check.ts) cover incomplete evidence and private failure reporting.
+
+On Linux, a scoped `SingletonSocket` pathname must fit in 107 bytes. Attribute the fault to length only if the short control connects, the long one exits with `socket-length` before DevTools, and the affected workers match. The launcher and browser load peers use short private aliases under `/var/tmp` when necessary. The files remain in each worker’s own directory. For `profile-create`, check write access and space there and in `/var/tmp`. For failures after a connection, inspect the reported test stage and line before blaming startup.
+
+With two slots each round pairs the tests with browser and compiler work, swapping partners in the next round. With five slots the [model picker](../../deploy/tests/model-picker-fit.ts) must complete its Chromium layout assertions too. The [chat benchmark](../../deploy/tests/game-chat.ts) retains its own frame-rate check in the regular suite. Have an independent Flash Angel repeat the candidate checks, compare the baseline evidence and record the commit, commands and any unverified conditions.
+
 ### Inspect overlapping builders
 
 On the controller with store access, run [the read-only diagnostic](../../deploy/worker-ownership.ts) with `bun deploy/worker-ownership.ts 30:4 22:2 44:6 44:3 50:3`. Add `--project ID` before the pairs for ambiguous quest numbers. The count covers confirmed running writers only. A blocked report means the count cannot authorize a replacement.

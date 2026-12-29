@@ -2,6 +2,7 @@
 import { existsSync, mkdtempSync, readdirSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, isAbsolute, join } from "node:path"
+import { imageChromium } from "./browser-startup-probe.ts"
 import { limit, runParts, tracker, type RunPart } from "./side.ts"
 import { ownTmp } from "./own-tmp.ts"
 import { refuseInWriter } from "./writer.ts"
@@ -39,12 +40,18 @@ export function testParts(): RunPart[] {
     ? readdirSync(dir).filter(f => f.endsWith(".ts") && !f.startsWith("_")).sort()
     : []
   const tools = compilerPath()
+  // Retain only the executable when the suite replaces HOME and drops the
+  // proof job's Playwright cache settings. The worker still probes the binary.
+  const full = imageChromium()
+  const chrome = full ?? imageChromium(true)
   return files.map(file => ({
     name: `deploy/tests/${file}`,
     cmd: [process.execPath, join(dir, file)],
     cwd: root,
     env: { PATH: file === "skill-rental-sync.ts" ? skillDiscoveryPath(tools)
-      : /^ichor-(landing|takeback|typecheck|typecheck-batch)\.ts$/.test(file) ? tools : process.env.PATH!, ICHOR_TEST: "1" },
+      : /^ichor-(landing|takeback|typecheck|typecheck-batch)\.ts$/.test(file) ? tools : process.env.PATH!, ICHOR_TEST: "1",
+      ...(chrome && (file === "try-own.ts" || file === "tryout.ts") ? { ICHOR_CHROME: chrome } : {}),
+      ...(full && file === "browser-startup.ts" ? { ICHOR_CHROME: full } : {}) },
     mkTmp: () => mkdtempSync(join(tmpdir(), "ichor-test-")),
   }))
 }
