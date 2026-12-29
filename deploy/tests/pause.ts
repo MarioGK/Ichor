@@ -15,7 +15,7 @@ const T3 = process.env.T3CODE_HOME!, shown = join(process.env.PAUSE_TMP, "shown"
 mkdirSync(join(T3, "userdata"), { recursive: true }); mkdirSync(join(T3, "runtime/versions/test"), { recursive: true })
 writeFileSync(join(T3, "userdata/server-runtime.json"), JSON.stringify({ serverVersion: "test" }))
 // While the file `shown-no-ID` exists, the server does not take a message for that thread.
-writeFileSync(bin, `#!/usr/bin/env bash\n[ "$2" = "send" ] && [ -e "${shown}-no-$3" ] && { cat >/dev/null; printf '%s\\n' "$3" >> "${refusals}"; echo 'The server is full.' >&2; exit 1; }\n[ "$2" = "send" ] && { cat >/dev/null; printf '%s\\n' "$3" >> "${sent}"; }\ncat "${shown}-$3"\n`); chmodSync(bin, 0o755)
+writeFileSync(bin, `#!/usr/bin/env bash\n[ "$2" = "send" ] && [ -e "${shown}-no-$3" ] && { cat >/dev/null; printf '%s\\n' "$3" >> "${refusals}"; echo 'The server is full.' >&2; exit 1; }\n[ "$2" = "send" ] && { cat >/dev/null; printf '%s\\n' "$3" >> "${sent}"; printf '{"threadId":"%s","runId":"r-%s","delivery":"queued"}\\n' "$3" "$3"; exit 0; }\ncat "${shown}-$3"\n`); chmodSync(bin, 0o755)
 const say = (id: string, status: string, runs: number, text: string) => writeFileSync(`${shown}-${id}`, JSON.stringify({ thread: { status, link: "l", updatedAt: "2020-01-01T00:00:00Z", runCount: runs, pendingRequestCount: 0 }, messages: [{ role: "assistant", text }] }))
 const lines = (file: string, id: string) => existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(x => x === id).length : 0
 const asked = (id: string) => lines(sent, id)

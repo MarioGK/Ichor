@@ -32,7 +32,8 @@ try {
   type Kept = import("../../src/engine/kept.ts").Kept
   type KeptTask = import("../../src/engine/kept.ts").KeptTask
 
-  store.save("settings", { id: "main", rent: { on: false } } as never)
+  const { defaults } = await import("../../src/rent-money.ts")
+  store.save("settings", { id: "main", rent: { ...defaults, on: false } })
   const models = { god: "m", leader: "m", party: "m", judge: "m", helper: "m" }
   const makeProject = (id: string, rule: Project["rule"] = "any", servers: string[] = []): Project =>
     store.save("project", { id, name: id, url: `u-${id}`, branch: "main", rule, servers, push: "alone", models } as Project)
@@ -240,26 +241,36 @@ try {
       load,
     })
 
-    // First heavy workshop starts on an idle 4c/8GB rental.
+    // Respect the owner's rent-off hold even when an awake rental has room.
     const r0 = rentedBase(okLoad({ cores: 4, totalGb: 8, freeGb: 6.5, load1: 0.4 }))
-    assert.equal(shopOpen(r0), true)
-    const job1 = takeShop(p, "Suite 1")
-    assert.ok(job1 && job1.server.id === "a37-22f012")
+    assert.equal(shopOpen(r0), false, "rent-off owner hold blocks new rented workshops")
 
-    // With 1 active job and high load1 (>= 4 * 0.5), a 2nd job is refused.
-    const rLoaded = rentedBase(okLoad({ cores: 4, totalGb: 8, freeGb: 6.0, load1: 2.0 }))
-    assert.equal(shopOpen(rLoaded), false, "loaded 4c/8GB rental rejects 2nd heavy workshop")
-    assert.equal(takeShop(p, "Suite 2"), undefined)
+    const prevSettings = store.get("settings", "main")
+    store.save("settings", { ...prevSettings, id: "main", rent: { ...defaults, on: true } })
+    try {
+      // First heavy workshop starts on an idle 4c/8GB rental.
+      assert.equal(shopOpen(r0), true)
+      const job1 = takeShop(p, "Suite 1")
+      assert.ok(job1 && job1.server.id === "a37-22f012")
 
-    // With 1 active job and low freeGb (< 4.5), a 2nd job is refused.
-    const rLowMem = rentedBase(okLoad({ cores: 4, totalGb: 8, freeGb: 4.2, load1: 0.2 }))
-    assert.equal(shopOpen(rLowMem), false, "low-memory 4c/8GB rental rejects 2nd heavy workshop")
+      // With 1 active job and high load1 (>= 4 * 0.5), a 2nd job is refused.
+      const rLoaded = rentedBase(okLoad({ cores: 4, totalGb: 8, freeGb: 6.0, load1: 2.0 }))
+      assert.equal(shopOpen(rLoaded), false, "loaded 4c/8GB rental rejects 2nd heavy workshop")
+      assert.equal(takeShop(p, "Suite 2"), undefined)
 
-    // Even with light load1 and plenty of memory, NEW_CORES=2 blocks stacking within 45s.
-    const rFresh = rentedBase(okLoad({ cores: 4, totalGb: 8, freeGb: 6.5, load1: 1.5 }))
-    assert.equal(shopOpen(rFresh), false, "freshly-started workshop reserves 2 cores for 45s")
+      // With 1 active job and low freeGb (< 4.5), a 2nd job is refused.
+      const rLowMem = rentedBase(okLoad({ cores: 4, totalGb: 8, freeGb: 4.2, load1: 0.2 }))
+      assert.equal(shopOpen(rLowMem), false, "low-memory 4c/8GB rental rejects 2nd heavy workshop")
 
-    job1.leave()
+      // Even with light load1 and plenty of memory, NEW_CORES=2 blocks stacking within 45s.
+      const rFresh = rentedBase(okLoad({ cores: 4, totalGb: 8, freeGb: 6.5, load1: 1.5 }))
+      assert.equal(shopOpen(rFresh), false, "freshly-started workshop reserves 2 cores for 45s")
+
+      job1.leave()
+    } finally {
+      if (prevSettings) store.save("settings", prevSettings)
+      else store.remove("settings", "main")
+    }
   }
 
   // --- (e) angel-place reviewServer() distinguishes offline/disabled, ill, unmeasured, and full ---

@@ -118,6 +118,7 @@ export const RULE = {
     "todo-limit": notice,
     hops: notice,
     tell: notice,
+    route: notice,
     suggest: notice,
     "save-bad": notice,
     "save-refused": notice,
