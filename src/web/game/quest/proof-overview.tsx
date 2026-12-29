@@ -1,6 +1,6 @@
 import type { RefObject } from "react"
 import { noticeOf } from "../../../notice.ts"
-import { proofProgress, provenRows } from "../../../proven.ts"
+import { failedProof, hasEvidence, isVerified, proofProgress, provenRows } from "../../../proven.ts"
 import { snippet } from "../../../reply.ts"
 import type { Project, Quest, Task } from "../../../types.ts"
 import { questCiteAttr } from "../../cite.tsx"
@@ -9,6 +9,8 @@ import { buildWounds } from "../fight.tsx"
 import { confirmedDelivery } from "../delivery.ts"
 import { Button, Plate } from "../kit.tsx"
 import { QuestFindings } from "../quest-summary.tsx"
+import { extraProofStatus, summarizeMissingProofs } from "./proof-text.ts"
+import { plainOutcome } from "./summary.ts"
 import css from "./proof-overview.css" with { type: "text" }
 
 export function ProofOverview({ quest, project, tasks, headingRef, onQuest, citeDisabled, citeRevealSeq, openProofKeys, proofOutputs, onMark }: {
@@ -28,16 +30,27 @@ export function ProofOverview({ quest, project, tasks, headingRef, onQuest, cite
   const counts = proofProgress(rows)
   const findings = buildWounds(quest, tasks).filter(wound => wound.state !== "healed")
   const approval = quest.state === "push?"
-  const verified = rows.length > 0 && counts.proven === rows.length
   const review = quest.state === "judging"
   const delivered = quest.state === "delivered"
-  const verdict = counts.failed ? "A proof check failed"
+  const extra = extraProofStatus(rows, quest.proofs, delivered || quest.state === "stopped")
+  const totalFailed = counts.failed + extra.failed.length
+  const verified = rows.length > 0 && counts.proven === rows.length && totalFailed === 0
+  const allChecks = [...new Map([...(quest.proofs ?? []), ...rows.flatMap(r => r.proofs)].map(p => [p.id, p])).values()]
+  const missingLinked = rows.flatMap(r => r.proofs).filter(p => !failedProof(p) && !hasEvidence(p))
+  const uniqueMissingLinked = [...new Map(missingLinked.map(p => [p.id, p])).values()]
+  const verifiedCmds = allChecks.filter(isVerified).length
+  const cmdDenom = allChecks.length - allChecks.filter(p => !isVerified(p) && hasEvidence(p)).length
+  const verdict = totalFailed ? "A proof check failed"
     : verified ? "All checks proven"
     : review ? "The Angel is reviewing"
     : !delivered && counts.pending ? "Checks pending"
     : counts.pictures && !counts.unproven && !counts.pending ? "Picture evidence available"
     : "Proof incomplete"
-  const change = (quest.notice || quest.customers || quest.built) && snippet(noticeOf(quest).customers, 240)
+  const showPartialDetail = !verified && verifiedCmds > 0 && uniqueMissingLinked.length > 0
+  const meterTotal = rows.length + extra.failed.length
+  const change = (quest.notice || quest.customers || quest.built)
+    ? plainOutcome(noticeOf(quest).customers, 240)
+    : ""
   const rowCite = questCiteAttr(quest, {
     part: "proof",
     where: `Quest ${quest.n}: ${snippet(quest.title, 60)}, proof`,
@@ -48,24 +61,27 @@ export function ProofOverview({ quest, project, tasks, headingRef, onQuest, cite
     <style>{css}</style>
     <section className="qp-proof-overview" aria-label="Proof overview">
       <h1 ref={headingRef} tabIndex={-1} className="gq-proof-heading">Proof · {quest.title}</h1>
-      <Plate as="section" tone={counts.failed ? "bad" : "calm"} cut="sm" className="qp-proof-result">
+      <Plate as="section" tone={totalFailed ? "bad" : "calm"} cut="sm" className="qp-proof-result">
         <h2>{verdict}</h2>
         {change && <p>{change}</p>}
-        {rows.length > 0 && (
+        {meterTotal > 0 && (
           <div className="qp-proof-meter" aria-hidden="true">
             {counts.proven > 0 && <span data-result="proven" style={{ flex: counts.proven }} />}
-            {counts.failed > 0 && <span data-result="failed" style={{ flex: counts.failed }} />}
-            {rows.length > counts.proven + counts.failed && <span style={{ flex: rows.length - counts.proven - counts.failed }} />}
+            {totalFailed > 0 && <span data-result="failed" style={{ flex: totalFailed }} />}
+            {meterTotal > counts.proven + totalFailed && <span style={{ flex: meterTotal - counts.proven - totalFailed }} />}
           </div>
         )}
         <ul className="qp-proof-counts" aria-label="Check results">
           <li data-result={counts.proven > 0 ? "proven" : undefined}>
             {rows.length > 0 ? `${counts.proven} of ${rows.length} proven` : "No checks recorded"}
           </li>
-          {counts.failed > 0 && <li data-result="failed">{counts.failed} failed</li>}
+          {totalFailed > 0 && <li data-result="failed">{totalFailed} failed</li>}
           {counts.pending > 0 && <li>{delivered ? `${counts.pending} unrun` : `${counts.pending} pending`}</li>}
           {counts.unproven > 0 && <li>{counts.unproven} unproven</li>}
           {counts.pictures > 0 && <li>{counts.pictures} with pictures</li>}
+          {showPartialDetail && <li>{`${verifiedCmds} of ${cmdDenom} checks passed`}</li>}
+          {showPartialDetail && <li>{summarizeMissingProofs(uniqueMissingLinked, delivered || quest.state === "stopped")}</li>}
+          {extra.summary && <li>{extra.summary}</li>}
         </ul>
         {counts.failedCheck && <p>Failed check · {snippet(counts.failedCheck, 160)}</p>}
         {!!findings.length && <QuestFindings quest={quest} wounds={findings} />}

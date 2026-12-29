@@ -295,7 +295,11 @@ function cleanOpenTitle(raw: string): string {
 }
 
 export function formatViewOptionLabel(id: string, title: string): string {
-  if (id === "quest") return "The whole quest"
+  if (id === "quest") {
+    const trimmed = title.trim()
+    if (!trimmed || /^whole quest$/i.test(trimmed)) return "The whole quest"
+    return trimmed.replace(/^whole quest(?=\s*\()/i, "The whole quest")
+  }
   if (id.startsWith("open-")) {
     const base = cleanOpenTitle(title)
     return base ? `Not saved yet — ${base}` : "Not saved yet"

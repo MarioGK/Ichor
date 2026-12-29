@@ -104,7 +104,7 @@ const doneTask: Task = {
   }
   const s = questSummary({ q, tasks: [doneTask], status: say(q, [doneTask], { live: LIVE_URL }), connected: true })
   assert.equal(s.progress, "This quest is live.")
-  assert.equal(s.proof, "Pictures available. · 4 of 5 checks recorded · Partial proof.")
+  assert.equal(s.proof, "Pictures available. · 4 of 5 checks passed · 1 optional check timed out.")
   assert.ok(!s.proof.includes("Proof incomplete"), "must not erase 4 passing checks with bare Proof incomplete")
   assert.ok(!s.proof.includes("verified"), "partial check set must not falsely claim verified")
   assert.equal(s.blocker, "", "non-failed historical partiality must not invent a failure blocker")
@@ -132,7 +132,7 @@ const doneTask: Task = {
     asked: [{ of: 1, there: true, what: "Place Agents beside Settings", saw: "Verified.", proofs: ["P0"] }],
   }
   const s = questSummary({ q, tasks: [doneTask], connected: true })
-  assert.equal(s.proof, "Pictures available. · 1 of 1 verified. · Extra check unrecorded.")
+  assert.equal(s.proof, "Pictures available. · 1 of 1 verified · 1 optional check timed out.")
 }
 
 // 3. Delivered quest with leftover waits/runs proofs must NEVER say "Checks pending." (pending vs historical).

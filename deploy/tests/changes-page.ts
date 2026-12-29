@@ -64,6 +64,8 @@ if (!process.env.ICHOR_CHANGES_PAGE_ISOLATED) {
         HOME: iso,
         ICHOR_HOME: `${iso}/ichor`,
         T3CODE_HOME: `${iso}/t3`,
+        ...(process.env.ICHOR_CHROME && { ICHOR_CHROME: process.env.ICHOR_CHROME }),
+        ...(process.env.PLAYWRIGHT_BROWSERS_PATH && { PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH }),
         ICHOR_CHANGES_PAGE_ISOLATED: "1",
       },
     })
@@ -299,6 +301,25 @@ function checkStaticSsr() {
   }))
   need(commitHtml.includes('<code class="chg-sha"'), "Commit view missing small short-hash badge")
   need(!commitHtml.includes('class="chg-open-banner"'), "Commit view should not show uncommitted banner")
+
+  // 5b. Multi-repo quest keeps plain whole-quest wording with repository qualifier and repo switcher
+  const multiViews: ChangesViews = {
+    views: [
+      { id: "quest", title: "Whole quest (api)" },
+      { id: "repo-web", title: "Repository: web" },
+    ],
+    commits: [],
+  }
+  const multiHtml = renderToStaticMarkup(createElement(ChangesView, {
+    questId: "q1",
+    view: "quest",
+    now: Date.parse("2026-06-01T12:00:00Z"),
+    onPlace: noop,
+    initial: { views: multiViews, summary: { ...richSummary, view: "quest", open: false } },
+  }))
+  need(multiHtml.includes("The whole quest (api)"), "Multi-repo picker missing plain whole quest label with repo name")
+  need(multiHtml.includes('aria-label="Choose repository"'), "Multi-repo changes view missing repository switcher")
+  need(multiHtml.includes('data-repo-view="repo-web"') && multiHtml.includes("Repository: web"), "Multi-repo changes view missing secondary repo option")
 
   // 6. Pure helpers: buildFileTree & searchLoadedPatches
   const tree = buildFileTree(richFiles)
@@ -756,6 +777,10 @@ async function checkInBrowser(writeShots: boolean, shotsDir: string) {
     await cdp.send("Page.enable")
     await cdp.send("Runtime.enable")
     await cdp.send("Network.enable")
+    try {
+      await cdp.send("Page.bringToFront")
+      await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true })
+    } catch {}
     try {
       await cdp.send("Browser.grantPermissions", { permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"], origin: baseUrl })
     } catch {}

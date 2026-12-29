@@ -129,6 +129,8 @@ try {
   store.save("project", { id: "quarry", name: "Quarry", url: "https://example.invalid/quarry.git", branch: "main", rule: "any", servers: [], push: "ask", models } as Project)
   store.savePeople("harbor", ["mem"], [])
 
+  const NOW = Date.now()
+  const DAY = 24 * 60 * 60_000
   const allMarkers: string[] = []
   const seededAnswers = new Map<string, string>()
   const seededParts = new Map<string, string[]>()
@@ -160,11 +162,11 @@ try {
       words: [`Please review area ${i + 1} in Harbor and report what you find.`],
       state: "delivered",
       round: 1,
-      at: 1_000 + i,
-      ended: 2_000 + i,
+      at: NOW - 60_000 + i,
+      ended: NOW - 30_000 + i,
       by: "mem",
       built: short,
-      events: [{ at: 1_000 + i, what: "posted" }, { at: 2_000 + i, what: "delivered" }],
+      events: [{ at: NOW - 60_000 + i, what: "posted" }, { at: NOW - 30_000 + i, what: "delivered" }],
       report: {
         short,
         text: ansBody,
@@ -248,10 +250,10 @@ try {
     words: ["Audit Quarry storage."],
     state: "delivered",
     round: 1,
-    at: 5_000,
-    ended: 6_000,
+    at: NOW - 25_000,
+    ended: NOW - 20_000,
     built: "Quarry short answer.",
-    events: [{ at: 5_000, what: "posted" }, { at: 6_000, what: "delivered" }],
+    events: [{ at: NOW - 25_000, what: "posted" }, { at: NOW - 20_000, what: "delivered" }],
     report: {
       short: "Quarry short answer.",
       text: quarryAnsBody,
@@ -689,6 +691,83 @@ try {
   await mustReject("hidden token in scout summary", () => sharedMod.resolveCites(meMem, [{ quest: "q-00", task: "t-00-4", text: FAKE_TOKEN }], "harbor"))
   await mustReject("invented passage in report", () => sharedMod.resolveCites(meMem, [{ quest: "q-00", part: "report", text: "Invented passage that never stood here" }], "harbor"))
   await mustReject("out-of-scope Quarry quest", () => sharedMod.resolveCites(meMem, [{ quest: "qq-00", part: "report", text: quarryAnsMarker }], "harbor"))
+
+  // --- 11. Deferred older report quests: on-demand olderQuests() & live promotion stay compact and patch-safe ---
+  const oldMarker = "DEFERRED-ANS-00"
+  const oldPartMarker = "DEFERRED-PART-00"
+  const oldBody = makeBody(oldMarker)
+  const oldPartBody = makeBody(oldPartMarker)
+  const oldUpdatedMarker = "DEFERRED-ANS-00-V2"
+  const oldUpdatedBody = makeBody(oldUpdatedMarker)
+  const deferredMarkers = [oldMarker, `END-${oldMarker}`, oldPartMarker, `END-${oldPartMarker}`, oldUpdatedMarker, `END-${oldUpdatedMarker}`]
+
+  store.save("quest", {
+    id: "q-old-report",
+    n: 99,
+    project: "harbor",
+    title: "Older deferred report",
+    goal: "Check deferred report handling.",
+    state: "delivered",
+    round: 1,
+    at: NOW - 10 * DAY - 60_000,
+    ended: NOW - 10 * DAY,
+    by: "mem",
+    built: "Deferred short answer.",
+    events: [{ at: NOW - 10 * DAY - 60_000, what: "posted" }, { at: NOW - 10 * DAY, what: "delivered" }],
+    report: {
+      short: "Deferred short answer.",
+      text: oldBody,
+      suggests: [{ title: "Deferred follow-up", goal: "Keep older reports compact." }],
+      parts: [{ title: "Deferred part 1", model: "provider/scout-1:medium", text: oldPartBody }],
+    },
+  } as Quest)
+  store.save("task", {
+    id: "t-old-report-1",
+    quest: "q-old-report",
+    n: 1,
+    title: "Deferred scout",
+    brief: "Summarize older area.",
+    role: "scout",
+    after: [],
+    state: "done",
+    tries: 1,
+    result: "Deferred scout short result.",
+    summary: oldBody,
+  } as Task)
+
+  const defOwner = openClient(meOwner, "")
+  const defMem = openClient(meMem, "")
+  clients.push(defOwner, defMem)
+  need(!defOwner.docs.has("quest q-old-report") && !defOwner.docs.has("task t-old-report-1"), "Older finished report quest should be deferred from initial hello")
+  need(!defMem.docs.has("quest q-old-report") && !defMem.docs.has("task t-old-report-1"), "Member older finished report quest should be deferred from initial hello")
+  assertNoMarkers(JSON.stringify(defOwner.conn.start), "deferred owner hello", deferredMarkers)
+  assertNoMarkers(JSON.stringify(defMem.conn.start), "deferred member hello", deferredMarkers)
+
+  // On-demand olderQuests() returns compact previewed docs and enforces workspace privacy
+  const olderOwner = await sharedMod.olderQuests(meOwner, { id: "q-old-report", project: "harbor" })
+  const olderMem = await sharedMod.olderQuests(meMem, { id: "q-old-report", project: "harbor" })
+  assertNoMarkers(JSON.stringify(olderOwner), "owner olderQuests", deferredMarkers)
+  assertNoMarkers(JSON.stringify(olderMem), "member olderQuests", deferredMarkers)
+  need(olderOwner.quests[0]?.report?.text === "" && olderOwner.quests[0]?.report?.ref === bodyRef(oldBody), "owner olderQuests report preview wrong")
+  need(olderOwner.quests[0]?.report?.parts?.[0]?.text === "" && olderOwner.quests[0]?.report?.parts?.[0]?.ref === bodyRef(oldPartBody), "owner olderQuests part preview wrong")
+  need(olderOwner.tasks[0] && !("summary" in olderOwner.tasks[0]) && olderOwner.tasks[0].summaryRef === bodyRef(oldBody), "owner olderQuests scout preview wrong")
+  need(olderMem.quests[0]?.report?.text === "" && olderMem.quests[0]?.report?.ref === bodyRef(oldBody), "member olderQuests report preview wrong")
+  const memQuarryOlder = await sharedMod.olderQuests(meMem, { id: "qq-00" })
+  need(memQuarryOlder.quests.length === 0, "member must not load Quarry quest via olderQuests")
+
+  // Updating a still-deferred finished report quest promotes it AND its scout task cleanly so a follow-up task edit patches without crashing
+  defOwner.clearFrames()
+  defMem.clearFrames()
+  const storedOld = store.get("quest", "q-old-report")!
+  store.save("quest", { ...storedOld, report: { ...storedOld.report!, text: oldUpdatedBody } })
+  store.save("task", { ...store.get("task", "t-old-report-1")!, summary: oldUpdatedBody })
+  for (const [label, c] of [["defOwner", defOwner], ["defMem", defMem]] as const) {
+    assertNoMarkers(c.raw.join("\n"), `${label} deferred promotion + task update`, deferredMarkers)
+    const promotedQ = c.docs.get("quest q-old-report") as unknown as Quest
+    const promotedT = c.docs.get("task t-old-report-1") as unknown as Task
+    need(promotedQ?.report?.text === "" && promotedQ.report.ref === bodyRef(oldUpdatedBody), `${label}: promoted deferred quest ref wrong`)
+    need(promotedT && !("summary" in promotedT) && promotedT.summaryRef === bodyRef(oldUpdatedBody), `${label}: promoted deferred scout task summaryRef wrong`)
+  }
 
   console.log("Report feed projection: all checks passed.")
 } catch (e) {

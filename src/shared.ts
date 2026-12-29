@@ -38,7 +38,7 @@ import { all, ensureMedia, get, listen, newId } from "./store.ts"
 import { buildForecast } from "./eta/forecast.ts"
 import { serializeEtaModel, type WireEtaModel } from "./eta/wire.ts"
 import { isProofMedia } from "./proof-media.ts"
-import { isFinishedQuest, selectOlderQuests, windowDocs } from "./quest-window.ts"
+import { selectOlderQuests, windowDocs } from "./quest-window.ts"
 import { kinds } from "./schema.ts"
 import type { AgentRun, Change, Cite, CiteChange, Docs, Kind, Leader, LogoFile, Media, Message, Quest, ReplyRef, Server, Task, Tavern, User } from "./types.ts"
 
@@ -547,18 +547,14 @@ export function connect(me: Me, send: (text: string) => void, close: () => void,
           if ("gone" in c) return
           if (feed) {
             feed.see(c)
-            if (!isFinishedQuest(c.doc)) {
-              for (const t of all("task")) if (t.quest === qid) feed.see({ kind: "task", doc: t })
-              for (const n of all("tavern")) if (n.quest === qid) feed.see({ kind: "tavern", doc: n })
-            }
+            for (const t of all("task")) if (t.quest === qid) feed.see({ kind: "task", doc: t })
+            for (const n of all("tavern")) if (n.quest === qid) feed.see({ kind: "tavern", doc: n })
             return
           }
           sendFullForOwner("quest", c.doc)
           refreshReminders(c)
-          if (!isFinishedQuest(c.doc)) {
-            for (const t of all("task")) if (t.quest === qid) sendFullForOwner("task", t)
-            for (const n of all("tavern")) if (n.quest === qid) sendFullForOwner("tavern", n)
-          }
+          for (const t of all("task")) if (t.quest === qid) sendFullForOwner("task", t)
+          for (const n of all("tavern")) if (n.quest === qid) sendFullForOwner("tavern", n)
           return
         }
       }

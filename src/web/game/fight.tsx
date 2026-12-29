@@ -12,7 +12,6 @@ import { memo, useEffect, useId, useMemo, useRef, useState, type RefObject } fro
 import type { Finding, Project, Quest, Run, Shot, Task } from "../../types.ts"
 import { feel } from "../effects/feel.ts"
 import { provenCount, provenRows } from "../../proven.ts"
-import { outputLead } from "../../output-format.ts"
 import { snippet } from "../../reply.ts"
 import { questCiteAttr } from "../cite.tsx"
 import { Markdown } from "../markdown.tsx"
@@ -24,6 +23,8 @@ import { formatModel } from "../way.tsx"
 import { svgUrl, useSubject } from "./art.tsx"
 import { Button, Glyph, Plate, Tag, Tip, useClock, useThemeMode } from "./kit.tsx"
 import { pickQuestSigil } from "./kit/sigil-quest-pack.ts"
+import { normProse } from "./quest/helpers.ts"
+import { victoryHeadline } from "./quest/summary.ts"
 import { QuestDetails, QuestFindings } from "./quest-summary.tsx"
 import { liveTryTarget, type TryTarget } from "./try.ts"
 import { confirmedDelivery } from "./delivery.ts"
@@ -658,6 +659,7 @@ export type VictoryHeroProps = {
   laterQuest?: Quest
   laterHref?: string
   summary: string
+  glanceGets?: string
   guest?: boolean
   canAct: boolean
   citeDisabled?: boolean
@@ -679,6 +681,7 @@ export const VictoryHero = memo(function VictoryHero({
   laterQuest,
   laterHref,
   summary,
+  glanceGets,
   guest,
   canAct,
   citeDisabled,
@@ -709,7 +712,9 @@ export const VictoryHero = memo(function VictoryHero({
   const evidenceList = q.evidence?.filter(Boolean) ?? []
   const shotList = otherShots(q, tasks)
   const proven = ichorProved(q, tasks)
-  const result = snippet(outputLead(summary), 240)
+  const result = victoryHeadline({ q, summary, glanceGets, live, guest })
+  const rawNote = summary.trim()
+  const showRawNote = !!rawNote && normProse(rawNote) !== normProse(result) && normProse(rawNote) !== normProse(q.title)
   const builtCite = questCiteAttr(q, { part: "built", where: `${qBase}, what was built`, disabled: citeDisabled })
   const healedWounds = wounds.filter(w => w.state === "healed" && (!guest || w.weight === "must"))
 
@@ -778,9 +783,14 @@ export const VictoryHero = memo(function VictoryHero({
       )}
 
       <QuestFindings quest={q} wounds={guest ? wounds.filter(w => w.weight === "must") : wounds} />
-      {(summary !== result || q.look || shotList.length > 0 || evidenceList.length > 0 || rounds.length > 0 || healedWounds.length > 0 || (!guest && laterWounds.length > 0)) &&
+      {(showRawNote || q.look || shotList.length > 0 || evidenceList.length > 0 || rounds.length > 0 || healedWounds.length > 0 || (!guest && laterWounds.length > 0)) &&
         <QuestDetails label="Verification details" open={!!citeOpen || /^(?:evidence|later|rounds)$/.test(flashed ?? "")} reveal={citeOpen?.seq}>
-          {summary !== result && <div className="jf-v-new" {...builtCite}><Markdown output text={summary} place={place} /></div>}
+          {showRawNote && (
+            <div className="jf-v-note-wrap" {...builtCite}>
+              <div className="jf-sub-head"><span>Recorded note</span></div>
+              <div className="jf-v-note"><Markdown output text={rawNote} place={place} /></div>
+            </div>
+          )}
           {healedWounds.length > 0 && <ul className="jf-later-list" aria-label="Cleared problems">
             {healedWounds.map(w => <li key={w.key} data-finding={w.n}><Markdown text={w.text} place={place} /></li>)}
           </ul>}

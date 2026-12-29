@@ -103,7 +103,7 @@ export function ChangesHeader({
     ? [
         {
           id: "quest",
-          label: questViewLabel?.replace(/^Whole quest \((.+)\)$/i, "$1") || "Primary",
+          label: questViewLabel?.replace(/^(?:The\s+)?Whole quest \((.+)\)$/i, "$1") || "Primary",
         },
         ...repoViews.map(v => ({
           id: v.id,
@@ -146,7 +146,7 @@ export function ChangesHeader({
           aria-label="Choose which changes to show"
           onChange={e => onPlace(e.target.value)}
         >
-          <option value="quest">{questViewLabel || "The whole quest"}</option>
+          <option value="quest">{formatViewOptionLabel("quest", questViewLabel ?? "")}</option>
           {repoViews.length > 0 && (
             <optgroup label="Repositories">
               {repoViews.map(v => (

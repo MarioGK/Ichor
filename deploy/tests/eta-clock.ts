@@ -118,7 +118,7 @@ try {
     onBoard: () => {},
   }))
 
-  const boardHtml = renderToStaticMarkup(createElement(QuestCardView, {
+  const renderBoard = (expanded: boolean) => renderToStaticMarkup(createElement(QuestCardView, {
     q: target,
     tasks: targetTasks,
     hero: target.hero ? leaderById.get(target.hero) : undefined,
@@ -128,13 +128,16 @@ try {
     titleOf,
     owner: true,
     full: true,
+    expandable: true,
+    defaultExpanded: expanded,
     tell: noopTell,
   }))
+  const collapsed = renderBoard(false), boardHtml = renderBoard(true)
 
   const chatRowMatch = /<span class="gchat-qrow-eta"[^>]*>([^<]+)<\/span>/.exec(chatRowHtml)
   const headLineMatch = /<span class="gchat-head-line"[^>]*>[^<]*next live in ([^<]+)<\/span>/.exec(headHtml)
   const headChipMatch = /<span class="gchat-hud-chip-k">ETA<\/span><span class="gchat-hud-chip-v">([^<]+)<\/span>/.exec(headHtml)
-  const boardRowMatch = /<span class="gb-row-eta">·\s*([^<]+)<\/span>/.exec(boardHtml)
+  const boardRowMatch = /<span class="gb-row-eta"[^>]*>·\s*([^<]+)<\/span>/.exec(collapsed)
 
   const chatRowEta = chatRowMatch ? decodeHtml(chatRowMatch[1]!).trim() : undefined
   const headLineEta = headLineMatch ? decodeHtml(headLineMatch[1]!).trim() : undefined

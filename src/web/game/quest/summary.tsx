@@ -30,7 +30,7 @@ function toneOfBlocker(text: string, recoveryHold?: boolean): "you" | "bad" | "w
 
 function toneOfProof(text: string): "done" | "bad" | "wait" | "calm" {
   if (/failed/i.test(text)) return "bad"
-  if (/verified\.$/i.test(text) && !/incomplete|pending|needed|failed|unrecorded|partial/i.test(text)) return "done"
+  if (/verified\.$/i.test(text) && !/incomplete|pending|needed|failed|unrecorded|partial|not recorded|not run|couldn't run|timed out|missing|not opened|extra check|optional check|wish link/i.test(text)) return "done"
   if (/pending|needed/i.test(text)) return "wait"
   return "calm"
 }
@@ -53,7 +53,7 @@ export function QuestSummary({
     { field: "blocker", label: "Blocker", value: s.blocker, tone: s.blocker ? toneOfBlocker(s.blocker, recoveryHold) : undefined },
     { field: "wish", label: "Wish", value: s.wish, dedupe: true },
     { field: "changed", label: "Changed", value: s.changed },
-    { field: "progress", label: "Progress", value: s.progress },
+    { field: "progress", label: "Progress", value: s.progress, dedupe: true },
     { field: "proof", label: "Proof", value: s.proof, tone: s.proof ? toneOfProof(s.proof) : undefined },
     { field: "remaining", label: "Left", value: s.remaining },
     { field: "next", label: "Next", value: s.next },

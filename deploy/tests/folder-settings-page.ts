@@ -319,7 +319,9 @@ async function restricted(page: Page, width: number, url: string, user: string) 
   for (const path of ["local/harbor", "local/cinder", sharedPath, encodeURIComponent(sharedPath)]) {
     await page.goto("about:blank")
     await page.goto(url + "/#folder/" + path)
-    await wait(user + " denied direct access to " + path, q('.app[data-page="chat"]:not([data-pending]) main'))
+    await wait(user + " denied direct access to " + path,
+      `!!${q('.app:not([data-pending]) main')} && ${contains('main h2.gt-subtitle', 'That place is not here')} &&
+        ${contains('main', 'Back to All Gods')} && !${q('.gchat')}`)
     await hidden(path)
   }
 }

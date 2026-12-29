@@ -93,6 +93,19 @@
   overflow-wrap: anywhere;
 }
 
+.jf-v-note-wrap {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.jf-v-note {
+  font-size: var(--size-2);
+  line-height: 1.45;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
 .jf-v-look {
   font-size: var(--size-2);
   color: var(--dim);

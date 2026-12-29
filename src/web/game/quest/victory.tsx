@@ -26,6 +26,7 @@ import { PartsMap } from "./parts-map.tsx"
 import { QuestDeadline } from "./deadline.tsx"
 import { QuestPriorityLine } from "./priority.tsx"
 import { QuestAdditionsList, StepBreakdown } from "./shared.tsx"
+import { victoryHeadline } from "./summary.ts"
 import { QuestSummary } from "./summary.tsx"
 
 const SkillDraftEditor = later(async () => (await import("../skill-draft.tsx")).SkillDraftEditor, "div")
@@ -146,6 +147,7 @@ export function QuestVictoryView({
 }) {
   const [skillDraftOpen, setSkillDraftOpen] = useState(false)
   const result = deliveryLabel(q, project?.live)
+  const heroHeadline = q.report ? undefined : victoryHeadline({ q, summary, glanceGets: glance?.gets, live: result === "Live", guest })
   useEffect(() => { setSkillDraftOpen(false) }, [q.id])
 
   return (
@@ -210,6 +212,7 @@ export function QuestVictoryView({
               laterQuest={laterQuest}
               laterHref={laterQuest ? `#${questPath(laterQuest)}` : undefined}
               summary={summary}
+              glanceGets={glance?.gets}
               guest={guest}
               canAct={canAct}
               citeDisabled={citeDisabled}
@@ -224,7 +227,7 @@ export function QuestVictoryView({
             />
           )}
 
-          {!q.report && <QuestSummary q={q} tasks={tasks} glance={glance} status={status} guest={guest} connected={connected} shown={[q.title]} variant="victory" />}
+          {!q.report && <QuestSummary q={q} tasks={tasks} glance={glance} status={status} guest={guest} connected={connected} shown={heroHeadline ? [q.title, heroHeadline] : [q.title]} variant="victory" />}
           {!q.report && <QuestJourney steps={stepList} progress={1} live={result === "Live"} />}
           <QuestDeadline key={q.id} legacyAt={watch.deadlineAt} q={q} me={me} guest={guest} locked={locked} readOnly connected={connected} now={clockNow} />
           <div className="gq-result-actions">

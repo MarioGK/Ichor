@@ -10,7 +10,7 @@ A [standing policy](automation.md#standing-policies) cannot approve delivery, ch
 
 ## Build and prove
 
-After delivery, the [Proof tab](../../src/web/game/quest/proof-overview.tsx) labels outstanding checks **unrun**. Recorded results stay visible, and the [summary](../../deploy/tests/delivered-proof-status.ts) only confirms full coverage when every required check has evidence.
+After delivery, the [Proof tab](../../src/web/game/quest/proof-overview.tsx) shows how many checks passed and which ones failed, timed out or never ran. It also lists extra checks that were never linked to a wish. The [summary](../../deploy/tests/delivered-proof-status.ts) confirms full coverage only when every required check has evidence. See the [outcome checks](../../deploy/tests/quest-outcome-clarity.ts).
 
 For [Q137](https://ichor.mariogk.com/ichor/137), collect the following evidence on the joined revision before release.
 

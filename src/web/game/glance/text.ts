@@ -1,7 +1,7 @@
 // --- Plain-language sanitization & programmer-word detection ---
 import { MAX_LINE } from "./shared.ts"
 
-const NEEDS_CLEAN = /[/`\\_]|\.[a-z]|[a-z0-9]\(|\b(?:[0-9a-f]{7,40}|lines?\s+\d|branch|c(?:ommit|onflict)|git|helper\s+check|judg|main|merg|nan|origin|p(?:rompts?|roxy|ush)|rebas|stt|thread|undefined|worktree)/i
+const NEEDS_CLEAN = /[/`\\_]|\.[a-z]|[a-z0-9]\(|\b(?:[0-9a-f]{7,64}|lines?\s+\d|branch|c(?:ommit|onflict)|git|helper\s+check|judg|main|merg|nan|origin|p(?:rompts?|roxy|ush)|rebas|stt|thread|undefined|worktree)/i
 
 /** Remaining patterns in NEEDS_CLEAN not already excluded by hasCodeWords. */
 export const NEEDS_CLEAN_REST = /[_]|\.[a-z]|[a-z0-9]\(|\b(?:conflict|judg(?:e|ing|ed)|main|nan|undefined)\b/i
@@ -10,7 +10,7 @@ export const NEEDS_CLEAN_REST = /[_]|\.[a-z]|[a-z0-9]\(|\b(?:conflict|judg(?:e|i
 const CODE_CASE = /[a-z][A-Z]|[A-Z]_[A-Z]/
 
 /** Fast trie-factored programmer/code terminology detector. */
-const CODE_WORDS = /[/\\`]|\(\)|\.(?:tsx?|jsx?|css|html|md|json|sh|sql|toml|ya?ml)\b|\b(?:[0-9a-f]{7,40}|lines?\s+\d|a(?:pi|ria)|b(?:aseline|enchmark|ranch(?:es)?|uffer)|c(?:aches?|ached|dp|hromium|li|ommits?|omponent|onfig|sp|ss)|d(?:aemon|atabase|iffs?|om)|e(?:ndpoints?|ngine|nv)|f(?:irefox|lag|unction)|git|h(?:andler|eic|elper\s+checks?|ook|tml|ttp)|i(?:dempotent|ndex)|j(?:son|wt)|l(?:azy-loaded|ibrary|inter)|m(?:arkdown|erg(?:es?|ed|ing)|ethod|odule)|origin|p(?:arsers?|ayload|rocess|rompts?|rops|roxy|ush(?:es|ed|ing)?)|query|r(?:ebase|efactor|egex|outes?)|s(?:chema|cripts?|ockets?|ql|se|sr|tore|tt|vg)|t(?:hreads?|okens?)|variable|w(?:av|ebhook|ebkit|ebsocket|orker|orktrees?))\b/i
+const CODE_WORDS = /[/\\`]|\(\)|\.(?:tsx?|jsx?|css|html|md|json|sh|sql|toml|ya?ml)\b|\b(?:[0-9a-f]{7,64}|lines?\s+\d|a(?:pi|ria)|b(?:aseline|enchmark|ranch(?:es)?|uffer)|c(?:aches?|ached|dp|hromium|li|ommits?|omponent|onfig|sp|ss)|d(?:aemon|atabase|iffs?|om)|e(?:ndpoints?|ngine|nv)|f(?:irefox|lag|unction)|git|h(?:andler|eic|elper\s+checks?|ook|tml|ttp)|i(?:dempotent|ndex)|j(?:son|wt)|l(?:azy-loaded|ibrary|inter)|m(?:arkdown|erg(?:es?|ed|ing)|ethod|odule)|origin|p(?:arsers?|ayload|rocess|rompts?|rops|roxy|ush(?:es|ed|ing)?)|query|r(?:ebase|efactor|egex|outes?)|s(?:chema|cripts?|ockets?|ql|se|sr|tore|tt|vg)|t(?:hreads?|okens?)|variable|w(?:av|ebhook|ebkit|ebsocket|orker|orktrees?))\b/i
 
 export const hasCodeWords = (s: string) => CODE_CASE.test(s) || CODE_WORDS.test(s)
 
@@ -34,8 +34,8 @@ const RE_LINE_BARE = /\b(?:from\s+)?lines?\s+\d+(?:\s*[-–]\s*\d+)?\b/gi
 const RE_FUNC_CALL = /\b[a-z_][a-z0-9_]*\([^)]{0,24}\)/gi
 const RE_CONST_IDENT = /\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b/g
 const RE_SLASH_CODE = /\b(?:api|pierre)\/[\w.-]+\b/gi
-const RE_HEX_PAREN = /\s*\(\s*[0-9a-f]{7,40}\s*\)/gi
-const RE_HEX_BARE = /\b[0-9a-f]{7,40}\b/gi
+const RE_HEX_PAREN = /\s*\(\s*[0-9a-f]{7,64}\s*\)/gi
+const RE_HEX_BARE = /\b[0-9a-f]{7,64}\b/gi
 
 const JARGON_MAP: readonly [RegExp, string][] = [
   [/\bweb\s+push\b/gi, "phone alerts"],

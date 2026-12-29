@@ -1,3 +1,4 @@
+import { outputLead } from "../../../output-format.ts"
 import { clip, failedProof, hasEvidence, isVerified, provenCount, provenRows } from "../../../proven.ts"
 import { isRecoveryReviewWait, isTechnicalHold, recoveryTaskNumber } from "../../../recovery-hold.ts"
 import { hide } from "../../../secret.ts"
@@ -5,18 +6,59 @@ import { inferStuckCause, lookOnly, say, shownQuestions, type Status } from "../
 import type { Quest, Task } from "../../../types.ts"
 import { cleanGoalText, cleanPlain, hasCodeWords } from "../glance/text.ts"
 import type { QuestGlance } from "../types.ts"
+import { normProse } from "./helpers.ts"
+import { extraProofStatus, summarizeMissingProofs } from "./proof-text.ts"
 
 type Input = { q: Quest; tasks: Task[]; glance?: QuestGlance; status?: Status; guest?: boolean; connected: boolean }
 
 export const RELEASE_APPROVAL = "Release approval needed."
 
-// Use only short prose fields. Never turn command output, question bodies or transcripts into a headline.
-function plain(raw?: string): string {
+const RAW_LOG_RE = /[<>{}`\\]|:\/\/|^[0-9a-f]{7,64}$|\b(?:bearer|authorization|password|secret|token|api[_ -]?key|stdout|stderr|traceback|exit code|exit\s+\d+|recorded proof|tsc\b|bun|npm|vitest|pytest|cargo|dotnet)\b|\bP\d+\s+[\w./-]+\s+(?:exit\s+\d+|timed?\s+out)\b|\b\w+_KEY\b|(?:^|\s)[~/$]|\b(?:\d+\.){3}\d+|\(hidden\)/i
+
+// Use only short prose fields. Never turn command output, raw SHAs, proof logs, question bodies or transcripts into a headline.
+function cleanOutcome(raw?: string, max = 112): string {
   if (!raw) return ""
-  const line = hide(raw).trim().split(/[\r\n]/, 1)[0]!
-  if (/[<>{}`\\]|:\/\/|\b(?:bearer|authorization|password|secret|token|api[_ -]?key|stdout|stderr|traceback|exit code|bun|npm)\b|\b\w+_KEY\b|(?:^|\s)[~/$]|\b(?:\d+\.){3}\d+|\(hidden\)/i.test(line)) return ""
+  const line = hide(outputLead(raw)).trim().split(/[\r\n]/, 1)[0]!
+  if (!line || RAW_LOG_RE.test(line)) return ""
   const text = cleanPlain(line)
-  return hasCodeWords(text) ? "" : clip(text, 112)
+  return !text || hasCodeWords(text) ? "" : clip(text, max)
+}
+
+const plain = (raw?: string) => cleanOutcome(raw, 112)
+
+/** Returns a short clean summary line without raw SHAs, proof logs, secrets, or code dumps. */
+export const plainOutcome = (raw?: string, max = 240) => cleanOutcome(raw, max)
+
+/**
+ * Picks an honest, plain-language headline for a delivered VictoryHero.
+ * Keeps raw SHAs, dense proof logs, and code dumps out of the headline (they stay reachable in Verification details).
+ */
+export function victoryHeadline({
+  q,
+  summary,
+  glanceGets,
+  live,
+  guest,
+}: {
+  q: Pick<Quest, "title" | "customers" | "built" | "may">
+  summary: string
+  glanceGets?: string
+  live: boolean
+  guest?: boolean
+}): string {
+  const restricted = !!guest || q.may !== undefined
+  if (!restricted) {
+    const customers = cleanOutcome(q.customers, 240)
+    if (customers) return customers
+    const built = cleanOutcome(summary, 240)
+    if (built) return built
+    const gets = cleanOutcome(glanceGets, 240)
+    if (gets && normProse(gets) !== normProse(q.title)) return gets
+  } else {
+    const publicSummary = cleanOutcome(summary, 240)
+    if (publicSummary && normProse(publicSummary) !== normProse(q.title)) return publicSummary
+  }
+  return live ? "This quest is live." : "The changes are in the repository."
 }
 
 const stages: Partial<Record<Quest["state"], string>> = {
@@ -38,6 +80,10 @@ function evidence(q: Quest, tasks: Task[], retry: boolean, incomplete: boolean) 
   const missing = checks.some(p => !hasEvidence(p))
   const { proven: count } = provenCount(rows)
   const verifiedChecks = checks.filter(isVerified).length
+  const pictureSavedCount = checks.filter(p => !isVerified(p) && hasEvidence(p)).length
+  const checkDenom = checks.length - pictureSavedCount
+  const missingChecks = checks.filter(p => !failedProof(p) && !hasEvidence(p))
+  const extra = extraProofStatus(rows, q.proofs, historical)
   const pictureOnlyRows = rows.length > 0 && rows.every(r => r.state === "picture")
   const complete = count > 0 && count === rows.length && !bad && !rawPending && !missing && !incomplete && !retry
 
@@ -47,15 +93,17 @@ function evidence(q: Quest, tasks: Task[], retry: boolean, incomplete: boolean) 
   } else if (!incomplete && count > 0 && count < rows.length) {
     detail = `${count} of ${rows.length} verified.`
   } else if (!incomplete && count > 0 && count === rows.length) {
-    detail = bad || pending
-      ? `${count} of ${rows.length} verified.`
-      : historical
-        ? `${count} of ${rows.length} verified. · Extra check unrecorded.`
-        : `${count} of ${rows.length} verified. · Extra check incomplete.`
-  } else if (historical && !incomplete && !bad && verifiedChecks > 0) {
-    detail = verifiedChecks < checks.length
-      ? `${verifiedChecks} of ${checks.length} checks recorded · Partial proof.`
-      : `${verifiedChecks} ${verifiedChecks === 1 ? "check" : "checks"} recorded · Wish link incomplete.`
+    detail = extra.summary
+      ? `${count} of ${rows.length} verified · ${extra.summary}.`
+      : `${count} of ${rows.length} verified.`
+  } else if (historical && !incomplete && verifiedChecks > 0) {
+    if (missingChecks.length > 0) {
+      detail = `${verifiedChecks} of ${checkDenom} checks passed · ${summarizeMissingProofs(missingChecks, true)}.`
+    } else if (verifiedChecks < checkDenom) {
+      detail = `${verifiedChecks} of ${checkDenom} checks recorded.`
+    } else {
+      detail = `${verifiedChecks} ${verifiedChecks === 1 ? "check" : "checks"} recorded · Wish link incomplete.`
+    }
   } else if (historical && !incomplete && !bad && pictureOnlyRows && !missing) {
     detail = "No command checks recorded."
   } else if (rows.length || checks.length || pictures) {
@@ -101,7 +149,7 @@ export function questSummary({ q, tasks, glance, status, guest, connected }: Inp
   const change = taken ? "Changes taken back." :
     delivered && report ? join("Report delivered.", outcome) :
     ready && outcome ? join(delivered ? "Delivered" : "Prepared", outcome) :
-    !early && result ? join("Task finished", result) :
+    !delivered && !stopped && !early && result ? join("Task finished", result) :
     !stopped && !delivered && plan ? join("Planned", plan) : ""
   const changed = join(amendment ? clip(change, 73) : change, amendment ? `Request updated · ${clip(amendment, change ? 52 : 100)}` : "")
   const task = open.find(t => t.state === "stuck") ?? open.find(t => t.state === "running") ?? open[0]

@@ -7,14 +7,27 @@ import { fakeTs } from "../fake-ts.ts"
 const home = mkdtempSync(join(tmpdir(), "quest-report-startup-"))
 const questLoaded = Promise.withResolvers<void>()
 let duplicateCreates = 0
+let privateLoaded = false
+let privateReadyBeforeQuestQuery = false
+let messagesDelayedAfterQuest = false
 const ts = fakeTs({
   trackMutations: true,
   async intercept(path, respond) {
-    if (/\/(private_kv|messages)\/(query|documents)$/.test(path)) await questLoaded.promise
+    if (/\/private_kv\/(query|documents)$/.test(path)) {
+      await Bun.sleep(25)
+      const res = await respond()
+      privateLoaded = true
+      return res
+    }
+    if (/\/quests\/(query|documents)$/.test(path)) privateReadyBeforeQuestQuery = privateLoaded
+    if (/\/messages\/(query|documents)$/.test(path)) {
+      await questLoaded.promise
+      messagesDelayedAfterQuest = true
+    }
     return respond()
   },
   async beforeCreate(collection, id) {
-    if (collection === "private_kv" && ts.rawCollection(collection).has(id)) duplicateCreates++
+    if ((collection === "private_kv" || collection === "messages") && ts.rawCollection(collection).has(id)) duplicateCreates++
   },
 })
 try {
@@ -32,6 +45,8 @@ try {
   })
   await openStore()
   off()
+  assert.equal(privateReadyBeforeQuestQuery, true, "private_kv must finish loading before quests query starts")
+  assert.equal(messagesDelayedAfterQuest, true, "messages must finish after quest load to exercise initialSnapshotReady")
   const quest = get("quest", "waiting")!
   reportQuest(quest)
   const reports = privateTable("owner_reports")
