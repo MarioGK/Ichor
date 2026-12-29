@@ -7,6 +7,7 @@ import { go, questPath } from "../../ui.tsx"
 import { deliveryLabel } from "../delivery.ts"
 import { Button, CountUp, formatMs, Glyph } from "../kit.tsx"
 import { QuestArt } from "./art.tsx"
+import { OlderLoadNote } from "../history-older.tsx"
 import { ChainPlate } from "./chain-plate.tsx"
 import type { WaitChainGroup } from "./model.ts"
 import { SuggestionCardView } from "./suggestion.tsx"
@@ -304,6 +305,7 @@ export function OlderDoneSection({
   hiddenOlderDone,
   moreOnServer = 0,
   loadingMore = false,
+  loadError,
   onToggle,
   onShowAll,
   onLoadMore,
@@ -316,6 +318,7 @@ export function OlderDoneSection({
   hiddenOlderDone: number
   moreOnServer?: number
   loadingMore?: boolean
+  loadError?: string
   onToggle?: (next: boolean, el: HTMLElement) => void
   onShowAll: () => void
   onLoadMore?: () => void
@@ -352,9 +355,12 @@ export function OlderDoneSection({
             </Button>
           )}
           {hiddenOlderDone === 0 && moreOnServer > 0 && onLoadMore && (
-            <Button kind="quiet" size="sm" className="show-older" disabled={loadingMore} onClick={onLoadMore}>
-              {loadingMore ? "Loading older…" : `Load older quests (${moreOnServer} more)`}
-            </Button>
+            <>
+              <OlderLoadNote why={loadError} subject="quests" />
+              <Button kind="quiet" size="sm" className="show-older" disabled={loadingMore} onClick={onLoadMore}>
+                {loadingMore ? "Loading older…" : loadError ? `Try again (${moreOnServer} more)` : `Load older quests (${moreOnServer} more)`}
+              </Button>
+            </>
           )}
         </div>
       )}

@@ -1,10 +1,11 @@
 import { memo, useCallback, useMemo, useState } from "react"
 import type { Leader, Project, Quest } from "../../types.ts"
 import { feel } from "../effects/feel.ts"
-import { loadOlderQuests, useLiveSlice, useMoreQuests } from "../live.ts"
+import { useLiveSlice } from "../live.ts"
 import { useTheme } from "../plate.ts"
 import { go, safeLink } from "../ui.tsx"
 import { questGlance, passedFirstTry } from "./glance.ts"
+import { OlderLoadNote, useOlderPages } from "./history-older.tsx"
 import { BeingArt, pickBeingForLeader } from "./heroes.tsx"
 import { Button, Glyph, Plate, Sheet, Tabs, Tag, Tip } from "./kit.tsx"
 import {
@@ -249,6 +250,7 @@ export type TrophyHallViewProps = {
   now?: number
   moreOnServer?: number
   loadingMore?: boolean
+  loadError?: string
   onLoadMore?: () => void
   onBack?: () => void
   questHref?: (q: Quest) => string
@@ -264,6 +266,7 @@ export const TrophyHallView = memo(function TrophyHallView({
   now = Date.now(),
   moreOnServer = 0,
   loadingMore = false,
+  loadError,
   onLoadMore,
   onBack,
   questHref,
@@ -592,8 +595,9 @@ export const TrophyHallView = memo(function TrophyHallView({
 
           {remaining === 0 && moreOnServer > 0 && onLoadMore && (
             <div className="gt-more">
+              <OlderLoadNote why={loadError} subject="relics" />
               <Button kind="quiet" size="sm" disabled={loadingMore} onClick={onLoadMore}>
-                {loadingMore ? "Loading older…" : `Load older relics (${moreOnServer} more)`}
+                {loadingMore ? "Loading older…" : loadError ? `Try again (${moreOnServer} more)` : `Load older relics (${moreOnServer} more)`}
               </Button>
             </div>
           )}
@@ -696,21 +700,17 @@ export const TrophyHallView = memo(function TrophyHallView({
 
 export function TrophyHall({ project, onBack }: { project: Project; onBack?: () => void }) {
   const { quest, leader, guest } = useLiveSlice(s => ({ quest: s.quest, leader: s.leader, guest: s.me?.role === "guest" }))
-  const moreOnServer = useMoreQuests(project.id)
-  const [loadingMore, setLoadingMore] = useState(false)
-  const handleLoadMore = useCallback(() => {
-    if (loadingMore) return
-    setLoadingMore(true)
-    void loadOlderQuests({ project: project.id }).finally(() => setLoadingMore(false))
-  }, [loadingMore, project.id])
+  const older = useOlderPages(project.id)
+  const handleLoadMore = useCallback(() => older.onLoad("page"), [older])
   return (
     <TrophyHallView
       project={project}
       quests={quest}
       leaders={leader}
       guest={guest}
-      moreOnServer={moreOnServer}
-      loadingMore={loadingMore}
+      moreOnServer={older.more}
+      loadingMore={!!older.loading}
+      loadError={older.failed?.why}
       onLoadMore={handleLoadMore}
       onBack={onBack}
     />

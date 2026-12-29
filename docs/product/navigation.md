@@ -61,7 +61,7 @@ Use **Find quests** to narrow the current list. Clearing the search keeps your o
 
 Only the owner sees the [next expected delivery](../../src/web/game/board/model.ts) above the filters when running work has a current forecast. **Live** estimates when a change will go live and **Done** estimates when work will finish. Without a valid forecast the line disappears. An issue alert can still appear there. See the board filter checks and forecast checks.
 
-To keep opening fast, Ichor [loads open quests and recent finished quests first](../../src/quest-window.ts) and omits auto-generated proof text rows from the initial feed. Older finished quests (with their tasks, notes and attachments) load on demand through [the older-quests order](../../src/orders/quests-older.ts) when you tap **Load older quests** / **Load older relics** in Quests, Trophies or History, or when you open a direct link to an older quest. In [History](../../src/web/game/history-older.tsx), a failed load explains why it did not load and turns the button into **Try again**, clearing automatically once the connection returns or the quests arrive. On a [direct quest link](../../src/web/game/quest/use-older-quest.ts), an offline or failed lookup shows **This quest could not be loaded** with **Try again** and retries when the connection returns instead of reporting the quest as gone; [only a confirmed server answer without the quest](../../src/web/game/quest/missing.tsx) shows **This quest is gone**, and workspace access checks still apply. See the lazy-loading checks and older quest recovery checks.
+To keep opening fast, Ichor [loads open quests and recent finished quests first](../../src/quest-window.ts) and omits auto-generated proof text rows from the initial feed. Older finished quests (with their tasks, notes and attachments) load on demand through [the older-quests order](../../src/orders/quests-older.ts) when you tap **Load older quests** / **Load older relics** in Quests, Trophies or History, or when you open a direct link to an older quest. In [Quests](../../src/web/game/board/sections.tsx), [Trophies](../../src/web/game/trophies.tsx) and [History](../../src/web/game/history-older.tsx), a failed load explains why it did not load and turns the button into **Try again**, clearing automatically once the connection returns or the quests arrive. On a [direct quest link](../../src/web/game/quest/use-older-quest.ts), an offline or failed lookup shows **This quest could not be loaded** with **Try again** and retries when the connection returns instead of reporting the quest as gone; [only a confirmed server answer without the quest](../../src/web/game/quest/missing.tsx) shows **This quest is gone**, and workspace access checks still apply. See the lazy-loading checks and older quest recovery checks.
 
 ## List warnings and server availability
 
@@ -178,7 +178,7 @@ Shared disclosures, toggles and local save outcomes use [committed control-state
 
 ## Search for quests
 
-Open **Search** from the menu or press Ctrl+K (⌘K on Mac). Try `my delivered quests last week with screenshots`. Search shows four filters. A quest must match all four.
+Open **Search** from the menu or press Ctrl+K (⌘K on Mac). Try `my delivered quests last week with screenshots`. Search shows four filters. A quest must match all four. Search also jumps directly to **Inbox**, **Agents**, and active global or workspace Settings tabs permitted for your account.
 
 - **My** means you sent the original wish. Owning the workspace or helping refine the quest doesn’t make you its requester.
 - **Delivered** means the quest is in the Delivered state.
@@ -196,7 +196,7 @@ See the [Search panel](../../src/web/game/search.tsx), filter checks and phone k
 As the global owner, open a workspace and choose **Settings**. Search by name or choose a section. On a phone, **Back** returns to the Settings list. On a wide screen, choose another section in the sidebar.
 
 - **God’s folder** opens the selected God’s private files. Choose **Full page** for more room or **Files** to return to the tree on a phone. When a repository is connected, **Open shared library** shows shared instructions, skills and plans. See [waiting changes and draft recovery](automation.md#which-instructions-apply).
-- **Skills** opens the [inventory](automation.md#review-skills-and-check-mcp) in Settings. The badge counts proposals awaiting review. Search for “skills” or “proposals”.
+- **Skills** opens the [inventory](automation.md#review-skills-and-check-mcp) in Settings and preserves your current filter and review state while switching between Settings tabs for this account. The badge counts proposals awaiting review. Search for “skills” or “proposals”.
 - **Schedules** opens [built-in care, recurring wishes and proposals](automation.md#schedule-a-wish) in Settings. The badge shows **Failed** or **Waiting**. Use **Routines and care** for one workspace. Members keep **History**.
 - **Servers** opens from old About and Rented machines bookmarks for the global owner. Other accounts return to their permitted Settings list. Find the version in the menu. See [bookmark handling](../../src/web/settings/legacy-redirect.ts), browser checks and workspace search checks.
 
@@ -204,7 +204,7 @@ If you see **Offline**, keep unfinished edits open. Reconnect and check the late
 
 **Back** from a shared file’s history returns to the file, then to the list. At the top of each full page, **Back** returns to the Settings section that opened it for this account and workspace while you still have access. Browser Back and Forward follow your actual visits. Direct bookmarks such as `#folder`, `#folder/local`, `#folder/god%2FINSTRUCTIONS.md`, `#skills` and `#schedules` still work without adding a Settings visit. Members keep their existing workspace controls. A link grants no access to these owner pages.
 
-Escape follows the same path as **Back**. From the file list or **God’s files**, it returns to the Settings section you came from, or to **All Gods** for a direct bookmark. If a setting is missing or unavailable to you, **That setting is not here** appears beside the list. Choose another setting there.
+Escape follows the same path as **Back**. From the file list or **God’s files**, it returns to the Settings section you came from, or to **All Gods** for a direct bookmark. From **History**, **Back** and Escape return to the page that opened it for your account (such as **Quests** or **Settings**), or to God chat for a direct bookmark. From the **Effects** page, **Back** and Escape return to **Look and sound**. If a setting is missing or unavailable to you, **That setting is not here** appears beside the list. Choose another setting there.
 
 See the [Settings tabs](../../src/web/settings/tabs.ts), [folder controls](../../src/web/settings/tabs/folder.tsx), [file navigation](../../src/web/folder.tsx), [full-page routes](../../src/web/routes.ts), [return behavior](../../src/web/settings/origin.ts) and checks for folder navigation, Settings Back and workspace and account scope.
 

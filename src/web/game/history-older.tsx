@@ -11,9 +11,9 @@ export type OlderPages = {
   onLoad: (what: "page" | "all") => void
 }
 
-type Job = { project: string; what: "page" | "all"; hellos: number; more: number; failure?: OlderFailure }
+type Job = { project?: string; what: "page" | "all"; hellos: number; more: number; failure?: OlderFailure }
 
-export function useOlderPages(project: string): OlderPages {
+export function useOlderPages(project?: string): OlderPages {
   const more = useMoreQuests(project)
   const hellos = useLiveStore(s => s.hellos)
   const connected = useConnectionState() === "open"
@@ -40,6 +40,18 @@ export function useOlderPages(project: string): OlderPages {
   return useMemo(
     () => ({ more, loading, failed: failedWhat && { what: failedWhat, why: why ?? "" }, onLoad }),
     [more, loading, failedWhat, why, onLoad],
+  )
+}
+
+export function OlderLoadNote({ why, subject = "quests" }: { why?: string; subject?: "quests" | "relics" }) {
+  if (!why) return null
+  return (
+    <>
+      <style>{historyOlderCss}</style>
+      <p className="hist-older-note" role="status">
+        <strong>Older {subject} did not load.</strong> {why}
+      </p>
+    </>
   )
 }
 

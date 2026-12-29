@@ -9,12 +9,13 @@ import { dueCount } from "../../todowords.ts"
 import type { Leader, Message, Project, Quest, Routine, Server, Settings, Task, Todo, User } from "../../types.ts"
 import { liveCounts, type Counts } from "../counts.ts"
 import { feel } from "../effects/feel.ts"
-import { loadOlderQuests, order, useAllTasks, useLiveSlice, useMoreQuests, useOwner, type State } from "../live.ts"
+import { order, useAllTasks, useLiveSlice, useOwner, type State } from "../live.ts"
 import { questHref } from "../places.ts"
 import { TodoTab, wakeTodoTitle } from "../todo.tsx"
 import { go, Icon, questPath, span, Tile } from "../ui.tsx"
 import { useGlide } from "./glide.ts"
 import { useLocalViewMotion } from "./local-view-motion.ts"
+import { useOlderPages } from "./history-older.tsx"
 import { Leaders } from "./heroes.tsx"
 import { Button, Empty, Glyph, KeysHelp, Tabs, TipAnnouncer, useClock, useSlowClock } from "./kit.tsx"
 import { TrophyHall } from "./trophies.tsx"
@@ -262,13 +263,10 @@ export const QuestsView = memo(function QuestsView({
   const [allDone, setAllDone] = useState(() => !!initialAllDone)
   useEffect(() => { if (chosenInOlderDone) setDoneOpen(true) }, [chosenInOlderDone, chosen])
 
-  const moreFromStore = useMoreQuests(project?.id)
-  const [loadingOlder, setLoadingOlder] = useState(false)
-  const handleLoadOlder = useCallback(() => {
-    if (loadingOlder) return
-    setLoadingOlder(true)
-    void loadOlderQuests({ project: project?.id }).finally(() => setLoadingOlder(false))
-  }, [loadingOlder, project?.id])
+  const older = useOlderPages(project?.id)
+  const moreFromStore = older.more
+  const loadingOlder = !!older.loading
+  const handleLoadOlder = useCallback(() => older.onLoad("page"), [older])
 
   const showDoneMatches = stateFilter === "done" || (!!data.qNorm && data.olderDone.length > 0)
   const effectiveDoneOpen = doneOpen || showDoneMatches
@@ -511,6 +509,7 @@ export const QuestsView = memo(function QuestsView({
                 hiddenOlderDone={hiddenOlderDone}
                 moreOnServer={deferred}
                 loadingMore={loadingOlder}
+                loadError={older.failed?.why}
                 onToggle={showDoneMatches ? undefined : (next, el) => { feel(next ? "open" : "close", { el }); setDoneOpen(next) }}
                 onShowAll={() => setAllDone(true)}
                 onLoadMore={handleLoadOlder}
