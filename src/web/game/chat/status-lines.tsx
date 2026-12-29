@@ -9,7 +9,7 @@ import { godTurnHref } from "../../places.ts"
 import { isBehind, shortModel } from "../../promises.tsx"
 import { summarizeTodoLines, todoLineLabel, wakeTodoTitle } from "../../todo.tsx"
 import { clock, Icon, isShortCheck, needs, questPath, StateIcon } from "../../ui.tsx"
-import { formatSince, Glyph, Tip, useClock, type Tone } from "../kit.tsx"
+import { formatSince, Glyph, Tip, useElapsedClock, type Tone } from "../kit.tsx"
 import { FailedNoteRetry } from "../note-retry.tsx"
 import { deliveryLabel } from "../delivery.ts"
 import {
@@ -23,7 +23,7 @@ import {
 } from "./helpers.ts"
 
 function LiveElapsed({ since, now: overrideNow }: { since: number; now?: number }) {
-  const now = useClock(overrideNow)
+  const now = useElapsedClock(since, overrideNow)
   return <>{formatSince(since, now)}</>
 }
 

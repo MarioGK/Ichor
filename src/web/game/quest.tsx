@@ -52,7 +52,7 @@ import { go, isShortCheck, over, WorkspaceLogo } from "../ui.tsx"
 import { extractJudgeRounds, otherShots, shouldShowJudgeFight, type FightCiteOpen, type TryTarget } from "./fight.tsx"
 import { modelFromMove, questGlance } from "./glance.ts"
 export { GoLiveCard } from "./golive.tsx"
-import { Button, formatMs, Glyph, pushToast, useClock, useSlowClock } from "./kit.tsx"
+import { Button, formatMs, Glyph, pushToast, useElapsedClock, useSlowClock } from "./kit.tsx"
 import { later } from "./later.tsx"
 import { resolveTabPanel, switchFeedback, useLocalViewMotion } from "./local-view-motion.ts"
 import { questNotes } from "./notes.tsx"
@@ -100,7 +100,17 @@ export function QuestPageView({
   jumpSeq = 0, now: overrideNow, connected = true, reconnectKey = 0, wrong, tell, onAnswer, onBack, onRestore, onGo,
   openProofKeys, proofOutputs, agents, loadAgents, changedFiles, questChanges, taskCounts, changesLoad, changesInitial, lookup,
 }: QuestPageViewProps & { lookup?: QuestLookup }) {
-  const clockNow = useClock(overrideNow ?? (q && over(q) ? (q.ended ?? q.at) : undefined))
+  const newestActiveSince = useMemo(() => {
+    if (!q || over(q)) return undefined
+    let newest = q.at
+    const consider = (s?: number) => { if (s !== undefined && s > newest) newest = s }
+    if (q.leader && q.leader.ended === undefined) consider(q.leader.started)
+    if (q.judge && q.judge.ended === undefined) consider(q.judge.started)
+    if (q.short?.by && q.short.by.ended === undefined) consider(q.short.by.started)
+    for (const t of tasks) if (t.run && t.run.ended === undefined) consider(t.run.started)
+    return newest
+  }, [q, tasks])
+  const clockNow = useElapsedClock(newestActiveSince, overrideNow ?? (q && over(q) ? (q.ended ?? q.at) : undefined))
   const etaNow = useSlowClock(overrideNow ?? (q && over(q) ? (q.ended ?? q.at) : undefined))
   const headingRef = useRef<HTMLHeadingElement>(null)
   const mainRef = useRef<HTMLElement>(null)

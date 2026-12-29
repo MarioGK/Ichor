@@ -3,11 +3,11 @@ import { badge, type Status } from "../../../status.ts"
 import { citeAttr } from "../../cite.tsx"
 import { godTurnHref } from "../../places.ts"
 import { clock, over, span } from "../../ui.tsx"
-import { Glyph, Stats, useClock, type QuestGlance } from "../kit.tsx"
+import { Glyph, Stats, useElapsedClock, type QuestGlance } from "../kit.tsx"
 import { asAngel, firstSentenceOf, firstStoredLine, stateLineKind } from "./helpers.ts"
 
 function ActiveQuestAge({ at }: { at: number }) {
-  const now = useClock()
+  const now = useElapsedClock(at)
   return <span className="gchat-qrow-age">{span(Math.max(0, now - at))}</span>
 }
 
