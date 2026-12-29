@@ -1,15 +1,17 @@
 /** A check can fail only because the quest began on a broken main that has moved on since. When the same complete compiler errors
  * fail on that old main too, in files that main changed and the quest did not, exactly that main is joined once and every check runs
- * again. Anything less certain is left to the ordinary repair. A join is never proof: the joined commit is a new, unproven candidate. */
+ * again. A separate conflict probe can only ask for repair. A join is never proof: the joined commit is a new, unproven candidate. */
 import { isDeepStrictEqual } from "node:util"
 import { git } from "../git.ts"
 import { sameGitObjectFormat } from "../git-object-format.ts"
 import { pendingRefinement } from "../god/pending-refinement.ts"
 import { isInconclusiveRun } from "../proof-evidence.ts"
+import { needsNativeRelease } from "../release-checks.ts"
 import { isMultiRepoQuest, projectReposDigest } from "../repos.ts"
 import { confirmWrite, get } from "../store.ts"
 import type { Project, Proof, ProofRun } from "../types.ts"
-import { branchOf, clean, fresh, parseFiles, tasksOf, type Kept } from "./kept.ts"
+import { compileConflict, conflictProbe } from "./compile-conflict.ts"
+import { branchOf, clean, fresh, parseFiles, tasksOf, type Kept, type KeptTask } from "./kept.ts"
 import { proofLogs } from "./proof-progress.ts"
 import { closeWait, writeQuest } from "./record.ts"
 import { repair } from "./repair.ts"
@@ -52,21 +54,23 @@ export function diagnostics(log: string | undefined): Map<string, string> | unde
 const MAKE = `make() {
   GIT_AUTHOR_DATE="$DATE" GIT_COMMITTER_DATE="$DATE" git commit-tree "$1" -p "$COMMIT" -p "$2" -m "Merge $MAIN into $B"
 }
-tip=$(git rev-parse --verify "origin/$B^{commit}")
+`
+const REFS = `tip=$(git rev-parse --verify "origin/$B^{commit}")
 main=$(git rev-parse --verify "origin/$MAIN^{commit}")
 `
+const CHECK = `${REFS}no() { echo "@no $1"; exit 0; }
+[ "$tip" = "$COMMIT" ] || no tip
+[ "$main" != "$BEFORE" ] || no same
+[ "$(git merge-base --all "$main" "$COMMIT")" = "$BEFORE" ] || no base
+`
 // Paths of a workshop are absolute. The longest end of one that exists in the commit is the file.
-const PROBE = `${MAKE}at() {
+const PROBE = `${CHECK}${MAKE}at() {
   local f=$2
   while ! git cat-file -e "$1:$f" 2>/dev/null; do
     case "$f" in */*) f=\${f#*/} ;; *) return 1 ;; esac
   done
   printf '%s' "$f"
 }
-no() { echo "@no $1"; exit 0; }
-[ "$tip" = "$COMMIT" ] || no tip
-[ "$main" != "$BEFORE" ] || no same
-[ "$(git merge-base --all "$main" "$COMMIT")" = "$BEFORE" ] || no base
 while IFS=$'\\t' read -r new old; do
   f=$(at "$COMMIT" "$new") && [ "$f" = "$(at "$BEFORE" "$old")" ] || no file
   git diff --quiet "$BEFORE" "$COMMIT" -- ":(literal)$f" || no own
@@ -85,7 +89,7 @@ fi
 echo "@join $main $(make "$tree" "$main")"`
 
 // The lease refuses a branch that somebody moved after the fetch. A branch that merely went on is never taken for this join.
-const JOIN = `${MAKE}[ "$tip" != "$JOINED" ] || { echo @joined; exit 0; }
+const JOIN = `${REFS}${MAKE}[ "$tip" != "$JOINED" ] || { echo @joined; exit 0; }
 [ "$tip" = "$COMMIT" ] && [ "$main" = "$ONTO" ] || { echo @raced; exit 0; }
 [ "$(make "$(git merge-tree --write-tree "$ONTO" "$COMMIT")" "$ONTO")" = "$JOINED" ] || { echo @raced; exit 0; }
 git merge-base --is-ancestor "$COMMIT" "$JOINED"
@@ -132,16 +136,33 @@ export async function joinMainAfterInherited(p: Project, q: Kept, proofs: Proof[
   let mine = kept.find(x => x.commit === commit)
   if (!mine) {
     if (kept.length >= MAIN_REFRESHES) return false
-    const found = await inherited(p, commit, proofs)
+    const same = await inherited(p, commit, proofs)
     if (!open()) return true
+    if (!same && !needsNativeRelease(p)) return false
+    // A previous repair of another version may have finished. Never reassign an active merge,
+    // the same unresolved conflict, or a second conflict after this option has already been used.
+    const available = () => {
+      const now = fresh(q)!
+      return now.merges === q.merges && !kept.some(r => !r.joined) && !(tasksOf(now) as KeptTask[]).some(t =>
+        t.merge && (t.state !== "done" || !t.commit || t.commit === commit || t.base === commit))
+    }
+    if (!same && (tasksOf(q) as KeptTask[]).some(t => t.merge && t.state !== "done")) return true
+    const conflict = !same && available() ? await compileConflict(p, commit, proofs) : undefined
+    const currentProbe = () => open() && (!conflict || available())
+    if (!currentProbe()) return true
+    const found = same ?? conflict
     if (!found) return false
     const at = Date.now()
-    const probe = await git(p, PROBE, { B, COMMIT: commit, BEFORE: found.before, PAIRS: found.pairs, DATE: dateOf(at) }, false, undefined, open)
-    if (!open()) return true
+    const args = { B, COMMIT: commit, BEFORE: found.before }
+    const probe = same
+      ? await git(p, PROBE, { ...args, PAIRS: same.pairs, DATE: dateOf(at) }, false, undefined, currentProbe)
+      : await git(p, CHECK + conflictProbe, { ...args, ...conflict!.env }, false, undefined, currentProbe)
+    if (!currentProbe()) return true
     const join = /^@join ([0-9a-f]+) ([0-9a-f]+)$/m.exec(probe.out), clash = /^@conflict ([0-9a-f]+)$/m.exec(probe.out)
+    if (conflict && (!clash || join || !parseFiles(probe.out).includes(conflict.env.OLD_SOURCE))) return false
     const main = join?.[1] ?? clash?.[1]
     if (!probe.ready || !probe.ok || !sameGitObjectFormat(commit, main, join?.[2] ?? main)) return false
-    mine = { commit, main: main!, ...(join && { joined: join[2]! }), at, failed: found.bad.map(pr => ({ id: pr.id, now: pr.now!.out, before: pr.before!.out })) }
+    mine = { commit, main: main!, ...(join && { joined: join[2]! }), at, failed: found.bad.map(pr => ({ id: pr.id, now: pr.now!.out, before: pr.before?.out })) }
     // Counted before the branch moves, so that a restart can neither join without end nor mistake another push for this one.
     kept = [...kept, mine]
     const now = writeQuest(fresh(q)!, { proofs, mainRefresh: kept })
