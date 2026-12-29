@@ -1,6 +1,11 @@
 /** Match each request once. A flexible request can move to another worker to
  * leave the only compatible slot for a more restricted request. */
 export function uncoveredWorkers(options: string[][], slots: Map<string, number>): number {
+  return unmatchedRequests(options, slots).length
+}
+
+/** The rental planner also needs to know which models still lack a slot. */
+export function unmatchedRequests(options: string[][], slots: Map<string, number>): number[] {
   const assigned = new Map<string, number[]>()
   function match(request: number, seen: Set<string>): boolean {
     for (const id of options[request]!) {
@@ -21,5 +26,7 @@ export function uncoveredWorkers(options: string[][], slots: Map<string, number>
     }
     return false
   }
-  return options.filter((_, i) => !match(i, new Set())).length
+  const missing: number[] = []
+  for (let i = 0; i < options.length; i++) if (!match(i, new Set())) missing.push(i)
+  return missing
 }

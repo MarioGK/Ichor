@@ -42,8 +42,8 @@ try {
   const flash = "opencode-go/deepseek-v4.1-flash", glm = "opencode-go/glm-5.3-fast"
   mkdirSync(join(home, ".config/opencode"), { recursive: true })
   writeFileSync(join(home, ".ichor/models.json"), JSON.stringify({ data: [flash, glm, "gemini-helium-low", "empty", "gemini-4-neon", "gemini-4-neon-medium"].map(id => ({ id })) }))
-  writeFileSync(join(home, "bin/node"), `#!/bin/sh\nexec "${process.execPath}" "$@"\n`, { mode: 0o755 })
-  const config = SETUP.slice(SETUP.indexOf("node -e '\nconst fs"), SETUP.indexOf("up() {"))
+  writeFileSync(join(home, "bin/bun"), `#!/bin/sh\nexec "${process.execPath}" "$@"\n`, { mode: 0o755 })
+  const config = SETUP.slice(SETUP.indexOf("bun -e '\nconst fs"), SETUP.indexOf("up() {"))
   const configure = () => Bun.spawnSync(["bash", "-ec", config], { env: { HOME: home, PATH: `${home}/bin:${process.env.PATH}`, ANTHROPIC_BASE_URL: "https://relay.test" } }).exitCode
   need(configure() === 0, "Cannot configure OpenCode.")
   const settings = join(home, ".t3/userdata/settings.json")

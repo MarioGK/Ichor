@@ -55,6 +55,8 @@ const open = (s: Server) => {
 }
 /** What waits in each workspace, by its name: since when, and when it asked last. */
 const asked = new Map<string, Map<string, { since: number; last: number }>>()
+/** Once a workshop reopened, only another failed claim can request another machine. */
+export function forgetShopWaiting(project: string) { asked.delete(project) }
 /** Work that did not ask again for so long does not wait any more. */
 const ASKS_MS = 5_000
 
@@ -121,6 +123,13 @@ function reserved(): ReadonlyMap<string, string> {
 export function freeForTest(p: Project) {
   const held = reserved()
   return shopServers(p).some(s => !held.has(s.id) && open(s))
+}
+
+/** Whether the workshops that are free cover what waits. A place held for the release of another workspace does not, and
+ * one held for its own release covers only that one. */
+export function shopCovers(p: Project, many: number) {
+  if (freeForTest(p)) return true
+  return landWaits.has(p.id) && many <= 1 && [...reserved().values()].includes(p.id)
 }
 
 /** The fullest rented machine that still has room. An Angel goes there too: alone on an empty one it would keep that awake for almost nothing. */

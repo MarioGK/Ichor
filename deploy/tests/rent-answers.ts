@@ -197,16 +197,16 @@ try {
 console.log("All-502 outage, partial 502, wake deadline preservation and partial warning dedupe passed.")
 
 // Verify the embedded ASK probe script retries once on 502 and on network failure, and caps Retry-After.
-const nodeSrc = ASK.match(/node -e '\n([\s\S]+?)' "\$tool" "\$m"/)![1]!
+const script = ASK.match(/bun -e '\n([\s\S]+?)' "\$tool" "\$m"/)![1]!
 let fetchCalls = 0, mode: "502-then-ok" | "net-then-ok" | "cap-429" = "502-then-ok"
 const okBody = { output: [{ type: "function_call", name: "sum", arguments: '{"a":73,"b":29}' }] }
 const runProbe = async (m: typeof mode) => {
   fetchCalls = 0; mode = m
   let out = ""
-  const fn = new Function("process", "fetch", "AbortSignal", "require", "console", "setTimeout", nodeSrc)
+  const fn = new Function("process", "fetch", "AbortSignal", "require", "console", "setTimeout", script)
   await new Promise<void>(resolve => {
     fn(
-      { argv: ["node", "probe", "codex", "gpt-6.3-astra"], env: { ANTHROPIC_BASE_URL: "http://relay.invalid", ICHOR_MODEL_KEY: "k", ICHOR_PROBE_RETRY_MS: "0" } },
+      { argv: ["bun", "codex", "gpt-6.3-astra"], env: { ANTHROPIC_BASE_URL: "http://relay.invalid", ICHOR_MODEL_KEY: "k", ICHOR_PROBE_RETRY_MS: "0" } },
       async () => {
         fetchCalls++
         if (mode === "502-then-ok") return fetchCalls === 1 ? new Response("", { status: 502 }) : Response.json(okBody)

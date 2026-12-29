@@ -11,6 +11,7 @@
  *   for all skills.* orders, skillsWaiting, skillsRev, home.save -> ownerSaved, and socket payload cap.
  */
 import { createHash } from "node:crypto"
+import { setupReply } from "../rent-handshake-fixture.ts"
 import {
   existsSync,
   mkdirSync,
@@ -250,7 +251,7 @@ const away = Bun.serve({
       // DANGER GUARD: NEVER execute SETUP (contains `pkill -f 't3 serve'` and port 3773).
       if (/pkill|t3 serve|npm install|t3 thread list/.test(decoded)) {
         execLog.push({ inst: instId, kind: "setup", at: Date.now(), script: decoded })
-        return Response.json({ exit_code: 0, stdout: "", stderr: "" })
+        return Response.json({ exit_code: 0, stdout: setupReply(body.command) ?? "", stderr: "" })
       }
 
       // Let the real agent and skills finish while the first model probe is still outstanding.

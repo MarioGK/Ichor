@@ -17,7 +17,7 @@ export const ASK = `. ~/.ichor/env
 one() { local k=$1 p=$2 m=$3 c=missing tool
   case "$p" in codex) tool=codex;; claudeAgent) tool=claude;; *) tool=opencode;; esac
   if command -v "$tool" >/dev/null; then
-    c=$(node -e '
+    c=$(bun -e '
 const [tool, model] = process.argv.slice(1), env = process.env
 async function probe() {
   let route = tool === "claude" ? "messages" : "responses"
@@ -73,6 +73,17 @@ while read -r k p m; do [ -z "$k" ] || one "$k" "$p" "$m" & done; wait`
 // Rentals share a single upstream model proxy. A quota is specific to its
 // route, while tool installation and the relay's local slot limit are not.
 const cooldowns = privateTable<{ until: number }>("rental_model_cooldowns")
+/** The same relay quota applies after a wake and on every new machine. */
+export const coolingDown = (model: string, now: number) => now < (cooldowns.get(probeKey(model))?.until ?? 0)
+/** A model that answered nobody. A second machine asks the same relay with the same programs, so it is no reason to pay for one. */
+const failures = privateTable<{ until: number; from?: string }>("rental_model_failures")
+/** The longest look at the models of one machine, so that its next answer comes before anybody pays. */
+const ASK_MS = 60_000
+/** `from` is the image of the next machine: programs that an older image lacks can be there. */
+export function failing(project: string, model: string, from: string, now: number): boolean {
+  const k = probeKey(model), here = failures.get(`${project} ${k}`)
+  return now < (failures.get(k)?.until ?? 0) || (!!here && now < here.until && (here.from ?? from) === from)
+}
 const asking = new Map<string, { instance: string; open: string[] }>(), asked = new Map<string, number>(), lastWarn = new Map<string, Map<string, string>>()
 // Sleep and wake retain the instance id. Retire the old check before a new wake can reuse it.
 listen(c => {
@@ -108,7 +119,7 @@ export async function ask(id: string, now = Date.now(), retry = false, force = f
   let blockedByCooldown = false
   const due = wants(s.rented.project).filter(k => {
     if (old[k] && now - old[k]! < timing.freshMs) return false
-    const cooled = now < (cooldowns.get(k)?.until ?? 0)
+    const cooled = coolingDown(k, now)
     if (!force && cooled) {
       if (retry) blockedByCooldown = true
       return false
@@ -131,7 +142,7 @@ export async function ask(id: string, now = Date.now(), retry = false, force = f
   for (const k of open) asked.set(`${instance} ${k}`, now)
   try {
     const lines = open.map(k => { const there = onRented(k)!, i = there.indexOf("/"); return `${k} ${there.slice(0, i)} ${there.slice(i + 1).replace(/^cliproxy\//, "")}` })
-    const r = await a37.exec(instance, ASK, { ICHOR_PROBE_RETRY_MS: String(timing.retryDelayMs) }, `${lines.join("\n")}\n`, 60_000, recheck), cur = get("server", id)
+    const r = await a37.exec(instance, ASK, { ICHOR_PROBE_RETRY_MS: String(timing.retryDelayMs) }, `${lines.join("\n")}\n`, ASK_MS, recheck), cur = get("server", id)
     // It may be another machine by now, or asleep again.
     if (asking.get(id) !== check || cur?.rented?.instance !== instance || cur.rented.state === "asleep") return
     const silentCodes = new Map<string, string>()
@@ -163,12 +174,19 @@ export async function ask(id: string, now = Date.now(), retry = false, force = f
       if (said[k]) {
         delete deadlines[k]
         cooldowns.del(k)
+        failures.del(k)
+        failures.del(`${cur.rented.project} ${k}`)
         warned.delete(k)
       } else {
         const limited = code === "429" || code?.startsWith("429:")
         const until = (limited ? Math.max(now, Date.now()) : now) + backoffFor(code)
         deadlines[k] = until
         if (limited && until > (cooldowns.get(k)?.until ?? 0)) cooldowns.set(k, { until })
+        // Its own relay slots say nothing about the next machine. A missing program or a broken line concerns this workspace.
+        else if (!limited && code !== "relay-full") {
+          const mine = !code || ["missing", "failed", "401", "403"].includes(code)
+          failures.set(mine ? `${cur.rented.project} ${k}` : k, { until: until + ASK_MS, ...(mine && cur.rented.from && { from: cur.rented.from }) })
+        }
         const keyCode = code ?? (r.err ? r.err.slice(0, 80) : "failed")
         if (warned.get(k) !== keyCode) {
           warned.set(k, keyCode)
@@ -186,6 +204,6 @@ export async function ask(id: string, now = Date.now(), retry = false, force = f
       modelRetryAt: Object.keys(deadlines).length ? deadlines : undefined } })
   } finally { if (asking.get(id) === check) asking.delete(id) }
 }
-export function look(now: number) {
-  for (const s of all("server") as Server[]) if (s.rented?.state === "awake") void ask(s.id, now).catch(e => console.error("Agent 37: the models of", s.id, e instanceof Error ? e.message : e))
+export function look(now: number, servers: readonly Server[] = all("server")) {
+  for (const s of servers) if (s.rented?.state === "awake") void ask(s.id, now).catch(e => console.error("Agent 37: the models of", s.id, e instanceof Error ? e.message : e))
 }

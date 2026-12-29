@@ -56,12 +56,12 @@ async function retry<T>(tries: number, f: () => Promise<T>, recheck?: () => void
 }
 
 const lost = (id: KeyId) => id === undefined ? "The key of Agent 37 is missing (AGENT37_KEY)." : "The key that this machine was made with is gone."
-const send = <T>(k: string, method: string, path: string, body?: unknown, headers: Record<string, string> = {}, tries = 4, ms = 90_000) =>
-  retry(tries, () => once<T>(`${API}${path}`, { method, headers: { authorization: `Bearer ${k}`, ...(body ? { "content-type": "application/json" } : {}), ...headers }, body: body ? JSON.stringify(body) : undefined }, ms, k))
-async function call<T>(id: KeyId, method: string, path: string, body?: unknown, headers: Record<string, string> = {}, tries = 4, ms = 90_000) {
+const send = <T>(k: string, method: string, path: string, body?: unknown, headers: Record<string, string> = {}, tries = 4, ms = 90_000, recheck?: () => void) =>
+  retry(tries, () => once<T>(`${API}${path}`, { method, headers: { authorization: `Bearer ${k}`, ...(body ? { "content-type": "application/json" } : {}), ...headers }, body: body ? JSON.stringify(body) : undefined }, ms, k), recheck)
+async function call<T>(id: KeyId, method: string, path: string, body?: unknown, headers: Record<string, string> = {}, tries = 4, ms = 90_000, recheck?: () => void) {
   const k = keyOf(id)
   if (!k) throw new Error(lost(id))
-  return send<T>(k, method, path, body, headers, tries, ms)
+  return send<T>(k, method, path, body, headers, tries, ms, recheck)
 }
 /** Whether Agent 37 knows this key: one look at the wallet, which costs and changes nothing. */
 export const tryKey = (key: string) => send<Billing>(key, "GET", "/billing", undefined, {}, 1, 15_000)
@@ -70,10 +70,23 @@ export const list = async (k: KeyId) => (await call<{ data: Instance[] }>(k, "GE
 export const billing = (k: KeyId, interactive = false) => call<Billing>(k, "GET", "/billing", undefined, {}, interactive ? 1 : undefined, interactive ? 15_000 : undefined)
 export const usage = (k: KeyId, from: string, to = from) => call<Usage>(k, "GET", `/usage?from=${from}&to=${to}`)
 /** The same `once` within a day makes the same machine, so a lost answer never makes a second one. */
-export const create = (k: KeyId, body: object, once: string) => call<Instance>(k, "POST", "/instances", body, { "idempotency-key": once }, 4, 180_000)
+export const create = (k: KeyId, body: object, once: string, recheck?: () => void) => call<Instance>(k, "POST", "/instances", body, { "idempotency-key": once }, 4, 180_000, recheck)
 /** Right after it fell asleep a machine still writes down its memory, for tens of seconds when it is large. */
 const PATIENT = 7
-export const start = (k: KeyId, id: string) => call<Instance>(k, "POST", `/instances/${encodeURIComponent(id)}/start`, undefined, {}, PATIENT, 180_000)
+/** Every answer to this start was a refusal, so the machine sleeps on as before. */
+export class NotStarted extends Error {
+  constructor(public reason: unknown) { super(reason instanceof Error ? reason.message : String(reason)) }
+}
+export async function start(k: KeyId, id: string, recheck?: () => void) {
+  // A lost reply or a server error can hide an accepted start. One of them makes the whole request uncertain.
+  let unsure = false
+  try {
+    return await retry(PATIENT, () => call<Instance>(k, "POST", `/instances/${encodeURIComponent(id)}/start`, undefined, {}, 1, 180_000).catch(e => {
+      if (!(e instanceof Refused) || (e.status >= 500 && e.code !== "try_again")) unsure = true
+      throw e
+    }), recheck)
+  } catch (e) { throw unsure ? e : new NotStarted(e) }
+}
 export async function sleep(k: KeyId, id: string) {
   try {
     const reply = await call<Instance>(k, "POST", `/instances/${encodeURIComponent(id)}/sleep`)

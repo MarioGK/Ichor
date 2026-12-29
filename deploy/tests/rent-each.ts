@@ -8,6 +8,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Project } from "../../src/types.ts"
 import { fakeTs } from "../fake-ts.ts"
+import { setupReply } from "../rent-handshake-fixture.ts"
 
 const need = (ok: unknown, what: string) => { if (!ok) throw new Error(what) }
 const again = process.argv[2]
@@ -39,10 +40,13 @@ const away = again ? undefined : Bun.serve({
       const found = acc.made.some(i => i.id === id), body = await r.text()
       calls.push({ key, what: "exec", id }); sent.push(body)
       if (!found) return Response.json({ error: "not_found" }, { status: 404 })
+      const setup = setupReply(JSON.parse(body).command)
+      if (setup) return Response.json({ exit_code: 0, stdout: setup, stderr: "" })
       return Response.json({ exit_code: 0, stdout: "@load 0.1 8 0 100 1 200\n@mem 30000000 32000000\n@disk 40000000\n@t3 200\n@done\n", stderr: "" })
     }
     if (u.pathname === "/v1/billing") { calls.push({ key, what: "billing" }); return Response.json({ balance_usd: acc.balance, past_due: false, memory_limit_gb: 100 }) }
     if (u.pathname === "/v1/usage") return Response.json({ instances: [] })
+    if (u.pathname.startsWith("/v1/template-builds")) return Response.json({ error: "not_found" }, { status: 404 })
     if (r.method === "GET") return Response.json({ data: acc.made })
     if (!id) {
       const b = await r.json() as Made
