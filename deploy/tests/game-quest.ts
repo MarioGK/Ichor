@@ -615,6 +615,10 @@ const scenarios: Record<string, { q: Quest; ts: Task[]; guest?: boolean; locked?
   asking: { q: byKey.asking!, ts: tasks.filter(t => t.quest === byKey.asking!.id) },
   stuck: { q: byKey.stuck_rounds!, ts: tasks.filter(t => t.quest === byKey.stuck_rounds!.id) },
   victory: { q: victoryQuest, ts: victoryTasks },
+  links: { q: { ...victoryQuest, findings: [{
+    n: 1, weight: "must", rounds: [1], open: false,
+    text: "Check /home/author/book/deploy/tests/print.ts:38 first.\\nThen /home/author/book/deploy/tests/print.ts:309 before printing.",
+  }] }, ts: victoryTasks },
   guest: { q: judgeQuest, ts: judgeTasks, guest: true },
   priority_wait: { q: priorityWaitQuest, ts: priorityWaitTasks },
   priority_default: { q: priorityDefaultQuest, ts: priorityDefaultTasks },
@@ -674,6 +678,7 @@ function Harness() {
       <QuestPageView
         key={name}
         q={effectiveQ}
+        changedFiles={name === "links" ? ["deploy/tests/print.ts"] : undefined}
         tasks={cur.ts}
         quests={quests}
         allTasks={tasks}
@@ -942,6 +947,25 @@ try {
   await Bun.sleep(80)
   need(await evalPage<boolean>(`document.querySelector(".jf-v-proof").closest("details").open`), "Verification can be opened from the result")
   console.log("Quest summary visible on phone. Findings show Cleared and Optional. Evidence and history start folded.")
+
+  // Use the opened disclosure. Chromium can report layout boxes for hidden descendants.
+  for (const w of [360, 390, 1440]) {
+    await setView(w, w === 1440 ? 1000 : 800, w < 700, "dark")
+    await loadScenario("links")
+    const targets = await evalPage<{ line: string | null; height: number; hit: boolean }[]>(`(async () => {
+      document.querySelector(".jf-victory-hero summary").click()
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
+      return [...document.querySelectorAll(".jf-later-list .md a")].map(a => {
+        a.scrollIntoView({block:"center",behavior:"instant"})
+        const r = a.getBoundingClientRect()
+        const hit = [r.top+2,r.bottom-2].every(y => a.contains(document.elementFromPoint(r.left+r.width/2,y)))
+        return {line:a.getAttribute("href")?.split("?line=")[1],height:r.height,hit}
+      })
+    })()`)
+    need(targets.map(t => t.line).join(",") === "38,309" && targets.every(t => t.height >= 44 && t.hit),
+      w + "px verification file links need separate touch targets " + JSON.stringify(targets))
+    console.log(w + "px verification file links", JSON.stringify(targets))
+  }
 
   // Interactive checks: ?, d, a (16px font), Escape, 2-tap quiet Stop, Parts Map inline proof, Judge face round pill
   await setView(1440, 900, false, "dark")

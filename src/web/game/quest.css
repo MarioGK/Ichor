@@ -37,6 +37,17 @@
   min-width: 0;
 }
 
+/* File references stay inline. Give each one its own line-box height so
+   taps near the top or bottom cannot pick the reference on the next line. */
+.gq-page .md :is(p, li) a[href^="#"][href*="/changes/"] {
+  display: inline-block;
+  vertical-align: baseline;
+  max-width: 100%;
+  min-height: var(--tap);
+  padding-block: max(0px, calc((var(--tap) - 1lh) / 2));
+  overflow-wrap: anywhere;
+}
+
 .gq-victory-shell {
   max-width: 960px;
 }

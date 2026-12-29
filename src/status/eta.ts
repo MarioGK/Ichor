@@ -237,7 +237,11 @@ export function eta(
     middle: est.stepMiddleMs,
     high: est.stepHighMs,
   }
-  const stepText = clip(
+  // The last step can have exactly the same displayed time as the whole quest.
+  // Keep the underlying step, plus any separate wait, decision or different bound.
+  const repeatsLive = target === "live" && est.step === "live" && start === "shown" && !est.waitsForMs
+    && stepHighMin === highMin && (est.atMostOnly || stepMidMin === midMin)
+  const stepText = repeatsLive ? undefined : clip(
     est.atMostOnly
       ? `${STEP_LABELS[est.step]}: at most ${fmtEtaMinutes(stepHighMin)}`
       : `${STEP_LABELS[est.step]}: about ${fmtEtaMinutes(stepMidMin)} more, at most ${fmtEtaMinutes(stepHighMin)}`,

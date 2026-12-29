@@ -120,6 +120,7 @@ const longRepair = {
 }
 const cases: { name: string; q: Quest; usualMap: Usual; expectKnown: boolean; expectLonger?: string }[] = [
   { name: "building", q: byKey.working_tasks!, usualMap: usualFull, expectKnown: true },
+  { name: "going", q: byKey.going!, usualMap: usualFull, expectKnown: true },
   { name: "returned", q: returned, usualMap: longRepair, expectKnown: true, expectLonger: "Takes longer: the Angel requested a fix" },
   { name: "second-round", q: secondRound, usualMap: longRepair, expectKnown: true },
   { name: "waiting-for-quest", q: byKey.working_behind!, usualMap: usualFull, expectKnown: true, expectLonger: "Takes longer: it waits for another quest" },
@@ -143,6 +144,11 @@ for (const c of cases) {
   assertEtaInHtml(boardHtml, expected, `board[${c.name}]`)
   assertEtaInHtml(plainHtml, expected, `card[${c.name}]`)
   assertEtaInHtml(pageHtml, expected, `questpage[${c.name}]`)
+  if (c.name === "going") {
+    for (const html of [boardHtml, plainHtml, pageHtml]) {
+      need(!html.includes('class="eta-line-step"'), "a duplicate Live line takes space away from the quest")
+    }
+  }
 
   // Guests must see NO estimate anywhere.
   const guestBoard = renderBoardCard(c.q, c.usualMap, false)

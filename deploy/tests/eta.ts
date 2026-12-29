@@ -726,7 +726,13 @@ function generateSeededHistory(count: number, seed: number, pid = "gen-proj"): {
     if (res.known) {
       need(res.low > 0 && res.middle >= res.low && res.high >= res.middle, `made-up ${q.id} ordering invalid`)
       need(!!res.short, `made-up ${q.id} known must include short`)
-      need(!!res.step && !!res.stepText, `made-up ${q.id} known must include step & stepText`)
+      need(!!res.step, `made-up ${q.id} known must include the numeric step`)
+      if (q.state === "going" || q.state === "pushing") {
+        eq(res.step.step, "live", `made-up ${q.id} is on the Live step`)
+        eq(res.step.middle, res.middle, `made-up ${q.id} time to Live matches the step`)
+        eq(res.step.high, res.high, `made-up ${q.id} Live bounds match`)
+        eq(res.stepText, undefined, `made-up ${q.id} must not show the same Live estimate twice`)
+      } else need(!!res.stepText, `made-up ${q.id} must include the distinct step text`)
     } else {
       eq(res.text, "Too early to say", `made-up ${q.id} unknown text`)
     }

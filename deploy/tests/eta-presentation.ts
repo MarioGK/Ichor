@@ -220,6 +220,7 @@ function expectPresentation(
     need(est && est.known, `${label}: expected known estimate`)
     eq(est.middle, c.mid * M, `${label}: raw middle preserved`)
     eq(est.high, c.high * M, `${label}: raw high preserved`)
+    eq(est.stepText, undefined, `${label}: matching Live estimate appears once`)
     const { p, sp } = expectPresentation(label, q, est, {
       start: "shown",
       target: "live",
@@ -242,6 +243,9 @@ function expectPresentation(
   const est = checkPure("upper-only", q, [], { forecast, live: true }, { now: T0, live: true })
   need(est && est.known && est.atMostOnly, "upper-only: expected known at-most-only estimate")
   eq(est.high, 118 * M, "upper-only: raw high preserved")
+  eq(est.stepText, undefined, "upper-only: matching Live bound appears once")
+  const done = checkPure("Done", q, [], { forecast }, { now: T0, live: false })
+  eq(done?.stepText, "Live: at most 2 h", "Done and Live stay distinct even with equal bounds")
   const { p, sp } = expectPresentation("upper-only", q, est, {
     start: "shown",
     target: "live",
@@ -303,6 +307,7 @@ function expectPresentation(
     shortText: "about 15 min",
   })
   eq(decideShown.p.middleMin, 15, "decision: displayed midpoint")
+  eq(decideEta.stepText, "Live: about 15 min more, at most 20 min", "decision: step still shows the cap")
   eq(decideShown.p.upperMin, undefined, "decision: hidden cap absent")
   eq(decideShown.sp.start, "decision", "decision: short keeps start condition")
   need(!has(decideShown.p, "upperMin"), "decision: full cap key omitted")
@@ -337,6 +342,7 @@ function expectPresentation(
   eq(depEta.middle, 30 * M, "dependency: raw middle includes waiting")
   eq(depEta.high, 40 * M, "dependency: raw high includes waiting")
   eq(depEta.waitsFor, 15 * M, "dependency: waitsFor preserved")
+  eq(depEta.stepText, "Live: about 15 min more, at most 20 min", "dependency: keep the shorter step estimate")
   const shown = expectPresentation("dependency", waiting, depEta, {
     start: "shown",
     target: "live",

@@ -82,11 +82,12 @@ function useLazyPack<T>(pack: { get: () => T | undefined; ensure: () => Promise<
   const current = pack.get()
   const [, setReady] = useState(0)
   useEffect(() => {
-    if (!enabled || pack.get()) return
+    // A sibling can finish loading between this frame's render and effect.
+    if (!enabled || current) return
     let alive = true
     pack.ensure().then(() => { if (alive) setReady(n => n + 1) }, () => {})
     return () => { alive = false }
-  }, [pack, enabled])
+  }, [pack, enabled, current])
   return current
 }
 
@@ -227,7 +228,8 @@ export const SigilFrameView = memo(function SigilFrameView({
   const art = useMemo<{ url: string; w: number; h: number; isLive?: boolean } | null>(() => {
     if (src || vacant) return null
     if (needsQuest) {
-      if (!qPack || !spec || !subjectReady) return { url: "", w: size, h: size }
+      // Keep the quest visible on slow or failed downloads without loading the catalogue up front.
+      if (!qPack || !spec || !subjectReady) return { url: glyphUrl("quests", theme, true, size), w: size, h: size }
       const url = drawn(`q|${spec.subject}|${spec.act}|${spec.ground}|${spec.state}|${theme}|${size}`,
         () => qPack.questSigil(spec.subject, spec.act, spec.ground, spec.state, { theme, size }))
       return { url, w: size, h: size, isLive: spec.state === "live" }

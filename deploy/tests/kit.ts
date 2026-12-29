@@ -78,8 +78,11 @@ function need(ok: unknown, msg: string): asserts ok {
   const real = buildRealGlances([11, 18, 31])
   need(real.glances.length === 3, `Expected 3 real glances (11, 18, 31), got ${real.glances.length}`)
   for (const rg of real.glances) {
-    const html = renderToStaticMarkup(createElement("div", null, createElement(SigilFrame, { kind: "quest", quest: rg, size: 42 }), createElement(Now, { items: rg.now, now: real.now }), createElement(Left, { items: rg.left, why: rg.why })))
-    need(html.includes("data:image/svg+xml"), `Real quest #${rg.n} has no picture`)
+    // An unrelated picture in Now or Left used to mask an empty quest frame.
+    const frame = renderToStaticMarkup(createElement(SigilFrame, { kind: "quest", quest: rg, size: 42 }))
+    need(/<img [^>]*src="data:image\/svg\+xml[^>]*width="42" height="42"/.test(frame),
+      `Quest #${rg.n} needs a same-size first paint before the sigil packs load`)
+    renderToStaticMarkup(createElement("div", null, createElement(Now, { items: rg.now, now: real.now }), createElement(Left, { items: rg.left, why: rg.why })))
   }
 
   const primitivesHtml = renderToStaticMarkup(
