@@ -70,7 +70,7 @@ try {
     assert.deepEqual(now.proofs, copy)
     assert.equal(now.provedCommit, undefined)
     assert.equal(now.passed, undefined)
-    const repairs = tasksOf(now).filter(t => t.role === "repair")
+    const repairs = (tasksOf(now) as KeptTask[]).filter(t => t.role === "repair")
     console.log(label, "failed checks", proofs.length, "repairs", repairs.length)
     assert.equal(repairs.length, count, label)
     assert(repairs.every(r => r.state === "waiting" && r.tested))
