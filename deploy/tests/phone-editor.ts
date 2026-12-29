@@ -101,6 +101,8 @@ async function checkSize(page: PageHandle, width: number, height: number) {
   // Safari can move the viewport independently of layout and the page scroller.
   await page.eval(`Object.defineProperty(visualViewport, "offsetTop", { configurable: true, value: 120 })
     window.__setFakeVV(${reduced})`)
+  assert.equal(await page.eval('document.querySelector(".app").clientHeight'), height,
+    "panning the visual keyboard must not also shrink the editor's outer page")
   assert(await checkDraft(page, `${width} panned`) < full)
   await page.eval(`delete visualViewport.offsetTop
     window.__setFakeVV(null)`)
