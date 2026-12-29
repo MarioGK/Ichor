@@ -63,6 +63,8 @@ If rentals are stopped, a quest can still be waiting for CPU or memory pressure 
 
 Explicit owned-only and rental-only requests keep their routes. After a restart, a check prefers its previous machine and can wait up to 40 seconds for readings to avoid repeating commands. [Verification retries](../../src/proving.ts) have separate owned slots. The [background check after delivery](../../src/engine/land.ts) yields to quests. Ichor’s full suite prefers a quiet owned workshop, can use a spare rental and [retries an interruption once on owned capacity](../../deploy/tests/after-delivery.ts). [Checking a saved attempt](../../src/proving.ts) uses the original worker without reserving another workshop or waking a rental. A [lost connection](../../deploy/tests/after-delivery.ts) alone cannot authorize a replacement. Other checks try spare rental capacity first and can use a quiet owned workshop after waiting.
 
+When a release [spreads checks across owned workers](../../src/engine/proof-workers.ts), each finished worker becomes available to the next quest. The last active worker stays reserved for a possible [retry of missing checks](../../src/engine/together.ts). The original workshop stays reserved while an independent Ichor compiler can still need it or when the original worker is rented. Release still requires every check. The [handoff test](../../deploy/tests/release-workshops.ts) covers two and four workers, a lost connection and both retry outcomes.
+
 Verify [agent placement](../../deploy/tests/worker-placement.ts), [workshop order and restart recovery](../../deploy/tests/together.ts), [rental retries](../../deploy/tests/rent-proof.ts) and [background checks](../../deploy/tests/after-delivery.ts).
 
 ## Automatic agent setup

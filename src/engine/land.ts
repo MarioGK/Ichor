@@ -169,9 +169,10 @@ async function landMultiRepoQuest(p: Project, q: Kept) {
         const shop = takeReleaseShop(p, `Going live: Q${q.n} (${item.repo.name})`)
         if (!shop) { wait(fresh(q), shopWait(p)); return }
         landWaits.delete(p.id)
+        const release = !ichor && !shop.server.rented ? { current: shop } : undefined
         try {
           move(cur, { why: undefined }, ...closeWait(cur), { what: "step", step: "test", server: shop.server.id })
-          const proofs = await proveAll(p, shop.server, [cur], item.joined, same, true, item.repo)
+          const proofs = await proveAll(p, shop.server, [cur], item.joined, same, true, item.repo, release)
           if (!same(q)) return
           if ("wait" in proofs) { wait(fresh(q), proofs); return }
           const got = proofs.get(q.id) ?? []
@@ -180,7 +181,7 @@ async function landMultiRepoQuest(p: Project, q: Kept) {
             return
           }
           collected.push({ repo: item.repo, proofs: got })
-        } finally { shop.leave() }
+        } finally { (release?.current ?? shop).leave() }
       }
       nextRepos = withRepoState(nextRepos, item.repo, {
         tested: { commit: item.joined.head, base: item.joined.main, tree: item.joined.tree, ...(item.joined.ref && { ref: item.joined.ref }), with: [q.n] },
@@ -380,12 +381,16 @@ export async function testLanding(p: Project, group: Kept[], j: Joined, same: (q
       return false
     }
     landWaits.delete(p.id)
+    // A concurrent Ichor compiler and a rented workshop keep their own
+    // reservations. Only an owned release can hand its slot to a peer.
+    const release = shop.server && !shop.server.rented && !ichor
+      ? { current: { server: shop.server, leave: shop.leave } } : undefined
     try {
       for (const q of group) if (same(q)) {
         const now = fresh(q)!, others = nums.filter(n => n !== q.n)
         move(now, { why: undefined }, ...closeWait(now), { what: "step", step: "test", ...(shop.server && { server: shop.server.id }), ...(others.length && { why: `Together with ${numbers(others)}.` }) })
       }
-      const proofs = await proveAll(p, shop.server, group, j, same, true)
+      const proofs = await proveAll(p, shop.server, group, j, same, true, undefined, release)
       if ("wait" in proofs) { for (const q of group) if (same(q)) wait(fresh(q), proofs); return false }
       if (group.some(q => proofs.get(q.id)!.some(pr => pr.state === "bad"))) {
         if (group.length === 1) { if (same(group[0]!)) await testFailed(p, fresh(group[0]!)!, proofs.get(group[0]!.id)!, true, j.newer, () => same(group[0]!)); return false }
@@ -398,7 +403,7 @@ export async function testLanding(p: Project, group: Kept[], j: Joined, same: (q
         const current = fresh(q)!, completed = proofs.get(q.id)!
         if (!isDeepStrictEqual(current.proofs, completed)) save("quest", { ...current, proofs: completed } as Kept)
       }
-    } finally { shop.leave() }
+    } finally { (release?.current ?? shop).leave() }
   }
   for (const q of group) if (same(q)) {
     const current = fresh(q)!, tested = { commit: j.head, base: j.main, tree: j.tree, ...(j.ref && { ref: j.ref }), with: nums }

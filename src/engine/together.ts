@@ -4,7 +4,7 @@ import { available, checkpoints, currentGroup, discoverGroup, prepareEvidence, r
 import { releaseDate } from "./release-order.ts"
 import { keepProgress, keepReleaseProgress, releaseEvidence } from "./proof-progress.ts"
 import { proofBatches } from "./proof-batches.ts"
-import { proveAcross } from "./proof-workers.ts"
+import { proveAcross, type ReleaseWorkshop } from "./proof-workers.ts"
 import { usable } from "../startup-memory.ts"
 import { angelProofMinutes, overdueAngelProof } from "../angel-proof-minutes.ts"
 import { joinedChecks, validAdminCoverage } from "../merged-checks.ts"
@@ -190,7 +190,7 @@ export function requiredRelease(p: Project, group: Kept[], repo?: WorkspaceRepo)
 }
 
 /** Compiles and tests exactly this version, with the proofs of every quest in it. What two quests prove alike runs once. */
-export async function proveAll(p: Project, on: Server | undefined, group: Kept[], j: Joined, live: (q: Kept) => boolean, landing = false, repo?: WorkspaceRepo): Promise<Wait | Map<string, Proof[]>> {
+export async function proveAll(p: Project, on: Server | undefined, group: Kept[], j: Joined, live: (q: Kept) => boolean, landing = false, repo?: WorkspaceRepo, release?: ReleaseWorkshop): Promise<Wait | Map<string, Proof[]>> {
   const typecheck = (!repo || repo.primary) && needsIchorTypecheck(p)
   if (typecheck && !sameGitObjectFormat(j.head, j.tree, j.main, ...group.map(q => q.commit ?? (q.ride ? q.passed : undefined)))) {
     return { wait: "Waiting for matching Git object IDs for TypeScript verification." }
@@ -277,7 +277,7 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
     },
   } : undefined
   const planned = () => sharing ? proveShared(p, request, sharing, j, landWaits.size > 0 && !freeForTest(p), checkpoint)
-    : proveAcross(p, request, landWaits.size > 0 && !freeForTest(p))
+    : proveAcross(p, request, landWaits.size > 0 && !freeForTest(p), release)
   // Both paths use isolated checkouts of this exact commit and the same
   // bounded command queue. Keep the workshop until both have settled.
   const worker = on && (get("server", on.id) ?? on)
@@ -301,7 +301,7 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
         for (const [i, k] of indices.entries()) next[k] = proofs[i]!
         return next
       }
-      const again = await proveAcross(p, { ...request, wants: indices.map(k => wants[k]!), bases: indices.map(k => bases[k]),
+      const again = await proveAcross(p, { ...request, ...(release && { on: release.current.server }), wants: indices.map(k => wants[k]!), bases: indices.map(k => bases[k]),
         first: [], news: indices.flatMap((k, i) => news.includes(k) ? [i] : []), freshChecks: new Set(indices.keys()),
         onUpdate: proofs => show(replace(proofs)) }, landWaits.size > 0 && !freeForTest(p))
       if ("wait" in again && !again.executionTimeout) return again
