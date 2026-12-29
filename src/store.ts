@@ -10,8 +10,9 @@ import { createClient, type DatabaseClient, type SdkError } from "@terrascale/sd
 import { observeStoreStatus } from "./store-status.ts"
 import { startSync } from "./store-sync.ts"
 import { freshRead, missing, terraStorage, waitForWrites, writeQueue } from "./write-queue.ts"
+import { mediaLookupRead } from "./media-read.ts"
 import { isProofMedia } from "./proof-media.ts"
-import { loadPrivate, privateCollection, startPrivateWrites, PRIVATE_COLLECTION, privateWriteDiagnostics, privateWritesPending, takePrivateEvent } from "./private-store.ts"
+import { loadPrivate, privateCollection, startPrivateWrites, PRIVATE_COLLECTION, privateWriteDiagnostics, privateWriteHistory, privateWritesPending, takePrivateEvent } from "./private-store.ts"
 import { deletedQuests } from "./deleted-quests.ts"
 import { rememberQuestNumber } from "./quest-numbers.ts"
 import { collections, kinds } from "./schema.ts"
@@ -57,7 +58,7 @@ export const db: DatabaseClient | undefined = terrascale?.db(process.env.TS_DATA
 export let initialSnapshotReady = !db
 
 const storage = db ? terraStorage(db) : undefined
-const pending = writeQueue((failed, reason, count) => storageFailure("public", failed, reason, count))
+const pending = writeQueue((...args) => storageFailure("public", ...args))
 const superseded = new Map<string, number>()
 const tombstones = new Set<string>()
 // Local mutation generations include quiet saves, transient updates and remote
@@ -292,11 +293,17 @@ export const newId = () => { const x = Bun.randomUUIDv7().replaceAll("-", ""); r
 
 export const state: { kind: "memory" | "terrascale"; ok: boolean; why?: string } = { kind: db ? "terrascale" : "memory", ok: !db }
 const failures = new Set<string>()
-export function storageFailure(store: "public" | "private", failed: boolean, reason: string, count: number) {
+export function storageFailure(store: "public" | "private", failed: boolean, reason: string, count: number, recovery?: import("./write-history.ts").Recovery) {
   if (failed) {
     failures.add(store)
     console.error(`TerraScale has unconfirmed writes in the ${store} store. class=${reason} pending=${count}`)
-  } else failures.delete(store)
+  } else {
+    failures.delete(store)
+    if (recovery) {
+      const { incident, elapsedMs, peakPending, mostAttempts } = recovery
+      console.info(`TerraScale ${store} queue recovered. incident=${incident} elapsedMs=${elapsedMs} peakPending=${peakPending} mostAttempts=${mostAttempts}`)
+    }
+  }
   state.ok = !failures.size
   state.why = state.ok ? undefined : "TerraScale has unconfirmed writes."
   observeStoreStatus(state)
@@ -403,13 +410,17 @@ export async function lookupMedia(id: string): Promise<MediaLookup> {
   const result = (async (): Promise<MediaLookup> => {
     let r
     try {
-      r = await db.collection(collections.media.name).get(id, freshRead)
+      r = await db.collection(collections.media.name).get(id, mediaLookupRead)
     } catch {
       return localMedia(id) ?? { status: "unavailable" }
     }
     const current = localMedia(id)
     if (current) return current
-    if (!r.ok) return { status: missing(r.error) ? "missing" : "unavailable" }
+    if (!r.ok) {
+      if (missing(r.error)) return { status: "missing" }
+      if (r.error.kind === "invalid" || r.error.status === 400 || r.error.status === 422) return { status: "invalid" }
+      return { status: "unavailable" }
+    }
     const data = r.data?.data
     if (r.data?.id !== id || !data || typeof data !== "object" || Array.isArray(data)
       || (data.id !== undefined && data.id !== id)
@@ -536,13 +547,16 @@ export async function openStore() {
   initialSnapshotReady = true
 }
 /** Counts and bounded failure classes only. Safe for operator diagnostics. */
-export function storageDiagnostics() {
-  return { public: pending.diagnostics(), private: privateWriteDiagnostics() }
+export function storageDiagnostics(includeHistory = false) {
+  return { public: pending.diagnostics(), private: privateWriteDiagnostics(),
+    ...(includeHistory && { history: { public: pending.history(), private: privateWriteHistory() } }) }
 }
+
+export const writesPending = () => pending.size > 0 || privateWritesPending()
 
 /** Waits for both stores up to one shared shutdown deadline. */
 export async function settled(ms = 5_000) {
-  if (db) await waitForWrites(() => pending.size > 0 || privateWritesPending(), ms)
+  if (db) await waitForWrites(writesPending, ms)
 }
 
 /** Standalone diagnostics only. No collection creation, deletion replay, listeners or writes. */

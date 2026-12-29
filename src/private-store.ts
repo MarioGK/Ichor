@@ -37,7 +37,7 @@ const LAZY_PRIVATE_NS = new Set(["github_events"])
 
 const tables = new Map<string, Map<string, Record<string, unknown>>>()
 const keyOfDoc = new Map<string, KeyRef>()
-const pending = writeQueue((failed, reason, count) => storageFailure("private", failed, reason, count))
+const pending = writeQueue((...args) => storageFailure("private", ...args))
 let storage: ReturnType<typeof terraStorage> | undefined
 const getStorage = () => (storage ??= db ? terraStorage(db) : undefined)
 const revs = new Map<string, number>()
@@ -273,6 +273,8 @@ export function privateWriteDiagnostics() {
   for (const op of creating) stats.oldestMs = Math.max(stats.oldestMs, now - op.since)
   return { ...stats, pending: stats.pending + creating.size, creating: creating.size }
 }
+
+export const privateWriteHistory = () => pending.history()
 
 export const privateWritesPending = () => pending.size > 0 || creating.size > 0
 

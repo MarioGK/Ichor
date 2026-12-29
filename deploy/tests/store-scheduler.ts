@@ -363,3 +363,76 @@ for (const committed of [true, false]) {
 }
 
 console.log("Store scheduler passed batch fairness, wakeups, recovery limits, guarded deletes and revision barriers.")
+// A new unrelated create must not pull a dependent row into its batch.
+{
+  const gate = Promise.withResolvers<void>()
+  const sent: string[][] = []
+  const { queue, advance } = fixture({
+    async read() { return { value: null } },
+    async send(rows) {
+      sent.push(rows.map(r => r.id))
+      if (rows[0]?.id === "earlier") await gate.promise
+      return undefined
+    },
+  })
+  queue.enqueue(put("earlier", 2))
+  await advance(15)
+  queue.enqueue(put("unrelated", 3))
+  queue.enqueue(put("dependent", 4), undefined, 1)
+  await advance(15)
+  assert.deepEqual(sent, [["earlier"], ["unrelated"]], "dependent write overtook its prerequisite")
+  gate.resolve()
+  await advance(0)
+  assert.deepEqual(sent.at(-1), ["dependent"])
+  assert.equal(queue.size, 0)
+}
+
+// Storage diagnostics describe where an outage struck, without retaining the request or a stack.
+{
+  let broken = true
+  const { queue, advance } = fixture({
+    async read() { return broken ? { error: { kind: "timeout", status: null, cause: { message: "never-log-me" } } } : { value: null } },
+    async send() { return broken ? { kind: "http", status: 502 } : undefined },
+  })
+  const row = put("never-log-me")
+  queue.enqueue(row)
+  await advance(15)
+  await advance(4_500)
+  const history = queue.history()
+  assert.equal(history.incidents.length, 1)
+  const outage = history.incidents[0]!
+  assert.equal(outage.startedAt, 15)
+  assert.equal(outage.recoveredAt, undefined)
+  assert.equal(outage.failures["create:http_502"], 1)
+  assert.ok(outage.failures["read:timeout"]! > 0)
+  assert.ok(!JSON.stringify(history).includes("never-log-me"))
+  broken = false
+  await advance(40_000)
+  assert.equal(queue.size, 0)
+  const done = queue.history()
+  assert.ok(done.incidents[0]!.recoveredAt! > outage.startedAt)
+  assert.equal(outage.recoveredAt, undefined, "an older diagnostic snapshot changed")
+  assert.ok(done.operations.read!.count > 0 && done.operations.create!.count > 0)
+  console.log("502 on create, timeout during read and verified recovery form a single private-safe incident")
+}
+
+{
+  let fail = true
+  const { queue, advance } = fixture({
+    async read() { return { value: null } },
+    async send() { if (fail) { fail = false; return socketReset } },
+  })
+  for (let n = 1; n <= 40; n++) {
+    fail = true
+    queue.enqueue(put("unshown-" + n))
+    await advance(500)
+    assert.equal(queue.size, 0)
+  }
+  const history = queue.history()
+  assert.equal(history.incidents.length, 16)
+  assert.equal(history.incidents.at(-1)?.startedAt, 19515)
+  assert.equal(history.incidents.at(-1)?.failures["create:network_reset"], 1)
+  assert.equal(history.totalIncidents, 40)
+  assert.ok(!JSON.stringify(history).includes("unshown"))
+  console.log("40 incidents, only 16 retained, no IDs or bodies")
+}

@@ -11,6 +11,9 @@ const store = await import("../../src/store.ts")
 const { privateTable } = await import("../../src/private-store.ts")
 const table = privateTable("secret_namespace")
 const lines: string[] = []
+const recovered: string[] = []
+const info = console.info
+console.info = (...args) => { recovered.push(args.join(" ")) }
 const original = console.error
 console.error = (...args) => { lines.push(args.join(" ")) }
 try {
@@ -47,8 +50,12 @@ try {
   assert.equal(store.state.ok, true)
   assert.deepEqual(lines.slice(2), ["TerraScale has unconfirmed writes in the public store. class=http_503 pending=1"])
   assert.deepEqual(driver.errors, [])
-  for (const line of lines) console.log(line)
+  assert.equal(recovered.filter(line => line.includes("public")).length, 2)
+  assert.equal(recovered.filter(line => line.includes("private")).length, 1)
+  for (const line of recovered) assert.match(line, /^TerraScale (public|private) queue recovered\. incident=\d+ elapsedMs=\d+ peakPending=\d+ mostAttempts=\d+$/)
+  for (const line of [...lines, ...recovered]) console.log(line)
 } finally {
+  console.info = info
   console.error = original
   await driver.close()
   rmSync(home, { recursive: true, force: true })

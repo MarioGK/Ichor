@@ -79,6 +79,21 @@ if (process.argv[2] === "--serve-api") {
           && d.public.causes.http_503 === 1 && d.private.causes.http_503 === 1
       }, "both unconfirmed writes and active create")
       const seen = await inspect()
+      const historyUrl = url + "?history=1"
+      assert.equal((await fetch(historyUrl, { headers: { cookie: "ichor=" + token } })).status, 401)
+      const past = async () => {
+        const result = await fetch(historyUrl, { headers: auth })
+        assert.equal(result.status, 200)
+        assert.equal(result.headers.get("cache-control"), "no-store")
+        const text = await result.text()
+        assert.ok(!text.includes(hidden) && !text.includes("github_events") && !text.includes("private_kv") && !text.includes(token))
+        return JSON.parse(text).history
+      }
+      const incident = await past()
+      for (const which of ["public", "private"]) {
+        assert.ok(incident?.[which].incidents.length, which + " outage missing from history")
+        assert.ok(Object.keys(incident[which].incidents.at(-1).failures).some(k => k.endsWith(":http_503")))
+      }
       const fields = ["causes", "oldestMs", "pending", "recovering", "waiting", "writing"]
       assert.deepEqual(Object.keys(seen).sort(), ["private", "public"])
       assert.deepEqual(Object.keys(seen.public).sort(), fields)
@@ -99,6 +114,9 @@ if (process.argv[2] === "--serve-api") {
           return d.public.pending === 0 && d.private.pending === 0
         }, "both queues to drain")
         const clear = await inspect()
+        const ended = await past()
+        assert.ok(ended.public.incidents.at(-1).recoveredAt && ended.private.incidents.at(-1).recoveredAt)
+        console.log("Operator can distinguish the public and private outage histories after both queues empty")
         assert.equal(clear.public.oldestMs + clear.private.oldestMs, 0)
         assert.deepEqual([clear.public.causes, clear.private.causes], [{}, {}])
       }

@@ -21,7 +21,7 @@ See the [worker checks](../../deploy/tests/share-publish.ts), [reload checks](..
 
 ## Resume or cancel a file
 
-You need workspace access. Only the owner can attach to a private plan. Only the uploader can resume a transfer, and Ichor checks access again. [Download access](../../src/shared.ts) follows the file’s visibility in Ichor.
+You need workspace access. Only the owner can attach to a private plan. Only the uploader can resume a transfer, and Ichor checks access again. [Download access](../../src/shared.ts) follows the file’s visibility in Ichor. If file storage is slow or temporarily failing, opening a file returns a retryable unavailable response with `Retry-After` instead of a missing-file 404; the next request tries again. A 404 means the file metadata or stored bytes are missing. [Media reads](../../src/media-read.ts) and [outage checks](../../deploy/tests/media-outage.ts) cover the bounded path.
 
 The [server](../../src/parts.ts) allows up to 16 unfinished uploads per person across workspaces, with a combined limit of 500 MB (524288000 bytes, inclusive). Each reserves its full size from the start. One maximum-size file uses the entire allowance. Files up to 2 MiB go in one request.
 

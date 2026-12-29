@@ -3,7 +3,8 @@ import { mkdirSync } from "node:fs"
 import { copyFile, link, open, rename, rm, stat } from "node:fs/promises"
 import { kindOfFile } from "./file-kind.ts"
 import { ATTACHMENT_MAX_BYTES, MOST } from "./limits.ts"
-import { ensureMedia, get, home, newId, remove, save, terrascale } from "./store.ts"
+import { MediaUnavailable, mediaBucketRead, mediaFilesRead } from "./media-read.ts"
+import { get, home, lookupMedia, newId, remove, save, terrascale } from "./store.ts"
 import type { Media } from "./types.ts"
 import { deferVoiceSTT, type VoiceMedia } from "./voice-intent.ts"
 import { recordingWords } from "./voice-results.ts"
@@ -49,9 +50,9 @@ export class TooBig extends Error { constructor(limit = MOST) { super(`A file ma
 
 let made: Promise<void> | undefined
 function bucket() {
-  made ??= terrascale!.files().createBucket(BUCKET).then(r => {
-    if (!r.ok && r.error.status !== 409) throw new Error(`TerraScale Files does not give a bucket: ${r.error.code}`)
-  }).catch(e => { made = undefined; throw e })
+  made ??= terrascale!.files().createBucket(BUCKET, mediaBucketRead).then(r => {
+    if (!r.ok && r.error.status !== 409) throw new MediaUnavailable()
+  }).catch(e => { made = undefined; throw e instanceof MediaUnavailable ? e : new MediaUnavailable() })
   return made.then(() => terrascale!.files().bucket(BUCKET))
 }
 
@@ -216,14 +217,17 @@ export async function keep(data: Uint8Array, x: Meta & { type?: string }): Promi
   } finally { await rm(part, { force: true }) }
 }
 
+const unavailable = (e: unknown): never => { throw e instanceof MediaUnavailable ? e : new MediaUnavailable() }
+
 /** The bytes from `start` to `end`, both included. */
 async function bytes(m: Media, range?: { start: number; end: number }): Promise<BodyInit | undefined> {
   // The id may come from the shared documents: it must never lead out of the folder.
   if (!/^\w+$/.test(m.id)) return
   if (terrascale) {
-    const r = await (await bucket()).get(m.id, range ? { range } : {})
+    const b = await bucket().catch(unavailable)
+    const r = await b.get(m.id, { ...mediaFilesRead, ...(range && { range }) }).catch(unavailable)
     if (r.ok) return r.data.body ?? undefined
-    if (r.error.status !== 404) throw new Error("TerraScale Files does not answer.")
+    if (r.error.status !== 404) throw new MediaUnavailable()
     // What was stored before there was TerraScale is still in the folder.
   }
   const file = Bun.file(`${dir}/${m.id}`)
@@ -260,10 +264,18 @@ export async function serve(m: Media, asked: string | null, download = false): P
 
 /** A stored file with its bytes, for what Ichor passes on to agents. */
 export async function read(id: string): Promise<{ doc: Media; bytes: Uint8Array } | undefined> {
-  const doc = await ensureMedia(id)
-  if (!doc || doc.size > MOST) return
+  const found = await lookupMedia(id)
+  if (found.status === "unavailable") throw new MediaUnavailable()
+  if (found.status !== "found") return
+  const doc = found.doc
+  if (doc.size > MOST) return
   const body = await bytes(doc)
-  return body === undefined ? undefined : { doc, bytes: new Uint8Array(await new Response(body).arrayBuffer()) }
+  if (body === undefined) return
+  try {
+    return { doc, bytes: new Uint8Array(await new Response(body).arrayBuffer()) }
+  } catch {
+    throw new MediaUnavailable()
+  }
 }
 /** Removes a stored media document and its bytes. */
 export async function drop(id: string): Promise<void> {

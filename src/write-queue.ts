@@ -1,3 +1,4 @@
+import { writeHistory, type Recovery } from "./write-history.ts"
 import { isDeepStrictEqual } from "node:util"
 import type { DatabaseClient, SdkError, TransactionResponse } from "@terrascale/sdk"
 
@@ -170,8 +171,9 @@ const clock = {
   },
 }
 
-export function writeQueue(report: (failed: boolean, reason: string, pending: number) => void, time = clock) {
+export function writeQueue(report: (failed: boolean, reason: string, pending: number, recovery?: Recovery) => void, time = clock) {
   const slots = new Map<string, Slot>()
+  const history = writeHistory()
   let firstFailure: string | undefined
   let io: Storage | undefined, cancel: (() => void) | undefined
   let fresh = 0, recovering = 0, failed = false, retryReadsAt = 0
@@ -219,7 +221,7 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
       if (!first.failures && first.base === undefined && first.current.json !== null) {
         let size = Buffer.byteLength(first.current.json)
         for (const slot of slots.values()) {
-          if (slot === first || slot.busy || slot.failures || slot.base !== undefined || slot.split !== first.split || slot.current.json === null || slot.due > now) continue
+          if (slot === first || slot.busy || slot.failures || slot.base !== undefined || slot.split !== first.split || slot.current.json === null || due(slot) > now) continue
           size += Buffer.byteLength(slot.current.json)
           if (size >= 1_000_000 || batch.length === 200) break
           batch.push(slot)
@@ -233,8 +235,9 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
         if (retry) recovering--
         else fresh--
         const unhealthy = [...slots.values()].some(s => s.failures || s.split)
+        const recovery = unhealthy ? undefined : history.recovered(time.now())
         if (unhealthy !== failed) {
-          report(failed = unhealthy, firstFailure ?? "changed", slots.size)
+          report(failed = unhealthy, firstFailure ?? "changed", slots.size, recovery)
           if (!unhealthy) firstFailure = undefined
         }
         schedule()
@@ -280,7 +283,9 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
       const early = time.now() < slot.due
       slot.verifyAt = undefined
       const requested = rows[0]!
+      const began = time.now()
       const result = await io!.read(requested).catch(() => ({ error: unknown }))
+      history.request("read", began, time.now(), slots.size, slot.failures + 1, "error" in result ? failureClass(result.error) : undefined)
       if ("error" in result) {
         defer(slot, result.error)
         if ((result.error.status ?? 500) >= 500 || result.error.status === 429) {
@@ -325,6 +330,7 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
       // be a remote delete.
       const predecessor = slot.sent.some(s => matches(s, remote)) || sameContent(row, remote)
       if (!predecessor && (remote ? slot.base === undefined || remote.data.rev !== slot.base : slot.base !== undefined)) {
+        history.request("check", time.now(), time.now(), slots.size, slot.failures + 1, "conflict")
         return defer(slot, conflict)
       }
       if (predecessor) {
@@ -344,7 +350,10 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
       guard = remote?.updatedAt ?? null
     }
 
+    const began = time.now()
     const error = await io!.send(rows, guard).catch(() => unknown)
+    history.request(rows[0]!.json === null ? "delete" : typeof guard === "string" ? "replace" : "create",
+      began, time.now(), slots.size, slot.failures + 1, error && failureClass(error))
     if (!error) {
       batch.forEach((s, i) => acknowledged(s, rows[i]!))
       return
@@ -403,6 +412,7 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
     has: (key: string) => slots.has(key),
     keys: () => new Set(slots.keys()),
     get size() { return slots.size },
+    history: history.snapshot,
     diagnostics(): WriteDiagnostics {
       const causes: Record<string, number> = {}
       let waiting = 0, oldestMs = 0

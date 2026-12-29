@@ -1,10 +1,12 @@
 /**
  * Runs Ichor and puts every commit of main live: gets it, tries that it starts, switches to it, and goes back when it does not answer.
  * Nothing is built. The old version runs until the new one is checked, so the pause is only the restart.
+ * What storage has not taken yet exists only in the old version, so a deployment waits until that is saved (`src/leave.ts`).
  */
 import { $ } from "bun"
 import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { resolve } from "node:path"
+import type { LeaveAnswer, LeaveQuestion } from "../src/leave.ts"
 
 const repo = process.env.ICHOR_REPO ?? "https://github.com/MarioGK/Ichor", branch = process.env.ICHOR_BRANCH ?? "main"
 const root = resolve(process.env.ICHOR_RELEASES ?? `${process.env.HOME}/.local/share/ichor-releases`), port = process.env.ICHOR_PORT ?? "4100"
@@ -55,19 +57,30 @@ const lastGood = (not: string) => readdirSync(root).filter(d => commitLike.test(
 // Probe only our own child. An intentional container stop takes the follower down too.
 const healthMs = Math.max(400, Number(process.env.ICHOR_FOLLOW_HEALTH_MS) || 10_000)
 let nextProbe = 0, failures = 0, answered = false
-async function health() {
+async function look() {
   try {
     const response = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(Math.min(3000, healthMs)) })
-    return response.ok ? (await response.json() as { version: string }).version : undefined
+    return response.ok ? await response.json() as { version: string; store?: { ok?: boolean } } : undefined
   } catch { return undefined }
 }
+const health = async () => (await look())?.version
+/** How long a version that has agreed to leave may take to save its last writes. Storage that is away also keeps the next one from starting. */
+const leaveMs = Number(process.env.ICHOR_FOLLOW_LEAVE_MS ?? 300_000), askMs = 3_000
+let canAsk = false, hear: ((answer: LeaveAnswer) => void) | undefined, saidAt = 0
 function start(commit: string) {
   runs = from = commit
   startedAt = Date.now()
   nextProbe = startedAt + healthMs
   failures = 0
-  answered = false
-  app = Bun.spawn([process.execPath, "src/main.ts"], { cwd: `${root}/${commit}`, env: { ...process.env, ICHOR_VERSION: commit, ICHOR_CACHE: cacheDir }, stdout: "inherit", stderr: "inherit" })
+  answered = canAsk = false
+  const child: Bun.Subprocess = app = Bun.spawn([process.execPath, "src/main.ts"], {
+    cwd: `${root}/${commit}`, env: { ...process.env, ICHOR_VERSION: commit, ICHOR_CACHE: cacheDir, ICHOR_FOLLOWED: "1" }, stdout: "inherit", stderr: "inherit",
+    ipc(m: LeaveAnswer | { canLeave: true }) {
+      if (child !== app || !m || typeof m !== "object") return
+      if ("canLeave" in m) canAsk = true
+      else hear?.(m)
+    },
+  })
 }
 async function stop() {
   const old = app
@@ -75,6 +88,46 @@ async function stop() {
   if (!old) return
   old.kill("SIGTERM")
   if (!(await Promise.race([old.exited.then(() => true), Bun.sleep(12_000)]))) { old.kill("SIGKILL"); await old.exited }
+}
+function ask(old: Bun.Subprocess) {
+  const until = Date.now() + askMs
+  return new Promise<LeaveAnswer | undefined>(done => {
+    // Retain one listener, even if a conflict holds this process for hours.
+    const receive = (answer: LeaveAnswer) => { if (answer.until === until) finish(answer) }
+    const finish = (answer?: LeaveAnswer) => {
+      clearTimeout(timer)
+      if (hear === receive) hear = undefined
+      done(answer)
+    }
+    const timer = setTimeout(() => finish(), askMs + 200)
+    hear = receive
+    try { old.send({ leave: until } satisfies LeaveQuestion) } catch { finish() }
+  })
+}
+/**
+ * True when the version that runs has gone, or may be stopped, without losing a write. Only an automatic change asks. One that has
+ * ended or never answered holds nothing up, and one that has fallen silent is left to the health checks.
+ */
+async function leaves(next: string) {
+  const old = app
+  if (!old || old.exitCode !== null || old.signalCode) return !ending
+  let why = "it does not say whether its writes are saved"
+  if (canAsk) {
+    const answer = await ask(old)
+    if (answer?.leaving === true) {
+      // It stays our child until it has ended, so that a stop of the container still reaches it.
+      await Promise.race([old.exited, Bun.sleep(leaveMs)])
+      return !ending
+    }
+    if (answer) why = `${answer.pending} unsaved ${answer.pending === 1 ? "write" : "writes"}, oldest ${Math.round(answer.oldestMs / 1000)} s`
+  } else {
+    // A version from before this question. Its health says whether a write has failed.
+    const seen = await look()
+    if (seen ? seen.store?.ok !== false : !answered) return !ending
+    if (seen) why = "storage has not taken its writes"
+  }
+  if (!ending && Date.now() - saidAt >= 60_000) { saidAt = Date.now(); say(`${next} waits for ${runs.slice(0, 9)}: ${why}.`) }
+  return false
 }
 async function live(commit: string) {
   await stop()
@@ -165,6 +218,13 @@ const told = () => { try { return readFileSync(`${root}/moved`, "utf8").trim() }
 const OFTEN_MS = 1_000, SELDOM_MS = Number(process.env.ICHOR_SELDOM_MS ?? 60_000)
 let heard = told(), hears = false, looked = 0, newest = "", soon = 0
 const bad = new Map<string, number>()
+/** A new follower takes over. The one that calls it starts it from the live version. That stops Ichor too, so it also waits for the writes. */
+let handover = false, nextHandover = 0
+async function handOver() {
+  nextHandover = Date.now() + OFTEN_MS
+  handover = !!process.env.ICHOR_RELEASES && !same(me, `${root}/${current()}/deploy/follow.ts`)
+  if (handover && await leaves("The new follower")) { await stop(); process.exit(0) }
+}
 /** A version that does not start is written down for the Ichor that runs on: after the second time it takes the change back. */
 class NoStart extends Error {}
 function failed(commit: string) {
@@ -193,6 +253,7 @@ for (;; await Bun.sleep(50)) {
       continue
     }
   }
+  if (handover && !ending && Date.now() >= nextHandover) await handOver()
   const word = told(), news = word !== heard
   // GitHub may need a moment until it also shows what it has told.
   if (news) { heard = word; hears = true; soon = Date.now() + 20_000 }
@@ -214,7 +275,8 @@ for (;; await Bun.sleep(50)) {
         // Ichor says this version from now on, and goes on without a pause.
         writeFileSync(`${root}/same.new`, `${from} ${commit}`); renameSync(`${root}/same.new`, `${root}/same`)
         runs = commit
-      } else if (!(await live(commit))) { if (before) { await live(before) } else await stop(); throw new NoStart(before ? "It did not answer, so the version before is live again." : "It did not answer.") }
+      } else if (!(await leaves(commit.slice(0, 9)))) continue
+      else if (!(await live(commit))) { if (before) { await live(before) } else await stop(); throw new NoStart(before ? "It did not answer, so the version before is live again." : "It did not answer.") }
       use(commit)
       say(`${commit.slice(0, 9)} is live after ${((Date.now() - began) / 1000).toFixed(1)} s`)
       const kept = readdirSync(root).filter(d => commitLike.test(d))
@@ -222,8 +284,7 @@ for (;; await Bun.sleep(50)) {
       const keepDeps = new Set<string>()
       for (const c of [commit, from]) { const h = c ? lockHash(`${root}/${c}`) : ""; if (h) keepDeps.add(h) }
       pruneDeps(keepDeps)
-      // A new follower takes over. The one that calls it starts it from the live version.
-      if (!same(me, `${root}/${commit}/deploy/follow.ts`) && process.env.ICHOR_RELEASES) { await stop(); process.exit(0) }
+      await handOver()
     } catch (e) {
       // The second try comes soon: only then is it sure that the version itself is the reason.
       bad.set(commit, e instanceof NoStart && failed(commit) < 2 ? Date.now() - againMs + soonMs : Date.now()); rmSync(`${root}/${commit}.part`, { recursive: true, force: true }); say(`${commit.slice(0, 9)} is not live: ${e instanceof Error ? e.message : e}`)

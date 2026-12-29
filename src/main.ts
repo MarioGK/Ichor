@@ -45,6 +45,8 @@ import { logos, LogoTooBig, serveLogo, uploadOwn } from "./logo.ts"
 import { moveRooms } from "./move.ts"
 import { moveProofs } from "./move-proofs.ts"
 import { MOST, parseAudioQuery, read, serve, TooBig, upload } from "./media.ts"
+import { MediaUnavailable, mediaUnavailable } from "./media-read.ts"
+import { lookupMediaRoute, mediaRouteResponse } from "./media-route.ts"
 import { modelsFor } from "./model-view.ts"
 import { parts } from "./parts.ts"
 import { servePdfjs } from "./pdfjs.ts"
@@ -72,8 +74,9 @@ import * as skills from "./skills.ts"
 import { speech } from "./speech.ts"
 import { eta, say, usual, type Usual } from "./status.ts"
 import * as voice from "./voice.ts"
+import { hearLeave } from "./leave.ts"
 import { storeStatus } from "./store-status.ts"
-import { all, automationPaused, ensureMedia, get, listen, manualOnly, openStore, save, settled, state, storageDiagnostics } from "./store.ts"
+import { all, automationPaused, get, listen, manualOnly, openStore, save, settled, state, storageDiagnostics, writesPending } from "./store.ts"
 import type { Change, Project, Quest, Task } from "./types.ts"
 import { view as viewMedia } from "./view.ts"
 import { Retry, no, again, text, id, msgId, one, opt, SERVER, SSH, replyTarget, citeTargets, WHAT } from "./asked.ts"
@@ -274,6 +277,7 @@ type Handler<K extends string = never> = (ctx: Ctx<K>) => Response | undefined |
 
 function fail(e: unknown): Response {
   if (e instanceof TooBig || e instanceof LogoTooBig) return wrong(413, e.message)
+  if (e instanceof MediaUnavailable) return mediaUnavailable()
   const spoken = voice.failed(e)
   if (spoken) return spoken
   // Our own sentences are plain errors. Anything else is a fault, whose words stay in the log.
@@ -436,14 +440,16 @@ const server = Bun.serve<Socket>({
     "/media/up": uploadParts,
     "/media/up/:key": uploadParts,
     "/media/:id": readRoute(readyOnly(withSession<"id">(async ({ r, url, params }, me) => {
-      const m = await shared.mayReadAsync(me, params.id)
+      const found = await lookupMediaRoute(me, params.id)
+      if (found.status !== "found") return mediaRouteResponse(found)
+      const m = found.doc
       // What somebody sent into the chat goes to all who share it, as it is. What Ichor made, such as the output of a proof, is cleaned first.
-      if (m && !me.owner && !get("user", m.by) && !m.type.startsWith("image/")) {
+      if (!me.owner && !get("user", m.by) && !m.type.startsWith("image/")) {
         const file = m.type === "text/plain" ? await read(m.id) : undefined
         if (!file) return missing()
         return new Response(inside(me, new TextDecoder().decode(file.bytes)), { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "private, no-store", ...(url.searchParams.get("download") === "1" && { "content-disposition": "attachment" }) } })
       }
-      return m ? serve(m, r.headers.get("range"), url.searchParams.get("download") === "1") : missing()
+      return serve(m, r.headers.get("range"), url.searchParams.get("download") === "1")
     }))),
     "/media/:id/words": { POST: route(readyOnly<"id">(({ r, url, s, params }) => voice.mediaWordsPiece(r, url, params.id, ours(r), sec => s.timeout(r, sec)))) },
     "/media/:id/film": { POST: route(readyOnly(withOrigin(withSession(notStopping<"id">(({ r, s, params }, me) => {
@@ -454,8 +460,9 @@ const server = Bun.serve<Socket>({
     }))))) },
     "/media/:id/view": readRoute(readyOnly(withSession<"id">(async ({ r, s, params }, me) => {
       if (tooMany(`view ${me.id}`, me.owner ? 120 : 30)) return wrong(429, "That was too much at once. Wait a moment.")
-      const m = await shared.mayReadAsync(me, params.id)
-      if (!m) return missing()
+      const found = await lookupMediaRoute(me, params.id)
+      if (found.status !== "found") return mediaRouteResponse(found)
+      const m = found.doc
       s.timeout(r, 30)
       const seenFile = await viewMedia(m)
       return Response.json(me.owner || get("user", m.by) ? seenFile : inside(me, seenFile), { headers: { "cache-control": "no-store" } })
@@ -497,7 +504,7 @@ const server = Bun.serve<Socket>({
     "/changes": route(activeOnly(withSession(({ r, url }, me) => changesRoute(r, url, me)))),
     "/changes/*": route(activeOnly(withSession(({ r, url }, me) => changesRoute(r, url, me)))),
     "/api/state": { GET: route(apiRoute((_, p) => Response.json(stateOf(p)))) },
-    "/api/storage": { GET: route(withBearer(() => Response.json(storageDiagnostics(), { headers: { "cache-control": "no-store" } }))) },
+    "/api/storage": { GET: route(withBearer(({ url }) => Response.json(storageDiagnostics(url.searchParams.get("history") === "1"), { headers: { "cache-control": "no-store" } }))) },
     "/api/party-order": {
       GET: route(apiRoute(({ r }, p) => partyOrderApi(r, p))),
       ...apiPost(async ({ r }, p) => {
@@ -527,7 +534,10 @@ const server = Bun.serve<Socket>({
       )))
     }),
     "/api/message/:ref": { GET: route(apiRoute<"ref">(({ params }) => { const m = get("message", params.ref); return m && !m.wake ? Response.json(forOwnerApi("message", m)) : missing() })) },
-    "/api/media/:ref": { GET: route(apiRoute<"ref">(async ({ r, url, params }) => { const m = await ensureMedia(params.ref); return m ? serve(m, r.headers.get("range"), url.searchParams.get("download") === "1") : missing() })) },
+    "/api/media/:ref": { GET: route(apiRoute<"ref">(async ({ r, url, params }) => {
+      const found = await lookupMediaRoute(undefined, params.ref)
+      return found.status === "found" ? serve(found.doc, r.headers.get("range"), url.searchParams.get("download") === "1") : mediaRouteResponse(found)
+    })) },
     "/api/quest/:ref": {
       GET: questRoute((_, q) => Response.json(withTasks(q))),
       POST: questRoute(async ({ r }, q) => {
@@ -696,12 +706,15 @@ function broadcastSkills() {
 skills.listenSkills(broadcastSkills)
 setInterval(broadcastHome, 3_000)
 
-async function stop() {
+/** Asked to leave by the follower, Ichor waits until its writes are saved. A signal makes that wait short again. */
+let patient = false
+async function stop(asked = false) {
+  patient = asked
+  if (!patient) setTimeout(() => process.exit(0), 10_500).unref?.()
   if (stopping) return
   stopping = true
   haltEngine()
   if (skillsTimer) clearTimeout(skillsTimer)
-  setTimeout(() => process.exit(0), 10_500).unref?.()
   // Stop accepting new connections without forcibly resetting active /relay/ streams or in-flight God/quest steps.
   void server.stop(false).catch(() => {})
   await Promise.all([stopPolicies(), drainEngine(5_000), drainRelay(5_000), drainSchedules(5_000)])
@@ -709,13 +722,16 @@ async function stop() {
   push.stop()
   stopAgents()
   await settled(4_000)
+  while (patient && writesPending()) await Bun.sleep(20)
   const writes = storageDiagnostics()
   if (writes.public.pending || writes.private.pending) console.error("TerraScale shutdown with unconfirmed writes", writes)
   flushFeedLog()
   process.exit(0)
 }
-process.on("SIGTERM", stop)
-process.on("SIGINT", stop)
+process.on("SIGTERM", () => void stop())
+process.on("SIGINT", () => void stop())
+process.on("disconnect", () => { if (patient) void stop() })
+hearLeave(storageDiagnostics, () => void stop(true))
 
 setFeedHydrating(true)
 try {
