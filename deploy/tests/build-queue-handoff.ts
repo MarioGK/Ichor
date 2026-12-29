@@ -31,8 +31,9 @@ try {
     assert(ready(), "worker did not reach the expected state")
   }
   const stale: string[] = []
+  const expirations = ["expired", "expired-owned", "expired-reserved", "expired-restricted", "expired-resume", "expired-direct", "expired-additional"]
   const transfers = ["replaced", "draining", "blocked", "moved", "disabled", "removed", "reconnect", "settings-off", "retired", "recreated"]
-  for (const [i, mode] of ["persistent", "transient", "stale", "reserved", "teardown", "resume", "already-running", "restricted", "paused", "changed", "direct-paused", "direct-changed", "additional-paused", "additional-changed", ...transfers].entries()) {
+  for (const [i, mode] of [...expirations, "persistent", "transient", "stale", "reserved", "teardown", "resume", "already-running", "restricted", "paused", "changed", "direct-paused", "direct-changed", "additional-paused", "additional-changed", ...transfers].entries()) {
     const n = 111 + i, id = "q" + n
     const commit = n.toString(16).padStart(40, "0"), tree = (n + 20).toString(16).padStart(40, "0")
     const prior = "a".repeat(40)
@@ -41,12 +42,16 @@ try {
     const held = takeOwnShop(p, "Earlier release")!
     const rental = (freeGb = 2.27) => save("server", { id: "rental", ssh: null, on: true, load: { ...cpu, at: now, freeGb },
       rented: { state: "awake", project: p.id, shop: true, made: cpu.at, instance: "fixture" } })
-    const runOn = rental(6)
+    const source = (free = 2.27) => {
+      const s = rental(free)
+      return mode === "expired-owned" ? save("server", { ...s, rented: undefined }) : s
+    }
+    const runOn = source(6)
     const join = `@main ${base}\n@head ${commit} ${tree}\n@in ${n}`
     const q = save("quest", { id, n, project: p.id, title: "Quest", goal: "", state: "judging", commit, round: 1, at: now,
-      ...(mode === "resume" && { trying: { server: runOn.id, commits: n + " " + commit, join }, proofs: [{ id: "P1", what, state: "runs" }] }) } as Kept)
+      ...(mode.endsWith("resume") && { trying: { server: runOn.id, commits: n + " " + commit, join }, proofs: [{ id: "P1", what, state: "runs" }] }) } as Kept)
     const custom = { run: "dotnet build Independent", minutes: 8 }
-    const wants = mode.startsWith("direct-") ? [custom] : mode.startsWith("additional-") ? [what, custom] : [what]
+    const wants = mode.includes("direct") ? [custom] : mode.includes("additional") ? [what, custom] : [what]
     save("task", { id: "t" + n, quest: id, n: 1, title: "Check", brief: "", role: "builder", state: "done",
       tries: 1, after: [], commit, base, prove: wants })
     const read = () => get("quest", id) as Kept
@@ -59,7 +64,7 @@ try {
       if (vars.COMMIT) return { ok: true, out: `@commit-sha ${vars.COMMIT}\n@commit-tree ${tree}\n@base-sha ${base} ${base}\n@base-tree ${base} ${base}\n@prep-ok\n`, err: "" }
       const digest = /Bryta start ([a-f0-9]+)/.exec(vars.CMD ?? "")?.[1]
       if (vars.CMD === "dotnet build Closing") { teardown = true; await gate.promise }
-      if (vars.CMD === custom.run) starts.push("independent")
+      if (vars.CMD === custom.run) starts.push(server.id + ":independent")
       if (digest) {
         if (mode === "reconnect") {
           save("server", { ...runOn, on: false })
@@ -80,10 +85,51 @@ try {
     }
     const closing = mode === "teardown" ? prove(p, { commit: prior, on: runOn, noRetry: true, wants: [{ run: "dotnet build Closing" }] }) : undefined
     if (closing) await until(() => teardown)
-    if (mode !== "already-running") rental()
+    if (mode !== "already-running") source()
     testTick(p)
     await until(() => mode === "already-running" ? !!starts.length : parked())
     held.leave()
+    if (expirations.includes(mode)) {
+      // Ticks below advance the controller clock. The stale compiler never
+      // receives a fresh reading. Only its free alternate is measured.
+      const tick = async (ms: number) => {
+        save("server", { ...own, load: { ...own.load!, at: now + ms } })
+        await signal(ms)
+      }
+      await tick(59_999)
+      assert(parked(), "the last measurement is still valid")
+      if (mode === "expired-reserved") landWaits.set(p.id, now)
+      if (mode === "expired-restricted") save("project", { ...p, rule: "only", servers: [runOn.id] })
+      const start = performance.now()
+      await tick(1)
+      if (mode === "expired-reserved" || mode === "expired-restricted" || mode === "expired-resume") {
+        assert(parked(), "a resumed submission or unavailable alternate must keep its place")
+        if (mode === "expired-reserved") landWaits.clear()
+        if (mode === "expired-restricted") save("project", p)
+        await signal(1, 6)
+        await until(() => !testing.size)
+        assert.deepEqual(starts, [runOn.id])
+      } else {
+        const stillQueued = parked()
+        await until(() => !testing.size)
+        const ms = Math.round(performance.now() - start)
+        console.log("Expired reading", JSON.stringify({ mode, rented: !!runOn.rented, stillQueued, ms, starts: starts.length, jobs: shopJobs().length }))
+        if (stillQueued) stale.push(mode)
+        assert.equal(read().provedCommit, undefined)
+        assert.deepEqual(starts, [])
+        assert.equal(queued.size + shopJobs().length, 0)
+        testTick(p)
+        await until(() => !testing.size)
+        const expected = mode === "expired-direct" ? ["own:independent"]
+          : mode === "expired-additional" ? ["own", "own:independent"] : ["own"]
+        assert.deepEqual(starts.sort(), expected)
+      }
+      assert.equal(read().provedCommit, commit)
+      assert.equal(queued.size + shopJobs().length, 0)
+      remove("task", "t" + n)
+      remove("quest", id)
+      continue
+    }
     if (transfers.includes(mode)) {
       const settings = get("settings", "main")
       if (mode === "settings-off") {
@@ -183,7 +229,6 @@ try {
   await attempt
   console.log("Standalone native check after replacement", launches)
   if (launches.length || queued.has(rental.id)) stale.push("standalone")
-  assert.deepEqual(stale, [], "a queued build used a stale workshop or held it until timeout")
 
   // An invalid queued entry must leave even if it is behind another compiler
   // and an unrelated active check still owns the worker's only slot.
@@ -200,7 +245,8 @@ try {
   }
   const other = save("project", { ...p, id: "other" })
   const check = (label: string) => prove(label === "e" ? other : p, { on, commit: label.repeat(40), noRetry: true,
-    wants: [{ run: "dotnet build " + label }], guard: label === "c" ? { current: () => current } : undefined })
+    wants: [{ run: "dotnet build " + label }], guard: label === "c" ? { current: () => current }
+      : label === "f" ? { current: () => true, staleAlternate: () => true } : undefined })
   const first = check("a")
   await until(() => order.length === 1)
   const second = check("b")
@@ -211,15 +257,20 @@ try {
   await until(() => queued.get(on.id) === 3)
   const archived = check("e")
   await until(() => queued.get(on.id) === 4)
+  const expired = check("f")
+  await until(() => queued.get(on.id) === 5)
   const start = performance.now()
+  now += 60_000
   current = false
   save("project", { ...other, archived: now })
-  const invalid = Promise.all([canceled, archived])
+  const invalid = Promise.all([canceled, archived, expired])
   const early = await Promise.race([invalid, Bun.sleep(3_500)])
   const depth = queued.get(on.id)
-  console.log("Full worker, canceled middle and archived last", Math.round(performance.now() - start), "ms", depth, "waiting", order)
+  save("server", { ...on, load: { ...on.load!, at: now } })
+  console.log("Full worker, canceled, archived and expired", Math.round(performance.now() - start), "ms", depth, "waiting", order)
   release.resolve()
   const kept = await Promise.all([first, second, third])
+  assert.deepEqual(stale, [], "a queued build used a stale workshop or held it until timeout")
   assert((await invalid).every(r => "wait" in r))
   assert(kept.every(r => "proofs" in r && r.proofs[0]?.state === "ok"))
   assert.deepEqual(order, ["a", "b", "d"])

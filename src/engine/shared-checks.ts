@@ -59,10 +59,12 @@ export async function proveShared(p: Project, x: Request, runs: SharedRun[], j: 
     return !!log && (!shared.noRetry || !new RegExp(MISSING_JOURNEY_TOOL, "i").test(log)) && log.includes(`\nBryta start ${now.digest}\n`) && log.trimEnd().endsWith("\n" + run.last) &&
       readSections(log, codes).size === codes.size
   }
+  const sourceFailure = shared.noRetry && x.quest && x.commit === j.head && progress.sourceFailure
+    ? { ...progress.sourceFailure, quest: x.quest } : undefined
   const comparisons = new Map(olds.map(o => [o.what.run!, o.parts.some(part => part.name === "startup") ? "bryta-startup" : "dotnet"] as const))
   const [others, together] = await Promise.allSettled([
     own.check(own.rest),
-    proveAcross(p, { ...shared, resumed, comparisons, sharedBuilds, guard: guard && { ...guard, resume, failed: failedReceipt },
+    proveAcross(p, { ...shared, resumed, comparisons, sharedBuilds, guard: guard && { ...guard, resume, failed: failedReceipt, sourceFailure },
       onUpdate: progress.onUpdate, wants, ids: undefined, bases: runs.map(r => r.base), news: wants.map((_, i) => i),
       freshChecks: new Set(fresh ? wants.keys() : []) }, releaseWaiting),
   ])

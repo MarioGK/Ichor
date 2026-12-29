@@ -2,19 +2,23 @@
  * Keep only the raw receipts while a sibling is unfinished. A split receipt
  * has its own key and cannot stand in for the original run. */
 import { evidenceWait } from "./proof-progress.ts"
+import { compileFailure, type Origin } from "../compile-failure.ts"
 import { isInconclusiveRun } from "../proof-evidence.ts"
 import { readSections } from "../shared-check-log.ts"
 import { stepCodes, type SharedRun } from "../shared-checks.ts"
 import type { Proof, ProofRun } from "../types.ts"
 
-export type SharedProgress = { index: number; run: ProofRun }[]
-export type SharedCheckpoint = { previous?: SharedProgress; save: (receipts?: SharedProgress) => void }
+export type SharedProgress = { index: number; run: ProofRun; failure?: string }[]
+export type SharedCheckpoint = {
+  previous?: SharedProgress
+  save: (receipts?: SharedProgress) => void
+  origin?: (server: string) => Origin | undefined
+}
 
 type Candidate = { head: string; tree: string; main: string }
 
 function complete(unit: SharedRun, run: ProofRun, j: Candidate) {
   if (!run.key || run.key.includes("#") || !run.out || !run.tree || isInconclusiveRun(run)) return
-  if (unit.role === "now" && run.code !== 0) return
   return stepCodes(unit, run, unit.role === "now"
     ? { commit: j.head, tree: j.tree, main: j.main }
     : { commit: unit.base!, main: j.main, from: j.head })
@@ -22,34 +26,63 @@ function complete(unit: SharedRun, run: ProofRun, j: Candidate) {
 
 export async function sharedProgress(units: SharedRun[], j: Candidate, logOf: (run: ProofRun) => Promise<string | undefined>,
     checkpoint: SharedCheckpoint | undefined, fresh: boolean) {
-  const kept = new Map<number, ProofRun>()
+  const kept = new Map<number, SharedProgress[number]>()
   const proofs: Proof[] = []
-  if (!fresh) for (const { index, run } of checkpoint?.previous ?? []) {
+  const origin = fresh ? undefined : checkpoint?.origin
+  const observed = new WeakMap<ProofRun, string>()
+  // A failed candidate is available only to this exact invocation, after
+  // checkout. Never put it in the collection of reusable passing runs.
+  let prior: (() => ProofRun | undefined) | undefined
+  const previous = checkpoint?.previous ?? []
+  const unique = previous.filter(r => r.index === 0).length === 1
+  if (!fresh) for (const entry of previous) {
+    const { index, run, failure } = entry
     const unit = units[index]
     if (!unit) continue
     const codes = complete(unit, run, j)
     if (!codes) continue
+    if (unit.role === "now" && run.code !== 0 && (!origin || !failure || index !== 0 || !unique)) continue
     const log = await logOf(run)
     if (log === undefined) return evidenceWait
-    if (!log.includes(`\nBryta start ${unit.digest}\n`) || !log.trimEnd().endsWith("\n" + run.last) ||
-        readSections(log, codes).size !== codes.size) continue
-    // The ordinary runner still prepares the checkout, compares its execution
-    // key, tree and copied blobs, then the normal split checks every section.
-    proofs.push({ id: `shared-${index}`, what: unit.what, state: "runs", [unit.role]: run })
-    kept.set(index, run)
+    if (unit.role === "now" && run.code !== 0) {
+      const valid = () => failure && compileFailure(unit, run, codes, log, origin?.(run.server)) === failure ? run : undefined
+      if (!valid()) continue
+      prior = valid
+    } else {
+      if (!log.includes(`\nBryta start ${unit.digest}\n`) || !log.trimEnd().endsWith("\n" + run.last) ||
+          readSections(log, codes).size !== codes.size) continue
+      proofs.push({ id: `shared-${index}`, what: unit.what, state: "runs", [unit.role]: run })
+    }
+    kept.set(index, entry)
   }
-  const save = () => checkpoint?.save([...kept].map(([index, run]) => ({ index, run })))
-  if (kept.size !== (checkpoint?.previous?.length ?? 0)) save()
+  const save = () => checkpoint?.save([...kept.values()])
+  if (kept.size !== previous.length) save()
   const onUpdate = (batch: Proof[]) => {
     if (!checkpoint) return
     let changed = false
     for (const [index, unit] of units.entries()) {
       const run = batch[index]?.[unit.role]
-      if (!run || run.out === kept.get(index)?.out || !complete(unit, run, j)) continue
-      kept.set(index, run)
+      if (!run || run.out === kept.get(index)?.run.out) continue
+      if (kept.get(index)?.failure) {
+        kept.delete(index)
+        prior = undefined
+        changed = true
+      }
+      const codes = complete(unit, run, j)
+      if (!codes) continue
+      if (unit.role === "now" && run.code !== 0) {
+        const log = observed.get(run)
+        const failure = log && compileFailure(unit, run, codes, log, origin?.(run.server))
+        if (!failure) continue
+        kept.set(index, { index, run, failure })
+      } else kept.set(index, { index, run })
       changed = true
     }
     if (changed) save()
   }
-  return { proofs, onUpdate }
+  const sourceFailure = origin && {
+    record: (run: ProofRun, log: string) => { observed.set(run, log) },
+    previous: () => prior?.(),
+  }
+  return { proofs, onUpdate, sourceFailure }
 }

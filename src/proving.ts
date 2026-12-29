@@ -1,5 +1,6 @@
 /** Runs task and quest proofs on an own server in a fresh checkout, hides secrets, and keeps the real output. */
 import { createHash } from "node:crypto"
+import { cleanBuild } from "./compile-failure.ts"
 import { workerMilliseconds } from "./worker-clock.ts"
 import type { NativeDispatch } from "./build-receipt.ts"
 import { buildReceiptMatches, followBuildReceipt, readBuildReceipt, sameWorker, type BuildAttempt } from "./build-receipt.ts"
@@ -28,7 +29,7 @@ import { pressured, PRESSURE_WAIT } from "./proof-pressure.ts"
 import { COMPILER_GB, compilerFits } from "./compiler-capacity.ts"
 import { buildBudget, buildScope, busyProof, plannedBuild, startupLock, type Build, type ComparisonBuild } from "./proof-build.ts"
 import { rentOf } from "./rent-money.ts"
-import { measured } from "./startup-memory.ts"
+import { measured, usable } from "./startup-memory.ts"
 import { compilerHeadroom, run, takes } from "./servers.ts"
 import { ProofQueue } from "./proof-queue.ts"
 import { elsewhere, queued, shopServers, shopWait, takeAgain, takeShop, type Shop } from "./shop.ts"
@@ -113,11 +114,13 @@ type BuildGuard = {
   current: () => boolean
   dispatch?: NativeDispatch
   alternate?: () => boolean
+  staleAlternate?: () => boolean
   resume?: boolean
   attempt?: BuildAttempt
   earlier?: { on: Server; started: number }[]
   follow?: (server: string) => void
   failed?: (run: ProofRun) => Promise<boolean>
+  sourceFailure?: { quest: string; record: (run: ProofRun, log: string) => void; previous: () => ProofRun | undefined }
 }
 type QueueWait = BuildGuard & { lowSince?: number }
 type ServerSlot = { active: number; compiling: Set<CompilerHold>; queue: ProofQueue<BuildAdmission> }
@@ -223,12 +226,27 @@ function drainServerSlot(id: string, slot: ServerSlot) {
   syncQueue(id, slot)
 }
 
+/** A missing heartbeat cannot admit a compiler. Even behind an occupied
+ * slot a fresh submission may return an unstarted command to the scheduler.
+ * Never detach from an active compiler for this candidate. */
+function queuedBuild(id: string, slot: ServerSlot, candidate: string, guard: BuildGuard): QueueWait {
+  if (!guard.staleAlternate) return { ...guard }
+  return { ...guard, current: () => {
+    if (!guard.current()) return false
+    const load = get("server", id)?.load
+    if (load && usable(load, Date.now())) return true
+    if ([...slot.compiling].some(c => c.candidate === candidate) || !guard.staleAlternate?.()) return true
+    console.info("Worker proof telemetry", id, "unstarted build returned", load ? Date.now() - load.at : "unknown", "ms since report")
+    return false
+  } }
+}
+
 async function withServerSlot(id: string, fn: (hold?: CompilerHold) => Promise<RunResult>, free: boolean, build?: Build, candidate?: string, guard?: BuildGuard): Promise<RunResult> {
   if (free && !build) return await fn()
   const slot: ServerSlot = serverSlots.get(id) ?? { active: 0, compiling: new Set(), queue: new ProofQueue<BuildAdmission>() }
   serverSlots.set(id, slot)
   let hold: BuildAdmission | undefined
-  const wait = guard && candidate ? { ...guard } : undefined
+  const wait = guard && candidate ? queuedBuild(id, slot, candidate, guard) : undefined
   const reserve = build && (() => reserveCompiler(id, slot, build, candidate, wait))
   if (!slot.queue.length && slot.active < perServer(id) && (!reserve || (hold = reserve()))) {
     slot.active++
@@ -579,7 +597,7 @@ fi
 printf '@prep-ok\\n'`
 
 /** Runs one command in its own fresh detached worktree with timeout, ICHOR_PROOF cleanup, and capped output. */
-const RUN_SCRIPT = (agent: boolean, strict = false, checkHead = false) => `set -e
+const RUN_SCRIPT = (agent: boolean, strict = false, checkHead = false, source = false) => `set -e
 ${GIT_ENV}
 root="$HOME/ichor/proofs"
 mkdir -p "$root"
@@ -862,6 +880,7 @@ if [ -n "\${AFTER_CHECK:-}" ]; then
   [ ! -e "$root/after/$PROOF_OF.cancel" ] || exit 1
   touch "$receipt.started"
 fi
+${source ? cleanBuild : ""}
 t0=${workerMilliseconds}
 set +e
 (
@@ -983,6 +1002,9 @@ elif [ "$late" -eq 0 ] || [ -n "\${BOUNDED:-}" ]; then
   to="$root/done/$KEY.e$code"
   [ "$ROLE" != before ] || to="$root/done/$KEY"
   [ "$late" -eq 0 ] || to="$root/done/$KEY.$LIMIT"
+  ${source ? `if [ -n "$observed" ] && [ "$trc" = 0 ] && [ "$got" = 1 ] && [ "$late" = 0 ] && clean_checkout && source_diagnostics; then
+    printf '@clean-build %s\\n' "$KEY"
+  fi` : ""}
   answer > "$to.new"
   mv "$to.new" "$to"
   # A key can be checked again for a later push. Link this exact completed
@@ -1307,7 +1329,9 @@ async function executeRun(
   return withServerSlot(server.id, async hold => {
     const issued = release?.start(server)
     if (release && !issued) return { wait: WAIT_SHOP, cause: "room" }
+    const source = !!(guard?.sourceFailure && candidate && spec.role === "now" && !server.rented && !anew && !spec.afterAttempt)
     const env: Record<string, string> = {
+      ...(source && { EXPECTED_TREE: spec.tree }),
       ID: repoId(target.id),
       ...(issued && { RELEASE_DISPATCH: issued }),
       ROLE: spec.role,
@@ -1336,7 +1360,7 @@ async function executeRun(
       ...(spec.files.length ? { FILES: spec.files.join("\n") } : {}),
     }
     const outerMs = spec.limitSec * 1000 + 300_000
-    const script = RUN_SCRIPT(!!agentProof(p, spec.cmd), !!spec.coverage, checkHead)
+    const script = RUN_SCRIPT(!!agentProof(p, spec.cmd), !!spec.coverage, checkHead, source)
     const r = await run(server, spec.afterAttempt ? afterWorker(script) : script, env, "", outerMs, recheck).catch(e => ({ ok: false, out: "", err: String(e) }))
     if (spec.afterAttempt && (!r.ok || ("lost" in r && r.lost) || afterTree(r.out, spec.key, spec.checkout) !== spec.tree))
       return { wait: "Waiting for the worker's post-release result.", cause: "room" }
@@ -1503,6 +1527,15 @@ async function parseAnswer(server: Server, p: Project, spec: RunSpec, r: Awaited
       last: outputError || lastNonEmptyLine(outputText),
       ...(outId ? { out: outId } : {}),
     }
+    if (spec.guard?.sourceFailure && spec.role === "now" && !server.rented && !r.lost && !fromServerCache &&
+        !failure && outId && rawAll && ms < spec.limitSec * 1000 && assignedBuild(p, server)) {
+      // The ordinary parser tolerates legacy headers. A portable failure needs
+      // the complete direct reply and the actual observed checkout.
+      const prefix = `@clean-build ${spec.key}\n@prov 3\n@commit ${spec.checkout}\n@tree ${spec.tree}\n@code 1\n@late 0\n@ms ${ms}\n`
+      const bytes = Buffer.from(rawAll)
+      if (r.out.trimEnd() === prefix + `@size ${bytes.length}\n@all ${bytes.toString("base64")}\n@proof-done`)
+        spec.guard.sourceFailure.record(proofRun, docText)
+    }
     return { run: proofRun, failure }
 }
 
@@ -1515,6 +1548,16 @@ function runOrReuse(
   repo?: string | WorkspaceRepo,
 ): Promise<RunResult> {
   if (agentProof(p, spec.cmd)) return executeRun(server, p, spec, job, true, false, repo)
+  // Compare the key produced by executionKey after preparation. A compiler
+  // failure is never a successful cache hit or a substitute for the old side.
+  if (spec.guard?.sourceFailure && spec.role === "now" && !spec.comparisonBuild && !spec.afterAttempt &&
+      !server.rented && !spec.expectedExit && spec.guard.current() && assignedBuild(p, server)) {
+    const run = spec.guard.sourceFailure.previous()
+    if (run?.code === 1 && run.key === spec.key && run.commit === spec.checkout && run.requested === spec.requested &&
+        run.tree === spec.tree && run.comparisonMain === spec.comparisonMain && run.ms < spec.limitSec * 1000) {
+      return Promise.resolve({ run: cloneProofRun(run, { reused: true, cache: "store", cacheFrom: `quest:${spec.guard.sourceFailure.quest}:shared-0` }) })
+    }
+  }
   const cached = findCachedRun(p.id, resumed, spec)
   if (cached) {
     return Promise.resolve({

@@ -269,14 +269,24 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
   show()
   const current = () => group.every(live)
   const dispatch = native && !repo ? releaseHandoff(p, group, j, native, current) : undefined
-  const request = { guard: { current, dispatch }, resumed: quests, comparisons: native?.comparisons, freshChecks, freshRun, quest: group[0]!.id, ...(repo && { repo }), commit: j.head,
+  const firstQuest = group[0]!
+  const staleAlternate = !landing && !repo && on && group.length === 1 && !firstQuest.trying &&
+    !firstQuest.turn?.with?.length && !firstQuest.proofs?.some(pr => pr.state === "runs") && !revised.size && !retry
+    ? () => spareCompiler(p) : undefined
+  const request = { guard: { current, dispatch, staleAlternate }, resumed: quests, comparisons: native?.comparisons, freshChecks, freshRun, quest: group[0]!.id, ...(repo && { repo }), commit: j.head,
     wants, bases, first, previous: quests.flatMap(q => q.proofs ?? []), ...(on && { on }),
     ...(!native && (!on || (!merged && group.every(q => q.small))) && { light: true }),
     most: TEST_MOST.seconds, fullMinutes, ...(j.main && { main: j.main, news }), onUpdate: show }
   // Before the Angel only what was asked for runs. Landing has its own release check.
   const sharing = landing ? undefined : sharedChecks(repo ?? p, wants, bases)
-  const firstQuest = group[0]!
+  const solo = sharing && !repo && group.length === 1
   const checkpoint = sharing && !repo ? {
+    origin: solo && on && !on.rented ? (server: string) => {
+      const q = fresh(firstQuest), s = get("server", server), project = get("project", p.id)
+      if (!current() || !q || !project || project.archived || !s?.on || s.rented || !takes(project, s)) return
+      const started = interruptedStarts(q, j)?.get(server)
+      if (started) return { quest: q.id, round: q.round, started, ssh: s.ssh }
+    } : undefined,
     previous: fresh(firstQuest)?.sharedProgress,
     save: (receipts?: Kept["sharedProgress"]) => {
       const q = fresh(firstQuest)
@@ -286,10 +296,7 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
   } : undefined
   // A resumed check can already be running remotely. Only its first
   // submission may give back an unstarted command for low memory.
-  const alternate = sharing && !repo && on?.rented && group.length === 1 && !firstQuest.trying &&
-    !firstQuest.turn?.with?.length && !firstQuest.proofs?.some(pr => pr.state === "runs") && !revised.size && !retry
-    ? () => spareCompiler(p) : undefined
-  const solo = sharing && !repo && group.length === 1
+  const alternate = sharing && on?.rented ? staleAlternate : undefined
   const attempt = solo ? interruptedBuild(firstQuest, j, on) : undefined
   const earlier = solo ? earlierBuilds(firstQuest, j, id => get("server", id)) : []
   const sameCheckout = () => {
@@ -306,7 +313,7 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
     // Keep the active rental awake and ask that worker first on the next tick.
     move(now, { trying: { ...now.trying, server } }, { what: "step", step: "test", server })
   }
-  const guard = { current: sameCheckout, alternate, attempt, earlier, follow }
+  const guard = { current: sameCheckout, alternate, staleAlternate, attempt, earlier, follow }
   const planned = () => sharing ? proveShared(p, { ...request, guard }, sharing, j, landWaits.size > 0 && !freeForTest(p), checkpoint)
     : proveAcross(p, request, landWaits.size > 0 && !freeForTest(p), release)
   // Both paths use isolated checkouts of this exact commit and the same
