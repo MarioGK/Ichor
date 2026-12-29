@@ -7,8 +7,8 @@ Use the [Ichor entry points](../src/t3.ts) for application work. They select the
 | Inventory | `thread list` | All rows must decode. A failed read cannot prove an empty project. |
 | Status and transcripts | `thread show` | Reject conflicting thread IDs and stale handoff copies. Writer checks still require exact IDs and fresh evidence. |
 | Configuration | `thread configure` | Read back the actual provider, model and options after a change. |
-| Launch and follow-up | `thread start`, `thread send` | Keep the distinction between a run, a queued message and an answer to a pending question. A lost receipt cannot authorize a repair. |
-| Hide and restore | `thread settle`, `thread unsettle` | Check the returned thread ID and target state together. Older workers can acknowledge by exit status or plain text. |
+| Launch and follow-up | `thread start`, `thread send` | Keep the distinction between a run, a queued message and an answer to a pending question. Retry checks queued message counts as well as run count to avoid duplicate sends on busy threads, and clears cached hear state after lost, invalid, unreadable or retryable send replies. A lost receipt cannot authorize a repair. |
+| Hide and restore | `thread settle`, `thread unsettle` | Check the returned thread ID and target state together. Older workers can acknowledge by exit status or plain text. Unsupported commands on stdout are still recognized when stderr contains login-shell warnings (unless stdout carries JSON thread data). |
 
 Check `t3 thread --help` and the individual command’s help before adding a method. The optional `threadCapabilities(server)` reports advertised commands on an enabled worker. Concurrent callers share one outstanding help request. Unknown support returns `undefined`. A listing grants no permission. Normal work skips help probes, and an unsupported command never triggers an automatic replay through another transport.
 
