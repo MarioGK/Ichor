@@ -56,6 +56,14 @@ If those pages yield no matching passages, Ichor can ask [local Firecrawl](../..
 
 Type or dictate a reply where speech is enabled. The global owner can add [private files](../../src/parts.ts) directly in the planner. These stay outside workspace chat, including when an upload resumes. Your own files already attached in chat retain their workspace access. Files inform the current turn. Only the reviewed briefs and their proof requirements go to quests.
 
+## What a private turn keeps
+
+The owner approved asking independent questions together. [Quest 191](https://ichor.mariogk.com/ichor/191) lets a private turn retain several decisions in order. The God still asks one question at a time by default. **Send 2 selected** answers one question. Showing several questions together and sending their answers in one reply belong to [Quest 192](https://ichor.mariogk.com/ichor/192).
+
+In both local and Grand plans, each [decision](../../src/plan-questions.ts) keeps its own choices, selection rules, option details, trade-off and any permitted recommendation or written suggestion. The explanation and sources belong to the turn. The [God’s reply checks](../../src/god/brainstorm-turn.ts) assess each suggestion against its question and the shared context. Only the global owner can receive suggested wording. If the wording is unsafe, you can still write your answer. A safe suggestion on another question can remain. Ichor withholds recommendations for missing facts, private values, approvals, spending, deletion, release, credentials, security and access.
+
+Only the author with access to every selected workspace can [resume the plan](../../src/planning.ts). Private resume summaries carry the first question and, for grouped turns, a count. The full set stays in the draft. Reopening loads the full saved turn. Older single questions still reopen. If a reply exceeds the size limits, reopen the saved plan and shorten the reply. When the God needs a shorter history, it keeps the questions in order with the corresponding replies and asks for reconfirmation if earlier decisions were omitted.
+
 ## Compare reviews before Start
 
 The first time you open a review, read the full plan. There’s no earlier review to compare. On later revisions, the [review comparison](../../src/web/game/brainstorm.tsx) shows what changed since the last review you opened. If you opened the first review and skipped the second, the third compares directly with the first. All three remain in the plan history.
@@ -80,6 +88,8 @@ If the God is unavailable, use **Try again** or send another reply. Losing [acce
 
 Only the draft author can press **Start**. Send or clear outstanding edits first. Start approves only the revision you reviewed. Check each outcome’s scope and proof in its brief. Ordinary chat grouping never rearranges a reviewed plan or changes existing quests. If another tab updates the plan, the [server rejects the outdated Start](../../src/planning.ts) without launching quests. Tap **Refresh draft** or reopen the plan in the same browser on this device. Refreshing keeps your unsent reply and attachments. Read the latest changes and the full plan before starting again.
 
+A [valid review](../../src/engine/plan-launch.ts) contains the proposed briefs and proof with no pending question or leftover decision fields. Even an empty question list blocks Start. If a saved review is malformed, reopen the draft and request a fresh review. Earlier questions can stay in the conversation. Only an explicit **Start** on the current valid review launches work.
+
 Review any changes to the workspace audience or release policy. If the local excerpts used at review changed, ask for an updated review. Start records up to 12 quests. This limit applies to the reviewed plan only. Ordinary Send can cover more than 12 outcomes. Neither path grants permission to spend money, delete data, change access, handle keys or bypass release approvals. Each workspace sees its own briefs and applies its normal [release rules](delivery.md). Include the end-to-end check in the relevant brief so the team can run it. The overall planning conversation stays private.
 
 Open the saved plan again to see the delivery count, current status and short research findings. The original review stays in Conversation. Independent quests can begin together. A dependent quest waits for its prerequisites to deliver, including split parts. Reports stay in their own workspace. Include any agreed shared contract in the reviewed briefs. To compare findings later, open each quest from the saved plan. A stopped or stuck prerequisite needs recovery in its own workspace. **Start anyway** cannot skip it. If saving the set was interrupted, reopen it and use **Retry Start**. The [launch record](../../src/engine/plan-launch.ts) reuses the same quest IDs and [holds the work](../../src/engine/plan-release.ts) until the full set is stored.
@@ -99,6 +109,14 @@ Open the saved plan again to see the delivery count, current status and short re
 - [Private drafts](../../deploy/tests/planning.ts) check the [access and version rules](../../src/planning.ts), interrupted turns and duplicate Start.
 - [Launch and recovery](../../deploy/tests/plan-launch.ts) interrupt storage, restart and verify that dependencies survive matching quest numbers, stops, splits and deletion attempts.
 - In the [planning page fixture](../../deploy/tests/planning-page.ts), open a first review, skip a revision, then revise one requirement, remove another, add work and change a check. Compare against the first review at 360, 390 and 1440 px. Check the full plan, skipped review and unchanged case. Try Start from an older tab and verify [stale rejection](../../deploy/tests/planning.ts), then refresh with an unsent reply and attachment and check that both survive.
+
+### Quest 191 independent Flash Angel checklist
+
+Record both commit IDs, commands, exit codes and redacted text output. Verify the exact joined revision independently. Leave grouped interface, keyboard, screenshot and submission proof to Quest 192.
+
+1. Run the same [four-question fixture](../../deploy/tests/plan-questions.ts) on the original and joined revisions. Require rejection of the valid group on the original and acceptance in order on the joined revision. Match single, multiple and written answers to their questions through shortened history and a dependent follow-up. Check each suggestion separately, including a safe suggestion alongside a protected question with no recommendation.
+2. [Save and reopen](../../deploy/tests/plan-question-resume.ts) a member’s local plan and the global owner’s Grand plan. Check both private previews, every decision and its evidence, interrupted retry and recovery after an oversized reply. Deny a peer and an author who lost access. Verify no shared writes and reopen an older single question.
+3. [Try Start](../../deploy/tests/plan-question-start.ts) with malformed, mixed or empty decision fields in a stored review and with stale or unauthorized requests. Expect no reservation or quest. Verify clean legacy reviews and clean reviews after grouped turns launch once, even on retry.
 
 ## Private beta exercise
 

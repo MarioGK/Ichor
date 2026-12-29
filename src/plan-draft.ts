@@ -12,16 +12,19 @@ export type PlanBrief = {
   /** Zero-based positions of earlier briefs that must deliver before this one can begin. */
   after: number[]
 }
-export type PlanReply = {
-  phase: typeof phases[number]
-  text: string
+export type PlanDecision = {
+  question: string
   /** Concise research summary naming the principal benefit and cost. */
   tradeoff?: string
-  question?: string
   /** Explicit editable wording for an ordinary written question only. */
   suggestion?: AnswerSuggestion
   multi?: boolean
   choices?: (QuestionOption & { detail: string; recommended?: boolean })[]
+}
+export type PlanReply = Partial<PlanDecision> & {
+  phase: typeof phases[number]
+  text: string
+  questions?: PlanDecision[]
   sources?: { title: string; url?: string; finding: string }[]
   briefs?: PlanBrief[]
   /** Private end-to-end acceptance criteria. */
@@ -46,7 +49,7 @@ export type PlanDraft = {
   starting?: boolean
   scopeKey?: string
 }
-export type PlanResume = { id: string; projects: string[]; question: string; updated: number }
+export type PlanResume = { id: string; projects: string[]; question: string; questionCount?: number; updated: number }
 /** Private directory preview. The full draft is read again before opening it. */
 export type PlanSummary = Omit<PlanResume, "question"> & {
   title: string
