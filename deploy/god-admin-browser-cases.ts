@@ -50,7 +50,10 @@ export function fixture(rows: readonly JourneyCase[]) {
       allowed: { party: [astra, opus], judge: [astra, opus] } }),
     ...(key === "setting.god.servers.rule" && { servers: ["worker"] }),
   }
-  const catalog = { v: 1, servers: ["beta-gods", "worker"].map(id => ({
+  // Disabling Worker must leave the model routes available on another worker.
+  const route = key === "setting.ichor.servers.use" ? "delta" : "worker"
+  if (route === "delta") docs.push({ kind: "server", id: route, doc: { ssh: null, on: true, load } })
+  const catalog = { v: 1, servers: ["beta-gods", route].map(id => ({
     id, at, goodAt: at, ok: true, more: 0,
     providers: [astra, opus].map(key => {
       const driver = key.split("/")[0]!
@@ -181,9 +184,14 @@ async function submit(d: Driver, row: JourneyCase) {
   if (row.id.endsWith(".volume")) assert.equal(before, 63)
   if (row.id === "quiet-pair") assert.deepEqual(before, { from: "22:00", to: "07:00" })
   await tap(page, "form.say textarea")
-  await page.keys(row.text)
+  await page.waitFor("document.activeElement === document.querySelector('form.say textarea')")
+  // Per-character virtual key codes turn "." into Delete and "#" into End.
+  // Replace any unsent fixture draft left by a failed case after reload.
+  await page.eval("document.activeElement.select()")
+  await page.cdp("Input.insertText", { text: row.text })
   assert.equal(await page.eval("document.querySelector('form.say textarea').value"), row.text)
   await tap(page, "form.say button.send")
+  await page.waitFor("document.querySelector('form.say textarea')?.value === ''")
   const result = async (index: number) => {
     const event = await page.waitFor<{ actorId: string; project: string; result: AdminResult }>(
       `journeyResults[${index}]`, { label: "private result for " + row.id })
