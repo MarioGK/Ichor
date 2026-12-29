@@ -68,7 +68,7 @@ Look for added work, revised or dropped requirements and changes to each quest�
 
 In [All Gods](../../src/web/game/world.tsx), **Your plans** also includes drafts waiting for the God, interrupted turns and plans ready for review. **Continue your plan** beside a God opens the latest unanswered question in that workspace. Use **Plan first → Saved plans** to see started work or recover a saved wish.
 
-When Ichor is paused or you’re in a read-only preview, [plan shortcuts](../../src/web/unfinished-plans.ts) skip the private request. They return when you reconnect with planning available. Your saved plans stay intact. See the [paused server check](../../deploy/tests/automation-paused.ts) and the [browser check](../../deploy/tests/agents-overview-page.ts).
+When Ichor is paused or you’re in a read-only preview, [plan shortcuts](../../src/web/unfinished-plans.ts) skip the private request. A [bookmark or Plan first](../../src/web/game/brainstorm.tsx) explains the pause without requesting your drafts or offering a retry. The shortcuts return when you reconnect with planning available. Your saved plans stay intact. See the [paused server check](../../deploy/tests/automation-paused.ts) and the [browser check](../../deploy/tests/agents-overview-page.ts).
 
 A [private chat link](../../src/address.ts) opens the same draft after reload or Forward. Back returns to where you came from. If the global owner removes the linked workspace from the plan, the link follows the new selection once Ichor saves it. Ichor checks your account and access to every project before reopening the conversation. The server saves sent turns. Your unsent reply stays with your account in this browser on this device, separate from your chat text and any new wish.
 

@@ -5,7 +5,7 @@ import type { User } from "../../types.ts"
 import { clearPlannedWish, copyPlanInput, usePlanInput } from "../composer.tsx"
 import { sends, useDevice } from "../device.ts"
 import { Dictation, notifySent } from "../dictation.tsx"
-import { useLiveSlice, useLiveStore, useMe } from "../live.ts"
+import { useLiveSlice, useLiveStore } from "../live.ts"
 import { makeId } from "../outbox.ts"
 import { planRequest } from "../planning.ts"
 import { canPlanIn } from "../unfinished-plans.ts"
@@ -76,7 +76,11 @@ function writePicks(key: string, labels: string[]) {
 }
 
 export function Brainstorm(props: Props) {
-  const reader = useMe()
+  const { reader, readOnly } = useLiveSlice(s => ({ reader: s.me, readOnly: s.readOnlySession }))
+  // Bookmarks and Plan first can bypass the private directory entirely.
+  if (readOnly) return <Sheet open title="Planning" onClose={props.close}>
+    <p role="status">Planning is unavailable in this read-only session.</p>
+  </Sheet>
   if (props.resumeId !== undefined) return <ResumePlan {...props} resumeId={props.resumeId}>
     {saved => <Conversation {...props} saved={saved} />}
   </ResumePlan>

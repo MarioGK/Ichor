@@ -1245,6 +1245,7 @@ export const reviewed: Record<string, readonly string[]> = {
     "ResumePlan/Sheet.onClose:onClose={close}",
   ],
   "web/game/brainstorm.tsx": [
+    "Brainstorm/Sheet.onClose:onClose={props.close}",
     "Conversation/Button.onClick,onMouseDown:onClick={jumpToLatest} onMouseDown={e => e.preventDefault()}",
     "Conversation/Button.onClick:data-plan-refresh={stalePlan ? \"stale\": \"refresh\"} disabled={pending || !connected} onClick={() => void request({ action: \"get\", id: plan.id })}",
     "Conversation/Button.onClick:disabled={busy || !connected} onClick={() => void request({ action: \"retry\", id: plan.id, version: plan.version })}",

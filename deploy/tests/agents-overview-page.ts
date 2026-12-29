@@ -350,4 +350,35 @@ async function checkActivity(page: Page) {
     assert.equal(await page.eval("location.pathname"), "/menu/agents")
     console.log("PASS tap", tab, "in Lantern #84 and Back to Agents")
   }
+  await checkPausedPlanner(page, activate)
+}
+
+/** The same paused session can open a bookmark directly, bypassing the menu. */
+async function checkPausedPlanner(page: Page, activate: (selector: string, keyboard?: boolean) => Promise<void>) {
+  const status = '.gk-sheet-body [role="status"]'
+  const opener = '.gchat [data-plan-open="lantern"]'
+  for (const width of [360, 390, 1440]) {
+    await page.setViewport(viewport(width))
+    await page.goto(app.url + "/lantern/chat?plan=" + "a".repeat(24))
+    for (const entry of ["bookmark", "new"]) {
+      if (entry === "new") await activate(opener, width >= 600)
+      await page.waitFor(`${query(status)}?.textContent.includes("read-only") ||
+        !!document.querySelector(".gk-sheet-body [role=alert], .brainstorm textarea")`,
+        { label: entry + " while paused" })
+      await page.waitFor(`!document.querySelector(".gk-sheet-backdrop").getAnimations({ subtree:true })
+        .some(a => a.playState === "running" && a.effect?.getTiming().iterations !== Infinity)`)
+      const result = await page.eval(`({
+        reads: window.planRequests,
+        close: ${query(".gk-sheet-close")}.getBoundingClientRect().height >= 44,
+        paused: !!${query(status)}?.textContent.includes("read-only"),
+        editor: !!document.querySelector(".gk-sheet-body textarea"),
+        retry: !!document.querySelector(".gk-sheet-body button"),
+      })`)
+      console.log(width, entry, JSON.stringify(result))
+      await capture(page, width, "paused-" + entry)
+      assert.deepEqual(result, { reads: 0, close: true, paused: true, editor: false, retry: false })
+      await activate(".gk-sheet-close", width >= 600)
+      await page.waitFor('!document.querySelector(".gk-sheet") && !location.search')
+    }
+  }
 }
