@@ -18,6 +18,7 @@ import {
   snapQuest,
   snapTask,
 } from "./records.ts"
+import { reviewOf, seraphRuns } from "../seraphim.ts"
 import { clearLiveCache } from "./route.ts"
 import { agentsTiming, type KeptAgent, type KeptTurn } from "./types.ts"
 
@@ -141,6 +142,8 @@ function onQuestChange(q: Quest) {
     const isShort = Boolean(q.short && q.judge.thread !== q.short.by?.thread)
     note(applyRun(q, agents, q.judge, isShort ? "short" : "judge", { round: q.round }))
   }
+  const review = reviewOf(q)
+  if (review) for (const r of seraphRuns(q)) note(applyRun(q, agents, r, "judge", { round: review.round }))
 
   // If quest was stopped or delivered, close any still-running agents on it.
   if (q.state === "stopped" || q.state === "delivered") {
@@ -321,6 +324,7 @@ function reconcileOnStart() {
     const addActive = (r?: Run) => { if (r && !r.ended && !p?.archived && q.state !== "stopped" && q.state !== "delivered") activeThreads.add(r.thread) }
     addActive(q.leader)
     addActive(q.judge)
+    for (const r of seraphRuns(q)) addActive(r)
     for (const t of tasks) { addActive(t.run); addActive(t.check) }
 
     if (!q.agents?.length && !activeThreads.size) continue
@@ -336,6 +340,7 @@ function reconcileOnStart() {
       const isShort = Boolean(q.short && q.judge.thread !== q.short.by?.thread)
       if (applyRun(q, agents, q.judge, isShort ? "short" : "judge", { round: q.round }).changed) changed = true
     }
+    for (const r of seraphRuns(q)) if (activeThreads.has(r.thread) && applyRun(q, agents, r, "judge", { round: reviewOf(q)!.round }).changed) changed = true
     for (const t of tasks) {
       if (t.run && activeThreads.has(t.run.thread) && applyRun(q, agents, t.run, t.role ?? "builder", { n: t.n }).changed) changed = true
       if (t.check && activeThreads.has(t.check.thread) && applyRun(q, agents, t.check, "check", { n: t.n }).changed) changed = true

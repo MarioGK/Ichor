@@ -432,7 +432,7 @@ export const placeFlashAngel = (p: Project, quest?: string) => reviewServer(p, F
 type Prompt = { branch: string; message: (files: string, extra?: string) => string }
 const dispatching = new Set<string>()
 export const isDispatching = (key: string): boolean => dispatching.has(key)
-type Start = { reviewGuard?: () => boolean; onIntent?: (token?: string) => void; had?: number; fields?: Selection; prepare?: () => Promise<string | Wait>; title: string; base: string; media?: string[]; model?: string; effort?: string; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; task?: KeptTask; n?: number; noteText?: string; forceWords?: boolean; extra?: (s: Server) => Promise<string> }
+type Start = { reviewGuard?: () => boolean; /** Takes only a place that leaves one for the next. */ spare?: boolean; onIntent?: (token?: string) => void; had?: number; fields?: Selection; prepare?: () => Promise<string | Wait>; title: string; base: string; media?: string[]; model?: string; effort?: string; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; task?: KeptTask; n?: number; noteText?: string; forceWords?: boolean; extra?: (s: Server) => Promise<string> }
   & (Prompt | { review: (model: string) => Promise<Prompt> })
 
 /** Starts an agent of a tier where there is room, or says why it waits. */
@@ -531,7 +531,7 @@ async function placeAgent(p: Project, tier: Tier, quest: string | undefined, x: 
     if (x.reviewGuard && !isFlash(runModel)) return { wait: "Waiting for a Flash Angel." }
     const exclude = new Set<string>()
     for (;;) {
-      const seat = await angelPlace(p, quest, runModel, exclude)
+      const seat = await angelPlace(p, quest, runModel, exclude, x.spare)
       if ("wait" in seat) {
         if (get("project", p.id)?.archived) return seat
         waiting ??= seat

@@ -1,5 +1,6 @@
 /** The pool: runs commands on a server, measures its load, and chooses where the next work goes. */
 import { AsyncLocalStorage } from "node:async_hooks"
+import { seraphRuns } from "./seraphim.ts"
 import { noteRepairRead } from "./repair-evidence.ts"
 import { allowed, forGods, LEAST_DISK_GB, worker } from "./server-role.ts"
 import { answers, readModelSupport, rentedCan, wished } from "./rent-models.ts"
@@ -320,6 +321,7 @@ function work(): Work[] {
     if (!over(q.id)) {
       add(q.leader, q.id)
       add(q.judge, q.id)
+      for (const r of seraphRuns(q)) add(r, q.id)
     }
   }
   for (const t of all("task")) {

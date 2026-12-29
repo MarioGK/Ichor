@@ -1,3 +1,4 @@
+import { seraphRuns } from "../seraphim.ts"
 import { closeQuestions } from "../ask.ts"
 import { cleanupTiming, sweepQuestServers } from "../cleanup.ts"
 import { deletedQuests } from "../deleted-quests.ts"
@@ -63,7 +64,7 @@ export function deleteQuest(projectId: string, questId: string, ownerId: string)
     return { ok: false, why: "The quest changed before it could be deleted." }
   if (!stopped.closed || all("leader").some(l => l.quest === questId)) rested(stopped)
   const tasks = tasksOf(stopped)
-  const runs = [stopped.leader, stopped.judge, stopped.short?.by, ...tasks.flatMap(t => [t.run, t.check])]
+  const runs = [stopped.leader, stopped.judge, stopped.short?.by, ...seraphRuns(stopped), ...tasks.flatMap(t => [t.run, t.check])]
   deletedQuests().set(questId, { project: projectId, n: stopped.n })
   forgetDeletedEta(questId)
   for (const task of tasks) {

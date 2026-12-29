@@ -78,7 +78,7 @@ await scenario("routine Flash mixed dispatch", async c => {
     need(t.tries === 1 && t.run?.thread === turns[i]!.thread && t.run?.model === expected[i] && turns[i]!.model === expected[i], JSON.stringify(t))
     if (expected[i] === FLASH_ANGEL) need(t.run?.server === "delta", "Flash used an unlisted worker")
   }
-  need(done.judge?.model === FLASH_ANGEL && done.judge.server === "beta-gods" && turns.every(t => t.thread !== done.judge?.thread), "Missing independent Flash Angel")
+  need(done.judge?.model === FLASH_ANGEL && done.judge.server === "delta" && turns.every(t => t.thread !== done.judge?.thread), `Missing independent Flash Angel on the owned worker that offers it: ${done.judge?.server}`)
   need(c.store.get("project", p.id)?.models.party === workerModels.astra, "Saved Party changed")
   console.log(JSON.stringify({ workers: tasks.map(t => [t.role, t.run?.server, t.run?.model, t.run?.thread]), Angel: [done.judge.server, done.judge.model, done.judge.thread] }))
 })

@@ -58,6 +58,10 @@ export type Kept = Quest & {
   found?: string[]
   /** Leaders or judges that gave nothing usable. */
   tries?: number
+  /** The last commit an Angel gave a verdict on and what it saw there. The next Angel looks at what changed since. */
+  reviewed?: import("./review-scope.ts").Reviewed
+  /** The plan of the review of this version: which checks Seraphim do beside the Angel, and what they saw. */
+  review?: import("../seraphim.ts").Review
   flashFailures?: { commit?: string; count: number; images: number; stop?: string }
   /** How many Leaders and judges were started. It names their branches, so a start repeated after a crash finds the first one. */
   starts?: number

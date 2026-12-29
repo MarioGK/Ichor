@@ -3,8 +3,12 @@ import { holdVoice } from "./voice-hold.ts"
 import { currentReview } from "../ichor-review-proof.ts"
 import { needsIchorTypecheck } from "../ichor-typecheck.ts"
 import { FLASH_CORRECTION } from "../angel-review.ts"
+import { openBlockers } from "../angel-blockers.ts"
 import { isFlash } from "../model-sets.ts"
 import { flashAnswered } from "./flash-verdict.ts"
+import { liveReview, verdictOf } from "./seraphim.ts"
+import { openInVerdict, VERDICT_AGAIN } from "./seraph-plan.ts"
+import * as prompts from "../prompts.ts"
 import { hasUnreadAsk, hear } from "../ask.ts"
 import { createAskRunner, type AttendTarget } from "../ask-run.ts"
 import { hasSplit } from "../campaign.ts"
@@ -88,17 +92,25 @@ export function attendLook(r: KeptRun, target: AttendTarget): Promise<Seen> {
     const q = quest()
     return !!q && q.state === "judging" && unchanged(q.judge, r) && (!needsIchorTypecheck(project) || currentReview(q, r))
   } : undefined
+  const run = r
+  const verdict = () => { const q = quest(), p = q && get("project", q.project); return target.who === "judge" && !!q && !!p && !!verdictOf(p, q, run) }
   return patientAnswer(r, {
     source: target.who === "task" ? { ...target, kind: "reminder" } : undefined,
     flashReview: flash,
     correctionGuard,
-    followUp: flash ? FLASH_CORRECTION : undefined,
+    followUp: verdict() ? `${flash ? FLASH_CORRECTION : prompts.askAnswer()}\n${VERDICT_AGAIN}` : flash ? FLASH_CORRECTION : undefined,
     requireFresh: target.who === "judge" || (target.who === "leader" && quest()?.absentAsked),
     answer: text => {
       const a = t3.answer<Record<string, unknown>>(text)
       if (!a) return false
       if (hasUnreadAsk(target.who, a)) return true
-      if (flash) return flashAnswered(a, !!quest()?.small)
+      if (target.who === "judge") {
+        const q = quest(), p = q && get("project", q.project), r = q && p ? liveReview(p, q) : undefined
+        // Its own part only. Earlier blockers and the rest belong to the verdict.
+        if (r && r.verdict?.thread !== run.thread) return flash ? flashAnswered(a, false) : typeof a.passed === "boolean"
+        if (q && r && openInVerdict(a, r, prompts.wishesOf(q))) return false
+      }
+      if (flash) return flashAnswered(a, !!quest()?.small, openBlockers(quest() ?? {}))
       if (target.who === "leader") return "tasks" in a || "waits" in a || !!hasSplit(a)
       return typeof a[target.who === "judge" ? "passed" : "done"] === "boolean"
     },

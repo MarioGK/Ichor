@@ -12,6 +12,7 @@ import { reviewRepairQuestions } from "./engine/repair-questions.ts"
 import { releaseLegacyQuestions } from "./legacy-questions.ts"
 import { homeTick } from "./home.ts"
 import { all, automationPaused, get, taskForQuest, initialSnapshotReady, listen, manualOnly, save } from "./store.ts"
+import { seraphTick } from "./engine/seraphim.ts"
 import { slowWatchTick, stuckHelp, stuckTick } from "./stuck.ts"
 import * as t3 from "./t3.ts"
 import { unsureNotice } from "./touched.ts"
@@ -220,6 +221,7 @@ export function dispatchEnd(q: Kept) {
 }
 
 export function tick() {
+  seraphTick((key, f) => once(key, f, () => {}))
   illTick()
   homeTick()
   const { orderedGroupIds, groupIds, starts } = admitLine()
