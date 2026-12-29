@@ -122,4 +122,20 @@ const page = {
 } as unknown as PageHandle
 assert.deepEqual((await captureCaptionPixels(page, true)).report, blank)
 assert.equal(captures, 1)
+
+// A reaction can shift the whole notice while the CSS entrance is held.
+let settled = false
+captures = 0
+const moving = {
+  ...page,
+  eval: async () => captures && !settled
+    ? { ...sample, frame: { ...frame, portrait: { ...portrait, y: portrait.y + 1 } } } : sample,
+  waitFor: async (expr: string) => {
+    assert.match(expr, /data-reaction/)
+    settled = true
+  },
+} as unknown as PageHandle
+await captureCaptionPixels(moving, false)
+assert.equal(captures, 2)
+assert.ok(settled)
 console.log("Caption mapping, two-pixel ink, clipped glyphs, stale frames and blank controls passed")

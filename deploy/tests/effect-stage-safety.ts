@@ -22,6 +22,17 @@ const idle = `!${canvas} && !${status}.playing && !${status}.queued`
 const hidden = (value: boolean) => `Object.defineProperty(document,"hidden",{configurable:true,value:${value}})
   document.dispatchEvent(new Event("visibilitychange"))`
 const playing = (name: string) => `${status}.playing === "${name}" && ${canvas}?.width`
+// Local effects paint on a separate canvas clipped to the current row.
+const reaction = (kind: string, id = "q1", still = false) => `(() => {
+  const target = document.querySelector('[data-quest="${id}"][data-reaction="${kind}"]${still ? "[data-reaction-still]" : ""}')
+  const c = [...document.querySelectorAll('canvas[data-reaction-kind="${kind}"]:not([data-reaction-notice])')].at(-1)
+  if (!target || !c?.style.width || !c.width || !c.height) return false
+  const r = target.getBoundingClientRect(), b = c.getBoundingClientRect()
+  if (b.right <= r.left || b.left >= r.right || b.top >= r.bottom || b.bottom <= r.top) return false
+  if (!c.getContext("2d").getImageData(0,0,c.width,c.height).data.some((v,i) => i%4 === 3 && v > 0)) return false
+  window.lastReaction = c
+  return true
+})()`
 const draft = "document.activeElement === editor && editor.value === 'keep this draft' && editor.selectionStart === 5 && editor.selectionEnd === 9"
 
 async function inspect(page: Page, container: string, masks: string) {
@@ -66,6 +77,7 @@ for (const width of [360, 390, 1440]) {
         features: [{ name: "prefers-reduced-motion", value: reduce ? "reduce" : "no-preference" }],
       })
       await motion(false)
+      await page.cdp("Emulation.setFocusEmulationEnabled", { enabled: true })
       await page.cdp("Page.addScriptToEvaluateOnNewDocument", { source: `
         window.received = []
         window.WebSocket = class extends WebSocket {
@@ -94,7 +106,13 @@ for (const width of [360, 390, 1440]) {
       await page.keys("keep this draft")
       await page.eval("editor.setSelectionRange(5,9)")
       update("judging")
-      await page.waitFor(playing("judge"))
+      await page.waitFor(reaction("review"))
+      assert.ok(await page.eval(draft))
+      await page.waitFor(idle)
+      // A standalone finding still runs the masked stage. Queue the rapid
+      // return and block behind it so only the latest destination plays.
+      live.change("quest", "q1", { findings: [{ n: 1, text: "Check", weight: "must", rounds: [1], open: true }] })
+      await page.waitFor(playing("wound"))
       update("working")
       update("stuck")
       await page.waitFor(`${status}.queued === 1`)
@@ -103,38 +121,40 @@ for (const width of [360, 390, 1440]) {
       assert.ok(await page.eval(draft))
       await page.keys("my")
       assert.ok(await page.eval("document.activeElement === editor && editor.value === 'keep my draft'"))
-      await page.waitFor(playing("stuck"))
+      await page.waitFor(reaction("blocking"))
       assert.equal(await page.eval('document.querySelectorAll(".effect-words").length'), 0)
       await page.eval(hidden(true))
       await page.waitFor(idle)
-      assert.deepEqual(await page.eval("starts"), ["judge", "stuck"])
+      assert.deepEqual(await page.eval("starts"), ["wound"])
+      assert.deepEqual(await page.eval(`${status}.played.map(p => p.name)`), ["judge", "wound", "stuck"])
       const ended = Date.now() - 100
       for (const n of [2, 3]) live.change("quest", "q" + n, { state: "delivered", ended: ended + n })
       await page.waitFor('received.filter(q => q.state === "delivered").length === 2')
       assert.ok(await page.eval(idle))
       await motion(true)
       await page.eval(hidden(false))
-      // Missed deliveries replay individually. Check the bitmap after the last one owns #effect.
+      // Missed deliveries replay individually. Keep the last still canvas even while the first is being removed.
       for (const n of [2, 3]) {
-        await page.waitFor(`${playing("delivered")} && ${canvas}.parentElement.dataset.questId === "q${n}" &&
-          ${canvas}.parentElement.dataset.still`)
+        await page.waitFor(reaction("delivery", "q" + n, true))
         assert.equal(await page.eval('document.querySelectorAll(".effect-words").length'), 0)
         assert.ok(await page.eval('!!document.querySelector("[data-god-caption]")'))
       }
-      const bitmap = await page.eval(`${canvas}.toDataURL()`)
+      const bitmap = await page.eval("lastReaction.toDataURL()")
       await Bun.sleep(240)
-      assert.equal(await page.eval(`${canvas}.toDataURL()`), bitmap)
+      assert.ok(await page.eval("lastReaction.isConnected"))
+      assert.equal(await page.eval("lastReaction.toDataURL()"), bitmap)
       await page.waitFor(idle)
       await page.eval(hidden(true))
       await page.eval(hidden(false))
       await Bun.sleep(500)
-      assert.deepEqual(await page.eval("starts"), ["judge", "stuck", "delivered", "delivered"])
+      assert.deepEqual(await page.eval("starts"), ["wound"])
+      assert.deepEqual(await page.eval(`${status}.played.filter(p => p.name === "delivered").map(p => p.questId)`), ["q2", "q3"])
       assert.ok(await page.eval("editor.value === 'keep my draft'"))
       await motion(false)
       update("judging")
-      await page.waitFor(playing("judge"))
+      await page.waitFor(reaction("review"))
       await page.eval('location.hash = "w/Lantern/board"')
-      await page.waitFor(`${idle} && !!document.querySelector(".gb-row")`)
+      await page.waitFor(`${idle} && !!document.querySelector(".gb-row") && !document.querySelector(".quest-reaction-overlay")`)
 
       // A fixed clipping ancestor makes the same partial row and active form
       // reproducible across board layouts, without exposing a stage test API.
@@ -143,7 +163,7 @@ for (const width of [360, 390, 1440]) {
         const pane = document.createElement("section")
         pane.id = "pane"
         pane.style.cssText = "position:fixed;left:12px;right:12px;top:100px;height:180px;overflow:hidden"
-        pane.innerHTML = '<article data-news-quest="q1" style="height:120px;margin-top:-24px"><button style="position:absolute;right:4px;top:8px;height:48px;width:86px">Answer</button></article><form style="height:80px"><textarea></textarea></form>'
+        pane.innerHTML = '<article class="gb-row" data-quest="q1" data-state="asking" style="all:unset;display:block;height:120px;margin-top:-24px"><button style="position:absolute;right:4px;top:8px;height:48px;width:86px">Answer</button></article><form style="height:80px"><textarea></textarea></form>'
         document.body.append(pane)
         window.editor = pane.querySelector("textarea")
         editor.focus()
@@ -155,16 +175,21 @@ for (const width of [360, 390, 1440]) {
       await page.keys("keep this draft")
       await page.eval("editor.setSelectionRange(5,9)")
       update("asking")
-      await page.waitFor(playing("asks"))
+      await page.waitFor(reaction("decision"))
+      await page.waitFor(idle)
+      live.change("quest", "q1", { findings: [] })
+      await page.waitFor(playing("healed"))
+      await page.eval('document.querySelector("#pane article").dataset.state = "delivered"')
       live.change("leader", "Ash", { level: 4 })
       live.change("quest", "q1", { state: "delivered", ended: Date.now() })
       await page.waitFor(`${status}.queued === 2`)
       await Bun.sleep(460)
       await inspect(page, "#pane", "#pane button,#pane form")
       assert.ok(await page.eval(draft))
-      await page.waitFor(playing("delivered"))
-      await page.waitFor(playing("level"))
-      assert.deepEqual(await page.eval("starts"), ["asks", "delivered", "level"])
+      await page.waitFor(reaction("delivery"))
+      await page.waitFor('!!document.querySelector("#effect[data-name=level] canvas")')
+      assert.deepEqual(await page.eval("starts"), ["healed", "level"])
+      assert.deepEqual(await page.eval(`${status}.played.slice(-4).map(p => p.name)`), ["asks", "healed", "delivered", "level"])
       assert.equal(await page.eval("peak"), 1)
       await page.eval(`editor.form.style.cssText = "position:absolute;inset:0"`)
       await page.waitFor(`(() => {

@@ -451,6 +451,12 @@ export async function captureCaptionPixels(page: PageHandle, analyze: boolean):
     const after = await page.eval<Sample>(sample(false))
     if (!sameCaption(before, after)) {
       mismatch = JSON.stringify({before,after})
+      // The notice can still be moving independently of its held CSS tracks.
+      // Let the local reaction release its translate before the next bracket.
+      if (attempt < 3 && after.sameNode) {
+        await page.waitFor('!window.captionCaptureNode?.hasAttribute("data-reaction")',
+          "notice reaction settled", 2500)
+      }
       continue
     }
     // Never resample based on ink. Even a completely blank crop is evidence.

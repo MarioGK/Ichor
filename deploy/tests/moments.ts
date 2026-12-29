@@ -140,15 +140,25 @@ try {
       const r = row.querySelector(".gb-row-bar").getBoundingClientRect()
       return r.bottom <= pane.top || r.top >= pane.bottom
     })()`, { label: "q4 meter outside the board" })
+    // The played log includes compact notice reactions. Watch actual scene
+    // mounts, including any that disappear before the lookup finishes.
+    await page.eval(`window.taskScenes = []
+      new MutationObserver(records => {
+        for (const record of records) for (const node of record.addedNodes)
+          if (node.matches?.('.effect-scene[data-quest-id=q4][data-name=task]')) taskScenes.push(node.dataset.name)
+      }).observe(document.documentElement, {childList:true})`)
     live.change("task", "t4-2", { state: "done" })
     await page.waitFor(`document.querySelector('[data-effect-caption][data-quest="q4"][data-moment="task"]')?.textContent.includes('quest #4 "Quest 4"')`,
       { label: "named notice for the offscreen completion" })
     await page.waitFor(`!__ichorEffects.status().queued && !__ichorEffects.status().playing`, { label: "offscreen lookup finished" })
-    need(!(await played(page)).some(p => p.questId === "q4" && p.name === "task"), "An offscreen task drew a scene.")
+    need(await page.eval("taskScenes.length === 0"), "An offscreen task drew a scene.")
     await page.setViewport({ width: 390, height: 844, scale: 1, mobile: true, touch: true })
     await showRow("q5")
     live.change("quest", "q5", { state: "working", findings: [f(1, true)] })
-    await plays(page, "back", "q5")
+    await page.waitFor(`!!document.querySelector('.gb-row[data-quest=q5][data-reaction=return]') &&
+      !!document.querySelector('canvas[data-reaction-kind=return]:not([data-reaction-notice])')`)
+    await page.waitFor(`!document.querySelector('[data-quest=q5][data-reaction]')`)
+    need((await played(page)).some(p => p.questId === "q5" && p.name === "back"), "Missing Angel return.")
     need(!(await played(page)).some(p => p.questId === "q5" && p.name === "wound"), "One Angel return started two impacts.")
     await showRow("q5")
     live.change("quest", "q5", { state: "judging", findings: [f(1, false)] })
@@ -203,7 +213,8 @@ try {
     await page.eval('location.hash = "w/Harbor/chat"')
     await page.waitFor(`!!document.querySelector('.gchat [data-quest="q20"]')`, { label: "Harbor quest in chat" })
     live.change("quest", "q20", { state: "delivered", ended: now + 4 })
-    await page.waitFor(`!!document.querySelector('#effect[data-name="delivered"][data-quest-id="q20"]')`)
+    await page.waitFor(`!!document.querySelector('.gchat-qrow[data-quest=q20][data-reaction=delivery]') &&
+      !!document.querySelector('canvas[data-reaction-kind=delivery]:not([data-reaction-notice])')`)
     await page.waitFor(`!!document.querySelector('[data-god-caption][data-quest="q20"][data-moment="delivered"]')`)
     need(await page.eval(`!document.querySelector(".effect-words")`), "Only chat owns delivery text")
     if (process.env.SHOTS) { await Bun.sleep(500); await page.shot(`${process.env.SHOTS}/chat.png`) }
