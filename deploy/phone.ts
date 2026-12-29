@@ -1441,6 +1441,15 @@ export class WebKitBrowser {
         }
         const ready = (w: number, h: number) => `(() => {
           if (innerWidth !== ${w} || innerHeight !== ${h}) return false;
+          // After keyboard dismissal WPE can size a newly inserted fixed probe
+          // differently from the 100dvh shell that contains Workspace options.
+          const menu = document.querySelector(".gchat .fresh-phone-menu");
+          if (menu?.getClientRects().length && !document.activeElement?.matches(".gchat textarea")) {
+            const shell = menu.closest(".app").getBoundingClientRect();
+            return document.documentElement.clientHeight === ${h} &&
+              Math.round(visualViewport.width) === ${w} && Math.round(visualViewport.height) === ${h} &&
+              Math.round(shell.width) === ${w} && Math.round(shell.height) === ${h};
+          }
           const probe = document.createElement("div");
           probe.style.cssText = "all:initial;position:fixed;visibility:hidden;width:0;height:100dvh";
           document.body.append(probe);
