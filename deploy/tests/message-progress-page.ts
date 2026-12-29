@@ -150,17 +150,20 @@ const root = `w/${project.id}`
 const query = (selector: string) => `document.querySelector(${JSON.stringify(selector)})`
 const ready = (page: Page) => page.waitFor(`!!(${query(".gchat-head")} && ${query("form.say textarea")})`, { label: "God chat and composer" })
 
-async function tapOrClick(page: Page, selector: string, touch = false) {
+const paint = (page: Page) => page.eval("document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))))")
+
+async function tapOrClick(page: Page, selector: string, input: "mouse" | "touch" | "visible-touch" = "mouse") {
   await page.waitFor(`${query(selector)}?.getClientRects().length`, { label: selector })
-  if (touch) {
-    const point = await page.eval<[number, number]>(`(() => {
-      const box = ${query(selector)}.getBoundingClientRect()
-      return [box.x + box.width / 2, box.y + box.height / 2]
-    })()`)
-    await page.tap(point)
-  } else {
-    await page.eval(`${query(selector)}.click()`)
-  }
+  if (input !== "visible-touch") await page.eval(`${query(selector)}.scrollIntoView({ block: "center", behavior: "instant" })`)
+  await paint(page)
+  const point = await page.waitFor<[number, number]>(`(() => {
+    const el = ${query(selector)}
+    if (!el || el.disabled) return
+    const box = el.getBoundingClientRect(), x = box.x + box.width / 2, y = box.y + box.height / 2
+    if (el.contains(document.elementFromPoint(x, y))) return [x, y]
+  })()`, { label: "reachable " + selector })
+  if (input === "mouse") await page.mouseDrag([point])
+  else await page.tap(point)
 }
 
 async function assertUniqueIdsAndPlacement(page: Page, label: string) {
@@ -290,16 +293,45 @@ try {
     const links = await page.eval<string[]>(`[...document.querySelectorAll(${JSON.stringify(multi)})].map(a => a.getAttribute("href"))`)
     for (const q of [q1, q2]) assert.ok(links.includes(`#w/${project.id}/quest/${q.id}`) || links.includes(`/lantern/${q.n}`))
     const answer = '.gchat-mp [data-message-id="msg-views"][data-stage="clarification"] button'
-    await tapOrClick(page, answer)
-    await page.waitFor(`!!${query('.gchat-item[data-msg="msg-clarify"] .gchat-ask-reply')}`, { label: "existing reply action in chat" })
-
     // Draft protection: Edit on refused outbox item must not overwrite an active draft.
     await page.eval(`${query("form.say textarea")}.focus()`)
     await page.keys("Keep my active draft")
     await tapOrClick(page, `.gchat-mp [data-message-id="${refusedId}"] button`)
+    await page.waitFor('document.body.innerText.includes("Clear what you are writing first")', { label: "refused Edit draft guard" })
     assert.equal(await page.eval<string>(`${query("form.say textarea")}.value`), "Keep my active draft", "Draft must survive Edit on refused outbox item")
 
+    // This clarification has choices. Answer must locate the original card.
+    const question = '.gchat-item[data-msg="msg-clarify"]'
+    const card = question + ' .gask[data-question="god:msg-clarify"]'
+    const choice = card + ' [data-option-btn="Both views"]'
+    await page.setViewport({ width: 360, height: 460, scale: 1, mobile: true, touch: true })
+    await paint(page)
+    await page.eval('document.querySelector(".gchat .chat").scrollTop = 0')
+    await page.waitFor(`${query(question)}.getBoundingClientRect().top > ${query(".gchat .chat")}.getBoundingClientRect().bottom`,
+      { label: "clarification starts off screen" })
+    await tapOrClick(page, answer, "touch")
+    await page.waitFor(`${query(question)}?.dataset.flash === "true" && !!${query(choice)}`, { label: "Answer reveals the matching choice card" })
+    assert.deepEqual(await page.eval(`[...document.querySelectorAll('${card} [data-option-btn]')].map(b => b.dataset.optionBtn)`), ["Weekly only", "Both views"])
+    await paint(page)
+    const placement = await page.eval<{ top: number; bottom: number; heading: number; choice: number }>(`(() => {
+      const view = ${query(".gchat .chat")}.getBoundingClientRect()
+      const heading = ${query(card + " .gask-text")}.getBoundingClientRect()
+      const option = ${query(choice)}.getBoundingClientRect()
+      return { top: view.top, bottom: view.bottom, heading: heading.top, choice: option.bottom }
+    })()`)
+    if (process.env.ICHOR_MP_SHOTS) await page.shot(`${process.env.ICHOR_MP_SHOTS}/clarification-360.png`)
+    assert.ok(placement.heading >= placement.top - 1 && placement.choice <= placement.bottom + 1,
+      "Answer must reveal both the question and its choices above the pending list " + JSON.stringify(placement))
+    // No second scroll. The first tap must activate the visible choice.
+    await tapOrClick(page, choice, "visible-touch")
+    await page.waitFor(`!${query(answer)} && !${query(card)}`, { label: "answered clarification leaves the pending list" })
+    const replies = () => app.ts.docs<Message>("message").filter(m => m.re?.message === "msg-clarify")
+    assert.deepEqual(replies().map(m => [m.by, m.project, m.text]), [["owner", project.id, "Both views"]])
+    assert.equal(await page.eval(`${query("form.say textarea")}.value`), "Keep my active draft", "Answer preserves the next wish")
+    console.log("Answer located one choice card, sent one linked reply and preserved the draft.")
+
     // Offline concurrent sends: both appear, stay usable, then reconnect.
+    await page.setViewport({ width: 1440, height: 900, scale: 1, mobile: false, touch: false })
     await page.setNetwork("offline")
     await page.eval(`(() => {
       const ta = ${query("form.say textarea")}
@@ -315,7 +347,25 @@ try {
     await page.waitFor(`["Offline queued one", "Offline queued two"].every(text =>
       [...document.querySelectorAll('.gchat-mp-row[data-stage="sending"], .gchat-mp-row[data-stage="waiting"]')]
         .some(row => row.textContent.includes(text)))`, { label: "offline concurrent queued rows" })
+    const queued = await page.eval<string[]>(`JSON.parse(localStorage.getItem("ichor.outbox") || "[]")
+      .filter(m => m.text.startsWith("Offline queued")).map(m => m.id)`)
+    assert.equal(queued.length, 2)
+    assert.equal(new Set(queued).size, 2)
+    assert.equal(app.ts.docs<Message>("message").some(m => queued.includes(m.id)), false, "queued messages are still offline")
+    await page.keys("Another draft")
     await page.setNetwork("online")
+    const delivered = `${JSON.stringify(queued)}.every(id =>
+      document.querySelectorAll('.gchat-item[data-msg="' + id + '"]').length === 1 &&
+      !JSON.parse(localStorage.getItem("ichor.outbox") || "[]").some(m => m.id === id))`
+    await page.waitFor(delivered, { label: "server acknowledged both queued messages" })
+    await page.reload()
+    await ready(page)
+    await page.waitFor(delivered, { label: "one copy of each message after reload" })
+    assert.deepEqual(app.ts.docs<Message>("message").filter(m => m.text.startsWith("Offline queued")).map(m => [m.id, m.text]),
+      [[queued[0], "Offline queued one"], [queued[1], "Offline queued two"]])
+    assert.equal(replies().length, 1)
+    assert.equal(await page.eval(`${query("form.say textarea")}.value`), "Another draft", "the next draft survived reconnect and reload")
+    console.log("Confirmed both original message IDs in order after reconnect and reload. No duplicates, draft kept.")
 
     // Check viewports: 1440, 390, 360, and keyboard-open short height (390x460).
     const viewports = [
@@ -327,7 +377,7 @@ try {
     for (const vp of viewports) {
       await page.setViewport({ width: vp.width, height: vp.height, scale: 1, mobile: vp.mobile, touch: vp.mobile })
       await ready(page)
-      await page.eval("document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))))")
+      await paint(page)
       await assertUniqueIdsAndPlacement(page, vp.label)
       if (process.env.ICHOR_MP_SHOTS) {
         await page.shot(`${process.env.ICHOR_MP_SHOTS}/message-progress-${vp.label}.png`)

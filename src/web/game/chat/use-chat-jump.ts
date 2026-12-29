@@ -435,6 +435,17 @@ export function useChatJump(opts: {
       requestAnimationFrame(() => tryHighlight(0))
       return
     }
+    // The middle of a tall answer card can start halfway through the choices.
+    // Keep the question in view when Answer jumps there above the keyboard.
+    if (jump?.source === "gold" && jump.messageId === itemKey) {
+      const row = itemRefs.current.get(itemKey)
+      const heading = row?.querySelector<HTMLElement>('.gask[data-state="open"] .gask-text')
+      const chat = row?.closest(".chat")
+      if (heading && chat && heading.getBoundingClientRect().top < chat.getBoundingClientRect().top) {
+        heading.scrollIntoView({ block: "start" })
+        placed()
+      }
+    }
     flash(itemKey)
     if (jump?.key === itemKey && jump.viaKeyboard) {
       setRovingKey(itemKey)

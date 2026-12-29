@@ -255,7 +255,9 @@
 
 @media (max-width: 760px) {
   .gchat-mp {
-    max-height: min(160px, 24dvh);
+    /* Below the short draft threshold, reserve the stream for the question
+       and its choices. Keep at least one full action in this scrollable list. */
+    max-height: clamp(var(--tap), var(--gchat-viewport-height, 100dvh) - 400px, min(160px, 24dvh));
     padding-left: env(safe-area-inset-left);
     padding-right: env(safe-area-inset-right);
   }

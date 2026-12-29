@@ -333,6 +333,12 @@ export function Scroll({
         tabIndex={hasItems ? undefined : 0}
         onWheel={e => { if (e.deltaY) markGesture() }}
         onTouchMove={markGesture}
+        onMouseDown={e => {
+          // On a phone, blurring the composer restores the bottom bar between
+          // press and release. Keep the choice under the finger until click.
+          if (e.button === 0 && (e.target as Element).closest(".gask button")
+            && document.activeElement?.matches(".say textarea")) e.preventDefault()
+        }}
         onPointerDown={e => { if (e.target === e.currentTarget) markGesture() }}
         onKeyDown={e => { if (["ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown", " "].includes(e.key)) markGesture() }}
         onScroll={e => {
