@@ -111,6 +111,19 @@ try {
           check(!current(),"immediate cancellation")
         }
         check(durations[0]<durations[1] && durations[1]<durations[2] && durations[2]<=240,"bounded strengths")
+        // A loading sheet may be replaced by a wider, differently positioned sheet.
+        const stop = fx.controlMotion(panel,"exit","sheet")
+        const rim = current()
+        panel.remove()
+        const replacement = document.createElement("div")
+        replacement.style.cssText = "width:122px;height:60px;margin-left:36px"
+        by("clip").append(replacement)
+        fx.controlMotion(replacement,"enter","sheet")
+        check(!rim.isConnected && current()?.dataset.controlMotion==="enter","stale loading sheet over the new panel")
+        stop()
+        fx.cancelControlMotion(replacement)
+        replacement.remove()
+        by("clip").append(panel)
         dialog.close()
         fx.controlMotion(by("plain"),"pending","result")
         fx.savePrefs({strength:"none"})

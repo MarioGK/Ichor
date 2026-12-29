@@ -115,7 +115,9 @@ function edge(el: Element, phase: Phase, shape: Shape, kind?: MoveFeel): Stop {
   const { x, y, width, height, layer } = bounds(el)
   if (width < 2 || height < 2) return noop
   const leaving = phase === "exit" || phase === "collapse"
-  const slot = [shape, Math.round(x), Math.round(y)].join("/")
+  // A loading sheet can become a full-height panel. Its replacement owns
+  // the top layer even when the two edges have different coordinates.
+  const slot = shape === "sheet" || shape === "dialog" ? "modal" : [shape, Math.round(x), Math.round(y)].join("/")
   if (!kind) departures.get(slot)?.()
 
   const calm = power < 1, wild = power > 1
