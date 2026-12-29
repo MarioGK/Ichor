@@ -14,7 +14,7 @@ case "${ICHOR_SETUP_VERSION:-}" in
   "") [ -n "${ICHOR_MODEL_KEY:-}" ] && [ "$ICHOR_MODEL_KEY" = "${ANTHROPIC_AUTH_TOKEN:-}" ] || badInput;;
   *) badInput;;
 esac
-mkdir -p ~/.ichor ~/.codex ~/.config/opencode
+[ -d ~/.ichor ] && [ -d ~/.codex ] && [ -d ~/.config/opencode ] || mkdir -p ~/.ichor ~/.codex ~/.config/opencode
 # One at a time: after a new version of Ichor the setup of the old one may still run here.
 exec 9>~/.ichor/setup.lock; flock -w 240 9 || { echo "Another setup still runs on the machine." >&2; exit 6; }
 stage=$(mktemp -d "$HOME/.ichor/setup.XXXXXXXX")
@@ -26,7 +26,7 @@ trap 'rm -rf "$stage"' EXIT
 have() { [ "$(command -v t3 claude codex opencode bun | wc -l)" = 5 ]; }
 tools=(t3 claude codex opencode bun)
 probeTools() {
-  local i pid failed= pids=()
+  local i pid failed="" pids=()
   for i in "${!tools[@]}"; do
     timeout -k 2 15 "${tools[i]}" --version </dev/null > "$stage/version$i" 2>&1 &
     pids+=("$!")
@@ -34,15 +34,16 @@ probeTools() {
   for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
   [ -z "$failed" ]
 }
-installed=; stale=
+installed=; stale=; found=
+have && found=1
 if [ "$phase" = activate ]; then
-  have && [ ! -e ~/.ichor/installing ] || badInput
+  [ -n "$found" ] && [ ! -e ~/.ichor/installing ] || badInput
 fi
 if [ -e ~/.ichor/installing ]; then
   stale=1
-  if have; then probeTools || installed=repair; fi
+  if [ -n "$found" ]; then probeTools || installed=repair; fi
 fi
-if ! have || [ -n "$installed" ]; then
+if [ -z "$found" ] || [ -n "$installed" ]; then
   g="$HOME/.npm-global"
   [ ! -L "$g" ] && [ ! -L "$g/lib" ] || { echo "@tools" >&2; exit 4; }
   for n in 1 2 3; do
@@ -57,15 +58,22 @@ if ! have || [ -n "$installed" ]; then
   done
   [ "$installed" = 1 ] || { echo "@tools" >&2; exit 4; }
 fi
-rm -f ~/.ichor/installing
+[ ! -e ~/.ichor/installing ] || rm -f ~/.ichor/installing
 [ ! -d /opt/t3-runtime ] || [ -e ~/.t3/runtime ] || { mkdir -p ~/.t3; ln -s /opt/t3-runtime ~/.t3/runtime; }
-[ ! -d /opt/mergiraf ] || { mkdir -p ~/ichor/bin; ln -sfn /opt/mergiraf ~/ichor/bin/mergiraf; }
+[ ! -d /opt/mergiraf ] || [ ~/ichor/bin/mergiraf -ef /opt/mergiraf ] || { mkdir -p ~/ichor/bin; ln -sfn /opt/mergiraf ~/ichor/bin/mergiraf; }
 # The one of npm is called bun.exe inside, and a program that looks for itself then finds no bun.
-b=$(readlink -f "$(command -v bun)"); [ "${b##*/}" = bun ] || { mkdir -p ~/.ichor/bin; cp -f "$b" ~/.ichor/bin/bun.new; mv ~/.ichor/bin/bun.new ~/.ichor/bin/bun; ln -sf bun ~/.ichor/bin/bunx; }
+badTools() { echo "The rental tool versions could not be verified." >&2; exit 4; }
+mapfile -t paths < <(type -P "${tools[@]}")
+[ "${#paths[@]}" = 5 ] || badTools
+for path in "${paths[@]}"; do [ -f "$path" ] && [ -x "$path" ] || badTools; done
+b=$(readlink -f "${paths[4]}"); [ "${b##*/}" = bun ] || {
+  mkdir -p ~/.ichor/bin; cp -f "$b" ~/.ichor/bin/bun.new; mv ~/.ichor/bin/bun.new ~/.ichor/bin/bun; ln -sf bun ~/.ichor/bin/bunx
+  paths[4]=$HOME/.ichor/bin/bun
+  hash -r
+}
 
 # Read data only. Old images do not advertise versions, so probe their tools without assuming today's pins.
 kind=legacy; marker=; expected=()
-badTools() { echo "The rental tool versions could not be verified." >&2; exit 4; }
 if [ -f /opt/ichor-tools ]; then
   IFS= read -r marker < /opt/ichor-tools || badTools
   if [[ "$marker" = ichor-tools-v1 || "$marker" = "ichor-tools-v1 "* ]]; then
@@ -75,12 +83,11 @@ if [ -f /opt/ichor-tools ]; then
   fi
 fi
 if [ -n "$installed" ]; then kind=installed; fi
-paths=()
-for t in "${tools[@]}"; do paths+=("$(command -v "$t")"); done
 # Bind the cache to the actual binary behind each symlink. Never cache credentials, model access or service health.
 files=$(stat -Lc '%n %d:%i %s %y %z' -- "${paths[@]}") || badTools
 printf '%s\n' "ichor-tools-v1" "$marker" "$files" | sha256sum > "$stage/tools"
-digest=$(cut -c1-64 "$stage/tools")
+read -r digest _ < "$stage/tools"
+[[ "$digest" =~ ^[0-9a-f]{64}$ ]] || badTools
 if [ "$phase" = activate ]; then
   [ "$digest" = "$ICHOR_SETUP_DIGEST" ] || badTools
   check=checked
@@ -90,7 +97,9 @@ else
   check=checked
   if [ -z "$stale" ] || [ -n "$installed" ]; then probeTools || badTools; fi
   for i in "${!tools[@]}"; do
-    version=$(grep -oE '[0-9]+(\.[0-9]+)+[-.0-9a-z]*' "$stage/version$i" | head -1)
+    IFS= read -r -d '' -n 8192 report < "$stage/version$i" || true
+    [[ "$report" =~ [0-9]+(\.[0-9]+)+[-.0-9a-z]* ]] || badTools
+    version=${BASH_REMATCH[0]}
     [ -n "$version" ] && [ "$version" = "${expected[i+1]:-$version}" ] || badTools
   done
 fi
@@ -163,39 +172,81 @@ up() { [ "$(curl -q -s -m 2 -o /dev/null -w '%{http_code}' http://127.0.0.1:3773
 stopT3() {
   local service='[t]3 serve --host 127\.0\.0\.1 --port 3773([[:space:]]|$)'
   pkill -f "$service" 2>/dev/null || return 0
-  for i in $(seq 50); do pgrep -f "$service" >/dev/null 2>&1 || return 0; sleep 0.1; done
+  for ((i=0; i<50; i++)); do pgrep -f "$service" >/dev/null 2>&1 || return 0; sleep 0.1; done
   pkill -9 -f "$service" 2>/dev/null || true
   sleep 0.1
 }
+start=
 if [ -n "$changed" ]; then
   stopT3
   if up; then echo "T3 Code did not stop." >&2; exit 5; fi
+  start=1
+elif ! up; then
+  start=1
 fi
-if ! up; then
+if [ -n "$start" ]; then
+  # A rejected activation must never leave T3 serving with an unpublished credential.
+  trap 'if [ "$?" != 0 ]; then stopT3; fi; rm -rf "$stage"' EXIT
   ( . "$stage/env"; cd ~; exec nohup setsid t3 serve --host 127.0.0.1 --port 3773 --no-browser ) >~/.ichor/t3.log 2>&1 </dev/null 9>&- &
-  deadline=$((SECONDS + 90))
+  deadline=$((SECONDS + 90)); pause=0.025
   until up; do
     [ "$SECONDS" -lt "$deadline" ] || { echo "T3 Code did not start." >&2; exit 5; }
-    sleep 0.2
+    sleep "$pause"
+    case "$pause" in 0.025) pause=0.05;; 0.05) pause=0.075;; *) pause=0.2;; esac
   done
 fi
 timeout -k 2 20 t3 thread list --project "$HOME" --json >/dev/null 2>&1 || timeout -k 2 20 t3 project add "$HOME" --title Home >/dev/null 2>&1 || {
   echo "T3 Code could not open the home project." >&2; exit 5
 }
 grep -qs ichor/env ~/.profile || echo '. "$HOME/.ichor/env"' >> ~/.profile
-git config --global --unset-all credential.helper || true
-# With the whole path: each test has a home of its own and has to find it too.
-git config --global "credential.$ICHOR_ORIGIN.helper" "store --file=$HOME/.git-credentials"
-git config --global --unset-all "url.$ICHOR_ORIGIN/relay/git/.insteadOf" || true
-for u in https://github.com/ git@github.com: ssh://git@github.com/; do git config --global --add "url.$ICHOR_ORIGIN/relay/git/.insteadOf" "$u"; done
-git config --global user.name >/dev/null || git config --global user.name Ichor
-git config --global user.email >/dev/null || git config --global user.email ichor@localhost
-mv "$stage/env" ~/.ichor/env
-mv "$stage/git" ~/.git-credentials
-mv "$stage/codex" ~/.codex/config.toml
-mv "$stage/opencode" ~/.config/opencode/opencode.json
-mv "$models" ~/.ichor/models.json
-mv "$stage/tools" ~/.ichor/tools-v1
+# Read the effective entries on every wake. An unchanged configuration needs no series of Git writes.
+urls=(https://github.com/ git@github.com: ssh://git@github.com/)
+gitReady() {
+  local entry key value helper="" name="" email="" n=0
+  while IFS= read -r -d '' entry; do
+    if [ "$entry" = "done" ]; then [ "$helper$name$email" = 111 ] && [ "$n" = 3 ]; return; fi
+    key=${entry%%$'\n'*}; value=${entry#*$'\n'}
+    case "$key" in
+      credential.helper) return 1;;
+      "credential.$ICHOR_ORIGIN.helper") [ -z "$helper" ] && [ "$value" = "store --file=$HOME/.git-credentials" ] || return 1; helper=1;;
+      "url.$ICHOR_ORIGIN/relay/git/.insteadof") [ "$value" = "${urls[n]}" ] || return 1; ((n+=1));;
+      user.name) name=1;;
+      user.email) email=1;;
+    esac
+  done < <(git config --global --null --get-regexp '^(credential(\..+)?\.helper|url\..+\.insteadof|user\.(name|email))$' 2>/dev/null && printf 'done\0')
+  return 1
+}
+if ! gitReady; then
+  git config --global --unset-all credential.helper || [ "$?" = 5 ]
+  git config --global --replace-all "credential.$ICHOR_ORIGIN.helper" "store --file=$HOME/.git-credentials"
+  git config --global --unset-all "url.$ICHOR_ORIGIN/relay/git/.insteadOf" || [ "$?" = 5 ]
+  for u in "${urls[@]}"; do git config --global --add "url.$ICHOR_ORIGIN/relay/git/.insteadOf" "$u"; done
+  git config --global user.name >/dev/null || git config --global user.name Ichor
+  git config --global user.email >/dev/null || git config --global user.email ichor@localhost
+  gitReady || badInput
+fi
+# Check every target before publishing any of the new files. Keep old files available until the last rename succeeds.
+ICHOR_STAGE="$stage" bun -e '
+const fs = require("node:fs"), home = process.env.HOME, stage = process.env.ICHOR_STAGE
+const files = { tools: ".ichor/tools-v1", models: ".ichor/models.json", opencode: ".config/opencode/opencode.json",
+  codex: ".codex/config.toml", git: ".git-credentials", env: ".ichor/env" }
+const done = []
+try {
+  const moves = Object.entries(files).map(([key, path]) => {
+    const to = home + "/" + path, from = stage + "/" + key
+    const old = fs.lstatSync(to, { throwIfNoEntry: false })
+    if (old && !old.isFile()) throw Error()
+    if (old) fs.linkSync(to, from + ".old")
+    return { to, from, old }
+  })
+  for (const m of moves) { fs.renameSync(m.from, m.to); done.push(m) }
+} catch {
+  for (const m of done.reverse()) {
+    try { if (m.old) fs.renameSync(m.from + ".old", m.to); else fs.unlinkSync(m.to) } catch {}
+  }
+  console.error("The rented machine could not finish setup.")
+  process.exit(3)
+}' || exit 3
 if [ "$phase" = activate ]; then
   printf '@ichor-setup 1 %s %s\n' "$ICHOR_SETUP_CHALLENGE" "$digest"
 fi

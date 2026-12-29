@@ -188,13 +188,13 @@ try {
       await tick()
     }
   }
-  for (const [reply, most] of [["400", 0], ["529", 0], ["no-tool-call", 0], ["missing", 0], ["failed", 0], ["relay-full", 1]] as const) {
+  for (const [reply, most] of [["400", 0], ["529", 0], ["502", 0], ["timeout", 0], ["no-tool-call", 0], ["missing", 0], ["failed", 0], ["relay-full", 1]] as const) {
     await scenario("claude-" + reply)
     machine("paid", true)
     probe = reply
     await wantClaude(20)
     console.log(`Claude trial says ${reply} on an awake machine with room, further orders in 40 s`, paid.length)
-    if (most) check(paid.length >= 1, "a machine without free relay slots kept every other machine away")
+    if (most) check(paid.length === most, `a full local relay should allow one spare, ordered ${paid.length}`)
     else check(paid.length <= most, `a failed Claude trial (${reply}) bought another machine`)
   }
   await scenario("claude-back")

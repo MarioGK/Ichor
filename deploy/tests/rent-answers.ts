@@ -6,11 +6,12 @@ import { get, save } from "../../src/store.ts"
 import type { Server } from "../../src/types.ts"
 
 let calls = 0, reply = "", guard: (() => void) | undefined
+let commandError = ""
 const exec: typeof import("../../src/agent37.ts").exec = async (_instance, _script, _env, _input, _ms, recheck) => {
   recheck?.()
   guard = recheck
   calls++
-  return { ok: true, out: reply, err: "" }
+  return { ok: !commandError, out: reply, err: commandError }
 }
 mock.module("../../src/agent37.ts", () => ({ exec }))
 const { ask, ASK, timing } = await import("../../src/rent-answers.ts")
@@ -196,32 +197,88 @@ try {
 } finally { console.warn = origWarn }
 console.log("All-502 outage, partial 502, wake deadline preservation and partial warning dedupe passed.")
 
+const realNow = Date.now
+try {
+  const second = "claudeAgent/claude-opus-5-6", late = capAt + 8 * 86_400_000
+  wished.set("p", new Set([model, second]))
+  save("server", { id: "late", ssh: null, on: true, rented: { instance: "five", made: late, state: "awake", project: "p" } })
+  const rental = () => get("server", "late")!.rented!
+  Date.now = () => late + 55_000
+  console.warn = (...x: unknown[]) => { warnings.push(x.join(" ")) }
+  reply = `@silent ${model} timeout\n@silent ${second} 502\n`
+  await cold.ask("late", late)
+  assert.equal(rental().answers, undefined)
+  assert.equal(rental().modelRetryAt?.[model], Date.now() + timing.outageMs)
+  assert(cold.failing("another-project", model, "other-image", Date.now() + timing.outageMs))
+  const next = Date.now() + timing.outageMs + 1
+  reply = `@answers ${model}\n@answers ${second}\n@silent ${second} 429:1200\n`
+  commandError = "private diagnostic"
+  await cold.ask("late", next)
+  assert.equal(rental().answers?.[model], 0)
+  assert.equal(rental().answers?.[second], 0)
+  assert(cold.coolingDown(second, next + 1_199_999))
+  commandError = ""
+  reply = `@answers ${model}\n@answers ${model}\n@silent ${second} private-diagnostic\n`
+  await cold.ask("late", next + 1_200_001)
+  assert.equal(rental().answers?.[model], 0)
+  assert(!warnings.join("\n").includes("private"))
+  commandError = "It took too long."
+  reply = `@answers ${model}\n`
+  const timed = next + 1_200_001 + timing.againMs + 1
+  await cold.ask("late", timed)
+  assert.equal(rental().modelRetryAt?.[second], timed + timing.outageMs)
+  assert.equal(rental().answers?.[model], 0)
+  console.log("A 55 s timeout/502 kept a full 15 s backoff. Failed, partial and conflicting receipts admitted nobody. Quota kept, diagnostics private.")
+} finally { commandError = ""; Date.now = realNow; console.warn = origWarn }
+
 // Verify the embedded ASK probe script retries once on 502 and on network failure, and caps Retry-After.
-const script = ASK.match(/bun -e '\n([\s\S]+?)' "\$tool" "\$m"/)![1]!
+const { probeModel } = await import("../../src/rent-probe.ts")
+assert(ASK.includes(probeModel.toString()))
 let fetchCalls = 0, mode: "502-then-ok" | "net-then-ok" | "cap-429" = "502-then-ok"
 const okBody = { output: [{ type: "function_call", name: "sum", arguments: '{"a":73,"b":29}' }] }
 const runProbe = async (m: typeof mode) => {
   fetchCalls = 0; mode = m
-  let out = ""
-  const fn = new Function("process", "fetch", "AbortSignal", "require", "console", "setTimeout", script)
-  await new Promise<void>(resolve => {
-    fn(
-      { argv: ["bun", "codex", "gpt-6.3-astra"], env: { ANTHROPIC_BASE_URL: "http://relay.invalid", ICHOR_MODEL_KEY: "k", ICHOR_PROBE_RETRY_MS: "0" } },
-      async () => {
-        fetchCalls++
-        if (mode === "502-then-ok") return fetchCalls === 1 ? new Response("", { status: 502 }) : Response.json(okBody)
-        if (mode === "net-then-ok") { if (fetchCalls === 1) throw new TypeError("socket hang up"); return Response.json(okBody) }
-        return new Response("", { status: 429, headers: { "retry-after": "99999999" } })
-      },
-      { timeout: () => undefined },
-      () => ({}),
-      { log: (v: unknown) => { out = String(v); resolve() } },
-      (cb: () => void) => { cb(); return 0 },
-    )
-  })
+  const out = await probeModel("codex", "gpt-6.3-astra",
+    { ANTHROPIC_BASE_URL: "http://relay.invalid", ICHOR_MODEL_KEY: "k", ICHOR_PROBE_RETRY_MS: "0" },
+    (async () => {
+      fetchCalls++
+      if (mode === "502-then-ok") return fetchCalls === 1 ? new Response("", { status: 502 }) : Response.json(okBody)
+      if (mode === "net-then-ok") { if (fetchCalls === 1) throw new TypeError("socket hang up"); return Response.json(okBody) }
+      return new Response("", { status: 429, headers: { "retry-after": "99999999" } })
+    }))
   return { out, fetchCalls }
 }
 assert.deepEqual(await runProbe("502-then-ok"), { out: "ok", fetchCalls: 2 })
 assert.deepEqual(await runProbe("net-then-ok"), { out: "ok", fetchCalls: 2 })
 assert.deepEqual(await runProbe("cap-429"), { out: `429:${7 * 86_400}`, fetchCalls: 1 })
 console.log("Embedded ASK probe retried once on 502 and network error and capped Retry-After at 7 days.")
+let elapsed = 0
+const timeout = AbortSignal.timeout, limits: number[] = []
+try {
+  AbortSignal.timeout = ms => { limits.push(ms); return timeout(ms) }
+  const status = await probeModel("codex", "m", { ICHOR_PROBE_RETRY_MS: "0" },
+    (async () => { elapsed += 45_000; throw new Error("no response") }), () => elapsed)
+  assert.equal(status, "timeout")
+  assert.deepEqual(limits, [45_000, 10_000])
+} finally { AbortSignal.timeout = timeout }
+console.log("A 45 s first attempt left at most 10 s for the second request inside the 60 s exec.")
+
+const fullAt = capAt + 16 * 86_400_000
+wished.set("busy", new Set([model]))
+for (const id of ["first", "spare"]) save("server", { id, ssh: null, on: true, rented: { instance: id, made: fullAt, state: "awake", project: "busy" } })
+const blocks = (project: string, at: number) => cold.failing(project, model, "ichor-tools@2", at)
+reply = `@silent ${model} relay-full\n`
+await cold.ask("first", fullAt)
+assert.equal(blocks("busy", fullAt + 1), false)
+await cold.ask("first", fullAt + timing.outageMs + 1)
+assert.equal(blocks("busy", fullAt + timing.outageMs + 2), false)
+await cold.ask("spare", fullAt + timing.outageMs + 2)
+assert.equal(blocks("busy", fullAt + timing.outageMs + 3), true)
+assert.equal(blocks("elsewhere", fullAt + timing.outageMs + 3), false)
+assert.equal(cold.coolingDown(model, fullAt + timing.outageMs + 3), false)
+reply = `@answers ${model}\n`
+const free = fullAt + timing.outageMs * 2 + 3
+await cold.ask("first", free)
+assert.equal(get("server", "first")!.rented!.answers?.[model], free)
+assert.equal(blocks("busy", free), false)
+console.log("One full relay allowed a spare. Two distinct full relays stopped extra orders in that workspace, an answer cleared the hold.")

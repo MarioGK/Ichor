@@ -120,6 +120,30 @@ try {
       assert.ok(!read(w.file(f)).includes(latest), `Credential reached ${f}`)
     }
   }
+  {
+    const w = samples[1]!.w, key = read(w.file("expected")), config = w.file(".gitconfig")
+    const written = () => statSync(config, { bigint: true }).ctimeNs
+    const unchanged = written()
+    assert.equal(w.run(key).code, 0)
+    assert.equal(written(), unchanged, "A warm start rewrote a correct Git configuration.")
+    const known = read(config)
+    writeFileSync(config, known.replace("https://github.com/", "https://wrong.invalid/") + "\n[credential]\n\thelper = stale\n")
+    assert.equal(w.run(key).code, 0)
+    assert(!read(config).includes("stale") && !read(config).includes("wrong.invalid"))
+    assert(read(config).includes("https://github.com/"))
+    const before = [".ichor/env", ".git-credentials", ".ichor/models.json", ".codex/config.toml"]
+    const previous = before.map(p => read(w.file(p)))
+    const target = w.file(".config/opencode/opencode.json")
+    renameSync(target, target + ".kept")
+    mkdirSync(target)
+    assert.equal(w.run(token()).code, 3, "A directory in place of a file was accepted.")
+    assert(!existsSync(w.file("up")), "T3 was still serving with an unpublished credential.")
+    before.forEach((p, i) => assert.ok(read(w.file(p)) === previous[i], "Failed publication changed " + p))
+    rmSync(target, { recursive: true })
+    renameSync(target + ".kept", target)
+    assert.equal(w.run(token()).code, 0)
+    console.log("Warm Git config left untouched, drift repaired. Invalid publication preserved the prior credentials and settings.")
+  }
   const old = worker("old", ""), key = token()
   assert.equal(old.run(key).out, "legacy checked")
   assert.equal(old.run(key).out, "legacy cached")

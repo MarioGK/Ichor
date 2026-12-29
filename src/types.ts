@@ -1277,7 +1277,15 @@ export type WorkspaceRent = {
 /** One tool of a rented machine: its version, and why it does not work when it does not. */
 export type Tool = { name: string; version?: string; why?: string }
 /** The image that rented machines of one account start from. `use` is the last one that passed its test. */
-export type RentImage = { use?: string; mark?: string; at?: number; tested?: number; tools?: Tool[]; tried?: number; /** Of the files in deploy/rent that it was last tried with. */ recipe?: string; building?: { id: string; mark: string; at: number }; bad?: { at: number; mark: string; why: string } }
+export type RentImage = {
+  use?: string; mark?: string; at?: number; tested?: number; tools?: Tool[]; tried?: number
+  /** A required client reported a provider cooldown. This also delays the daily image trial. */
+  trialAfter?: number
+  /** Of the files in deploy/rent that it was last tried with. */
+  recipe?: string
+  building?: { id: string; mark: string; at: number }
+  bad?: { at: number; mark: string; why: string; /** One further trial of this exact revision after a provider interruption. */ retry?: { use: string; after: number } }
+}
 
 export type Settings = {
   id: "main"

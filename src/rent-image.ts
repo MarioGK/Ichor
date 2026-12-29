@@ -7,6 +7,8 @@
 import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import * as a37 from "./agent37.ts"
+import { coolingDown } from "./rent-answers.ts"
+import { checkImageAgents } from "./rent-image-probe.ts"
 import { worker } from "./server-role.ts"
 import { run } from "./servers.ts"
 import { all, get, save } from "./store.ts"
@@ -45,8 +47,12 @@ export const recipe = (now: Record<string, string>, from = text("Dockerfile")) =
 }))
 
 /** On an own server: which versions it has, and all lists of packages in one archive. The recipe comes in with the second run. */
-const VERSIONS = `v() { timeout 15 "$1" --version 2>/dev/null </dev/null | grep -oE '[0-9]+(\\.[0-9]+)+[-.0-9a-z]*' | head -1; }
-for x in T3:t3 CLAUDE:claude CODEX:codex OPENCODE:opencode GH:gh BUN:bun; do n=$(v "\${x#*:}"); [ -z "$n" ] || echo "@v \${x%%:*} $n"; done`
+const VERSIONS = `v() {
+  local out
+  out=$(timeout -k 2 15 "\${1#*:}" --version 2>/dev/null </dev/null) || return 0
+  [[ "$out" =~ [0-9]+(\\.[0-9]+)+[-.0-9a-z]* ]] && printf '@v %s %s\\n' "\${1%%:*}" "\${BASH_REMATCH[0]}"
+}
+for x in T3:t3 CLAUDE:claude CODEX:codex OPENCODE:opencode GH:gh BUN:bun; do v "$x" & done; wait`
 const PACK = `set -e
 w=$(mktemp -d); trap 'rm -rf "$w"' EXIT; mkdir "$w/raw" "$w/out" "$w/out/seed"; cat > "$w/in"
 sed '/^@seed.sh$/,$d' "$w/in" > "$w/out/Dockerfile"; sed '1,/^@seed.sh$/d' "$w/in" > "$w/seed.sh"
@@ -74,8 +80,10 @@ export const template = (k: a37.KeyId) => imageOf(k).use ?? PLAIN
 export const readTools = (out: string): Tool[] => out.split("\n").map(l => l.split("\t")).filter(c => c.length === 3 && c[0] && c[2]).map(([name, version, how]) => ({ name: name!, ...(version && { version }), ...(how !== "ok" && { why: how!.slice(0, 160) }) }))
 /** Each kind of agent does a small task for real, through the relay. OpenCode Go uses the Flash route. */
 const AGENTS = `
-. ~/.ichor/env
-bun - <<'JS'
+set +x
+umask 077
+. ~/.ichor/env || { printf 'CLIProxy\\t\\tCannot read the agent relay settings\\n'; exit 0; }
+if ! bun - <<'JS'
 const fs = require("fs"), home = process.env.HOME
 try {
   const proxy = require(home + "/.config/opencode/opencode.json").provider.cliproxy
@@ -90,18 +98,24 @@ try {
     proxy.options.apiKey === "{env:ICHOR_MODEL_KEY}" && codex.includes("base_url = " + JSON.stringify(base)) &&
     codex.includes('env_key = "ICHOR_MODEL_KEY"')
   console.log("CLIProxy\\t" + ids.length + " models\\t" + (ok ? "ok" : "Agent relay settings incomplete"))
-} catch { console.log("CLIProxy\\t\\tCannot read the agent relay settings") }
+  if (!ok) process.exitCode = 1
+} catch { console.log("CLIProxy\\t\\tCannot read the agent relay settings"); process.exitCode = 1 }
 JS
-w=$(mktemp -d) || exit 1; cd "$w" || exit 1
-ask="Write a file named answer.txt that holds the sum of 17 and 20, only the number. Then say done."
-a() { local name=$1 s=$(date +%s); shift; mkdir "$w/$name"; cd "$w/$name"; git init -q .; timeout -k 3 90 "$@" >/dev/null 2>&1 </dev/null
-  local status=$?
-  if [ "$status" = 0 ] && [ -f answer.txt ] && [ "$(cat answer.txt)" = 37 ]; then printf 'Agent: %s\\t%s s\\tok\\n' "$name" "$(( $(date +%s) - s ))"; else printf 'Agent: %s\\t\\tNo verified answer (exit %s)\\n' "$name" "$status"; fi; }
-( a "Claude Code" claude -p "$ask" --model claude-haiku-5-5 --permission-mode acceptEdits ) >1 & ( a Codex codex exec --skip-git-repo-check -m gpt-6.3-astra -c model_reasoning_effort=medium -s workspace-write "$ask" ) >4 & ( a "Flash (OpenCode Go)" opencode run -m cliproxy/opencode-go/deepseek-v4.1-flash "$ask" ) >2 & wait
-cat 1 4 2; rm -rf "$w"`
-export const testScript = () => `(\nunset ICHOR_MODEL_KEY ANTHROPIC_AUTH_TOKEN\n${text("test.sh")}\n)\n${AGENTS}`
+then exit 0; fi
+bun --no-install --no-env-file --config=/dev/null - <<'JS'
+await (${checkImageAgents})()
+JS`
+export const testScript = () => `tools=$(
+unset ICHOR_MODEL_KEY ANTHROPIC_AUTH_TOKEN
+${text("test.sh")}
+) || exit 1
+printf '%s\\n' "$tools"
+# A failing tool cannot pass. Save three model calls until the next healthy image.
+while IFS= read -r row; do [[ "$row" = *$'\\tok' ]] || exit 0; done <<< "$tools"
+${AGENTS}`
 /** Since 26 December 2026 nearly all work is done by Codex, so an image without it is of no use. */
 const MUST = "Agent: Codex"
+const probeDue = (x: RentImage, now: number) => now >= (x.trialAfter ?? 0) && !coolingDown("codex/gpt-6.3-astra", now)
 const required = ["T3 Code", "Claude Code", "OpenCode", "Codex", "Git", "Node", "Bun", "Browser (Chromium)", "Browser (WebKit)", "Picture of a page", "Font", "CLIProxy", MUST]
 /** What must work before an image is used. Another model that is away for a while does not make the image bad. */
 export const passes = (t: Tool[]) => new Set(t.map(x => x.name)).size > 30 && t.every(x => !x.why || (x.name.startsWith("Agent: ") && x.name !== MUST)) && required.every(name => t.some(x => x.name === name))
@@ -109,21 +123,58 @@ export const passes = (t: Tool[]) => new Set(t.map(x => x.name)).size > 30 && t.
 /** Something that is no agent failed or is missing. */
 const broken = (t: Tool[]) => t.length > 0 && (t.some(x => x.why && !x.name.startsWith("Agent: ")) || required.some(name => name !== MUST && !t.some(x => x.name === name)))
 
+/** These messages come from setupFailure after the machine was ordered. Billing or ownership refusals still throw. */
+function setupError(error: unknown): Tool[] {
+  const msg = error instanceof Error ? error.message : ""
+  const relay = /^The machine could not reach the model relay \(HTTP (\d{3})\)\.$/.exec(msg)
+  if (relay) return [{ name: "Image setup", why: "Model relay HTTP " + relay[1] }]
+  if (msg === "It took too long.") return [{ name: "Image setup", why: "timeout" }]
+  if (/^(?:The rental tool versions could not be verified|CLIProxy returned an empty or invalid model list|T3 settings are invalid|T3 Code did not start|T3 Code did not stop|T3 Code could not open the home project|The rented machine could not finish setup)\.$/.test(msg))
+    return [{ name: "Image setup", why: msg }]
+  throw error
+}
+const setupFailed = (tools: Tool[]) => tools.length === 1 && tools[0]?.name === "Image setup"
+const setupInterrupted = (tools: Tool[]) => setupFailed(tools) &&
+  /^(?:timeout|Model relay HTTP (?:000|408|429|500|502|503|504))$/.test(tools[0]?.why ?? "")
+
+/** The same mandatory model runs in the daily trial and in a new image trial. */
+function trialAfter(tools: Tool[], now: number) {
+  if (setupFailed(tools)) return Math.max(now, Date.now()) + (setupInterrupted(tools) ? timing.againMs : timing.dayMs)
+  const status = /^No verified answer \(HTTP 429(?:, retry in (\d+) s)?\)$/.exec(tools.find(t => t.name === MUST)?.why ?? "")
+  if (status) return Math.max(now, Date.now()) + Math.max(timing.againMs, Math.min(Number(status[1] ?? 0), 7 * 86_400) * 1_000)
+}
+
+/** A failed file task is final. An interrupted provider or a cut-off trial proves nothing about installed tools. */
+function rejected(use: string, mark: string, now: number, tools: Tool[], allowRetry = true): NonNullable<RentImage["bad"]> {
+  const why = `Its test failed: ${tools.filter(t => t.why).map(t => `${t.name} ${t.why}`).join(", ").slice(0, 300) || "it said nothing"}`
+  const reason = tools.find(t => t.name === MUST)?.why ?? ""
+  const interrupted = !tools.length || setupInterrupted(tools) || (!broken(tools) && /\((?:timeout|HTTP (?:429|502|503|504)(?:, retry in \d+ s)?)\)$/.test(reason))
+  const after = trialAfter(tools, now) ?? Math.max(now, Date.now()) + timing.againMs
+  return { at: now, mark, why, ...(allowRetry && interrupted && { retry: { use, after } }) }
+}
+
 let working = false
 const looked = new Map<string, number>(), lastError = new Map<string, string>()
 const isMemoryLimit = (msg: string) => /GB of memory awake at once|GB are awake already/i.test(msg)
 /** Everything that decides whether the image and its test are still the ones we tried. */
-const recipeMark = () => createHash("sha256").update(text("Dockerfile")).update("\0").update(text("seed.sh")).update("\0").update(text("bootstrap.sh")).update("\0").update(testScript()).digest("hex").slice(0, 24)
+let stamp: { at: number; mark: string } | undefined
+function recipeMark(now: number) {
+  if (stamp && now >= stamp.at && now - stamp.at < timing.pollMs) return stamp.mark
+  const mark = createHash("sha256").update(text("Dockerfile")).update("\0").update(text("seed.sh")).update("\0").update(text("bootstrap.sh")).update("\0").update(testScript()).digest("hex").slice(0, 24)
+  stamp = { at: now, mark }
+  return mark
+}
 /** One look, for each account. `trial` starts a machine from this image, tests it and gives it back. */
 export function imageTick(now: number, keys: a37.KeyId[], trial: (k: a37.KeyId, template: string) => Promise<Tool[]>) {
-  if (working) return
-  const mine = recipeMark()
+  if (working || !keys.length) return
+  const mine = recipeMark(now)
   for (const k of keys) {
     const x = imageOf(k), wait = x.building ? timing.pollMs : x.use ? (x.recipe !== mine ? timing.recipeMs : timing.lookMs) : 60_000
-    if (now - (looked.get(id(k)) ?? 0) < wait) continue
+    const due = !x.building && x.recipe === mine && x.bad?.retry && now >= x.bad.retry.after && probeDue(x, now)
+    if (!due && now - (looked.get(id(k)) ?? 0) < wait) continue
     looked.set(id(k), now)
     working = true
-    void one(k, x, now, trial, mine).then(() => {
+    void one(k, x, now, (key, use) => trial(key, use).catch(setupError), mine).then(() => {
       lastError.delete(id(k))
     }).catch(e => {
       const msg = e instanceof Error ? e.message : String(e)
@@ -137,14 +188,17 @@ export function imageTick(now: number, keys: a37.KeyId[], trial: (k: a37.KeyId, 
   }
 }
 async function one(k: a37.KeyId, x: RentImage, now: number, trial: (k: a37.KeyId, template: string) => Promise<Tool[]>, mine: string) {
-  const why = (tools: Tool[]) => `Its test failed: ${tools.filter(t => t.why).map(t => `${t.name} ${t.why}`).join(", ").slice(0, 300) || "it said nothing"}`
+  const current = () => Bun.deepEquals(imageOf(k), x)
+  const record = (tools: Tool[], change: Partial<RentImage>) => keep(k, { ...change, trialAfter: trialAfter(tools, now) })
   if (x.building) {
+    if (!probeDue(x, now)) return
     const { mark, id: build, at } = x.building
     const stop = (why: string) => keep(k, { building: undefined, bad: { at: now, mark, why } })
     const b = await a37.buildState(k, build).catch(e => {
-      if (now - at > timing.longMs) stop("The image build could not be confirmed in time.")
+      if (current() && now - at > timing.longMs) stop("The image build could not be confirmed in time.")
       throw e
     })
+    if (!current()) return
     if (b?.id === build && b.status === "failed") return stop("Agent 37 could not build the image.")
     // In particular, a succeeded response without a usable revision must not keep this account polling forever.
     if (b?.id !== build || b.status !== "succeeded" || b.template?.name !== NAME ||
@@ -155,18 +209,45 @@ async function one(k: a37.KeyId, x: RentImage, now: number, trial: (k: a37.KeyId
     const use = `${b.template.name}@${b.template.revision}`
     let tools: Tool[]
     // A machine that did not come at all says nothing about the image. It is tried again at the next look.
-    try { tools = await trial(k, use) } catch (e) { if (now - x.building.at > 6 * timing.longMs) keep(k, { building: undefined, bad: { at: now, mark, why: `It could not be tested: ${e instanceof Error ? e.message : e}` } }); throw e }
-    if (!passes(tools)) return keep(k, { building: undefined, bad: { at: now, mark, why: why(tools) } })
-    return keep(k, { use, mark, at: now, tested: now, tools, building: undefined, bad: undefined })
+    try { tools = await trial(k, use) } catch (e) {
+      if (current() && now - at > 6 * timing.longMs) stop("It could not be tested in time.")
+      throw e
+    }
+    if (!current()) return
+    if (!passes(tools)) return record(tools, { building: undefined, bad: rejected(use, mark, now, tools) })
+    return record(tools, { use, mark, at: now, tested: now, tools, building: undefined, bad: undefined })
+  }
+  if (x.bad?.retry && x.recipe === mine) {
+    const { use, after } = x.bad.retry
+    const revision = use.slice(NAME.length + 1)
+    if (!use.startsWith(NAME + "@") || !/^[1-9]\d*$/.test(revision) || !Number.isSafeInteger(Number(revision))) {
+      return keep(k, { bad: { at: x.bad.at, mark: x.bad.mark, why: x.bad.why } })
+    }
+    if (now >= after && probeDue(x, now)) {
+      // Reserve the single repeat before calling the normal spending, ownership and cleanup path.
+      const { mark, at, why } = x.bad
+      keep(k, { bad: { at, mark, why } })
+      const reserved = imageOf(k)
+      const tools = await trial(k, use)
+      if (!Bun.deepEquals(imageOf(k), reserved)) return
+      if (!passes(tools)) return record(tools, { bad: rejected(use, mark, now, tools, false) })
+      return record(tools, { use, mark, at: now, tested: now, tools, bad: undefined })
+    }
   }
   // Every day the one in use shows that it still works. An agent that did not do its task there is tried again sooner.
   if (x.use && now - (x.tested ?? 0) > (x.tools?.some(t => t.why) ? timing.againMs : timing.dayMs)) {
+    if (!probeDue(x, now)) return
     const tools = await trial(k, x.use)
+    if (!current()) return
+    if (setupFailed(tools)) {
+      console.warn("Agent 37: daily image setup:", tools[0]!.why)
+      return record(tools, {})
+    }
     // A command that was cut off says nothing about the image and replaces no result.
     if (!tools.length) throw new Error("the daily test said nothing.")
     // An agent can fail for its provider. A tool that is broken twice is the image itself.
-    if (x.mark && broken(tools) && broken(x.tools ?? [])) return keep(k, { tested: now, tools, use: undefined, mark: undefined, bad: { at: now, mark: x.mark, why: why(tools) } })
-    return keep(k, { tested: now, tools })
+    if (x.mark && broken(tools) && broken(x.tools ?? [])) return record(tools, { tested: now, tools, use: undefined, mark: undefined, bad: rejected(x.use, x.mark, now, tools) })
+    return record(tools, { tested: now, tools })
   }
   if (x.tried && now - x.tried < (x.recipe !== mine ? timing.recipeMs : x.use ? timing.dayMs : timing.againMs)) return
   const own = all("server").filter(s => s.on && !s.rented && worker(s) && s.load?.online).sort((a, b) => (a.load?.load1 ?? 0) / (a.load?.cores ?? 1) - (b.load?.load1 ?? 0) / (b.load?.cores ?? 1))[0]
@@ -175,16 +256,24 @@ async function one(k: a37.KeyId, x: RentImage, now: number, trial: (k: a37.KeyId
   const v = await run(own, VERSIONS, {}, "", 90_000), have = Object.fromEntries([...v.out.matchAll(/^@v (\w+) ([\w.-]+)$/gm)].map(m => [m[1]!, m[2]!]))
   const ids = all("project").filter(p => !p.archived && /^[\w./-]+$/.test(p.branch)).map(p => `${p.id}:${p.branch}`).sort().join(" ")
   const r = await run(own, PACK, { IDS: ids }, `${recipe(have)}\n@seed.sh\n${text("seed.sh")}`, 120_000), mark = /^@mark (\w+)$/m.exec(r.out)?.[1], tgz = /^@tgz (\S+)$/m.exec(r.out)?.[1]
+  if (!current()) return
   if (!r.ok || !mark || !tgz) throw new Error(`its parts could not be brought together on ${own.id}. ${r.err}`)
-  if (mark === x.mark || mark === x.bad?.mark) {
+  // Older failures kept no revision. A corrected bootstrap or agent test can make that build usable.
+  const retest = x.recipe !== mine && x.bad?.why.includes("Agent: Codex No verified answer")
+  if (mark === x.mark || (mark === x.bad?.mark && !retest)) {
     // A changed test must run on the image already in use before it stays trusted.
     if (mark === x.mark && x.use && x.recipe !== mine) {
+      if (!probeDue(x, now)) return
       const tools = await trial(k, x.use)
-      if (!passes(tools)) return keep(k, { tried: now, recipe: mine, use: undefined, mark: undefined, bad: { at: now, mark, why: why(tools) } })
-      return keep(k, { tried: now, recipe: mine, tested: now, tools, ...(x.bad?.mark === mark ? { bad: undefined } : {}) })
+      if (!current()) return
+      if (!passes(tools)) return record(tools, { tried: now, recipe: mine, use: undefined, mark: undefined, bad: rejected(x.use, mark, now, tools) })
+      const bad = x.bad && x.bad.mark !== mark ? { at: x.bad.at, mark: x.bad.mark, why: x.bad.why } : undefined
+      return record(tools, { tried: now, recipe: mine, tested: now, tools, bad })
     }
-    return x.recipe === mine ? undefined : keep(k, { recipe: mine })
+    return x.recipe === mine ? undefined : keep(k, { recipe: mine, bad: x.bad && { at: x.bad.at, mark: x.bad.mark, why: x.bad.why } })
   }
-  keep(k, { tried: now, recipe: mine })
-  keep(k, { building: { id: await a37.build(k, NAME, Buffer.from(tgz, "base64"), `Tools for rented machines, made by Ichor. ${createHash("sha256").update(mark).digest("hex").slice(0, 8)}`), mark, at: now } })
+  keep(k, { tried: now, recipe: mine, ...(x.recipe !== mine && x.bad?.retry && { bad: { at: x.bad.at, mark: x.bad.mark, why: x.bad.why } }) })
+  const requested = imageOf(k)
+  const build = await a37.build(k, NAME, Buffer.from(tgz, "base64"), `Tools for rented machines, made by Ichor. ${createHash("sha256").update(mark).digest("hex").slice(0, 8)}`)
+  if (Bun.deepEquals(imageOf(k), requested)) keep(k, { building: { id: build, mark, at: now }, bad: undefined })
 }

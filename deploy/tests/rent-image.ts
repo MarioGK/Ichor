@@ -122,6 +122,101 @@ try {
   const { onRented, rentedCan } = await import("../../src/rent-models.ts")
   need(rentedCan("codex/gpt-6.3-astra:medium") && rentedCan("claudeAgent/claude-opus-5-6:high") && !rentedCan("antigravity/another"), "A rented machine is not offered what it can do.")
   need(onRented("antigravity/gemini-4-neon:max") === "opencode/cliproxy/gemini-4-neon-xhigh" && onRented("antigravity/gemini-4-neon") === "opencode/cliproxy/gemini-4-neon", "Neon has another name there.")
+  // A provider outage must not permanently disqualify a revision, or keep ordering new trials.
+  {
+    const saved = get("settings", "main")!.rent_images, active = now(), candidate = `ichor-tools@${revision}`
+    const set = (shared: typeof active) => save("settings", { ...get("settings", "main")!, rent_images: { shared } })
+    const start = async (reason: string) => {
+      const building = { id: "tb_relay", mark: "new-tools", at: clock }
+      set({ ...active, tried: clock, tested: clock, building, bad: undefined })
+      answer = good.map(t => t.name === "Agent: Codex" ? { ...t, why: `No verified answer (${reason})` } : t) as typeof good
+      await step(image.timing.pollMs, () => now().bad && !now().building, "No result for " + reason)
+      need(image.template(undefined) === active.use, reason + " replaced a verified image")
+    }
+    await start("HTTP 429, retry in 66833 s")
+    need(now().bad?.retry?.use === candidate && now().bad?.retry?.after === clock + 66_833_000, "Lost the revision or the provider cooldown.")
+    set({ ...now(), tested: clock - image.timing.dayMs - 1 })
+    const before = tried.length
+    await step(66_832_999, () => true, "")
+    need(tried.length === before, "A daily check ordered a paid trial during a candidate cooldown.")
+    answer = good
+    await step(1, () => now().use === candidate, "The exact image was not tried after cooldown")
+    need(tried.length === before + 1 && tried.at(-1) === candidate && !now().bad, "Wrong image or repeat after success.")
+    answer = good.map(t => t.name === "Agent: Codex" ? { ...t, why: "No verified answer (HTTP 429, retry in 66833 s)" } : t) as typeof good
+    await step(image.timing.dayMs + 1, () => tried.length > before + 1, "Missing daily trial")
+    await step(image.timing.againMs + 1, () => true, "")
+    need(tried.length === before + 2, "An earlier daily check ignored Retry-After.")
+    console.log("Candidate and daily image checks both honored the 66833 s provider delay.")
+    for (const message of ["The machine could not reach the model relay (HTTP 429).", "The machine could not reach the model relay (HTTP 502).", "It took too long."]) {
+      const building = { id: "tb_setup", mark: "setup", at: clock }
+      set({ ...active, tried: clock, tested: clock, building, bad: undefined })
+      let attempts = 0
+      const unavailable = async () => { attempts++; throw new Error(message) }
+      clock += image.timing.pollMs
+      image.imageTick(clock, [undefined], unavailable)
+      for (const end = Date.now() + 2_000; !attempts && Date.now() < end;) await Bun.sleep(10)
+      await Bun.sleep(10)
+      clock += image.timing.restMs + image.timing.pollMs
+      image.imageTick(clock, [undefined], unavailable)
+      await Bun.sleep(50)
+      need(attempts === 1 && now().bad?.retry?.use === candidate && !now().building, "Setup failure scheduled a fresh rental in two minutes.")
+      clock += image.timing.againMs
+      image.imageTick(clock, [undefined], unavailable)
+      await Bun.sleep(50)
+      need(attempts === 2 && !now().bad?.retry && now().use === active.use, "Repeated setup failure restarted the trial loop.")
+    }
+    console.log("Catalog 429, 502 and setup timeout each allowed one delayed retry and preserved the verified image.")
+    set({ ...active, tested: clock - image.timing.dayMs - 1, tried: clock, bad: undefined })
+    let rejected = 0
+    const auth = async () => { rejected++; throw new Error("The machine could not reach the model relay (HTTP 403).") }
+    for (const ms of [image.timing.lookMs, image.timing.againMs + 1]) {
+      clock += ms
+      image.imageTick(clock, [undefined], auth)
+      await Bun.sleep(30)
+    }
+    need(rejected === 1 && now().use === active.use && Bun.deepEquals(now().tools, active.tools), "Setup refusal replaced the last tool results or started another paid attempt.")
+    console.log("Daily setup 403 preserved prior results and prevented another trial after three hours.")
+    for (const reason of ["timeout", "HTTP 502"]) {
+      await start(reason)
+      const count = tried.length
+      await step(image.timing.againMs, () => !now().bad?.retry, "The one repeat was not consumed")
+      await step(image.timing.againMs, () => true, "")
+      need(now().use === active.use && now().bad && tried.length === count + 1, reason + " ordered more than one repeat or displaced the last good image.")
+    }
+    for (const reason of ["wrong answer.txt", "exit 1", "HTTP 403"]) {
+      await start(reason)
+      need(!now().bad?.retry, "Paid retry scheduled despite " + reason)
+    }
+    await start("HTTP 503")
+    const ready = now()
+    const foreign = { ...ready, bad: { ...ready.bad!, retry: { use: "foreign@10", after: clock } } }
+    set(foreign)
+    const count = tried.length
+    await step(image.timing.pollMs, () => !now().bad?.retry, "Foreign revision was retained for a trial")
+    need(tried.length === count, "Foreign revision was tried.")
+    set(ready)
+    const { privateTable } = await import("../../src/private-store.ts")
+    const blocked = privateTable<{ until: number }>("rental_model_cooldowns")
+    blocked.set("codex/gpt-6.3-astra", { until: clock + 6 * image.timing.againMs })
+    await step(image.timing.againMs, () => true, "")
+    need(tried.length === count && now().bad?.retry, "A known shared cooldown failed to block the trial.")
+    blocked.del("codex/gpt-6.3-astra")
+    // Another controller replaces the selected image before the answer arrives.
+    image.imageTick(clock + 1, [undefined], async () => { set({ ...active, use: "ichor-tools@999" }); return good })
+    await Bun.sleep(50)
+    need(now().use === "ichor-tools@999", "A stale retry replaced a newer decision.")
+    const mark = active.bad!.mark
+    writeFileSync(join(home, "bin/codex"), "#!/bin/sh\necho codex-cli 9.9.0")
+    set({ ...active, tried: clock - image.timing.recipeMs, tested: clock, recipe: "older-test", bad: {
+      at: clock - image.timing.againMs, mark, why: "Its test failed: Agent: Claude Code No verified answer (exit 124), Agent: Codex No verified answer (exit 1)",
+    } })
+    const builds = revision
+    await step(image.timing.recipeMs + 1, () => now().building, "A fixed test was blocked by an old failure on the same package list")
+    need(revision === builds + 1 && now().building?.mark === mark, "Changed test did not rebuild the same old candidate.")
+    answer = good
+    save("settings", { ...get("settings", "main")!, rent_images: saved })
+    console.log("Image trial retried the exact revision once, honored 66833 s and shared cooldowns, rejected stale or foreign results and revisited a legacy blockage.")
+  }
   // Repeated identical memory-limit errors log once per state change and back off 15 minutes instead of 2 minutes.
   const logged: string[] = []
   console.error = (...x: unknown[]) => { logged.push(x.join(" ")) }
