@@ -181,7 +181,6 @@ export type RunTold = {
   /** Marks of the fixed prompt and of the ability lines that stand in this thread. When they change, the new ones are sent once. */
   rules?: string
   priorityRule?: string
-  adminRule?: string
   lines?: string
   abilities: AbilityKey[]
   quests: Record<string, string>

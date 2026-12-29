@@ -103,7 +103,8 @@ checkLinks(evidencePage, evidence, [
   "product/conversation.md#manage-a-setting-in-god-chat", "product/access.md#who-can-change-a-control",
   "product/recovery.md#option-c", "product/recovery.md#verify-an-administrative-change",
   "../deploy/god-admin-cases.ts", "../deploy/god-admin-browser-cases.ts", "../deploy/god-admin-journey.ts",
-  "../deploy/tests/god-admin-case-coverage.ts", "../deploy/tests/god-admin-journey.ts", "../deploy/tests/admin-policy-journey.ts",
+  "../deploy/tests/god-admin-case-coverage.ts", "../deploy/tests/god-admin-all.ts",
+  "../deploy/tests/god-admin-journey.ts", "../deploy/tests/admin-policy-journey.ts",
 ])
 const reports = evidence.split("### Owner reports\n")[1]?.split("\n### ")[0] ?? ""
 assert.match(reports, /de60fcbc4.*6\/12/)
@@ -113,8 +114,9 @@ assert.match(evidence, /### Measured results\n\n.*SHA.*exit code.*actual output.
 assert.match(evidence, /git checkout --detach de60fcbc4.*git checkout --detach c8ef1385d/)
 assert.match(evidence, /Copy only.*Leave historical application code intact/)
 assert.ok(evidence.includes("`bun deploy/god-admin-journey.ts --owner-only --width=360`"))
+assert.ok(evidence.split("\n").includes("bun deploy/god-admin-journey.ts"))
 for (const name of ["ichor-mcp-catalog", "god-admin-discovery", "admin-writers", "admin-device",
-  "capability-audit", "god-admin-intent", "god-admin-journey", "god-admin-case-coverage",
+  "capability-audit", "god-admin-intent", "god-admin-journey", "god-admin-all", "god-admin-case-coverage",
   "admin-policy-journey", "god-admin-handbook", "product-docs"]) {
   assert.ok(evidence.split("\n").includes(`bun deploy/tests/${name}.ts`), `Missing separate command for ${name}`)
 }

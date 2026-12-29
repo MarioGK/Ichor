@@ -40,10 +40,11 @@ bun deploy/tests/god-admin-intent.ts
 bun deploy/tests/god-admin-journey.ts
 ```
 
-Run the [case coverage check](../deploy/tests/god-admin-case-coverage.ts) against the inventory. Repeat the complete [signed-in journey](../deploy/tests/god-admin-journey.ts) and Chrome journey twice in fresh isolation. Check each actual effect against the independent expectations, private reread and receipt, confirmation when required and Undo where offered. Include reconnect, concurrent edits, rejection across scopes, protected human handoffs, mixed wishes, schedules and to-dos. Check both quiet times together on the originating connection. Run the [policy journey](../deploy/tests/admin-policy-journey.ts) for Party and fallback without live grants.
+Run the [case coverage check](../deploy/tests/god-admin-case-coverage.ts) against the inventory. Run the [multi-turn journey](../deploy/tests/god-admin-journey.ts) twice in fresh isolation, separately from Chrome. Check that repeated questions retain discovery hints and that the quota fallback search completes after Undo. Run the [full writer inventory](../deploy/tests/god-admin-all.ts) and Chrome journey twice in fresh isolation. Check each actual effect against the independent expectations, private reread and receipt, confirmation when required and Undo where offered. Include reconnect, concurrent edits, rejection across scopes, protected human handoffs, mixed wishes, schedules and to-dos. Check both quiet times together on the originating connection. Run the [policy journey](../deploy/tests/admin-policy-journey.ts) for Party and fallback without live grants.
 
 ```sh
 bun deploy/tests/god-admin-case-coverage.ts
+bun deploy/tests/god-admin-all.ts
 bun deploy/god-admin-journey.ts
 bun deploy/tests/admin-policy-journey.ts
 bun deploy/tests/god-admin-handbook.ts

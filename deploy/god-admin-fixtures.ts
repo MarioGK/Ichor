@@ -43,7 +43,10 @@ export async function journeyFixture(row: JourneyCase) {
   for (const id of ["beta-gods", "delta", "worker"])
     save("server", { id, only: id === "beta-gods" ? "gods" : undefined, on: true, ssh: null, load,
       ...(id === "worker" && { quietThreads: { on: false, days: 7 } }) })
-  await Bun.write(home + "/models.json", JSON.stringify({ v: 1, servers: ["beta-gods", "delta"].map(id => ({
+  // Only must retain a listed worker. Losing the model routes would introduce
+  // additional dispatch effects that the single-setting preview must refuse.
+  const listed = ["beta-gods", id === "setting.god.servers.rule" ? "worker" : "delta"]
+  await Bun.write(home + "/models.json", JSON.stringify({ v: 1, servers: listed.map(id => ({
     id, at, goodAt: at, ok: true, more: 0,
     providers: [astra, opus].map(key => {
       const driver = key.split("/")[0]!
