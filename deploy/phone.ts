@@ -1368,10 +1368,10 @@ export class WebKitBrowser {
         // WPE can acknowledge a height-only change while retaining the old
         // visual viewport. Recompute it at the requested height in a fluid
         // layout, then restore mobile emulation before auditing any controls.
-        // With the folder editor focused, force reflow on both keyboard
+        // With chat or the folder editor focused, force reflow on both keyboard
         // transitions. The 100dvh shell can lag even after innerHeight changes.
         if (previous?.width === width && previous.height !== height &&
-            await evalFn(`document.activeElement?.matches(".folder-editor textarea") ||
+            await evalFn(`document.activeElement?.matches(".gchat textarea, .folder-editor textarea") ||
               (!!document.querySelector(".sr-panel") && Math.round(visualViewport.height) !== ${height})`)) {
           const dimensions = (w: number) => `innerWidth === ${w} && innerHeight === ${height} &&
             Math.round(visualViewport.width) === ${w} && Math.round(visualViewport.height) === ${height}`
@@ -1430,7 +1430,13 @@ export class WebKitBrowser {
               Math.round(visualViewport.width) === ${width} &&
               visual === ${keyboardHeight} &&
               shell && Math.round(shell.height) === visual && Math.round(shell.width) === ${width}
-          })()`, `WebKit ${width}x${height} writing viewport`, 4000)
+          })()`, `WebKit ${width}x${height} writing viewport`, 4000).catch(async error => {
+            const sizes = await evalFn(`[innerWidth, innerHeight, document.documentElement.clientHeight,
+              visualViewport.width, visualViewport.height, document.activeElement?.tagName,
+              document.activeElement?.closest(".app")?.getBoundingClientRect().width,
+              document.activeElement?.closest(".app")?.getBoundingClientRect().height]`)
+            throw new Error(`${error} (layout, client height, visual viewport, focus, shell: ${sizes})`)
+          })
           return
         }
         const ready = (w: number, h: number) => `(() => {
