@@ -24,7 +24,7 @@ export const tryTiming = { lookMs: 4_000, longestMs: 4 * 60_000 }
 export function tryAsk(p: Project, wish: string): string {
   const models = modelGuide(p, wish) ?? allowedFor(p, "party").join(", ")
   return `You are the Leader of a quest in this workspace, and this is only a trial: open no file, use no tool, change nothing.
-Split this made-up wish into 1 to ${MOST_PARTS} parts. Set "role" to "scout" for read-only research or "builder" for edits and test code. "what" has at most ${MOST_WHAT} characters and is in the language of the wish. Give each part a title, a scoped brief including required tool outputs, done_means and exact file paths for edits.
+Split this made-up wish into 1 to ${MOST_PARTS} parts. Set "role" to "scout" for read-only research or "builder" for edits, text-only evidence/docs and test code. Partition genuinely independent small edits, test or fixture writers, text-only evidence updates, and read-only inspections into separate parts with disjoint files and no unnecessary dependencies; avoid artificial splits or conflicting edits to the same file. "what" has at most ${MOST_WHAT} characters and is in the language of the wish. Give each part a title, a scoped brief including required tool outputs, done_means and exact file paths for edits.
 
 Simulate the God's decision for the whole wish. ${SMALL_RULE} A small quest has one part. Ichor selects the model.
 

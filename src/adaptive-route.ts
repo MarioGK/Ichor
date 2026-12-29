@@ -17,7 +17,7 @@ const RECENT = 40
 /** Pretend tries at 90%, so that one bad or lucky turn decides nothing. Two failures in a row can. */
 const PRIOR = 20, EXPECTED = 0.9
 const MIN_TIMED = 5
-const FITS = 12, SAVED = 5, CURRENT = 3
+const FITS = 12, FLASH_ROUTINE = 2, SAVED = 5, CURRENT = 3
 const HOUR = 3_600_000
 
 const keyOf = (model: string) => splitModel(model).key
@@ -30,6 +30,9 @@ export const isStrong = (model: string) => strong.has(familyOf(model) ?? "")
 const light = new Set(["gemini-helium", "deepseek-flash"])
 export type Demand = "demanding" | "routine"
 const suits = (model: string, demand: Demand) => demand === "routine" ? light.has(familyOf(model) ?? "") : isStrong(model)
+const routineFlash = (model: string, demand: Demand) => demand === "routine" && familyOf(model) === "deepseek-flash"
+const hasTimes = (t: Track | undefined): t is Track & { medianMs: number } =>
+  !!t?.medianMs && Number.isFinite(t.medianMs) && t.medianMs > 0 && t.timed >= MIN_TIMED
 
 export function records(outcomes: readonly Outcome[], now: number): Map<string, Track> {
   const recent = new Map<string, Outcome[]>()
@@ -101,7 +104,7 @@ export function parts(model: string, record: Track | undefined, room: number | u
     // Twice as fast is worth eight points of reliability, never more than ten.
     speed: comparable ? clamp(8 * Math.log2(reference.medianMs! / medianMs), -10, 10) : 0,
     quota: room === undefined ? 0 : Math.min(0, (room - 50) / 2),
-    start: suits(model, demand) ? FITS : 0,
+    start: suits(model, demand) ? FITS + (routineFlash(model, demand) ? FLASH_ROUTINE : 0) : 0,
   }
 }
 
@@ -118,12 +121,32 @@ export function chooseModel(x: {
   /** Nothing is left there. It is chosen only when that is so for all of them. */
   empty?: (model: string) => boolean
 }): Choice {
-  const reference = x.records.get(keyOf(x.saved))
-  const measure = (m: string) => parts(m, x.records.get(keyOf(m)), x.room(m), reference, x.demand)
+  const demand = x.demand ?? "demanding"
+  const savedTrack = x.records.get(keyOf(x.saved))
+  const open = x.models.filter(m => !x.empty?.(m))
+  const savedTimed = hasTimes(savedTrack)
+  const peerRef = !savedTimed ? (() => {
+    const seen = new Set<string>()
+    const timed = open.flatMap(m => {
+      const k = keyOf(m)
+      if (k === keyOf(x.saved) || seen.has(k) || !suits(m, demand)) return []
+      const t = x.records.get(k)
+      if (!hasTimes(t)) return []
+      seen.add(k)
+      return [t]
+    })
+    return timed.length >= 2 ? timed.reduce((a, b) => a.medianMs <= b.medianMs ? a : b) : undefined
+  })() : undefined
+  const reference = savedTimed ? savedTrack : peerRef
+  const measure = (m: string) => {
+    const p = parts(m, x.records.get(keyOf(m)), x.room(m), reference, demand)
+    // When saved lacks timed runs, penalize slower suited peers without giving unmeasured saved work a speed penalty.
+    if (!savedTimed && peerRef) p.speed = suits(m, demand) ? Math.min(0, p.speed) : 0
+    return p
+  }
   const base = measure(x.saved)
   const score = (m: string, p: Parts) => total(p) + (keyOf(m) === keyOf(x.saved) ? SAVED : 0)
     + (x.current && keyOf(m) === keyOf(x.current) ? CURRENT : 0)
-  const open = x.models.filter(m => !x.empty?.(m))
   // Another thinking level of the saved model has the same account, so it is no way out.
   const leave = !!x.empty?.(x.saved)
   let best = { model: x.saved, parts: base, score: leave ? -Infinity : score(x.saved, base) }

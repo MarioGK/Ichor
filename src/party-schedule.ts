@@ -62,7 +62,11 @@ export function automaticParty(p: Project, t: Partial<Task>, routine: (model: st
   let saved: string | undefined
   if (light) {
     const n = Math.max(1, t.n ?? 1)
-    const preferFlash = flash && (!helium || ((n - 1) * flash.slots) % (flash.slots + helium.slots) < flash.slots)
+    // Synthesis starts after its dependencies, in a fresh wave. Prefer Flash for
+    // the first independent edits and fill the remaining places with Helium.
+    const join = t.role === "scout" && !t.files?.length && (t.after?.length ?? 0) >= 2
+    const slot = join ? 0 : n - 1
+    const preferFlash = flash && (!helium || slot % (flash.slots + helium.slots) < flash.slots)
     saved = preferFlash ? flash.model : helium?.model
   } else if (small) saved = blocked
     ? candidates.find(c => !deepSeek(c.model))?.model // The saved order goes on, without the empty accounts.
