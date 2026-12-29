@@ -18,7 +18,8 @@ import { all, automationPaused, get, manualOnly, save } from "../store.ts"
 import type { Message, Project, Quest, QuestHelp, QuestHelpCase } from "../types.ts"
 import { wakeReason } from "../wake-block.ts"
 import { resolveWaitDependency } from "../wait-chain.ts"
-import { isCaseStillActive, onQuestStuck } from "./reasons.ts"
+import { logRepeatCause } from "./repeat-cause.ts"
+import { caseReasonKey, isCaseStillActive, onQuestStuck, reasonKey, sameReason } from "./reasons.ts"
 import {
   activeCaseOf,
   clearedCaseHelp,
@@ -134,7 +135,12 @@ export function fallbackAsk(questId: string, wakeN: number) {
   const p = get("project", q.project)
   const note = get("message", wakeNoteId(q.id, wakeN))
   if (!p || p.archived || (note && !matchesWake(note, q, wakeN))) return
+  const blocked = q.help.blocked?.n === wakeN ? q.help.blocked : undefined
+  if (technicalRecovery(q, undefined, false, true)) return
   const hCase = activeCaseOf(q)
+  const cause = hCase ? "answer" : inferStuckCause(q)
+  const key = hCase ? caseReasonKey(hCase) : reasonKey(q, cause)
+  const attempts = q.help.reasons.reduce((max, r) => sameReason(r.key, key, cause) ? Math.max(max, r.tries) : max, 0)
   if (hCase) {
     if (q.help.pending) return
     if (!isCaseStillActive(q, hCase) || (hCase.what === "twice" && hasTwiceStepMovedOn(q, hCase))) {
@@ -144,24 +150,24 @@ export function fallbackAsk(questId: string, wakeN: number) {
     const line = cutWord(
       hCase.what === "twice"
         ? `Quest ${q.n}: the God could not find out why the agent stopped (${stepSubject(q, hCase)}), so it goes on.`
-        : q.help.blocked?.n === wakeN && !note?.missed
+        : blocked && !note?.missed
           ? `Quest ${q.n}: the God could not look at ${stepSubject(q, hCase)} yet. It goes on and is looked at again later.`
           : `Quest ${q.n}: the God could not find out why ${stepSubject(q, hCase)} takes so long, so it goes on.`,
       FIX_LINE_MAX,
     )
+    logRepeatCause({ project: q.project, n: q.n, source: "fallback-ask", key, attempts, total: q.help.total, missed: note?.missed, outcome: "continue" })
     saveFixChat(p, q, wakeN, line, false)
     save("quest", { ...q, ...lookAgain(q, hCase, slowTiming.missedLookMs), help: clearedCaseHelp(q.help) })
     closeWakeNote(wakeNoteId(q.id, wakeN), q.id, "dropped", "God gave no usable answer")
     return
   }
   if (q.state !== "stuck") return
-  const blocked = q.help.blocked?.n === wakeN ? q.help.blocked : undefined
   const blockedQuestion = blocked ? blockedFallbackQuestion(q, blocked.why) : undefined
-  const cause = inferStuckCause(q)
   const title = cutWord(hide(q.title), 70)
   const question = blockedQuestion
     ?? cutWord(hide(`Quest ${q.n} "${title}" is stuck: ${plainCause[cause]}. ${RETRY_CHOICE}`), QUESTION_MAX)
   if (reviewStuckRepair(q, question) || get("quest", q.id) !== q) return
+  logRepeatCause({ project: q.project, n: q.n, source: "fallback-ask", cause, key, attempts, total: q.help.total, missed: note?.missed, outcome: "ask" })
   // Save the chat message first so push.ts sees it and emits exactly one notification.
   saveFixChat(p, q, wakeN, question, true)
   if (get("quest", q.id) !== q) return

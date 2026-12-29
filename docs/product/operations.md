@@ -134,6 +134,8 @@ See the [report command](../../deploy/eta-reliability.ts), [release checks](../.
 
 For unconfirmed writes, the [write queue](../../src/write-queue.ts) logs the affected store, a [bounded error class and pending count](../../deploy/tests/store-diagnostics.ts). Pending includes work awaiting confirmation. Check recovery before repeating a write. A [missing-file lookup](../../src/absent.ts) scans open branches [in batches](../../deploy/tests/absent-refs.ts). Its [failure message](../../deploy/tests/absent-diagnostic.ts) identifies the lookup stage, path and quest counts, and whether the quest branch was included. Raw Git errors are withheld because they may contain credentials.
 
+When routine recovery, a fallback owner question or a recurring repair runs, Ichor logs `Quest repeat cause` with only a bounded cause and detail, attempt count, quest number and outcome. Titles, questions, task names, branches, servers, commands, digests and raw errors stay out of the log. The [repeat-cause checks](../../deploy/tests/repeat-cause.ts) cover the safe labels and bounded fields.
+
 [The store](../../src/store.ts) and [private records](../../src/private-store.ts) follow the shared persistence rules in [the write queue](../../src/write-queue.ts).
 
 - **Quest reports after restart.** The [engine](../../src/quests.ts) waits for quests, chat history and private reports to finish loading before it reports saved quests. Its first scan reuses the [existing owner request](../../src/engine/owner-reports.ts). A [startup check](../../deploy/tests/quest-report-startup.ts) verifies that a slow load creates no duplicate report and that the next request reaches the requesting God once.

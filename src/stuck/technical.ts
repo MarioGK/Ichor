@@ -13,6 +13,7 @@ import { reopenQuest } from "../quests.ts"
 import { inferStuckCause } from "../status.ts"
 import { all, get, save } from "../store.ts"
 import type { QuestHelp } from "../types.ts"
+import { logRepeatCause } from "./repeat-cause.ts"
 import { bumpReasons, caseReasonKey, reasonKey, sameReason, twiceResetMark } from "./reasons.ts"
 import { clearedCaseHelp, closeWakeNote, fixChatId, matchesWake, REASON_MAX_TRIES, slowHelp, stuckHelp, TOTAL_MAX_TRIES, wakeNoteId } from "./shared.ts"
 
@@ -77,11 +78,11 @@ function resumeReview(q: Kept, text: string) {
   return /^(?: with (?:that|the recovered) finding(?: that repair tasks resend old audio)?,?)? (?:once|after) Beta(?:[’']s workspace preparation)? recovers\?$/.test(rest)
 }
 
-export function technicalRecovery(q: Kept, text?: string, capacity = false): boolean {
+export function technicalRecovery(q: Kept, text?: string, capacity = false, afterMiss = false): boolean {
   const p = get("project", q.project), h = q.help
   if (!p || p.archived || get("quest", q.id) !== q || !h || h.state === "waiting" || (text !== undefined && !text)
     || (h.state === "asked" && (!text || h.question !== text)) || h.mustAsk || h.total >= TOTAL_MAX_TRIES
-    || h.pending || h.blocked || h.after !== undefined || h.afterId || h.forIchor || h.until || h.then
+    || h.pending || (!afterMiss && h.blocked) || h.after !== undefined || h.afterId || h.forIchor || h.until || h.then
     || q.undo || q.broke || q.pushed || q.landing || q.short || q.workerStart || q.wants
     || q.questions?.some(x => x.state === "open" || (x.state === "answered" && !x.sent) || (x.correction && !x.correction.sent))) return false
 
@@ -113,10 +114,18 @@ export function technicalRecovery(q: Kept, text?: string, capacity = false): boo
   const resume = !!c && !!text && resumeReview(q, text)
   if (!proof && text !== undefined && !capacity && !resume && !technicalQuestion(text, worker)) return false
   const key = c ? caseReasonKey(c) : reasonKey(q, cause, tasks)
-  if (h.reasons.some(r => sameReason(r.key, key, cause) && r.tries >= REASON_MAX_TRIES)) return false
+  const tries = h.reasons.reduce((max, r) => sameReason(r.key, key, cause) ? Math.max(max, r.tries) : max, 0)
+  if (tries >= REASON_MAX_TRIES) {
+    logRepeatCause({ project: q.project, n: q.n, source: "technical-recovery", cause, key, attempts: tries, total: h.total, outcome: "capped" })
+    return false
+  }
 
   const id = wakeNoteId(q.id, h.n), wake = get("message", id)
-  if (text === undefined && wake && (!checked || wake.note !== "open" || p.reading?.includes(id))) return false
+  if (text === undefined && wake) {
+    if (p.reading?.includes(id)) return false
+    const abandoned = wake.note !== "open" || (wake.missed ?? 0) >= 3
+    if (!abandoned && !checked) return false
+  }
   if (wake && !matchesWake(wake, q, h.n)) return false
   const chat = get("message", fixChatId(q.id, h.n))
   if (chat && (text === undefined || proof && (chat.answers || chat.options || chat.suggestion || chat.multi || chat.question))) return false
@@ -152,6 +161,7 @@ export function technicalRecovery(q: Kept, text?: string, capacity = false): boo
         : { clock: nextHour(q.clock), ended: undefined, stepFails: undefined }),
     }, { what: "resumed", why: reason })
   }
+  logRepeatCause({ project: q.project, n: q.n, source: "technical-recovery", cause, key, attempts: tries + 1, total: help.total, outcome: "retry" })
   if (chat) save("message", { ...chat, asks: false })
   closeWakeNote(id, q.id, "answer", reason)
   return true

@@ -5,6 +5,7 @@ import type { Kept } from "../engine/kept.ts"
 import { isInconclusiveRun, verdict } from "../proof-evidence.ts"
 import type { RepairDiagnosis } from "../repair-policy.ts"
 import { looksSecret } from "../secret.ts"
+import { logRepeatCause } from "./repeat-cause.ts"
 import { ichorWorkspace } from "../suggest.ts"
 import type { Project, Task } from "../types.ts"
 
@@ -66,8 +67,10 @@ export function diagnoseDefect(p: Project, q: Kept, task?: Task): Defect | undef
   const action = "Keep saved work and repeat the failed step with its original checks after independent verification."
   if (e.cause === "rounds" && !task) {
     const check = recurringCheck(q)
-    if (check) return { ...check, key: "root:" + check.key, target: p, at: e.at, action }
-    return
+    if (!check) return
+    const result = { ...check, key: "root:" + check.key, target: p, at: e.at, action }
+    logRepeatCause({ project: q.project, n: q.n, source: "root-diagnosis", cause: "rounds", key: result.key, outcome: "repair" })
+    return result
   }
   if (e.cause !== "error" || q.left || q.proofs?.some(pr => pr.state !== "ok")) return
   const why = task?.why ?? q.why
@@ -77,7 +80,10 @@ export function diagnoseDefect(p: Project, q: Kept, task?: Task): Defect | undef
   }
   const fault = dispatch(why)
   const target = fault && ichorWorkspace()
-  if (fault && target) return { ...fault, key: "root:" + fault.key, target, at: e.at, action }
+  if (!fault || !target) return
+  const result = { ...fault, key: "root:" + fault.key, target, at: e.at, action }
+  logRepeatCause({ project: q.project, n: q.n, source: "root-diagnosis", cause: "error", key: result.key, outcome: "repair" })
+  return result
 }
 
 /** A delivered review, bypassed release or unrelated passing command is not
