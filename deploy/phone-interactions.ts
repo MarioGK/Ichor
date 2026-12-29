@@ -279,6 +279,9 @@ export async function interactions(opts: Options, route: string, audit: Audit) {
   try {
     if (route === "workspace-chat") {
       await writing()
+      // Blur switches the shell back to 100dvh. WPE can restore innerHeight
+      // before that CSS height is ready for the header hit test.
+      await page.syncLayoutViewport?.()
       await fresh()
     }
     if (route === "folder-file") await folder()
