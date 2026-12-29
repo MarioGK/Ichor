@@ -113,6 +113,7 @@ let feast!: (n: number) => void
 let blocked = false
 mock.module("../../src/web/live.ts", () => ({
   liveSnapshot: () => ({ me: { id: "fixture" } }), projectHeard: (id: string) => id === "a",
+  projectLiveHeard: (id: string) => id === "a" ? "https://example.invalid" : undefined,
   questHeard: (id: string) => quests.get(id), questsHeard: () => quests.values(),
   currentFeast: () => undefined, onHello: (f: typeof hello) => { hello ??= f; return () => {} },
   onMoment: (f: typeof moment) => { moment = f }, onFeastUpdate: (f: typeof feast) => { feast = f },

@@ -277,6 +277,7 @@ export function buildAuditScript(opts: {
   width: number
   height: number
   openDetails?: boolean
+  scrollQuestPane?: boolean
 }): string {
   return `(() => {
     const theme = ${JSON.stringify(opts.theme)};
@@ -464,7 +465,27 @@ export function buildAuditScript(opts: {
             continue;
           }
         }
-        el.scrollIntoView({ block: "center", inline: "nearest" });
+        // WPE's scrollIntoView can move the outer shell too, centering
+        // each successive control at y=0. Scroll the quest pane itself.
+        const pane = ${!!opts.scrollQuestPane} && el.closest(".gq-scroll");
+        if (pane && pane.scrollHeight > pane.clientHeight && ["auto", "scroll"].includes(getComputedStyle(pane).overflowY)) {
+          const top = pane.getBoundingClientRect().top + pane.clientTop;
+          pane.scrollTop += (r0.top + r0.bottom - Math.max(0, top) - Math.min(safeBottom, top + pane.clientHeight)) / 2;
+        } else {
+          el.scrollIntoView({ block: "center", inline: "nearest" });
+        }
+        // WebKit can center a control on the top edge after expanding details.
+        // Try a real scroll within the visible pane before measuring again.
+        const centered = el.getBoundingClientRect();
+        if (centered.top < 0 || centered.bottom > vh) {
+          for (let p = el.parentElement; p; p = p.parentElement) {
+            if (p.scrollHeight <= p.clientHeight || !["auto", "scroll"].includes(getComputedStyle(p).overflowY)) continue;
+            const top = p.getBoundingClientRect().top + p.clientTop;
+            const start = Math.max(0, top), end = Math.min(safeBottom, top + p.clientHeight);
+            if (end > start) p.scrollTop += (centered.top + centered.bottom - start - end) / 2;
+            break;
+          }
+        }
       }
       checkHit(el, describeEl(el));
     }
@@ -813,6 +834,7 @@ export type PageHandle = {
   eval<T = any>(expression: string): Promise<T>
   waitFor(expr: string, label: string, ms?: number): Promise<void>
   setFakeVisualViewport?(height: number | null): Promise<void>
+  syncLayoutViewport?(keyboardHeight?: number): Promise<void>
   screenshot?(): Promise<Buffer>
   /** A picture in WebKit, for a test that asks for it. The sheet is made from Chromium alone. */
   picture?(): Promise<Buffer>
@@ -1392,6 +1414,57 @@ export class WebKitBrowser {
       },
       eval: evalFn,
       waitFor,
+      async syncLayoutViewport(keyboardHeight) {
+        const { width, height, mobile } = self.pagePrefs.get(pageProxyId)!
+        // While typing, WebKit can retain the pre-keyboard 100dvh or report
+        // zero. Check both the layout and the actual keyboard-sized shell.
+        // A visual-only keyboard leaves the layout at its original height.
+        if (keyboardHeight !== undefined) {
+          await waitFor(`(() => {
+            const field = document.activeElement
+            if (!field?.matches(".gchat textarea, .folder-editor textarea")) return false
+            const shell = field.closest(".app")?.getBoundingClientRect()
+            const visual = Math.round(visualViewport.height)
+            return innerWidth === ${width} && innerHeight === ${height} &&
+              document.documentElement.clientHeight === ${height} &&
+              Math.round(visualViewport.width) === ${width} &&
+              visual === ${keyboardHeight} &&
+              shell && Math.round(shell.height) === visual && Math.round(shell.width) === ${width}
+          })()`, `WebKit ${width}x${height} writing viewport`, 4000)
+          return
+        }
+        const ready = (w: number, h: number) => `(() => {
+          if (innerWidth !== ${w} || innerHeight !== ${h}) return false;
+          const probe = document.createElement("div");
+          probe.style.cssText = "all:initial;position:fixed;visibility:hidden;width:0;height:100dvh";
+          document.body.append(probe);
+          try { return Math.round(probe.getBoundingClientRect().height) === ${h}; }
+          finally { probe.remove(); }
+        })()`
+        if (await evalFn(ready(width, height))) return
+        // WPE can acknowledge the layout resize while keeping the previous
+        // dynamic viewport. Force a distinct mobile size before restoring
+        // the requested one using the metrics command supported by both WPE builds.
+        const resize = (w: number, h: number, fixedLayout: boolean) => self.send("Emulation.setDeviceMetricsOverride", {
+          width: w, height: h, fixedLayout, deviceScaleFactor: 1,
+        }, { pageProxyId })
+        try {
+          await resize(width + 1, height + 1, false)
+          await waitFor(`innerWidth === ${width + 1} && innerHeight === ${height + 1}`, "WebKit fluid reflow", 4000)
+          await resize(width, height, false)
+          await waitFor(`innerWidth === ${width} && innerHeight === ${height}`, "WebKit fluid size", 4000)
+          // Re-enter fixed layout with a real size change, not just a mode flip.
+          await resize(width + 1, height + 1, mobile)
+          await waitFor(`innerWidth === ${width + 1} && innerHeight === ${height + 1}`, "WebKit viewport reset", 4000)
+        } finally {
+          await resize(width, height, mobile)
+        }
+        await waitFor(ready(width, height), `WebKit ${width}x${height} CSS viewport`, 4000).catch(async error => {
+          const sizes = await evalFn(`[innerWidth, innerHeight, visualViewport.width, visualViewport.height,
+            document.querySelector(".app")?.getBoundingClientRect().height]`)
+          throw new Error(`${error} (layout, visual viewport, app height: ${sizes})`)
+        })
+      },
       async picture() {
         const { width, height } = self.pagePrefs.get(pageProxyId)!
         const r = await self.sendTarget<{ dataURL: string }>(pageProxyId, "Page.snapshotRect", { x: 0, y: 0, width, height, coordinateSystem: "Viewport" })
@@ -1555,11 +1628,16 @@ export async function auditPage(
     openDetails?: boolean
     checkKeyboard?: boolean
     testVisualViewport?: boolean
+    keyboardHeight?: number
   },
 ): Promise<PhoneFault[]> {
   const faults: PhoneFault[] = []
+  await page.syncLayoutViewport?.(opts.keyboardHeight)
   const res = await page.eval<{ faults: { kind: FaultKind; detail: string }[] }>(
-    buildAuditScript({ theme: opts.theme, width: opts.width, height: opts.height, openDetails: opts.openDetails }),
+    buildAuditScript({
+      theme: opts.theme, width: opts.width, height: opts.height, openDetails: opts.openDetails,
+      scrollQuestPane: page.engine === "webkit" && opts.openDetails && opts.pageName.startsWith("golive-"),
+    }),
   )
   for (const f of res.faults) {
     faults.push({ engine: page.engine, page: opts.pageName, context: opts.context, kind: f.kind, detail: f.detail })
@@ -1685,10 +1763,13 @@ async function runRoutedMatrix(opts: {
   await page.clearErrors()
 
   const allowedRoutes = routes.filter(r => canSee(r.name, false, member) && (!only || r.name === only))
+  let afterWriting = false
   for (const def of allowedRoutes) {
     const hash = hashForRoute(def, server.seeded)
-    if (page.engine === "webkit" && await page.eval('Object.hasOwn(visualViewport, "height")')) {
-      // Retire the visual viewport simulation before auditing another route.
+    // WPE can retain keyboard geometry even after the visual height override
+    // is gone. Start the next route in a new document after writing or editing.
+    if (page.engine === "webkit" && (afterWriting ||
+        await page.eval('Object.hasOwn(visualViewport, "height")'))) {
       const href = new URL("/", server.url)
       href.searchParams.set("phone-route", def.name)
       href.hash = hash
@@ -1696,6 +1777,7 @@ async function runRoutedMatrix(opts: {
     } else {
       await page.eval(`location.hash = ${JSON.stringify(hash)}`)
     }
+    afterWriting = false
     const ctx = `${datasetLabel} ${role} ${width}x${height} ${theme}${openDetails ? " +details" : ""}`
     const waitExpr = waitExprForRoute(def, { folderEmpty: !server.seeded.hasFolder })
     try {
@@ -1763,6 +1845,8 @@ async function runRoutedMatrix(opts: {
       }, def.name, auditPage)
       faults.push(...extra.faults)
       checked += extra.checked
+      // Both interactions simulate a keyboard even when checkKeyboard is off.
+      afterWriting = def.name === "workspace-chat" || def.name === "folder-file"
     }
   }
 
@@ -1780,6 +1864,20 @@ async function runRoutedMatrix(opts: {
           `${pageName} (${ctx})`,
           20_000,
         )
+        if (page.engine === "webkit" && openDetails) {
+          // Opening proof details changes the height of the card. Measure
+          // after layout settles, including lazy content mounted on toggle.
+          await page.eval(`window.__questLayout = null;
+            for (const d of document.querySelectorAll(".gq-scroll details")) d.open = true`)
+          await page.syncLayoutViewport?.()
+          await page.waitFor(`(() => {
+            const pane = document.querySelector(".gq-scroll")
+            if (!pane?.clientHeight) return false
+            const previous = window.__questLayout
+            window.__questLayout = JSON.stringify([pane.getBoundingClientRect(), pane.scrollHeight])
+            return previous === window.__questLayout
+          })()`, `expanded ${pageName} layout`, 4000)
+        } else await Bun.sleep(20)
       } catch (e) {
         faults.push({
           engine: page.engine,
@@ -1790,7 +1888,6 @@ async function runRoutedMatrix(opts: {
         })
         continue
       }
-      await Bun.sleep(20)
       checked++
       if (capturePanels && page.screenshot && (item.key === "harmless" || item.key === "payments" || item.key === "data")) {
         await page.eval(`(() => { for (const s of document.querySelectorAll(".gq-scroll")) s.scrollTop = 0; return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); })()`)
@@ -1957,13 +2054,23 @@ async function runNonRouteChecks(opts: {
   }))
   await page.eval(`[...document.querySelectorAll(".sr-back button")].find(b => b.textContent.trim() === "Close")?.click()`)
   await page.waitFor('!document.querySelector(".sr-back")', "search closed before Share")
-  if (page.engine === "webkit") await page.waitFor("document.hasFocus() && !document.hidden", "active Share document")
 
+  if (page.engine === "webkit") await page.waitFor("document.hasFocus() && !document.hidden", "active Share document")
   // WebKit has one non-route pass. Keep the same signed-in owner for both Share widths.
   const sizes = [{ width, height }]
   if (page.engine === "webkit") sizes.push({ width: 360, height: 640 })
   for (const size of sizes) {
     await page.setViewport(size.width, size.height, theme, safeArea)
+    if (page.engine === "webkit") {
+      // Search exercises both keyboard modes. Start Share at its own native
+      // size, without carrying a visual viewport override across widths.
+      for (const detail of await page.takeErrors()) {
+        faults.push({ engine: page.engine, page: "share", context: ctx, kind: "error", detail })
+      }
+      await page.navigate(`${much.url}/?share-width=${size.width}#menu`)
+      await page.waitFor('document.hasFocus() && !document.hidden && document.querySelector(".sr-trigger")', "active Share document")
+      await page.syncLayoutViewport?.()
+    }
     const share = await interactions({ ...opts, ...size }, "share", auditPage)
     faults.push(...share.faults)
     checked += share.checked
@@ -2203,20 +2310,22 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
     const webkitTasks = async (): Promise<{ faults: PhoneFault[]; checked: number }> => {
       if (!wk) return { faults: [], checked: 0 }
       const workerA = async () => {
-        const wMuch = await wk.newPage()
-        try {
-          const a = await runRoutedMatrix({
-            page: wMuch, server: much, role: "owner", datasetLabel: "much", serverChecks,
-            width: 360, height: 640, theme: "dark", safeArea: false, openDetails: true, checkKeyboard: true,
-          })
-          const b = await runRoutedMatrix({
-            page: wMuch, server: much, role: "owner", datasetLabel: "much", serverChecks,
-            width: 390, height: 664, theme: "light", safeArea: false, openDetails: true, checkKeyboard: false,
-          })
-          return { faults: [...a.faults, ...b.faults], checked: a.checked + b.checked }
-        } finally {
-          await wMuch.close()
+        // Each size starts with its own viewport and storage, as in Chromium.
+        // A failed edit must still fail its pass without restoring a draft in the next.
+        const audit = async (width: number, height: number, theme: "dark" | "light", checkKeyboard: boolean) => {
+          const page = await wk.newPage({ active: true })
+          try {
+            return await runRoutedMatrix({
+              page, server: much, role: "owner", datasetLabel: "much", serverChecks,
+              width, height, theme, safeArea: false, openDetails: true, checkKeyboard,
+            })
+          } finally {
+            await page.close()
+          }
         }
+        const a = await audit(360, 640, "dark", true)
+        const b = await audit(390, 664, "light", false)
+        return { faults: [...a.faults, ...b.faults], checked: a.checked + b.checked }
       }
       const workerB = async () => {
         const wLittle = await wk.newPage()

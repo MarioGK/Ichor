@@ -1895,9 +1895,6 @@ a .gchat-qtitle-text {
   .gchat[data-chat-viewport]:has(textarea:focus) {
     padding-bottom: env(safe-area-inset-bottom);
   }
-
-  /* WebKit can keep 100dvh at the pre-keyboard height while typing. */
-  .app:has(.gchat textarea:focus) { max-height: var(--vv-height, 100dvh) }
 }
 
 /* A quest that waits is calm, not red. */

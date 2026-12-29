@@ -925,6 +925,17 @@ button.gq-line:hover {
   color: var(--text-2);
   text-decoration: none;
 }
+@media (max-width: 759px), (pointer: coarse) {
+  .gq-page .qp-commit-link,
+  .gq-repo-ext {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: var(--tap);
+    min-width: var(--tap);
+    max-width: 100%;
+  }
+}
 .gq-repo-ext:hover,
 .gq-repo-ext:focus-visible {
   color: var(--text);

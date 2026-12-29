@@ -158,6 +158,7 @@ export const liveSnapshot = () => useLiveStore.getState().snap
 export const questsHeard = () => maps.quest.values()
 // Effects can arrive before the next React snapshot is published.
 export const projectHeard = (id: string) => maps.project.has(id)
+export const projectLiveHeard = (id: string) => maps.project.get(id)?.live
 export const questHeard = (id: string) => maps.quest.get(id)
 export const leaderHeard = (id: string) => maps.leader.get(id)
 export const onLive = (f: () => void) => useLiveStore.subscribe((s, prev) => { if (s.snap !== prev.snap) f() })
@@ -468,7 +469,7 @@ function take(m: Incoming, ready?: () => void) {
     const newlyDelivered = reconnect
       ? delivered.filter(q => {
           const prev = oldQuests.get(q.id)
-          return prev !== undefined && prev.state !== "delivered"
+          return prev?.project === q.project && prev.state !== "delivered"
         })
       : []
     // Read the incoming access-filtered projects. React still has the previous snapshot.

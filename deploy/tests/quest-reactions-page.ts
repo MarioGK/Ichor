@@ -83,6 +83,7 @@ async function bounded<T>(p: Promise<T>, ms: number) {
 }
 
 const observe = String.raw`
+  window.visitURL=location.href
   window.feed=[]; window.hellos=0; window.starts=[]; window.notices=[]
   window.WebSocket=class extends WebSocket {
     send(data){
@@ -128,10 +129,32 @@ const observe = String.raw`
   window.notice=id=>findVisible('[data-effect-caption][data-quest="'+id+'"]')
   window.overlays=()=>[...document.querySelectorAll(".quest-reaction-overlay")]
   window.scenes=()=>[...document.querySelectorAll(".effect-scene")]
-  window.snapshot=id=>{
-    const c=card(id),n=notice(id),state=n?.querySelector("[data-effect-state]")
+  window.boardRow=id=>findVisible('.gb-panel .gb-row[data-quest="'+id+'"]')
+  // The review scan crosses masked controls. Measure the remaining paint on
+  // the board row itself, even when another pane also shows this quest.
+  window.reviewInk=id=>{
+    const row=boardRow(id)
+    const scene=scenes().find(e=>e.dataset.questId===id&&e.dataset.impact==="3")
+    const canvas=scene?.querySelector("canvas.impact-overlay")
+    return row?.dataset.state==="judging"?inkOn(row,canvas):0
+  }
+  window.inkOn=(target,canvas)=>{
+    const b=box(target)
+    if(!b||!box(canvas))return 0
+    const r=canvas.getBoundingClientRect(),sx=canvas.width/r.width,sy=canvas.height/r.height
+    const x=Math.max(b.x,r.left),y=Math.max(b.y,r.top)
+    const w=Math.floor((Math.min(b.x+b.w,r.right)-x)*sx),h=Math.floor((Math.min(b.y+b.h,r.bottom)-y)*sy)
+    if(w<1||h<1)return 0
+    const pixels=canvas.getContext("2d").getImageData((x-r.left)*sx,(y-r.top)*sy,w,h).data
+    let ink=0
+    for(let i=3;i<pixels.length;i+=4)if(pixels[i]>60)ink++
+    return ink
+  }
+  window.snapshot=(id,boardReview)=>{
+    const c=boardReview?boardRow(id):card(id),n=notice(id),state=n?.querySelector("[data-effect-state]")
     const all=findVisible('.gb-ftab[data-group="all"] .gb-ftab-n')
-    return {at:performance.now(),surface:c?.className,group:c?.dataset.group,state:c?.dataset.state,
+    return {reviewInk:boardReview?reviewInk(id):undefined,
+      at:performance.now(),surface:c?.className,group:c?.dataset.group,state:c?.dataset.state,
       ready:__ichorEffects.stageReady,focused:document.hasFocus(),hidden:document.hidden,
       countMoving:!!all?.getAnimations({subtree:true}).length,label:state?.textContent,readable:box(state),
       reaction:c?.dataset.reaction,noticeReaction:n?.dataset.reaction,still:(c||n)?.dataset.reactionStill,
@@ -202,41 +225,96 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
   const wait = (expression: string, timeout = 6500) => page.waitFor(expression, { timeout, interval: 35, label: log.step + " " + expression })
   const quiet = () => wait("!overlays().length && !scenes().length && !stats().playing && !stats().queued && !stats().audio.active")
   let visit = 0
+  let destination = ""
+  async function foreground() {
+    await page.cdp("Page.bringToFront")
+    await wait(`${destination} && document.hasFocus() && !document.hidden`, 15000)
+  }
   async function open(path: string, selector: string, user = "boss") {
-    await page.goto(url + path + "?visit=" + ++visit)
-    await wait(`window.viewer==="${user}" && window.__ichorEffects && findVisible('${selector}')!==undefined`, 15000)
+    const requested = url + path + "?visit=" + ++visit
+    // replaceState drops the visit query. Check the original document and the committed pane.
+    const view = path.endsWith("/board") ? "board" : path.endsWith("/chat") ? "chat" : "quest"
+    destination = `window.visitURL===${JSON.stringify(requested)} && location.pathname===${JSON.stringify(path)} &&
+      window.viewer==="${user}" && window.socket?.readyState===1 && window.__ichorEffects &&
+      document.querySelector('.app[data-view="${view}"]:not([data-pending])') && findVisible(${JSON.stringify(selector)}) &&
+      !document.getAnimations().some(a=>a.id==="ichor-view-content" && a.playState==="running")`
+    await page.goto(requested)
+    await foreground()
     await Bun.sleep(410)
     check(await page.eval("!starts.length && !notices.length && !stats().played.length"), "history played on load")
   }
   const board = () => open("/harbor/board", ".gb-ftab")
-  const frame = (id: string) => page.eval<Frame>(`snapshot("${id}")`)
+  const frame = (id: string, boardReview = false) => page.eval<Frame>(`snapshot("${id}",${boardReview})`)
   const shot = async (phase: string) => {
     const { data } = await page.cdp("Page.captureScreenshot", { format: "png", captureBeyondViewport: false })
     writeFileSync(join(dir, log.step + "-" + phase + ".png"), Buffer.from(data, "base64"))
     return data as string
   }
-  async function send(x: Write) {
-    const offset = await page.eval<number>("feed.length")
+  async function send(x: Write, hidden = false) {
+    if (hidden) await wait(`${destination} && document.hidden`)
+    else await foreground()
+    const { offset, ready } = await page.eval<{ offset: number; ready: boolean }>(`(() => {
+      if (!(${destination}) || document.hidden!==${hidden} || !document.hasFocus()) throw Error("Lost destination before write")
+      window.beforeWrite={path:location.pathname,quest:findVisible(".gq-page")?.dataset.quest,
+        state:findVisible(".gq-page")?.dataset.state,focused:document.hasFocus(),hidden:document.hidden,
+        ready:__ichorEffects.stageReady,at:performance.now()}
+      return {offset:feed.length,ready:beforeWrite.ready}
+    })()`)
+    if (log.step === "390-delivery" && x.quest?.state === "delivered")
+      check(!ready, "expected a cold stage before delivery")
     const id = await write(x)
     const key = x.task?.id ?? id
     await wait(`feed.slice(${offset}).some(m=>m.id==="${key}")`)
     return id
   }
-  // Scene 5 reaches contact at 52% of its own frame clock, which can lag wall time.
-  const contact = (id: string) => wait(`scenes().some(e=>e.dataset.questId==="${id}" &&
-    e.dataset.impact==="5" && Number(e.dataset.progress)>=.49 && box(e.querySelector("canvas")))`, 4500)
-    .catch(() => check(false, "no visible delivery contact for " + id))
+  // Impact owns a separate canvas instead of the compact card's data-reaction.
+  // Sample its frame clock at contact, even on a busy browser.
+  const impacts: Record<string, { index: string; moment: string; contact: number }> = {
+    "detail-progress": { index: "0", moment: "vein", contact: .52 },
+    "board-review": { index: "3", moment: "judge", contact: .41 },
+    "chat-return": { index: "4", moment: "back", contact: .14 },
+    delivery: { index: "5", moment: "live", contact: .49 },
+  }
+  const contact = (id: string, scene = impacts.delivery!) => wait(`scenes().some(e=>e.dataset.questId==="${id}" &&
+    e.dataset.name==="${scene.moment}" && e.dataset.impact==="${scene.index}" &&
+    Number(e.dataset.progress)>=${scene.contact} && box(e.querySelector("canvas.impact-overlay")) &&
+    ("${scene.index}"!=="3" || reviewInk("${id}")>40))`)
+    .catch(() => check(false, "no visible Impact " + scene.index + " contact for " + id))
   async function capture(name: string, x: Write, label: string, offscreen = false) {
     log.step = width + "-" + name
-    const pre = await frame(x.id)
+    const scene = impacts[name]
+    // Isolate frame measurements from the first stage download. Posted and
+    // the explicitly cold 390 delivery still exercise live events during load.
+    if (["working", "decision", "direct-planning", "detail-progress", "board-review"].includes(name))
+      await wait("__ichorEffects.stageReady", 15000)
+    if (name === "detail-progress") {
+      const meter = `.gq-page[data-quest="${x.id}"] .gq-journey [role="progressbar"]`
+      await page.eval(`document.querySelector('${meter}')?.scrollIntoView({block:"nearest"})`)
+      await wait(`!!findVisible('${meter}')`)
+    }
+    const boardReview = name === "board-review"
+    const pre = await frame(x.id, boardReview)
     const before = await shot("before")
     const id = await send(x)
-    if (name !== "delivery") await wait(`!!notice("${id}") && (overlays().length || scenes().length)`, mode === "before" ? 700 : 2300).catch(() => {})
+    const baseline = mode === "before" && name !== "delivery"
+    if (baseline) await wait(`!!notice("${id}") && (overlays().length || scenes().length)`, 700).catch(() => {})
+    else if (scene) await contact(id, scene)
+    else await wait(`!!notice("${id}") && overlays().some(e=>box(e))`)
+      .catch(() => check(false, "no visible named reaction for " + id))
     const early = x.create ? await frame(id) : undefined
     const counter = x.create ? await shot("counter") : undefined
-    if (name === "delivery") await contact(id)
-    else await Bun.sleep(x.create ? 285 : 225)
-    const hit = await frame(id)
+    // Waiting paints only four small bars. Sample the card while those pixels
+    // are present, without adding a host-side delay after observing the overlay.
+    const waiting = !baseline && name === "waiting"
+    if (!waiting && (baseline || !scene)) await Bun.sleep(x.create ? 285 : 225)
+    const hit = waiting ? await page.waitFor<Frame>(`(() => {
+      const target=findVisible('.gq-page[data-quest="${id}"][data-reaction="waiting"]')
+      const canvas=overlays().find(e=>e.dataset.reactionKind==="waiting"&&!e.dataset.reactionNotice)
+      const ink=inkOn(target,canvas)
+      return ink>20 && {...snapshot("${id}",false),waitingInk:ink}
+    })()`, { timeout: 6500, interval: 35, label: log.step + " painted Waiting bars on quest detail" })
+      .catch(error => { check(false, String(error)); return frame(id) })
+      : await frame(id, boardReview)
     const during = await shot("during")
     if (name === "chat-return") {
       check(await page.eval('document.activeElement===editor && editor.value==="Keep this draft" && editor.selectionStart===5 && editor.selectionEnd===9'), "lost chat draft, focus or selection")
@@ -248,8 +326,8 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
       `diff(${JSON.stringify([a,b])},${JSON.stringify(hit.targets)})`)
     const changed = await changes(before, during), transient = await changes(during, after)
     const counterPixels = counter ? (await changes(counter, after)).count : undefined
-    const end = await frame(id)
-    const trace = await page.eval(`({feed,starts,notices,played:stats().played})`)
+    const end = await frame(id, boardReview)
+    const trace = await page.eval(`({beforeWrite,feed,starts,notices,played:stats().played})`)
 
     check(hit.readable && (!label || hit.label === label), "missing readable " + label + " state, saw " + hit.label)
     const target = offscreen ? "notice" : "card"
@@ -260,13 +338,13 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
       check(hit.noticeReaction && !hit.targets.card && await page.eval(`notice("${id}")?.textContent.includes("Harbor work 1")`), "offscreen notice identity")
     } else {
       const expected: Record<string, string> = { planning: "planning", assignment: "assignment", working: "status",
-        "detail-progress": "progress", "board-review": "review", "chat-return": "return", waiting: "waiting",
-        blocking: "blocking", decision: "decision" }
+        waiting: "waiting", blocking: "blocking", decision: "decision" }
       const kind = expected[name]
       if (kind) check(hit.reaction === kind || (kind === "blocking" && hit.reaction === "blocked"), "expected " + kind + ", got " + hit.reaction)
       check(await page.eval('starts.filter(s=>s.kind || s.impact!==undefined).length===1'), "missing or duplicate contextual artwork")
     }
-    if (name === "delivery") check(hit.scenes.some(s=>s.impact==="5"), "confirmed delivery missing the detail scene")
+    if (scene) check(hit.scenes.some(s=>s.quest===id && s.name===scene.moment && s.impact===scene.index),
+      "expected Impact " + scene.index + " on " + id)
     if (x.create) {
       check(await page.eval(`feed.filter(m=>m.id==="${id}")[0]?.state==="${x.create}"`), "wrong first socket state")
       check(hit.reaction === "arrival", "arrival absent")
@@ -300,7 +378,7 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
   await board()
   const id = await capture("direct-planning", { id: "", create: "planning" }, "Planning")
   const change = (quest: Partial<Quest>) => ({ id, quest })
-  const detail = () => open("/harbor/42", ".gq-page")
+  const detail = () => open("/harbor/42", `.gq-page[data-quest="${id}"]`)
   const chat = () => open("/harbor/chat", ".gchat .write textarea")
   await detail()
   await capture("working", change({ state: "working" }), "Working")
@@ -334,9 +412,9 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
   await Bun.sleep(350)
   check(await page.eval("!starts.length && !notices.length"), "duplicate document played")
   await page.eval("hide(true)")
-  await send(change({ state: "working" }))
-  await send(change({ state: "judging" }))
-  await send(change({ state: "working" }))
+  await send(change({ state: "working" }), true)
+  await send(change({ state: "judging" }), true)
+  await send(change({ state: "working" }), true)
   check(await page.eval("!starts.length && !notices.length"), "animation while hidden")
   await page.eval("hide(false)")
   await wait(`!!notice("${id}")`)
@@ -362,6 +440,7 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
 
   log.step = width + "-rapid-post"
   await board()
+  await wait("__ichorEffects.stageReady", 15000)
   await shot("before")
   const fast = await send({ id: "", create: "rapid" })
   await wait("starts.length>0", 3000).catch(() => check(false, "rapid post did not start"))
@@ -374,7 +453,6 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
   log.step = width + "-delivery"
   await send({ id: fast, quest: { state: "going" } })
   await open("/harbor/43", `.gq-page[data-quest="${fast}"][data-state="going"]`)
-  await wait("document.hasFocus() && !document.hidden", 15000)
   if (width !== 390) await wait("__ichorEffects.stageReady", 15000) // Also exercise delivery on a cold stage at 390.
   await capture("delivery", { id: fast, quest: { state: "delivered", ended: Date.now(), built: "Tide checked", look: "https://example.invalid/tide" } }, "Delivered")
 
@@ -408,6 +486,7 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
   await shot("before")
   await page.cdp("Network.enable")
   await page.cdp("Network.setBlockedURLs", { urls: ["*/live?*"] })
+  await foreground()
   await page.eval("socket.close()")
   await wait("socket.readyState===3")
   const ended = Date.now()
@@ -437,27 +516,32 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
   check(acknowledged, "missing reconnect delivery receipt")
   if (acknowledged) await write({ id, feast: ended })
 
+  let previous = "stopped"
   for (const [strength, reduce, anyway, sound] of [
     ["none", false, false, false], ["calm", false, false, false], ["wild", false, false, false],
     ["strong", true, false, false], ["strong", true, true, true],
   ] as const) {
     log.step = width + "-" + strength + (anyway ? "-override" : "")
     await page.cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: reduce ? "reduce" : "no-preference" }] })
-    await open("/harbor/41", `.gq-page[data-quest="${posted}"]`)
+    await open("/harbor/41", `.gq-page[data-quest="${posted}"][data-state="${previous}"]`)
     check(await page.eval(`feed[0]?.feast===${ended}`), "delivery receipt missing from fresh hello")
     if (sound) await page.eval(`window.AudioContext=class extends AudioContext {
       constructor(...args){super(...args);window.deviceAudio=this}
     }`)
     await page.eval(`setting("${strength}",${sound},${anyway})`)
     if (sound) {
+      await wait('document.documentElement.dataset.motion==="anyway" && matchMedia("(prefers-reduced-motion: reduce)").matches')
+      await foreground()
       await page.press("ArrowLeft")
       await wait("stats().audio.created")
       await page.eval("void deviceAudio.resume()")
       await wait('stats().audio.state==="running"')
+      await wait("__ichorEffects.stageReady", 15000)
       await page.eval("__ichorEffects.resetStats()")
     }
     const state = strength === "none" || strength === "wild" || anyway ? "judging" : "working"
     await send({ id: posted, quest: { state } })
+    previous = state
     if (strength === "none") await Bun.sleep(400)
     else {
       await wait(`notice("${posted}") && (overlays().length || scenes().length)`, 3000).catch(() => check(false, "enabled effect did not start"))
@@ -471,7 +555,7 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
     }
     await quiet()
     check(await page.eval(`(stats().audio.played>0)===${sound}`), "opt-in audio")
-    record({ hit, strength, reduce, anyway, sound, ...await page.eval<object>("({feed,starts,notices})") })
+    record({ hit, strength, reduce, anyway, sound, ...await page.eval<object>("({beforeWrite,feed,starts,notices})") })
   }
 }
 
@@ -517,7 +601,7 @@ async function run(width: number, chromeBin: string) {
     await withPage({ chromeBin }, async page => {
       try { await bounded(exercise(page, log, width, url, write), 175000) }
       catch (error) {
-        const diagnostic = await bounded(page.eval<object>("({hellos,feed,starts,notices})"), 1200).catch(() => ({}))
+        const diagnostic = await bounded(page.eval<object>("({path:location.pathname,focused:document.hasFocus(),hidden:document.hidden,beforeWrite:window.beforeWrite,hellos,feed,starts,notices})"), 1200).catch(() => ({}))
         append(log.step, { aborted: true, diagnostic })
         throw Error(log.step + " — " + String(error))
       }

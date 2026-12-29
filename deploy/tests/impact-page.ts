@@ -45,7 +45,7 @@ const source = String.raw`
     }}
   }
   window.statusNow=()=>window.__ichorEffects.status()
-  window.pictures=()=>document.querySelectorAll(".effect-scene,.impact-overlay:not(.effect-scene *)")
+  window.pictures=()=>document.querySelectorAll(".effect-scene,.impact-overlay:not(.effect-scene *),.quest-reaction-overlay")
   window.idle=()=>!pictures().length&&!statusNow().playing&&!statusNow().queued&&!statusNow().audio.active
   window.setting=(strength,sound=false,anyway=false,volume=55)=>{
     const newValue=JSON.stringify({strength,sound,anyway,volume,offered:true})
@@ -164,8 +164,8 @@ const source = String.raw`
     }
     return {items,visible,restored}
   }
-  window.frame=()=>{
-    const c=document.querySelector(".impact-overlay,#effect canvas"), r=rect(c)
+  window.frame=(c=document.querySelector(".impact-overlay,#effect canvas"))=>{
+    const r=rect(c)
     const blocked=[...document.querySelectorAll(".write,textarea,.mn-phonebar,.tabbar,.gchat-msg,nav")].map(rect)
     let ink=0,unsafe=0,art,traceOverCopy=0
     const copy=rect(document.querySelector(".gchat-qcard .gl-rows"))
@@ -406,8 +406,19 @@ async function interruptions(page: Page) {
     await motion(page,true)
     await page.eval(`setting("strong",false,${anyway})`)
     change(live,3)
-    await page.waitFor('starts.length && document.querySelector("#effect canvas")?.width')
-    check(await page.eval(anyway?'starts[0].index==="3"':'!!document.querySelector("#effect[data-still]")&&!peak'),"motion override "+anyway)
+    // Reduced motion uses a static accent on the quest. The device override
+    // restores the animated Angel scene and its own canvas.
+    const painted=await page.waitFor<Frame>(anyway
+      ? 'starts[0]?.index==="3" && starts[0].quest==="q42" && progress()>.35 && document.querySelector("#effect canvas")?.width && frame()'
+      : `document.querySelector(".gq-page[data-quest=q42][data-state=judging][data-reaction=review][data-reaction-still=true]") &&
+         frame(document.querySelector("canvas.quest-reaction-overlay[data-reaction-kind=review]:not([data-reaction-notice])"))`,
+      {label:anyway?"animated Angel review on q42":"still Angel review on q42"})
+    check(painted.ink>0 && painted.pointer==="none","painted review with motion override "+anyway)
+    if (!anyway) {
+      await page.waitFor("idle()", {label:"still review cleanup"})
+      check(await page.eval('!peak && !starts.length && statusNow().played.some(s=>s.questId==="q42" && s.name==="judge" && s.still)'),
+        "reduced review must stay still")
+    }
   })
   for (const strength of ["none","strong"]) await run("sound "+strength,6,async live=>{
     // Exercise playback with a ready device. A cold audio process can take
