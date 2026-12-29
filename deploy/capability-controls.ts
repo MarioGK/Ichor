@@ -1215,6 +1215,8 @@ export const reviewed: Record<string, readonly string[]> = {
     "useBoardKeys/option:{ key: \"k\", group: \"Board\", run: () => moveSelection(-1) }",
   ],
   "web/game/brainstorm-chat.tsx": [
+    "usePlanScroll/addEventListener:\"resize\", onResize @ window",
+    "usePlanScroll/addEventListener:\"resize\", onResize @ window.visualViewport",
     "usePlanScroll/addEventListener:\"scroll\", measure, { passive: true } @ el",
     "usePlanSuggestion/AnswerSuggestionControl.action,onUse:action={edit?.action} disabled={disabled} onUse={apply}",
   ],
@@ -1992,6 +1994,7 @@ export const reviewed: Record<string, readonly string[]> = {
   ],
   "web/game/kit/overlay.tsx": [
     "OverlayFrame/addEventListener:\"keydown\", onKey, true @ window",
+    "OverlayFrame/addEventListener:\"resize\", updateViewport @ window",
     "OverlayFrame/addEventListener:\"resize\", updateViewport @ window.visualViewport",
     "OverlayFrame/addEventListener:\"scroll\", updateViewport @ window.visualViewport",
     "TipView/addEventListener:\"keydown\", onKey, true @ window",

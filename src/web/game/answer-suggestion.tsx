@@ -30,7 +30,7 @@ export function useSuggestionEdits(identity: string | undefined) {
     const edit = suggestionEdit(current, suggestion, inserted.get(id), singleLine)
     return { ...edit, apply(field: HTMLInputElement | HTMLTextAreaElement) {
       if (edit.action === "select") {
-        field.focus()
+        field.focus({ preventScroll: true })
         field.setSelectionRange(edit.start, edit.text.length)
         return false
       }

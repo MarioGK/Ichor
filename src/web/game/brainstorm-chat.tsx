@@ -28,9 +28,11 @@ export function usePlanScroll(round: string, waiting: boolean) {
   const stream = useRef<HTMLDivElement>(null)
   const [away, setAway] = useState(false)
   const wasWaiting = useRef(waiting)
+  const followRef = useRef(true)
   function latest() {
     const el = stream.current
-    if (!el) return
+    if (!el || !el.clientHeight) return
+    followRef.current = true
     const current = currentTurn(el)
     const compact = el.clientHeight < 210
     const question = current?.querySelector(".brain-question")
@@ -55,36 +57,51 @@ export function usePlanScroll(round: string, waiting: boolean) {
       }
       if (fits) shift = Math.max(shift, bottom - bounds.bottom + 4)
     }
-    el.scrollTop += shift
+    el.scrollTop += shift > 0 ? Math.ceil(shift) : Math.round(shift)
   }
   useLayoutEffect(() => {
     const el = stream.current
     if (!el) return
+    let alive = true
     let height = el.clientHeight
-    let follow = true
+    let width = el.clientWidth
     const measure = () => {
       // The browser may dispatch its resize-induced scroll before ResizeObserver.
       // Keep the last *visible* question as the anchor while the keyboard moves.
-      if (height !== el.clientHeight) return
+      if (!el.clientHeight || height !== el.clientHeight) return
       const current = currentTurn(el)
       const bounds = el.getBoundingClientRect()
       const question = current?.querySelector(".brain-question")?.getBoundingClientRect()
+      const action = el.querySelector(".gask-suggestion:not([data-choice]) button")?.getBoundingClientRect()
       const atEnd = el.scrollHeight - el.scrollTop - height < 2
-      follow = atEnd || !!question && question.top >= bounds.top && question.bottom <= bounds.bottom
+      const inView = (r?: DOMRect) => !!r && r.top >= bounds.top - 1 && r.bottom <= bounds.bottom + 1
+      followRef.current = atEnd || inView(question) || inView(action)
       setAway(!atEnd && !!current && current.getBoundingClientRect().top >
         bounds.bottom - Math.min(120, height / 3))
     }
-    const resize = new ResizeObserver(() => {
+    const sync = () => {
+      if (!alive || !el.clientHeight || (height === el.clientHeight && width === el.clientWidth)) return
       height = el.clientHeight
-      if (follow) latest()
+      width = el.clientWidth
+      if (followRef.current) latest()
       measure()
-    })
+    }
+    const onResize = () => {
+      sync()
+      queueMicrotask(sync)
+    }
+    const resize = new ResizeObserver(sync)
     resize.observe(el)
     el.addEventListener("scroll", measure, { passive: true })
+    window.addEventListener("resize", onResize)
+    window.visualViewport?.addEventListener("resize", onResize)
     measure()
     return () => {
+      alive = false
       resize.disconnect()
       el.removeEventListener("scroll", measure)
+      window.removeEventListener("resize", onResize)
+      window.visualViewport?.removeEventListener("resize", onResize)
     }
   }, [])
   useLayoutEffect(() => {

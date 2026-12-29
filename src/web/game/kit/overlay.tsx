@@ -8,7 +8,6 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type CSSProperties,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react"
@@ -303,7 +302,6 @@ function OverlayFrame({ open, onClose, title, subtitle, tone = "calm", headerExt
   }, [captureExit])
   const [dragY, setDragY] = useState(0)
   const dragStart = useRef<{ y: number; at: number } | null>(null)
-  const [vv, setVv] = useState<{ h?: number; kb: number }>({ kb: 0 })
 
   useLayoutEffect(() => {
     if (!open) return
@@ -368,10 +366,17 @@ function OverlayFrame({ open, onClose, title, subtitle, tone = "calm", headerExt
     const updateViewport = () => {
       const vp = window.visualViewport
       if (!vp) return
+      const h = Math.round(vp.height)
       const kb = Math.max(0, Math.round(window.innerHeight - vp.height - vp.offsetTop))
-      setVv({ h: Math.round(vp.height), kb })
+      if (kb === 0 && h === window.innerHeight && Math.round(vp.offsetTop) === 0) {
+        backdrop.style.removeProperty("--gk-vv-h")
+      } else {
+        backdrop.style.setProperty("--gk-vv-h", `${h}px`)
+      }
+      backdrop.style.setProperty("--gk-kb", `${kb}px`)
     }
     updateViewport()
+    window.addEventListener("resize", updateViewport)
     window.visualViewport?.addEventListener("resize", updateViewport)
     window.visualViewport?.addEventListener("scroll", updateViewport)
     window.addEventListener("keydown", onKey, true)
@@ -382,6 +387,7 @@ function OverlayFrame({ open, onClose, title, subtitle, tone = "calm", headerExt
       sheets.splice(sheets.indexOf(backdrop), 1)
       updateSheets()
       if (!sheets.length) document.body.style.overflow = savedOverflow
+      window.removeEventListener("resize", updateViewport)
       window.visualViewport?.removeEventListener("resize", updateViewport)
       window.visualViewport?.removeEventListener("scroll", updateViewport)
       window.removeEventListener("keydown", onKey, true)
@@ -423,16 +429,10 @@ function OverlayFrame({ open, onClose, title, subtitle, tone = "calm", headerExt
     }
   }
 
-  const sheetStyle = {
-    "--gk-vv-h": vv.h ? `${vv.h}px` : undefined,
-    "--gk-kb": `${vv.kb}px`,
-  } as CSSProperties
-
   const content = (
     <div
       className="gk-sheet-backdrop"
       data-centered={centered}
-      style={sheetStyle}
       onMouseDown={e => {
         if (e.target === e.currentTarget) closeNow()
       }}
