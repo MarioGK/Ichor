@@ -30,7 +30,7 @@ import { chatMark } from "./seen.ts"
 export { useShallow }
 
 type All = { [K in Kind]: Docs[K][] }
-export type Store = { kind: string; ok: boolean; why?: string }
+export type Store = import("../store-status.ts").StoreStatus
 export type Here = { users: string[]; typing: string[] }
 export type State = All & {
   /** "nogod" is somebody who is signed in but belongs to no God. */

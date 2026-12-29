@@ -327,7 +327,19 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
       if (!predecessor && (remote ? slot.base === undefined || remote.data.rev !== slot.base : slot.base !== undefined)) {
         return defer(slot, conflict)
       }
-      if (predecessor) slot.base = remote ? Number(remote.data.rev) : undefined
+      if (predecessor) {
+        const base = remote ? Number(remote.data.rev) : undefined
+        // Each newly stored attempt is progress, although its reply was lost and
+        // a later edit waits. Seeing the same one again keeps the backoff.
+        if (base !== slot.base && slot.sent.some(s => matches(s, remote))) {
+          slot.failures = 0
+          slot.cause = undefined
+          slot.since = time.now()
+          // As after a receipt: an earlier delete cannot explain a later absence.
+          if (remote) slot.sent = slot.sent.filter(s => s.json !== null)
+        }
+        slot.base = base
+      }
       if (remote && !remote.updatedAt) return defer(slot, unknown)
       guard = remote?.updatedAt ?? null
     }

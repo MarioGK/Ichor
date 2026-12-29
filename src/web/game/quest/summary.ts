@@ -121,6 +121,24 @@ export function questSummary({ q, tasks, glance, status, guest, connected }: Inp
     progress = "Paused."
     blocker = "Work is on hold."
     next = can("resume") ? "Resume when ready." : "Waiting for someone to resume."
+  } else if (q.state === "stuck" && q.help?.state === "waiting" && q.help.after !== undefined &&
+      !q.help.forIchor && !q.help.repairKey && !q.part && !q.small && !q.broke && q.after?.includes(q.help.after) && q.behind) {
+    // The current wait takes precedence over the failure that led to recovery.
+    progress = join("Waiting", own.length ? `${done.length} of ${own.length} tasks done` : "")
+    const question = shownQuestions(q)[0]
+    if (question) {
+      blocker = question.kind === "approval" ? "Permission needed." : "A question needs an answer."
+      next = restricted ? "Waiting for the owner." : "Open the question and answer it."
+    } else {
+      blocker = read(s.now) || "Waiting for recovery."
+      const active = (n: number) => q.behind!.includes(n)
+      next = restricted ? "Ichor will check again." :
+        !q.behind.length ? "Check what still holds up recovery." :
+        q.behindOwner?.some(active) ? "Review the decision on the earlier quest." :
+        q.behindStopped?.some(active) ? "Check the stopped quest." :
+        q.behindStuck?.some(active) ? "Check the blocked quest." :
+          "Ichor checks again when the earlier work is done."
+    }
   } else if (q.state === "stuck") {
     progress = "Stuck."
     // Recorded failures have a plain status. Keep raw diagnostics in Details, including recognizable legacy failures.

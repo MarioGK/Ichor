@@ -7,6 +7,7 @@ import { noteProjectWrite } from "./project-revision.ts"
 import { noteRevision } from "./write-revision.ts"
 import { mkdirSync, existsSync, readFileSync } from "node:fs"
 import { createClient, type DatabaseClient, type SdkError } from "@terrascale/sdk"
+import { observeStoreStatus } from "./store-status.ts"
 import { startSync } from "./store-sync.ts"
 import { freshRead, missing, terraStorage, waitForWrites, writeQueue } from "./write-queue.ts"
 import { isProofMedia } from "./proof-media.ts"
@@ -298,6 +299,7 @@ export function storageFailure(store: "public" | "private", failed: boolean, rea
   } else failures.delete(store)
   state.ok = !failures.size
   state.why = state.ok ? undefined : "TerraScale has unconfirmed writes."
+  observeStoreStatus(state)
 }
 const wrong = (e: SdkError) => `${e.code}: ${e.message}`
 
@@ -528,6 +530,7 @@ export async function openStore() {
     for (const doc of all(kind)) if (deleted(kind, doc)) remove(kind, doc.id)
   }
   state.ok = !failures.size
+  observeStoreStatus(state)
   if (storage) pending.start(storage)
   startPrivateWrites()
   initialSnapshotReady = true

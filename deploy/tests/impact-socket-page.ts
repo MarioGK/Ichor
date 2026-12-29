@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, appendFileSync, writeFileSync } from "n
 import { homedir, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { fakeTs } from "../fake-ts.ts"
+import { liveProof } from "../../src/live-proof.ts"
 import { project, leaders } from "../made-up.ts"
 import { findChromium, withPage, type Page } from "../page-kit.ts"
 import { freePort } from "../side.ts"
@@ -139,7 +140,10 @@ async function exercise(page: Page, width: number) {
   }
   const send = (kind:"quest"|"task", id:string, patch:Partial<Quest>|Partial<Task>) => batch({kind,id,patch})
   const change = (patch:Partial<Quest>,id="q42") => send("quest",id,patch)
-  const deliver = () => ({state:"delivered" as const,ended:Date.now(),built:"Drafts survive reload."})
+  const deliver = () => {
+    const ended = Date.now(), commit = "a".repeat(40)
+    return { state: "delivered" as const, ended, commit, liveProof: liveProof(commit, ended, project.live!), built: "Drafts survive reload." }
+  }
   const quest = (n:number,title:string,state:Quest["state"]="working"):Quest => ({
     id:"q"+n,n,title,project:project.id,goal:title,round:2,state,at:now-2000-(42-n)*1000,
   })

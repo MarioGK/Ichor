@@ -104,6 +104,20 @@
 .ib-item:focus-visible, .ib-item .gask-who:focus-visible, .ib-dtitle:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 .ib-item :is(input, textarea) { scroll-margin-block: var(--space-4) calc(var(--tap) + var(--space-4)); }
 
+/* Release the stacked sticky header when a phone keyboard shrinks the viewport or while typing an answer. */
+@media (max-height: 500px) {
+  .ib-page { scroll-padding-block-start: var(--space-3); }
+  .ib-head { position: static; }
+}
+@media (max-width: 759px) {
+  .ib-page:has(.ib-item :is(textarea, input:not([type="checkbox"], [type="radio"], [type="range"])):focus) {
+    scroll-padding-block-start: var(--space-3);
+  }
+  .ib-page:has(.ib-item :is(textarea, input:not([type="checkbox"], [type="radio"], [type="range"])):focus) .ib-head {
+    position: static;
+  }
+}
+
 .ib-context > p, .ib-plan-details { margin: 0 0 var(--space-2); }
 .ib-plan-details ul { margin: var(--space-1) 0 0; padding-left: var(--space-4); color: var(--text-2); }
 

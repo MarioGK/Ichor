@@ -229,4 +229,32 @@ assert.equal(unsafe.wish, "Drafts")
 assert.match(unsafe.changed, /Angel/)
 assert.doesNotMatch(JSON.stringify(unsafe), /private|judge|bun run/i)
 assert.equal(questSummary({ q: base, tasks: [{ ...task, quest: "other" }], connected: true }).proof, "No checks recorded.")
+
+// The saved delivery link still identifies 102. Only 111 is holding the retry.
+const recovering: Quest = { ...base, n: 112, state: "stuck", why: "Internal failure on server north.",
+  after: [102, 111], behind: [111], help: { state: "waiting", after: 102, afterId: "q102", n: 1, total: 1, reasons: [] } }
+const saved: Task[] = [1, 2, 3, 4].map(n => ({ id: "task" + n, n, title: "Copy " + n, brief: "", tries: 1,
+  quest: n === 4 ? "other" : recovering.id, after: [], state: n === 3 ? "stuck" : "done" }))
+const waitCard = (patch: Partial<Quest> = {}, guest = false, connected = true) =>
+  questSummary({ q: { ...recovering, ...patch }, tasks: saved, guest, connected })
+const partial = waitCard()
+assert.equal(partial.progress, "Waiting · 2 of 3 tasks done")
+assert.equal(partial.blocker, "Waits for quest 111.")
+assert.equal(partial.next, "Ichor checks again when the earlier work is done.")
+assert.doesNotMatch(JSON.stringify(partial), /102|Internal|verified|Stuck\./i)
+assert.equal(waitCard({ behindOwner: [111] }).next, "Review the decision on the earlier quest.")
+assert.equal(waitCard({ behindStopped: [111] }).next, "Check the stopped quest.")
+assert.equal(waitCard({ behindStuck: [111] }).next, "Check the blocked quest.")
+assert.equal(waitCard({ behind: [] }).blocker, "Prerequisites finished. Waiting for recovery.")
+assert.equal(waitCard({ behind: [] }).next, "Check what still holds up recovery.")
+assert.equal(waitCard({ questions: privateQuest.questions }).blocker, "A question needs an answer.")
+assert.equal(waitCard({ questions: privateQuest.questions }).next, "Open the question and answer it.")
+assert.equal(waitCard({ questions: privateQuest.questions }, true).next, "Waiting for the owner.")
+assert.equal(waitCard({}, false, false).next, "Reconnect for the latest update.")
+for (const hidden of [waitCard({ may: [], behindOwner: [111] }), waitCard({ behindStopped: [111] }, true)]) {
+  assert.doesNotMatch(JSON.stringify(hidden), /111|102|Internal|Review|Check the|answer it/)
+}
+assert.equal(waitCard({ help: undefined }).progress, "Stuck.")
+assert.equal(waitCard({ help: { ...recovering.help!, forIchor: true } }).progress, "Stuck.")
+assert.equal(waitCard({ state: "paused" }).progress, "Paused.")
 console.log("Quest summaries cover all saved states, evidence, recovery and restricted views.")

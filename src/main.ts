@@ -72,6 +72,7 @@ import * as skills from "./skills.ts"
 import { speech } from "./speech.ts"
 import { eta, say, usual, type Usual } from "./status.ts"
 import * as voice from "./voice.ts"
+import { storeStatus } from "./store-status.ts"
 import { all, automationPaused, ensureMedia, get, listen, manualOnly, openStore, save, settled, state, storageDiagnostics } from "./store.ts"
 import type { Change, Project, Quest, Task } from "./types.ts"
 import { view as viewMedia } from "./view.ts"
@@ -578,7 +579,7 @@ const server = Bun.serve<Socket>({
       ws.data.off = joined.off
       ws.data.mark = joined.mark
       const user = joined.user ?? { id: me.id, name: "", email: "", at: 0 }
-      const store = { kind: state.kind, ok: state.ok, why: me.owner ? state.why : undefined }
+      const store = storeStatus.read(me.owner)
       const home = me.owner ? homeFolder.status() : undefined
       const skillsWaiting = me.owner ? skills.waiting() : undefined
       ws.send(JSON.stringify({ hello: version, me: { ...user, role: roleOf(me) }, ...joined.start, mark: joined.mark(), store, ...(home && { home }), ...(skillsWaiting !== undefined && { skillsWaiting }), speech: speech() }), true)
@@ -658,7 +659,14 @@ agents.setOrigin(origin || local)
 setInterval(() => { for (const socket of shared.sockets()) if (!live(socket.me.session)) socket.close() }, 60_000)
 
 // The page shows whether TerraScale and the God's folder are in sync.
-let told = JSON.stringify(state)
+storeStatus.listen(ownerOnly => {
+  const owner = JSON.stringify({ store: storeStatus.read(true) })
+  const member = JSON.stringify({ store: storeStatus.read(false) })
+  for (const socket of shared.sockets()) {
+    if (ownerOnly && !socket.me.owner) continue
+    try { socket.send(socket.me.owner ? owner : member) } catch { socket.close() }
+  }
+})
 let toldHome = JSON.stringify(homeFolder.status())
 function broadcastHome() {
   const status = homeFolder.status(), nowHome = JSON.stringify(status)
@@ -686,22 +694,7 @@ function broadcastSkills() {
   else { skillsTimer = setTimeout(sendSkillsRev, wait); skillsTimer.unref?.() }
 }
 skills.listenSkills(broadcastSkills)
-let unhealthyTicks = 0
-setInterval(() => {
-  // Suppress single-tick (<3-6 s) self-healing resets in the UI; report recovery immediately.
-  if (!state.ok) {
-    unhealthyTicks++
-  } else {
-    unhealthyTicks = 0
-  }
-  const shown = state.ok || unhealthyTicks >= 2 ? state : { kind: state.kind, ok: true }
-  const now = JSON.stringify(shown)
-  if (now !== told) {
-    told = now
-    for (const socket of shared.sockets()) socket.send(JSON.stringify({ store: { kind: shown.kind, ok: shown.ok, why: socket.me.owner ? ("why" in shown ? shown.why : undefined) : undefined } }))
-  }
-  broadcastHome()
-}, 3_000)
+setInterval(broadcastHome, 3_000)
 
 async function stop() {
   if (stopping) return

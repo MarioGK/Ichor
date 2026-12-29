@@ -313,11 +313,12 @@ export function Notices({
   onClearWrong?: () => void
 }) {
   const tone = useArtTone()
+  const waiting = live.state === "open" && live.store && !live.store.ok && !live.store.checking ? live.store : undefined
   const hasAny =
     live.state === "locked" ||
     live.state === "nogod" ||
     live.state === "closed" ||
-    (live.state === "open" && !!live.store && !live.store.ok) ||
+    waiting ||
     live.update ||
     !!live.note ||
     !!live.wrong
@@ -327,6 +328,12 @@ export function Notices({
   return (
     <>
     {live.state === "closed" && <ConnectionBar outage={live.outage} />}
+    {waiting && (
+      <section className="gt-store" role="status" title={waiting.why}>
+        <strong>Waiting for TerraScale to confirm changes</strong>
+        <span>Retrying. A server restart could lose these changes.</span>
+      </section>
+    )}
     <div className="gt-notices" aria-label="Status notices">
       {live.state === "locked" && (
         <div className="gt-notice" data-tone="you" role="alert">
@@ -347,15 +354,6 @@ export function Notices({
           <div className="gt-notice-body">
             <strong>You no longer belong to any God here.</strong>
             <span className="gt-notice-sub">Showing what was loaded last.</span>
-          </div>
-        </div>
-      )}
-
-      {live.state === "open" && live.store && !live.store.ok && (
-        <div className="gt-notice" data-tone="calm" role="status" title={live.store.why}>
-          <div className="gt-notice-body">
-            <strong>The store does not answer.</strong>
-            <span className="gt-notice-sub">Changes are kept and sent when it returns.</span>
           </div>
         </div>
       )}
