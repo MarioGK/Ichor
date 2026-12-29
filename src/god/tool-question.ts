@@ -24,7 +24,8 @@ export async function redirectToolQuestion(p: Kept, lane: string, run: KeptRun, 
   if (candidates.length) {
     const { adminMessage } = await import("./admin-catalog.ts")
     if (!current()) return true
-    if (candidates.some(m => mixedRequest(m.text) || adminMessage(m.text))) return false
+    const shared = !!p.members?.length || theirs
+    if (candidates.some(m => mixedRequest(m.text) || adminMessage(m.text, shared))) return false
   }
   const turn = { ...(run.turn ?? cloneTurn(run, notes)), ...(follow && { follow }), pending: undefined, toolAsks: 1 }
   const reading = p.reading

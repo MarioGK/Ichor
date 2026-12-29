@@ -1,10 +1,10 @@
 import { unassignedItem } from "../pending-link.ts"
 export { unassignedItem }
-import { adminCandidate } from "./admin-discovery.ts"
+import { adminCandidate, mixedRequest, ordinaryQuestMove } from "./admin-discovery.ts"
 import { localReference } from "../conversation-target.ts"
 import { citePreview } from "../cite.ts"
 import { isOwnerNote } from "../decide.ts"
-import { NOTE_ROLE, noteRole } from "../note-author.ts"
+import { NOTE_ROLE, noteRole, projectOwnerAuthor } from "../note-author.ts"
 import { HOPS } from "../engine/requesters.ts"
 import * as home from "../home.ts"
 import { ownerOnlyMessage, publicQuest, safeQuestTitle } from "../member.ts"
@@ -106,7 +106,8 @@ export const guest = (m: Message) => !!m.by && get("user", m.by)?.role === "gues
 export const otherGodNote = (m: Note) => !!(m.by && project(m.by)) || !!m.back
 export const isGodTidy = (m: Message) => !!m.habit && m.tidyOnly === true
 export const isAdminNote = (m: Note) =>
-  !m.habit && !m.todo && !m.wake && !m.other && !m.questChat && !m.about && !m.hops && !m.back && !otherGodNote(m) && adminCandidate(m.text)
+  !m.habit && !m.todo && !m.wake && !m.other && !m.questChat && !m.about && !m.hops && !m.back && !otherGodNote(m) && adminCandidate(m.text) &&
+  !(!!get("project", m.project)?.members?.length && !mixedRequest(m.text) && ordinaryQuestMove(m.text))
 export const noteLane = (m: Note) => m.routineModel !== undefined || isGodTidy(m) ? `habit:${m.id}` : m.questChat ? `quest-chat:${m.questChat}:${m.id}` : m.wake ? `wake:${m.id}` : m.todo ? `todo:${m.id}` : m.habit ? `habit:${m.id}` : otherGodNote(m) ? "god" : isAdminNote(m) ? `admin:${m.id}` : guest(m) ? (noteRole(m) === "project" ? `project-owner:${m.by}` : "member") : m.ownerOnly ? "owner-private" : isOwnerNote(m) ? "owner" : "member"
 export const privateNote = (m: Note) => !!m.ownerOnly || ownerOnlyMessage(m)
 export const privateTurn = (notes: readonly Note[]) => notes.some(privateNote)
@@ -115,7 +116,8 @@ export const missedLine = (m: Note, why: string, tries?: number) => {
   if (unassignedItem(m)) return "The request is saved. I couldn’t verify a quest for it yet. I’ll check for a matching saved change automatically."
   const label = privateNote(m) ? "your private message" : `"${oneLine(m.text || citePreview(m.cites)).slice(0, 200)}"`
   const head = tries ? `I could not deal with this message in ${tries} tries` : "I could not deal with this message"
-  return `${head} (${oneLine(why).slice(0, 200)}): ${label}. It stays open on my board. Use Try again or say it again in other words.`
+  const retry = isOwnerNote(m) || projectOwnerAuthor(m.project, [m]) === m.by
+  return `${head} (${oneLine(why).slice(0, 200)}): ${label}. It stays open on my board. ${retry ? "Use Try again or say it again in other words." : "Say it again in other words."}`
 }
 export function affectedWaitNotes(p: Kept, extra: readonly Note[] = []): Note[] {
   const byId = new Map<string, Note>()

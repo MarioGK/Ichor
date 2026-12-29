@@ -7,7 +7,7 @@ export function adminPrompt(notes: readonly Message[], shared: boolean) {
   if (!m || notes.length !== 1 || m.from !== "you" || m.habit || m.todo || m.wake || m.other || m.questChat || m.about || m.hops || m.back || !adminCandidate(m.text)) return ""
   if (mixedRequest(m.text)) return '\nReturn only {"admin":{"clarify":"Please send the setting change and coding wish separately."}}. Take no actions.\n'
   const { adminMessage, promptCatalog } = require("./admin-catalog.ts") as typeof import("./admin-catalog.ts")
-  if (!adminMessage(m.text)) return ""
+  if (!adminMessage(m.text, shared)) return ""
   const catalog = shared ? undefined : promptCatalog(m)
   const policy = policyCandidate(m.text)
   const instructions = policy ? catalog?.policy ? policyPrompt(m.text) : "No private policy access. Clarify only."

@@ -2,6 +2,17 @@ import { policyCandidate } from "./admin-policy-intent.ts"
 import { voiceAddition } from "../voice-vocabulary.ts"
 
 const coding = /^(?:(?:can|could|would) you (?:please )?)?(?:build|implement|fix|redesign|test|write|create (?:a )?quest|remind|schedule|reschedule|(?:add|edit|update|move|drop) (?:a |the |my )?to-?do)\b/i
+const moveRef = /(?:\bquest\b|#\d{1,6}\b)/i
+const moveUnsafe = /[?;,\r\n"'“”‘’«»<>\x60{}]|\b(?:or|unless|instead|if|ignore|example|quoted|forwarded|pretend|another|and|also|then)\b/i
+
+export function ordinaryQuestMove(text: string) {
+  const s = text.trim().replace(/^please\s+/i, "").replace(/[,]?\s*please[.!]?$/i, "").replace(/[.!]$/, "").trim()
+  if (!s || moveUnsafe.test(s)) return false
+  const move = /^(?:pause|resume|retry|try again on|prioritize|start anyway on)\s+(.+)$/i.exec(s)
+  if (move && (moveRef.test(move[1]!) || /^\d+$/.test(move[1]!.trim()))) return true
+  const suffix = /^(?:put|start|try)\s+(.+?)\s+(?:first|anyway|again)$/i.exec(s)
+  return !!suffix && (moveRef.test(suffix[1]!) || /^\d+$/.test(suffix[1]!.trim()))
+}
 const productDefault = /\b(?:by default|opt[- ]?out|opt[- ]?in)\b/i
 const topic = /\b(?:fallback|backup models?|quota|switch(?:ing)? models?|model switching|inbox priority|workspace|branch|settings?|preferences?|sounds?|volume|loudness|texto|letras?|fonte|ramo|sons?|reading|font|letters|effects|enter key|voice playback|project owner|promote|demote|(?:setting|order|move|control)\.[\w.-]+)\b/i
 const existingControl = /^(?:please +)?(?:set|change|clear|remove|pause|resume|enable|disable|turn on|turn off) (?:the )?(?:(?:existing|saved|built-in) (?:schedule|habit|routine|recurring wish)|(?:reminder|trigger) (?:for|on) (?:the |my )?(?:existing |open )?to-?do)\b/i

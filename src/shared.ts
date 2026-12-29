@@ -224,18 +224,23 @@ export async function olderQuests(
   }
 }
 
-export function older(me: Me, project: string, before: number, to?: string, since?: number, questChat?: string): Message[] {
+export function older(me: Me, project: string, before: number, to?: string, since?: number, questChat?: string, socket?: unknown): Message[] {
   const p = myGod(me, project).id, s = me.owner ? undefined : seen(me)
   if (questChat !== undefined && (!me.owner || get("quest", questChat)?.project !== p)) return []
   const chat = all("message").flatMap(m => m.wake || hiddenDeadlineMessage(me, m.id) || m.project !== p || m.questChat !== questChat ? [] : s ? (partOf(s, "message", m) as Message | undefined) ?? [] : forOwner("message", m))
     .sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))
-  if (!to && since === undefined) return chat.filter(m => m.at < before).slice(-PAGE)
-  const hit = chat.findIndex(m => to ? m.id === to : m.at > since!)
-  if (hit < 0) return []
-  const start = Math.max(0, hit - REACH_BEFORE), cut = chat.findIndex(m => m.at > before)
-  const upTo = cut < 0 ? chat.length : cut
-  if (to) return chat.slice(start, Math.min(Math.max(upTo, hit + 1), start + REACH_MAX))
-  return start >= upTo ? [] : chat.slice(Math.max(start, upTo - REACH_MAX), upTo)
+  let rows: Message[]
+  if (!to && since === undefined) rows = chat.filter(m => m.at < before).slice(-PAGE)
+  else {
+    const hit = chat.findIndex(m => to ? m.id === to : m.at > since!)
+    if (hit < 0) return []
+    const start = Math.max(0, hit - REACH_BEFORE), cut = chat.findIndex(m => m.at > before)
+    const upTo = cut < 0 ? chat.length : cut
+    rows = to ? chat.slice(start, Math.min(Math.max(upTo, hit + 1), start + REACH_MAX))
+      : start >= upTo ? [] : chat.slice(Math.max(start, upTo - REACH_MAX), upTo)
+  }
+  if (socket !== undefined) peerBySocket.get(socket)?.rememberMessages?.(rows)
+  return rows
 }
 
 type Peer = {
@@ -247,6 +252,7 @@ type Peer = {
   watchServers?: boolean
   deferredQuests?: Set<string>
   rememberExtra?: (quests: Quest[], tasks: Task[], tavern: Tavern[], media: Media[]) => void
+  rememberMessages?: (messages: Message[]) => void
 }
 const peers = new Set<Peer>()
 const peerBySocket = new Map<unknown, Peer>()
@@ -422,6 +428,13 @@ function memberFeed(me: Me, send: (text: string) => void, parts: boolean, onDemo
     rememberDocs(kind: Kind, docs: { id: string }[]) {
       for (const doc of docs) known.set(`${kind} ${doc.id}`, { kind, id: doc.id, text: JSON.stringify(doc) })
     },
+    rememberMessages(messages: Message[]) {
+      for (const m of messages) {
+        rememberCard(m)
+        if (m.conversationAnswer) olderAnswers.add(m.id)
+        known.set(`message ${m.id}`, { kind: "message", id: m.id, text: JSON.stringify(m) })
+      }
+    },
     see(c: Change) {
       const s = seen(me)
       const has = c.kind === "project" || c.kind === "user" ? reach(s) : had
@@ -503,6 +516,7 @@ export function connect(me: Me, send: (text: string) => void, close: () => void,
           feed.rememberDocs("media", media)
         }
       : undefined,
+    rememberMessages: feed ? messages => feed.rememberMessages(messages) : undefined,
     see(c, text) {
       if (c.kind === "media" && "doc" in c && isProofMedia(c.doc)) return
       if (c.kind === "quest") {

@@ -21,6 +21,29 @@ const unique = <T>(rows: readonly T[]) => rows.length === 1 ? rows[0] : undefine
 const enabled = (verb: string) => /^(enable|resume|turn on|star|favorite)$/i.test(verb)
 const tier = (role: string) => /^angel$/i.test(role) ? "judge" : role.toLowerCase()
 
+function scopedShape(s: string) {
+  const shapes = [
+    /^(?:turn on|turn off|enable|disable|pause|resume) (?:the )?(?:server|worker|machine) ([\w.-]+)$/i,
+    /^(?:turn on|turn off|enable|disable) (?:settling (?:of )?)?quiet threads (?:on|for) (?:server )?([\w.-]+) (?:after|for) (\d+) days?$/i,
+    /^(?:set|change|replace) (?:the )?(?:workspace |project )?(?:workers|servers|worker list) (?:to|with) (.+)$/i,
+    /^(?:set|change|replace) (?:the )?(party|leader|god|angel|helper) (?:alternatives|backup models|allowed models|model alternatives) (?:to|with) (.+)$/i,
+    /^(?:set|change|replace) (?:the )?allowed (party|leader|god|angel|helper) models (?:to|with) (.+)$/i,
+    /^(?:star|unstar|favorite|unfavorite) (?:the )?(?:model )?(.+)$/i,
+    /^(?:set|change) (?:the )?voice (?:delivery|input) for (.+?) to (automatic|transcript|audio)$/i,
+    /^(?:set|change|clear|remove) (?:the )?(?:reminder|trigger) (?:for|on) (?:the |my )?(?:existing |open )?to-?do (.+)$/i,
+    /^(?:pause|resume|retry|try again on|prioritize|put first|start anyway on|make a follow-up (?:quest )?for|create a follow-up (?:quest )?from) (.+)$/i,
+    /^(?:put|start|try) (.+) (?:first|anyway|again)$/i,
+    /^(?:set|change|choose|switch) (?:the )?(party|leader|angel|helper|fallback|replacement) model (?:for|on) (.+?) to (.+)$/i,
+    /^(?:use|choose) (.+?) as (?:the )?(party|leader|angel|helper|fallback|replacement) model (?:for|on) (.+)$/i,
+    /^(?:clear|remove) (?:the )?(party|leader|angel|helper) (?:model )?override (?:for|on) (.+)$/i,
+  ]
+  if (shapes.some(re => re.test(s))) return true
+  const routine = /^(pause|resume|enable|disable|turn on|turn off|set|change) (?:the )?(?:existing|saved|built-in) (schedule|habit|routine|recurring wish) (?:named |called )?(.+)$/i.exec(s)
+  if (!routine) return false
+  if (/^(set|change)$/i.test(routine[1]!)) return /^(.+?) (time zone|timezone|model|timing|time) to (.+)$/i.test(routine[3]!)
+  return true
+}
+
 export function allowedChange(c: Context, x: Change) {
   const e = registry.find(row => row.id === x.id)
   if (!e || c.audience !== "private" || !c.project || c.project.archived ||
@@ -201,7 +224,7 @@ export function resolveScoped(text: string, c?: Context): Resolution {
       : effects ? { id: "control.effects.anyway", value: enabled(effects[1]!) }
       : priority ? { id: "order.inbox.priority", value: ["normal", "high", "highest"].indexOf(priority[1]!.toLowerCase()) }
       : c ? named(c, s) : undefined
-    if (!x || c && !allowedChange(c, x)) return clarify
+    if (!x || (c && !allowedChange(c, x))) return c || scopedShape(s) ? clarify : none
     return { kind: "exact", changes: parseRequest({ requestId: "scoped", changes: [x] }).changes }
   } catch { return clarify }
 }

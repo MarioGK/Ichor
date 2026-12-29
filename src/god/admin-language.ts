@@ -51,6 +51,14 @@ function subjects(e: Entry) {
   return /^(name|from|to)$/i.test(e.title) ? names : [...names, e.title.toLowerCase()]
 }
 
+let knownSubjects: Set<string> | undefined
+function settingSubjects() {
+  return knownSubjects ??= new Set([
+    "model", "repository", "live address", "quiet hours", "care at night",
+    ...registry.flatMap(e => e.id.startsWith("setting.") ? subjects(e) : []),
+  ])
+}
+
 const enterChoices: Readonly<Record<string, "send" | "line">> = {
   send: "send",
   "send it": "send",
@@ -170,11 +178,14 @@ function setting(s: string): Resolution {
   const toggle = /^(enable|disable|turn on|turn off|mute|unmute) (.+)$/i.exec(command)
   const named = /^(?:set|change|choose|switch|turn) (.+?) (?:to|as) (.+)$/i.exec(command)
   const m = toggle ?? named
-  if (!m) return /^(?:set|change|choose|switch) (?:the |my )?(?:quiet hours|model|repository|live address|care at night)\b/i.test(body) ? clarify : none
+  if (!m) {
+    const bare = /^(?:set|change|choose|switch) (?:the |my |this )?(.+?)(?: please)?$/i.exec(body)?.[1]?.trim().toLowerCase()
+    return bare && settingSubjects().has(bare) ? clarify : none
+  }
   const subject = m[toggle ? 2 : 1]!.toLowerCase().replace(/^(?:the|my|this) /, "")
   const options = registry.filter(e => e.id.startsWith("setting.") && e.scope !== "server" &&
     (e.risk === "low" || e.risk === "consequential") && subjects(e).includes(subject))
-  if (!options.length) return /\b(?:model|quiet hours|repository|live address)\b/.test(subject) ? clarify : none
+  if (!options.length) return settingSubjects().has(subject) ? clarify : none
   const e = options[0]!
   if (options.length !== 1 || scope && e.scope !== scope || /^(?:un)?mute$/i.test(m[1]!) && e.id !== sound) return clarify
   const value = toggle ? /^(enable|turn on|unmute)$/i.test(m[1]!) : literal(e, m[2]!)

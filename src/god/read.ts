@@ -366,9 +366,10 @@ async function reading(p: Kept) {
     l = await patient(run)
   }
 
+  const shared = !!p.members?.length || theirs
   const candidates = l.state === "done" ? notes.filter(isAdminNote) : []
   const requested = candidates.length ? await import("./admin-catalog.ts").then(({ adminMessage }) =>
-    candidates.filter(m => mixedRequest(m.text) || adminMessage(m.text))) : []
+    candidates.filter(m => mixedRequest(m.text) || adminMessage(m.text, shared))) : []
   if (changed()) { addLeaving(p.id, run); return }
   const now = project(p.id)
   const same = now && runOf(now, theirs)

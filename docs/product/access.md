@@ -89,7 +89,9 @@ Your [settings](../../src/quest-watch.ts) stay out of shared history and other p
 
 ## Project ownership
 
-The [God checks the author’s current workspace role](../../src/note-author.ts) even in a conversation that began before a role change. A project Owner can choose **Try again** on their own failed, open God chat message in that project. The [server checks the sender, project and attempt](../../src/note-retry.ts) again when tapped. The global owner can also recover an eligible project Owner’s direct message in place. The original author stays responsible for the request. Check both workspaces, demotion and denial cases.
+The [God checks the author’s current workspace role](../../src/note-author.ts) even in a conversation that began before a role change. A project Owner can choose **Try again** on their own failed, open God chat message in that project. The [server checks the sender, project and attempt](../../src/note-retry.ts) again when tapped. The global owner can also recover an eligible project Owner’s direct message in place. The original author stays responsible for the request. The [live role check](../../src/shared.ts) also covers messages loaded from older history when a person loses access or changes roles.
+
+In shared chat, a workspace Owner can ask the God to pause a quest or put it first. These [queue commands](../../src/god/admin-discovery.ts) keep their usual permission checks. Settings administration in shared chat stays read-only.
 
 Several people can be Owners of the same project. Only the permanent global owner can grant or revoke that role. The global owner always has access and cannot be demoted or removed, so every project keeps at least one Owner. Project ownership gives no authority over other workspaces, credentials, infrastructure or global administration.
 

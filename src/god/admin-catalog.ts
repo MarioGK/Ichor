@@ -7,9 +7,10 @@ import type { Context, Entry } from "../capabilities/types.ts"
 import type { Message } from "../types.ts"
 import { resolveLanguage } from "./admin-language.ts"
 import { adminRequest, fallback } from "./admin-intent.ts"
-import { suggestedControl } from "./admin-discovery.ts"
+import { mixedRequest, ordinaryQuestMove, suggestedControl } from "./admin-discovery.ts"
 
-export function adminMessage(text: string) {
+export function adminMessage(text: string, shared = false) {
+  if (shared && !mixedRequest(text) && ordinaryQuestMove(text)) return false
   if (adminRequest(text)) return true
   const subject = text.trim().replace(/^please +/i, "").replace(/[.!?]$/, "")
     .replace(/^(?:show|explain|inspect|set|change|enable|disable|turn on|turn off) (?:the |my )?/i, "")

@@ -26,12 +26,12 @@ export const orders = {
     await (spoken !== words ? withoutOwnerAction(send) : me.owner ? send() : withMemberNote(me, project, words, re?.message, send))
     return mid ? { got: mid } : undefined
   },
-  older: (x, me) => {
+  older: (x, me, ws?: unknown) => {
     const ask = opt(x.ask, v => {
       if (typeof v !== "string" || !/^[A-Za-z0-9_-]{1,32}$/.test(v)) no("Invalid ask id.")
       return v
     })
-    const rows = shared.older(me, id(x.project), num(x.before, 0, Number.MAX_SAFE_INTEGER), opt(x.to, id), opt(x.since, v => num(v, 0, Number.MAX_SAFE_INTEGER)), opt(x.questChat, id))
+    const rows = shared.older(me, id(x.project), num(x.before, 0, Number.MAX_SAFE_INTEGER), opt(x.to, id), opt(x.since, v => num(v, 0, Number.MAX_SAFE_INTEGER)), opt(x.questChat, id), ws)
     const media = shared.mediaForDocsSync(me, rows)
     return {
       older: rows,
