@@ -65,7 +65,7 @@ try {
   await check("member server view excludes own workspace Seraphim from otherWork while counting foreign Seraphim", () => {
     const ownQ = makeQuest("q-own", ownProj.id, { review: makeReview([makeCheck("S1", "seraph-own")]) })
     const foreignQ = makeQuest("q-foreign", foreignProj.id, { review: makeReview([makeCheck("S1", "seraph-foreign")]) })
-    const ctx = seen({ id: member.id, session: "member-session", owner: false })
+    const ctx = seen({ id: member.id })
     const shown = memberView(ctx, "server", srv) as typeof srv | undefined
     assert.ok(shown, "member should see shared owned server")
     assert.equal(shown.other, 1, `expected only foreign Seraph in otherWork, got ${shown.other}`)

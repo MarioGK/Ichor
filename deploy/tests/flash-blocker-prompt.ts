@@ -136,7 +136,7 @@ try {
     save("quest", {
       ...base,
       judge: leadRun,
-      review: { key: reviewKey(p, base)!, commit, round: 2, mine: [2], first: 1, started: leadRun.started, files: 1, lines: 2, checks: [{ id: "S1", what: "wish 1", kind: "wish", wishes: [1], areas: [], state: "busy", tries: 0 }] },
+      review: { key: reviewKey(p, base)!, commit, round: 2, mine: [2], first: 1, started: leadRun.started, files: 1, lines: 2, checks: [{ id: "S1", what: "wish 1", kind: "wish", wishes: [1], areas: [], files: ["src/label.ts"], weight: 1, state: "busy", tries: 0 }] },
     } as Kept)
     pauseTiming.lookMs = 0
     pauseTiming.ms = 0
