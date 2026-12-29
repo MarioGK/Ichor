@@ -1,6 +1,7 @@
 /**
  * Guest status handlers, main say() entry, single-line and grouped wait formatters.
  */
+import { proofWaitSentences } from "../proof-waits.ts"
 import { needsYou } from "../needs.ts"
 import { confirmedDelivery } from "../live-proof.ts"
 import { can } from "../rights.ts"
@@ -345,6 +346,7 @@ export function waitLine(q: Quest, tasks: Task[] = [], opts: SayOpts = {}): stri
 }
 
 const groupWaitSentences: Record<Exclude<GroupWaitKind, "rent">, string> = {
+  ...proofWaitSentences,
   "workshop:queue": "Waiting for a free workshop to compile and test the changes.",
   get "workshop:release"() { return WAIT_RELEASE_SHOP },
   "server:down": "No server answers right now. Work continues once a server is back.",

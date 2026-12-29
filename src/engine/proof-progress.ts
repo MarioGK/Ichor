@@ -3,6 +3,7 @@
  * write. The runner still checks the execution key and copied file manifest
  * against a fresh checkout. This function never issues a verdict. */
 import { read } from "../media.ts"
+import { proofWaitSentences } from "../proof-waits.ts"
 import type { nativeRelease } from "../release-checks.ts"
 import { canReuseCachedRun } from "../proof-evidence.ts"
 import { proveKey } from "../proof-scope.ts"
@@ -41,7 +42,7 @@ export function keepReleaseProgress(next: Proof, previous: Proof[] | undefined, 
 }
 
 type Native = NonNullable<ReturnType<typeof nativeRelease>>
-export const evidenceWait = { wait: "Waiting for the saved check output to become available.", cause: "room" as const }
+export const evidenceWait = { wait: proofWaitSentences["workshop:output"], cause: "room" as const }
 
 /** A temporary storage failure is different from a missing or torn log.
  * The same raw output may serve several checks, so fetch it only once. */

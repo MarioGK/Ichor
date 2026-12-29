@@ -2,6 +2,7 @@
  * Shared types, constants, and small pure helpers for quest and task status.
  * Browser-safe leaf module: imports only shared words, rights, and types.
  */
+import { proofWaitKey, type ProofWaitKind } from "../proof-waits.ts"
 import { RIDE_WAIT } from "../train.ts"
 import { TURN_WAIT } from "../turn.ts"
 import { modelName, type ModelNames } from "../model-words.ts"
@@ -138,6 +139,7 @@ export type TaskSay = {
 }
 
 export type GroupWaitKind =
+  | ProofWaitKind
   | "workshop:queue"
   | "workshop:release"
   | "server:down"
@@ -183,9 +185,10 @@ export const WAIT_PLACE = "Waits for free memory on the servers."
 /** Exact `why` text (and shown sentence) while finished work waits until a server is free to compile and test it. */
 export const WAIT_SHOP = "Waits for its turn to be compiled and tested."
 export const WAIT_RELEASE_SHOP = "A release check goes live first."
-export function workshopWaitKey(why?: string) {
+export function workshopWaitKey(why?: string): "workshop:release" | "workshop:queue" | ProofWaitKind | undefined {
   if (why === WAIT_RELEASE_SHOP) return "workshop:release"
   if (why === WAIT_SHOP || why === "Waiting for a free workshop server.") return "workshop:queue"
+  return proofWaitKey(why)
 }
 export const UNVERIFIED_SLEEP = "The original worker is asleep without a verified backup. Its disk is protected."
 export const QUEUED_TURN = "The previous worker has a queued turn. Waiting for it to clear before retrying."
