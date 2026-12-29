@@ -276,7 +276,7 @@
 
 
 
-/* Footer: Servers -> Quota -> Settings */
+/* Footer: Servers -> Quota -> Agents (owner) -> Settings */
 .mn-foot {
   flex: none;
   max-height: 50%;
@@ -399,7 +399,7 @@
 
 /* On a phone the menu is a page of its own. */
 @media (max-width: 759px) {
-  .mn-inbox, .mn-agents, .app > .mn-rail { display: none }
+  .mn-inbox, .app > .mn-rail { display: none }
   .app[data-view="menu"] > .mn-rail { display: flex; border: 0 }
 }
 
