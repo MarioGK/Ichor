@@ -1479,7 +1479,11 @@ try {
           }
           for (const hash of ["skills", "schedules"]) {
             await openAs(token, `${who}-${hash}`, hash)
-            await browser.waitFor(`Boolean(document.querySelector('.app[data-page="chat"]:not([data-pending]) main'))`, `${width}px ${who} denied-route fallback on ${hash}`)
+            // A restricted address must reveal no more than an unknown one.
+            await browser.waitFor(`document.querySelector('.app[data-page="missing"]:not([data-pending]) main [role="status"] .gt-subtitle')?.textContent === "That place is not here"`,
+              `${width}px ${who} private fallback on ${hash}`)
+            need(!/Schedule failed|Schedule waiting|proposals waiting/i.test(await browser.evalPage<string>("document.body.innerText")),
+              `${width}px ${who} saw owner status at ${hash}`)
             need(!(await browser.evalPage<boolean>(restrictedSelector)), `${width}px ${who} opened ${hash} directly`)
           }
           await openAs(token, `${who}-routines`, "w/harbor/setup/routines")
