@@ -96,7 +96,7 @@ export function createThreadCommands(cli: Transport, read: ReadJson) {
         const partial = read(r.out)
         if (object(partial) && ("thread" in partial || "messages" in partial || "threadId" in partial)) return invalid()
       }
-      if (missing.test(r.err || r.out)) return { ok: false, kind: "unsupported", out: "", err: "This T3 worker does not support the requested command." }
+      if (missing.test(r.err) || (!r.out.includes("{") && missing.test(r.out))) return { ok: false, kind: "unsupported", out: "", err: "This T3 worker does not support the requested command." }
       return { ...r, ok: false, kind: "failed" }
     }
     return decode(r)

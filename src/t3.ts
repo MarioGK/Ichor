@@ -411,8 +411,12 @@ export type ThreadInfo = { ok: true; thread: ShownThread } | { ok: false; gone: 
 export async function threadInfo(s: Server, thread: string, strict = true): Promise<ThreadInfo> {
   const d = await show(s, thread, 0, 25_000, strict)
   if ("thread" in d) return { ok: true, thread: d.thread }
-  if (d.lost || d.notStarted) return { ok: false, gone: false, unavailable: true, why: "Thread details unavailable" }
-  return { ok: false, gone: GONE.test(said(d)), why: short(d) }
+  const raw = said(d)
+  const gone = GONE.test(raw)
+  if (d.lost || d.notStarted || (!gone && passing.test(raw))) {
+    return { ok: false, gone: false, unavailable: true, why: "Thread details unavailable" }
+  }
+  return { ok: false, gone, why: short(d) }
 }
 
 export type FetchMessagesResult =
@@ -1824,15 +1828,25 @@ function pendingInfo(t: ShownThread) {
   return { curPending, curQIds }
 }
 
+function queuedCount(t: ShownThread): number {
+  const countOf = (c?: number, items?: unknown[]) =>
+    typeof c === "number" && Number.isSafeInteger(c) && c >= 0 ? c
+      : Array.isArray(items) ? items.length : 0
+  return countOf(t.queuedMessageCount, t.queuedMessages) + countOf(t.pendingMessageCount, t.pendingMessages)
+}
+
 function didArrive(
   t: ShownThread,
   before: number | undefined,
   beforePending: number | undefined,
   beforeQIds: string[] | undefined,
+  beforeQueued?: number,
 ): boolean {
   const curCount = t.runCount ?? 0
   // One more turn than before: the message of a try without an answer did arrive.
   if (before !== undefined && curCount > before) return true
+  // A queued/pending message appeared on a busy thread after an uncertain try: do not duplicate it.
+  if (beforeQueued !== undefined && queuedCount(t) > beforeQueued) return true
   // A pending question disappeared after a failed try: do not send again (it would start a new turn).
   if (beforePending !== undefined && beforePending > 0) {
     const { curPending, curQIds } = pendingInfo(t)
@@ -1868,13 +1882,14 @@ async function reconcileSend(s: Server, r: Run, prior: ThreadShown, text: string
   const matches = (m: ThreadMessage) => m?.role === "user" && m.text === text
   const previous = Array.isArray(prior.messages) ? prior.messages.filter(matches) : []
   const before = prior.thread.runCount
+  const beforeQueued = queuedCount(prior.thread)
   await reconcileSound(clientRequestId, async deadline => {
     const remaining = deadline - Date.now()
     if (remaining < 500) return
     const seen = await show(s, r.thread, 12, Math.max(3_000, Math.min(5_000, remaining)))
     if (!("thread" in seen) || (prior.thread.branch && prior.thread.branch !== seen.thread.branch)) return
     const { curPending, curQIds } = pendingInfo(prior.thread)
-    if (didArrive(seen.thread, undefined, curPending, curQIds)) return true
+    if (didArrive(seen.thread, undefined, curPending, curQIds, beforeQueued)) return true
     if (before === undefined || (seen.thread.runCount ?? 0) <= before) return
     if (seen.messages?.some(m => matches(m) && (!previous.length ||
       (m.runId && previous.every(old => old.runId && old.runId !== m.runId))))) return true
@@ -1903,16 +1918,17 @@ function guardFollowup(r: Run, s: Server, t: ShownThread, answers: boolean) {
     throw new SendCancelled("Waiting for the original worker turn to finish.")
 }
 
-async function sendCli(r: Run, text: string, s: Server, answers: boolean, initialBefore?: number, guard?: SendOpts["guard"], onSent?: SendOpts["onSent"], soundRequestId?: string, initialPending?: number, initialQIds?: string[]) {
+async function sendCli(r: Run, text: string, s: Server, answers: boolean, initialBefore?: number, guard?: SendOpts["guard"], onSent?: SendOpts["onSent"], soundRequestId?: string, initialPending?: number, initialQIds?: string[], initialQueued?: number) {
   fits(text)
   let before = initialBefore
   let beforePending = initialPending
   let beforeQIds = initialQIds
+  let beforeQueued = initialQueued
   let diag = "The server does not answer."
   for (let n = 1; n <= 3; n++) {
     const d = await show(s, r.thread, soundRequestId ? 12 : onSent ? 2 : 0)
     if ("thread" in d) {
-      if (didArrive(d.thread, before, beforePending, beforeQIds)) return hear.unsure(r)
+      if (didArrive(d.thread, before, beforePending, beforeQIds, beforeQueued)) return hear.unsure(r)
       throwIfAsking(d.thread, answers)
       guardFollowup(r, s, d.thread, answers)
       if (guard && !(await guard(freshRunCount(d.thread)))) throw new SendCancelled()
@@ -1920,6 +1936,7 @@ async function sendCli(r: Run, text: string, s: Server, answers: boolean, initia
       before ??= d.thread.runCount ?? 0
       beforePending ??= curPending
       beforeQIds ??= curQIds
+      beforeQueued ??= queuedCount(d.thread)
       const sent = Date.now()
       const x = await threads.send(s, r.thread, text)
       if (x.ok) {
@@ -1929,12 +1946,14 @@ async function sendCli(r: Run, text: string, s: Server, answers: boolean, initia
       }
       // A successful exit with a lost receipt advances the turn without authorizing repair evidence or resending.
       if (x.kind === "lost" && x.exitedSuccessfully) return hear.unsure(r)
+      if (x.kind === "lost" || x.kind === "invalid" || x.kind === "unreadable") hear.unsure(r)
       if (soundRequestId) return reconcileSend(s, r, d, text, soundRequestId)
       const raw = said(x)
       const typed = classifySendError(raw, r.server)
       if (typed) throw typed
       diag = cliError(x, serverModel(s, r.model), r.model)
       if (!passing.test(raw)) break
+      hear.unsure(r)
     } else {
       const raw = said(d)
       if (GONE.test(raw)) throw new AgentFailure("The agent is gone.", { gone: "agent", diagnostic: raw.slice(0, 300) })
@@ -2003,6 +2022,7 @@ async function sendTurn(r: Run, text: string, sOrOpts?: Server | SendOpts, extra
       if (opts?.guard && !(await opts.guard(freshRunCount(d.thread)))) throw new SendCancelled()
       const { curPending, curQIds } = pendingInfo(d.thread)
       const before = d.thread.runCount
+      const beforeQueued = queuedCount(d.thread)
       const res = await runMcpSound(s, {}, {
         mode: "send",
         threadId: r.thread,
@@ -2017,7 +2037,7 @@ async function sendTurn(r: Run, text: string, sOrOpts?: Server | SendOpts, extra
       if (sound.audioRequired) throw audioFailure(res.err)
       const fb = tellShape(sound.buildFallback ? await sound.buildFallback() : (sound.fallbackMessage ?? plain))
       sound.onFallback?.("Could not send sound; sent words instead")
-      return sendCli(r, fb, s, !!opts?.answers, before, opts?.guard, undefined, clientRequestId, curPending, curQIds)
+      return sendCli(r, fb, s, !!opts?.answers, before, opts?.guard, undefined, clientRequestId, curPending, curQIds, beforeQueued)
     } else {
       const raw = said(d)
       if (GONE.test(raw)) throw new AgentFailure("The agent is gone.", { gone: "agent", diagnostic: raw.slice(0, 300) })
