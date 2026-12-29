@@ -339,6 +339,57 @@ try {
   console.log("Accepted starts after a 503 and Stop", JSON.stringify(paid))
   go()
 
+  // A controller restart loses the in-memory workshop reservation. Preserve
+  // bounded admission only for a matching native proof on the same machine.
+  const { began } = await import("../../src/shop.ts")
+  const use = await import("../../src/rent-use.ts")
+  const { latelyMs } = use.timing
+  const startup = began.from
+  use.timing.latelyMs = 5_000
+  for (const kind of ["cpu", "image-proof", "restart", "lock", "manual-proof", "spent-proof", "disabled-proof", "paused-proof"]) {
+    await scenario(kind)
+    const candidate = machine(kind, false, true, { from: "old@1", job: "Test of 1", idle_since: now - 300_000 })
+    save("server", { ...candidate, load: { ...load(false), load1: 0.7 } })
+    if (kind === "cpu") {
+      const peer = machine("peer", false, true, { idle_since: now })
+      save("server", { ...peer, load: { ...load(false), load1: 2 } })
+    }
+    const resumed = kind === "restart" || kind === "lock" || kind === "paused-proof"
+    const lease = resumed ? undefined : takeShop(p, "Test of 1", "rented", candidate.id)
+    assert(resumed || lease?.server.id === kind)
+    const commit = "1".repeat(40), trying = { commits: "1 " + commit, server: kind,
+      join: "@main " + "2".repeat(40) + "\n@head " + commit + " " + "3".repeat(40) + "\n@in 1" }
+    began.from = now - (kind === "restart" || kind === "paused-proof" ? 1_000 : 60_000)
+    const why = "Server " + kind + " is already compiling this revision."
+    save("quest", { id: "proof", n: 1, state: kind === "paused-proof" ? "paused" : "judging",
+      project: p.id, title: "Proof", goal: "", at: now, commit, trying, round: 1,
+      events: [{ what: "step", step: "test", server: kind, at: now - 3_000 },
+        ...(kind === "lock" ? [{ what: "waits", cause: "room", at: now - 500, why }] : [])],
+      ...(kind === "lock" && { wait: { key: "workshop:candidate", at: now - 500 } }),
+      proofs: [{ id: "P1", state: "runs", what: { run: "dotnet build app.sln" } }] } as import("../../src/engine/kept.ts").Kept)
+    const setting = rent({ idle_min: 1, ...(kind === "spent-proof" && { day_usd: 0 }), ...(kind === "disabled-proof" && { on: false }) })
+    if (kind !== "cpu") save("settings", { ...setting, rent_images: { shared: { use: "fixture-tools@2", at: now, tried: now, tested: now, mark: "m" } } })
+    if (kind === "manual-proof") await controlRental(kind, "sleep")
+    for (let n = 0; n < 3; n++) await tick()
+    const current = get("server", kind)
+    const expected = ["image-proof", "cpu", "restart", "lock"].includes(kind)
+    console.log("Proof handoff", kind, { on: current?.on, drain: current?.rented?.drain, slept: [...slept], paid: [...paid] })
+    check(!!current?.on === expected && (!expected || !current?.rented?.drain), kind + " proof admission changed unexpectedly")
+    if (!expected && kind !== "paused-proof") check(!takeShop(p, "new", "rented"), kind + " admitted another proof")
+    if (kind === "spent-proof") check(slept.includes(kind), "the limit did not stop a proof")
+    check(!paid.length, "protecting proof ordered a machine")
+    lease?.leave()
+    if (!resumed) remove("quest", "proof")
+    await tick(began.ms + 1_000)
+    await tick()
+    await tick(70_000)
+    await tick()
+    check(slept.includes(kind) || !get("server", kind), kind + " proof prevented eventual sleep")
+    remove("quest", "proof")
+  }
+  use.timing.latelyMs = latelyMs
+  began.from = startup
+
   await scenario("manual")
   const parked = machine("manual", false, true)
   const busy = reserve(parked.id)

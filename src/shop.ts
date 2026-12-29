@@ -147,6 +147,12 @@ export function takeShop(p: Project, what: string, where?: "own" | "rented", aga
   return acquire(p, what, false, where, again, yields)
 }
 
+/** A recent lock report belongs only to this rental. If it became
+ * ineligible, leave the decision to the scheduler on its next tick. */
+export function resumeShop(p: Project, what: string, again: string) {
+  return acquire(p, what, false, "rented", again, undefined, true)
+}
+
 export function takeReleaseShop(p: Project, what: string): Shop | undefined {
   const current = get("project", p.id)
   if (!current || current.archived) return
@@ -157,7 +163,7 @@ export function takeReleaseShop(p: Project, what: string): Shop | undefined {
   return shop
 }
 
-function acquire(p: Project, what: string, release: boolean, where?: "own" | "rented", again?: string, yields?: () => void): Shop | undefined {
+function acquire(p: Project, what: string, release: boolean, where?: "own" | "rented", again?: string, yields?: () => void, locked = false): Shop | undefined {
   const own = where === "own"
   const held = reserved()
   const options = shopServers(p).filter(s =>
@@ -166,7 +172,8 @@ function acquire(p: Project, what: string, release: boolean, where?: "own" | "re
   // After a restart of Ichor its commands still run on the server where they began. There they are waited for, elsewhere they would begin again.
   // What fills a rented machine then is this very test, so it is never too full for it.
   const early = Date.now() - began.from < began.ms
-  const before = free.find(s => s.id === again) ?? (early && again ? options.find(s => s.id === again && s.rented && !s.rented.drain) : undefined)
+  const before = free.find(s => s.id === again) ?? ((early || locked) && again ? options.find(s => s.id === again && s.rented && !s.rented.drain) : undefined)
+  if (locked && !before) return
   // In the first seconds the servers are not measured yet, and the first one that was took every test: each release moved them all, and those
   // of four quests began anew eleven times within an hour (25 December 2026).
   if (again && !before && early && all("server").some(s => s.id === again && s.on && takes(p, s) && (!s.rented || s.rented.state === "awake"))) { questAsked = Date.now(); return }

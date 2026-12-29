@@ -5,6 +5,7 @@ import { soloConflict } from "./solo-conflict.ts"
 import { releaseDate } from "./release-order.ts"
 import { keepProgress, keepReleaseProgress, releaseEvidence } from "./proof-progress.ts"
 import { proofBatches } from "./proof-batches.ts"
+import { proofHandoff } from "../proof-handoff.ts"
 import { interruptedBuild } from "./build-attempt.ts"
 import { retryBuild, spareCompiler } from "./build-workers.ts"
 import { proveAcross, type ReleaseWorkshop } from "./proof-workers.ts"
@@ -23,7 +24,7 @@ import { isMultiRepoQuest, primaryRepo, questTouchedRepos, scopedFile, taskRepo,
 import type { Wait } from "../models.ts"
 import { checksAll, collectQuestProofs, lightServers, mergeQuestProofs, OLD_MAIN, planProveAll, proofText, proveKey } from "../proving.ts"
 import { required } from "../proof-scope.ts"
-import { type Shop, began, freeForTest, hot, landWaits, shopServers, shopWait, takeShop, waits as shopWaits } from "../shop.ts"
+import { type Shop, began, freeForTest, hot, landWaits, shopServers, shopWait, resumeShop, takeShop, waits as shopWaits } from "../shop.ts"
 import { takes } from "../servers.ts"
 import { WAIT_SHOP } from "../status.ts"
 import { all, get, save } from "../store.ts"
@@ -663,12 +664,17 @@ function schedule(p: Project, prepared?: Prepared) {
     }
     const label = `Test of ${numbers(group.map(q => q.n))}`
     const retry = previous && !preferOwned && !lead.turn?.with?.length && !batch ? retryBuild(p, lead, previous, label) : undefined
-    const shop = retry ?? takeShop(p, label, preferOwned ? "own" : undefined, preferOwned ? undefined : previous)
+    // An explicit lock report can outlive the initial controller grace.
+    // Keep waiting for that result without blocking independent quests.
+    const locked = previous && !preferOwned && !batch && !lead.turn?.with?.length &&
+      proofHandoff(lead, get("server", previous), now, began) === "locked"
+    const shop = locked ? resumeShop(p, label, previous) : retry ?? takeShop(p, label, preferOwned ? "own" : undefined, preferOwned ? undefined : previous)
     if (shop) {
       for (const q of group) started.add(q.id)
       startBatch(p, group, shop, batch, prepared)
       continue
     }
+    if (locked) { holding.add(lead.id); continue }
     if (preferOwned) {
       holding.add(lead.id)
       wait(lead, { wait: WAIT_SHOP, cause: "room" })

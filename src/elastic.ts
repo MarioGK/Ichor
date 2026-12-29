@@ -35,7 +35,8 @@ import { forgetWaiting, hasReservation, running, takes, waitingModels, wanting }
 import { worker } from "./server-role.ts"
 import { usable } from "./startup-memory.ts"
 import * as use from "./rent-use.ts"
-import { forgetShopWaiting, shopBusy, shopCovers, shopJobs, shopWaiting } from "./shop.ts"
+import { proofHandoff, proofServer } from "./proof-handoff.ts"
+import { began, forgetShopWaiting, shopBusy, shopCovers, shopJobs, shopWaiting } from "./shop.ts"
 import * as skills from "./skills.ts"
 import { all, confirmRepairWrites, get, remove, save, secret } from "./store.ts"
 import { park, stop } from "./t3.ts"
@@ -115,8 +116,11 @@ const hasOpenQuestions = (id: string) => all("quest").some(q =>
   && (q.questions ?? []).some(x => (x.state === "open" || (x.state === "answered" && !x.sent)) && x.server === id),
 )
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 300)
+// Rebuilt once per tick. This only protects already awake machines. A
+// saved test or a fresh lock report never requests or wakes a rental.
+const proving = new Set<string>()
 /** Whether somebody needs it awake: an agent, a test, or the preparing of its tools. */
-const inUse = (id: string) => hasReservation(id) || consoleBusy(id) || busyRuns(id).length > 0 || shopBusy(id) || fitting.has(id)
+const inUse = (id: string) => hasReservation(id) || consoleBusy(id) || busyRuns(id).length > 0 || shopBusy(id) || proving.has(id) || fitting.has(id)
 /** It was made with a key that its workspace no longer uses: it finishes what it has, and is then ended. */
 const outdated = (s: Machine) => s.rented.key !== keyNow(s.rented.project).id
 
@@ -1235,6 +1239,9 @@ function laneTick(l: Lane, { p, upcomingWork, request }: Shortage, now: number, 
     }
     // Only an automatic drain can reopen, and only while its account is still allowed to run.
     if (!spent && !halted && s.rented.drain && p && takes(p, s) && !otherSize(s)) return change(s.id, { on: true }, { drain: undefined })
+    // CPU usage misses checkout I/O and compiler waits. Allow a registered
+    // proof to finish before automatic consolidation or image rotation.
+    if (!spent && !halted && proving.has(s.id)) continue
     // One that always has work never sleeps, and so would never be replaced. One after the other finishes what it has, and the next work gets a new one.
     if (oldImage(s) && s.on && !fitting.has(s.id) && !inLane(l.id).some(o => o.rented.drain && o.rented.state === "awake")) change(s.id, { on: false }, { drain: true })
     if (!s.rented.drain && s.on && !p && !upcomingWork && part !== undefined && ((part < LITTLE && !tested && !r.adaptive) || s.id === spare) && !fitting.has(s.id) && !hasReservation(s.id)) change(s.id, { on: false }, { drain: true })
@@ -1314,6 +1321,14 @@ function tick(opts: Timing) {
   const now = Date.now()
   count(now)
   const awakeOnes = machines().filter(awake)
+  proving.clear()
+  if (!halted && awakeOnes.length) for (const q of all("quest")) {
+    if (q.state !== "judging") continue
+    const id = proofServer(q)
+    if (!id || proving.has(id)) continue
+    const s = get("server", id), p = get("project", q.project)
+    if (s && p && !p.archived && takes(p, s) && rentOf(p.id).on && proofHandoff(q, s, now, began, shopBusy(id))) proving.add(id)
+  }
   // The tokens of the machines that are awake go on, and what has lost its right is cut off.
   for (const s of awakeOnes) relay.keep(s.rented.instance)
   relay.sweep()

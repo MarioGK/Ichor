@@ -1,0 +1,85 @@
+/** A controller can finish starting up while a matching build is still running. */
+import assert from "node:assert/strict"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import type { Kept } from "../../src/engine/kept.ts"
+
+const home = mkdtempSync(join(tmpdir(), "proof-lock-"))
+Object.assign(process.env, { ICHOR_HOME: home, ICHOR_TEST: "1", ICHOR_EMPTY: "1", ICHOR_REPO: home })
+delete process.env.TS_KEY
+delete process.env.TS_KEY_FILE
+const clock = Date.now
+try {
+  const { save, get } = await import("../../src/store.ts")
+  const { testTick, testing } = await import("../../src/engine/together.ts")
+  const { byAgent } = await import("../../src/servers.ts")
+  const { began, shopJobs } = await import("../../src/shop.ts")
+  const p = save("project", { id: "p", name: "Demo", url: "git@github.com:Bryta-Tech/Bryta.git", branch: "main",
+    rule: "any", servers: [], push: "ask", models: { god: "", leader: "", party: "", judge: "", helper: "" } })
+  const what = { run: ".agents/skills/bryta-build/scripts/limited.sh dotnet build Bryta.slnx -c Release", minutes: 8 }
+  const commit = "a".repeat(40), tree = "b".repeat(40), main = "c".repeat(40)
+  let now = clock()
+  Date.now = () => now
+  began.from = now - began.ms + 1_000
+  const load = { at: now, online: true, load1: 4, totalGb: 8, freeGb: 6, cores: 4, diskGb: 20 }
+  const own = save("server", { id: "own", ssh: null, on: true, load: { ...load, load1: 0, cores: 12, totalGb: 32, freeGb: 16 } })
+  const rental = save("server", { id: "rental", ssh: null, on: true, load,
+    rented: { state: "awake", project: p.id, shop: true, made: now - 90_000, instance: "fixture" } })
+  const join = `@main ${main}\n@head ${commit} ${tree}\n@in 1`
+  const q = save("quest", { id: "q", n: 1, project: p.id, title: "Quest", goal: "", state: "judging", commit, round: 1, at: now,
+    trying: { server: rental.id, commits: "1 " + commit, join }, proofs: [{ id: "P1", what, state: "runs" }],
+    events: [{ what: "step", step: "test", server: rental.id, at: began.from - 1_000 }] } as Kept)
+  save("task", { id: "task", quest: q.id, n: 1, title: "Check", brief: "", role: "builder", state: "done",
+    tries: 1, after: [], commit, base: main, prove: [what] })
+  const calls: string[] = []
+  const read = () => get("quest", q.id) as Kept
+  byAgent.run = async (server, _script, vars) => {
+    if (vars.COMMIT) return { ok: true, out: `@commit-sha ${commit}\n@commit-tree ${tree}\n@base-sha ${main} ${main}\n@base-tree ${main} ${main}\n@prep-ok\n`, err: "" }
+    calls.push(server.id + (vars.READ_PROOF ? "/read" : "/launch"))
+    return vars.READ_PROOF
+      ? { ok: true, out: "@running " + vars.READ_PROOF + "\n", err: "" }
+      : { ok: true, out: "@busy\n", err: "@busy-reason job" }
+  }
+  const tick = async (ms: number) => {
+    now += ms
+    testTick(p)
+    for (let i = 0; i < 300 && testing.size; i++) await Bun.sleep(5)
+    assert.equal(testing.size + shopJobs().length, 0)
+    console.log("Controller age", now - began.from, "ms", calls, read().wait?.key)
+    assert(!read().provedCommit)
+  }
+  await tick(0)
+  assert.deepEqual(calls, ["rental/read"])
+  assert.equal(read().wait?.key, "workshop:candidate")
+  await tick(2_000)
+  assert.deepEqual(calls, ["rental/read", "rental/read"])
+  const waiting = read()
+  // A fresh lock cannot override worker pressure. It may wait one grace period.
+  save("server", { ...rental, load: { ...load, at: now, proofHoldUntil: now + 8_000 } })
+  await tick(1_000)
+  assert.equal(calls.length, 2)
+  assert.equal(read().wait?.key, "workshop:candidate")
+  save("server", { ...own, load: { ...own.load!, at: now + began.ms } })
+  await tick(began.ms)
+  assert.equal(calls.at(-1), "own/launch")
+  for (const update of [{ on: false }, { rented: { ...rental.rented!, drain: true } },
+    { rented: { ...rental.rented!, made: now, instance: "replacement" } }]) {
+    save("quest", { ...waiting, events: waiting.events!.map(e => e.what === "waits" ? { ...e, at: now } : e) } as Kept)
+    save("server", { ...rental, load: { ...load, at: now }, ...update })
+    const n: number = calls.length
+    await tick(1)
+    assert.deepEqual(calls.slice(n), ["own/launch"])
+  }
+  const { proofHandoff } = await import("../../src/proof-handoff.ts")
+  const reportAt = waiting.events!.at(-1)!.at
+  assert.equal(proofHandoff(waiting, rental, reportAt, began), "locked")
+  for (const edit of [{ state: "paused" }, { wait: { ...waiting.wait, owner: true } },
+    { commit: main }, { project: "other" }, { provedCommit: commit }, { proofs: [] },
+    { events: waiting.events!.slice(0, -1) }, { events: waiting.events!.slice(-1) },
+    { trying: { ...waiting.trying!, server: "other" } }]) {
+    assert.notEqual(proofHandoff({ ...waiting, ...edit } as Kept, rental, reportAt, began), "locked")
+  }
+  assert.equal(proofHandoff(waiting, rental, reportAt + began.ms, began), undefined)
+  console.log("No duplicate launch while the worker reported the lock. Pressure, expiry and replacement respected.")
+} finally { Date.now = clock; rmSync(home, { recursive: true, force: true }) }
