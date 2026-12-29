@@ -10,6 +10,7 @@ import { cleanQuest, due } from "../cleanup.ts"
 import { git } from "../git.ts"
 import { needsIchorTypecheck, validIchorTypecheck } from "../ichor-typecheck.ts"
 import { validAdminCoverage } from "../merged-checks.ts"
+import { taskRepo } from "../repos.ts"
 import { recordPlan } from "../home.ts"
 import { delivered, rested } from "../leaders.ts"
 import * as liveTry from "../live-try.ts"
@@ -132,6 +133,8 @@ async function landMultiRepoQuest(p: Project, q: Kept) {
   }
   const unpushed = plans.filter(x => !x.pushed)
   // Verify every unpushed repository BEFORE pushing any of them.
+  const primaryCoverage = (cur: Kept, joined: Joined) => validAdminCoverage(cur.proofs, joined,
+    collectQuestProofs(tasks.filter(t => taskRepo(p, t).primary), cur.proofs, cur.scope).runWants)
   const collected: { repo: typeof touched[number]; proofs: Proof[] }[] = []
   let nextRepos = { ...(fresh(q)?.repos ?? {}) }
   for (const item of unpushed) {
@@ -140,7 +143,7 @@ async function landMultiRepoQuest(p: Project, q: Kept) {
     const st = repoStateOf(cur, item.repo)
     const ichor = item.repo.primary && needsIchorTypecheck(p)
     const alreadyChecked = st.tested?.tree === item.joined.tree && st.tested.commit === item.joined.head &&
-      st.tested.base === item.joined.main && (!ichor || validAdminCoverage(cur.proofs, item.joined))
+      st.tested.base === item.joined.main && (!ichor || primaryCoverage(cur, item.joined))
     if (!alreadyChecked) {
       const repoTasks = tasks.filter(t => (t.repo ?? touched[0]!.id) === item.repo.id || (item.repo.primary && !t.repo))
       const planned = collectQuestProofs(repoTasks, cur.proofs, cur.scope).runWants.length > 0
@@ -182,7 +185,7 @@ async function landMultiRepoQuest(p: Project, q: Kept) {
   for (const item of unpushed) {
     const cur = fresh(q)
     if (!cur || !same(q)) return
-    if (item.repo.primary && needsIchorTypecheck(p) && !validAdminCoverage(cur.proofs, item.joined)) return
+    if (item.repo.primary && needsIchorTypecheck(p) && !primaryCoverage(cur, item.joined)) return
     const r = await git(p, `base=$(git rev-parse "origin/$MAIN")
 if [ "$base" != "$BASE" ]; then echo @moved; exit 0; fi
 git cat-file -e "$COMMIT^{commit}" 2>/dev/null || git fetch -q origin "$COMMIT"
@@ -266,7 +269,8 @@ export async function land(p: Project) {
   const inside = group.filter(q => j.in.includes(q.n))
   if (!inside.length || !inside.every(same)) return
   const checked = (q: Kept) => q.tested?.tree === j.tree && q.tested.commit === j.head && q.tested.base === j.main &&
-    (!ichor || (validIchorTypecheck(q.proofs, j.head, j.tree) && validAdminCoverage(q.proofs, j)))
+    (!ichor || (validIchorTypecheck(q.proofs, j.head, j.tree) && validAdminCoverage(q.proofs, j,
+      collectQuestProofs(tasksOf(q), q.proofs, q.scope).runWants)))
   if (!inside.every(checked) && !(await testLanding(p, inside, j, same))) return
   // Somebody stopped or paused one of them meanwhile: the others go without it, the next time.
   if (!inside.every(same) || (ichor && !inside.every(q => checked(fresh(q)!)))) return

@@ -29,7 +29,7 @@ for (const key of [
   "setting.ichor.skills.library", "setting.ichor.schedules.schedules", "setting.god.routines.schedules",
   "order.project:partyOrder", "control.models.partyOrder", "order.quests.older", "order.watch.servers",
   "order.inbox.snooze", "control.quest.releaseGoal", "control.nav.agents", "setting.god.general.repos",
-  "setting.god.models.fallback", "order.project", "order.skills.gateway", "move.pause", "control.voice.speed",
+  "setting.god.models.fallback", "order.project", "order.skills.gateway", "move.pause", "control.voice.speed", "control.effects.offered",
   "order.rent:cpu", "order.brainstorm:retry", "control.home.local.read", "order.brainstorm:reviewed", "order.quest.deadline",
   "control.quest.deadline.edit", "control.quest.deadline.cancel", "control.quest.deadline.latest",
   "order.quest.retryPreview", "move.again",
@@ -98,11 +98,37 @@ rejects("operation:unclassified", () => checkSites(new Map(rows).set(operations,
 // The invitation is recorded only when presented. Its navigation listener lives separately.
 const offer = "web/effects/say.ts"
 const gesture = "web/effects/offer-gesture.ts"
-const withoutOffer = rows.get(offer)!.filter(site => site !== "present/savePrefs:{ offered: true }")
+const write = "present/savePrefs:{ offered: true }"
+const listeners = rows.get(gesture)!
+assert(listeners.includes('guardOffer/addEventListener:"hashchange", leave, true @ window'))
+assert(listeners.some(site => site.startsWith("listen/addEventListener:type,")))
+assert(rows.get(offer)!.includes(write))
+const withoutOffer = rows.get(offer)!.filter(site => site !== write)
 rejects("stale control.effects.offered", () => checkSites(new Map(rows).set(offer, withoutOffer), orders))
 const withoutGesture = new Map(rows)
 withoutGesture.delete(gesture)
 rejects(`stale site src/${gesture} guardOffer/addEventListener:"hashchange"`, () => checkSites(withoutGesture, orders))
+
+// Before the gesture guard, offerSound both recorded the invitation and handled navigation.
+// All losses and additions must survive a single failed comparison.
+const oldOffer = sites(offer, `function offerSound() {
+  savePrefs({ offered: true })
+  addEventListener("hashchange", gone)
+}`)
+const historical = new Map(withoutGesture).set(offer, [...withoutOffer, ...oldOffer].sort())
+assert.throws(() => checkSites(historical, orders), error => {
+  assert(error instanceof Error)
+  const lines = error.message.split("\n")
+  for (const diagnostic of [
+    ...listeners.map(site => `-1 stale site src/${gesture} ${site}`),
+    `-1 stale site src/${offer} ${write}`,
+    `+1 unclassified site src/${offer} offerSound/savePrefs:{ offered: true }`,
+    `+1 unclassified site src/${offer} offerSound/addEventListener:"hashchange", gone`,
+    `stale control.effects.offered src/${offer} ${write}`,
+  ]) assert(lines.includes(diagnostic), diagnostic)
+  console.log("Rejected", error.message)
+  return true
+})
 
 // Exercise a real reviewed button through both the site comparison and the control links.
 // Locate the action by handler so tomorrow's copy change doesn't break this regression.
