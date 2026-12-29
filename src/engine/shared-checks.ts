@@ -4,7 +4,7 @@ import { independentChecks } from "./independent-checks.ts"
 import { keep } from "../media.ts"
 import { verdict } from "../proof-evidence.ts"
 import type { prove } from "../proving.ts"
-import { interruptedFailures } from "../shared-check-log.ts"
+import { interruptedFailures, readSections } from "../shared-check-log.ts"
 import { repoTarget } from "../repos.ts"
 import { again, ownRun, stepCodes, type SharedCheck, type SharedRun } from "../shared-checks.ts"
 import type { Project, Proof, ProofRun } from "../types.ts"
@@ -49,11 +49,19 @@ export async function proveShared(p: Project, x: Request, runs: SharedRun[], j: 
   const resumed = progress.proofs.length && x.quest ? [{ id: x.quest, proofs: progress.proofs }, ...x.resumed ?? []] : x.resumed
   const wants = runs.map(r => ({ ...r.what, minutes }))
   // Preserve the existing placement of a pending run across a restart.
-  const sharedBuilds = !!olds.length && !progress.proofs.length && !x.previous?.some(pr => pr.state === "runs")
+  const resume = !!progress.proofs.length || !!x.previous?.some(pr => pr.state === "runs")
+  const sharedBuilds = !!olds.length && !resume
+  const failedReceipt = async (run: ProofRun) => {
+    const codes = stepCodes(now, run, { commit: j.head, tree: j.tree, main: j.main })
+    if (!codes || run.code !== 1) return false
+    const log = await logOf(run)
+    return !!log && log.includes(`\nBryta start ${now.digest}\n`) && log.trimEnd().endsWith("\n" + run.last) &&
+      readSections(log, codes).size === codes.size
+  }
   const comparisons = new Map(olds.map(o => [o.what.run!, o.parts.some(part => part.name === "startup") ? "bryta-startup" : "dotnet"] as const))
   const [others, together] = await Promise.allSettled([
     own.check(own.rest),
-    proveAcross(p, { ...shared, resumed, comparisons, sharedBuilds, guard,
+    proveAcross(p, { ...shared, resumed, comparisons, sharedBuilds, guard: guard && { ...guard, resume, failed: failedReceipt },
       onUpdate: progress.onUpdate, wants, ids: undefined, bases: runs.map(r => r.base), news: wants.map((_, i) => i),
       freshChecks: new Set(fresh ? wants.keys() : []) }, releaseWaiting),
   ])

@@ -5,6 +5,7 @@ import { soloConflict } from "./solo-conflict.ts"
 import { releaseDate } from "./release-order.ts"
 import { keepProgress, keepReleaseProgress, releaseEvidence } from "./proof-progress.ts"
 import { proofBatches } from "./proof-batches.ts"
+import { interruptedBuild } from "./build-attempt.ts"
 import { retryBuild, spareCompiler } from "./build-workers.ts"
 import { proveAcross, type ReleaseWorkshop } from "./proof-workers.ts"
 import { usable } from "../startup-memory.ts"
@@ -283,7 +284,8 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
   const alternate = sharing && !repo && on?.rented && group.length === 1 && !firstQuest.trying &&
     !firstQuest.turn?.with?.length && !firstQuest.proofs?.some(pr => pr.state === "runs") && !revised.size && !retry
     ? () => spareCompiler(p) : undefined
-  const guard = { current: () => group.every(live), alternate }
+  const attempt = sharing && !repo && group.length === 1 ? interruptedBuild(firstQuest, j, on) : undefined
+  const guard = { current: () => group.every(live), alternate, attempt }
   const planned = () => sharing ? proveShared(p, { ...request, guard }, sharing, j, landWaits.size > 0 && !freeForTest(p), checkpoint)
     : proveAcross(p, request, landWaits.size > 0 && !freeForTest(p), release)
   // Both paths use isolated checkouts of this exact commit and the same

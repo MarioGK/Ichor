@@ -33,7 +33,7 @@ try {
   const { proveAll } = await import("../../src/engine/together.ts")
   const { byAgent } = await import("../../src/servers.ts")
   const { get, save } = await import("../../src/store.ts")
-  const { proofText } = await import("../../src/proving.ts")
+  const { proofText, timing } = await import("../../src/proving.ts")
   mkdirSync(work)
   git("init", "-q", "--bare", "-b", "main", bare); git("init", "-q", "-b", "main"); git("remote", "add", "origin", bare)
   write(".gitignore", "built\n")
@@ -64,8 +64,11 @@ echo "PASS $name: 12 checks passed."`)
     id, name: "Any name", url: address, branch: "main", rule: "any", servers: [], push: "alone",
     models: { god: "", leader: "", party: "", judge: "", helper: "" },
   }) as Project
-  let stop = "", worker = home
+  let stop = "", worker = home, probes = 0, launches = 0
+  const disk = new Map<string, string>()
   byAgent.run = async (_, script, vars) => {
+    if (vars.READ_PROOF) probes++
+    if (vars.ICHOR_BUILD_CPUS) launches++
     if (stop === "prep" && vars.COMMIT) return { ok: false, out: "", err: "Worker unavailable" }
     if ((stop === "before" && vars.ROLE === "before") ||
         (stop === "now" && vars.ROLE === "now" && vars.CMD?.includes("!= now ]")) ||
@@ -75,6 +78,11 @@ echo "PASS $name: 12 checks passed."`)
     if (vars.URL === url) vars.URL = bare
     const child = Bun.spawn(["bash", "-c", script], { env: { ...env, HOME: worker, ...vars }, stdout: "pipe", stderr: "pipe" })
     const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])
+    if (stop === "lost" && vars.ICHOR_BUILD_CPUS) {
+      assert(code === 0 && out.includes("@proof-done"))
+      disk.set(vars.ROLE!, join(worker, "ichor/proofs/done", vars.KEY! + (vars.ROLE === "now" ? out.includes("@code 1\n") ? ".e1" : ".e0" : "")))
+      return { ok: false, out: "", err: "Connection dropped after the check finished" }
+    }
     return { ok: code === 0, out, err }
   }
   const quest = (p: Project, n: number, files: Record<string, string>, prove: Prove[]) => {
@@ -92,17 +100,20 @@ echo "PASS $name: 12 checks passed."`)
   ])
   const fresh = (q: Kept) => get("quest", q.id) as Kept
   let attempt = 0
-  const run = async (q: Kept, wait = "", landing = false, merged = false) => {
+  const run = async (q: Kept, wait = "", landing = false, merged = false, sameWorker = false) => {
     stop = wait
-    worker = join(home, "worker-" + ++attempt)
-    mkdirSync(worker)
-    // Restore the saved record and use an empty worker cache for each attempt.
+    if (!sameWorker) {
+      worker = join(home, "worker-" + ++attempt)
+      mkdirSync(worker)
+    }
+    // Restore the saved record. A replacement worker starts with an empty cache.
     const current = save("quest", JSON.parse(JSON.stringify(fresh(q)))) as Kept
     const j: Joined = { head: current.commit!, main: base, tree: git("rev-parse", current.commit! + "^{tree}"),
       subject: q.id, newer: merged, in: [q.n], there: [], later: [], clash: new Map(), files: new Map() }
     const start = performance.now()
     const result = await proveAll(p, server, [current], j, () => true, landing)
     const ms = Math.round(performance.now() - start)
+    if (sameWorker) console.log("Worker receipt", { wait, probes, launches, ms, reply: "wait" in result ? result.wait : "proofs" })
     if (wait) {
       assert("wait" in result && result.cause === "room", JSON.stringify(result))
       assert(!fresh(q).provedCommit && !fresh(q).tested)
@@ -112,6 +123,10 @@ echo "PASS $name: 12 checks passed."`)
       assert(proofs.length && proofs.every(pr => pr.state === "ok"), JSON.stringify(proofs.map(pr => [pr.id, pr.why])))
       if (!landing) {
         const regression = proofs.find(pr => pr.what.run === suite("core"))!
+        if (sameWorker) {
+          assert.equal(regression.now?.cache, "server")
+          assert.equal(regression.before?.cache, "server")
+        }
         assert.equal(regression.now?.code, 0)
         assert.equal(regression.before?.code, 2)
         assert.deepEqual(regression.before?.files?.map(f => f.path), ["src/another"])
@@ -119,6 +134,64 @@ echo "PASS $name: 12 checks passed."`)
       }
     }
     return ms
+  }
+  if (!process.argv.includes("--benchmark")) {
+    // Drop only the reply. The worker already wrote its complete failure.
+    const q = quest(p, 55, { "src/broken": "compiler fault" }, [{ run: build }])
+    const { sift } = await import("../../src/engine/together.ts")
+    writeFileSync(calls, "")
+    disk.clear()
+    launches = probes = 0
+    worker = join(home, "failed")
+    mkdirSync(worker)
+    stop = "lost"
+    await sift(p, server, [fresh(q)])
+    const interrupted = structuredClone(fresh(q))
+    assert(interrupted.trying?.server === server.id && interrupted.proofs?.[0]?.state === "runs")
+    assert.equal(count("now BUILD"), 1)
+    assert.equal(launches, 1)
+    stop = ""
+    await sift(p, server, [fresh(q)])
+    console.log("Recovered failed build", { probes, launches, state: fresh(q).state, result: fresh(q).proofs?.[0]?.state,
+      code: fresh(q).proofs?.[0]?.now?.code, cache: fresh(q).proofs?.[0]?.now?.cache })
+    assert.equal(fresh(q).state, "working")
+    assert.equal(fresh(q).provedCommit, undefined)
+    assert.equal(fresh(q).proofs?.[0]?.state, "bad")
+    assert.equal(fresh(q).proofs?.[0]?.now?.code, 1)
+    assert.equal(fresh(q).proofs?.[0]?.now?.cache, "server")
+    assert.match(await proofText(fresh(q).proofs![0]!, 4000), /error CS0103/)
+    assert.equal(launches, 2, "Only the comparison on main may start after the lost reply")
+  }
+  if (!process.argv.includes("--benchmark")) {
+    const normalWait = timing.shopWaitMs
+    const update = (freeGb: number) => save("server", { ...server, load: { ...load, at: Date.now(), freeGb } })
+    for (const [i, mode] of ["intact", "wrong-blob", "truncated", "fresh"].entries()) {
+      const q = make(31 + i)
+      writeFileSync(calls, "")
+      probes = launches = 0
+      disk.clear()
+      update(8)
+      await run(q, "lost")
+      assert.equal(disk.size, 2)
+      assert.equal(fresh(q).sharedProgress, undefined)
+      assert.equal(launches, 2)
+      assert.equal(probes, 0)
+      const old = disk.get("before")!
+      const receipt = readFileSync(old, "utf8")
+      assert.match(receipt, /^@copied [a-f0-9]+ src\/another$/m)
+      if (mode === "wrong-blob") writeFileSync(old, receipt.replace(/^@copied [a-f0-9]+/m, "@copied " + base))
+      if (mode === "truncated") writeFileSync(old, receipt.replace(/@proof-done\n$/, ""))
+      if (mode === "fresh") save("quest", { ...fresh(q), reviewTask: 1 } as Kept)
+      update(2.27)
+      timing.shopWaitMs = 500
+      await run(q, mode === "intact" ? "" : mode, false, false, true)
+      timing.shopWaitMs = normalWait
+      assert.equal(probes, mode === "fresh" ? 0 : 2)
+      assert.equal(launches, 2)
+      assert.equal(count("BUILD"), 2)
+      if (mode !== "intact") assert(!fresh(q).sharedProgress?.some(row => row.index === 1))
+    }
+    update(8)
   }
   const trials = [
     ["before", 1, 1], ["now", 1, 1], ["custom", 1, 1], ["release", 1, 0], ["merged", 1, 1],

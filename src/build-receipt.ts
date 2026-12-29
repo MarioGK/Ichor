@@ -1,0 +1,60 @@
+/** A resumed native build may have finished after the connection closed.
+ * This script only reads the worker's atomic result, never starts a build. */
+import type { ProofFile, Server } from "./types.ts"
+
+export type BuildAttempt = { server: string; instance?: string; started: number }
+
+export function sameWorker(on: Server, current?: Server) {
+  return !!current?.on && current.id === on.id && current.ssh === on.ssh && current.only !== "gods"
+    && current.rented?.instance === on.rented?.instance && (!current.rented || current.rented.state === "awake")
+}
+
+export const readBuildReceipt = `set -e
+[[ "$READ_PROOF" =~ ^(literal-)?[0-9a-f]{64}$ ]] || exit 1
+base="$HOME/ichor/proofs/done/$READ_PROOF"
+[ -f "$base.lock" ] && [ ! -L "$base.lock" ] || exit 0
+exec 8<"$base.lock"
+flock -s -w 18 -E 42 8 || { [ "$?" = 42 ] || exit 1; echo "@running $READ_PROOF"; exit 0; }
+case "$ROLE" in
+  now)
+    f="$base.e0"
+    if [ "$SAME_ATTEMPT" = 1 ] && [ "$base.e1" -nt "$f" ]; then f="$base.e1"; fi ;;
+  before) f="$base" ;;
+  *) exit 1 ;;
+esac
+# Match the 24 hour cache lifetime. Never use partial or superseded output.
+[ -f "$f" ] && [ ! -L "$f" ] && [ ! -e "$f.new" ] || exit 0
+stamp=$(find "$f" -maxdepth 0 -mmin -1441 -size -320k -printf '%T@')
+[ -n "$stamp" ] || exit 0
+for other in "$base".e* "$base".[0-9]*; do
+  [ ! "$other" -nt "$f" ] || exit 0
+done
+printf '@receipt %s %s\\n@cached 1\\n' "\${f##*/}" "$stamp"
+cat "$f"`
+
+type PreparedBuild = { key: string; role: "now" | "before"; checkout: string; tree: string; fileManifest: ProofFile[] }
+
+/** Check all fields before the ordinary parser can fill in missing checkout or file details.
+ * A prior failure must have started after the saved dispatch, even on the same revision. */
+export function buildReceiptMatches(out: string, spec: PreparedBuild, started?: number) {
+  const label = /^@receipt (\S+) (\d+\.\d+)\n/.exec(out)
+  if (!label) return false
+  const failed = spec.role === "now" && label[1] === spec.key + ".e1"
+  if (!failed && label[1] !== spec.key + (spec.role === "now" ? ".e0" : "")) return false
+  const header = label[0] + `@cached 1\n@prov 3\n@commit ${spec.checkout}\n@tree ${spec.tree}\n`
+    + spec.fileManifest.map(f => `@copied ${f.blob} ${f.path}\n`).join("")
+    + `@code ${spec.role === "before" || failed ? 1 : 0}\n@late 0\n`
+  if (!out.startsWith(header) || spec.fileManifest.some(f => !f.blob)) return false
+  const m = /^@ms (\d+)\n@size (\d+)\n(?:@all (\S*)|@omitted (\d+)\n@head (\S*)\n@tail (\S*))\n@proof-done\n?$/.exec(out.slice(header.length))
+  if (!m || !Number.isSafeInteger(Number(m[1]))) return false
+  const ended = Math.floor(Number(label[2]) * 1000)
+  if (!Number.isSafeInteger(ended) || ended > Date.now() || (failed && (!started || ended - Number(m[1]) < started))) return false
+  let size = Number(m[4] ?? 0)
+  for (const text of [m[3], m[5], m[6]]) {
+    if (text === undefined) continue
+    const bytes = Buffer.from(text, "base64")
+    if (bytes.toString("base64") !== text) return false
+    size += bytes.length
+  }
+  return Number.isSafeInteger(size) && size === Number(m[2])
+}

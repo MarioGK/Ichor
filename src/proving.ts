@@ -1,5 +1,6 @@
 /** Runs task and quest proofs on an own server in a fresh checkout, hides secrets, and keeps the real output. */
 import { createHash } from "node:crypto"
+import { buildReceiptMatches, readBuildReceipt, sameWorker, type BuildAttempt } from "./build-receipt.ts"
 import { afterKey, afterOwner, afterTree, afterWorker, publishAfter, readAfter, type AfterAttempt } from "./after-attempt.ts"
 import { agentWorkshop } from "./agent-workshop.ts"
 import { agentFailure, agentFinish, agentProof, agentSetup, agentWait, providerWait } from "./agent-proof.ts"
@@ -104,7 +105,13 @@ const GIT_AUTH = /permission denied|authentication failed|could not read usernam
 // The commands running side by side on a server, bounded by perServer(id).
 type CompilerHold = { started: number; freeGb: number; totalGb: number; build: Build; cpus: number; candidate?: string }
 type BuildAdmission = CompilerHold | "pressure" | "stale"
-type BuildGuard = { current: () => boolean; alternate?: () => boolean }
+type BuildGuard = {
+  current: () => boolean
+  alternate?: () => boolean
+  resume?: boolean
+  attempt?: BuildAttempt
+  failed?: (run: ProofRun) => Promise<boolean>
+}
 type QueueWait = BuildGuard & { lowSince?: number }
 type ServerSlot = { active: number; compiling: Set<CompilerHold>; queue: ProofQueue<BuildAdmission> }
 const serverSlots = new Map<string, ServerSlot>()
@@ -594,6 +601,12 @@ find "$root/done" -maxdepth 1 -type f -mmin +1440 -delete 2>/dev/null || true
 find "$shop" -maxdepth 1 -name 'preempt-*' -mmin +120 -delete 2>/dev/null || true
 if [ -z "\${AFTER_CHECK:-}" ]; then
 exec 8>"$root/done/$KEY.lock"
+# Another controller may have submitted the same build between lookup and
+# admission. Do not queue more copies behind a worker that is already running.
+if [ -n "\${RESUMED_BUILD:-}" ] && ! flock -n 8; then
+  rm -f -- "$out" "$rcf" "$hf" "$tf" "$tf2"; rmdir "$wt"
+  echo "@busy-reason candidate" >&2; echo @busy; exit 0
+fi
 if [ -z "\${AGAIN:-}" ]; then
   # What was cut off counts again only for one that would give it the same time.
   # For before runs, ignore timed-out and legacy server caches without provenance (@prov 3).
@@ -1198,10 +1211,40 @@ async function executeRun(
   const target = repoTarget(p, repo)
   const candidate = build === "dotnet" || build === "bryta-startup"
     ? sha256(JSON.stringify([target.id, spec.checkout])) : undefined
+  // A controller restart can lose the answer while the worker completes
+  // and caches the run. Reading it needs no compiler, even under pressure.
+  const guard = spec.guard
+  const prior = guard?.attempt
+  const same = prior?.server === server.id && prior.instance === server.rented?.instance ? prior : undefined
+  let ignoreCache = false
+  if (candidate && !anew && guard?.resume && (same || !buildSlots(get("server", server.id) ?? server))) {
+    const current = () => guard.current() && sameWorker(server, get("server", server.id))
+    const held = busyProof(server.id, "@busy-reason candidate")
+    if (!current()) return held
+    const cached = await run(server, readBuildReceipt, {
+      READ_PROOF: spec.key, ROLE: spec.role, SAME_ATTEMPT: same ? "1" : "0",
+    }, "", 25_000).catch(() => undefined)
+    if (!current()) return held
+    if (cached?.ok && !cached.lost) {
+      if (cached.out.trim() === `@running ${spec.key}`) return held
+      ignoreCache = !!cached.out
+      if (buildReceiptMatches(cached.out, spec, same?.started)) {
+        const result = await parseAnswer(server, p, spec, cached)
+        if ("run" in result && !result.failure && result.run.out && canReuseCachedRun(result.run,
+            { role: spec.role, tree: spec.tree, files: spec.fileManifest, expectedExit: spec.expectedExit }) &&
+            (spec.role === "before" || result.run.code === 0 || await guard.failed?.(result.run))) {
+          if (!current()) return held
+          console.info("Recovered worker build", server.id, spec.checkout.slice(0, 10), spec.role, "exit", result.run.code, "ms", result.run.ms)
+          return result
+        }
+      }
+    }
+  }
   return withServerSlot(server.id, async hold => {
     const env: Record<string, string> = {
       ID: repoId(target.id),
       ROLE: spec.role,
+      ...(candidate && guard?.resume && { RESUMED_BUILD: "1" }),
       COMPARISON_MAIN: spec.comparisonMain ?? "",
       MAIN_BRANCH: target.branch,
       ...(hold?.candidate && { ICHOR_BUILD_CPUS: String(hold.cpus), ICHOR_DOTNET_CANDIDATE: hold.candidate }),
@@ -1221,7 +1264,7 @@ async function executeRun(
       PROOF_OF: spec.afterAttempt ? afterOwner(server, p, spec.checkout, spec.afterAttempt.id) : job,
       AFTER_CHECK: spec.afterAttempt ? "1" : "",
       ...(spec.afterAttempt && { EXPECTED_TREE: spec.tree, FILES: "" }),
-      ...(anew ? { AGAIN: "1" } : {}),
+      ...(anew || ignoreCache ? { AGAIN: "1" } : {}),
       ...(spec.files.length ? { FILES: spec.files.join("\n") } : {}),
     }
     const outerMs = spec.limitSec * 1000 + 300_000
