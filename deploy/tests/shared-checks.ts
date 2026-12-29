@@ -3,11 +3,12 @@ import assert from "node:assert/strict"
 import { spyOn } from "bun:test"
 import { execFileSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import type { Kept } from "../../src/engine/kept.ts"
 import type { Project, Prove } from "../../src/types.ts"
 
-const home = mkdtempSync("/tmp/ichor-shared-checks-")
+const home = mkdtempSync(join(tmpdir(), "ichor-shared-checks-"))
 const work = join(home, "work"), bare = join(home, "origin.git"), calls = join(home, "calls")
 const url = "git@github.com:Bryta-Tech/Bryta.git"
 const limited = ".agents/skills/bryta-build/scripts/limited.sh"
@@ -35,7 +36,8 @@ try {
   mkdirSync(work)
   git("init", "-q", "--bare", "-b", "main", bare); git("init", "-q", "-b", "main"); git("remote", "add", "origin", bare)
   write(".gitignore", "built\n")
-  write(review, `#!/bin/bash\necho review >> ${calls}`)
+  write(review, `#!/bin/bash\necho review >> ${calls}
+if [ -f src/flag ] || [ "$1" = always ]; then echo "FAIL review-diff: 1 flag"; exit 1; fi`)
   write(startup, `#!/bin/bash\necho "startup $*" >> ${calls}\ntest -f built || touch built\necho Healthy`)
   // A suite passes when its file is there and does not say "fails". Main has neither core nor tenders.
   write(limited, `#!/bin/bash
@@ -62,7 +64,11 @@ echo "PASS $name: 12 checks passed."`)
     id, name: "Any name", url: address, branch: "main", rule: "any", servers: [], push: "alone",
     models: { god: "", leader: "", party: "", judge: "", helper: "" },
   }) as Project
+  let pause = "", busy = false, blockedBuild = false
   byAgent.run = async (_, script, vars) => {
+    if (blockedBuild && vars.ICHOR_BUILD_CPUS) return { ok: true, out: "@busy\n", err: "" }
+    if (vars.CMD === review && busy) return { ok: true, out: "@busy\n", err: "" }
+    if (vars.CMD === review && pause) save("quest", { ...get("quest", pause)!, state: "paused" } as Kept)
     if (vars.URL === url) vars.URL = bare
     const child = Bun.spawn(["bash", "-c", script], { env: { ...env, ...vars }, stdout: "pipe", stderr: "pipe" })
     const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])
@@ -84,6 +90,73 @@ echo "PASS $name: 12 checks passed."`)
     return { now, by: new Map(now.proofs?.map(pr => [pr.id, pr])) }
   }
   const p = project("bryta")
+
+  // A repeated standalone failure used to wait for the full solution and the old code.
+  const checking = (n: number, flags: Record<string, string> = {}, failed = ["P10"], command = review) => {
+    const plan = [{ run: suite("core"), before: true, files: ["src/fixture"] },
+      { run: `echo other >> ${calls} && test -f src/core` }, { run: command, minutes: 2 }, { run: build }]
+    const q = quest(p, n, { "src/core": "ok", "src/fixture": String(n), ...flags }, plan)
+    const ids = ["P1", "P9", "P10", "P11"]
+    return save("quest", { ...q, proofs: plan.map((what, i) => ({
+      id: ids[i]!, what, n: 1, state: failed.includes(ids[i]!) ? "bad" : "runs",
+    })) } as Kept) as Kept
+  }
+  const repeat = await test(p, checking(109, { "src/flag": "yes" }))
+  console.log("Repeated failure", repeat.now.state, [...repeat.by].map(([id, pr]) => [id, pr.state]), log())
+  assert.equal(repeat.now.state, "working")
+  assert.equal(repeat.now.provedCommit, undefined)
+  assert.equal(repeat.by.get("P10")!.now?.code, 1)
+  assert.equal(count("review"), 3, "The failure needs a fresh retry and the comparison on main")
+  assert.equal(count("BUILD"), 0, "An already failing review started the unrelated builds")
+  assert.equal(count("other"), 0)
+  assert.deepEqual([...repeat.by.values()].map(pr => pr.state), ["waits", "waits", "bad", "waits"])
+  assert.match(await proofText(repeat.by.get("P10")!, 4000), /FAIL review-diff: 1 flag/)
+
+  const repaired = checking(110)
+  const clear = await test(p, repaired)
+  assert.equal(clear.now.provedCommit, repaired.commit)
+  assert.deepEqual([...clear.by.values()].map(pr => pr.state), ["ok", "ok", "ok", "ok"])
+  assert.equal(clear.by.get("P1")!.before?.code, 2)
+  assert.deepEqual(clear.by.get("P1")!.before?.files?.map(f => f.path), ["src/fixture"])
+  assert.equal(log()[0], "review")
+  assert.equal(count("review"), 1)
+  assert.equal(count("other"), 1)
+  assert.equal(count("BUILD"), 2)
+
+  const same = await test(p, checking(111, {}, ["P10"], review + " always"))
+  assert.match(same.by.get("P10")!.why!, /same way on the main branch/)
+  assert.deepEqual([...same.by.values()].map(pr => pr.state), ["ok", "ok", "none", "ok"])
+  assert.equal(count("BUILD"), 2)
+  const mixed = await test(p, checking(112, { "src/flag": "yes" }, ["P10", "P11"]))
+  assert.equal(mixed.by.get("P10")!.state, "bad")
+  assert.equal(mixed.by.get("P11")!.state, "ok")
+  assert.equal(count("BUILD"), 2)
+  console.log("A correction ran both builds once. A main fault and a prior native failure kept native checks.")
+
+  busy = true
+  const blocked = await test(p, checking(113))
+  busy = false
+  assert(blocked.now.wait && !blocked.now.provedCommit && !log().length)
+  const paused = checking(114)
+  pause = paused.id
+  const held = await test(p, paused)
+  pause = ""
+  assert.equal(held.now.state, "paused")
+  assert.equal(held.now.provedCommit, undefined)
+  assert.equal(count("BUILD") + count("other"), 0)
+  console.log("A workshop wait and a pause during the recheck started no further work.")
+
+  blockedBuild = true
+  const blockedNative = await test(p, checking(115, { "src/flag": "yes" }, []))
+  console.log("New failure with a busy compiler", blockedNative.now.state, blockedNative.now.wait?.key,
+    [...blockedNative.by].map(([id, pr]) => [id, pr.state]))
+  assert.equal(blockedNative.now.state, "working")
+  assert.equal(blockedNative.now.provedCommit, undefined)
+  assert.equal(blockedNative.by.get("P10")!.now?.code, 1)
+  assert.deepEqual([...blockedNative.by.values()].map(pr => pr.state), ["waits", "ok", "bad", "waits"])
+  const stillWaiting = await test(p, checking(116, {}, []))
+  assert(stillWaiting.now.wait && !stillWaiting.now.provedCommit)
+  blockedBuild = false
 
   const plan: Prove[] = [
     { run: suite("core"), before: true, minutes: 5 }, { run: suite("tenders"), before: true, minutes: 5 },

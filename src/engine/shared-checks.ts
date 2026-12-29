@@ -1,4 +1,6 @@
 /** Runs the checks of one candidate that can share a build, and gives each planned check its own result again. */
+import { WAIT_SHOP } from "../status.ts"
+import { independentChecks } from "./independent-checks.ts"
 import { keep } from "../media.ts"
 import { verdict } from "../proof-evidence.ts"
 import type { prove } from "../proving.ts"
@@ -27,11 +29,15 @@ export async function proveShared(p: Project, x: Request, runs: SharedRun[], j: 
   const [now, ...olds] = runs as [SharedRun, ...SharedRun[]]
   // Share the source log only while splitting this candidate. Every check keeps its own receipt.
   const logOf = proofLogs(p.id), { repo } = repoTarget(p, x.repo)
-  const taken = new Set(now.checks.map(c => c.at))
-  const own = x.wants.flatMap((_, i) => taken.has(i) ? [] : [i])
   const all: Proof[] = []
-  const pick = (list?: Iterable<number>) => { const has = new Set(list); return own.flatMap((i, k) => has.has(i) ? [k] : []) }
-  const place = (proofs: Proof[]) => { for (const [k, i] of own.entries()) if (proofs[k]) all[i] = proofs[k] }
+  const own = independentChecks(p, x, new Set(now.checks.map(c => c.at)), all, releaseWaiting)
+  if (own.first.length) {
+    const first = await own.check(own.first)
+    if ("wait" in first) return first
+    if (x.guard && !x.guard.current()) return { wait: WAIT_SHOP, cause: "room" }
+    const failed = own.failed()
+    if (failed) return failed
+  }
   const minutes = Math.max(...runs.map(r => r.what.minutes!))
   const { fullMinutes: _full, first: _first, freshRun, guard, ...rest } = x
   // It is stopped at its own limit, counts as not proven then, and is not begun a second time.
@@ -46,9 +52,7 @@ export async function proveShared(p: Project, x: Request, runs: SharedRun[], j: 
   const sharedBuilds = !!olds.length && !progress.proofs.length && !x.previous?.some(pr => pr.state === "runs")
   const comparisons = new Map(olds.map(o => [o.what.run!, o.parts.some(part => part.name === "startup") ? "bryta-startup" : "dotnet"] as const))
   const [others, together] = await Promise.allSettled([
-    own.length ? proveAcross(p, { ...x, guard: undefined, wants: own.map(i => x.wants[i]!), ids: own.map(i => x.ids?.[i] ?? `P${i + 1}`), bases: own.map(i => x.bases?.[i]),
-      first: pick(x.first), news: pick(x.news), freshChecks: new Set(pick(x.freshChecks)),
-      onUpdate: proofs => { place(proofs); x.onUpdate?.(all.slice()) } }, releaseWaiting) : { proofs: [] },
+    own.check(own.rest),
     proveAcross(p, { ...shared, resumed, comparisons, sharedBuilds, guard,
       onUpdate: progress.onUpdate, wants, ids: undefined, bases: runs.map(r => r.base), news: wants.map((_, i) => i),
       freshChecks: new Set(fresh ? wants.keys() : []) }, releaseWaiting),
@@ -56,8 +60,12 @@ export async function proveShared(p: Project, x: Request, runs: SharedRun[], j: 
   for (const r of [others, together]) if (r.status === "rejected") throw r.reason
   if (others.status !== "fulfilled" || together.status !== "fulfilled") throw new Error("The checks did not settle.")
   if ("wait" in others.value) return others.value
-  if ("wait" in together.value) return together.value
-  place(others.value.proofs)
+  if ("wait" in together.value) {
+    // A worker hold cannot invalidate a different check's completed failure.
+    const hold = together.value
+    if (hold.cause === "room" && !hold.owner && (!guard || guard.current())) return own.failed() ?? hold
+    return hold
+  }
 
   const got = together.value.proofs, current = got[0]!, log = await logOf(current.now)
   if (log === undefined) return evidenceWait
