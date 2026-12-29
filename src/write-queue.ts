@@ -73,14 +73,21 @@ export type WriteDiagnostics = {
   /** Why writes are unconfirmed. "conflict": other data is stored, and is never replaced. */
   causes: Record<string, number>
 }
+// Match the SDK's isSocketReset traversal (bounded to 5 cause links).
+function isSocketReset(cause: unknown) {
+  for (let depth = 0; depth < 5 && typeof cause === "object" && cause !== null; depth++) {
+    if ("code" in cause && (cause.code === "ECONNRESET" || cause.code === "UND_ERR_SOCKET")) return true
+    cause = "cause" in cause ? cause.cause : undefined
+  }
+  return false
+}
 // Retain only a bounded label. SDK messages, codes and causes can contain request data.
 function failureClass(error: Failure) {
   if (error === unknown) return "unknown"
   const { kind, status, cause } = error
   switch (kind) {
     case "network":
-      return cause && typeof cause === "object" && "code" in cause && cause.code === "ECONNRESET"
-        ? "network_reset" : "network"
+      return isSocketReset(cause) ? "network_reset" : "network"
     case "http":
       return status !== null && Number.isInteger(status) && status >= 400 && status <= 599 ? `http_${status}` : "http"
     case "timeout": case "aborted": case "parse": case "invalid": return kind
