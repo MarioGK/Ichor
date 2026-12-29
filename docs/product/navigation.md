@@ -39,6 +39,8 @@ On a phone, the separate **Agents** tab opens the same dashboard. It’s the fif
 
 In [**Activity**](../../src/web/game/agents-overview-activity.tsx), choose a task or quest title to open the quest, the portrait or name for its **Agents**, or **Proof** for its evidence. These links appear only for a quest in the matching workspace. Choose [Mission control](fleet.md#following-several-agents) from the quest’s Agents tab for live thread activity. Use **Back** to return to the dashboard. See the [return and refresh checks](../../deploy/tests/agents-navigation.ts) and [browser checks](../../deploy/tests/agents-overview-page.ts).
 
+Opening **Agents** loads the page code while Ichor connects. With a good connection, Ichor can also prepare the code while the owner is idle. Each visit requests a fresh owner-only snapshot. If a page fails to download, choose **Try again** to retry it in place. See the [dashboard checks](../../deploy/tests/agents-overview-page.ts) and [connection rules](../../src/web/net-budget.ts).
+
 See the [navigation controls](../../src/web/game/menu.tsx), [route](../../src/web/routes.ts), [page loading](../../src/web/app.tsx) and [navigation checks](../../deploy/tests/world.ts).
 
 ## Find a past decision

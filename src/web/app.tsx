@@ -70,6 +70,9 @@ const HistoryPage = later(async () => (await import("./game/history.tsx")).Histo
 const Servers = later(async () => (await import("./game/servers.tsx")).Servers, "div")
 const InboxPage = later(async () => (await import("./game/inbox.tsx")).Inbox, "div")
 const AgentsOverview = later(() => import("./game/agents-overview.tsx").then(m => m.AgentsOverview), "div")
+if (typeof window !== "undefined" && parseRoute(where()).name === "agents-overview") {
+  void AgentsOverview.load().catch(() => {})
+}
 const QuotaPage = later(async () => (await import("./game/quota.tsx")).Quota, "div")
 const SkillsPage = later(async () => (await import("./skills.tsx")).SkillsPage, "div")
 const FolderPage = later(async () => (await import("./folder.tsx")).FolderPage, "div")
@@ -474,7 +477,10 @@ function App() {
     return () => removeEventListener("keydown", keys)
   }, [route, waitingNew, missing, gone, questOpen, agentOpen, godRouteOpen, agentsRouteOpen, place, effectiveBackTo, agentBackTo, godBackTo, agentsBackTo])
 
-  useEffect(() => { if (seen) return loadRest([chatPage, boardPage, QuestPage, InboxPage, Servers, HistoryPage, SettingsPage, FolderPage, SchedulesPage]) }, [seen])
+  useEffect(() => {
+    if (seen) return loadRest([chatPage, boardPage, QuestPage, InboxPage,
+      ...(owner ? [AgentsOverview] : []), Servers, HistoryPage, SettingsPage, FolderPage, SchedulesPage])
+  }, [seen, owner])
   useEffect(() => { if (seen) scheduleMediaPrefetch() }, [seen])
 
   if (!seen) return <><GateHost /><NotifyHost route={route} page={page} view={view} /></>

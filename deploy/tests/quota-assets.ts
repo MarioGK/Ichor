@@ -6,7 +6,13 @@ import { FAKE_QUOTA_PASS, FAKE_QUOTA_USER, startFakeQuota } from "../quota-fake.
 
 const errors = new Set<string>()
 const check = (ok: boolean, message: string) => { if (!ok) errors.add(message) }
-const markers = ["Sign Ichor in", "What is left of the models that work for you.", ".qf-page", ".qf-box"]
+const markers = [
+  { label: "Sign Ichor in", test: /Sign Ichor in/ },
+  { label: "What is left of the models that work for you.", test: /What is left of the models that work for you\./ },
+  // Match Quota's CSS rule, not route-motion's ".qf-page" selector string in the app shell.
+  { label: ".qf-page rule", test: /\.qf-page\s*\{/ },
+  { label: ".qf-box", test: /\.qf-box/ },
+]
 const schedules = "Shortens notes and instructions, joins doubles, and drops what is outdated."
 const assets = new Map<string, string>()
 const files = await bundleWeb()
@@ -15,13 +21,16 @@ for (const [path, file] of files) {
   if (!path.startsWith(DIFF_WORKER_PREFIX) && /\.(?:js|css)$/.test(path)) assets.set(path, await file.body.text())
 }
 
-function contains(paths: Set<string>, marker: string) {
-  return [...paths].some(path => assets.get(path)?.includes(marker))
+function contains(paths: Set<string>, marker: string | RegExp) {
+  return [...paths].some(path => {
+    const text = assets.get(path)
+    return text !== undefined && (typeof marker === "string" ? text.includes(marker) : marker.test(text))
+  })
 }
 
 function before(paths: Set<string>, phase: string) {
   for (const path of paths) for (const marker of markers) {
-    check(!assets.get(path)?.includes(marker), `${phase} already includes ${marker} in ${path}`)
+    check(!marker.test.test(assets.get(path)!), `${phase} already includes ${marker.label} in ${path}`)
   }
 }
 
@@ -51,10 +60,10 @@ function initialGraph() {
 const graph = initialGraph()
 before(graph, "initial graph")
 for (const marker of markers) {
-  const found = [...assets].filter(([, text]) => text.includes(marker)).map(([path]) => path)
-  console.log(marker, found.join(", "))
-  check(found.some(path => !graph.has(path)), `No deferred asset for ${marker}`)
-  check(!html.includes(marker), `Inline Quota in HTML: ${marker}`)
+  const found = [...assets].filter(([, text]) => marker.test.test(text)).map(([path]) => path)
+  console.log(marker.label, found.join(", "))
+  check(found.some(path => !graph.has(path)), `No deferred asset for ${marker.label}`)
+  check(!marker.test.test(html), `Inline Quota in HTML: ${marker.label}`)
 }
 
 // A stylesheet shipped as text in a JS chunk contributes only to that chunk's gzip size.
@@ -77,6 +86,11 @@ report("static graph", graph)
 // pending already, even on the old revision where Quota follows Schedules.
 const observe = `(() => {
   if (window !== top) return
+  // Test idle prefetch on a fast link; Chromium's default localhost downlink can be < 2.5 Mbps.
+  Object.defineProperty(navigator, "connection", {
+    configurable: true,
+    value: Object.assign(new EventTarget(), { effectiveType: "4g", downlink: 10, rtt: 50, saveData: false }),
+  })
   performance.setResourceTimingBufferSize(5000)
   const idle = window.idleRun = { queued: 0, finished: 0, media: 0, reads: 0 }
   const fetch = window.fetch
@@ -144,7 +158,7 @@ async function sample(page: Page, url: string, role: "owner" | "mem", run: numbe
   const open = await snapshot(page)
   const added = new Set([...open.paths].filter(path => !idle.paths.has(path)))
   report(label + " opening increment", added)
-  for (const marker of markers) check(contains(added, marker), `${label} opening did not fetch ${marker}`)
+  for (const marker of markers) check(contains(added, marker.test), `${label} opening did not fetch ${marker.label}`)
   check(open.reads > idle.reads, `${label} no new GET /quota`)
   const styled = await page.eval<boolean>(`(() => {
     const root = document.querySelector(".qf-page")

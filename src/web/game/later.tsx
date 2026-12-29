@@ -1,5 +1,5 @@
 /** Pages that are not needed at once. Each is a file of its own, so that the first page stays light. */
-import { Component, lazy, Suspense, useEffect, useState, type ComponentType, type LazyExoticComponent, type ReactNode } from "react"
+import { Component, useEffect, useState, type ComponentType, type ReactNode } from "react"
 import { shouldPrefetch } from "../net-budget.ts"
 import { Button, Skeleton } from "./kit.tsx"
 
@@ -21,7 +21,7 @@ function LaterFallback({ as: Box }: { as: BoxTag }) {
 }
 
 class LaterErrorBoundary extends Component<
-  { as: BoxTag; onRetry: () => void; children: ReactNode },
+  { as: BoxTag; failed?: boolean; onRetry: () => void; children: ReactNode },
   { failed: boolean }
 > {
   override state = { failed: false }
@@ -31,7 +31,7 @@ class LaterErrorBoundary extends Component<
   }
 
   override render() {
-    if (!this.state.failed) return this.props.children
+    if (!this.state.failed && !this.props.failed) return this.props.children
     const Box = this.props.as
     return (
       <Box className="gk-later" role="alert">
@@ -48,28 +48,38 @@ class LaterErrorBoundary extends Component<
 /** A page that loads when it is first shown, or before by `loadRest`. Once it is there it shows without any wait. */
 export function later<P extends object>(get: () => Promise<ComponentType<P>>, as: BoxTag = "main"): Later<P> {
   let ready: ComponentType<P> | undefined, pending: Promise<ComponentType<P>> | undefined
-  let Lazy: LazyExoticComponent<ComponentType<P>> | undefined
   // A failed try is forgotten, so that the next one asks again.
-  const load = () => pending ??= get().then(c => (ready = c), e => { pending = undefined; Lazy = undefined; throw e })
-  const getLazy = () => Lazy ??= lazy(() => load().then(c => ({ default: c })))
+  const load = () => pending ??= Promise.resolve().then(get).then(c => (ready = c), e => { pending = undefined; throw e })
 
   const Page = (props: P) => {
     const [round, setRound] = useState(0)
-    // Choose once per mount. Removing Suspense after the first live update
-    // would remount the page, losing focus and saving unfinished drafts.
-    const [Preloaded] = useState(() => ready)
-    if (Preloaded) return <Preloaded {...props} />
-    const LazyPage = getLazy()
+    const [loaded, setLoaded] = useState<ComponentType<P> | undefined>(() => ready)
+    const [failed, setFailed] = useState(false)
+    const Comp = loaded ?? ready
+
+    // Keep the boundary in place through live updates. Paint the component as soon as
+    // its import finishes, without an extra fallback delay or a second mount.
+    useEffect(() => {
+      if (loaded || failed) return
+      if (ready) {
+        setLoaded(() => ready)
+        return
+      }
+      let active = true
+      load().then(
+        c => { if (active) setLoaded(() => c) },
+        () => { if (active) setFailed(true) },
+      )
+      return () => { active = false }
+    }, [loaded, failed, round])
+
     const retry = () => {
-      pending = undefined
-      Lazy = undefined
+      setFailed(false)
       setRound(n => n + 1)
     }
     return (
-      <LaterErrorBoundary key={round} as={as} onRetry={retry}>
-        <Suspense fallback={<LaterFallback as={as} />}>
-          <LazyPage {...props} />
-        </Suspense>
+      <LaterErrorBoundary key={round} as={as} failed={failed} onRetry={retry}>
+        {Comp ? <Comp {...props} /> : <LaterFallback as={as} />}
       </LaterErrorBoundary>
     )
   }

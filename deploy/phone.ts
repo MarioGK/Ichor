@@ -326,7 +326,7 @@ export function buildAuditScript(opts: {
 
     // --- (a) Sideways scrolling of page or main containers ---
     const mainSelectors = [
-      "html", "body", ".app", "main", "aside", ".page", ".panel", ".mn-scroll", ".gq-scroll", ".ag-scroll", ".gb-panel", ".wd-page", ".sv-page", ".sched-page", ".ghist-column", ".sr-panel", ".sr-body", ".gt-share", ".gt-share-list", ".gt-screen",
+      "html", "body", ".app", "main", "aside", ".page", ".panel", ".mn-scroll", ".gq-scroll", ".ag-scroll", ".gb-panel", ".wd-page", ".sv-page", ".sched-page", ".ghist-column", ".sr-panel", ".sr-body", ".gt-share", ".gt-share-list", ".gt-screen", ".ao-page", ".ao-scroll", ".ao-inner",
       ".rail", ".rail-list", ".chat", ".stream", ".qp-scroll",
       ".search-panel", ".search-body", ".share", ".share-list", ".gate"
     ];
@@ -407,7 +407,7 @@ export function buildAuditScript(opts: {
     const inHorizScroller = el => Boolean(el.closest("pre, .md-table-wrap, .hist-table-wrap, .way-scroll"));
 
     const origScrolls = [];
-    for (const sc of document.querySelectorAll(".page, .panel, .mn-scroll, .chat, .gq-scroll, .gb-panel, .wd-page, .sv-page, .sched-page, .sr-results, .gt-share-list")) {
+    for (const sc of document.querySelectorAll(".page, .panel, .mn-scroll, .chat, .gq-scroll, .gb-panel, .wd-page, .sv-page, .sched-page, .sr-results, .gt-share-list, .ao-scroll")) {
       origScrolls.push([sc, sc.scrollTop]);
     }
     const origWinY = window.scrollY;
@@ -470,7 +470,7 @@ export function buildAuditScript(opts: {
     }
 
     // Explicitly scroll the active scroll container to the very bottom and verify the last control against the bottom bar.
-    const scrollers = [...document.querySelectorAll(".page, .panel, .mn-scroll, .chat, .gq-scroll, .gb-panel, .wd-page, .sv-page, .sched-page, .sr-results, .gt-share-list")].filter(el => {
+    const scrollers = [...document.querySelectorAll(".page, .panel, .mn-scroll, .chat, .gq-scroll, .gb-panel, .wd-page, .sv-page, .sched-page, .sr-results, .gt-share-list, .ao-scroll")].filter(el => {
       const cs = getComputedStyle(el);
       return cs.display !== "none" && cs.visibility !== "hidden" && el.clientHeight > 0;
     });
@@ -1463,6 +1463,8 @@ export function waitExprForRoute(
     case "inbox":
     case "inbox-entry":
       return `${base} && Boolean(document.querySelector(".ib-page .ib-list, .ib-page .ib-empty"))`
+    case "agents-overview":
+      return `${base} && Boolean(document.querySelector(".ao-page .ao-status-grid"))`
     case "quota":
       return `${base} && Boolean(document.querySelector(".qf-page iframe[data-here], .qf-page [role=alert] button, .qf-left section, .qf-left .qf-dim + .qf-dim:not([role])"))`
     case "skills":
@@ -1724,7 +1726,7 @@ async function runRoutedMatrix(opts: {
 
     if (capturePanels && page.screenshot) {
       // Reset scroll and wait two animation frames so the tile is fully painted before capturing.
-      await page.eval(`(() => { for (const s of document.querySelectorAll(".page, .panel, .mn-scroll, .gq-scroll, .ag-scroll, .gb-panel, .wd-page, .sv-page, .stream")) s.scrollTop = 0; return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); })()`)
+      await page.eval(`(() => { for (const s of document.querySelectorAll(".page, .panel, .mn-scroll, .gq-scroll, .ag-scroll, .gb-panel, .wd-page, .sv-page, .stream, .ao-scroll")) s.scrollTop = 0; return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); })()`)
       capturePanels.push({ label: `${role}: ${def.name} (${theme})`, png: await page.screenshot() })
     }
 
