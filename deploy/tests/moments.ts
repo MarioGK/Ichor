@@ -163,16 +163,40 @@ try {
     await showRow("q5")
     live.change("quest", "q5", { state: "judging", findings: [f(1, false)] })
     await plays(page, "healed", "q5")
-    // A tap is answered to the eye, on what was tapped.
-    await page.eval(`window.__answers = []; new MutationObserver(l => { for (const n of l.flatMap(m => [...m.addedNodes])) if (n.className === "tap-answer") window.__answers.push([n.dataset.kind, n.getBoundingClientRect().left, n.getBoundingClientRect().top]) }).observe(document.documentElement, { childList: true })`)
-    const at = await page.eval<[number, number, number, number]>(`(() => { const b = document.querySelector('.gb-ftab[data-group="run"]'); b.scrollIntoView({ block: "center" }); const r = b.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2, r.x, r.y] })()`)
+    // Board filters paint their switch stripe directly on the committed selection.
+    // Capture it at commit so even a short animation between CDP polls is checked.
+    const running = `document.querySelector('.gb-ftab[data-group="run"]')`
+    const all = `document.querySelector('.gb-ftab[data-group="all"]')`
+    await page.waitFor(`${all}?.ariaPressed === "true" && ${running}?.ariaPressed === "false"`, { label: "All before the tap" })
+    const at = await page.eval<[number, number, number, number]>(`(() => {
+      const button = ${running}
+      button.scrollIntoView({ block: "center", inline: "center", behavior: "instant" })
+      const observer = new MutationObserver(() => {
+        if (button.ariaPressed !== "true") return
+        observer.disconnect()
+        const stripe = button.getAnimations().find(a => a.id === "ichor-view-selection")
+        if (!stripe || stripe.effect.target !== button) return
+        const frames = stripe.effect.getKeyframes()
+        const r = button.getBoundingClientRect()
+        window.__answer = { x: r.x, y: r.y, sizes: frames.map(f => f.backgroundSize),
+          painted: frames.every(f => f.backgroundImage?.includes("linear-gradient")) }
+        stripe.finished.then(() => window.__answer.finished = true, () => window.__answer.cancelled = true)
+      })
+      observer.observe(button, { attributes: true, attributeFilter: ["aria-pressed"] })
+      const r = button.getBoundingClientRect()
+      return [r.x + r.width / 2, r.y + r.height / 2, r.x, r.y]
+    })()`)
     await page.tap([at[0], at[1]])
-    await page.waitFor(`window.__answers.length`, { label: "an answer to the tap", timeout: 3000 })
-    const [kind, x, y] = (await page.eval<[string, number, number][]>(`window.__answers`))[0]!
-    need(kind === "switch" && Math.abs(x - at[2]) < 2 && Math.abs(y - at[3]) < 2, `The answer is "${kind}" at ${x}, ${y} and not on the filter at ${at[2]}, ${at[3]}.`)
-    await page.waitFor(`!document.querySelector(".tap-answer")`, { label: "the end of the answer", timeout: 2000 })
+    const answer = await page.waitFor<{ x: number; y: number; sizes: string[]; painted: boolean }>(
+      `${running}.ariaPressed === "true" && ${all}.ariaPressed === "false" && window.__answer`,
+      { label: "Running selected with an animated stripe", timeout: 3000 })
+    need(answer.painted && new Set(answer.sizes).size > 1 && Math.abs(answer.x - at[2]) < 2 && Math.abs(answer.y - at[3]) < 2,
+      `Expected a moving stripe on the filter at ${at[2]}, ${at[3]}, got ${JSON.stringify(answer)}.`)
+    await page.waitFor(`window.__answer.finished && !${running}.getAnimations().some(a => a.id === "ichor-view-selection")`,
+      { label: "the end of the answer", timeout: 2000 })
     await page.tap([at[0], at[1]])
-    await Bun.sleep(400)
+    await page.waitFor(`${all}?.ariaPressed === "true" && ${running}?.ariaPressed === "false" &&
+      !${all}.getAnimations().some(a => a.id === "ichor-view-selection")`, { label: "All restored after the second tap", timeout: 3000 })
 
     // The card moves to another group, and the effect goes with it to its end. The numbers count, and the card is seen moving.
     await page.eval(`window.__moves = []; { const a = Element.prototype.animate; Element.prototype.animate = function (k, o) { window.__moves.push([this.dataset?.quest ?? this.className, Object.keys(k[0] ?? {}).join()]); return a.call(this, k, o) } }`)
