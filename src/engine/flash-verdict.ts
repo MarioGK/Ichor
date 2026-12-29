@@ -1,3 +1,4 @@
+import { FLASH_CORRECTION, flashAnswerRule, flashBlockerIds } from "../angel-review.ts"
 import { readGone, readMissingAsked, readRawFindings } from "./findings.ts"
 import type { Finding } from "../types.ts"
 import { clean, FINDINGS_MAX, list, texts } from "./kept.ts"
@@ -70,4 +71,54 @@ export function flashAnswered(a: Record<string, unknown>, small: boolean, open: 
   if (unansweredBlockers(a, open).length) return false
   return flashEvidence(a.evidence).some(flashObservation) ||
     list(a.asked, FINDINGS_MAX).some(item => flashObservation(clean(item?.saw, 1_000)))
+}
+
+const compactBlocker = (f: Finding) => {
+  const one = clean(f.text, 320).replace(/\s+/g, " ").trim()
+  const preview = one.length > 160 ? `${one.slice(0, 159)}…` : one
+  return `#${f.n}${preview ? `: ${preview}` : ""}`
+}
+
+/** Explain exactly what failed in a Flash reply so the single retry fixes only the missing parts. */
+export function flashCorrectionReasons(a: Record<string, unknown> | undefined, open: readonly Finding[]): string[] {
+  if (!a) {
+    const reasons = ["No valid JSON verdict was found."]
+    if (open.length) reasons.push(flashAnswerRule(flashBlockerIds(open)))
+    return reasons
+  }
+  const reasons: string[] = []
+  if (typeof a.passed !== "boolean") reasons.push('Missing boolean "passed".')
+  const findings = flashFindings(a)
+  const addUnanswered = () => {
+    const missing = unansweredBlockers(a, open)
+    if (!missing.length) return
+    reasons.push(
+      `Unanswered previous blockers (${flashBlockerIds(missing)}): ${missing.map(compactBlocker).join("; ")}. ` +
+      `Use integer ID in "gone" only if observed repaired (result in "evidence"), or "findings" with "stops":"must" and "was":ID if still failing.`,
+    )
+  }
+  if (!findings) {
+    reasons.push('Include boolean "there" on each "asked" item and an observed failure in every blocker "findings" item (no copied examples).')
+    if (a.passed !== false) addUnanswered()
+    return reasons
+  }
+  if (findings.some(f => f.weight === "must")) return reasons
+  if (a.passed === false && !findings.length) {
+    reasons.push('You set "passed":false without a material blocker in "findings" or a missed wish ("there":false) in "asked".')
+  }
+  addUnanswered()
+  const hasObs = flashEvidence(a.evidence).some(flashObservation) ||
+    list(a.asked, FINDINGS_MAX).some(item => flashObservation(clean(item?.saw, 1_000)))
+  if (a.passed !== false && !hasObs) {
+    reasons.push('Add at least one concrete observation with result in "evidence" or in an "asked" item\'s "saw" (paths, screenshots, and placeholders alone do not count).')
+  }
+  return reasons
+}
+
+/** Specific single-turn correction prompt built from the rejected reply and open blockers. */
+export function flashRetryPrompt(a: Record<string, unknown> | undefined, open: readonly Finding[], small = false): string {
+  if (small && a?.small === false) return FLASH_CORRECTION
+  const reasons = flashCorrectionReasons(a, open)
+  if (!reasons.length) return FLASH_CORRECTION
+  return `${FLASH_CORRECTION}\nWhat was missing in your reply:\n${reasons.map(r => `- ${r}`).join("\n")}`
 }

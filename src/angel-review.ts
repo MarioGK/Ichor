@@ -45,3 +45,20 @@ const FLASH_FINISH = `${FLASH_TEXT_ONLY} Skip all further tool calls. Keep indep
 export const FLASH_REVIEW_NOW = `Finish the Angel review now. Return the requested JSON with actual evidence and any observed material failures. Keep the path and observed failure for each blocker. Separate unverified gaps from failures. ${INDEPENDENT} ${FLASH_FINISH}`
 
 export const FLASH_CORRECTION = `Your turn ended without the asked answer. Use your existing review. Return only one complete JSON verdict, with no commentary. Keep all observed failures with the affected path and actual result. ${INDEPENDENT} Include "passed" as a boolean and "evidence" as an array of specific observations, or give the observation in each checked wish's "saw". Give each checked wish a boolean "there". Use false only for an observed miss or a check requiring live data ("live":true). Describe it in "saw". For a separate blocker set "stops":"must" in "findings" and put the affected path and actual failure in "text". A proof ID needs its result. Answer each previous blocker: its number in "gone" only if you observed the repair, otherwise as a finding with "was". Omit copied examples. Never invent proof. Preserve the original fields and scope. Do not restart the review. ${FLASH_FINISH}`
+
+export const flashBlockerIds = (open: readonly { n: number }[]) => open.map(f => `#${f.n}`).join(", ")
+
+export const flashAnswerRule = (ids: string) =>
+  `Answer each (${ids}): put integer ID in "gone" only if observed repaired (with result in "evidence"), or in "findings" with "stops":"must" and "was":ID if still failing.`
+
+/** Compact exact checklist of earlier blockers so the reviewer answers every ID on the first turn. */
+export function flashBlockerPrompt(open: readonly { n: number; text: string }[]): string {
+  if (!open.length) return ""
+  return `${flashAnswerRule(flashBlockerIds(open))}\n${open.map(f => `#${f.n}: ${f.text}`).join("\n")}`
+}
+
+/** Remind a nudged Flash review of the exact blocker IDs it must answer. */
+export function flashFinishPrompt(open: readonly { n: number; text: string }[]): string {
+  if (!open.length) return FLASH_REVIEW_NOW
+  return `${FLASH_REVIEW_NOW}\n${flashAnswerRule(flashBlockerIds(open))}`
+}

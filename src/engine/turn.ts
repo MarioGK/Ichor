@@ -2,10 +2,9 @@
 import { holdVoice } from "./voice-hold.ts"
 import { currentReview } from "../ichor-review-proof.ts"
 import { needsIchorTypecheck } from "../ichor-typecheck.ts"
-import { FLASH_CORRECTION } from "../angel-review.ts"
 import { openBlockers } from "../angel-blockers.ts"
 import { isFlash } from "../model-sets.ts"
-import { flashAnswered } from "./flash-verdict.ts"
+import { flashAnswered, flashRetryPrompt } from "./flash-verdict.ts"
 import { liveReview, verdictOf } from "./seraphim.ts"
 import { verdictNeedsCorrection, VERDICT_AGAIN } from "./seraph-plan.ts"
 import * as prompts from "../prompts.ts"
@@ -94,11 +93,22 @@ export function attendLook(r: KeptRun, target: AttendTarget): Promise<Seen> {
   } : undefined
   const run = r
   const verdict = () => { const q = quest(), p = q && get("project", q.project); return target.who === "judge" && !!q && !!p && !!verdictOf(p, q, run) }
+  const judgeOpenBlockers = () => {
+    const q = quest(), p = q && get("project", q.project)
+    const live = q && p ? liveReview(p, q) : undefined
+    if (live && live.verdict?.thread !== run.thread) return []
+    return openBlockers(q ?? {})
+  }
   return patientAnswer(r, {
     source: target.who === "task" ? { ...target, kind: "reminder" } : undefined,
     flashReview: flash,
     correctionGuard,
-    followUp: verdict() ? `${flash ? FLASH_CORRECTION : prompts.askAnswer()}\n${VERDICT_AGAIN}` : flash ? FLASH_CORRECTION : undefined,
+    followUp: flash
+      ? (text: string) => {
+          const base = flashRetryPrompt(t3.answer<Record<string, unknown>>(text), judgeOpenBlockers(), !!quest()?.small)
+          return verdict() ? `${base}\n${VERDICT_AGAIN}` : base
+        }
+      : verdict() ? `${prompts.askAnswer()}\n${VERDICT_AGAIN}` : undefined,
     requireFresh: target.who === "judge" || (target.who === "leader" && quest()?.absentAsked),
     answer: text => {
       const a = t3.answer<Record<string, unknown>>(text)

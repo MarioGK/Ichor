@@ -41,6 +41,7 @@ import { splitModel } from "../model-list.ts"
 import { exactPartyServer } from "../party-order-route.ts"
 import { supportsTask } from "../task-dispatch.ts"
 import { readyVoiceNotes } from "../task-routing-media.ts"
+import { routeSeraph } from "../seraph-routing.ts"
 import { routeAngel, routeTask } from "../task-routing.ts"
 import { scoutsOnly } from "../review-only.ts"
 import { TRIES, type Kept, type KeptTask, type KeptRun, message, hash, clean, fresh } from "./kept.ts"
@@ -70,7 +71,7 @@ export type WaitAnswer = {
   /** Whether `text` holds the asked answer for this role. */
   answer: (text: string) => boolean
   flashReview?: boolean
-  followUp?: string
+  followUp?: string | ((text: string) => string)
   correctionGuard?: () => boolean
   /** Stores an updated Run (mark before/after asking). Returns false when the run is no longer current. */
   keep: (r: KeptRun) => boolean
@@ -221,7 +222,7 @@ export async function patientAnswer(r: KeptRun, opts: WaitAnswer): Promise<Seen>
   const marked: KeptRun = { ...curRun, asked: { state: "sending", count, since: curRun.asked?.since ?? curRun.started } }
   if (!opts.keep(marked)) return busy(look)
   try {
-    await tellRun(marked, () => opts.followUp ?? prompts.askAnswer(), next => {
+    await tellRun(marked, () => (typeof opts.followUp === "function" ? opts.followUp(look.text) : opts.followUp) ?? prompts.askAnswer(), next => {
       const sent: KeptRun = { ...next, asked: { state: "sent", count, since: marked.asked!.since } }
       if (!opts.keep(sent)) void halt(sent)
     }, opts.flashReview ? {
@@ -437,7 +438,7 @@ export const placeFlashAngel = (p: Project, quest?: string) => reviewServer(p, F
 type Prompt = { branch: string; message: (files: string, extra?: string) => string }
 const dispatching = new Set<string>()
 export const isDispatching = (key: string): boolean => dispatching.has(key)
-type Start = { reviewGuard?: () => boolean; /** Takes only a place that leaves one for the next. */ spare?: boolean; onIntent?: (token?: string) => void; had?: number; fields?: Selection; prepare?: () => Promise<string | Wait>; title: string; base: string; media?: string[]; model?: string; effort?: string; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; task?: KeptTask; n?: number; noteText?: string; forceWords?: boolean; extra?: (s: Server) => Promise<string> }
+type Start = { reviewGuard?: () => boolean; /** Takes only a place that leaves one for the next. */ spare?: boolean; /** Independent Seraph subtask: prefers idle allowed Flash in Auto. */ seraph?: boolean; onIntent?: (token?: string) => void; had?: number; fields?: Selection; prepare?: () => Promise<string | Wait>; title: string; base: string; media?: string[]; model?: string; effort?: string; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; task?: KeptTask; n?: number; noteText?: string; forceWords?: boolean; extra?: (s: Server) => Promise<string> }
   & (Prompt | { review: (model: string) => Promise<Prompt> })
 
 /** Starts an agent of a tier where there is room, or says why it waits. */
@@ -460,7 +461,7 @@ async function placeAgent(p: Project, tier: Tier, quest: string | undefined, x: 
     stuck(q, scoutsOnly, "plans")
     return { wait: scoutsOnly }
   }
-  const decide = (skip?: ReadonlySet<string>, reload = false): { model: string; exactParty?: true } | Wait => {
+  const decide = (skip?: ReadonlySet<string>, reload = false, held = false): { model: string; exactParty?: true } | Wait => {
     const project = reload ? (get("project", p.id) ?? p) : p
     const now = q && fresh(q)
     if (x.task) {
@@ -477,6 +478,7 @@ async function placeAgent(p: Project, tier: Tier, quest: string | undefined, x: 
     if (tier === "judge") {
       if (q && !now) return { wait: "The quest is missing." }
       if (q && (now?.state !== "judging" || now.reviewTask !== q.reviewTask)) return { wait: "The review candidate changed." }
+      if (x.seraph) return routeSeraph(project, now ?? {}, now ? builtWith(now.id) : [], skip, undefined, !held)
       return routeAngel(project, now ?? {}, now ? builtWith(now.id) : [], skip)
     }
     return pickFor(project, tier, now, x.model, now ? now.instead : x.instead, x.fit, x.avoid, skip)
@@ -544,7 +546,7 @@ async function placeAgent(p: Project, tier: Tier, quest: string | undefined, x: 
         break
       }
       try {
-        return await launch(p, tier, quest, x, m.model, runModel, seat.server, seat.release, () => decide(skip, true), supports)
+        return await launch(p, tier, quest, x, m.model, runModel, seat.server, seat.release, () => decide(skip, true, true), supports)
       } catch (e) {
         if (!(e instanceof ProjectRefusal)) throw e
         refuseProvider(seat.server, p, runModel)

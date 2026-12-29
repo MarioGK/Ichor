@@ -13,6 +13,7 @@ import { awaitingLink } from "./pending-link.ts"
 import { godChoices } from "./quick-answer.ts"
 import { moves } from "./rights.ts"
 import { hide } from "./secret.ts"
+import { seraphRuns } from "./seraphim.ts"
 import { running } from "./servers.ts"
 import { conversationAnswerOf } from "./conversation-answer.ts"
 import { localOutcomes, localReference } from "./conversation-target.ts"
@@ -311,7 +312,7 @@ function otherWork(server: string, gods: ReadonlySet<string>): number {
   const own = new Set<Run>()
   const add = (r?: Run) => { if (r) own.add(r) }
   for (const p of all("project")) if (gods.has(p.id)) { add(p.god); add(p.memberGod) }
-  for (const q of all("quest")) if (gods.has(q.project)) { add(q.leader); add(q.judge) }
+  for (const q of all("quest")) if (gods.has(q.project)) { add(q.leader); add(q.judge); for (const r of seraphRuns(q)) add(r) }
   for (const t of all("task")) if (gods.has(get("quest", t.quest)?.project ?? "")) { add(t.run); add(t.check) }
   return running(server).filter(r => !own.has(r)).length
 }

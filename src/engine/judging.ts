@@ -1,7 +1,7 @@
 /** Step 4: the Angel tries it. */
 import { closeQuestions, hear, unheard, wordsTotal } from "../ask.ts"
 import { HOUR, replacedWhy } from "../clock.ts"
-import { FLASH_BRANCH, FLASH_REVIEW_MINUTES, FLASH_REVIEW_NOW, canResumeReview } from "../angel-review.ts"
+import { FLASH_BRANCH, FLASH_REVIEW_MINUTES, canResumeReview, flashFinishPrompt } from "../angel-review.ts"
 import { currentGroup, discoverGroup, prepareEvidence, refreshGroup, type Refresh } from "./review-checkpoint.ts"
 import { candidate, currentReview } from "../ichor-review-proof.ts"
 import { needsIchorTypecheck } from "../ichor-typecheck.ts"
@@ -42,7 +42,7 @@ import { openBlockers } from "../angel-blockers.ts"
 import { narrowReview, reviewed, reviewScope } from "./review-scope.ts"
 import { sendBack } from "./review-back.ts"
 import { askVerdict, blockerWaits, checkFindings, leadStep, liveReview, openReview, partDone, seenIn, verdictOf } from "./seraphim.ts"
-import { reviewOf } from "../seraphim.ts"
+import { endReview, reviewOf } from "../seraphim.ts"
 import { checkEvidence, verdictNeedsCorrection } from "./seraph-plan.ts"
 import { reviewBase, reviewPrompt, reviewProofs } from "./review-prompt.ts"
 import { scrubEngineText } from "../engine-text.ts"
@@ -175,11 +175,13 @@ git push -q -f origin "$BEFORE:refs/heads/$B"`, { B: branchOf(q), BEFORE: q.unjo
     const why = "The Angel needs current TypeScript proof and a fresh review."
     const keep = !invalid && !q.short && refreshGroup(q)
     if (keep && !q.judge) return // testTick refreshes only the compiler, retaining the Angel wait.
-    const reset = keep ? move(q, { judge: undefined, passed: undefined }) :
-      move(q, { judge: undefined, short: undefined, passed: undefined, why,
+    const active = reviewOf(q)
+    const ended = active && !active.over ? endReview(active, why) : undefined
+    const reset = keep ? move(q, { judge: undefined, passed: undefined, ...(ended && { review: ended.review }) }) :
+      move(q, { judge: undefined, short: undefined, passed: undefined, why, ...(ended && { review: ended.review }),
         provedCommit: undefined, tested: undefined, reviewCheckpoint: undefined,
       }, ...closeWait(q))
-    if (reset) for (const old of new Set([q.judge, q.short?.by])) {
+    if (reset) for (const old of new Set([q.judge, q.short?.by, ...(ended?.busy ?? [])])) {
       if (!old || old.ended) continue
       closeQuestions(q, why, item => item.thread === old.thread)
       void t3.retireReview(old)
@@ -414,7 +416,8 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     const elapsed = Date.now() - runSince(r)
     if (nudgeAt && !cur.slow?.told && elapsed > nudgeAt) {
       save("quest", { ...cur, slow: { ...cur.slow, told: true } } as Kept)
-      tellRun(r, () => flash ? FLASH_REVIEW_NOW : prompts.LOOK_NOW, keepJudge(cur), { guardAsk: "judge", guard: stillCurrent })
+      const needsBlockers = !liveReview(p, cur) || !!verdictOf(p, cur, r)
+      tellRun(r, () => flash ? flashFinishPrompt(needsBlockers ? openBlockers(cur) : []) : prompts.LOOK_NOW, keepJudge(cur), { guardAsk: "judge", guard: stillCurrent })
         .catch(e => console.error(`Quest ${cur.n}: the Angel was not asked for its answer:`, message(e)))
       return
     }
@@ -456,7 +459,10 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
   if (review && !final) {
     const own = flash ? flashFindings(a) : [...readRawFindings(a), ...readMissingAsked(a.asked)]
     // A blocker is repaired at once. Anything else is only its part.
-    if (a.passed && own && !own.some(f => f.weight === "must")) return void partDone(p, now, r, a)
+    if (a.passed && own && !own.some(f => f.weight === "must")) {
+      if (partDone(p, now, r, a) || !liveReview(p, fresh(now) ?? now)) return
+      return unusable(now, "judge", r, l, "The Angel gave no usable answer for its part")
+    }
   }
   const open = final && verdictNeedsCorrection(a, final, prompts.wishesOf(now))
   if (open) return unusable(now, "judge", r, l, `The Angel gave no complete verdict: ${open}`)
@@ -482,8 +488,11 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     if (now.sourceItems && now.sourceItems.length > 1 && !groupedEvidence(a.asked, now.sourceItems.length)) {
       return unusable(now, "judge", r, l, "The Angel must give an observation for each grouped outcome")
     }
-    if (flash && unansweredBlockers(a, openBlockers(now)).length) {
-      return unusable(now, "judge", r, l, "The Angel passed without saying whether the earlier blockers are repaired")
+    if (flash) {
+      const missing = unansweredBlockers(a, openBlockers(now))
+      if (missing.length) {
+        return unusable(now, "judge", r, l, `The Angel passed without saying whether earlier blockers ${missing.map(f => `#${f.n}`).join(", ")} are repaired`)
+      }
     }
     // Flash can provide useful proof in evidence without filling out every optional field.
     if (!flash && hasLater && !askedUsable(a.asked, wishes)) return unusable(now, "judge", r, l, "The Angel gave no usable check of what was asked")
@@ -502,9 +511,11 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     }
     // An earlier blocker that nobody spoke of stays open for the next Angel.
     if (flash) for (const f of unansweredBlockers(a, openBlockers(now))) for (const x of applied.findings) if (x.n === f.n) x.open = true
-    await sendBack(p, now, applied, judge, asked, after => ({
-      reviewed: { ...reviewed(after, wishes, asked)!, ...(review && seenIn({ ...after, reviewed: reviewed(after, wishes, asked) }, review)) },
-    }), () => {
+    await sendBack(p, now, applied, judge, asked, after => {
+      const baseSeen = reviewed(after, wishes, asked)
+      const merged = review && baseSeen ? seenIn({ ...after, reviewed: baseSeen }, review) ?? baseSeen : baseSeen
+      return merged ? { reviewed: merged } : {}
+    }, () => {
       const after = current()
       return !protectedReview() || get("project", q.project)?.archived || after?.state !== "judging" || !after.judge || !unchanged(after.judge, r) || (ichor && !currentReview(after, r)) ? undefined : after
     })

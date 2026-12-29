@@ -4,6 +4,7 @@ import type { ShorterPending } from "../ask-run.ts"
 import * as prompts from "../prompts.ts"
 import type { ProofScope } from "../proof-scope.ts"
 import { clean } from "../quest-text.ts"
+import { seraphRuns } from "../seraphim.ts"
 import { all, get } from "../store.ts"
 import type { Clash, Turn } from "../turn.ts"
 import type { UndoRange } from "../undo.ts"
@@ -275,7 +276,7 @@ export const hasBegun = (q: Quest, tasks = tasksOf(q)) =>
   || tasks.some(t => (t as KeptTask).workerStart || t.state !== "waiting" || t.tries > 0 || !!t.run)
   || eventsAfterLarge(q).some(e => e.what === "begun" || e.what === "done")
 export const hasLiveAgent = (q: Quest, tasks: Task[]) =>
-  !!(q.leader && !q.leader.ended) || !!(q.judge && !q.judge.ended)
+  !!(q.leader && !q.leader.ended) || !!(q.judge && !q.judge.ended) || seraphRuns(q).some(r => !r.ended)
   || tasks.some(t => (q.state === "paused" || q.state === "stopped" || q.state === "stuck")
     ? t.state === "running" || busy.has(`task ${t.id}`)
     : t.state === "running" && ((!!t.run && !t.run.ended) || (!!t.check && !t.check.ended)))

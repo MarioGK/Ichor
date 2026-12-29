@@ -17,7 +17,9 @@ import { newQuestId } from "../quest-id.ts"
 import { nextQuestNumber } from "../quest-numbers.ts"
 import { apart, joinInto } from "../same.ts"
 import { hide } from "../secret.ts"
+import { endReview, reviewOf } from "../seraphim.ts"
 import { forgetWaiting, clearFirstClaim, takes } from "../servers.ts"
+import { retireReview } from "../t3.ts"
 import { usable } from "../startup-memory.ts"
 import { all, createQuest, get, remove, save } from "../store.ts"
 import { clearedCaseHelp, clearQuestHelp, formatOwnerAnswer, isCaseStillActive, twiceResetMark, twiceStepKey } from "../stuck.ts"
@@ -388,7 +390,10 @@ export function add(quest: Quest, text: string, media?: string[], x: { by?: stri
       addTask(q, added(text, base))
       const oldJudge = q.judge
       if (oldJudge && !oldJudge.ended) void halt(oldJudge)
-      const next = writeQuest(base, { ...to("working"), ...(resuming && { resuming: true }), judge: undefined, short: undefined, why: undefined })
+      const active = reviewOf(q)
+      const ended = active && !active.over ? endReview(active, "New words were added to the quest.") : undefined
+      const next = writeQuest(base, { ...to("working"), ...(resuming && { resuming: true }), ...(ended && { review: ended.review }), judge: undefined, short: undefined, why: undefined })
+      for (const run of ended?.busy ?? []) void retireReview(run)
       if (oldJudge) closeQuestions(next, "New words were added to the quest.", x => x.thread === oldJudge.thread)
       return fresh(next) ?? next
     }
@@ -443,7 +448,10 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
     dropWaits()
     goingState.delete(q.id)
     const why = q.state === "going" ? `It is on ${p.branch}; stopped waiting for it to go live.` : undefined
-    const stopped = set({ state: "stopped", resuming: undefined, before: undefined, behind: undefined, behindStuck: undefined, behindOwner: undefined, behindStopped: undefined, resetBranch: undefined, help: undefined, advice: undefined, godNote: undefined, twiceReset: undefined, stepFails: undefined, finishFails: undefined, ended: Date.now(), why, closed: false, cleaned: false, cleanup: undefined }, { what: "stopped", decision, ...(why && { why }) })
+    const active = reviewOf(q)
+    const ended = active && !active.over ? endReview(active, "The quest was stopped.") : undefined
+    const stopped = set({ state: "stopped", ...(ended && { review: ended.review }), resuming: undefined, before: undefined, behind: undefined, behindStuck: undefined, behindOwner: undefined, behindStopped: undefined, resetBranch: undefined, help: undefined, advice: undefined, godNote: undefined, twiceReset: undefined, stepFails: undefined, finishFails: undefined, ended: Date.now(), why, closed: false, cleaned: false, cleanup: undefined }, { what: "stopped", decision, ...(why && { why }) })
+    for (const run of ended?.busy ?? []) void retireReview(run)
     closeQuestions(stopped, "The quest was stopped.")
   } else if (what === "pause" && ["posted", "planning", "asking", "working", "judging", "push?"].includes(q.state)) {
     if (q.help?.case) clearQuestHelp(q.id)

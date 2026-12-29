@@ -77,3 +77,13 @@ export const seraphRuns = (q: Quest): Run[] => {
   }
   return [...last.values()]
 }
+/** Marks an active review ended and returns its still-running Seraphim so callers can retire them in the same write. */
+export function endReview(r: Review, why = "The version changed.", at = Date.now()): { review: Review; busy: Run[] } {
+  const busy: Run[] = []
+  const checks = r.checks.map(c => {
+    if (!c.run || c.run.ended) return c
+    busy.push(c.run)
+    return { ...c, state: "lost" as const, why, run: { ...c.run, ended: at } }
+  })
+  return { review: { ...r, over: true, checks }, busy }
+}

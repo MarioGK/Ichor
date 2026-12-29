@@ -1,4 +1,5 @@
 /** Engine end hints, owner-say tracking, public projections, legacy synthesis, and store snapshot/save helpers. */
+import { reviewOf, seraphRuns } from "../seraphim.ts"
 import { all, get, saveQuiet } from "../store.ts"
 import type { AgentRole, AgentRun, AgentState, GodTurn, Project, Quest, Run, Task } from "../types.ts"
 import { activityTask } from "./delivered-activity.ts"
@@ -145,6 +146,8 @@ export function agentsOfQuest(q: Quest, tasks = all("task").filter(t => t.quest 
   addFallback(q.leader, "leader")
   if (q.short?.by) addFallback(q.short.by, "judge", { round: q.round })
   addFallback(q.judge, q.short ? "short" : "judge", { round: q.round })
+  const review = reviewOf(q)
+  if (review) for (const r of seraphRuns(q)) addFallback(r, "judge", { round: review.round })
   for (const t of tasks) {
     addFallback(t.run, t.role ?? "builder", { n: t.n })
     addFallback(t.check, "check", { n: t.n })

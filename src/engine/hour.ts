@@ -7,7 +7,9 @@ import { asksOwner, HOUR, ownerTime, spent as minutesOf, stillWriting } from "..
 import { giveBack as giveTryBack } from "../tries.ts"
 import * as prompts from "../prompts.ts"
 import { olderScope, scopeChange } from "../proof-scope.ts"
+import { endReview, reviewOf } from "../seraphim.ts"
 import { all, remove, save } from "../store.ts"
+import { retireReview } from "../t3.ts"
 import type { Project, Quest } from "../types.ts"
 import { reviewDecision } from "../review-only.ts"
 import { type Kept, type KeptTask, clean, tasksOf, fresh } from "./kept.ts"
@@ -118,8 +120,11 @@ export function keepHour(p: Project, q: Kept): boolean {
   if (t < last) return false
   const held = q.why ?? (q.state === "judging" ? "The Angel or the test was not through." : open.length ? `Not finished: ${open.map(x => x.title).join("; ")}.` : "It was still being repaired.")
   const why = `Not done in time: ${Math.round(t / 60_000)} minutes. ${held}`.slice(0, 1_500)
+  const active = reviewOf(q)
+  const ended = active && !active.over ? endReview(active, "Not done in time.") : undefined
   if (q.leader && !q.leader.ended) void halt(q.leader)
   if (q.judge && !q.judge.ended) void halt(q.judge)
+  for (const run of ended?.busy ?? []) void retireReview(run)
   for (const x of tasks) if (x.state !== "done") {
     if (x.run && !x.run.ended) void halt(x.run)
     taskWaits.delete(x.id)
@@ -127,7 +132,7 @@ export function keepHour(p: Project, q: Kept): boolean {
   }
   if (q.clock.again || q.clock.last) {
     const said = q.clock.again ? "Not done in time for the second time." : "Not done in time after it was started again."
-    stuck(q, `${said} ${why}`, "plans", { judge: undefined, leader: undefined, help: giveTryBack(q, tasks) })
+    stuck(q, `${said} ${why}`, "plans", { judge: undefined, leader: undefined, ...(ended && { review: ended.review }), help: giveTryBack(q, tasks) })
     return true
   }
   if (q.small) { leaveLane(q, why, lastTryBranch(q)); return true }
@@ -135,7 +140,7 @@ export function keepHour(p: Project, q: Kept): boolean {
     ? "Now plan the smallest part that is useful by itself and can be written in 15 minutes."
     : "Plan the remaining work in smaller parallel tasks so it can be written in 15 minutes. Do not drop any part of the wish."
   const next = move(q, {
-    state: "planning", leader: undefined, judge: undefined, commit: undefined, provedCommit: undefined, tested: undefined, trying: undefined, tries: 0, round: 1, slow: undefined, why: undefined,
+    state: "planning", leader: undefined, judge: undefined, ...(ended && { review: ended.review }), commit: undefined, provedCommit: undefined, tested: undefined, trying: undefined, tries: 0, round: 1, slow: undefined, why: undefined,
     replanned: `${why} ${planAgain}`, clock: { from: Date.now(), again: 1 },
   }, ...closeWait(q), { what: "step", step: "cut", why })
   if (next) {

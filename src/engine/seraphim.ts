@@ -10,7 +10,7 @@ import { limitHit } from "../models.ts"
 import * as prompts from "../prompts.ts"
 import { isMultiRepoQuest, questTouchedRepos } from "../repos.ts"
 import { areaOf, readNumstat } from "../review-risk.ts"
-import { type Check, type CheckAnswer, type Review, reviewCommits, reviewOf } from "../seraphim.ts"
+import { type Check, type CheckAnswer, endReview, type Review, reviewCommits, reviewOf } from "../seraphim.ts"
 import { all, get, save } from "../store.ts"
 import * as t3 from "../t3.ts"
 import type { Project, Quest, Run } from "../types.ts"
@@ -137,9 +137,9 @@ const putCheck = (id: string, key: string, check: string, to: Partial<Check> | (
 export function stopReview(q: Quest) {
   const now = fresh(q), r = now && reviewOf(now)
   if (!now || !r || r.over) return
-  const busy = r.checks.filter(c => c.run && !c.run.ended)
-  save("quest", { ...now, review: { ...r, over: true, checks: r.checks.map(c => c.run && !c.run.ended ? { ...c, state: "lost", why: "The version changed.", run: over(c.run) } : c) } } as Kept)
-  for (const c of busy) void t3.retireReview(c.run!)
+  const { review, busy } = endReview(r)
+  save("quest", { ...now, review } as Kept)
+  for (const run of busy) void t3.retireReview(run)
 }
 
 export const checkFindings = (a: CheckAnswer, model: string) =>
@@ -188,7 +188,7 @@ async function begin(p: Project, q: Kept, r: Review, c: Check) {
   }
   const run = await agent(p, "judge", q.id, {
     title: t3.titles.judge({ ...q, title: `Seraph ${c.id.slice(1)}, ${c.what}: ${q.title}` }),
-    reviewGuard: ichor ? () => !!current() : undefined, spare: true,
+    reviewGuard: ichor ? () => !!current() : undefined, spare: true, seraph: true,
     base: reviewBase(p, q), media: q.media, noteText: (q.words ?? []).join("\n"), forceWords: true,
     review: async model => {
       const flash = isFlash(model), proofs = await reviewProofs(p, q, flash)

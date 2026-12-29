@@ -2,6 +2,7 @@ import { onAgentHistory } from "../agents/sync.ts"
 import { recoverRepairs, recoverTerminalThreads } from "../cleanup.ts"
 import { onEnd, word } from "../hear.ts"
 import { settleFinishedQuestThreads } from "../quest-thread.ts"
+import { seraphRuns } from "../seraphim.ts"
 import { all, automationPaused, get, listen, manualOnly, save } from "../store.ts"
 import { questSnapshot } from "../quest-thread-snapshot.ts"
 import type { StoreThreads } from "../threads.ts"
@@ -265,7 +266,7 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
         link(questThreads, a.thread, q.id, add)
         if (a.branch) link(questBranches, a.branch, q.id, add)
       }
-      for (const r of [q.leader, q.judge, q.short?.by]) if (r) {
+      for (const r of [q.leader, q.judge, q.short?.by, ...seraphRuns(q)]) if (r) {
         if (r === q.leader && r.ended) link(agents, r.server, q.id, add)
         link(questThreads, r.thread, q.id, add)
         if (r.branch) link(questBranches, r.branch, q.id, add)

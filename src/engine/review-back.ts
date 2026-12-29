@@ -5,7 +5,8 @@ import { type Kept, branchOf, fresh, tasksOf } from "./kept.ts"
 import { addRepairTask } from "./orders.ts"
 import { repair } from "./repair.ts"
 import { save } from "../store.ts"
-import { changedFiles, partFiles, shareOut } from "./together.ts"
+import { changedFiles, partFiles } from "./together.ts"
+import { splitAngelFixes } from "./repair-split.ts"
 
 const filesIn = (s: string) => new Set(s.toLowerCase().match(/[\w@.-]*[\w@-](?:\/[\w@.-]+)*\.[a-z]\w{0,5}\b/g) ?? [])
 /** The same fault in other words. The same words about another file are another fault. */
@@ -29,7 +30,7 @@ export async function sendBack(p: Project, q: Kept, applied: Applied, judge: Run
     findingNums: applied.musts.map(m => m.n),
     allNew: applied.musts.every(m => m.isNew),
     asked,
-    fixes: shareOut(noted, applied.musts.map(m => ({ text: m.text })), parts),
+    fixes: splitAngelFixes(noted, applied.musts.map(m => m.text), parts, files),
   })
   return true
 }
@@ -45,7 +46,7 @@ export async function addLate(p: Project, q: Kept, raw: RawFinding[], round: num
   const more = applied.musts.filter(m => !open.some(f => f.n === m.n || repeats(f.text, m.text)))
   const noted = save("quest", { ...now, findings: applied.findings, ...note(now) } as Kept) as Kept
   if (more.length) {
-    const fixes = shareOut(noted, more.map(m => ({ text: m.text })), parts)
+    const fixes = splitAngelFixes(noted, more.map(m => m.text), parts)
     // Its author may be repairing already. addRepairTask gives such a fault a worker of its own.
     if (fixes.length) for (const f of fixes) addRepairTask(noted, f.problems, { files: f.files, repo: f.repo, owner: f.owner && !busyAuthor(noted, f.owner.run?.thread) ? f.owner : undefined })
     else addRepairTask(noted, more.map(m => m.text))

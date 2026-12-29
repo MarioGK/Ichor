@@ -24,7 +24,7 @@ import { routineGuidance } from "./worker-rules.ts"
 import { rulesOf } from "./taught.ts"
 import { teachText } from "./teach.ts"
 import { PROMISE_RULE, PROMISE_SHAPE } from "./promise-verdict.ts"
-import { flashReview, FLASH_REVIEW_MINUTES, FLASH_REVIEW_SHAPE } from "./angel-review.ts"
+import { flashBlockerPrompt, flashReview, FLASH_REVIEW_MINUTES, FLASH_REVIEW_SHAPE } from "./angel-review.ts"
 import { isFlash } from "./model-sets.ts"
 import { openBlockers } from "./angel-blockers.ts"
 import { SMALL_RULE, SMALL_SCOPE } from "./small.ts"
@@ -277,11 +277,11 @@ const compilerGuidance = (p: Project) => p.url && needsIchorTypecheck(p)
 
 const PLAN_RULES = `A review or question: only scouts, side by side ("after" []) if several are wanted; no own opinion in briefs; Ichor adds the summary task. For a requested model use its permitted card if available. Report any mismatch in "assumed".
 ${parallelPlan}
-Scope each scout to a specific question and sources. For every edit, including test code, list concrete repository paths in "files". State any required tool outputs in "brief" and the observable result in "done_means". Keep visual inspection separate from routine code work.
+Scope each scout to a specific question and sources. For every edit, including test code and text-only evidence/docs, list concrete repository paths in "files" with one writer per file. State any required tool outputs in "brief" and the observable result in "done_means". Keep visual inspection separate from routine code work.
 Never forbid in a brief or done_means files that have to follow the change (tests, lists, lock files).
 For prerequisites already named in the wish or dependencies, give a complete actionable plan now. Assume their changes will land and tell builders what to inspect first. Ichor holds implementation until delivery. Only answer \`{"waits":[N]}\` without a plan for a new, unavoidable prerequisite whose files exist only on another open quest's branch (origin/ichor/qN). Name three at most, and only those without which not one task can be written. Two quests that change the same files are no reason to wait: Ichor joins them.
-Name whole-project checks once in the last task. Each builder writes a focused test, ideally under 30 seconds. For requested benchmarks assign the benchmark code and a repeatable check.
-No task that only measures, tests, tries out or takes pictures: Ichor tests, the Angel tries, and measuring never holds up a quest; never tell a builder to merge the main branch (Ichor does it).
+Name whole-project checks once in the last task (single integration and compile). Each builder owns a focused test, either in its own task or in a parallel test/fixture writer task with a disjoint file and shared contract, ideally under 30 seconds. For requested benchmarks assign the benchmark code and a repeatable check.
+No task that only measures, tests, tries out or takes pictures: Ichor tests, the Angel tries, and measuring never holds up a quest; never tell a builder to merge the main branch (Ichor does it). Writing a new test or fixture file in parallel is valid work; only running existing checks, measuring, or taking pictures is excluded.
 "role": scout|builder. "after": prior #s. "hard": 1-5.
 "gets" (what owner has live) & task "plain" (what it's for): 1 plain sentence <=90 chars, user's language, for non-coders (no code/file names).
 "done_means": proven from repository and commands alone — never from a picture, server or long trial.
@@ -571,7 +571,7 @@ export function wishesOf(q: Pick<Quest, "goal" | "words" | "part" | "whole">): {
   return out
 }
 
-const flashBlockers = (q: Quest) => openBlockers(q).map(f => `#${f.n}: ${f.text}`).join("\n")
+const flashBlockers = (q: Quest) => flashBlockerPrompt(openBlockers(q))
 
 const ANGEL_RULE = `Independently verify completion against the diff and evidence. Reject unsupported completion claims. Neither an answer nor a builder report is proof. Report gaps separately from observed failures.
 ${PROMISE_RULE}

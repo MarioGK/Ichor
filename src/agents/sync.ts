@@ -128,7 +128,7 @@ function onQuestChange(q: Quest) {
   const prev = prevQuests.get(q.id)
   prevQuests.set(q.id, snapQuest(q))
 
-  const hasRuns = Boolean(q.leader || q.judge || q.agents?.length || prev?.leader || prev?.judge)
+  const hasRuns = Boolean(q.leader || q.judge || q.agents?.length || prev?.leader || prev?.judge || seraphRuns(q).length)
   if (!hasRuns) return
 
   const agents = [...((q.agents ?? []) as KeptAgent[])]

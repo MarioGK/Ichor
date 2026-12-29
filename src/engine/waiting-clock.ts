@@ -3,11 +3,13 @@ import type { Clock } from "../clock.ts"
 import { buildsOnNumbers } from "../first.ts"
 import { namedBlockers } from "../line.ts"
 import { reviewDecision } from "../review-only.ts"
+import { seraphRuns } from "../seraphim.ts"
 import { all } from "../store.ts"
 import { hasBegun, type Kept, type KeptTask } from "./kept.ts"
 
 export function idleForPrerequisite(q: Kept, tasks: readonly KeptTask[]) {
   return !q.small && !q.workerStart && (!q.leader || !!q.leader.ended) && (!q.judge || !!q.judge.ended)
+    && !seraphRuns(q).some(r => !r.ended)
     && !tasks.some(t => t.workerStart || t.state === "running" || (t.run && !t.run.ended) || (t.check && !t.check.ended))
 }
 
