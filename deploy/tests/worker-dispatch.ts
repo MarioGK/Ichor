@@ -232,8 +232,8 @@ if (phase === "absent" || phase === "visible") {
     return run(s, x)
   })
   const tick = () => leader ? planning(get("project", p.id)!, current()) : taskStep(q.id, "part1")
-  const first = tick()
   if (phase === "visible") {
+    const first = tick()
     if (!leader) {
       const blocked = tick()
       save("task", { ...part(), after: [99] })
@@ -253,8 +253,18 @@ if (phase === "absent" || phase === "visible") {
     assert.equal(stop.mock.calls.length, 0)
     if (!leader) assert.equal(get("task", "part99")?.summary, "Kept")
   } else {
-    await first
-    await tick()
+    const now = Date.now
+    let clock = now()
+    Date.now = () => clock
+    try {
+      await tick()
+      clock += 1_999
+      await tick()
+      assert.equal(lookup.mock.calls.length, 1, "an empty submission probe backs off for two seconds")
+      assert.deepEqual(leader ? current().workerStart : part().workerStart, intent)
+      clock++
+      await tick()
+    } finally { Date.now = now }
   }
   assert.equal(lookup.mock.calls.length, phase === "absent" ? 2 : leader ? 3 : 4)
   assert.ok(calls.every(id => id === intent.server))

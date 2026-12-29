@@ -73,14 +73,28 @@ try {
   // A local end time is not evidence that the previous writer stopped on T3.
   const previous = { server: s.id, thread: row.threadId, branch: "ichor/q20-1-prior", model, link: "", started: 1, ended: 2 }
   save("task", { ...t, run: previous })
-  await workerSlot(p, active, task()).submission({ ...data, branch: old.branch }, () => true).uncertain()
+  const preflight = () => workerSlot(p, active, task()).submission({ ...data, branch: old.branch }, () => true).uncertain()
+  assert.equal(await preflight(), false, "a recorded writer needs an authorized handoff")
+  assert.equal(task().workerStart, undefined)
+  assert.deepEqual(task().run, previous)
+  assert.deepEqual(task().parked, t.parked)
+  // Even after detaching the local run, its live sibling must prevent a retry.
+  save("quest", { ...active, threads: [previous.thread],
+    agents: [{ ...previous, role: "builder", n: t.n, state: "done" }] } as Kept)
+  save("task", t)
+  assert.equal(await preflight(), true)
   const blocked = task().workerStart!
+  assert.equal(blocked.phase, "lookup")
+  assert.ok(blocked.lookupReceipt)
   branch = previous.branch
   rows = [row]
+  const before = lists
   assert.ok("wait" in await check())
+  assert.equal(lists, before + 1)
   assert.equal(task().workerStart, blocked, "a running same-title sibling must block even a proven unsent retry")
   assert.equal(task().tries, 0)
   assert.deepEqual(task().parked, t.parked)
+  save("quest", active)
   rows = []
   branch = old.branch
   save("task", { ...t, workerStart: old } as KeptTask)
@@ -130,20 +144,23 @@ try {
 
   const { spyOn } = await import("bun:test")
   const probe = spyOn(t3, "findWorkerStart")
+  clock = now()
+  Date.now = () => clock
   try {
     const slow = Promise.withResolvers<null>()
     probe.mockImplementationOnce(() => slow.promise).mockResolvedValueOnce(undefined)
     const queue = () => workerSlot(p, active, task()).submission({ ...data, branch }, () => true)
     await queue().uncertain()
     const first = check()
-    clearProbeBackoffs()
     await check()
     slow.resolve(null)
     await first
     assert.ok(task().workerStart, "an older negative must not overrule a newer inconclusive read")
     const late = Promise.withResolvers<Run>()
     probe.mockImplementationOnce(() => late.promise)
+    clock += 2_000 // The newer inconclusive read installed a probe delay.
     const waiting = check()
+    assert.equal(probe.mock.calls.length, 3, "the stale reply must come from an in-flight lookup")
     const exact = { thread: row.threadId, branch, server: s.id, link: "", model, started: Date.now() }
     const replace = { ...task().workerStart!, phase: "submit" as const }
     save("task", { ...task(), workerStart: replace } as KeptTask)
@@ -178,14 +195,16 @@ try {
     for (let i = 0; i < 4; i++) {
       await queue().uncertain()
       reload()
-      await check()
+      const result = await check()
       assert.equal(!!task().workerStart, i === 3)
+      if (i === 3) assert.ok("wait" in result && result.owner, "the fourth repair requires owner review")
     }
     probe.mockResolvedValue(exact)
+    clock += 2_000
     assert.equal((await check() as Run).thread, exact.thread, "the repair cap never stops passive adoption")
     assert.deepEqual(task().parked, t.parked)
     assert.equal(task().tries, 0)
-  } finally { probe.mockRestore() }
+  } finally { Date.now = now; probe.mockRestore() }
   console.log("Stale reads, replaced workers and a moved project stayed protected across document reloads.")
 
   const { agent } = await import("../../src/engine/threads.ts")

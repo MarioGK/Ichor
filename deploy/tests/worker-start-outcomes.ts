@@ -66,11 +66,14 @@ try {
   await assert.rejects(pending, WorkerStartRefused)
   assert.deepEqual(events, ["ready"])
   prepare = true
-  for (const stop of [1, 2, 3, 4]) {
-    let checks = 0
+  // Cancel at each side effect boundary, regardless of how often the guard is rechecked.
+  const stages = ["lookup", "ready", "list", "persist"]
+  for (let stop = 0; stop <= stages.length; stop++) {
     events.length = 0
-    await assert.rejects(start(s, p, { ...x, guard: () => ++checks !== stop }), SendCancelled)
-    assert.deepEqual(launches(), stop === 4 ? ["persist"] : [])
+    await assert.rejects(start(s, p, { ...x, beforeLookup: () => { events.push("lookup") },
+      guard: () => events.length < stop }), SendCancelled)
+    assert.deepEqual(events, stages.slice(0, stop))
+    assert.deepEqual(launches(), stop === stages.length ? ["persist"] : [])
   }
   events.length = 0
   await assert.rejects(start(s, p, { ...x, beforeSubmit: async () => { throw Error("storage failed") } }), /storage failed/)
