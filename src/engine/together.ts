@@ -6,7 +6,7 @@ import { releaseDate } from "./release-order.ts"
 import { keepProgress, keepReleaseProgress, releaseEvidence } from "./proof-progress.ts"
 import { proofBatches } from "./proof-batches.ts"
 import { proofHandoff } from "../proof-handoff.ts"
-import { interruptedBuild } from "./build-attempt.ts"
+import { earlierBuilds, interruptedBuild, interruptedStarts } from "./build-attempt.ts"
 import { retryBuild, spareCompiler } from "./build-workers.ts"
 import { proveAcross, type ReleaseWorkshop } from "./proof-workers.ts"
 import { usable } from "../startup-memory.ts"
@@ -286,8 +286,24 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
   const alternate = sharing && !repo && on?.rented && group.length === 1 && !firstQuest.trying &&
     !firstQuest.turn?.with?.length && !firstQuest.proofs?.some(pr => pr.state === "runs") && !revised.size && !retry
     ? () => spareCompiler(p) : undefined
-  const attempt = sharing && !repo && group.length === 1 ? interruptedBuild(firstQuest, j, on) : undefined
-  const guard = { current, alternate, attempt }
+  const solo = sharing && !repo && group.length === 1
+  const attempt = solo ? interruptedBuild(firstQuest, j, on) : undefined
+  const earlier = solo ? earlierBuilds(firstQuest, j, id => get("server", id)) : []
+  const sameCheckout = () => {
+    if (!current()) return false
+    if (!earlier.length) return true
+    const now = fresh(firstQuest)
+    if (!now || now.trying?.join !== firstQuest.trying?.join) return false
+    const starts = interruptedStarts(now, j)
+    return !!starts && earlier.every(({ on, started }) => (starts.get(on.id) ?? Infinity) <= started)
+  }
+  const follow = (server: string) => {
+    const now = fresh(firstQuest)
+    if (!sameCheckout() || !now?.trying || now.trying.server === server) return
+    // Keep the active rental awake and ask that worker first on the next tick.
+    move(now, { trying: { ...now.trying, server } }, { what: "step", step: "test", server })
+  }
+  const guard = { current: sameCheckout, alternate, attempt, earlier, follow }
   const planned = () => sharing ? proveShared(p, { ...request, guard }, sharing, j, landWaits.size > 0 && !freeForTest(p), checkpoint)
     : proveAcross(p, request, landWaits.size > 0 && !freeForTest(p), release)
   // Both paths use isolated checkouts of this exact commit and the same
@@ -443,7 +459,12 @@ export async function sift(p: Project, on: Server, group: Kept[], quick = false)
   if (group.length === 1 && isMultiRepoQuest(p, tasksOf(group[0]!), group[0]!)) {
     return siftMultiRepo(p, on, group[0]!)
   }
-  const same = (q: Kept) => { const now = fresh(q); return !get("project", p.id)?.archived && now?.state === "judging" && !now.judge && now.reviewTask === q.reviewTask && now.commit === q.commit }
+  const same = (q: Kept) => {
+    const now = fresh(q)
+    // A reply from a former worker cannot replace a new owner decision with a room wait.
+    return !get("project", p.id)?.archived && now?.state === "judging" && !now.judge && now.reviewTask === q.reviewTask &&
+      now.commit === q.commit && (!now.wait?.owner || (!!q.wait?.owner && now.wait.n === q.wait.n && now.wait.key === q.wait.key))
+  }
   const typecheck = needsIchorTypecheck(p)
   const waitForIds = (q: Kept) => {
     save("quest", { ...fresh(q)!, trying: undefined, provedCommit: undefined, tested: undefined } as Kept)

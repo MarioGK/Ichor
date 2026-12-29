@@ -55,14 +55,17 @@ try {
   await tick(2_000)
   assert.deepEqual(calls, ["rental/read", "rental/read"])
   const waiting = read()
-  // A fresh lock cannot override worker pressure. It may wait one grace period.
+  // Pressure blocks a new dispatch. Once the placement grace expires, even a
+  // different workshop must read the original worker's exact lock first.
   save("server", { ...rental, load: { ...load, at: now, proofHoldUntil: now + 8_000 } })
   await tick(1_000)
   assert.equal(calls.length, 2)
   assert.equal(read().wait?.key, "workshop:candidate")
   save("server", { ...own, load: { ...own.load!, at: now + began.ms } })
   await tick(began.ms)
-  assert.equal(calls.at(-1), "own/launch")
+  assert.deepEqual(calls, ["rental/read", "rental/read", "rental/read"])
+  assert.equal(read().trying?.server, rental.id)
+  assert.equal(read().wait?.key, "workshop:candidate")
   for (const update of [{ on: false }, { rented: { ...rental.rented!, drain: true } },
     { rented: { ...rental.rented!, made: now, instance: "replacement" } }]) {
     save("quest", { ...waiting, events: waiting.events!.map(e => e.what === "waits" ? { ...e, at: now } : e) } as Kept)

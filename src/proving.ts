@@ -113,6 +113,8 @@ type BuildGuard = {
   alternate?: () => boolean
   resume?: boolean
   attempt?: BuildAttempt
+  earlier?: { on: Server; started: number }[]
+  follow?: (server: string) => void
   failed?: (run: ProofRun) => Promise<boolean>
 }
 type QueueWait = BuildGuard & { lowSince?: number }
@@ -621,13 +623,16 @@ if [ -n "\${ICHOR_RENTED:-}" ] && [ -n "\${ICHOR_DOTNET_CANDIDATE:-}" ] && [ -z 
 fi
 [ "$LIMIT" -ge "$handoff" ] || handoff="$LIMIT"
 if [ -z "\${AFTER_CHECK:-}" ]; then
-exec 8>"$root/done/$KEY.lock"
+# Only the actual owner refreshes the start time. A losing retry must
+# not extend an abandoned lock's lifetime on another worker.
+exec 8>>"$root/done/$KEY.lock"
 # A fresh request bypasses the cache but still needs exclusive ownership.
 if [ -n "\${RESUMED_BUILD:-}" ]; then
   flock -n 8 || defer_job candidate
 else
   flock -w "$handoff" 8 || defer_job job
 fi
+touch -c "$root/done/$KEY.lock"
 if [ -z "\${AGAIN:-}" ]; then
   # What was cut off counts again only for one that would give it the same time.
   # For before runs, ignore timed-out and legacy server caches without provenance (@prov 3).
@@ -1257,6 +1262,33 @@ async function executeRun(
           return result
         }
       }
+    }
+  }
+  if (candidate && !anew && guard?.resume && guard.earlier?.length) {
+    // A controller restart can move a pending build while its original
+    // worker still holds the exact command lock. Read only, in parallel.
+    const replies = await Promise.all(guard.earlier.map(async ({ on, started }) => {
+      const until = started + (spec.limitSec + 300) * 1000
+      const valid = () => guard.current() && Date.now() >= started && Date.now() < until && assignedBuild(p, on)
+      if (on.id === server.id || !valid()) return
+      const receipt = await run(on, readBuildReceipt, {
+        READ_PROOF: spec.key, ROLE: spec.role, SAME_ATTEMPT: "0", LOCK_LIFETIME: String(spec.limitSec + 300),
+      }, "", Math.max(1, Math.min(25_000, until - Date.now())), () => { if (!valid()) throw new Error(WAIT_SHOP) }).catch(() => undefined)
+      if (receipt?.ok && !receipt.lost) return { on, receipt, valid }
+    }))
+    if (!guard.current()) return { wait: WAIT_SHOP, cause: "room" }
+    for (const reply of replies) {
+      if (!reply?.valid() || reply.receipt.out.trim() !== `@running ${spec.key}`) continue
+      guard.follow?.(reply.on.id)
+      return busyProof(reply.on.id, "@busy-reason candidate")
+    }
+    for (const reply of replies) {
+      if (!reply?.valid() || !buildReceiptMatches(reply.receipt.out, spec)) continue
+      const result = await parseAnswer(reply.on, p, spec, reply.receipt)
+      if (!guard.current()) return { wait: WAIT_SHOP, cause: "room" }
+      if (reply.valid() && "run" in result && !result.failure && result.run.out &&
+          (spec.role === "before" || result.run.code === 0) && canReuseCachedRun(result.run,
+            { role: spec.role, tree: spec.tree, files: spec.fileManifest, expectedExit: spec.expectedExit })) return result
     }
   }
   return withServerSlot(server.id, async hold => {

@@ -34,7 +34,17 @@ export const readBuildReceipt = `set -e
 base="$HOME/ichor/proofs/done/$READ_PROOF"
 [ -f "$base.lock" ] && [ ! -L "$base.lock" ] || exit 0
 exec 8<"$base.lock"
-flock -s -w ${LOCK_SECONDS} -E 42 8 || { [ "$?" = 42 ] || exit 1; echo "@running $READ_PROOF"; exit 0; }
+flock -s -w ${LOCK_SECONDS} -E 42 8 || {
+  [ "$?" = 42 ] || exit 1
+  if [ -n "\${LOCK_LIFETIME:-}" ]; then
+    [[ "$LOCK_LIFETIME" =~ ^[1-9][0-9]*$ ]] || exit 1
+    start=$(stat -Lc %Y /dev/fd/8)
+    age=$(($(date +%s) - start))
+    (( age >= 0 && age < LOCK_LIFETIME )) || exit 0
+  fi
+  echo "@running $READ_PROOF"
+  exit 0
+}
 case "$ROLE" in
   now)
     f="$base.e0"
