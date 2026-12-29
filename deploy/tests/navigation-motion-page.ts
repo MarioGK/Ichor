@@ -269,6 +269,13 @@ async function exercise(page: Page, width: number, live: Awaited<ReturnType<type
   } else {
     await wait('visible(".gb-search") && q(".chatpane .chat").scrollHeight>q(".chatpane .chat").clientHeight')
     await evaluate('window.stream=q(".chatpane .chat"); stream.scrollTop=100')
+    // Scrolling the pending card into view removes the offscreen shortcut.
+    // Measure board motion only after the chat observer has seen that scroll.
+    await wait(`!visible(".gchat-needs-bar") && (() => {
+      const card = q(".chatpane [data-quest=q2]")?.getBoundingClientRect()
+      const pane = stream.getBoundingClientRect()
+      return card && card.top < pane.bottom && card.bottom > pane.top
+    })()`)
     await frames()
     await evaluate('window.savedScroll=stream.scrollTop')
   }
