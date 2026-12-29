@@ -34,8 +34,8 @@ export function ProofOverview({ quest, project, tasks, headingRef, onQuest, cite
   const verdict = counts.failed ? "A proof check failed"
     : verified ? "All checks proven"
     : review ? "The Angel is reviewing"
-    : counts.pending ? "Checks pending"
-    : counts.pictures && !counts.unproven ? "Picture evidence available"
+    : !delivered && counts.pending ? "Checks pending"
+    : counts.pictures && !counts.unproven && !counts.pending ? "Picture evidence available"
     : "Proof incomplete"
   const change = (quest.notice || quest.customers || quest.built) && snippet(noticeOf(quest).customers, 240)
   const rowCite = questCiteAttr(quest, {
@@ -63,7 +63,7 @@ export function ProofOverview({ quest, project, tasks, headingRef, onQuest, cite
             {rows.length > 0 ? `${counts.proven} of ${rows.length} proven` : "No checks recorded"}
           </li>
           {counts.failed > 0 && <li data-result="failed">{counts.failed} failed</li>}
-          {counts.pending > 0 && <li>{counts.pending} pending</li>}
+          {counts.pending > 0 && <li>{delivered ? `${counts.pending} unrun` : `${counts.pending} pending`}</li>}
           {counts.unproven > 0 && <li>{counts.unproven} unproven</li>}
           {counts.pictures > 0 && <li>{counts.pictures} with pictures</li>}
         </ul>

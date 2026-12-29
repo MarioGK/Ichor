@@ -2,7 +2,7 @@ import { clip, failedProof, hasEvidence, provenCount, provenRows } from "../../.
 import { isRecoveryReviewWait, isTechnicalHold, recoveryTaskNumber } from "../../../recovery-hold.ts"
 import { hide } from "../../../secret.ts"
 import { inferStuckCause, lookOnly, say, shownQuestions, type Status } from "../../../status.ts"
-import type { Quest, Task } from "../../../types.ts"
+import type { Proof, Quest, Task } from "../../../types.ts"
 import { cleanGoalText, cleanPlain, hasCodeWords } from "../glance/text.ts"
 import type { QuestGlance } from "../types.ts"
 
@@ -26,21 +26,53 @@ const stages: Partial<Record<Quest["state"], string>> = {
 
 const join = (...parts: string[]) => clip(parts.filter(Boolean).join(" · "), 148)
 
+function isVerifiedCheck(p: Proof): boolean {
+  return p.state === "ok" && !failedProof(p) && (
+    (!!p.what.run && !!p.now) || (!!p.what.page && typeof p.status === "number")
+  )
+}
+
 function evidence(q: Quest, tasks: Task[], retry: boolean, incomplete: boolean) {
   const rows = provenRows(q, tasks)
   // Include independent checks alongside the evidence linked by the Angel.
-  const checks = [...(q.proofs ?? []), ...rows.flatMap(r => r.proofs)]
+  const checks = [...new Set([...(q.proofs ?? []), ...rows.flatMap(r => r.proofs)])]
+  const historical = q.state === "delivered" || q.state === "stopped"
   const bad = checks.some(failedProof)
-  const pending = checks.some(p => p.state === "waits" || p.state === "runs")
+  const rawPending = checks.some(p => p.state === "waits" || p.state === "runs")
+  const pending = !historical && rawPending
   const pictures = !!q.shots?.length || checks.some(p => p.shot)
   const missing = checks.some(p => !hasEvidence(p))
   const { proven: count } = provenCount(rows)
-  const complete = count > 0 && count === rows.length && !bad && !pending && !missing && !incomplete && !retry
+  const verifiedChecks = checks.filter(isVerifiedCheck).length
+  const pictureOnlyRows = rows.length > 0 && rows.every(r => r.state === "picture")
+  const complete = count > 0 && count === rows.length && !bad && !rawPending && !missing && !incomplete && !retry
+
+  let detail: string
+  if (retry) {
+    detail = "New checks needed."
+  } else if (!incomplete && count > 0 && count < rows.length) {
+    detail = `${count} of ${rows.length} verified.`
+  } else if (!incomplete && count > 0 && count === rows.length) {
+    detail = bad || pending
+      ? `${count} of ${rows.length} verified.`
+      : historical
+        ? `${count} of ${rows.length} verified. · Extra check unrecorded.`
+        : `${count} of ${rows.length} verified. · Extra check incomplete.`
+  } else if (historical && !incomplete && !bad && verifiedChecks > 0) {
+    detail = verifiedChecks < checks.length
+      ? `${verifiedChecks} of ${checks.length} checks recorded · Partial proof.`
+      : `${verifiedChecks} ${verifiedChecks === 1 ? "check" : "checks"} recorded · Wish link incomplete.`
+  } else if (historical && !incomplete && !bad && pictureOnlyRows && !missing) {
+    detail = "No command checks recorded."
+  } else if (rows.length || checks.length || pictures) {
+    detail = historical && !bad ? "Historical proof incomplete." : "Proof incomplete."
+  } else {
+    detail = "No checks recorded."
+  }
+
   const proof = complete ? `${count} of ${rows.length} verified.`
     : join(bad ? "A check failed." : "", pending ? "Checks pending." : "",
-      pictures ? "Pictures available." : "", retry ? "New checks needed." :
-        !incomplete && count && count < rows.length ? `${count} of ${rows.length} verified.` :
-          rows.length || checks.length || pictures ? "Proof incomplete." : "No checks recorded.")
+      pictures ? "Pictures available." : "", detail)
   return { proof, bad, pending }
 }
 

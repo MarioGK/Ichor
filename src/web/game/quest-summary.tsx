@@ -30,12 +30,14 @@ export function QuestFindings({ quest, wounds }: { quest: Quest; wounds: readonl
   if (!wounds.length) return null
   const unresolved = wounds.filter(w => w.state !== "healed")
   const cleared = wounds.length - unresolved.length
+  const allCleared = unresolved.length === 0 && cleared > 0
+  const heading = allCleared ? "Cleared problems" : "Problems found"
   const rank = (w: Wound) => w.weight === "later" ? 1 : 0
   const shown = unresolved.sort((a, b) => rank(a) - rank(b)).slice(0, 3)
   const plain = new Map(quest.findings?.map(f => [f.n, f.plain] as const))
-  return <section className="gq-findings" aria-label="Problems found">
+  return <section className="gq-findings" aria-label={heading}>
     <style>{css}</style>
-    <h2>Problems found</h2>
+    <h2>{heading}</h2>
     {shown.length > 0 && <ul>
       {shown.map(w => <li key={w.key}>
         <span data-weight={w.weight} data-state={w.state}>{w.state === "repairing" ? "Fixing" : w.weight === "must" ? "Open" : "Optional"}</span>
@@ -43,6 +45,6 @@ export function QuestFindings({ quest, wounds }: { quest: Quest; wounds: readonl
       </li>)}
     </ul>}
     {unresolved.length > shown.length && <p>{unresolved.length - shown.length} more in verification details</p>}
-    {cleared > 0 && <p>Cleared ({cleared})</p>}
+    {cleared > 0 && <p>{allCleared ? `${cleared} cleared in earlier review` : `Cleared (${cleared})`}</p>}
   </section>
 }

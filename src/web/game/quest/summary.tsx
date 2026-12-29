@@ -30,7 +30,7 @@ function toneOfBlocker(text: string, recoveryHold?: boolean): "you" | "bad" | "w
 
 function toneOfProof(text: string): "done" | "bad" | "wait" | "calm" {
   if (/failed/i.test(text)) return "bad"
-  if (/verified\.$/i.test(text) && !/incomplete|pending|needed|failed/i.test(text)) return "done"
+  if (/verified\.$/i.test(text) && !/incomplete|pending|needed|failed|unrecorded|partial/i.test(text)) return "done"
   if (/pending|needed/i.test(text)) return "wait"
   return "calm"
 }
