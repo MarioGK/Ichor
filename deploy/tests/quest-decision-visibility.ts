@@ -45,7 +45,8 @@ try {
   save("message", { id: "hidden", project: "bay", by: global.id, ownerOnly: true, from: "you", text: "PRIVATE-context", at: 1 })
   const unsafe = event(9, "decision", 0, "pause")
   unsafe.decision!.actor.name = "PRIVATE@example.invalid"
-  const q = save("quest", { id: "launch", n: 1, project: "bay", title: "Launch", goal: "Prepare", by: "peer",
+  const privateBuilds = { mainRefresh: [{ joined: "PRIVATE-joined" }], releaseBuilds: { commit: "PRIVATE-build" } }
+  const q = save("quest", { ...privateBuilds, id: "launch", n: 1, project: "bay", title: "Launch", goal: "Prepare", by: "peer",
     notes: ["hidden"], state: "stopped", round: 1, at: 1, closed: true, events: [legacy, event(2, "go", 0, "go"),
       event(3, "decision", 1, "push"), event(4, "asks", 0, "go"), event(5, "answered", 0, "approveMissingVerdict"),
       event(6, "decision", 0, "approveMissingVerdict"), event(7, "added", 0, "change"), unsafe] })
@@ -72,10 +73,12 @@ try {
   const marks = pages.map(p => p.mark())
   for (const p of pages) {
     const initial = p.start.docs.quest?.[0] as Quest | undefined
+    assert.doesNotMatch(JSON.stringify(p.start.docs.quest ?? []), /PRIVATE-(?:build|joined)/)
     if (p.me === guest || p.me === outsider) assert.equal(initial, undefined)
     else check(initial?.events, p.me.owner, false)
   }
   check(forOwnerApi("quest", q).events, true, false)
+  assert.doesNotMatch(JSON.stringify(forOwnerApi("quest", q)), /PRIVATE-(?:build|joined)/)
   assert.equal(q.events?.[1]?.decision?.actor.id, "PRIVATE-account")
   const next = save("quest", { ...q, events: [...q.events!, event(8, "paused", 2, "pause")] })
   for (const [i, p] of pages.entries()) {
@@ -107,7 +110,10 @@ try {
   assert.equal(get("quest", q.id), undefined)
   assert(pages[2]!.frames.some(s => JSON.parse(s).gone === q.id))
   const back = open(member, before)
-  assert.deepEqual(back.start.docs.quest, [])
+  // A reconnect reports removed documents explicitly. It omits unchanged lists.
+  assert("more" in back.start && back.start.more)
+  assert.equal(back.start.docs.quest, undefined)
+  assert.deepEqual(back.start.gone.filter(item => item.kind === "quest"), [{ kind: "quest", id: q.id }])
   for (const p of [...pages, revoked, back]) {
     assert.deepEqual(docsFor(p.me).quest, [])
     p.off()
