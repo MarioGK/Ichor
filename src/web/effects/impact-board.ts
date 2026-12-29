@@ -1,4 +1,5 @@
 import { measureDeparture, readGlide, type RectBox } from "../game/glide.ts"
+import { drawGlowSprite } from "./glow-sprite.ts"
 import { ribbonSpace } from "./impact-space.ts"
 import { IMPACT_COLORS as COLORS } from "./palette.ts"
 import type { ImpactScene } from "./impact.ts"
@@ -220,43 +221,8 @@ function getPainter(): Painter {
     ctx.globalAlpha = 1
   }
 
-  const glowSprites = new Map<string, HTMLCanvasElement>()
-  const getGlowSprite = (col: string): HTMLCanvasElement | null => {
-    if (typeof document === "undefined") return null
-    const hit = glowSprites.get(col)
-    if (hit) return hit
-    const c = document.createElement("canvas")
-    c.width = c.height = 64
-    const gctx = c.getContext("2d")
-    if (!gctx || typeof gctx.createRadialGradient !== "function") return null
-    const g = gctx.createRadialGradient(32, 32, 0, 32, 32, 32)
-    g.addColorStop(0, col)
-    g.addColorStop(0.35, `${col}85`)
-    g.addColorStop(1, `${col}00`)
-    gctx.fillStyle = g
-    gctx.fillRect(0, 0, 64, 64)
-    if (glowSprites.size >= 16) glowSprites.delete(glowSprites.keys().next().value!)
-    glowSprites.set(col, c)
-    return c
-  }
-
   const glow: Painter["glow"] = (ctx, x, y, r, col, a) => {
-    if (a <= 0 || r <= 0) return
-    const sprite = getGlowSprite(col)
-    const prev = ctx.globalCompositeOperation
-    ctx.globalCompositeOperation = "lighter"
-    if (sprite && typeof ctx.drawImage === "function") {
-      ctx.globalAlpha = sat(a)
-      ctx.drawImage(sprite, round(x - r), round(y - r), round(r * 2), round(r * 2))
-      ctx.globalAlpha = 1
-    } else if (typeof ctx.createRadialGradient === "function") {
-      const g = ctx.createRadialGradient(x, y, 0, x, y, r)
-      g.addColorStop(0, col)
-      g.addColorStop(0.35, `${col}85`)
-      g.addColorStop(1, `${col}00`)
-      rect(ctx, x - r, y - r, r * 2, r * 2, g, a)
-    }
-    ctx.globalCompositeOperation = prev
+    drawGlowSprite(ctx, x, y, r, col, a, true)
   }
 
   const poly: Painter["poly"] = (ctx, pts, col, a = 1) => {
@@ -595,12 +561,13 @@ function createStyleTracker() {
       const d = n * (wild ? 1 : 0.55) * Math.exp(-4 * p) * sin(p * 18)
       this.put(el, "translate", axis === "x" ? `${d}px 0` : `0 ${d}px`)
     },
-    pulse(el: HTMLElement | null | undefined, p: number, col: string, amount: number) {
+    pulse(el: HTMLElement | null | undefined, p: number, _col: string, amount: number) {
       if (!el?.style || p <= 0 || p >= 1) return
       const force = bell(p)
       const s = 1 + amount * sin(p * PI * 1.45) * force
       this.put(el, "scale", String(s))
-      this.put(el, "filter", `brightness(${1 + force * 0.4}) drop-shadow(0 0 ${force * 4}px ${col}99)`)
+      const bright = round((1 + force * 0.4) * 20) / 20
+      this.put(el, "filter", `brightness(${bright})`)
     },
     endFrame() {
       for (const [el, byProp] of styleEntries) {

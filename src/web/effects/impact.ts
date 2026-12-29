@@ -1,4 +1,5 @@
 import { createImpactFrameCache, type ImpactFrameCache } from "./frame-cache.ts"
+import { drawGlowSprite } from "./glow-sprite.ts"
 import { IMPACT_COLORS } from "./palette.ts"
 import { prefs, reducedMotion } from "./prefs.ts"
 import type { Strength } from "./types.ts"
@@ -340,14 +341,7 @@ export function fx(f: ImpactFrame): ImpactFx {
   }
 
   const drawGlow = (x: number, y: number, r: number, color: string, p: number) => {
-    if (p <= 0 || r <= 0) return
-    const g = C.createRadialGradient(x, y, 0, x, y, r)
-    g.addColorStop(0, color)
-    g.addColorStop(0.35, color.length === 7 ? color + "85" : color)
-    g.addColorStop(1, color.length === 7 ? color + "00" : "transparent")
-    C.globalCompositeOperation = "lighter"
-    drawRect(x - r, y - r, r * 2, r * 2, g, p)
-    C.globalCompositeOperation = "source-over"
+    drawGlowSprite(C, x, y, r, color, p, true)
   }
 
   const drawPoly = (pts: number[], color: string, a = 1) => {
@@ -776,7 +770,8 @@ export function startImpact(
     ctx.clearRect(0, 0, clip.width, clip.height)
     ctx.save()
     ctx.translate(-clip.left, -clip.top)
-    const measure = () => cache.masks(clip, scene.boardCard)
+    let frameMasks: DOMRect[] | undefined
+    const measure = () => (frameMasks ??= cache.masks(clip, scene.boardCard))
     const prevTranslates = activeTranslates
     activeTranslates = savedTranslates
     try {
@@ -788,7 +783,7 @@ export function startImpact(
       activeTranslates = prevTranslates
     }
     ctx.restore()
-    const masks = measure()
+    const masks = frameMasks ?? cache.masks(clip, scene.boardCard)
     if (masks.length) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
       for (const m of masks) {

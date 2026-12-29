@@ -900,6 +900,8 @@ function runImpact(detail: MomentDetail, target: Destination & { clip?: DOMRect 
   if (!explain(detail)) announceQuiet(wordsFor(detail))
   vibrateMoment(detail.name)
   let cachedPaneClip: DOMRect | null = target.clip ?? null
+  let cachedMergedMasks: DOMRect[] | null = null
+  let cachedMergedClip: DOMRect | null = null
   let lastProgress = ""
   const current = (force: boolean) => {
     if (document.hidden || reducedMotion() || !document.hasFocus()) return
@@ -943,6 +945,7 @@ function runImpact(detail: MomentDetail, target: Destination & { clip?: DOMRect 
         if (canvas.parentNode !== host) host.append(canvas)
         if (dirty || !cachedPaneClip) {
           cachedPaneClip = next.clip ?? visibleBox(target.pane)?.visible ?? null
+          cachedMergedMasks = null
         }
         const clip = cachedPaneClip
         if (!clip) return end(true)
@@ -962,13 +965,21 @@ function runImpact(detail: MomentDetail, target: Destination & { clip?: DOMRect 
           }
           return fallbackNeighbours
         }
-        const masks = () => [
-          ...(frame.masks?.() ?? []),
-          ...adjacent(),
-          ...(frame.cache
-            ? frame.cache.captions()
-            : Array.from(document.querySelectorAll("[data-effect-caption]"), el => el.getBoundingClientRect())),
-        ]
+        const masks = () => {
+          if (!dirty && cachedMergedMasks && cachedMergedClip === clip) return cachedMergedMasks
+          const merged = [
+            ...(frame.masks?.() ?? []),
+            ...adjacent(),
+            ...(frame.cache
+              ? frame.cache.captions()
+              : Array.from(document.querySelectorAll("[data-effect-caption]"), el => el.getBoundingClientRect())),
+          ]
+          if (frame.cache) {
+            cachedMergedMasks = merged
+            cachedMergedClip = clip
+          }
+          return merged
+        }
         const adjRects = adjacent()
         const nextProgress = frame.t.toFixed(4)
         if (nextProgress !== lastProgress) {

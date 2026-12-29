@@ -7,6 +7,7 @@ type Stop = () => void
 const noop = () => {}
 const active = new Map<Element, Stop>()
 let preview: Stop | undefined
+let cachedMoveToken: string | undefined
 const departures = new Map<string, Stop>()
 
 export function cancelControlMotion(el: Element | null): void {
@@ -50,7 +51,7 @@ export function trackMotion(el: Element, animation: Animation, duration: number,
     node?.remove()
   }
   const check = () => {
-    if (!el.isConnected || el.closest("[inert]") || el.checkVisibility?.({ visibilityProperty: true }) === false) stop()
+    if (!el.isConnected || el.closest("[inert]")) stop()
     else frame = requestAnimationFrame(check)
   }
   if (el.closest(".fx-lists")) {
@@ -116,8 +117,8 @@ function edge(el: Element, phase: Phase, shape: Shape, kind?: MoveFeel): Stop {
   const calm = power < 1, wild = power > 1
   const distance = calm ? 2 : wild ? 16 : 8
   const stroke = calm ? 1 : wild ? 3 : 2
-  const style = getComputedStyle(el)
-  const time = style.getPropertyValue("--move").trim().split(/\s+/, 1)[0] ?? ""
+  const style = leaving ? getComputedStyle(el) : null
+  const time = (cachedMoveToken ??= getComputedStyle(document.documentElement).getPropertyValue("--move").trim().split(/\s+/, 1)[0] ?? "")
   const base = parseFloat(time) * (time.endsWith("ms") ? 1 : 1000)
   const duration = Math.max(100, Math.min(240, (base || 160) + (calm ? -60 : wild ? 40 : -20)))
   const color = phase === "success" ? "var(--done)" : phase === "failure" ? "var(--bad)"
@@ -140,7 +141,7 @@ function edge(el: Element, phase: Phase, shape: Shape, kind?: MoveFeel): Stop {
   const line = kind === "switch" || phase === "pending"
   Object.assign(rim.style, {
     position: "absolute", inset: line ? "auto 0 0" : "0", height: line ? stroke + "px" : "auto",
-    background: line ? color : leaving ? style.backgroundColor : "transparent",
+    background: line ? color : leaving && style ? style.backgroundColor : "transparent",
     boxShadow: "inset 0 0 0 " + stroke + "px " + color + (wild ? ", inset 0 0 0 6px var(--seam-2)" : ""),
     clipPath: line || calm ? "none" : "polygon(0 4px,4px 4px,4px 0,calc(100% - 4px) 0,calc(100% - 4px) 4px,100% 4px,100% calc(100% - 4px),calc(100% - 4px) calc(100% - 4px),calc(100% - 4px) 100%,4px 100%,4px calc(100% - 4px),0 calc(100% - 4px))",
   })

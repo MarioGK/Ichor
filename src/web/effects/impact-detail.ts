@@ -1,5 +1,6 @@
 import { svgUrl } from "../game/art.tsx"
 import { judge } from "../game/sigil/world.ts"
+import { drawGlowSprite } from "./glow-sprite.ts"
 import { IMPACT_COLORS } from "./palette.ts"
 import type { MomentDetail } from "./types.ts"
 
@@ -9,6 +10,7 @@ export type DetailImpactFrame = {
   big: boolean
   wild: boolean
   clip: DOMRect
+  cache?: { isDirty: () => boolean }
 }
 
 export type ImpactScene = {
@@ -197,15 +199,7 @@ function createFx(ctx: CanvasRenderingContext2D, wild: boolean) {
   }
 
   function glow(x: number, y: number, r: number, col: string, p: number) {
-    if (p <= 0 || r <= 0) return
-    const g = ctx.createRadialGradient(x, y, 0, x, y, r)
-    g.addColorStop(0, col)
-    g.addColorStop(0.35, `${col}85`)
-    g.addColorStop(1, `${col}00`)
-    ctx.save()
-    ctx.globalCompositeOperation = "lighter"
-    rect(x - r, y - r, r * 2, r * 2, g, p)
-    ctx.restore()
+    drawGlowSprite(ctx, x, y, r, col, p, true)
   }
 
   function poly(pts: number[], col: string, a = 1) {
@@ -542,33 +536,106 @@ export function detailSceneByIndex(
     return null
   }
 
-  let frameReverts: (() => void)[] = []
-  const resetFrame = () => {
-    while (frameReverts.length) frameReverts.pop()!()
-  }
+  type StyleEntry = { el: HTMLElement; prop: string; orig: string; current: string; gen: number }
+  const styleEntries = new Map<HTMLElement, Map<string, StyleEntry>>()
+  type TextEntry = { orig: string | null; current: string | null; gen: number }
+  const textEntries = new Map<HTMLElement, TextEntry>()
+  const restingTranslates = new Map<HTMLElement, string>()
+  let gen = 0
+
+  const beginFrame = () => { gen++ }
 
   const putStyle = (el: HTMLElement | null, prop: string, val: string) => {
     if (!el || !el.isConnected) return
-    const prev = el.style.getPropertyValue(prop)
-    frameReverts.push(() => {
-      if (!el.isConnected) return
-      if (prev) el.style.setProperty(prop, prev)
-      else el.style.removeProperty(prop)
-    })
-    el.style.setProperty(prop, val)
+    let byProp = styleEntries.get(el)
+    if (!byProp) {
+      byProp = new Map()
+      styleEntries.set(el, byProp)
+    }
+    let entry = byProp.get(prop)
+    if (!entry) {
+      const orig = el.style.getPropertyValue(prop)
+      entry = { el, prop, orig, current: orig, gen }
+      byProp.set(prop, entry)
+    }
+    entry.gen = gen
+    if (entry.current !== val) {
+      el.style.setProperty(prop, val)
+      entry.current = val
+    }
   }
 
   const putText = (el: HTMLElement | null, text: string) => {
     if (!el || !el.isConnected) return
-    const prev = el.textContent
-    frameReverts.push(() => {
-      if (el.isConnected) el.textContent = prev
-    })
-    el.textContent = text
+    let entry = textEntries.get(el)
+    if (!entry) {
+      const orig = el.textContent
+      entry = { orig, current: orig, gen }
+      textEntries.set(el, entry)
+    }
+    entry.gen = gen
+    if (entry.current !== text) {
+      el.textContent = text
+      entry.current = text
+    }
+  }
+
+  const endFrame = () => {
+    for (const [el, byProp] of styleEntries) {
+      for (const [prop, entry] of byProp) {
+        if (entry.gen !== gen) {
+          if (el.isConnected && entry.current !== entry.orig) {
+            if (entry.orig) el.style.setProperty(prop, entry.orig)
+            else el.style.removeProperty(prop)
+          }
+          byProp.delete(prop)
+        }
+      }
+      if (byProp.size === 0) styleEntries.delete(el)
+    }
+    for (const [el, entry] of textEntries) {
+      if (entry.gen !== gen) {
+        if (el.isConnected && entry.current !== entry.orig) el.textContent = entry.orig
+        textEntries.delete(el)
+      }
+    }
+  }
+
+  const resetFrame = () => {
+    for (const [el, byProp] of styleEntries) {
+      for (const [prop, entry] of byProp) {
+        if (el.isConnected && entry.current !== entry.orig) {
+          if (entry.orig) el.style.setProperty(prop, entry.orig)
+          else el.style.removeProperty(prop)
+        }
+      }
+    }
+    styleEntries.clear()
+    for (const [el, entry] of textEntries) {
+      if (el.isConnected && entry.current !== entry.orig) el.textContent = entry.orig
+    }
+    textEntries.clear()
+    for (const [el, orig] of restingTranslates) {
+      if (el.isConnected) {
+        if (orig) el.style.setProperty("translate", orig)
+        else el.style.removeProperty("translate")
+      }
+    }
+    restingTranslates.clear()
+  }
+
+  const retainTranslate = (el: HTMLElement | null) => {
+    if (!el || !el.isConnected || restingTranslates.has(el)) return
+    const orig = el.style.getPropertyValue("translate")
+    if (!orig) {
+      restingTranslates.set(el, orig)
+      el.style.setProperty("translate", "0 0")
+    }
   }
 
   const kick = (el: HTMLElement | null, p: number, n: number, axis: "x" | "y", wild: boolean) => {
     if (!el || p <= 0 || p >= 1) return
+    retainTranslate(el)
     const d = n * (wild ? 1 : 0.55) * Math.exp(-4 * p) * sin(p * 18)
     putStyle(el, "translate", axis === "x" ? `${d}px 0` : `0 ${d}px`)
   }
@@ -582,36 +649,52 @@ export function detailSceneByIndex(
     : index === 4 ? repairRibbonLabel(detail)
     : "Quest is live"
 
+  let cached3: { faceEl: HTMLElement | null; face: Box | null; angel: Box | null; summary: Box | null } | null = null
+  let cached4: { journeyEl: HTMLElement | null; blockerEl: HTMLElement | null; angel: Box | null; build: Box | null; blocker: Box | null } | null = null
+  let cached5: { pctEl: HTMLElement | null; heroEl: HTMLElement | null; last: Box | null; hero: Box | null; tryBox: Box | null; title: Box | null; beacon: Box | null; beatenCap: Box | null; newBox: Box | null } | null = null
+
   const scene: ImpactScene = {
     index,
     duration: timing.duration,
     sounds: [...timing.sounds],
     contact: timing.contact,
     offscreenNotice,
-    cleanup: resetFrame,
-    draw({ ctx, t, big, wild, clip }) {
+    cleanup() {
+      cached3 = cached4 = cached5 = null
       resetFrame()
-      if (t <= 0 || t >= 1 || clip.width <= 0 || clip.height <= 0) return
+    },
+    draw({ ctx, t, big, wild, clip, cache }) {
+      if (t <= 0 || t >= 1 || clip.width <= 0 || clip.height <= 0) {
+        cached3 = cached4 = cached5 = null
+        resetFrame()
+        return
+      }
 
+      const dirty = !cache || cache.isDirty()
       const currentRoot = liveRoot(root, detail.sample ? undefined : detail.questId)
-      if (!currentRoot) return
+      if (!currentRoot) {
+        resetFrame()
+        return
+      }
 
+      beginFrame()
       const at = (a: number, b: number) => phase(t, a, b)
       const fx = createFx(ctx, wild)
 
       if (index === 3) {
-        const faceEl = qel(currentRoot, DETAIL_IMPACT_SELECTORS.hudFace)
-        const angelEl = findStage(currentRoot, /\bangel\b/i) ?? findCurrentStage(currentRoot)
-        const summaryEl = qel(currentRoot, DETAIL_IMPACT_SELECTORS.summary)
-        const face = boxOf(faceEl)
-        const angel = boxOf(angelEl)
-        const summary = boxOf(summaryEl)
+        if (dirty || !cached3) {
+          const faceEl = qel(currentRoot, DETAIL_IMPACT_SELECTORS.hudFace)
+          const angelEl = findStage(currentRoot, /\bangel\b/i) ?? findCurrentStage(currentRoot)
+          const summaryEl = qel(currentRoot, DETAIL_IMPACT_SELECTORS.summary)
+          cached3 = { faceEl, face: boxOf(faceEl), angel: boxOf(angelEl), summary: boxOf(summaryEl) }
+        }
+        const { faceEl, face, angel, summary } = cached3
 
         const anyVisible =
           (face && intersects(face, clip)) ||
           (angel && intersects(angel, clip)) ||
           (summary && intersects(summary, clip))
-        if (!anyVisible) return
+        if (!anyVisible) { endFrame(); return }
 
         withProtectedClip(ctx, clip, [], () => {
           if (face && intersects(face, clip)) {
@@ -647,23 +730,25 @@ export function detailSceneByIndex(
             fx.ribbon(rx, ry, "Angel", ICE, p, 64, 0.97)
           }
         })
+        endFrame()
         return
       }
 
       if (index === 4) {
-        const journeyEl = qel(currentRoot, DETAIL_IMPACT_SELECTORS.journey)
-        const angelEl = findStage(currentRoot, /\bangel\b/i) ?? findCurrentStage(currentRoot)
-        const buildEl = findStage(currentRoot, /\bbuild\b/i) ?? findStage(currentRoot, /\bwork\b/i) ?? qel(currentRoot, DETAIL_IMPACT_SELECTORS.stages)
-        const blockerEl = qel(currentRoot, DETAIL_IMPACT_SELECTORS.blocker)
-        const angel = boxOf(angelEl)
-        const build = boxOf(buildEl)
-        const blocker = boxOf(blockerEl)
+        if (dirty || !cached4) {
+          const journeyEl = qel(currentRoot, DETAIL_IMPACT_SELECTORS.journey)
+          const angelEl = findStage(currentRoot, /\bangel\b/i) ?? findCurrentStage(currentRoot)
+          const buildEl = findStage(currentRoot, /\bbuild\b/i) ?? findStage(currentRoot, /\bwork\b/i) ?? qel(currentRoot, DETAIL_IMPACT_SELECTORS.stages)
+          const blockerEl = qel(currentRoot, DETAIL_IMPACT_SELECTORS.blocker)
+          cached4 = { journeyEl, blockerEl, angel: boxOf(angelEl), build: boxOf(buildEl), blocker: boxOf(blockerEl) }
+        }
+        const { journeyEl, blockerEl, angel, build, blocker } = cached4
 
         const anyVisible =
           (angel && intersects(angel, clip)) ||
           (build && intersects(build, clip)) ||
           (blocker && intersects(blocker, clip))
-        if (!anyVisible) return
+        if (!anyVisible) { endFrame(); return }
 
         const holes: [number, number, number, number][] = []
         protectBox(holes, blocker, 6)
@@ -714,34 +799,43 @@ export function detailSceneByIndex(
             fx.ribbon(rx, ry, label, RED_RIBBON, at(0.39, 0.96), w)
           }
         })
+        endFrame()
         return
       }
 
-      const lastEl = findLastStage(currentRoot)
-      const last = boxOf(lastEl)
-      const pctEl = qel(currentRoot, DETAIL_IMPACT_SELECTORS.progress)
-      const heroEl = qel(currentRoot, DETAIL_IMPACT_SELECTORS.victoryHero)
-      const tryEl = qel(currentRoot, DETAIL_IMPACT_SELECTORS.tryLink)
-      const titleEl = qel(currentRoot, DETAIL_IMPACT_SELECTORS.victoryTitle)
-      const beaconEl = qel(currentRoot, DETAIL_IMPACT_SELECTORS.victoryBeacon)
-      const newEl = qel(currentRoot, DETAIL_IMPACT_SELECTORS.victoryNew)
-      const beatenCapEl = qel(currentRoot, DETAIL_IMPACT_SELECTORS.victoryBeatenCap)
-
-      const hero = boxOf(heroEl)
-      const tryBox = boxOf(tryEl)
-      const title = boxOf(titleEl)
-      const beacon = boxOf(beaconEl)
+      if (dirty || !cached5) {
+        const lastEl = findLastStage(currentRoot)
+        const pctEl = qel(currentRoot, DETAIL_IMPACT_SELECTORS.progress)
+        const heroEl = qel(currentRoot, DETAIL_IMPACT_SELECTORS.victoryHero)
+        const tryEl = qel(currentRoot, DETAIL_IMPACT_SELECTORS.tryLink)
+        const titleEl = qel(currentRoot, DETAIL_IMPACT_SELECTORS.victoryTitle)
+        const beaconEl = qel(currentRoot, DETAIL_IMPACT_SELECTORS.victoryBeacon)
+        const newEl = qel(currentRoot, DETAIL_IMPACT_SELECTORS.victoryNew)
+        const beatenCapEl = qel(currentRoot, DETAIL_IMPACT_SELECTORS.victoryBeatenCap)
+        cached5 = {
+          pctEl,
+          heroEl,
+          last: boxOf(lastEl),
+          hero: boxOf(heroEl),
+          tryBox: boxOf(tryEl),
+          title: boxOf(titleEl),
+          beacon: boxOf(beaconEl),
+          beatenCap: boxOf(beatenCapEl),
+          newBox: boxOf(newEl),
+        }
+      }
+      const { pctEl, heroEl, last, hero, tryBox, title, beacon, beatenCap, newBox } = cached5
 
       const anyVisible =
         (last && intersects(last, clip)) ||
         (hero && intersects(hero, clip)) ||
         (tryBox && intersects(tryBox, clip))
-      if (!anyVisible) return
+      if (!anyVisible) { endFrame(); return }
 
       const holes: [number, number, number, number][] = []
       protectBox(holes, tryBox, 5)
-      protectBox(holes, boxOf(beatenCapEl), 0)
-      protectBox(holes, boxOf(newEl), 0)
+      protectBox(holes, beatenCap, 0)
+      protectBox(holes, newBox, 0)
 
       withProtectedClip(ctx, clip, holes, () => {
         if (t < 0.31) {
@@ -816,6 +910,7 @@ export function detailSceneByIndex(
           fx.streak(last.x - (w - last.w), last.y, at(0.51, 0.86), MINT, w)
         }
       })
+      endFrame()
     },
   }
 

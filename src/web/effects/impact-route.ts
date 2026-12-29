@@ -43,6 +43,7 @@ export function destination(d: MomentDetail): Located | null | undefined {
 
   const cards = document.querySelectorAll<HTMLElement>(
     `[data-quest="${CSS.escape(d.questId)}"]:is(.gb-row,.gb-win-item,.gq-page,.gchat-qrow,.gchat-qcard)`)
+  const paneClips = new WeakMap<HTMLElement, DOMRect | null>()
   let best: Located | undefined, score = -1
   for (const card of cards) {
     if (card.dataset.state !== q.state ||
@@ -53,7 +54,11 @@ export function destination(d: MomentDetail): Located | null | undefined {
     const root = detail ? card : card.closest<HTMLElement>(board ? delivery ? ".gb-deck" : ".gb-root" : ".gchat")
     const pane = detail ? card.querySelector<HTMLElement>(".gq-scroll") : board ? card.closest<HTMLElement>(".gb-panel") : root
     if (!root || !pane) continue
-    const clip = visibleBox(pane)?.visible
+    let clip: DOMRect | null | undefined = paneClips.get(pane)
+    if (clip === undefined) {
+      clip = visibleBox(pane)?.visible ?? null
+      paneClips.set(pane, clip)
+    }
     if (!clip || !visibleBox(card, clip.bottom)) continue
     let selector: string
     if (delivery) {

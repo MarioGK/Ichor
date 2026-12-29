@@ -116,7 +116,7 @@ export function paintReaction(d: MomentDetail, target: HTMLElement, noticeId?: n
   const watch = () => {
     const q = eligible(d)
     if (!q || still !== reducedMotion() || performance.now() >= deadline) return stop()
-    if (target.dataset.quest !== id || !visibleBox(target) ||
+    if (!target.isConnected || target.dataset.quest !== id ||
         (noticeId ? target.dataset.occurrence !== String(noticeId) || target.dataset.paused === "true"
           : target.dataset.state !== q.state || target.closest(hidden))) {
       stop()

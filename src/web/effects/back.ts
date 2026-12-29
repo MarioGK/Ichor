@@ -25,10 +25,10 @@ const claimed = new Set<string>()
 export function claimNews(id: string, delivery: boolean) {
   if (delivery) {
     lit.add(id)
-    waiting = waiting.filter(n => n.quest !== id)
+    if (waiting.some(n => n.quest === id)) waiting = waiting.filter(n => n.quest !== id)
   } else {
     claimed.add(id)
-    waiting = waiting.filter(n => n.quest !== id || n.kind === "live")
+    if (waiting.some(n => n.quest === id && n.kind !== "live")) waiting = waiting.filter(n => n.quest !== id || n.kind === "live")
   }
 }
 const unclaimed = (n: News) => !(n.kind === "live" ? lit : claimed).has(n.quest) && !waiting.some(w => w.quest === n.quest)

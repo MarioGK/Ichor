@@ -896,8 +896,8 @@ export function startQuestReaction(
   const renderAt = (t: number): boolean => {
     if (disposed || document.hidden || !target.isConnected) return false
     if (anchorQuestId !== null && anchorQuestIdOf(target) !== anchorQuestId) return false
-    if (isHiddenOrInert(target) || isActiveEditor(target)) return false
     if (geomDirty || !cachedGeom) {
+      if (isHiddenOrInert(target) || isActiveEditor(target)) return false
       const clip = resolveReactionClip(target)
       if (!clip) return false
       const rect = intersectRects(target.getBoundingClientRect(), clip)
@@ -936,9 +936,9 @@ export function startQuestReaction(
         target.style.translate = kickVal
         lastKick = kickVal
       }
-    } else if (savedTranslates.has(target) && lastKick !== "") {
-      target.style.translate = savedTranslates.get(target) ?? ""
-      lastKick = ""
+    } else if (savedTranslates.has(target) && lastKick !== "0 0") {
+      target.style.translate = "0 0"
+      lastKick = "0 0"
     }
     return true
   }
@@ -952,17 +952,17 @@ export function startQuestReaction(
   const onReflow = () => {
     if (disposed) return
     geomDirty = true
-    if (mode.still) {
-      if (!renderAt(1)) dispose()
-    } else if (!resolveReactionClip(target) || (anchorQuestId !== null && anchorQuestIdOf(target) !== anchorQuestId)) {
-      dispose()
-    }
+    if (mode.still && !renderAt(1)) dispose()
   }
   if (typeof window !== "undefined") {
     window.addEventListener("resize", onReflow, { passive: true })
     window.addEventListener("scroll", onReflow, { passive: true, capture: true })
+    window.addEventListener("focusin", onReflow, { passive: true, capture: true })
+    window.addEventListener("input", onReflow, { passive: true, capture: true })
     listeners.push(() => window.removeEventListener("resize", onReflow))
     listeners.push(() => window.removeEventListener("scroll", onReflow, { capture: true }))
+    listeners.push(() => window.removeEventListener("focusin", onReflow, { capture: true }))
+    listeners.push(() => window.removeEventListener("input", onReflow, { capture: true }))
     const vv = window.visualViewport
     if (vv) {
       vv.addEventListener("resize", onReflow, { passive: true })

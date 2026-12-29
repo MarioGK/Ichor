@@ -1,4 +1,5 @@
 import { fx as impactFx } from "./impact.ts"
+import { drawGlowSprite } from "./glow-sprite.ts"
 import { IMPACT_COLORS } from "./palette.ts"
 import { ribbonSpace } from "./impact-space.ts"
 import type { MomentDetail } from "./types.ts"
@@ -283,16 +284,7 @@ function randAt(seed: number, i: number): number {
 const fx = {
   halo(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, color: string, alpha: number) {
     if (r <= 1 || alpha <= 0.01) return
-    ctx.save()
-    ctx.globalAlpha = clamp(alpha)
-    const g = ctx.createRadialGradient(x, y, 0, x, y, r)
-    g.addColorStop(0, color)
-    g.addColorStop(1, "rgba(0,0,0,0)")
-    ctx.fillStyle = g
-    ctx.beginPath()
-    ctx.arc(x, y, r, 0, TAU)
-    ctx.fill()
-    ctx.restore()
+    drawGlowSprite(ctx, x, y, r, color, alpha, false)
   },
 
   pixelBurst(
