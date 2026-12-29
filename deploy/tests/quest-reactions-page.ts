@@ -233,9 +233,10 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
   async function open(path: string, selector: string, user = "boss") {
     const requested = url + path + "?visit=" + ++visit
     // replaceState drops the visit query. Check the original document and the committed pane.
+    const view = path.endsWith("/board") ? "board" : path.endsWith("/chat") ? "chat" : "quest"
     destination = `window.visitURL===${JSON.stringify(requested)} && location.pathname===${JSON.stringify(path)} &&
       window.viewer==="${user}" && window.socket?.readyState===1 && window.__ichorEffects &&
-      document.querySelector(".app:not([data-pending])") && findVisible(${JSON.stringify(selector)}) &&
+      document.querySelector('.app[data-view="${view}"]:not([data-pending])') && findVisible(${JSON.stringify(selector)}) &&
       !document.getAnimations().some(a=>a.id==="ichor-view-content" && a.playState==="running")`
     await page.goto(requested)
     await foreground()
@@ -282,7 +283,10 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
   async function capture(name: string, x: Write, label: string, offscreen = false) {
     log.step = width + "-" + name
     const scene = impacts[name]
-    if (name === "working" || name === "decision") await wait("__ichorEffects.stageReady", 15000)
+    // Isolate frame measurements from the first stage download. Posted and
+    // the explicitly cold 390 delivery still exercise live events during load.
+    if (["working", "decision", "direct-planning", "detail-progress", "board-review"].includes(name))
+      await wait("__ichorEffects.stageReady", 15000)
     if (name === "detail-progress") {
       const meter = `.gq-page[data-quest="${x.id}"] .gq-journey [role="progressbar"]`
       await page.eval(`document.querySelector('${meter}')?.scrollIntoView({block:"nearest"})`)
@@ -436,6 +440,7 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
 
   log.step = width + "-rapid-post"
   await board()
+  await wait("__ichorEffects.stageReady", 15000)
   await shot("before")
   const fast = await send({ id: "", create: "rapid" })
   await wait("starts.length>0", 3000).catch(() => check(false, "rapid post did not start"))
@@ -531,6 +536,7 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
       await wait("stats().audio.created")
       await page.eval("void deviceAudio.resume()")
       await wait('stats().audio.state==="running"')
+      await wait("__ichorEffects.stageReady", 15000)
       await page.eval("__ichorEffects.resetStats()")
     }
     const state = strength === "none" || strength === "wild" || anyway ? "judging" : "working"

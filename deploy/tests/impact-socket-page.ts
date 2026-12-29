@@ -36,6 +36,7 @@ async function bounded<T>(ms: number, label: string, work: Promise<T>) {
 // Observe the native socket before the page installs its handler. Never replay
 // frames into the client or write preferences, even when collecting a baseline.
 const observe = String.raw`
+window.visitURL=location.href
 window.wire=[]; window.starts=[]; window.notices=[]; window.hellos=0; window.closedCount=0
 window.WebSocket=class extends WebSocket {
   constructor(...args){
@@ -88,7 +89,8 @@ window.inspectFrame=()=>{
       for(let i=3;i<pixels.length;i+=4)if(pixels[i]>60)ink++
     }
   }
-  return {ink,box:b?.toJSON(),clip:r?.toJSON(),state:card?.dataset.state,copy:card?.innerText,caption:caption(),
+  return {path:location.pathname,view:document.querySelector(".app")?.dataset.view,
+    focused:document.hasFocus(),hidden:document.hidden,ready:__ichorEffects.stageReady,ink,box:b?.toJSON(),clip:r?.toJSON(),state:card?.dataset.state,copy:card?.innerText,caption:caption(),
     id:host?.dataset.questId,impact:host?.dataset.impact,progress:Number(host?.dataset.progress||0),
     pointer:c&&getComputedStyle(c).pointerEvents,overflow:document.documentElement.scrollWidth-innerWidth,
     draft:!window.editor||(editor===document.activeElement&&editor.value==="keep my draft"&&editor.selectionStart===5&&editor.selectionEnd===7)}
@@ -162,10 +164,21 @@ async function exercise(page: Page, width: number) {
     key=width+"-"+label
     clearTimeout(caseTimer)
     caseTimer=setTimeout(()=>expire(Error("Deadline exceeded: "+key)),label==="reconnect"?48000:27000)
-    await page.goto(origin+"/lantern/"+route+"?socket="+(++serial))
-    await page.waitFor(`window.hellos && window.__ichorEffects && document.querySelector('${selector}')?.getBoundingClientRect().width`,{label:key})
+    const path="/lantern/"+route, requested=origin+path+"?socket="+(++serial)
+    const view=route==="chat"||route==="board"?route:"quest"
+    const committed=`window.visitURL===${JSON.stringify(requested)} && location.pathname==="${path}" &&
+      window.hellos && window.connection?.readyState===1 && window.__ichorEffects &&
+      document.hasFocus() && !document.hidden && document.querySelector('.app[data-view="${view}"]:not([data-pending])') &&
+      !document.getAnimations().some(a=>a.id==="ichor-view-content" && a.playState==="running")`
+    await page.goto(requested)
+    await page.cdp("Page.bringToFront")
+    await page.waitFor(`${committed} && document.querySelector('${selector}')?.getBoundingClientRect().width`,{label:key})
     await page.eval(`window.target='${selector}';document.querySelector(target).scrollIntoView({block:"nearest"})`)
-    await Bun.sleep(400)
+    // Allow the normal stage preload for these contact and caption measurements.
+    // Keep the paired repair and reconnect on the immediate event path.
+    if (["detail-task","board-review","report"].includes(label))
+      await page.waitFor("__ichorEffects.stageReady",{timeout:15000,label:key+" stage"})
+    else await Bun.sleep(400)
     check(await page.eval('!starts.length && !matchMedia("(prefers-reduced-motion: reduce)").matches'),"quiet history and default motion")
     if (serial===1) check(await page.eval('localStorage.getItem("effects")===null'),"untouched Strong")
     if (route==="chat") {
@@ -175,6 +188,7 @@ async function exercise(page: Page, width: number) {
       await page.eval("editor.setSelectionRange(5,7)")
     }
     await evidence("base")
+    await page.waitFor(`${committed} && [...document.querySelectorAll(target)].some(visible)`,{label:key+" foreground target"})
   }
   async function finish() {
     await page.waitFor("idle()",{timeout:12000,label:key+" cleanup"})

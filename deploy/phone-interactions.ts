@@ -106,6 +106,7 @@ export async function interactions(opts: Options, route: string, audit: Audit) {
   const { page, width, height, theme, safeArea, capturePanels } = opts
   const faults: PhoneFault[] = []
   let state = route, checked = 0
+  let keyboardHeight: number | undefined
   const context = () => `much owner ${width}x${height} ${theme} ${state}`
   const inspect = async (name: string, keyboard = false) => {
     state = name
@@ -115,7 +116,7 @@ export async function interactions(opts: Options, route: string, audit: Audit) {
       capturePanels.push({ label, png: await page.screenshot() })
     }
     faults.push(...await audit(page, {
-      pageName: route, context: context(), width, height, theme, safeArea, checkKeyboard: keyboard,
+      pageName: route, context: context(), width, height, theme, safeArea, checkKeyboard: keyboard, keyboardHeight,
     }))
     checked++
   }
@@ -132,8 +133,10 @@ export async function interactions(opts: Options, route: string, audit: Audit) {
         await page.setFakeVisualViewport(reduced)
       }
       await settle(page)
+      keyboardHeight = reduced
       await run()
     } finally {
+      keyboardHeight = undefined
       if (!visualOnly) await page.setViewport(width, height, theme, safeArea)
       if (emulated) await page.setFakeVisualViewport!(null)
       await page.waitFor(`innerHeight === ${height}`, "keyboard closed", 4000)

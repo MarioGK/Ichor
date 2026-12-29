@@ -834,7 +834,7 @@ export type PageHandle = {
   eval<T = any>(expression: string): Promise<T>
   waitFor(expr: string, label: string, ms?: number): Promise<void>
   setFakeVisualViewport?(height: number | null): Promise<void>
-  syncLayoutViewport?(): Promise<void>
+  syncLayoutViewport?(keyboardHeight?: number): Promise<void>
   screenshot?(): Promise<Buffer>
   /** A picture in WebKit, for a test that asks for it. The sheet is made from Chromium alone. */
   picture?(): Promise<Buffer>
@@ -1414,11 +1414,25 @@ export class WebKitBrowser {
       },
       eval: evalFn,
       waitFor,
-      async syncLayoutViewport() {
-        // WPE can report the requested innerHeight while 100dvh still resolves
-        // to zero. Measure the unit independently of the app and the simulated
-        // visual-only keyboard. Never resize in response to a clipped control.
+      async syncLayoutViewport(keyboardHeight) {
         const { width, height, mobile } = self.pagePrefs.get(pageProxyId)!
+        // While typing, WebKit can retain the pre-keyboard 100dvh or report
+        // zero. Check both the layout and the actual keyboard-sized shell.
+        // A visual-only keyboard leaves the layout at its original height.
+        if (keyboardHeight !== undefined) {
+          await waitFor(`(() => {
+            const field = document.activeElement
+            if (!field?.matches(".gchat textarea, .folder-editor textarea")) return false
+            const shell = field.closest(".app")?.getBoundingClientRect()
+            const visual = Math.round(visualViewport.height)
+            return innerWidth === ${width} && innerHeight === ${height} &&
+              document.documentElement.clientHeight === ${height} &&
+              Math.round(visualViewport.width) === ${width} &&
+              visual === ${keyboardHeight} &&
+              shell && Math.round(shell.height) === visual && Math.round(shell.width) === ${width}
+          })()`, `WebKit ${width}x${height} writing viewport`, 4000)
+          return
+        }
         const ready = (w: number, h: number) => `(() => {
           if (innerWidth !== ${w} || innerHeight !== ${h}) return false;
           const probe = document.createElement("div");
@@ -1429,13 +1443,12 @@ export class WebKitBrowser {
         })()`
         if (await evalFn(ready(width, height))) return
         // WPE can acknowledge the layout resize while keeping the previous
-        // dynamic viewport. Reset the override and force a distinct mobile
-        // size before restoring the requested one. Keep the focused document.
+        // dynamic viewport. Force a distinct mobile size before restoring
+        // the requested one using the metrics command supported by both WPE builds.
         const resize = (w: number, h: number, fixedLayout: boolean) => self.send("Emulation.setDeviceMetricsOverride", {
           width: w, height: h, fixedLayout, deviceScaleFactor: 1,
         }, { pageProxyId })
         try {
-          await self.send("Emulation.clearDeviceMetricsOverride", {}, { pageProxyId })
           await resize(width + 1, height + 1, false)
           await waitFor(`innerWidth === ${width + 1} && innerHeight === ${height + 1}`, "WebKit fluid reflow", 4000)
           await resize(width, height, false)
@@ -1615,10 +1628,11 @@ export async function auditPage(
     openDetails?: boolean
     checkKeyboard?: boolean
     testVisualViewport?: boolean
+    keyboardHeight?: number
   },
 ): Promise<PhoneFault[]> {
   const faults: PhoneFault[] = []
-  await page.syncLayoutViewport?.()
+  await page.syncLayoutViewport?.(opts.keyboardHeight)
   const res = await page.eval<{ faults: { kind: FaultKind; detail: string }[] }>(
     buildAuditScript({
       theme: opts.theme, width: opts.width, height: opts.height, openDetails: opts.openDetails,
