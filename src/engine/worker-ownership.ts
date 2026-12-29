@@ -98,9 +98,16 @@ function records(q: Kept, t: KeptTask) {
   return ids
 }
 
-function stamp(p: Project, q: Kept, t: KeptTask) {
+function stamp(p: Project, q: Kept, t: KeptTask, writers: ReadonlySet<string>) {
   const hosts = all("server").filter(s => worker(s) && (!s.rented || s.rented.project === p.id))
-    .map(s => [s.id, s.ssh, s.proxied, s.rented?.instance, s.rented?.made, s.rented?.idle_since, s.rented?.state, s.rented?.why, s.rented?.drain, s.agent?.joined, readableWorker(s, p)]).sort()
+    // A different awake worker starts and stops its idle timer on every job.
+    // Only a writer's timer or an actual sleep can identify a saved checkout.
+    .map(s => {
+      const r = s.rented
+      const idle = r?.state === "awake" && !writers.has(s.id) ? undefined : r?.idle_since
+      return [s.id, s.ssh, s.proxied, r?.instance, r?.made, r?.from, r?.key, r?.sleepCycle, idle,
+        r?.state, r?.why, r?.drain, s.agent?.joined, s.agent?.revoked, readableWorker(s, p)]
+    }).sort()
   return JSON.stringify([p.id, p.url, p.branch, p.archived, q.n, q.at, q.wished, q.state, q.resuming, q.threads,
     q.agents?.filter(a => a.n === t.n).map(a => [a.thread, a.server, a.branch, a.role, a.started, a.ended, a.state]), q.lostTasks,
     attemptKey(q, t), t.quest, t.n, t.state, t.workerStart, t.run, t.parked, t.handoffs, t.sleepCopy, t.repairEvidence, t.providerRecovery,
@@ -181,10 +188,13 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
   const ids = records(q, source)
   const evidence: Candidate[] = [...ids.values()]
   const blocked = (why: string): Report => ({ state: "blocked", why, evidence })
-  const initial = stamp(p, q, t)
+  const writers = new Set(evidence.map(e => e.server))
+  for (const h of t.handoffs ?? []) writers.add(h.server)
+  if (t.parked?.from) writers.add(t.parked.from)
+  const initial = stamp(p, q, t, writers)
   function same() {
     const project = get("project", p.id), quest = get("quest", q.id), task = get("task", t.id)
-    return !!project && !!quest && !!task && stamp(project, quest, task) === initial
+    return !!project && !!quest && !!task && stamp(project, quest, task, writers) === initial
   }
   const changed = "Worker assignment or task ownership changed."
   const claim = t.providerRecovery

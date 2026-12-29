@@ -105,7 +105,21 @@ try {
     messages.forEach(input)
   }
   const reply = (out: string) => ({ ok: true, err: "", out })
-  byAgent.run = async (_, script, env) => {
+  const spare = "a37-112233"
+  let idleTransitions = 0
+  byAgent.run = async (on, script, env) => {
+    if (on.id === spare) {
+      assert(script.includes("thread list"))
+      return reply("[]")
+    }
+    if (script.includes("thread show") && (issue === "busy fleet" || issue === "replaced rental")) {
+      const other = get("server", spare)!
+      // A simultaneous build ends or starts on a different machine while
+      // Delta checks its own writer. Replacing that machine is different.
+      save("server", { ...other, rented: { ...other.rented!,
+        ...(issue === "replaced rental" ? { instance: "new-" + ++idleTransitions } :
+          { idle_since: ++idleTransitions % 2 ? Date.now() : undefined }) } })
+    }
     if (script.includes("thread list")) return reply(JSON.stringify([row,
       ...(issue === "rival" ? [{ ...row, threadId: "rival", status: "running" }] : [])]))
     if (script.includes("thread show")) {
@@ -159,6 +173,17 @@ try {
   assert.equal(git(remote, "rev-parse", ref + "~3"), original)
   console.log("Completed command after a no-push fault. One verified replacement, no interruption or success credit.",
     { starts, saves, shows, proofs, interrupts })
+  save("server", { id: spare, ssh: null, on: true, load: { online: true, at: Date.now(),
+    cores: 4, load1: 0, freeGb: 5, totalGb: 8, diskGb: 44 },
+    rented: { instance: "other", state: "awake", made: created, project: p.id } })
+  reset("busy fleet")
+  await concurrent()
+  console.log("Unrelated idle transitions", idleTransitions, "starts", starts, read().providerRecovery?.why)
+  assert(idleTransitions > 0)
+  assert.equal(starts, 1, read().providerRecovery?.why ?? "idle timers blocked the replacement")
+  assert.equal(interrupts, 0)
+  assert.equal(read().tries, 2)
+  assert.equal(read().proved, undefined)
   const change = (i: number, patch: object) => {
     const m = messages[i]!
     db.run(`UPDATE ${P}messages SET payload_json=? WHERE message_id=?`, [JSON.stringify({ ...m, ...patch }), m.id])
@@ -187,7 +212,7 @@ try {
     "wrong diagnosis": () => save("task", { ...task, why: "another failure" }),
     "spent budget": () => save("task", { ...task, providerRecovery: { ...task.providerRecovery!, attempts: 3 } } as KeptTask),
   }
-  const negative = [...Object.keys(cases), "rival", "active", "request", "background", "changed reply",
+  const negative = [...Object.keys(cases), "replaced rental", "rival", "active", "request", "background", "changed reply",
     "late queue", "late owner hold", "late edit", "late push"]
   for (const name of negative) {
     reset(name)
