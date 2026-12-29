@@ -49,6 +49,8 @@ export type Review = {
   reviewTask?: number
   /** The wishes that the Angel of the quest looks at itself. */
   mine: number[]
+  /** The earlier reviewed commit is this commit or an ancestor, so its verified observations can be reused. */
+  reuse?: boolean
   /** The first number for the branches of this review. */
   first: number
   started: number

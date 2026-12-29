@@ -63,24 +63,32 @@ async function measure(p: Project, q: Kept) {
   const results = await Promise.allSettled(repos.map(async r => {
     const COMMIT = r ? repoStateOf(q, r).commit : q.commit
     if (!COMMIT) return
-    const LAST = !multi && q.reviewed && q.reviewed.commit !== q.commit ? q.reviewed.commit : ""
+    const PRIOR = !multi && q.reviewed && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(q.reviewed.commit) ? q.reviewed.commit : ""
     const g = await git(p, `${FETCH_COMMIT}
 base=$(git merge-base "origin/$MAIN" "$COMMIT") || exit 3
 printf '@full\\0'
 git diff --numstat -z --no-renames "$base" "$COMMIT" || exit 4
-if [ -n "$LAST" ] && git merge-base --is-ancestor "$LAST" "$COMMIT" 2>/dev/null; then
-  printf '@since\\0'
-  git diff --numstat -z --no-renames "$LAST" "$COMMIT" || exit 5
+if [ -n "$PRIOR" ]; then
+  if [ "$PRIOR" = "$COMMIT" ]; then
+    printf '@same\\0'
+  elif git merge-base --is-ancestor "$PRIOR" "$COMMIT" 2>/dev/null; then
+    printf '@since\\0'
+    git diff --numstat -z --no-renames "$PRIOR" "$COMMIT" || exit 5
+  fi
 fi
-printf '@end'`, { COMMIT, LAST }, false, r)
-    const marker = "@full\0", start = g.out.indexOf(marker)
-    if (!g.ready || !g.ok || start < 0 || !g.out.endsWith("\0@end")) return
-    const [full = "", since] = g.out.slice(start + marker.length, -4).split(/(?:^|(?<=\0))@since\0/)
-    return { full: readNumstat(full, r?.id), since: since === undefined ? undefined : readNumstat(since, r?.id) }
+printf '@end'`, { COMMIT, PRIOR }, false, r)
+    const marker = "@full\0", start = g.out.indexOf(marker), end = g.out.endsWith("\0@end") ? g.out.length - 4 : -1
+    if (!g.ready || !g.ok || start < 0 || end < 0) return
+    const body = g.out.slice(start + marker.length, end)
+    const sinceMatch = /(?:^|\0)@since\0/.exec(body), sameMatch = /(?:^|\0)@same\0/.exec(body)
+    const cut = sinceMatch ?? sameMatch
+    const fullText = cut ? body.slice(0, cut.index + (cut[0].startsWith("\0") ? 1 : 0)) : body
+    const sinceText = sinceMatch ? body.slice(sinceMatch.index + sinceMatch[0].length) : undefined
+    return { full: readNumstat(fullText, r?.id), since: sinceText === undefined ? undefined : readNumstat(sinceText, r?.id), same: !!sameMatch }
   }))
   const got = results.map(result => result.status === "fulfilled" ? result.value : undefined)
   const missing = got.flatMap((g, i) => g ? [] : [repos[i]?.id ?? "the primary repository"])
-  return { full: got.flatMap(g => g?.full ?? []), since: !multi ? got[0]?.since : undefined, missing }
+  return { full: got.flatMap(g => g?.full ?? []), since: !multi ? got[0]?.since : undefined, same: !multi && !!got[0]?.same, measured: !multi ? !!got[0] : got.some(Boolean), missing }
 }
 
 /** Makes the plan of this review once and keeps it, also when the Angel is replaced. A short look and a look at a join have none. */
@@ -90,14 +98,17 @@ export async function openReview(p: Project, q: Kept): Promise<{ lead?: string }
   stopReview(q)
   if (!key || q.small || q.passed || q.voiceLaunch || q.turn?.with?.length || seraphLimit.most < 1) return {}
   refused.delete(q.id)
-  const { full, since, missing } = await measure(p, q)
+  const { full, since, same, measured, missing } = await measure(p, q)
   const now = fresh(q)
   if (!now || now.state !== "judging" || now.judge || reviewKey(p, now) !== key) return {}
-  const multi = isMultiRepoQuest(p, tasksOf(now), now), wishes = prompts.wishesOf(now), last = since && now.reviewed
+  const multi = isMultiRepoQuest(p, tasksOf(now), now), wishes = prompts.wishesOf(now)
+  const applicable = !multi && !!now.reviewed && (same || since !== undefined)
+  const last = applicable ? now.reviewed : undefined
+  const delta = multi ? undefined : same ? [] : since
   const known = new Set<number>(last ? verifiedObservations(now, wishes).keys() : [])
-  const done = new Set(last?.areas), fresh_ = new Set(since?.map(f => f.path))
+  const done = new Set(last?.areas), fresh_ = new Set((delta ?? []).map(f => f.path))
   const made = plan({
-    wishes, known, changed: since ?? full, most: seraphLimit.most,
+    wishes, known, changed: delta ?? full, most: seraphLimit.most,
     // An area that no check finished last time is still open, also where the repair did not touch it.
     also: last ? full.filter(f => !fresh_.has(f.path) && !done.has(areaOf(f.path) ?? "")) : [],
     repos: multi ? questTouchedRepos(p, tasksOf(now), now).sort((a, b) => Number(!!b.primary) - Number(!!a.primary)).map(r => r.id) : [],
@@ -109,9 +120,9 @@ export async function openReview(p: Project, q: Kept): Promise<{ lead?: string }
     notes.push(note)
     console.warn(`Quest ${q.n}: ${note}`)
   }
-  save("quest", { ...now, review: {
+  save("quest", { ...now, ...(!multi && measured && now.reviewed && !last && { reviewed: undefined }), review: {
     key, commit: now.commit!, round: now.round, ...(now.reviewTask !== undefined && { reviewTask: now.reviewTask }), mine: made.mine,
-    commits: reviewCommits(now), notes,
+    commits: reviewCommits(now), notes, reuse: !!last,
     // Never a number that an older review used: its thread would be found again with its old answer.
     first: Math.max(((now.starts ?? 0) + 1) * 100, (before?.first ?? 0) + 100),
     started: Date.now(), files: made.files, lines: made.lines, checks: made.checks,
@@ -161,17 +172,30 @@ export function seenIn(q: Kept, r: Review): Reviewed | undefined {
   const wishes = prompts.wishesOf(q)
   const good = r.checks.filter(c => c.kind !== "lead" && !c.repo && c.state === "done" && c.answer?.passed === true &&
     !c.answer.unsure.length && answersCheck(c, c.answer) && !musts(c).length)
-  const lead = r.part?.passed === true && !r.part.unsure.length ? r.part.asked : []
-  const rows = [...lead, ...good.flatMap(c => c.answer!.asked)] as { of?: unknown; there?: unknown; saw?: unknown; proof?: unknown; proofs?: unknown }[]
+  type Row = { of?: unknown; there?: unknown; saw?: unknown; proof?: unknown; proofs?: unknown }
+  const lead = (r.part?.passed === true && !r.part.unsure.length ? r.part.asked : []) as Row[]
+  // Only the wishes assigned to a check (or to the lead part) can be answered by it. A check's extra rows are not evidence.
+  const rows: Row[] = [
+    ...lead.filter(x => typeof x?.of === "number" && r.mine.includes(x.of as number)),
+    ...good.flatMap(c => (c.answer!.asked as Row[]).filter(x => typeof x?.of === "number" && c.wishes.includes(x.of as number))),
+  ]
   const asked = rows.filter(x => x?.there === true && typeof x.of === "number").map(x => ({
     of: x.of as number, what: "", there: true, saw: clean(x.saw, 1_000),
     proofs: references(x.proof ?? x.proofs),
   }))
   const now = reviewed({ ...q, commit: r.commit, round: r.round }, wishes, asked)
   if (!now) return
-  const old = q.reviewed?.commit === r.commit ? q.reviewed : undefined
-  return { ...now, seen: [...(old?.seen ?? []), ...now.seen.filter(s => !old?.seen.some(o => o.wish === s.wish))],
-    areas: [...new Set([...(old?.areas ?? []), ...good.flatMap(c => c.areas)])] }
+  const prior = q.reviewed && (q.reviewed.commit === r.commit || r.reuse !== false) ? q.reviewed : undefined
+  const same = prior?.commit === r.commit
+  const old = same ? prior : undefined
+  // On a newer commit, carry an earlier wish observation only while its cited proof still verifies for this version.
+  const carried = prior && !same ? [...verifiedObservations({ ...q, reviewed: prior }, wishes).values()].filter(x => x.proofs.length > 0) : []
+  const seen: Reviewed["seen"] = []
+  const addSeen = (x: Reviewed["seen"][number]) => { if (!seen.some(y => y.wish === x.wish)) seen.push(x) }
+  for (const x of now.seen) addSeen(x)
+  for (const x of old?.seen ?? []) addSeen(x)
+  for (const x of carried) addSeen(x)
+  return { ...now, seen, areas: [...new Set([...(prior?.areas ?? []), ...good.flatMap(c => c.areas)])] }
 }
 
 // --- The queue ---

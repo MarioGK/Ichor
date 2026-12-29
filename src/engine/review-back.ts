@@ -37,7 +37,8 @@ export async function sendBack(p: Project, q: Kept, applied: Applied, judge: Run
 
 /** The repair has begun and another Angel of the same review saw more. It joins the same round, each fault once. */
 export async function addLate(p: Project, q: Kept, raw: RawFinding[], round: number, note: (q: Kept) => Partial<Kept>, current: () => Kept | undefined) {
-  const parts = raw.some(f => f.weight === "must") ? await partFiles(p, q) : new Map<number, string[]>()
+  let parts = new Map<number, string[]>(), files: string[] = []
+  if (raw.some(f => f.weight === "must")) [parts, files] = await Promise.all([partFiles(p, q), changedFiles(p, q, branchOf(q))])
   const now = current()
   if (!now) return false
   const open = (now.findings ?? []).filter(f => f.open && f.weight === "must")
@@ -46,7 +47,7 @@ export async function addLate(p: Project, q: Kept, raw: RawFinding[], round: num
   const more = applied.musts.filter(m => !open.some(f => f.n === m.n || repeats(f.text, m.text)))
   const noted = save("quest", { ...now, findings: applied.findings, ...note(now) } as Kept) as Kept
   if (more.length) {
-    const fixes = splitAngelFixes(noted, more.map(m => m.text), parts)
+    const fixes = splitAngelFixes(noted, more.map(m => m.text), parts, files)
     // Its author may be repairing already. addRepairTask gives such a fault a worker of its own.
     if (fixes.length) for (const f of fixes) addRepairTask(noted, f.problems, { files: f.files, repo: f.repo, owner: f.owner && !busyAuthor(noted, f.owner.run?.thread) ? f.owner : undefined })
     else addRepairTask(noted, more.map(m => m.text))
